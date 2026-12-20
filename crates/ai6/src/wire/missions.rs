@@ -68,11 +68,13 @@ pub struct CreateMission {
     /// for beside `issue` or `create_issue`, which number the Mission by the item.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handle: Option<String>,
-    /// The catalog loadout (`[loadout.<id>]`) its Runs are handed, in place of its Agent's. It needs
-    /// the loadout to be readable by the person (`config.read` on `config:loadout`), and a role
-    /// that lists the loadouts it accepts refuses another, naming the role.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub loadout: Option<String>,
+    /// The catalog loadouts (`[loadout.<id>]`) it asks for, in the order they combine. A request:
+    /// the charge that assigns the Mission chooses its Agent and its loadouts, and a choice that
+    /// differs is written on the Mission's timeline; with no charge deciding, the request stands.
+    /// It needs each loadout to be readable by the person (`config.read` on `config:loadout`), and
+    /// a role that lists the loadouts it accepts refuses another, naming the role.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loadouts: Vec<String>,
 }
 
 /// What creating a Mission answers.

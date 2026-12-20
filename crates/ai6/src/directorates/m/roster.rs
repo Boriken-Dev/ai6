@@ -133,9 +133,6 @@ pub struct Agent {
     pub max_concurrent: Option<usize>,
     /// The one account pool this Agent's Runs draw from, when it is pinned to one.
     pub pool: Option<String>,
-    /// The catalog loadout (`[loadout.<id>]`) its Runs get when their Mission names none; `None`
-    /// takes the loadout whose ID is this Agent's codename, when there is one.
-    pub loadout: Option<String>,
     /// The UTC date (`YYYY-MM-DD`) its model reaches end of life; from that day the Agent
     /// goes to desk duty or retires, as `on_retire` says.
     pub retire_on: Option<String>,
@@ -534,7 +531,6 @@ impl Agent {
             budget: Budget::default(),
             max_concurrent: None,
             pool: None,
-            loadout: None,
             retire_on: None,
             on_retire: OnRetire::Desk,
             retire_warning_days: DEFAULT_RETIRE_WARNING_DAYS,
@@ -3073,14 +3069,10 @@ pub(crate) struct AgentDefinition {
     /// The one account pool its Runs draw from, when it is tied to one.
     #[schema(title = "Account pool", section = "limits", advanced)]
     pool: Option<String>,
-    /// The loadout its Runs get when their Mission names none: a `[loadout.<id>]` of the
-    /// catalog. Left empty, the loadout named for this Agent's codename, if there is one.
-    #[schema(
-        title = "Loadout",
-        section = "duties",
-        format = "record:loadouts",
-        advanced
-    )]
+    /// Ignored. An Agent is the persona and names no loadout: the charge that assigns a Mission
+    /// chooses its loadouts. The key is read so a record written before still loads.
+    #[schema(title = "Loadout (ignored)", section = "duties", advanced, deprecated)]
+    #[allow(dead_code)]
     loadout: Option<String>,
     /// When its Runs count as stuck.
     #[schema(title = "Watchdog", section = "limits", advanced)]
@@ -3556,10 +3548,6 @@ fn resolve_agent(
             .pool
             .clone()
             .or_else(|| base.as_ref().and_then(|agent| agent.pool.clone())),
-        loadout: definition
-            .loadout
-            .clone()
-            .or_else(|| base.as_ref().and_then(|agent| agent.loadout.clone())),
         retire_on: definition
             .retire_on
             .clone()
@@ -4635,34 +4623,21 @@ sources = {{ jira = \"GUA\" }}\n",
     }
 
     #[test]
-    fn an_agent_names_its_default_loadout_and_a_role_the_loadouts_it_accepts() {
+    fn an_agent_has_no_loadout_and_a_role_the_loadouts_it_accepts() {
         let directory = TestDirectory::new();
+        // A record written when an Agent could name a loadout still reads; the key is ignored.
         directory.write(
             "agents.toml",
             "[agent.007]\nloadout = \"review-tools\"\n[agent.008]\nextends = \"007\"\n\
-             [agent.009]\nextends = \"007\"\nloadout = \"read-only\"\n[agent.010]\n\
              [role.any]\npurpose = \"p\"\npolicy = \"x\"\n\
              [role.picky]\npurpose = \"p\"\npolicy = \"x\"\nloadouts = [\"read-only\"]\n\
              [role.none]\npurpose = \"p\"\npolicy = \"x\"\nloadouts = []\n",
         );
         let roster = Roster::read_dir(&directory.0).unwrap();
-        let default_of = |id: &str| roster.agent(None, id).unwrap().loadout.clone();
-        assert_eq!(default_of("007").as_deref(), Some("review-tools"));
-        assert_eq!(
-            default_of("008").as_deref(),
-            Some("review-tools"),
-            "extended"
-        );
-        assert_eq!(
-            default_of("009").as_deref(),
-            Some("read-only"),
-            "its own wins"
-        );
-        assert_eq!(
-            default_of("010"),
-            None,
-            "the codename's entry, if there is one"
-        );
+        assert!(roster.agent(None, "007").is_ok());
+        assert!(roster.agent(None, "008").is_ok());
+        let written = format!("{:?}", roster.agent(None, "007").unwrap());
+        assert!(!written.contains("review-tools"), "{written}");
         // A role that lists nothing accepts any; one that lists names accepts those only.
         assert!(roster.roles["any"].accepts_loadout("anything"));
         assert!(roster.roles["picky"].accepts_loadout("read-only"));

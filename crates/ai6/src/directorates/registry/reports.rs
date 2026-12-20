@@ -350,6 +350,14 @@ pub struct ReportAssessment {
     /// The Agent role a `mission` assessment of a Source item gives its first run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    /// The Agent a `mission` assessment of a Source item chose for its Mission, the persona that
+    /// does the work.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The catalog loadouts it chose, the tools the Mission is handed, in the order they combine;
+    /// an empty list is the choice of none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loadouts: Option<Vec<String>>,
 }
 
 impl ReportAssessment {
@@ -364,6 +372,8 @@ impl ReportAssessment {
             waits_for: None,
             until: None,
             role: None,
+            agent: None,
+            loadouts: None,
         }
     }
 }

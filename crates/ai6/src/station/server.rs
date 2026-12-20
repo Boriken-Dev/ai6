@@ -2579,7 +2579,7 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
                 state,
                 &operation_id,
                 &agent_id,
-                brief.data.loadout.as_deref(),
+                brief.data.loadouts_for_mission(),
             )
         });
         accounts::note_waiting(state, &brief.key(), &operation_id, waits.as_deref());
@@ -3022,7 +3022,7 @@ fn record_resumed_start(
     handler: &str,
     provider_id: &RunId,
     prompt: PromptRecord,
-    loadout: Option<RanLoadout>,
+    loadouts: Vec<RanLoadout>,
 ) -> bool {
     let Some(hold) = run_hold(state, mission_id) else {
         return true;
@@ -3037,8 +3037,8 @@ fn record_resumed_start(
         prompt,
     );
     let mut update = RunUpdate::default().started(start);
-    if let Some(loadout) = loadout {
-        update = update.loadout(loadout);
+    if !loadouts.is_empty() {
+        update = update.loadouts(loadouts);
     }
     if let Err(error) = state
         .intake
@@ -4720,8 +4720,8 @@ fn create_intake_mission(
             .reopen(mission_id.as_str(), agent_id, brief.prompt(), &digest)
             .map_err(|error| format!("could not queue the Mission's next run: {error:?}"))?;
         missions
-            .record_loadout(mission_id.as_str(), brief.data.loadout.as_deref())
-            .map_err(|error| format!("could not record the Mission's loadout: {error:?}"))?;
+            .record_loadouts(mission_id.as_str(), brief.data.loadouts_for_mission())
+            .map_err(|error| format!("could not record the Mission's loadouts: {error:?}"))?;
         return missions
             .record_name(
                 mission_id.as_str(),
@@ -4735,8 +4735,8 @@ fn create_intake_mission(
             .execute(mission_id.as_str(), Some(agent_id))
             .map_err(|error| format!("could not queue the Mission again: {error:?}"))?;
         missions
-            .record_loadout(mission_id.as_str(), brief.data.loadout.as_deref())
-            .map_err(|error| format!("could not record the Mission's loadout: {error:?}"))?;
+            .record_loadouts(mission_id.as_str(), brief.data.loadouts_for_mission())
+            .map_err(|error| format!("could not record the Mission's loadouts: {error:?}"))?;
         return missions
             .record_brief_digest(mission_id.as_str(), &digest)
             .map(drop)
@@ -4753,6 +4753,7 @@ fn create_intake_mission(
         }
         return Err(format!("Mission ID {mission_id} is already in use"));
     }
+    let note_operation = operation_id.clone();
     missions
         .create_marked(
             mission_id.clone(),
@@ -4764,8 +4765,8 @@ fn create_intake_mission(
         )
         .map_err(|error| format!("could not create Mission from brief: {error:?}"))?;
     missions
-        .record_loadout(mission_id.as_str(), brief.data.loadout.as_deref())
-        .map_err(|error| format!("could not record the Mission's loadout: {error:?}"))?;
+        .record_loadouts(mission_id.as_str(), brief.data.loadouts_for_mission())
+        .map_err(|error| format!("could not record the Mission's loadouts: {error:?}"))?;
     missions
         .record_name(
             mission_id.as_str(),
@@ -4800,6 +4801,7 @@ fn create_intake_mission(
     }
     let created = bona_fides::record_origin(state, &mut missions, mission_id.as_str(), brief);
     drop(missions);
+    loadout_run::note_assignment(state, mission_id.as_str(), &note_operation, &brief.data);
     if named && created.is_ok() {
         review::note_naming(state, mission_id.as_str());
     }
@@ -6242,8 +6244,8 @@ async fn start_mission(
             "a review runs only on this Station's own host",
         ));
     }
-    // The catalog entry the Run is handed: its Mission's, else its Agent's.
-    let loadout_key = credentials::loadout_key(mission.loadout.as_deref(), &agent);
+    // The catalog entries the Run is handed: the ones its Mission is assigned.
+    let loadouts = mission.loadouts.clone();
     // Before anything is opened for the Run: a Mission that cannot have what it is issued
     // waits with the reason, and an operator's fix lets it go on.
     let overlay_commands = !review
@@ -6252,18 +6254,18 @@ async fn start_mission(
     let issued = if review || trial.is_some() {
         None
     } else {
-        if let Err(reason) = credentials::loadout_ready(&state, &loadout_key) {
+        if let Err(reason) = credentials::loadout_ready(&state, &loadouts) {
             agents::note_waiting(&state, &mission, Some(reason.clone()));
             return Err(conflict(&reason));
         }
-        let (worker, worker_agent, worker_operation) = (
+        let (worker, worker_loadouts, worker_operation) = (
             state.clone(),
-            loadout_key.clone(),
+            loadouts.clone(),
             mission.operation_id.clone(),
         );
         let worker_environment = credentials::run_environment(
             &state,
-            &loadout_key,
+            &loadouts,
             mission.operation_id.as_deref(),
             &agent.env,
         );
@@ -6275,7 +6277,7 @@ async fn start_mission(
         let prepared = tokio::task::spawn_blocking(move || {
             overlay_desk::prepare_for(
                 &worker,
-                &worker_agent,
+                &worker_loadouts,
                 worker_operation.as_deref(),
                 &worker_environment,
                 &overlay_desk::Target {
@@ -6339,7 +6341,7 @@ async fn start_mission(
             },
             clearance: (!hosted_by_runner).then_some(clearance),
             review,
-            loadout: mission.loadout.as_deref(),
+            loadouts: &mission.loadouts,
             private: None,
         };
         match routes::choose_for_start(
@@ -6440,14 +6442,14 @@ async fn start_mission(
         Some(handler) if !wrapped => handler.program().ok().flatten(),
         _ => None,
     };
-    // What its Agent's loadout hands the harness: refused here, with the reason, when the handler
-    // cannot apply a part the loadout does not accept as unenforced.
+    // What its Mission's loadouts hand the harness: refused here, with the reason, when the
+    // handler cannot apply a part they do not accept as unenforced.
     let (run_loadout, ran_loadout) = if trial.is_some() {
-        (trials::sandbox(), None)
+        (trials::sandbox(), Vec::new())
     } else if review || held_to_reading {
         (
             crate::directorates::section_00::loadout::RunLoadout::default(),
-            None,
+            Vec::new(),
         )
     } else {
         match loadout_run::issue(
@@ -6607,7 +6609,7 @@ async fn start_mission(
     initial_context.extend(request.initial_context);
     let configured = credentials::run_environment(
         &state,
-        &loadout_key,
+        &loadouts,
         mission.operation_id.as_deref(),
         &agent.env,
     );
@@ -7460,8 +7462,8 @@ async fn start_mission(
     if let Some(account) = accounts::held(&state, &mission_id) {
         new_run = new_run.account(account);
     }
-    if let Some(ran) = ran_loadout.clone() {
-        new_run = new_run.loadout(ran);
+    if !ran_loadout.is_empty() {
+        new_run = new_run.loadouts(ran_loadout.clone());
     }
     if let Some(brief) = brief_claim(&state, &mission_id) {
         new_run = new_run.brief(brief);
@@ -7716,7 +7718,7 @@ fn resume_route(
         },
         clearance: (!on_runner).then_some(agent.clearance.as_str()),
         review: vetting::is_review_mission(mission),
-        loadout: mission.loadout.as_deref(),
+        loadouts: &mission.loadouts,
         private: None,
     };
     let last_account = state
@@ -7781,7 +7783,7 @@ async fn resume_mission(
         Some(on) => unrouted_agent.on_route(&on.route),
         None => unrouted_agent.clone(),
     };
-    let resume_loadout_key = credentials::loadout_key(mission.loadout.as_deref(), &resume_agent);
+    let resume_loadouts = mission.loadouts.clone();
     let _reservation = if state
         .runs
         .lock()
@@ -7839,7 +7841,7 @@ async fn resume_mission(
                 operation.working_directory.clone(),
                 credentials::run_environment(
                     &state,
-                    &resume_loadout_key,
+                    &resume_loadouts,
                     mission.operation_id.as_deref(),
                     &resume_agent.env,
                 ),
@@ -7999,11 +8001,10 @@ async fn resume_mission(
     let mut resumed_context = None;
     let mut resumed_theater_environment = None;
     if !review && reattach.is_none() {
-        credentials::loadout_ready(&state, &resume_loadout_key)
-            .map_err(|reason| conflict(&reason))?;
-        let (worker, worker_agent, worker_operation) = (
+        credentials::loadout_ready(&state, &resume_loadouts).map_err(|reason| conflict(&reason))?;
+        let (worker, worker_loadouts, worker_operation) = (
             state.clone(),
-            resume_loadout_key.clone(),
+            resume_loadouts.clone(),
             mission.operation_id.clone(),
         );
         let commands = !held_to_reading
@@ -8029,7 +8030,7 @@ async fn resume_mission(
         let delivered = tokio::task::spawn_blocking(move || {
             let issued = overlay_desk::prepare_for(
                 &worker,
-                &worker_agent,
+                &worker_loadouts,
                 worker_operation.as_deref(),
                 &worker_environment,
                 &overlay_desk::Target {
@@ -8150,11 +8151,12 @@ async fn resume_mission(
                 .map_err(provider_error)?,
         )),
     };
-    // A harness started again is handed its Agent's loadout again; one still running keeps what it has.
+    // A harness started again is handed its Mission's loadouts again; one still running keeps
+    // what it has.
     let (resumed_loadout, resumed_ran) = if review || held_to_reading || reattach.is_some() {
         (
             crate::directorates::section_00::loadout::RunLoadout::default(),
-            None,
+            Vec::new(),
         )
     } else {
         let issued = loadout_run::issue(
@@ -13437,7 +13439,7 @@ queue = 1
             "mock-agent",
             &RunId::try_new("provider-id-1").unwrap(),
             PromptRecord::new("go on", 100),
-            None,
+            Vec::new(),
         );
 
         // The resume is told it lost the Run, so it starts no pump; the status write says the
@@ -16687,6 +16689,7 @@ handler = \"mock-agent\"
                 .reference(item.id.clone()),
         );
         let mission_id = format!("loadout-env-{}", std::process::id());
+        brief.data.loadouts = Some(vec!["007".to_owned()]);
         create_intake_mission(
             &state,
             &brief,
@@ -18030,10 +18033,11 @@ handler = \"mock-agent\"
                 .build(),
         );
         assert!(!state.station.credentials.has_catalog());
-        let brief: Brief = serde_json::from_value(serde_json::json!({
+        let mut brief: Brief = serde_json::from_value(serde_json::json!({
             "title": "Look", "id": "bare", "operation": "G", "agent": "007",
         }))
         .unwrap();
+        brief.data.loadouts = Some(vec!["007".to_owned()]);
         create_intake_mission(
             &state,
             &brief,
@@ -18102,12 +18106,11 @@ handler = \"mock-agent\"
             .missions
             .lock()
             .unwrap()
-            .get("mission-1")
-            .unwrap()
-            .clone();
+            .record_loadouts("mission-1", &["007".to_owned()])
+            .unwrap();
         let agent = state.roster.agent(Some("G"), "007").unwrap();
         let mut environment =
-            credentials::run_environment(&state, &agent.id, Some("G"), &agent.env);
+            credentials::run_environment(&state, &mission.loadouts, Some("G"), &agent.env);
         assert!(!environment.contains_key("GH_TOKEN"));
         environment.insert("jira_token".to_owned(), "personal-fixture".to_owned());
         credentials::issue(
@@ -18190,6 +18193,7 @@ handler = \"mock-recorder\"
             .loadouts(credential_loadouts())
             .build();
         let mut mission = mission_state(&state, "mission-1");
+        mission.loadouts = vec!["007".to_owned()];
         let agent = state.roster.agent(Some("G"), "007").unwrap();
         let run_environment = |mission: &Mission| {
             let mut environment = BTreeMap::new();
@@ -18233,6 +18237,12 @@ handler = \"mock-recorder\"
                 Some("007".to_owned()),
                 None,
             )
+            .unwrap();
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .record_loadouts(&mission_id, &["007".to_owned()])
             .unwrap();
         state.station = state
             .station
@@ -18392,6 +18402,12 @@ handler = \"mock-recorder\"
                 None,
             )
             .unwrap();
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .record_loadouts(&mission_id, &["007".to_owned()])
+            .unwrap();
         state.station = state
             .station
             .clone()
@@ -18520,6 +18536,12 @@ handler = \"mock-recorder\"
                 Some("007".to_owned()),
                 None,
             )
+            .unwrap();
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .record_loadouts(&mission_id, &["007".to_owned()])
             .unwrap();
         let catalog = || -> crate::directorates::q::LoadoutCatalog {
             crate::directorates::q::LoadoutCatalog::from_text(
@@ -19539,6 +19561,12 @@ handler = \"mock-recorder\"
             .into_builder()
             .loadouts(credential_loadouts())
             .build();
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .record_loadouts("mission-1", &["007".to_owned()])
+            .unwrap();
         // The harness says how long its credential is, never what it is.
         let script = "echo \"forge ${#FORGE_TOKEN}\"; echo \"release ${RELEASE_TOKEN:-absent}\"; \
                       sleep 0.2";

@@ -408,7 +408,7 @@ fn open(
             refuses: &refuses,
             clearance: None,
             review: false,
-            loadout: None,
+            loadouts: &charge.settings.loadouts,
             private: None,
         };
         let (route, _) = routes::for_conversation(state, operation, &agent, None, &place)?;
@@ -441,12 +441,8 @@ fn open(
         .get(),
     );
     let resume = previous.filter(|(ran_on, _)| *ran_on == handler);
-    let mut environment = credentials::run_environment(
-        state,
-        &credentials::loadout_key(None, &agent),
-        operation,
-        &agent.env,
-    );
+    let mut environment =
+        credentials::run_environment(state, &charge.settings.loadouts, operation, &agent.env);
     if let Some(on) = &on {
         environment.extend(on.route.env.values().clone());
     }
@@ -458,6 +454,7 @@ fn open(
         },
         &agent,
         on.as_ref(),
+        &charge.settings.loadouts,
         Site {
             resuming: resume.is_some(),
             on_station: true,
@@ -936,7 +933,7 @@ fn route_check(
         refuses: &refuses,
         clearance: None,
         review: false,
-        loadout: None,
+        loadouts: &charge.settings.loadouts,
         private: None,
     };
     let (_, stayed) =

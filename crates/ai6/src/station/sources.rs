@@ -771,12 +771,14 @@ fn take_batch(
 
 /// The roles an item decided `mission` is queued with: its assessment's, else the Operation's.
 fn assessed_roles<'a>(report: &'a Report, intake: &Intake<'a>) -> IntakeRoles<'a> {
+    let assessment = report.assessment.as_ref();
     IntakeRoles::new(
-        report
-            .assessment
-            .as_ref()
-            .and_then(|assessment| assessment.role.as_deref()),
+        assessment.and_then(|assessment| assessment.role.as_deref()),
         intake.role,
+    )
+    .assigned(
+        assessment.and_then(|assessment| assessment.agent.as_deref()),
+        assessment.and_then(|assessment| assessment.loadouts.as_deref()),
     )
 }
 

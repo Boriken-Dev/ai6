@@ -75,6 +75,12 @@ fn overlay_state(root: &Path, dir: &Path, clearance: &str, mission: &str) -> Dae
         )
         .unwrap();
     state
+        .missions
+        .lock()
+        .unwrap()
+        .record_loadouts(mission, &["007".to_owned()])
+        .unwrap();
+    state
 }
 
 fn tools(root: &Path) -> std::path::PathBuf {
@@ -253,6 +259,12 @@ async fn a_tampered_store_keeps_the_mission_waiting_with_the_reason_and_no_harne
             Some("007".to_owned()),
             None,
         )
+        .unwrap();
+    state
+        .missions
+        .lock()
+        .unwrap()
+        .record_loadouts(&second, &["007".to_owned()])
         .unwrap();
     let refused = start(&state, &second).await.err().unwrap();
     assert!(
@@ -440,6 +452,12 @@ mod theater {
                 Some("007".to_owned()),
                 None,
             )
+            .unwrap();
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .record_loadouts(mission, &["007".to_owned()])
             .unwrap();
     }
 

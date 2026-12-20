@@ -281,19 +281,36 @@ pub(super) fn refresh_queued(brief: &mut Brief, existing: Brief, roles: IntakeRo
         .map(str::to_owned)
         .or_else(|| existing.role.clone())
         .or_else(|| roles.default.map(str::to_owned));
-    if fingerprint_of(&existing) == fingerprint_of(brief) && existing.role == role {
+    // The Agent and the loadouts the charge chose, else the ones the queued brief has.
+    let agent = roles
+        .agent
+        .map(str::to_owned)
+        .or_else(|| existing.agent.clone());
+    let assigned = roles
+        .loadouts
+        .map(<[String]>::to_vec)
+        .or_else(|| existing.data.assigned_loadouts.clone());
+    if fingerprint_of(&existing) == fingerprint_of(brief)
+        && existing.role == role
+        && existing.agent == agent
+        && existing.data.assigned_loadouts == assigned
+    {
         return Ingest::Unchanged;
     }
     brief.created = existing.created;
     brief.handle = existing.handle;
     brief.priority = existing.priority;
-    brief.agent = existing.agent;
+    brief.agent = agent;
+    brief.data.loadouts = existing.data.loadouts;
+    brief.data.assigned_loadouts = assigned;
     brief.role = role;
     Ingest::Updated
 }
 
-/// The Agent role a queued Source item's brief takes: the one its assessment names, else the one
-/// the queued brief already has, else the Operation's default for intake.
+/// What a queued Source item's brief takes from the charge's assessment: the Agent role the
+/// assessment names, else the one the queued brief already has, else the Operation's default for
+/// intake; and the Agent and the loadouts the assessment chose, which the queued brief keeps when
+/// it chose none.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct IntakeRoles<'a> {
@@ -301,12 +318,40 @@ pub struct IntakeRoles<'a> {
     pub assessed: Option<&'a str>,
     /// The Operation's `intake_role`, for an item nothing else names a role for.
     pub default: Option<&'a str>,
+    /// The Agent the `mission` assessment chose for the item's Mission.
+    pub agent: Option<&'a str>,
+    /// The catalog loadouts the `mission` assessment chose, in the order they combine; an empty
+    /// list is the choice of none.
+    pub loadouts: Option<&'a [String]>,
 }
 
 impl<'a> IntakeRoles<'a> {
     /// The roles of an item assessed as `assessed` in an Operation whose default is `default`.
     pub fn new(assessed: Option<&'a str>, default: Option<&'a str>) -> Self {
-        Self { assessed, default }
+        Self {
+            assessed,
+            default,
+            agent: None,
+            loadouts: None,
+        }
+    }
+
+    /// These with the Agent and the loadouts the item's assessment chose.
+    #[must_use]
+    pub fn assigned(mut self, agent: Option<&'a str>, loadouts: Option<&'a [String]>) -> Self {
+        self.agent = agent;
+        self.loadouts = loadouts;
+        self
+    }
+
+    /// Gives a first brief the Agent and the loadouts the assessment chose.
+    pub(crate) fn assign(self, brief: &mut Brief) {
+        if let Some(agent) = self.agent {
+            brief.agent = Some(agent.to_owned());
+        }
+        if let Some(loadouts) = self.loadouts {
+            brief.data.assigned_loadouts = Some(loadouts.to_vec());
+        }
     }
 
     /// The role of a brief no queued one is there for.
@@ -504,6 +549,7 @@ impl SourceStore for FileRegistry {
     ) -> io::Result<Ingest> {
         let mut brief = source_brief(operation, provider, item, &self.current_limits().sources);
         brief.role = roles.first();
+        roles.assign(&mut brief);
         brief.validate()?;
         let _lock = self.lock()?;
         brief.enter_as(self.allot_locked(&source_entry(operation, provider, item))?);

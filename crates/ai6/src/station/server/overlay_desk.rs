@@ -1,5 +1,5 @@
-//! What a Mission's start and resume ask of the overlays: what its Agent's loadout and its
-//! Operation issue, and reporting what was delivered.
+//! What a Mission's start and resume ask of the overlays: what its loadouts and its Operation
+//! issue, and reporting what was delivered.
 
 use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
@@ -9,16 +9,17 @@ use crate::directorates::q::overlays::{IssuedDigest, OverlayRecord};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::overlays::{self, Delivered, Fit, Prepared, Request, Site};
 
-/// The overlays a Run handed the loadout entry `loadout` in `operation` is issued, fetched and verified, or why it
-/// cannot start. `None` when none is issued. Blocks on the store and on a fetch.
+/// The overlays a Run assigned the loadout entries `loadouts` in `operation` is issued, fetched
+/// and verified, or why it cannot start. `None` when none is issued. Blocks on the store and on a
+/// fetch.
 pub(super) fn prepare(
     state: &DaemonState,
-    loadout: &str,
+    loadouts: &[String],
     operation: Option<&str>,
 ) -> Result<Option<Prepared>, String> {
     let catalog = state.station.credentials.catalog();
     let loadout: Vec<String> = catalog
-        .and_then(|catalog| catalog.entry(loadout).ok())
+        .and_then(|catalog| catalog.combine(loadouts).ok().flatten())
         .map(|loadout| loadout.overlay_names().to_vec())
         .unwrap_or_default();
     let added: Vec<String> = operation
@@ -66,12 +67,12 @@ pub(super) struct Target<'a> {
 /// error is what the Mission waits with.
 pub(super) fn prepare_for(
     state: &DaemonState,
-    loadout: &str,
+    loadouts: &[String],
     operation: Option<&str>,
     environment: &BTreeMap<String, String>,
     target: &Target<'_>,
 ) -> Result<Option<(Prepared, Fit)>, String> {
-    let Some(prepared) = prepare(state, loadout, operation)? else {
+    let Some(prepared) = prepare(state, loadouts, operation)? else {
         return Ok(None);
     };
     let site = site_of(state, target.theater, target.here)?;

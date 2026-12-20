@@ -1976,6 +1976,17 @@ mod tests {
             .unwrap();
     }
 
+    /// [`create_mission`] with the catalog loadout `007` assigned to it, as its charge would.
+    fn create_mission_with_loadout(state: &DaemonState, id: &str) {
+        create_mission(state, id);
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .record_loadouts(id, &["007".to_owned()])
+            .unwrap();
+    }
+
     fn abandon(state: &DaemonState, id: &str) {
         state
             .missions
@@ -2700,7 +2711,7 @@ pool = "nowhere"
             refuses: &|_| None,
             clearance: None,
             review: false,
-            loadout: None,
+            loadouts: &[],
             private: None,
         };
         let reason = routes::choose(&state, Some("G"), &agent, &place).unwrap_err();
@@ -2736,11 +2747,17 @@ priority = 1
     ) -> Result<Option<String>, String> {
         let (state, _now) = routed_state(root, operation, agents, loadouts);
         let agent = state.roster.agent(Some("G"), "007").unwrap();
+        // The charge's assignment names the loadout the document declares for the work.
+        let assigned: Vec<String> = loadouts
+            .contains("[loadout.007]")
+            .then(|| "007".to_owned())
+            .into_iter()
+            .collect();
         let place = routes::Place {
             refuses: &|_| None,
             clearance: None,
             review: false,
-            loadout: None,
+            loadouts: &assigned,
             private: None,
         };
         routes::choose(&state, Some("G"), &agent, &place).map(|on| on.route.model)
@@ -2755,7 +2772,7 @@ priority = 1
             refuses: &|_| None,
             clearance: None,
             review: false,
-            loadout: None,
+            loadouts: &[],
             private: None,
         };
         let pick = || {
@@ -2890,7 +2907,7 @@ priority = 1
             refuses: &|_| None,
             clearance: None,
             review: false,
-            loadout: None,
+            loadouts: &[],
             private: routes::conversation_privacy(&state),
         };
         routes::for_conversation(&state, None, &agent, None, &place).map(|(on, _)| on.route.model)
@@ -2917,7 +2934,7 @@ priority = 1
             refuses: &|_| None,
             clearance: None,
             review: false,
-            loadout: None,
+            loadouts: &[],
             private: routes::conversation_privacy(&state),
         };
         let reason = routes::for_conversation(&state, None, &agent, None, &place).unwrap_err();
@@ -3205,7 +3222,7 @@ secret = "history-codex-b"
             refuses: &|_| None,
             clearance: None,
             review: false,
-            loadout: None,
+            loadouts: &[],
             private: None,
         };
         let one = crate::directorates::m::roster::RouteRef::new(
@@ -3294,7 +3311,7 @@ secret = "history-codex-b"
             let root = tempfile::tempdir().unwrap();
             let (state, _now, _) = pooled_state(root.path(), "", "", &loadouts);
             declare(&state);
-            create_mission(&state, mission);
+            create_mission_with_loadout(&state, mission);
             state
                 .missions
                 .lock()
@@ -3359,7 +3376,7 @@ secret = "history-codex-b"
             ),
         );
         declare(&state);
-        create_mission(&state, "pooled-env");
+        create_mission_with_loadout(&state, "pooled-env");
         start_mission_by_id(&state, "pooled-env").await;
         wait_for_done(&state, "pooled-env").await;
         let (_, _, environment, _) = calls("pooled-env").remove(0);

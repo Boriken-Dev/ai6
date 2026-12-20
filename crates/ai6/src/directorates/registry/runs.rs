@@ -650,10 +650,11 @@ pub struct RunRecord {
     /// that predates it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restrictions: Option<Vec<Restriction>>,
-    /// The catalog loadout the Run was handed at launch, with the revision of it the Run was
-    /// handed then. Absent on a record that predates it, and on a Run handed none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub loadout: Option<RanLoadout>,
+    /// The catalog loadouts the Run was handed at launch, in the order they combined, each with
+    /// the revision of it the Run was handed then. Empty on a record that predates it, and on a
+    /// Run handed none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loadouts: Vec<RanLoadout>,
     /// The brief claim the Run works under. A write to the Run is refused once the brief is
     /// claimed again, by this Station or another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1172,7 +1173,7 @@ pub struct NewRun {
     start: Option<RunStart>,
     ran_on: Option<RanOn>,
     restrictions: Option<Vec<Restriction>>,
-    loadout: Option<RanLoadout>,
+    loadouts: Vec<RanLoadout>,
     pub(super) brief: Option<BriefGeneration>,
 }
 
@@ -1202,7 +1203,7 @@ impl NewRun {
             start: None,
             ran_on: None,
             restrictions: None,
-            loadout: None,
+            loadouts: Vec::new(),
             brief: None,
         }
     }
@@ -1273,9 +1274,9 @@ impl NewRunBuilder {
         self
     }
 
-    /// Records the catalog loadout, and its revision, the Run is handed at launch.
-    pub fn loadout(mut self, loadout: RanLoadout) -> Self {
-        self.0.loadout = Some(loadout);
+    /// Records the catalog loadouts, and their revisions, the Run is handed at launch.
+    pub fn loadouts(mut self, loadouts: Vec<RanLoadout>) -> Self {
+        self.0.loadouts = loadouts;
         self
     }
 
@@ -1368,7 +1369,7 @@ pub struct RunUpdate {
     ended_by: Option<RunEnd>,
     last_activity_at: Option<f64>,
     brief: Option<BriefGeneration>,
-    loadout: Option<RanLoadout>,
+    loadouts: Option<Vec<RanLoadout>>,
 }
 
 impl RunUpdate {
@@ -1379,9 +1380,9 @@ impl RunUpdate {
         self
     }
 
-    /// Records the catalog loadout, and its revision, a harness started again is handed.
-    pub fn loadout(mut self, loadout: RanLoadout) -> Self {
-        self.loadout = Some(loadout);
+    /// Records the catalog loadouts, and their revisions, a harness started again is handed.
+    pub fn loadouts(mut self, loadouts: Vec<RanLoadout>) -> Self {
+        self.loadouts = Some(loadouts);
         self
     }
 
@@ -1767,7 +1768,7 @@ pub(super) fn opened(new: NewRun, ttl: Duration, now: f64, term: u64) -> RunReco
         starts: new.start.into_iter().collect(),
         ran_on: new.ran_on,
         restrictions: new.restrictions,
-        loadout: new.loadout,
+        loadouts: new.loadouts,
         brief: new.brief,
     }
 }
@@ -1844,8 +1845,8 @@ pub(super) fn apply_fenced(
     if let Some(brief) = update.brief {
         record.brief = Some(brief);
     }
-    if let Some(loadout) = update.loadout {
-        record.loadout = Some(loadout);
+    if let Some(loadouts) = update.loadouts {
+        record.loadouts = loadouts;
     }
     if let Some(provider) = update.provider_id {
         record.provider_id = Some(provider);

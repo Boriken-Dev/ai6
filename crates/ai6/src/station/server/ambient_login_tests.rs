@@ -56,6 +56,7 @@ fn issue(state: &DaemonState, mission: &str, on: &OnRoute) -> Result<(), String>
         },
         &agent,
         Some(on),
+        &[],
         HERE,
         &mut BTreeMap::new(),
     )

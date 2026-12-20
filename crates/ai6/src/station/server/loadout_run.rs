@@ -9,6 +9,7 @@ use crate::AgentEvent;
 use crate::TimelineDetailKey;
 use crate::directorates::m::mission::Mission;
 use crate::directorates::m::roster::Agent;
+use crate::directorates::registry::brief_data::BriefData;
 use crate::directorates::registry::runs::RanLoadout;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::agent::{AgentHandler, clearance_runs_commands};
@@ -53,15 +54,15 @@ pub(super) fn decide(
 pub(super) struct Issued {
     /// What the harness is handed.
     pub(super) loadout: RunLoadout,
-    /// The catalog entry the Run was handed, at the revision it held, for the Run's record;
-    /// `None` when no entry applies to it.
-    pub(super) ran: Option<RanLoadout>,
+    /// Each catalog entry the Run was handed, in the order they combined, at the revision it
+    /// held, for the Run's record; empty when its Mission is assigned none.
+    pub(super) ran: Vec<RanLoadout>,
 }
 
-/// The loadout of a Run of `agent`: the catalog entry its Mission names (`asked`), else the
-/// Agent's own, refused with the reason when no such entry is declared, when the Mission's role
-/// does not accept it, or when its handler cannot apply a part the loadout does not accept as
-/// unenforced. Reports each part it accepts as unenforced to the log and the timeline.
+/// The loadout of a Run: the catalog entries its Mission is assigned, combined in the order
+/// listed. Refused with the reason when an entry is not declared, when two conflict, when the
+/// Mission's role does not accept one, or when its handler cannot apply a part they do not accept
+/// as unenforced. Reports each part it accepts as unenforced to the log and the timeline.
 pub(super) fn issue(
     state: &DaemonState,
     mission: &Mission,
@@ -71,39 +72,49 @@ pub(super) fn issue(
 ) -> Result<Issued, String> {
     let mission_id = mission.mission_id.as_str();
     let operation = mission.operation_id.as_deref();
-    let asked = mission.loadout.as_deref();
     let Some(catalog) = state.station.credentials.catalog() else {
-        return match asked {
+        return match mission.loadouts.first() {
             Some(asked) => Err(format!(
-                "the loadout {asked:?} its brief names is not declared on this Station"
+                "the loadout {asked:?} its assignment names is not declared on this Station"
             )),
             None => Ok(Issued::default()),
         };
     };
-    let loadout = catalog
-        .resolve(asked, &agent.id, agent.loadout.as_deref())
-        .map_err(|error| format!("the loadout of Agent {:?}: {error}", agent.id))?;
-    let Some(loadout) = loadout else {
+    let entries = catalog
+        .resolve(&mission.loadouts)
+        .map_err(|error| format!("the loadouts of Mission {mission_id:?}: {error}"))?;
+    if entries.is_empty() {
         return Ok(Issued::default());
-    };
+    }
     if let Some(role) = mission.role_id.as_deref()
         && let Ok(role) = state.roster.role(role)
-        && !role.accepts_loadout(loadout.id())
+        && let Some(refused) = entries
+            .iter()
+            .find(|entry| !role.accepts_loadout(entry.id()))
     {
         return Err(format!(
             "role {:?} does not accept the loadout {:?}",
             role.id,
-            loadout.id()
+            refused.id()
         ));
     }
-    let id = loadout.id();
+    let combined = catalog
+        .combine(&mission.loadouts)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| "no loadout".to_owned())?;
+    let id = combined.id();
     let declared = catalog
-        .run_loadout(loadout)
+        .run_loadout(&combined)
         .map_err(|error| format!("the loadout {id:?}: {error}"))?;
-    let ran = catalog
-        .revision(loadout)
-        .map(|revision| RanLoadout::new(id, revision))
-        .map_err(|error| format!("the loadout {id:?}: {error}"))?;
+    let ran = entries
+        .iter()
+        .map(|entry| {
+            catalog
+                .revision(entry)
+                .map(|revision| RanLoadout::new(entry.id(), revision))
+                .map_err(|error| format!("the loadout {:?}: {error}", entry.id()))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     let support = handler
         .map(|handler| handler.loadout_support())
         .transpose()
@@ -142,8 +153,103 @@ pub(super) fn issue(
     }
     Ok(Issued {
         loadout: decided.loadout,
-        ran: Some(ran),
+        ran,
     })
+}
+
+/// Why the Agent and the loadouts a charge chose for a Mission of `operation` cannot be assigned:
+/// the Agent is not on the roster, a loadout is not declared on this Station, two of them
+/// conflict (the reason names both and the item), or the Mission's `role` (else the Operation's
+/// intake role) does not accept one (the reason names the role). The Station checks again when
+/// the Run starts.
+pub(super) fn check_assignment(
+    state: &DaemonState,
+    operation: &str,
+    role: Option<&str>,
+    agent: Option<&str>,
+    loadouts: Option<&[String]>,
+) -> Result<(), String> {
+    if let Some(agent) = agent {
+        state
+            .roster
+            .agent(Some(operation), agent)
+            .map_err(|_| format!("no Agent {agent:?} is on the roster"))?;
+    }
+    let Some(loadouts) = loadouts.filter(|loadouts| !loadouts.is_empty()) else {
+        return Ok(());
+    };
+    let Some(catalog) = state.station.credentials.catalog() else {
+        return Err(format!(
+            "the loadout {:?} is not declared on this Station",
+            loadouts[0]
+        ));
+    };
+    catalog
+        .combine(loadouts)
+        .map_err(|error| error.to_string())?;
+    let role = role.map(str::to_owned).or_else(|| {
+        state
+            .roster
+            .operation(operation)
+            .ok()
+            .and_then(|operation| operation.intake_role.clone())
+    });
+    if let Some(role) = role
+        && let Ok(role) = state.roster.role(&role)
+        && let Some(refused) = loadouts.iter().find(|name| !role.accepts_loadout(name))
+    {
+        return Err(format!(
+            "role {:?} does not accept the loadout {refused:?}",
+            role.id
+        ));
+    }
+    Ok(())
+}
+
+/// The timeline action written when the charge assigned loadouts other than the ones the
+/// Mission's creator asked for.
+pub(super) const LOADOUTS_ASSIGNED: &str = "loadouts-assigned";
+
+/// Writes on the Mission's timeline what the charge assigned, when that differs from what the
+/// person who made the Mission asked for: the request is only a request, and the choice the
+/// Mission runs with is never left unsaid.
+pub(super) fn note_assignment(
+    state: &DaemonState,
+    mission_id: &str,
+    operation: &str,
+    data: &BriefData,
+) {
+    let Some(assigned) = &data.assigned_loadouts else {
+        return;
+    };
+    let asked = data.loadouts.as_deref().unwrap_or_default();
+    if assigned.as_slice() == asked {
+        return;
+    }
+    let list = |names: &[String]| {
+        if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
+    let reason = format!(
+        "the charge assigned the loadouts [{}]; the Mission asked for [{}]",
+        list(assigned),
+        list(asked)
+    );
+    let event = TimelineEvent::new(
+        "mission",
+        LOADOUTS_ASSIGNED,
+        operation,
+        state.clock.now() as f64,
+    )
+    .station(state.station_id.clone())
+    .mission(mission_id)
+    .detail(TimelineDetailKey::Reason, reason);
+    if let Err(error) = state.intake.record_event(&event) {
+        tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
+    }
 }
 
 /// What a handler's event says of a granted MCP server that did not attach.
@@ -352,18 +458,24 @@ mod tests {
         assert_eq!(told.kind, SERVER_OPTIONAL_MISSING);
     }
 
+    // The Agent's record still carries the `loadout` key it once had: it reads, and means nothing.
     const AGENTS: &str = "[role.writer]\npurpose = \"Writes\"\npolicy = \"Write it.\"\n\
          [agent.007]\nhandler = \"mock-verdict\"\nmodel = \"clear\"\nroles = [\"writer\"]\n\
          loadout = \"review-tools\"\n";
 
     const CATALOG: &str = "[loadout.review-tools]\nenv = { REVIEW = \"1\" }\n\
-         [loadout.read-only]\nenv = { READ_ONLY = \"1\" }\n";
+         [loadout.read-only]\nenv = { READ_ONLY = \"1\" }\n\
+         [loadout.locked]\nsandbox = \"tight\"\n\
+         [loadout.writable]\nsandbox = \"wide\"\n\
+         [sandbox.tight]\nread_only = [\"$WORKTREE\"]\n\
+         [sandbox.wide]\nread_write = [\"$WORKTREE\"]\n";
 
-    /// A Station with `CATALOG` and the brief `id`, which names `loadout`, filed and queued.
+    /// A Station with `CATALOG` and the brief `id`, which asks for the loadouts `asked` and which
+    /// the charge assigned `assigned` (`None`: no charge decided), filed and queued.
     fn queued(
         root: &std::path::Path,
         agents: &str,
-        (id, loadout): (&str, Option<&str>),
+        (id, asked, assigned): (&str, &[&str], Option<&[&str]>),
     ) -> (DaemonState, String) {
         let mut state = empty_book(root, agents);
         state.station = state
@@ -378,16 +490,19 @@ mod tests {
                 .unwrap(),
             )
             .build();
+        let names =
+            |list: &[&str]| -> Vec<String> { list.iter().map(|name| (*name).to_owned()).collect() };
         let mut brief = pinned_brief(&format!("loadout-{id}-{}", std::process::id()), &[]);
         brief.role = Some("writer".to_owned());
-        brief.data.loadout = loadout.map(str::to_owned);
+        brief.data.loadouts = (!asked.is_empty()).then(|| names(asked));
+        brief.data.assigned_loadouts = assigned.map(names);
         state.intake.submit_brief(&brief).unwrap();
         schedule_intake_once(&state);
         (state, brief.key())
     }
 
     #[tokio::test]
-    async fn a_run_records_the_loadout_revision_it_launched_with() {
+    async fn a_run_records_every_loadout_revision() {
         let root = tempfile::tempdir().unwrap();
         let catalog = crate::directorates::q::LoadoutCatalog::from_text(
             crate::bootstrap::format::Format::Toml,
@@ -395,30 +510,95 @@ mod tests {
         )
         .unwrap();
         let revision = |id: &str| catalog.revision(catalog.entry(id).unwrap()).unwrap();
-        for (id, named, expected) in [
-            ("named", Some("read-only"), "read-only"),
-            ("default", None, "review-tools"),
-        ] {
+        let ran = |ids: &[&str]| -> Vec<RanLoadout> {
+            ids.iter()
+                .map(|id| RanLoadout::new(*id, revision(id)))
+                .collect()
+        };
+        // A case's name, what the Mission asks for, the charge's assignment, and what runs.
+        type Case = (
+            &'static str,
+            &'static [&'static str],
+            Option<&'static [&'static str]>,
+            &'static [&'static str],
+        );
+        let cases: [Case; 5] = [
+            // What the Mission asked for, with no charge deciding, is what it runs with.
+            ("asked", &["read-only"], None, &["read-only"]),
+            // Several, in the order listed, each recorded with its own revision.
+            (
+                "several",
+                &["review-tools", "read-only"],
+                None,
+                &["review-tools", "read-only"],
+            ),
+            // The charge's assignment is what runs, whatever was asked.
+            (
+                "assigned",
+                &["review-tools"],
+                Some(&["read-only"]),
+                &["read-only"],
+            ),
+            // An assignment of none is none: the Agent's old `loadout` key gives nothing.
+            ("none", &["review-tools"], Some(&[]), &[]),
+            ("unasked", &[], None, &[]),
+        ];
+        for (id, asked, assigned, expected) in cases {
             let directory = root.path().join(id);
             std::fs::create_dir_all(&directory).unwrap();
-            let (state, key) = queued(&directory, AGENTS, (id, named));
+            let (state, key) = queued(&directory, AGENTS, (id, asked, assigned));
+            let kept: Vec<String> = expected.iter().map(|name| (*name).to_owned()).collect();
             assert_eq!(
-                super::super::tests::mission_state(&state, &key)
-                    .loadout
-                    .as_deref(),
-                named,
-                "the Mission keeps the name its brief gave"
+                super::super::tests::mission_state(&state, &key).loadouts,
+                kept,
+                "{id}: the Mission keeps what it is assigned"
             );
             schedule_queued_once(&state).await;
             wait_for_verifying(&state, &key).await;
             let run = state.intake.latest_run(&key).unwrap().unwrap();
             assert_eq!(
-                run.loadout,
-                Some(RanLoadout::new(expected, revision(expected))),
-                "{id}: the Run says which entry, at which revision, it was handed"
+                run.loadouts,
+                ran(expected),
+                "{id}: the Run says which entries, at which revisions, it was handed"
             );
         }
         assert_ne!(revision("read-only"), revision("review-tools"));
+    }
+
+    #[tokio::test]
+    async fn a_choice_that_differs_from_the_request_is_written_on_the_timeline() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, _) = queued(
+            root.path(),
+            AGENTS,
+            ("differs", &["review-tools"], Some(&["read-only"])),
+        );
+        let events = state.intake.timeline_events("G").unwrap();
+        let noted: Vec<String> = events
+            .iter()
+            .filter(|event| event.action == LOADOUTS_ASSIGNED)
+            .filter_map(|event| event.detail.get(TimelineDetailKey::Reason).cloned())
+            .collect();
+        assert_eq!(noted.len(), 1, "{events:?}");
+        assert!(
+            noted[0].contains("read-only") && noted[0].contains("review-tools"),
+            "{noted:?}"
+        );
+        // The request itself is not a choice: nothing is said when the two agree.
+        let other = tempfile::tempdir().unwrap();
+        let (state, _) = queued(
+            other.path(),
+            AGENTS,
+            ("agrees", &["read-only"], Some(&["read-only"])),
+        );
+        assert!(
+            state
+                .intake
+                .timeline_events("G")
+                .unwrap()
+                .iter()
+                .all(|event| event.action != LOADOUTS_ASSIGNED)
+        );
     }
 
     #[tokio::test]
@@ -428,7 +608,15 @@ mod tests {
             "policy = \"Write it.\"\n",
             "policy = \"Write it.\"\nloadouts = [\"review-tools\"]\n",
         );
-        let (state, key) = queued(root.path(), &agents, ("refused", Some("read-only")));
+        let (state, key) = queued(
+            root.path(),
+            &agents,
+            (
+                "refused",
+                &["review-tools"],
+                Some(&["review-tools", "read-only"]),
+            ),
+        );
         schedule_queued_once(&state).await;
         let mission = super::super::tests::mission_state(&state, &key);
         let waiting = mission.waiting.expect("the Mission waits with the reason");
@@ -443,12 +631,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_loadout_a_brief_names_that_is_not_declared_holds_the_brief_naming_it() {
+    async fn a_loadout_an_assignment_names_that_is_not_declared_holds_the_brief_naming_it() {
         let root = tempfile::tempdir().unwrap();
-        let (state, key) = queued(root.path(), AGENTS, ("absent", Some("missing")));
-        let reason = super::super::credentials::intake_gap(&state, "G", "007", Some("missing"))
-            .expect("the brief waits");
+        let (state, key) = queued(root.path(), AGENTS, ("absent", &["missing"], None));
+        let reason = super::super::credentials::intake_gap(
+            &state,
+            "G",
+            "007",
+            &["read-only".to_owned(), "missing".to_owned()],
+        )
+        .expect("the brief waits");
         assert!(reason.contains("\"missing\""), "{reason}");
+        assert!(state.intake.latest_run(&key).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn loadouts_that_conflict_hold_the_brief_naming_both() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, key) = queued(
+            root.path(),
+            AGENTS,
+            ("conflict", &[], Some(&["locked", "writable"])),
+        );
+        let reason = super::super::credentials::intake_gap(
+            &state,
+            "G",
+            "007",
+            &["locked".to_owned(), "writable".to_owned()],
+        )
+        .expect("the brief waits");
+        assert!(
+            reason.contains("locked") && reason.contains("writable") && reason.contains("sandbox"),
+            "{reason}"
+        );
         assert!(state.intake.latest_run(&key).unwrap().is_none());
     }
 }

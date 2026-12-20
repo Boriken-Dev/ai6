@@ -660,7 +660,8 @@ async fn a_missing_mcp_command_is_a_waiting_reason() {
         .into_builder()
         .loadouts(catalog)
         .build();
-    let brief = named_brief("mcp-missing", "007");
+    let mut brief = named_brief("mcp-missing", "007");
+    brief.data.loadouts = Some(vec!["007".to_owned()]);
     state.intake.submit_brief(&brief).unwrap();
 
     schedule_intake_once(&state);

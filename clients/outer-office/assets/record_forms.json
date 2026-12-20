@@ -2624,11 +2624,11 @@
             "string",
             "null"
           ],
-          "format": "record:loadouts",
-          "title": "Loadout",
-          "description": "The loadout its Runs get when their Mission names none: a `[loadout.<id>]` of the catalog. Left empty, the loadout named for this Agent's codename, if there is one.",
+          "title": "Loadout (ignored)",
+          "description": "Ignored. An Agent is the persona and names no loadout: the charge that assigns a Mission chooses its loadouts. The key is read so a record written before still loads.",
           "x-section": "duties",
-          "x-advanced": true
+          "x-advanced": true,
+          "deprecated": true
         },
         "limits": {
           "type": "object",
@@ -3206,6 +3206,18 @@
           "default": [
             "python3"
           ]
+        },
+        "loadouts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "format": "record:loadouts",
+          "title": "Loadouts",
+          "description": "The catalog loadouts (`[loadout.<id>]`) her conversations are handed the environment of, combined in the order listed: she is a persona and the operator picks her tools. Only what reaches her model is passed on. Default: none.",
+          "x-section": "reach",
+          "x-advanced": true,
+          "default": []
         },
         "network": {
           "type": "string",
@@ -6782,6 +6794,17 @@
           ],
           "title": "Triage Agent",
           "description": "A second, cheap Agent that takes every wake first, in a Run of its own, with read-only tools over the charge's area and two decisions: it settles the wake, or escalates it to the charge's own Agent. It never acts. Without one, the charge's Agent takes every wake."
+        },
+        "loadouts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "format": "record:loadouts",
+          "title": "Loadouts",
+          "description": "The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed the environment of, combined in the order listed: the tools of a charge are its own, and no Agent's record names any. A loadout's secrets are never leased to a charge, which reads untrusted text.",
+          "x-advanced": true,
+          "default": []
         },
         "operation": {
           "type": [

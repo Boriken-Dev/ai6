@@ -131,6 +131,12 @@ pub struct ChargeDefinition {
     /// charge's own Agent. It never acts. Without one, the charge's Agent takes every wake.
     #[schema(title = "Triage Agent")]
     pub triage: Option<String>,
+    /// The catalog loadouts (`[loadout.<id>]`) the charge's own Runs are handed the environment
+    /// of, combined in the order listed: the tools of a charge are its own, and no Agent's record
+    /// names any. A loadout's secrets are never leased to a charge, which reads untrusted text.
+    #[schema(title = "Loadouts", advanced, format = "record:loadouts")]
+    #[map(default)]
+    pub loadouts: Vec<String>,
     /// For M's or a Station's charge, the Operation its Cables are sent and received in, under
     /// that Operation's Cable grants; without one, no Cable wakes it. An Operation's charge is in
     /// its own Operation, which this may only repeat.
@@ -282,6 +288,7 @@ impl ChargeDefinition {
         orders: String::new(),
         orders_chars: Limit::at(8_000),
         triage: None,
+        loadouts: Vec::new(),
         operation: None,
         wake_every: TimeLimit::secs(3_600),
         wake_every_idle: TimeLimit::UNBOUNDED,

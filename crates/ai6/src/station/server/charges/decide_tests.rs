@@ -280,3 +280,137 @@ fn an_approval_the_charge_cannot_enact_is_filed_as_a_report_linked_to_it() {
         .count();
     assert_eq!(audited, 1);
 }
+
+const CATALOG: &str = "[loadout.review-tools]\nenv = { REVIEW = \"1\" }\n\
+     [loadout.read-only]\nsandbox = \"tight\"\n\
+     [loadout.writable]\nsandbox = \"wide\"\n\
+     [sandbox.tight]\nread_only = [\"$WORKTREE\"]\n\
+     [sandbox.wide]\nread_write = [\"$WORKTREE\"]\n";
+
+#[test]
+fn the_charge_assigns_an_agent_and_its_loadouts() {
+    use crate::directorates::registry::reports::ReportFilter;
+    use crate::directorates::registry::sources::IntakeRoles;
+
+    let root = tempfile::tempdir().unwrap();
+    let agents = format!(
+        "{AGENTS}[role.writer]\npurpose = \"Writes\"\npolicy = \"Write it.\"\n\
+         loadouts = [\"review-tools\", \"read-only\"]\n"
+    );
+    let mut state = test_state(root.path(), "clearance = \"00\"\n", &agents);
+    state.station = state
+        .station
+        .clone()
+        .into_builder()
+        .loadouts(
+            crate::directorates::q::LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
+                CATALOG,
+            )
+            .unwrap(),
+        )
+        .build();
+    let own = desk(&state, "007");
+    let Offered::Filed(report) = offer(
+        state.intake.as_ref(),
+        "G",
+        "github",
+        &item("o/r#1", "It fails."),
+        100.0,
+    )
+    .unwrap() else {
+        panic!("a new item is filed");
+    };
+    let list = |names: &[&str]| Some(names.iter().map(|name| (*name).to_owned()).collect());
+    let call = |agent: Option<&str>, loadouts: Option<Vec<String>>| AssessCall {
+        report: report.id.clone(),
+        assessment: "mission".to_owned(),
+        reason: "it is work".to_owned(),
+        role: Some("writer".to_owned()),
+        agent: agent.map(str::to_owned),
+        loadouts,
+        ..AssessCall::default()
+    };
+
+    // The persona and the tools are chosen together, and each choice is checked as one.
+    let conflict = refused(own.assess(call(Some("008"), list(&["read-only", "writable"]))));
+    assert!(
+        conflict.contains("read-only")
+            && conflict.contains("writable")
+            && conflict.contains("sandbox"),
+        "names both loadouts and the item: {conflict}"
+    );
+    let outside = refused(own.assess(call(Some("008"), list(&["review-tools", "writable"]))));
+    assert!(
+        outside.contains("writer") && outside.contains("writable"),
+        "names the role: {outside}"
+    );
+    let unknown = refused(own.assess(call(Some("nobody"), list(&["review-tools"]))));
+    assert!(unknown.contains("nobody"), "{unknown}");
+    let missing = refused(own.assess(call(Some("008"), list(&["absent"]))));
+    assert!(missing.contains("absent"), "{missing}");
+    let plain = state
+        .intake
+        .reports(&ReportFilter::all())
+        .unwrap()
+        .into_iter()
+        .find(|each| each.id == report.id)
+        .unwrap();
+    assert!(
+        plain.assessment.is_none(),
+        "a refused choice assesses nothing"
+    );
+
+    // Chosen, they are kept on the assessment, in order, and the brief the item queues has them.
+    let assessed = own
+        .assess(call(Some("008"), list(&["review-tools", "read-only"])))
+        .unwrap();
+    assert!(assessed.contains("assessed"), "{assessed}");
+    let kept = state
+        .intake
+        .reports(&ReportFilter::all())
+        .unwrap()
+        .into_iter()
+        .find(|each| each.id == report.id)
+        .and_then(|each| each.assessment)
+        .unwrap();
+    assert_eq!(kept.agent.as_deref(), Some("008"));
+    assert_eq!(
+        kept.loadouts.as_deref(),
+        Some(&["review-tools".to_owned(), "read-only".to_owned()][..])
+    );
+    let roles = IntakeRoles::new(kept.role.as_deref(), None)
+        .assigned(kept.agent.as_deref(), kept.loadouts.as_deref());
+    state
+        .intake
+        .ingest_source_item_as(
+            "G",
+            "github",
+            &item("o/r#1", "It fails."),
+            "station-a",
+            roles,
+        )
+        .unwrap();
+    let queued = state.intake.list_new().unwrap();
+    let [brief] = queued.as_slice() else {
+        panic!("one brief: {queued:?}");
+    };
+    assert_eq!(brief.agent.as_deref(), Some("008"));
+    assert_eq!(brief.role.as_deref(), Some("writer"));
+    assert_eq!(
+        brief.data.assigned_loadouts.as_deref(),
+        Some(&["review-tools".to_owned(), "read-only".to_owned()][..])
+    );
+    assert_eq!(brief.data.loadouts, None, "no request: the charge chose");
+}
+
+/// What a refused assessment says: the desk answers it as a refusal in its reply.
+fn refused(reply: Result<String, String>) -> String {
+    match reply {
+        Err(error) => error,
+        Ok(text) => {
+            assert!(text.contains("\"status\":\"refused\""), "{text}");
+            text
+        }
+    }
+}

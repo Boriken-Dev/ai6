@@ -4065,14 +4065,15 @@ fn audit_page(asked: Option<usize>, pages: &ai6::UnexTimelineLimits) -> Option<u
     (limit != 0 && pages.max_audit_page.allows(limit)).then_some(limit)
 }
 
-/// Whether a person may name `loadout` for a Mission asking `role`: the loadout has to be one they
-/// may read (`config.read` on `config:loadout`), and a role that lists the loadouts it accepts
-/// refuses another, naming the role. The Station checks again when the Run starts.
-async fn check_named_loadout(
+/// Whether a person may ask for `loadouts` for a Mission asking `role`: they have to be ones the
+/// person may read (`config.read` on `config:loadout`), and a role that lists the loadouts it
+/// accepts refuses another, naming the role. The charge that assigns the Mission and the Station
+/// check again.
+async fn check_named_loadouts(
     gateway: &Gateway,
     person: &Person,
     role: Option<&str>,
-    loadout: &str,
+    loadouts: &[String],
 ) -> Result<(), ApiError> {
     if !resource_action_allowed(
         gateway,
@@ -4090,12 +4091,14 @@ async fn check_named_loadout(
     let (Some(source), Some(role)) = (gateway.roster.clone(), role) else {
         return Ok(());
     };
-    let (role, loadout) = (role.to_owned(), loadout.to_owned());
+    let (role, loadouts) = (role.to_owned(), loadouts.to_vec());
     let refusal = tokio::task::spawn_blocking(move || {
         let snapshot = source.load("").map_err(|_| ApiError::internal())?;
         Ok::<_, ApiError>(snapshot.roster.role(&role).ok().and_then(|held| {
-            (!held.accepts_loadout(&loadout))
-                .then(|| format!("role {:?} does not accept the loadout {loadout:?}", held.id))
+            loadouts.iter().find_map(|loadout| {
+                (!held.accepts_loadout(loadout))
+                    .then(|| format!("role {:?} does not accept the loadout {loadout:?}", held.id))
+            })
         }))
     })
     .await
@@ -4127,10 +4130,11 @@ async fn create_user_mission(
             .role
             .as_ref()
             .is_some_and(|value| value.trim().is_empty() || value.len() > 128)
+        || request.loadouts.len() > 32
         || request
-            .loadout
-            .as_ref()
-            .is_some_and(|value| value.trim().is_empty() || value.len() > 128)
+            .loadouts
+            .iter()
+            .any(|value| value.trim().is_empty() || value.len() > 128)
         || request.tags.len() > 32
         || request
             .tags
@@ -4155,8 +4159,14 @@ async fn create_user_mission(
     if !decision.allowed {
         return Err(ApiError::forbidden());
     }
-    if let Some(loadout) = &request.loadout {
-        check_named_loadout(&gateway, &person, request.role.as_deref(), loadout).await?;
+    if !request.loadouts.is_empty() {
+        check_named_loadouts(
+            &gateway,
+            &person,
+            request.role.as_deref(),
+            &request.loadouts,
+        )
+        .await?;
     }
     // A person's naming may weaken a review, so it takes the action that decides over reviews.
     if let Some(review) = &request.review {
@@ -4225,7 +4235,7 @@ async fn create_user_mission(
     }
     let mut data = ai6::BriefData {
         review: request.review.clone(),
-        loadout: request.loadout.clone(),
+        loadouts: (!request.loadouts.is_empty()).then(|| request.loadouts.clone()),
         ..ai6::BriefData::default()
     };
     if !request.deliverables.is_empty() {
@@ -7450,7 +7460,7 @@ fn mission_run(record: &ai6::RunRecord) -> MissionRun {
             .as_ref()
             .and_then(|ran_on| ran_on.revision.clone()),
         restrictions: record.restrictions.clone(),
-        loadout: record.loadout.clone(),
+        loadouts: record.loadouts.clone(),
         account: record.account.clone(),
         state: record.result.as_ref().map(|result| result.state.clone()),
         changes: record.result.as_ref().and_then(|result| result.changes),

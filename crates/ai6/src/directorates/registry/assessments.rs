@@ -423,6 +423,10 @@ pub struct Assessment<'a> {
     pub judgement: Option<Judgement>,
     /// The Agent role a `mission` assessment gives the first run of a Source item.
     pub role: Option<&'a str>,
+    /// The Agent a `mission` assessment chooses for the Mission of a Source item.
+    pub agent: Option<&'a str>,
+    /// The catalog loadouts a `mission` assessment chooses, in the order they combine.
+    pub loadouts: Option<&'a [String]>,
 }
 
 impl<'a> Assessment<'a> {
@@ -438,7 +442,18 @@ impl<'a> Assessment<'a> {
             priority: None,
             judgement: None,
             role: None,
+            agent: None,
+            loadouts: None,
         }
+    }
+
+    /// Chooses the Agent and the loadouts of the Mission a `mission` assessment of a Source item
+    /// queues: the charge picks them together. `loadouts` of `Some(&[])` chooses none.
+    #[must_use]
+    pub fn assigned(mut self, agent: Option<&'a str>, loadouts: Option<&'a [String]>) -> Self {
+        self.agent = agent;
+        self.loadouts = loadouts;
+        self
     }
 
     /// Names the Agent role the first run of a Source item takes, with a `mission` assessment.
@@ -658,6 +673,20 @@ pub fn assess(
             return Err(invalid("a role names an Agent role"));
         }
     }
+    if (a.agent.is_some() || a.loadouts.is_some()) && !matches!(a.verdict, Verdict::Mission { .. })
+    {
+        return Err(invalid(
+            "an Agent and loadouts are chosen only with a mission assessment",
+        ));
+    }
+    if a.agent.is_some_and(|agent| agent.trim().is_empty()) {
+        return Err(invalid("an agent names an Agent's codename"));
+    }
+    if a.loadouts
+        .is_some_and(|names| names.iter().any(|name| name.trim().is_empty()))
+    {
+        return Err(invalid("a loadout names a catalog entry"));
+    }
     let operation = stored.scope.operation().map(str::to_owned);
     // What the verdict ties the Report to counts toward `1`, so it is read before the change.
     let corroborated = |links: &[ReportLink]| {
@@ -810,6 +839,8 @@ pub fn assess(
             assessment.comment = Some(a.reason.to_owned());
             assessment.judgement = a.judgement;
             assessment.role = a.role.map(str::to_owned);
+            assessment.agent = a.agent.map(str::to_owned);
+            assessment.loadouts = a.loadouts.map(<[String]>::to_vec);
             report.updated = a.at.max(report.created);
             if let Some(credibility) = a.credibility {
                 report.credibility = Some(credibility);

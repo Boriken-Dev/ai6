@@ -458,25 +458,15 @@ fn lineage_of(state: &DaemonState, operation: Option<&str>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The key of the catalog entry a Run of `agent` is handed: the entry its Mission names (`asked`),
-/// else the Agent's `loadout`, else the entry declared under its codename. A key no entry is
-/// declared under is no loadout at all; a Run that is handed a name no entry has is refused by
-/// [`super::loadout_run::issue`].
-pub(super) fn loadout_key(asked: Option<&str>, agent: &Agent) -> String {
-    asked
-        .or(agent.loadout.as_deref())
-        .unwrap_or(&agent.id)
-        .to_owned()
-}
-
-/// What a Run handed the catalog entry `key` (from [`loadout_key`]) starts from: its roster
-/// `env`, with its loadout's `env` over it, and the platform variables the Station passes every
-/// harness (`[harness] os_env`) where they are not set. The issue of secrets after this takes
-/// only secrets' and pool accounts' variables away, which a loadout's `env` cannot name, so what
-/// is here reaches an exposed Run too.
+/// What a Run assigned the catalog entries `loadouts` starts from: its roster `env`, with the
+/// loadouts' `env` over it, combined in the order listed, and the platform variables the Station
+/// passes every harness (`[harness] os_env`) where they are not set. The issue of secrets after
+/// this takes only secrets' and pool accounts' variables away, which a loadout's `env` cannot
+/// name, so what is here reaches an exposed Run too. A list that does not combine adds nothing:
+/// [`super::loadout_run::issue`] refuses the Run with the reason.
 pub(super) fn run_environment(
     state: &DaemonState,
-    key: &str,
+    loadouts: &[String],
     operation: Option<&str>,
     roster: &BTreeMap<String, String>,
 ) -> BTreeMap<String, String> {
@@ -486,7 +476,7 @@ pub(super) fn run_environment(
         .credentials
         .catalog
         .as_ref()
-        .and_then(|catalog| catalog.entry(key).ok())
+        .and_then(|catalog| catalog.combine(loadouts).ok().flatten())
     {
         environment.extend(
             loadout
@@ -612,8 +602,8 @@ fn with_os_variables(
 }
 
 /// Claims a pool account for a Run of `mission` when its Agent draws from a pool, and
-/// leases the Agent's loadout secrets; puts each value in `environment` under its variable,
-/// replacing what the Mission held before. An Agent without a loadout or pool gets nothing;
+/// leases the secrets of the loadouts its Mission is assigned; puts each value in `environment` under its variable,
+/// replacing what the Mission held before. A Mission assigned no loadout and an Agent with no pool get nothing;
 /// an exposed Run whose Operation restricts `secrets` gets only what its harness reaches its
 /// model with (a pool account, or a loadout secret in a provider credential variable): without
 /// it the harness could not run, and a Run that read untrusted text is the common case.
@@ -640,7 +630,7 @@ pub(super) fn issue(
         mission.into(),
         agent,
         on,
-        Some((mission, exposure)),
+        (Some((mission, exposure)), &mission.loadouts),
         site,
         environment,
     )
@@ -658,30 +648,46 @@ pub(super) fn issue_for_assistant(
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
-    issue_for(state, holder, agent, on, None, site, environment).map(drop)
+    issue_for(state, holder, agent, on, (None, &[]), site, environment).map(drop)
 }
 
 /// What a charge's Run of `agent` reaches its model with, under the name `holder` gives it: its
-/// route's account and secrets, and no loadout secret, since a charge reads untrusted text. Blocks
-/// on the backend and the Registry.
+/// route's account and secrets, and no loadout secret, since a charge reads untrusted text. Its
+/// `loadouts` are the charge's own, checked loaded. Blocks on the backend and the Registry.
 pub(super) fn issue_for_charge(
     state: &DaemonState,
     holder: Holder<'_>,
     agent: &Agent,
     on: Option<&OnRoute>,
+    loadouts: &[String],
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<(), String> {
-    issue_for(state, holder, agent, on, None, site, environment).map(drop)
+    issue_for(
+        state,
+        holder,
+        agent,
+        on,
+        (None, loadouts),
+        site,
+        environment,
+    )
+    .map(drop)
 }
 
-/// Whether the loadout entry `loadout` (a key from [`loadout_key`]) the configuration declares is loaded on this Station: a Run
-/// started without it would have no credential and no tool environment and say nothing.
+/// Whether the catalog entries `loadouts` the configuration declares are loaded on this Station:
+/// a Run started without them would have no credential and no tool environment and say nothing.
 ///
 /// # Errors
 ///
-/// Which part is missing (the catalog, the loadout, a secret or an overlay), naming the loadout.
-pub(super) fn loadout_ready(state: &DaemonState, loadout: &str) -> Result<(), String> {
+/// Which part is missing (the catalog, a loadout, a secret or an overlay), naming the loadout.
+pub(super) fn loadout_ready(state: &DaemonState, loadouts: &[String]) -> Result<(), String> {
+    loadouts
+        .iter()
+        .try_for_each(|loadout| entry_ready(state, loadout))
+}
+
+fn entry_ready(state: &DaemonState, loadout: &str) -> Result<(), String> {
     if !state.config.declares_loadout(loadout) {
         return Ok(());
     }
@@ -715,29 +721,32 @@ pub(super) fn loadout_ready(state: &DaemonState, loadout: &str) -> Result<(), St
     Ok(())
 }
 
-/// Why `agent_id` in `operation_id`, working under the loadout `asked` (its Mission's, else its
-/// Agent's), cannot start here yet for want of what its launch needs, or
-/// `None`: its loadout is not loaded, a secret it names is not defined, or an MCP server of its
-/// loadout runs a program its launch environment's `PATH` does not reach. A brief placed with it
-/// waits with the reason until an operator fixes the setup.
+/// Why `agent_id` in `operation_id`, assigned the loadouts `loadouts`, cannot start here yet for
+/// want of what its launch needs, or `None`: a loadout is not loaded or not declared, two of them
+/// conflict, a secret one names is not defined, or an MCP server of theirs runs a program its
+/// launch environment's `PATH` does not reach. A brief placed with it waits with the reason until
+/// an operator fixes the setup.
 pub(super) fn intake_gap(
     state: &DaemonState,
     operation_id: &str,
     agent_id: &str,
-    asked: Option<&str>,
+    loadouts: &[String],
 ) -> Option<String> {
     let agent = state.roster.agent(Some(operation_id), agent_id).ok()?;
-    let key = loadout_key(asked, &agent);
-    if let Err(reason) = loadout_ready(state, &key) {
+    if let Err(reason) = loadout_ready(state, loadouts) {
         return Some(reason);
     }
     let catalog = state.station.credentials.catalog()?;
-    if let Some(asked) = asked.filter(|name| catalog.entry(name).is_err()) {
+    if let Some(name) = loadouts.iter().find(|name| catalog.entry(name).is_err()) {
         return Some(format!(
-            "the loadout {asked:?} its brief names is not declared on this Station"
+            "the loadout {name:?} its assignment names is not declared on this Station"
         ));
     }
-    let loadout = catalog.entry(&key).ok()?;
+    let loadout = match catalog.combine(loadouts) {
+        Ok(Some(loadout)) => loadout,
+        Ok(None) => return None,
+        Err(error) => return Some(error.to_string()),
+    };
     if let Some(name) = loadout
         .secret_names()
         .iter()
@@ -745,11 +754,11 @@ pub(super) fn intake_gap(
     {
         return Some(format!(
             "the loadout {:?} names secret {name}, which no `[secret.{name}]` defines",
-            key
+            loadout.id()
         ));
     }
-    let environment = run_environment(state, &key, Some(operation_id), &agent.env);
-    let run = catalog.run_loadout(loadout).ok()?;
+    let environment = run_environment(state, loadouts, Some(operation_id), &agent.env);
+    let run = catalog.run_loadout(&loadout).ok()?;
     run.mcp_servers.iter().find_map(|server| {
         let program = server.command.first()?;
         crate::directorates::section_00::programs::missing_command(
@@ -766,14 +775,10 @@ fn issue_for(
     holder: Holder<'_>,
     agent: &Agent,
     on: Option<&OnRoute>,
-    loadout_of: Option<(&Mission, &ExposureGate)>,
+    (loadout_of, loadouts): (Option<(&Mission, &ExposureGate)>, &[String]),
     site: super::accounts::Site,
     environment: &mut BTreeMap<String, String>,
 ) -> Result<Vec<String>, String> {
-    let key = loadout_key(
-        loadout_of.and_then(|(mission, _)| mission.loadout.as_deref()),
-        agent,
-    );
     let desk = &state.station.credentials;
     let trial = loadout_of.is_some_and(|(mission, _)| mission.trial.is_some());
     let mission_id = holder.id;
@@ -791,7 +796,7 @@ fn issue_for(
     }
     let Some(catalog) = &desk.catalog else {
         if !trial {
-            loadout_ready(state, &key)?;
+            loadout_ready(state, loadouts)?;
         }
         remember_masks(state, mission_id, None, environment);
         return Ok(Vec::new());
@@ -811,7 +816,6 @@ fn issue_for(
             state,
             (catalog, &broker),
             mission,
-            &key,
             exposure,
             reserved.as_ref(),
             environment,
@@ -1142,7 +1146,6 @@ fn issue_loadout(
     state: &DaemonState,
     (catalog, broker): (&LoadoutCatalog, &SecretBroker),
     mission: &Mission,
-    loadout_key: &str,
     exposure: &ExposureGate,
     reserved: Option<&BTreeSet<String>>,
     environment: &mut BTreeMap<String, String>,
@@ -1150,8 +1153,9 @@ fn issue_loadout(
 ) -> Result<Vec<String>, String> {
     let mission_id = mission.mission_id.to_string();
     let loadout = catalog
-        .entry(loadout_key)
+        .combine(&mission.loadouts)
         .ok()
+        .flatten()
         .filter(|loadout| !loadout.secret_names().is_empty());
     let Some(loadout) = loadout else {
         return Ok(Vec::new());
@@ -1209,9 +1213,10 @@ fn issue_loadout(
             if !kept {
                 tracing::warn!(
                     "secret {:?} is left out for Mission {mission_id:?}: its Agent (loadout \
-                     {loadout_key:?}) draws from an account pool, so its variable {} is left to \
+                     {:?}) draws from an account pool, so its variable {} is left to \
                      the pool account",
                     definition.name(),
+                    loadout.id(),
                     definition.env()
                 );
             }
@@ -1231,9 +1236,12 @@ fn issue_loadout(
         .map_err(|error| error.to_string())?
         .in_operation(operation, lineage.clone());
         let lease = broker
-            .lease_names_named(loadout, &names, request)
+            .lease_names_named(&loadout, &names, request)
             .map_err(|error| {
-                format!("loadout {loadout_key:?}'s credentials could not be leased: {error}")
+                format!(
+                    "loadout {:?}'s credentials could not be leased: {error}",
+                    loadout.id()
+                )
             })?;
         leases.hand_over(lease, None, &ordinary, environment)?;
         leased.extend(names);
@@ -1262,7 +1270,7 @@ fn issue_loadout(
             let lease =
                 SecretLeaseRequest::with_ttl(state.station_id.clone(), mission_id.clone(), ttl)
                     .map(|request| request.in_operation(operation, lineage.clone()))
-                    .and_then(|request| broker.lease_names(loadout, &names, request));
+                    .and_then(|request| broker.lease_names(&loadout, &names, request));
             let lease = match lease {
                 Ok(lease) => lease,
                 Err(error) => {
@@ -1310,7 +1318,7 @@ fn issue_loadout(
         record(
             state,
             mission,
-            mission.agent_id.as_deref().unwrap_or(loadout_key),
+            mission.agent_id.as_deref().unwrap_or(loadout.id()),
             &leased,
             &approvals,
         );

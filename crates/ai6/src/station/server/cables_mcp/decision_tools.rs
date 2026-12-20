@@ -63,6 +63,17 @@ struct AssessArgs {
     /// so its policy and deliverables bind from the start. Left out, the Operation's
     /// `intake_role` applies, if it has one.
     role: Option<String>,
+    /// For mission, of a Source item: the Agent, by codename, that does the work, the persona.
+    /// Choose it together with `loadouts`. Left out, the Station places the Mission with an
+    /// Agent of its role.
+    agent: Option<String>,
+    /// For mission, of a Source item: the loadouts, by name from the catalog, that give the
+    /// Mission its tools (MCP servers, sandbox, secrets), combined in the order listed. An Agent
+    /// has no tools of its own, so choose them for the kind of work; an empty list gives only the
+    /// harness's own. They are refused when two conflict (naming both and what differs) or the
+    /// role does not accept one. Left out, what the person who made the Mission asked for, if
+    /// anything, applies.
+    loadouts: Option<Vec<String>>,
     /// For awaiting: what you asked. For decision: what the people who may sign are asked.
     question: Option<String>,
     /// For awaiting: who or what you asked (a Cable channel, a tracker item, a person).
@@ -278,7 +289,7 @@ impl CableTools {
 
     /// Assess a report.
     #[tool(
-        description = "Assess an open report of your Operation, one you can read in full, as one of: mission (it is work: a Source item is queued as a brief, vetted and placed as any brief is; any other report names in `mission` the Mission you proposed or amended for it, and it closes when that Mission settles), duplicate (of a report, Mission or evidence you name in `of`: both are linked), related (tied to what you name in `of`, and closed), no_action (nothing to do), awaiting (you asked `question`, of `ask`, and it comes back at the deadline in wait_seconds or when you reopen_report it; `via` says how far the question goes and the report's handling mark must allow it), later (it comes back after wait_seconds, or when its `condition` is met and you reopen_report it), or decision (the people who may sign are asked `question` as green ink of kind decision, and it closes when they sign), or, for what an Agent proposed of a known kind (memory, tradecraft, rule, contact; it waits in state open), accepted (it is correct: it becomes standing, or the next revision of the one it changes) or no_action. Give your reason, which is kept apart from the report's words, and set its credibility, priority and your judgement: likelihood in the probability yardstick's words with a confidence. Read the report and look at your Missions first. Every assessment is audited; an assessed report is not assessed again until it comes back. At desk clearance you assess nothing and a person does."
+        description = "Assess an open report of your Operation, one you can read in full, as one of: mission (it is work: a Source item is queued as a brief, vetted and placed as any brief is, with the Agent and the loadouts you choose together in `agent` and `loadouts`, since an Agent is the persona and its tools are the loadouts you hand it; any other report names in `mission` the Mission you proposed or amended for it, and it closes when that Mission settles), duplicate (of a report, Mission or evidence you name in `of`: both are linked), related (tied to what you name in `of`, and closed), no_action (nothing to do), awaiting (you asked `question`, of `ask`, and it comes back at the deadline in wait_seconds or when you reopen_report it; `via` says how far the question goes and the report's handling mark must allow it), later (it comes back after wait_seconds, or when its `condition` is met and you reopen_report it), or decision (the people who may sign are asked `question` as green ink of kind decision, and it closes when they sign), or, for what an Agent proposed of a known kind (memory, tradecraft, rule, contact; it waits in state open), accepted (it is correct: it becomes standing, or the next revision of the one it changes) or no_action. Give your reason, which is kept apart from the report's words, and set its credibility, priority and your judgement: likelihood in the probability yardstick's words with a confidence. Read the report and look at your Missions first. Every assessment is audited; an assessed report is not assessed again until it comes back. At desk clearance you assess nothing and a person does."
     )]
     async fn assess_report(&self, Parameters(args): Parameters<AssessArgs>) -> String {
         let call = AssessCall {
@@ -288,6 +299,8 @@ impl CableTools {
             of: args.of,
             mission: args.mission,
             role: args.role,
+            agent: args.agent,
+            loadouts: args.loadouts,
             question: args.question,
             via: args.via,
             ask: args.ask,

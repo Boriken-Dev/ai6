@@ -668,7 +668,7 @@ mod tests {
             starts: Vec::new(),
             ran_on: None,
             restrictions: None,
-            loadout: None,
+            loadouts: Vec::new(),
             brief: None,
         }
     }

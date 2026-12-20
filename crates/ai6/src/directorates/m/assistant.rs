@@ -28,6 +28,7 @@
 //! ```toml
 //! [assistant]
 //! interpreters = ["python3"]
+//! loadouts = ["moneypenny"]                    # the catalog entries her tools come from
 //! network = "limited"
 //! allowed_hosts = ["docs.python.org"]
 //! denied_networks = ["loopback", "metadata"]   # nothing by default
@@ -122,6 +123,17 @@ pub struct AssistantSettings {
     #[schema(title = "Script programs", section = "reach")]
     #[map(default = AssistantSettings::default().interpreters)]
     interpreters: Vec<String>,
+    /// The catalog loadouts (`[loadout.<id>]`) her conversations are handed the environment of,
+    /// combined in the order listed: she is a persona and the operator picks her tools. Only
+    /// what reaches her model is passed on. Default: none.
+    #[schema(
+        title = "Loadouts",
+        section = "reach",
+        advanced,
+        format = "record:loadouts"
+    )]
+    #[map(default)]
+    loadouts: Vec<String>,
     /// What her web tools and scripts may reach besides her own tools.
     #[schema(title = "Network", section = "reach")]
     #[map(default)]
@@ -210,6 +222,7 @@ impl Default for AssistantSettings {
             conversations_private: true,
             allow_elevated: false,
             interpreters: vec![DEFAULT_INTERPRETER.to_owned()],
+            loadouts: Vec::new(),
             network: NetworkPolicy::Denied,
             allowed_hosts: Vec::new(),
             denied_networks: Vec::new(),
@@ -815,6 +828,11 @@ impl AssistantSettings {
         &self.interpreters
     }
 
+    /// The catalog loadouts her conversations take, in the order they combine.
+    pub fn loadouts(&self) -> &[String] {
+        &self.loadouts
+    }
+
     /// The network policy.
     pub fn network(&self) -> NetworkPolicy {
         self.network
@@ -1198,6 +1216,13 @@ impl AssistantSettings {
         {
             changes.push(format!("assistant.interpreters adds {name:?}"));
         }
+        for name in self
+            .loadouts
+            .iter()
+            .filter(|name| !current.loadouts.contains(name))
+        {
+            changes.push(format!("assistant.loadouts adds {name:?}"));
+        }
         if self.network != current.network {
             changes.push(format!(
                 "assistant.network changes from {:?} to {:?}",
@@ -1334,6 +1359,12 @@ impl AssistantSettingsBuilder {
     /// The interpreters her scripts may run (default `python3`); empty, she runs no script.
     pub fn interpreters(mut self, interpreters: Vec<String>) -> Self {
         self.0.interpreters = interpreters;
+        self
+    }
+
+    /// The catalog loadouts her conversations take, in the order they combine (default none).
+    pub fn loadouts(mut self, loadouts: Vec<String>) -> Self {
+        self.0.loadouts = loadouts;
         self
     }
 

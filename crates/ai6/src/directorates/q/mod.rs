@@ -251,6 +251,8 @@ impl RunEnv {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loadout {
     id: String,
+    /// The catalog entries it is made of, in the order combined: itself alone for an entry.
+    parts: Vec<String>,
     sandbox: Option<String>,
     mcp: Vec<String>,
     overlays: Vec<String>,
@@ -283,6 +285,11 @@ impl Loadout {
     /// The catalog ID the entry is declared under (`[loadout.<id>]`).
     pub fn id(&self) -> &str {
         &self.id
+    }
+
+    /// The catalog entries it is made of, in the order combined; itself alone for an entry.
+    pub fn parts(&self) -> &[String] {
+        &self.parts
     }
 
     /// Returns the optional sandbox profile name.
@@ -336,6 +343,7 @@ impl Loadout {
     pub fn for_secrets(pool: &AccountPool, account: &Account, secrets: Vec<String>) -> Self {
         Self {
             id: format!("pool:{}/{}", pool.id(), account.name()),
+            parts: vec![format!("pool:{}/{}", pool.id(), account.name())],
             sandbox: None,
             mcp: Vec::new(),
             overlays: Vec::new(),
@@ -351,6 +359,7 @@ impl Loadout {
     pub fn for_route(agent: &str, secrets: &[String]) -> Self {
         Self {
             id: format!("route:{agent}"),
+            parts: vec![format!("route:{agent}")],
             sandbox: None,
             mcp: Vec::new(),
             overlays: Vec::new(),
@@ -681,25 +690,132 @@ impl LoadoutCatalog {
         })
     }
 
-    /// The entry a Run of `agent` is handed: the one its Mission names (`asked`), else its
-    /// Agent's `loadout` key (`agent_default`), else the entry declared under the Agent's codename,
-    /// which is what a record keyed by Agent before entries had purpose names reads as. `None`
-    /// when none of the three is declared.
+    /// The entries a Mission's assignment lists, in the order listed, a repeated one once. An
+    /// Agent has no loadout of its own and no entry applies because of its name: no list is no
+    /// entry.
     ///
     /// # Errors
     ///
-    /// A name that is asked for, or that the Agent's key gives, and is not declared: it is never
-    /// swapped for another.
-    pub fn resolve(
-        &self,
-        asked: Option<&str>,
-        agent: &str,
-        agent_default: Option<&str>,
-    ) -> Result<Option<&Loadout>, QError> {
-        if let Some(id) = asked.or(agent_default) {
-            return self.entry(id).map(Some);
+    /// A name that is not declared: it is never swapped for another.
+    pub fn resolve(&self, assigned: &[String]) -> Result<Vec<&Loadout>, QError> {
+        let mut entries: Vec<&Loadout> = Vec::new();
+        for id in assigned {
+            let entry = self.entry(id)?;
+            if !entries.iter().any(|seen| seen.id == entry.id) {
+                entries.push(entry);
+            }
         }
-        Ok(self.loadouts.get(agent))
+        Ok(entries)
+    }
+
+    /// The loadout a Run is handed when its Mission is assigned `assigned`: the entries combined
+    /// in the order listed, `None` for no list. Their MCP servers, overlays, secret references and
+    /// accepted parts are joined, each once, in that order, and their environments are laid
+    /// together.
+    ///
+    /// # Errors
+    ///
+    /// A name that is not declared, or two entries that set different sandbox profiles or give
+    /// one variable (in the same Operation, when it is an Operation's) different values; the
+    /// reason names both entries and the item. Nothing is merged silently.
+    pub fn combine(&self, assigned: &[String]) -> Result<Option<Loadout>, QError> {
+        let entries = self.resolve(assigned)?;
+        let Some((first, rest)) = entries.split_first() else {
+            return Ok(None);
+        };
+        let mut combined = (*first).clone();
+        let mut sandbox_by = first.sandbox.as_ref().map(|_| first.id.as_str());
+        let mut env_by: BTreeMap<&str, &str> = first
+            .env
+            .values()
+            .keys()
+            .map(|name| (name.as_str(), first.id.as_str()))
+            .collect();
+        let mut operation_env_by: BTreeMap<(&str, &str), &str> = first
+            .operation_env
+            .iter()
+            .flat_map(|(operation, env)| {
+                env.values()
+                    .keys()
+                    .map(move |name| ((operation.as_str(), name.as_str()), first.id.as_str()))
+            })
+            .collect();
+        let refused = |by: &str, entry: &Loadout, item: String| {
+            QError::new(QErrorKind::Schema, None).because(format!(
+                "loadouts {by:?} and {:?} conflict: {item}",
+                entry.id
+            ))
+        };
+        for entry in rest {
+            if let Some(sandbox) = &entry.sandbox {
+                match (&combined.sandbox, sandbox_by) {
+                    (Some(held), Some(by)) if held != sandbox => {
+                        return Err(refused(
+                            by,
+                            entry,
+                            format!("the sandbox is {held:?} in one and {sandbox:?} in the other"),
+                        ));
+                    }
+                    (Some(_), _) => {}
+                    (None, _) => {
+                        combined.sandbox = Some(sandbox.clone());
+                        sandbox_by = Some(entry.id.as_str());
+                    }
+                }
+            }
+            for (name, value) in entry.env.values() {
+                if let Some(held) = combined.env.0.get(name)
+                    && held != value
+                {
+                    return Err(refused(
+                        env_by.get(name.as_str()).copied().unwrap_or_default(),
+                        entry,
+                        format!("env {name} is {held:?} in one and {value:?} in the other"),
+                    ));
+                }
+                env_by.entry(name).or_insert(entry.id.as_str());
+                combined.env.0.insert(name.clone(), value.clone());
+            }
+            for (operation, env) in &entry.operation_env {
+                let held_env = combined.operation_env.entry(operation.clone()).or_default();
+                for (name, value) in env.values() {
+                    if let Some(held) = held_env.0.get(name)
+                        && held != value
+                    {
+                        return Err(refused(
+                            operation_env_by
+                                .get(&(operation.as_str(), name.as_str()))
+                                .copied()
+                                .unwrap_or_default(),
+                            entry,
+                            format!(
+                                "env {name} in Operation {operation:?} is {held:?} in one and \
+                                 {value:?} in the other"
+                            ),
+                        ));
+                    }
+                    operation_env_by
+                        .entry((operation.as_str(), name.as_str()))
+                        .or_insert(entry.id.as_str());
+                    held_env.0.insert(name.clone(), value.clone());
+                }
+            }
+            for (held, more) in [
+                (&mut combined.mcp, &entry.mcp),
+                (&mut combined.overlays, &entry.overlays),
+                (&mut combined.secrets, &entry.secrets),
+                (&mut combined.accept, &entry.accept),
+            ] {
+                for name in more {
+                    if !held.contains(name) {
+                        held.push(name.clone());
+                    }
+                }
+            }
+            combined.parts.push(entry.id.clone());
+        }
+        combined.id = combined.parts.join("+");
+        Ok(Some(combined))
     }
 
     /// Returns the named sandbox profile, or `None` when the loadout has none.
@@ -710,9 +826,9 @@ impl LoadoutCatalog {
             .and_then(|name| self.sandboxes.get(name))
     }
 
-    /// Returns an Agent's declared MCP servers in loadout order.
+    /// Returns a loadout's declared MCP servers in loadout order.
     pub fn servers_for(&self, loadout: &Loadout) -> Result<Vec<&McpServer>, QError> {
-        if self.loadouts.get(&loadout.id) != Some(loadout) {
+        if self.combine(&loadout.parts).ok().flatten().as_ref() != Some(loadout) {
             return Err(QError::new(QErrorKind::Schema, None).because(format!(
                 "loadout {:?} is not the one this catalog declares",
                 loadout.id
@@ -1668,6 +1784,7 @@ fn build_catalog_parts(
         loadouts.insert(
             name.clone(),
             Loadout {
+                parts: vec![name.clone()],
                 id: name,
                 sandbox: raw.sandbox,
                 mcp: raw.mcp,
@@ -2088,54 +2205,149 @@ mcp = ["files"]
 sandbox = "ro"
 mcp = ["files"]
 
+[loadout.writable]
+sandbox = "rw"
+mcp = ["files"]
+
 [loadout.review-tools]
 mcp = ["files", "diff"]
+secrets = ["forge"]
+
+[loadout.docs]
+mcp = ["docs"]
+secrets = ["wiki", "forge"]
+env = { TOOL_MODE = "docs", SHARED = "same" }
+accept = ["sandbox_write_unenforced"]
+
+[loadout.env-b]
+env = { TOOL_MODE = "other", SHARED = "same" }
+
+[loadout.env-same]
+env = { SHARED = "same" }
+
+[loadout.operation-a]
+operation.G.env = { ROUTE = "north" }
+
+[loadout.operation-b]
+operation.G.env = { ROUTE = "south" }
 
 [sandbox.ro]
 read_only = ["$WORKTREE"]
+
+[sandbox.rw]
+read_write = ["$WORKTREE"]
 
 [mcp.files]
 command = ["mcp-files"]
 
 [mcp.diff]
 command = ["mcp-diff"]
+
+[mcp.docs]
+command = ["mcp-docs"]
 "#;
 
+    fn named(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| (*name).to_owned()).collect()
+    }
+
     #[test]
-    fn a_mission_names_a_loadout_apart_from_its_agent() {
+    fn an_agent_has_no_loadout_default() {
         let catalog = LoadoutCatalog::from_text(Format::Toml, CATALOG).unwrap();
-        let id = |asked, agent, key| {
-            catalog
-                .resolve(asked, agent, key)
-                .map(|found| found.map(|loadout| loadout.id().to_owned()))
+        // An entry whose ID is an Agent's codename is an entry like any other: no Agent takes it
+        // for being named so, and nothing is chosen for a Mission that is assigned none.
+        assert!(catalog.entry("007").is_ok());
+        assert!(catalog.resolve(&[]).unwrap().is_empty());
+        assert!(catalog.combine(&[]).unwrap().is_none());
+        // It is what the assignment lists, in the order listed, a repeat once.
+        let ids = |list: &[&str]| {
+            catalog.resolve(&named(list)).map(|found| {
+                found
+                    .iter()
+                    .map(|each| each.id().to_owned())
+                    .collect::<Vec<_>>()
+            })
         };
-        // A Mission's own name wins over the Agent's key, which wins over the codename.
-        assert_eq!(
-            id(Some("read-only"), "007", Some("review-tools")).unwrap(),
-            Some("read-only".to_owned())
-        );
-        assert_eq!(
-            id(None, "007", Some("review-tools")).unwrap(),
-            Some("review-tools".to_owned()),
-            "the Agent's `loadout` key is its default"
-        );
-        // A record keyed by an Agent's codename before entries had purpose names is still its
-        // default, and the same entry is named like any other.
-        assert_eq!(id(None, "007", None).unwrap(), Some("007".to_owned()));
-        assert_eq!(
-            id(Some("007"), "008", None).unwrap(),
-            Some("007".to_owned())
-        );
-        assert_eq!(id(None, "008", None).unwrap(), None, "no entry applies");
+        assert_eq!(ids(&["read-only", "007"]).unwrap(), ["read-only", "007"]);
+        assert_eq!(ids(&["007", "docs", "007"]).unwrap(), ["007", "docs"]);
         // A name that is not declared is never swapped for another entry.
-        for (asked, key) in [(Some("missing"), None), (None, Some("missing"))] {
-            let error = id(asked, "007", key).unwrap_err().to_string();
-            assert!(error.contains("[loadout.missing]"), "{error}");
-        }
+        let error = ids(&["007", "missing"]).unwrap_err().to_string();
+        assert!(error.contains("[loadout.missing]"), "{error}");
         // The entry is the same whichever Agent runs it, and has no Agent of its own.
         let entry = catalog.entry("review-tools").unwrap();
         assert_eq!(entry.id(), "review-tools");
         assert_eq!(entry.mcp_names(), ["files", "diff"]);
+    }
+
+    #[test]
+    fn two_loadouts_combine_in_order() {
+        let catalog = LoadoutCatalog::from_text(Format::Toml, CATALOG).unwrap();
+        let combined = |list: &[&str]| catalog.combine(&named(list)).unwrap().unwrap();
+        let one = combined(&["review-tools"]);
+        assert_eq!(one, *catalog.entry("review-tools").unwrap());
+
+        let first = combined(&["docs", "review-tools"]);
+        assert_eq!(first.id(), "docs+review-tools");
+        assert_eq!(first.parts(), ["docs", "review-tools"]);
+        assert_eq!(first.mcp_names(), ["docs", "files", "diff"]);
+        assert_eq!(first.secret_names(), ["wiki", "forge"], "each once");
+        assert_eq!(first.accepted(), ["sandbox_write_unenforced"]);
+        assert_eq!(first.env().values()["TOOL_MODE"], "docs");
+        // The other order lists the other loadout's parts first.
+        let second = combined(&["review-tools", "docs"]);
+        assert_eq!(second.mcp_names(), ["files", "diff", "docs"]);
+        assert_eq!(second.secret_names(), ["forge", "wiki"]);
+        // What the harness is handed follows the same order, with the sandbox of whichever sets one.
+        let run = catalog
+            .run_loadout(&combined(&["review-tools", "read-only", "docs"]))
+            .unwrap();
+        let servers: Vec<&str> = run
+            .mcp_servers
+            .iter()
+            .map(|server| server.name.as_str())
+            .collect();
+        assert_eq!(servers, ["files", "diff", "docs"]);
+        assert_eq!(
+            run.sandbox.as_ref().map(|each| each.name.as_str()),
+            Some("ro")
+        );
+        // Two that agree on a sandbox or a value are not in conflict.
+        assert!(catalog.combine(&named(&["read-only", "read-only"])).is_ok());
+        let agreed = combined(&["docs", "env-same"]);
+        assert_eq!(agreed.env().values()["SHARED"], "same");
+        // A combined loadout is not one another catalog may be handed.
+        let other =
+            LoadoutCatalog::from_text(Format::Toml, "[loadout.docs]\nenv = { A = 'b' }").unwrap();
+        assert!(other.servers_for(&first).is_err());
+    }
+
+    #[test]
+    fn conflicting_loadouts_are_refused_naming_both() {
+        let catalog = LoadoutCatalog::from_text(Format::Toml, CATALOG).unwrap();
+        let refused = |list: &[&str]| {
+            catalog
+                .combine(&named(list))
+                .expect_err("they conflict")
+                .to_string()
+        };
+        let sandbox = refused(&["read-only", "writable"]);
+        assert!(
+            sandbox.contains("read-only") && sandbox.contains("writable"),
+            "{sandbox}"
+        );
+        assert!(sandbox.contains("sandbox"), "{sandbox}");
+        let env = refused(&["review-tools", "docs", "env-b"]);
+        assert!(env.contains("docs") && env.contains("env-b"), "{env}");
+        assert!(env.contains("TOOL_MODE"), "names the variable: {env}");
+        let operation = refused(&["operation-a", "operation-b"]);
+        assert!(
+            operation.contains("operation-a") && operation.contains("operation-b"),
+            "{operation}"
+        );
+        assert!(
+            operation.contains("ROUTE") && operation.contains("\"G\""),
+            "{operation}"
+        );
     }
 
     #[test]

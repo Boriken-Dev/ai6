@@ -482,7 +482,7 @@ mod gateway_tests {
             refuses: &|_| None,
             clearance: None,
             review: false,
-            loadout: None,
+            loadouts: &[],
             private: None,
         }
     }

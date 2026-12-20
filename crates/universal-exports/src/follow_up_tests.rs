@@ -282,7 +282,7 @@ const LOADOUT_ROLES: &str = r#"
 "#;
 
 #[tokio::test]
-async fn a_mission_names_a_loadout_its_person_may_read_and_its_role_accepts() {
+async fn a_mission_asks_for_loadouts_its_person_may_read_and_its_role_accepts() {
     use std::sync::Arc;
 
     use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
@@ -316,7 +316,7 @@ async fn a_mission_names_a_loadout_its_person_may_read_and_its_role_accepts() {
         Some(source.clone()),
     )
     .await;
-    let asking = |role: &str, loadout: &str| json!({"title": "Review", "prompt": "Read it.", "role": role, "loadout": loadout});
+    let asking = |role: &str, loadout: &str| json!({"title": "Review", "prompt": "Read it.", "role": role, "loadouts": [loadout]});
 
     // A person who may not read the catalog may not name from it.
     let (status, refused) = create(&served, &served.viewer, asking("open", "read-only")).await;
@@ -333,7 +333,29 @@ async fn a_mission_names_a_loadout_its_person_may_read_and_its_role_accepts() {
         .into_iter()
         .find(|brief| brief.key() == created["mission_id"].as_str().unwrap())
         .expect("queued");
-    assert_eq!(queued.data.loadout.as_deref(), Some("read-only"));
+    assert_eq!(queued.data.loadouts, Some(vec!["read-only".to_owned()]));
+    assert_eq!(
+        queued.data.assigned_loadouts, None,
+        "a request, not an assignment"
+    );
+
+    // Several are asked in the order listed, and one the role does not accept refuses the list.
+    let both = |role: &str, list: &[&str]| json!({"title": "Review", "prompt": "Read it.", "role": role, "loadouts": list});
+    let (status, created) = create(
+        &served,
+        &served.operator,
+        both("picky", &["read-only", "read-only"]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{created}");
+    let (status, refused) = create(
+        &served,
+        &served.operator,
+        both("picky", &["read-only", "wide"]),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(refused.to_string().contains("wide"), "{refused}");
 
     // A role that lists what it accepts refuses another entry, naming the role at the mint.
     let (status, refused) = create(&served, &served.operator, asking("picky", "wide")).await;

@@ -1369,6 +1369,7 @@ impl SourceStore for SqlRegistry {
     ) -> io::Result<Ingest> {
         let mut brief = source_brief(operation, provider, item, &self.current_limits().sources);
         brief.role = roles.first();
+        roles.assign(&mut brief);
         brief.validate()?;
         self.write(|tx, revision| {
             let mut brief = brief.clone();

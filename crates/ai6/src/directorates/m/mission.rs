@@ -160,9 +160,11 @@ pub struct Mission {
     /// Canonical configured Agent role requested for this Mission, when specified.
     #[serde(default)]
     pub role_id: Option<String>,
-    /// The catalog loadout (`[loadout.<id>]`) its brief names for its Runs; `None` takes its Agent's.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub loadout: Option<String>,
+    /// The catalog loadouts (`[loadout.<id>]`) its Runs are handed, in the order they combine: the
+    /// assignment its charge made, else what the person who made the Mission asked. Empty: none,
+    /// and a Run has only its harness's own tools.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub loadouts: Vec<String>,
     /// Current lifecycle state.
     pub state: MissionState,
     /// Provider-issued operation identities belonging to this Mission.
@@ -410,7 +412,7 @@ impl MissionStore {
             prompt,
             agent_id,
             role_id,
-            loadout: None,
+            loadouts: Vec::new(),
             state: MissionState::Queued,
             run_ids: Vec::new(),
             safe_house: None,
@@ -1033,18 +1035,18 @@ impl MissionStore {
         Ok(updated)
     }
 
-    /// Records the catalog loadout the Mission's brief names for its Runs (`None`: its Agent's).
-    pub fn record_loadout(
+    /// Records the catalog loadouts its Mission's Runs are handed, in the order they combine.
+    pub fn record_loadouts(
         &mut self,
         mission_id: &str,
-        loadout: Option<&str>,
+        loadouts: &[String],
     ) -> Result<Mission, MissionError> {
         let mut next = self.missions.clone();
         let mission = next.get_mut(mission_id).ok_or(MissionError::NotFound)?;
-        if mission.loadout.as_deref() == loadout {
+        if mission.loadouts == loadouts {
             return Ok(mission.clone());
         }
-        mission.loadout = loadout.map(str::to_owned);
+        mission.loadouts = loadouts.to_vec();
         mission.revision += 1;
         let updated = mission.clone();
         self.commit(next)?;

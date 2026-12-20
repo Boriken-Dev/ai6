@@ -39,9 +39,9 @@ pub(super) struct Place<'a> {
     pub(super) clearance: Option<&'a str>,
     /// The Run is a review, which is issued no credential.
     pub(super) review: bool,
-    /// The catalog loadout its Mission names, whose overlays count as private work too; `None`
-    /// for a Run that names none, which has its Agent's.
-    pub(super) loadout: Option<&'a str>,
+    /// The catalog loadouts its Mission is assigned, whose overlays count as private work too;
+    /// empty for a Run assigned none.
+    pub(super) loadouts: &'a [String],
     /// Why the Run is private work whatever its Operation and overlays are: a person's
     /// conversation with Moneypenny, which the `assistant` record keeps private. `None` when
     /// nothing else makes it so.
@@ -129,7 +129,7 @@ pub(super) fn implicit_pool_named(pool: &str, handler: &str) -> AccountPool {
 fn private_work(
     state: &DaemonState,
     operation: Option<&str>,
-    (agent, asked): (&Agent, Option<&str>),
+    loadouts: &[String],
     reason: Option<&str>,
 ) -> Option<String> {
     if let Some(reason) = reason {
@@ -146,8 +146,9 @@ fn private_work(
     }
     let catalog = state.station.credentials.catalog()?;
     let loadout = catalog
-        .entry(&super::credentials::loadout_key(asked, agent))
+        .combine(loadouts)
         .ok()
+        .flatten()
         .map(|loadout| loadout.overlay_names().to_vec())
         .unwrap_or_default();
     let added = operation.map(|operation| operation.overlays.clone());
@@ -230,7 +231,7 @@ fn standing_of(
         }
     }
     if route.trains_on_input
-        && let Some(why) = private_work(state, operation, (agent, place.loadout), place.private)
+        && let Some(why) = private_work(state, operation, place.loadouts, place.private)
     {
         return Err(format!(
             "its source trains on what it is sent, and {why}: unmark the route, or the private work"
@@ -353,7 +354,7 @@ pub(super) fn spread_facts(state: &DaemonState, operation: &str, agents: &mut [A
         refuses: &|_| None,
         clearance: None,
         review: false,
-        loadout: None,
+        loadouts: &[],
         private: None,
     };
     for facts in agents {
@@ -503,7 +504,7 @@ pub(super) fn choose_for_start(
             refuses: &refuses,
             clearance: place.clearance,
             review: place.review,
-            loadout: place.loadout,
+            loadouts: place.loadouts,
             private: place.private,
         };
         if let Ok(on) = choose(state, operation, agent, &avoiding) {
@@ -543,7 +544,7 @@ pub(super) fn hold(state: &DaemonState, operation: Option<&str>, agent: &Agent) 
         refuses: &|_| None,
         clearance: None,
         review: false,
-        loadout: None,
+        loadouts: &[],
         private: None,
     };
     let found = survey(state, operation, agent, &place);
@@ -563,7 +564,7 @@ pub(super) fn room_after_limit(
         refuses: &|route| (!available.contains(&route.handler)).then(|| "no handler".to_owned()),
         clearance: None,
         review: false,
-        loadout: None,
+        loadouts: &[],
         private: None,
     };
     let found = survey(state, operation, agent, &place);

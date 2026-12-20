@@ -404,6 +404,10 @@ pub(super) struct AssessCall {
     pub mission: Option<String>,
     /// The role the first run of a Source item takes, with a `mission` assessment.
     pub role: Option<String>,
+    /// The Agent a `mission` assessment of a Source item chooses for its Mission.
+    pub agent: Option<String>,
+    /// The catalog loadouts a `mission` assessment chooses, in the order they combine.
+    pub loadouts: Option<Vec<String>>,
     pub question: Option<String>,
     pub via: Option<String>,
     pub ask: Option<String>,
@@ -799,11 +803,25 @@ impl ReportDesk {
                     return refused(reason);
                 }
             }
+            if call.agent.is_some() || call.loadouts.is_some() {
+                // The charge chooses the persona and the tools together, so what it chose is
+                // checked together: a refusal here is the charge's to read and choose again.
+                if let Err(reason) = super::loadout_run::check_assignment(
+                    state,
+                    &reader.operation,
+                    call.role.as_deref(),
+                    call.agent.as_deref(),
+                    call.loadouts.as_deref(),
+                ) {
+                    return refused(reason);
+                }
+            }
             let assessment = Assessment::new(&report.id, verdict, &call.reason, by, now)
                 .believed(call.credibility)
                 .prioritised(call.priority.as_deref())
                 .judged(judgement)
-                .role(call.role.as_deref());
+                .role(call.role.as_deref())
+                .assigned(call.agent.as_deref(), call.loadouts.as_deref());
             let reads = |scope: &ReportScope| caller.reads_scope(scope);
             let context = Context {
                 settings: &caller.settings,

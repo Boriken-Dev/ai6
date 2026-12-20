@@ -36,6 +36,10 @@ pub struct BriefData {
     /// When a retried brief was asked, as Unix seconds, so it differs from the one just ended.
     #[serde(default)]
     pub asked_at: Option<i64>,
+    /// The catalog loadouts (`[loadout.<id>]`) the charge assigned the Mission, in the order they
+    /// combine; empty is none. Absent when no charge decided, and the creator's request stands.
+    #[serde(default)]
+    pub assigned_loadouts: Option<Vec<String>>,
     /// The compartment an Agent of another Operation wrote the brief through.
     #[serde(default)]
     pub compartment: Option<String>,
@@ -51,10 +55,10 @@ pub struct BriefData {
     /// The Operation whose Agent wrote the brief, for a brief written through a compartment.
     #[serde(default)]
     pub from_operation: Option<String>,
-    /// The catalog loadout (`[loadout.<id>]`) the Mission's Runs are handed, as the person who made
-    /// the Mission named it; its Agent's loadout when left out.
+    /// The catalog loadouts (`[loadout.<id>]`) the person who made the Mission asked for, in the
+    /// order they combine. A request: the charge that assigns the Mission decides which run.
     #[serde(default)]
-    pub loadout: Option<String>,
+    pub loadouts: Option<Vec<String>>,
     /// What a reviewer's turn reviews.
     #[serde(default, rename = "mission_review")]
     pub panel: Option<PanelTarget>,
@@ -88,12 +92,13 @@ impl Serialize for BriefData {
         let named = [
             self.trial.is_some(),
             self.asked_at.is_some(),
+            self.assigned_loadouts.is_some(),
             self.compartment.is_some(),
             self.deliverables.is_some(),
             self.exposure.is_some(),
             self.follow_up.is_some(),
             self.from_operation.is_some(),
-            self.loadout.is_some(),
+            self.loadouts.is_some(),
             self.panel.is_some(),
             self.retakes.is_some(),
             self.review.is_some(),
@@ -120,12 +125,13 @@ impl Serialize for BriefData {
         }
         entry!("ai6_trial", self.trial);
         entry!("asked_at", self.asked_at);
+        entry!("assigned_loadouts", self.assigned_loadouts);
         entry!("compartment", self.compartment);
         entry!("deliverables", self.deliverables);
         entry!("exposure", self.exposure);
         entry!("follow_up", self.follow_up);
         entry!("from_operation", self.from_operation);
-        entry!("loadout", self.loadout);
+        entry!("loadouts", self.loadouts);
         entry!("mission_review", self.panel);
         entry!("retakes", self.retakes);
         entry!("review", self.review);
@@ -143,6 +149,15 @@ impl BriefData {
     /// Whether it carries nothing.
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The loadouts a Mission made from this brief is handed: the charge's assignment, else what
+    /// the person who made it asked for, else none.
+    pub fn loadouts_for_mission(&self) -> &[String] {
+        self.assigned_loadouts
+            .as_deref()
+            .or(self.loadouts.as_deref())
+            .unwrap_or_default()
     }
 
     /// The tracker item the brief is about: its Source's, else the one it follows up.

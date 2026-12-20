@@ -260,6 +260,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "allow_elevated": true,
             "conversations_private": false,
             "interpreters": ["python3"],
+            "loadouts": ["moneypenny"],
             "network": "limited",
             "allowed_hosts": ["a.example"],
             "denied_networks": ["10.0.0.0/8"],
@@ -315,6 +316,7 @@ fn full_example(record: ConfigRecord) -> Value {
         }),
         ConfigRecord::Charge => json!({
             "agent": "M",
+            "loadouts": ["review-tools", "read-only"],
             "orders": "Keep the reports short.",
             "orders_chars": 4000,
             "triage": "T",

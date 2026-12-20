@@ -1354,7 +1354,7 @@ impl Desk {
         // As a Chief of Staff review, the harness keeps only what reaches its model.
         let mut environment = vetting::review_environment(&credentials::run_environment(
             &state,
-            &credentials::loadout_key(None, &agent),
+            state.roster.assistant().loadouts(),
             None,
             &agent.env,
         ));
@@ -1743,7 +1743,7 @@ impl Desk {
             refuses: &refuses,
             clearance: None,
             review: false,
-            loadout: None,
+            loadouts: state.roster.assistant().loadouts(),
             private,
         };
         let (on, same) = routes::for_conversation(state, None, &agent, earlier, &place)?;
@@ -5751,9 +5751,33 @@ auth_token = { secret = "gateway-key" }
         assert!(kinds.contains(&"\"completed\"".to_owned()), "{kinds:?}");
     }
 
+    /// Her conversations take their loadouts from her settings record, as a charge does: the
+    /// catalog entry named `moneypenny` reaches nothing of her harness until the setting names it.
+    #[tokio::test]
+    async fn her_harness_gets_a_loadouts_path_only_when_her_settings_name_it() {
+        let fixture = fixture(true, IDLE);
+        fixture
+            .desk
+            .handle(job("c-1", "Which Stations are busy?"))
+            .await;
+        until(|| kinds(&fixture, "c-1").contains(&AssistantEventKind::Completed)).await;
+        let start = fixture.asked.lock().unwrap().starts[0].clone();
+        assert!(
+            !start.environment.contains_key("PATH"),
+            "the catalog entry named for her codename is not hers unless her settings name it"
+        );
+    }
+
     #[tokio::test]
     async fn a_message_starts_a_restricted_harness_and_the_next_one_reaches_it_warm() {
-        let fixture = fixture(true, IDLE);
+        let fixture = on_station(
+            &format!("{AGENTS}[assistant]\nloadouts = [\"moneypenny\"]\n"),
+            Ok(false),
+            true,
+            IDLE,
+            Script::Answers,
+            Script::Answers,
+        );
         fixture
             .desk
             .handle(job("c-1", "Which Stations are busy?"))

@@ -10,6 +10,12 @@ ok: true
 stdout: "G-1� (uid-1) queued\n"
 stderr: ""
 
+$ missions create --operation G --title T --prompt P --loadout review-tools --loadout read-only
+sent: POST /v1/user/operations/G/missions {"loadouts":["review-tools","read-only"],"prompt":"P","stations":[],"tags":[],"title":"T"}
+ok: true
+stdout: "G-1� (uid-1) queued\n"
+stderr: ""
+
 $ missions create --operation G --title T --prompt P --issue gh:o/r#1
 sent: POST /v1/user/operations/G/missions {"issue":{"item":"o/r#1","tracker":"gh"},"prompt":"P","stations":[],"tags":[],"title":"T"}
 ok: true
