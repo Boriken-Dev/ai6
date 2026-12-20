@@ -745,6 +745,12 @@ pub struct RunRecordFile {
     pub format: String,
 }
 
+/// A call of the harness's own tools ended failed, or was refused to run at all. The event's text
+/// is the tool's error, as the harness gives it; the Station quotes it, cut, when a turn whose
+/// calls all failed says why. A handler that reports it sends one for each failed call, before the
+/// turn's own end.
+pub const TOOL_FAILED_EVENT: &str = "tool-failed";
+
 /// Starts or resumes the configured Agent implementation.
 #[guatiao::kind(name = "ai6_agent_handler")]
 pub trait AgentHandler: Send + Sync {
@@ -880,6 +886,15 @@ pub trait AgentHandler: Send + Sync {
         Ok(None)
     }
 
+    /// The programs the harness starts from the directory its own executable is in, which a
+    /// Station can look for there ([`programs::missing_companion`]) and report before a Run needs
+    /// one. The default: none.
+    ///
+    /// [`programs::missing_companion`]: super::programs::missing_companion
+    fn companion_programs(&self) -> Result<Vec<String>, ProviderError> {
+        Ok(Vec::new())
+    }
+
     /// Why the harness cannot be shown images, in a sentence; `None` when it reads a message in
     /// the [content form](super::content), and gives its images to the model with the text. The
     /// default: it cannot.
@@ -941,7 +956,7 @@ mod tests {
     // shared kind's, whose header names the same value.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 1059196264);
+        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 681165702);
         assert_eq!(
             coqui_acp_provider::AgentSessionVtable::FLOOR_HASH,
             1414216972

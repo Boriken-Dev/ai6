@@ -390,6 +390,11 @@ impl AgentHandler for CodexHandler {
         Ok(Some(self.config.executable.clone()))
     }
 
+    /// The program Codex starts to run `exec`'s JavaScript (code mode), from its own directory.
+    fn companion_programs(&self) -> Result<Vec<String>, ProviderError> {
+        Ok(vec![CODE_MODE_HOST_PROGRAM.to_owned()])
+    }
+
     /// Codex keeps each thread as a rollout file, one JSON object per line.
     fn run_record(&self, query: RunRecordQuery) -> Result<Option<RunRecordFile>, ProviderError> {
         Ok(codex_record(&query))
@@ -966,9 +971,55 @@ struct Opening<'a> {
     home: Option<home::AnswerOnlyHome>,
 }
 
+/// The program Codex starts, from the directory of its own executable, to run `exec`'s JavaScript.
+/// Codex 0.164.0 offers a model it has code mode for only `functions.exec`, which also reaches the
+/// MCP servers' tools, and every `exec` fails with `failed to spawn code-mode host` when this
+/// program is not there.
+const CODE_MODE_HOST_PROGRAM: &str = "codex-code-mode-host";
+
+/// Whether the thread `mode` describes is given the tools code mode runs. An answer-only thread
+/// with no scripts has every tool switched off, code mode with them ([`tools`]); every other
+/// thread reaches its shell and its MCP tools through `exec`, for a model that has code mode.
+fn needs_code_mode_host(mode: &Mode<'_>) -> bool {
+    !mode.answer_only || Scripts::of(mode.assistant) != Scripts::None
+}
+
+/// Refuses a thread that `needs` the code-mode host when the Codex `executable` resolves to, as
+/// `environment` finds it, has none beside it: the thread would run, and every tool call it made
+/// would fail. An executable not found from here is not judged.
+fn refuse_without_code_mode_host(
+    executable: &str,
+    environment: &std::collections::BTreeMap<String, String>,
+    needs: bool,
+) -> Result<(), ProviderError> {
+    if !needs {
+        return Ok(());
+    }
+    match ai6::directorates::section_00::programs::missing_companion(
+        executable,
+        CODE_MODE_HOST_PROGRAM,
+        environment,
+    ) {
+        Some(missing) => Err(refuse(
+            Status::GUATIAO_ERR_UNSUPPORTED,
+            format!(
+                "Codex's tool host is missing: {missing}. Without it every `exec` call of the \
+                 thread fails and the thread can run no command or MCP tool; install the Codex \
+                 package that holds it, from the same release as the executable"
+            ),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Starts the app server on the Station's terminal and opens the thread, through
 /// `coqui-acp-codex`.
 fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
+    refuse_without_code_mode_host(
+        &opening.config.executable,
+        opening.environment,
+        needs_code_mode_host(&opening.mode),
+    )?;
     let Opening {
         config,
         terminal,
@@ -1431,6 +1482,18 @@ impl Shared {
             }
         } else {
             self.push(event);
+        }
+        if message.method() == Some("item/completed")
+            && let Some(why) = message.item().and_then(|item| item.failure())
+        {
+            self.push(AgentEvent {
+                kind: ai6::TOOL_FAILED_EVENT.to_owned(),
+                text: Some(why),
+                data: None,
+                limit: None,
+                tools: Vec::new(),
+                report: None,
+            });
         }
         told_after.into_iter().for_each(|change| self.push(change));
         true
@@ -2529,6 +2592,103 @@ mod tests {
     };
     use ai6::guatiao::{FromValue, ToValue};
     use std::collections::BTreeMap;
+
+    /// A Codex executable in a directory of its own, with no code-mode host beside it.
+    fn codex_without_a_host() -> (tempfile::TempDir, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let executable = dir
+            .path()
+            .join(format!("codex{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&executable, "").unwrap();
+        let executable = executable.to_string_lossy().into_owned();
+        (dir, executable)
+    }
+
+    /// A thread given the shell and the MCP tools runs them through `exec`, which needs the host:
+    /// Codex at a path with none beside it is refused at the start, naming both paths, and the
+    /// answer-only thread with every tool switched off is not.
+    #[test]
+    fn a_thread_that_needs_code_mode_is_refused_when_no_host_sits_beside_codex() {
+        let (dir, executable) = codex_without_a_host();
+        let handler = CodexHandler::try_from(CodexConfig {
+            executable: executable.clone(),
+            ..CodexConfig::default()
+        })
+        .unwrap();
+        assert_eq!(
+            handler.companion_programs().unwrap(),
+            [CODE_MODE_HOST_PROGRAM]
+        );
+        let mut field = answer_only_start(BTreeMap::new());
+        field.answer_only = false;
+        field.clearance = "field".to_owned();
+        let terminal = ProcessTerminal::new();
+        let refused = handler
+            .start(field, terminal.clone().into_object())
+            .err()
+            .expect("a thread with no tool host is refused");
+        let said = refused.to_string();
+        let host = dir.path().join(format!(
+            "{CODE_MODE_HOST_PROGRAM}{}",
+            std::env::consts::EXE_SUFFIX
+        ));
+        let shown = |path: &std::path::Path| {
+            ai6::directorates::section_00::programs::path_text(
+                &ai6::directorates::section_00::programs::canonical(path),
+            )
+        };
+        assert!(
+            said.contains(&shown(std::path::Path::new(&executable)))
+                && said.contains(&shown(&host)),
+            "{said}"
+        );
+        assert!(
+            terminal.specs.lock().unwrap().is_empty(),
+            "nothing was started"
+        );
+        // With the host there it is let through; an answer-only thread needs none.
+        let environment = BTreeMap::new();
+        assert!(refuse_without_code_mode_host(&executable, &environment, false).is_ok());
+        assert!(refuse_without_code_mode_host(&executable, &environment, true).is_err());
+        std::fs::write(&host, "").unwrap();
+        assert!(refuse_without_code_mode_host(&executable, &environment, true).is_ok());
+    }
+
+    /// A tool call that ended `failed` gives the words of its failure, for the turn to quote.
+    #[test]
+    fn a_failed_tool_call_item_gives_its_error_and_no_other_item_does() {
+        let spawn = "failed to spawn code-mode host /x/codex-code-mode-host: No such file or \
+                     directory (os error 2)";
+        let failed = read_message(&json!({"method": "item/completed", "params": {"item": {
+            "type": "dynamicToolCall", "tool": "exec", "status": "failed",
+            "error": {"message": spawn}}}}));
+        assert_eq!(
+            failed.item().and_then(|item| item.failure()),
+            Some(format!("exec: {spawn}"))
+        );
+        let command = read_message(&json!({"method": "item/completed", "params": {"item": {
+            "type": "commandExecution", "status": "failed", "aggregatedOutput": " no such file\n"}}}));
+        assert_eq!(
+            command.item().and_then(|item| item.failure()).as_deref(),
+            Some("no such file")
+        );
+        let mcp = read_message(&json!({"method": "item/completed", "params": {"item": {
+            "type": "mcpToolCall", "server": "ai6-cables", "tool": "send", "status": "failed",
+            "error": {"message": "refused"}}}}));
+        assert_eq!(
+            mcp.item().and_then(|item| item.failure()).as_deref(),
+            Some("send: refused")
+        );
+        for item in [
+            json!({"type": "mcpToolCall", "tool": "send", "status": "completed"}),
+            json!({"type": "dynamicToolCall", "tool": "exec", "status": "completed"}),
+            json!({"type": "agentMessage", "status": "failed", "text": "hi"}),
+        ] {
+            let message =
+                read_message(&json!({"method": "item/completed", "params": {"item": item}}));
+            assert_eq!(message.item().and_then(|item| item.failure()), None);
+        }
+    }
 
     #[test]
     fn the_app_server_never_resumes_into_an_unconfirmed_environment() {

@@ -2,7 +2,7 @@
   "kinds": [
     {
       "name": "ai6_agent_handler",
-      "floor_hash": 1059196264,
+      "floor_hash": 681165702,
       "object": false,
       "doc": "Starts or resumes the configured Agent implementation.",
       "slots": [
@@ -195,6 +195,16 @@
             "type": "value"
           },
           "doc": "The program the harness is started as, a name looked up on the Run's `PATH` or a\npath, so a Station can say a harness cannot be found before it asks a terminal to start\nit. The default: `None`, and the Station does not look."
+        },
+        {
+          "name": "companion_programs",
+          "required": false,
+          "fallible": true,
+          "args": [],
+          "answer": {
+            "type": "value"
+          },
+          "doc": "The programs the harness starts from the directory its own executable is in, which a\nStation can look for there ([`programs::missing_companion`]) and report before a Run needs\none. The default: none.\n\n[`programs::missing_companion`]: super::programs::missing_companion"
         },
         {
           "name": "image_input",

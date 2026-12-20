@@ -169,6 +169,54 @@ pub fn missing_command(
     }
 }
 
+/// A program a harness starts from beside its own executable, which is not there.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MissingCompanion {
+    /// The harness executable as found, with links followed: the directory a harness looks in.
+    pub program: PathBuf,
+    /// Where the companion is looked for.
+    pub expected: PathBuf,
+}
+
+impl std::fmt::Display for MissingCompanion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} needs {} beside it, and there is no such file",
+            path_text(&self.program),
+            path_text(&self.expected)
+        )
+    }
+}
+
+/// Whether `companion` sits beside the executable `program` resolves to with `environment`, as a
+/// harness that starts it from its own directory looks (links followed). `None` when it does, and
+/// when `program` cannot be seen from here (a bare name not on the environment's own `PATH`, which
+/// another host may hold): [`missing_program`] says that.
+pub fn missing_companion(
+    program: &str,
+    companion: &str,
+    environment: &BTreeMap<String, String>,
+) -> Option<MissingCompanion> {
+    let found = match variable(environment, "PATH") {
+        Some(_) => find_program(program, environment),
+        None => {
+            let mut searched = environment.clone();
+            searched.insert("PATH".to_owned(), NO_PATH_SEARCH.to_owned());
+            find_program(program, &searched)
+        }
+    }?;
+    let found = canonical(&found);
+    let dir = found.parent()?;
+    let named = format!("{companion}{}", std::env::consts::EXE_SUFFIX);
+    let expected = dir.join(&named);
+    (!expected.is_file() && !dir.join(companion).is_file()).then_some(MissingCompanion {
+        program: found,
+        expected,
+    })
+}
+
 /// Where a Station on Unix may keep its configuration and secrets inside what `:minimal` or an
 /// interpreter's install directory (`/usr`) re-opens.
 pub const STATION_CONFIG_ROOTS: [&str; 3] = ["/etc/ai6", "/usr/local/etc", "/usr/etc"];
@@ -274,6 +322,39 @@ mod tests {
         assert!(
             missing_program("007", &format!("{full}-gone"), &BTreeMap::new())
                 .is_some_and(|reason| reason.ends_with("is not a file"))
+        );
+    }
+
+    #[test]
+    fn a_companion_is_looked_for_beside_the_executable_the_harness_resolves_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = std::env::consts::EXE_SUFFIX;
+        let harness = dir.path().join(format!("ai6-harness{exe}"));
+        std::fs::write(&harness, "").unwrap();
+        let with_path =
+            BTreeMap::from([("PATH".to_owned(), dir.path().to_string_lossy().into_owned())]);
+        let missing = missing_companion("ai6-harness", "ai6-harness-host", &with_path)
+            .expect("no host beside the harness");
+        assert_eq!(missing.program, canonical(&harness));
+        assert_eq!(
+            missing.expected.file_name().unwrap().to_string_lossy(),
+            format!("ai6-harness-host{exe}")
+        );
+        let said = missing.to_string();
+        assert!(
+            said.contains(&path_text(&missing.program))
+                && said.contains(&path_text(&missing.expected)),
+            "{said}"
+        );
+        std::fs::write(dir.path().join(format!("ai6-harness-host{exe}")), "").unwrap();
+        assert_eq!(
+            missing_companion("ai6-harness", "ai6-harness-host", &with_path),
+            None
+        );
+        // A harness this host cannot see is not judged.
+        assert_eq!(
+            missing_companion("ai6-harness-nowhere", "ai6-harness-host", &with_path),
+            None
         );
     }
 

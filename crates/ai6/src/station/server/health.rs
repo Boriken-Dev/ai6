@@ -493,6 +493,52 @@ pub(super) fn missed_polls(polls: &[(String, PollHealth)], now: f64, n: u64) -> 
         .collect()
 }
 
+/// The programs the loaded handlers of `agents` start from their executable's directory that are
+/// not there, as found on this Station's own `PATH`: a harness on another host is that host's to
+/// find ([`crate::station::degraded::missing_companions`]).
+fn tool_hosts(
+    state: &DaemonState,
+    agents: &[crate::directorates::m::roster::Agent],
+) -> Vec<Degradation> {
+    let loaded = super::available_handlers(state);
+    let mut harnesses = Vec::new();
+    // A handler is built once for each provider and settings, however many Agents name them.
+    let mut built: BTreeMap<String, Option<(String, Vec<String>)>> = BTreeMap::new();
+    for agent in agents {
+        for route in agent.route_list() {
+            if !loaded.contains(&route.handler) {
+                continue;
+            }
+            let key = format!("{}|{:?}", route.handler, route.handler_settings);
+            let programs = built.entry(key).or_insert_with(|| {
+                let handler = state
+                    .plugins
+                    .handler_from_settings(&route.handler, &route.handler_settings)
+                    .ok()?;
+                let (Ok(Some(program)), Ok(companions)) =
+                    (handler.program(), handler.companion_programs())
+                else {
+                    return None;
+                };
+                (!companions.is_empty()).then_some((program, companions))
+            });
+            let Some((program, companions)) = programs.clone() else {
+                continue;
+            };
+            harnesses.push(crate::station::degraded::HarnessPrograms {
+                agent: agent.id.clone(),
+                handler: route.handler.clone(),
+                program,
+                companions,
+            });
+        }
+    }
+    let environment: BTreeMap<String, String> = std::env::var("PATH")
+        .map(|path| BTreeMap::from([("PATH".to_owned(), path)]))
+        .unwrap_or_default();
+    crate::station::degraded::missing_companions(&harnesses, &environment)
+}
+
 /// Everything that keeps this Station from being whole.
 pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
     let now = unix_now();
@@ -507,6 +553,7 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
         &agents,
         &super::available_handlers(state),
     );
+    found.extend(tool_hosts(state, &agents));
     // A poll that runs but fails names its step; one that stopped is judged by `missed_polls`.
     let polls = state.charges.polls.snapshot();
     for (source, health) in &polls {

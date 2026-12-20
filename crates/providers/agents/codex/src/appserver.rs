@@ -156,6 +156,10 @@ pub(crate) struct Item {
     tool: Lenient<String>,
     server: Lenient<String>,
     changes: Lenient<Vec<Lenient<JsonObject<Change>>>>,
+    status: Lenient<String>,
+    error: Lenient<JsonObject<Failure>>,
+    #[serde(rename = "aggregatedOutput")]
+    aggregated_output: Lenient<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -377,6 +381,31 @@ impl Item {
 
     pub(crate) fn server(&self) -> Option<&str> {
         self.server.text()
+    }
+
+    /// What a tool call that ended `failed` says went wrong: its error, else the output it
+    /// printed, else that it failed. `None` for any other item and for a call that did not fail.
+    pub(crate) fn failure(&self) -> Option<String> {
+        if !matches!(
+            self.kind(),
+            Some("commandExecution" | "mcpToolCall" | "dynamicToolCall" | "fileChange")
+        ) || self.status.text() != Some("failed")
+        {
+            return None;
+        }
+        let said = self
+            .error
+            .read()
+            .and_then(|error| error.0.message.text())
+            .or_else(|| self.aggregated_output.text())
+            .map(str::trim)
+            .filter(|said| !said.is_empty())
+            .unwrap_or("the call failed");
+        let name = self.tool().or(self.command());
+        Some(match name {
+            Some(name) => format!("{name}: {said}"),
+            None => said.to_owned(),
+        })
     }
 
     /// The paths of a file change's changes that have one.
