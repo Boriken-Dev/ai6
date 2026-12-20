@@ -516,10 +516,11 @@ async fn the_internal_routes_show_a_pin_and_decide_a_device_at_the_desk() {
     tokio::spawn(async move { axum::serve(listener, router).await });
     let call = move |method: &'static str, path: String| {
         tokio::task::spawn_blocking(move || {
-            let agent: ureq::Agent = ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .build()
-                .into();
+            let agent: ureq::Agent = crate::http::agent(
+                ureq::config::Config::builder()
+                    .http_status_as_error(false)
+                    .build(),
+            );
             let url = format!("http://{api}{path}");
             let mut response = match method {
                 "GET" => agent.get(&url).call(),
@@ -592,10 +593,11 @@ async fn the_internal_routes_show_a_pin_and_decide_a_device_at_the_desk() {
     let api2 = listener.local_addr().unwrap();
     tokio::spawn(async move { axum::serve(listener, router).await });
     let (status, body) = tokio::task::spawn_blocking(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let agent: ureq::Agent = crate::http::agent(
+            ureq::config::Config::builder()
+                .http_status_as_error(false)
+                .build(),
+        );
         let mut response = agent
             .post(&format!("http://{api2}/internal/pairing/pin"))
             .send_empty()

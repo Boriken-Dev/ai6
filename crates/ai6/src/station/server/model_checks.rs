@@ -228,22 +228,24 @@ fn gateway(
         .iter()
         .filter_map(|name| environment.get(*name))
         .find(|value| !value.is_empty());
-    let config = ureq::Agent::config_builder()
+    let config = ureq::config::Config::builder()
         .timeout_global(timeout.get())
-        .http_status_as_error(false);
-    #[cfg(feature = "tls-roots")]
-    let config = match ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"]
+        .http_status_as_error(false)
+        .build();
+    // The route's own certificate authority file adds to the system's trust, as it does for the
+    // route's harness.
+    let network = match ["SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS"]
         .iter()
         .filter_map(|name| environment.get(*name))
         .find(|value| !value.is_empty())
     {
-        Some(file) => match crate::tls::trusting_file(std::path::Path::new(file)) {
-            Ok(trust) => config.tls_config(trust),
+        Some(file) => match crate::http::Network::trusting_file(std::path::Path::new(file)) {
+            Ok(network) => network,
             Err(_) => return Some("the route's certificate authority file cannot be read".into()),
         },
-        None => config,
+        None => crate::http::Network::system(),
     };
-    let agent: ureq::Agent = config.build().into();
+    let agent = network.agent(config);
     let mut request = agent.get(&url);
     if let Some(key) = key {
         request = request.header("Authorization", format!("Bearer {key}"));

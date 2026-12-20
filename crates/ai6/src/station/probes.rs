@@ -267,11 +267,12 @@ pub(crate) fn artifact(url: &str, timeout: Duration) -> Found {
             format!("{url:?} is not an http or https address"),
         );
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(timeout))
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let agent: ureq::Agent = crate::http::agent(
+        ureq::config::Config::builder()
+            .timeout_global(Some(timeout))
+            .http_status_as_error(false)
+            .build(),
+    );
     match agent.get(url).call() {
         Ok(response) => {
             let status = response.status().as_u16();

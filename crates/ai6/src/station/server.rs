@@ -12907,10 +12907,11 @@ queue = 1
                 let mut attempts = 0;
                 loop {
                     attempts += 1;
-                    let agent: ureq::Agent = ureq::Agent::config_builder()
-                        .http_status_as_error(false)
-                        .build()
-                        .into();
+                    let agent: ureq::Agent = crate::http::agent(
+                        ureq::config::Config::builder()
+                            .http_status_as_error(false)
+                            .build(),
+                    );
                     let url = format!("http://{address}{path}");
                     let mut request = match method {
                         "GET" => agent.get(&url).force_send_body(),
@@ -12942,10 +12943,11 @@ queue = 1
             }
             let allowed = status("GET", "/internal/terminals", Some(&token));
             let health = status("GET", "/healthz", None);
-            let agent: ureq::Agent = ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .build()
-                .into();
+            let agent: ureq::Agent = crate::http::agent(
+                ureq::config::Config::builder()
+                    .http_status_as_error(false)
+                    .build(),
+            );
             let refused_body = agent
                 .get(&format!("http://{address}/internal/terminals"))
                 .force_send_body()
@@ -17469,7 +17471,8 @@ handler = \"mock-agent\"
             StreamableHttpClientTransport,
             streamable_http_client::StreamableHttpClientTransportConfig,
         };
-        let transport = StreamableHttpClientTransport::from_config(
+        let transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(
                 environment["AI6_THEATER_MCP_URL"].clone(),
             )

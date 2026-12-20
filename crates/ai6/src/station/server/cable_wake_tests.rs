@@ -170,7 +170,8 @@ async fn answer(url: &str, token: &str, message: &str, body: &str, run: &str) ->
         .split_once("\n\n")
         .and_then(|(_, listed)| serde_json::from_str(listed).ok())
         .unwrap_or_default();
-    let transport = StreamableHttpClientTransport::from_config(
+    let transport = StreamableHttpClientTransport::with_client(
+        crate::http::mcp_client(),
         StreamableHttpClientTransportConfig::with_uri(url.to_owned()).auth_header(token.to_owned()),
     );
     let client = match ().serve(transport).await {

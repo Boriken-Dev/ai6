@@ -3798,10 +3798,11 @@ fn station_call(
     method: &str,
     path: &str,
 ) -> Result<(u16, String), String> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .http_status_as_error(false)
-        .build()
-        .into();
+    let agent: ureq::Agent = ai6::http::agent(
+        ureq::config::Config::builder()
+            .http_status_as_error(false)
+            .build(),
+    );
     let url = format!("{base}{path}");
     let authorization = format!("Bearer {token}");
     let mut response = match method {

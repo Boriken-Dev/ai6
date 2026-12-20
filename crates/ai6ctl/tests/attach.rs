@@ -180,7 +180,7 @@ async fn served(roles: &str) -> Served {
 }
 
 async fn login(base: &str, name: &str) -> String {
-    let response = reqwest::Client::new()
+    let response = test_client()
         .post(format!("{base}/v1/auth/login"))
         .header("origin", ORIGIN)
         .header("x-forwarded-proto", "https")
@@ -197,7 +197,7 @@ async fn login(base: &str, name: &str) -> String {
 
 /// What the Station is shown of the people attached: its poll, as the Station makes it.
 async fn poll(served: &Served, wait_ms: u64) -> Vec<HubCommand> {
-    let response = reqwest::Client::new()
+    let response = test_client()
         .get(format!(
             "{}/v1/station/hub/next?station=worker&wait_ms={wait_ms}",
             served.base
@@ -225,7 +225,7 @@ async fn commands(served: &Served, count: usize) -> Vec<HubCommand> {
 }
 
 async fn deliver(served: &Served, target: &RunTarget, frames: Vec<HubFrame>) {
-    let response = reqwest::Client::new()
+    let response = test_client()
         .post(format!("{}/v1/station/hub/frames", served.base))
         .bearer_auth(STATION_TOKEN)
         .json(&HubDelivery::new("worker", target.clone(), frames))
@@ -803,4 +803,12 @@ async fn a_prompt_the_station_refuses_is_an_error_and_a_non_zero_exit() {
     assert!(err.contains("prompt 1 was not delivered"), "{err}");
     assert!(err.contains("the queue is full"), "{err}");
     assert!(!out.contains("delivered prompt"), "{out}");
+}
+
+/// A client with no failover relay, so a test needs no process-wide crypto provider.
+fn test_client() -> reqwest::Client {
+    coqui_syshttp::reqwest::builder()
+        .failover(false)
+        .build()
+        .unwrap()
 }

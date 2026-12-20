@@ -62,7 +62,8 @@ impl Tools {
         // The transport spawns its worker when it is made, so it is made inside the runtime.
         let client = runtime
             .block_on(async {
-                let transport = StreamableHttpClientTransport::from_config(
+                let transport = StreamableHttpClientTransport::with_client(
+                    crate::http::mcp_client(),
                     StreamableHttpClientTransportConfig::with_uri(
                         environment[CABLE_URL_ENV].clone(),
                     )

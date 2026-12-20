@@ -211,7 +211,7 @@ async fn start() -> (String, String, oneshot::Sender<()>, tempfile::TempDir) {
             .await;
     });
     let server = format!("http://{address}");
-    let login: Value = reqwest::Client::new()
+    let login: Value = test_client()
         .post(format!("{server}/v1/auth/login"))
         .header("origin", "https://exports.example")
         .header("x-forwarded-proto", "https")
@@ -389,4 +389,12 @@ async fn each_command_changes_and_shows_a_compartment() {
             .success()
     );
     let _ = shutdown.send(());
+}
+
+/// A client with no failover relay, so a test needs no process-wide crypto provider.
+fn test_client() -> reqwest::Client {
+    coqui_syshttp::reqwest::builder()
+        .failover(false)
+        .build()
+        .unwrap()
 }

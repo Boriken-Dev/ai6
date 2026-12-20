@@ -614,6 +614,9 @@ impl StationEgress {
             // Straight from the Station: a proxy named by the environment would resolve the target itself, past the
             // check of the address the connection is made to.
             .proxy(None)
+            // The system's trust, as every other outbound call of AI6 has; only the connection, which
+            // the guard must make itself, is not the system connector's.
+            .tls_config(crate::tls::system_roots())
             .build();
         ureq::Agent::with_parts(
             config,

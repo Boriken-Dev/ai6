@@ -385,12 +385,13 @@ mod client {
         }
 
         fn new(url: String, token: String, (timeout, nesting): (Duration, usize)) -> Self {
-            let agent = ureq::Agent::config_builder()
-                .timeout_global(Some(timeout))
-                .max_redirects(0)
-                .http_status_as_error(false)
-                .build()
-                .into();
+            let agent = crate::http::agent(
+                ureq::config::Config::builder()
+                    .timeout_global(Some(timeout))
+                    .max_redirects(0)
+                    .http_status_as_error(false)
+                    .build(),
+            );
             Self {
                 url,
                 token,

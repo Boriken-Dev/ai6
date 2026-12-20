@@ -152,7 +152,8 @@ async fn use_cables(environment: &BTreeMap<String, String>) -> Vec<String> {
         .get("MOCK_CABLES")
         .and_then(|script| serde_json::from_str(script).ok())
         .unwrap_or_default();
-    let transport = StreamableHttpClientTransport::from_config(
+    let transport = StreamableHttpClientTransport::with_client(
+        crate::http::mcp_client(),
         StreamableHttpClientTransportConfig::with_uri(url.clone()).auth_header(token.clone()),
     );
     let client = match ().serve(transport).await {

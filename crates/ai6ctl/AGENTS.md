@@ -17,11 +17,10 @@ All commands accept `--server <ORIGIN>` (env `UNEX_URL`), `--config <PATH>`, `--
 is `--server`, else `UNEX_URL`, else `[unex] url` of the `ai6.cfg` the `ai6` command would read
 (`--config`, `AI6_CONFIG`, the user's then the system's configuration directory; nothing else
 of it but `ca_file` and `client_cert` is read), else `http://127.0.0.1:7082`. The origin must have no credentials or path; HTTP is accepted
-only for loopback, HTTPS is required elsewhere. Redirects are not followed. The public roots are
-trusted, and besides them the PEM authorities of `--ca-file`, else `UNEX_CA_FILE`, else `[unex]
+only for loopback, HTTPS is required elsewhere. Redirects are not followed. The system's proxy settings apply (a PAC script, the proxy's login, `HTTPS_PROXY`), and so does the system's trust store, with the PEM authorities of `--ca-file`, else `UNEX_CA_FILE`, else `[unex]
 ca_file` of that `ai6.cfg`; a file that cannot be read or holds no usable certificate is refused
 before any request, naming the path. An `ai6.cfg` that cannot be read when `--server` gave the
-origin leaves the public roots alone.
+origin leaves the system's roots alone.
 
 For HTTPS requests and WebSocket attachments to Universal Exports, the client certificate
 selection is `--client-cert`, else `UNEX_CLIENT_CERT`, else `[unex] client_cert` of that file,
@@ -507,7 +506,7 @@ signed by the token's person and audited with the step, never the Agent's reason
 | Variable | Effect | Default |
 | --- | --- | --- |
 | `UNEX_URL` | Universal Exports origin; overridden by `--server`. | `[unex] url` of `ai6.cfg`, else `http://127.0.0.1:7082` |
-| `UNEX_CA_FILE` | PEM certificate authorities trusted besides the public roots; overridden by `--ca-file`. | `[unex] ca_file` of `ai6.cfg`, else the public roots alone |
+| `UNEX_CA_FILE` | PEM certificate authorities trusted besides the system's roots; overridden by `--ca-file`. | `[unex] ca_file` of `ai6.cfg`, else the system's roots alone |
 | `UNEX_CLIENT_CERT` | Keystore client certificate selection; overridden by `--client-cert`. | `[unex] client_cert` of `ai6.cfg`, else `auto` |
 | `AI6_CONFIG` | The `ai6.cfg` to read `[unex] url`, `ca_file` and `client_cert` from; must exist when set. | The search of the `ai6` command |
 | `UNEX_ACCESS_TOKEN` | User bearer; required by every command except `health`. | None |

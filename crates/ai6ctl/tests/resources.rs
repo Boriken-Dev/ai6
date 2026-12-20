@@ -64,7 +64,7 @@ impl Drop for Deployment {
 }
 
 async fn login(server: &str, name: &str) -> String {
-    let answer: Value = reqwest::Client::new()
+    let answer: Value = test_client()
         .post(format!("{server}/v1/auth/login"))
         .header("origin", ORIGIN)
         .header("x-forwarded-proto", "https")
@@ -1021,4 +1021,12 @@ async fn adding_a_sign_in_provider_is_stored_without_a_confirmation() {
         "{}",
         refused.err
     );
+}
+
+/// A client with no failover relay, so a test needs no process-wide crypto provider.
+fn test_client() -> reqwest::Client {
+    coqui_syshttp::reqwest::builder()
+        .failover(false)
+        .build()
+        .unwrap()
 }

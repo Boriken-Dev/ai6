@@ -490,7 +490,7 @@ mod tests {
         let link = Link::new(
             origin,
             "station-token".to_owned(),
-            &ureq::tls::TlsConfig::default().into(),
+            &crate::http::Network::system().into(),
             "hq".to_owned(),
             config_with(AttachLimits {
                 command_wait: Seconds::new(1),
@@ -637,7 +637,7 @@ mod tests {
         let link = Link::new(
             origin,
             "station-token".to_owned(),
-            &ureq::tls::TlsConfig::default().into(),
+            &crate::http::Network::system().into(),
             "hq".to_owned(),
             config_with(AttachLimits {
                 command_wait: Seconds::new(1),
@@ -706,7 +706,7 @@ mod tests {
         let link = Link::new(
             origin,
             "station-token".to_owned(),
-            &ureq::tls::TlsConfig::default().into(),
+            &crate::http::Network::system().into(),
             "hq".to_owned(),
             config_with(AttachLimits {
                 command_wait: Seconds::new(1),

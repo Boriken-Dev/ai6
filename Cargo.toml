@@ -96,12 +96,15 @@ coqui-net-acl = "=0.0.0-alpha.0"
 coqui-peer-tls = { version = "=0.0.0-alpha.1", features = ["generate", "ca", "tokio", "serde"] }
 # The configuration types coqui-peer-tls returns; shared with ureq, on the ring provider.
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
-coqui-sslcontext = { git = "https://github.com/Boriken-Dev/coqui-sslcontext", rev = "a271e69f82b5fe3a4535d3e6b7e96b7232487e81" }
+coqui-sslcontext = { git = "https://github.com/Boriken-Dev/coqui-sslcontext", rev = "43df03bda546546e216108db4b69ae004823a8f8" }
 # PEM parsing and the trust-anchor check of a `ca_file`, without a crypto provider.
 rustls-pki-types = { version = "1", default-features = false, features = ["std"] }
 rustls-webpki = { version = "0.103", default-features = false }
-# The public roots as certificates: ureq takes extra roots only as a whole list of them.
-webpki-root-certs = "1"
+# HTTP that follows the system: the system proxy and proxy login, the operating system's trust store and
+# keystore client certificates, for every outbound client (ureq here; `reqwest` in ai6ctl).
+coqui-syshttp = { git = "https://github.com/Boriken-Dev/coqui-syshttp", rev = "853ec39798e0daa76c6948b31eba168383ca0b54", default-features = false }
+# The system's root certificates, to add a deployment's own authorities to them.
+rustls-native-certs = "0.8"
 # Self-signed and CA-issued certificates for the Station TLS tests.
 rcgen = "0.14"
 # CPU and memory of a Station's host for placement; 0.38 is the last line within the 1.89 MSRV.

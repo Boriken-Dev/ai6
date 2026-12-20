@@ -17,6 +17,8 @@ pub mod bootstrap;
 pub mod bounds;
 #[cfg(test)]
 pub(crate) mod golden;
+#[cfg(feature = "http")]
+pub mod http;
 pub mod kinds;
 #[cfg(feature = "gate")]
 pub(crate) mod mcp_client;

@@ -106,7 +106,7 @@ headquarters_lease = 60          # seconds; also sets the SQL timeouts
 [unex]
 url = "https://ai6.example"      # Universal Exports; ai6ctl reads only this and ca_file
 station_token = { provider = "file", key = "station-token" }  # the Station publishes only with it
-ca_file = "enterprise-ca.pem"    # authorities to trust for it; default: the public roots alone
+ca_file = "enterprise-ca.pem"    # authorities to trust for it besides the system's; default: the system's alone
 
 [station]
 id = "hq-1"                      # default: kept in the state directory

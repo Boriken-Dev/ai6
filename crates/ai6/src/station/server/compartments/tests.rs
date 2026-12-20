@@ -600,7 +600,8 @@ mod over_mcp {
     };
 
     async fn connect(url: &str, token: &str) -> RunningService<RoleClient, ()> {
-        ().serve(StreamableHttpClientTransport::from_config(
+        ().serve(StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(url.to_owned())
                 .auth_header(token.to_owned()),
         ))

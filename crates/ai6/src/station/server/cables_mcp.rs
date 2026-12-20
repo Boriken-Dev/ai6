@@ -544,7 +544,8 @@ mod tests {
             BTreeMap::new(),
         ));
         let said = |endpoint: Endpoint| async move {
-            let transport = StreamableHttpClientTransport::from_config(
+            let transport = StreamableHttpClientTransport::with_client(
+                crate::http::mcp_client(),
                 StreamableHttpClientTransportConfig::with_uri(endpoint.url.clone())
                     .auth_header(endpoint.token.clone()),
             );
@@ -710,14 +711,16 @@ mod tests {
         let run_id = RunId::try_new("provider-id-7").unwrap();
         endpoint.bind_run(Some(&run_id)).unwrap();
 
-        let denied_transport = StreamableHttpClientTransport::from_config(
+        let denied_transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(endpoint.url.clone()),
         );
         assert!(().serve(denied_transport).await.is_err());
         let mut near = endpoint.token.clone();
         near.pop();
         for wrong in ["wrong".to_owned(), near, format!("{}x", endpoint.token)] {
-            let transport = StreamableHttpClientTransport::from_config(
+            let transport = StreamableHttpClientTransport::with_client(
+                crate::http::mcp_client(),
                 StreamableHttpClientTransportConfig::with_uri(endpoint.url.clone())
                     .auth_header(wrong),
             );
@@ -727,7 +730,8 @@ mod tests {
             );
         }
 
-        let transport = StreamableHttpClientTransport::from_config(
+        let transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(endpoint.url.clone())
                 .auth_header(endpoint.token.clone()),
         );
@@ -828,7 +832,8 @@ mod tests {
             .bind_run(Some(&RunId::try_new("provider-id").unwrap()))
             .unwrap();
 
-        let transport = StreamableHttpClientTransport::from_config(
+        let transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(endpoint.url.clone())
                 .auth_header(endpoint.token.clone()),
         );
@@ -890,7 +895,8 @@ mod tests {
         endpoint
             .bind_run(Some(&RunId::try_new("provider-id").unwrap()))
             .unwrap();
-        let transport = StreamableHttpClientTransport::from_config(
+        let transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(endpoint.url.clone())
                 .auth_header(endpoint.token.clone()),
         );
@@ -969,7 +975,8 @@ mod tests {
             .bind_run(Some(&RunId::try_new("run-8").unwrap()))
             .unwrap();
 
-        let sender_transport = StreamableHttpClientTransport::from_config(
+        let sender_transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(sender.url.clone())
                 .auth_header(sender.token.clone()),
         );
@@ -992,7 +999,8 @@ mod tests {
         assert_eq!(sent_result["recipient_count"], 1);
         sender_client.cancel().await.unwrap();
 
-        let receiver_transport = StreamableHttpClientTransport::from_config(
+        let receiver_transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(receiver.url.clone())
                 .auth_header(receiver.token.clone()),
         );
@@ -1212,7 +1220,8 @@ mod tests {
             .bind_run(Some(&RunId::try_new("run-8").unwrap()))
             .unwrap();
         let connect = |endpoint: &Endpoint| {
-            StreamableHttpClientTransport::from_config(
+            StreamableHttpClientTransport::with_client(
+                crate::http::mcp_client(),
                 StreamableHttpClientTransportConfig::with_uri(endpoint.url.clone())
                     .auth_header(endpoint.token.clone()),
             )
@@ -1327,7 +1336,8 @@ mod tests {
         endpoint
             .bind_run(Some(&RunId::try_new("run-7").unwrap()))
             .unwrap();
-        let transport = StreamableHttpClientTransport::from_config(
+        let transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(endpoint.url.clone())
                 .auth_header(endpoint.token.clone()),
         );
@@ -1402,7 +1412,8 @@ mod tests {
             .bind_run(Some(&RunId::try_new("run-9").unwrap()))
             .unwrap();
 
-        let sender_transport = StreamableHttpClientTransport::from_config(
+        let sender_transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(sender.url.clone())
                 .auth_header(sender.token.clone()),
         );
@@ -1430,7 +1441,8 @@ mod tests {
             .to_owned();
         sender_client.cancel().await.unwrap();
 
-        let receiver_transport = StreamableHttpClientTransport::from_config(
+        let receiver_transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(receiver.url.clone())
                 .auth_header(receiver.token.clone()),
         );
@@ -1445,7 +1457,8 @@ mod tests {
         ));
         receiver_client.cancel().await.unwrap();
 
-        let approver_transport = StreamableHttpClientTransport::from_config(
+        let approver_transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(approver.url.clone())
                 .auth_header(approver.token.clone()),
         );
@@ -1473,7 +1486,8 @@ mod tests {
         assert_eq!(result["delivered"], 1);
         approver_client.cancel().await.unwrap();
 
-        let receiver_transport = StreamableHttpClientTransport::from_config(
+        let receiver_transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(receiver.url.clone())
                 .auth_header(receiver.token.clone()),
         );
@@ -1665,7 +1679,8 @@ mod tests {
     }
 
     async fn client(url: &str, token: &str) -> rmcp::service::RunningService<rmcp::RoleClient, ()> {
-        ().serve(StreamableHttpClientTransport::from_config(
+        ().serve(StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(url.to_owned())
                 .auth_header(token.to_owned()),
         ))
@@ -2109,7 +2124,8 @@ held_cable_ttl = 0",
     async fn her_cable_token_expires_with_the_jobs() {
         let (_directory, registry, relay, _agent) = station_with_agent_008().await;
         let expired = assistant_until(relay, registry, unix_now() - 1.0, Arc::new(|| false)).await;
-        let transport = StreamableHttpClientTransport::from_config(
+        let transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(expired.endpoint.url().to_owned())
                 .auth_header(expired.endpoint.token().to_owned()),
         );
@@ -2129,7 +2145,8 @@ held_cable_ttl = 0",
         )
         .await;
         let connect = || {
-            ().serve(StreamableHttpClientTransport::from_config(
+            ().serve(StreamableHttpClientTransport::with_client(
+                crate::http::mcp_client(),
                 StreamableHttpClientTransportConfig::with_uri(expired.endpoint.url().to_owned())
                     .auth_header(expired.endpoint.token().to_owned()),
             ))

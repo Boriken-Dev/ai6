@@ -45,10 +45,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+use crate::http::Network;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-#[cfg(test)]
-use ureq::tls::TlsConfig;
 use url::Url;
 
 use super::accounts::{self, Holder, Site};
@@ -4635,7 +4635,8 @@ mod tests {
         use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let transport = StreamableHttpClientTransport::from_config(
+            let transport = StreamableHttpClientTransport::with_client(
+                crate::http::mcp_client(),
                 StreamableHttpClientTransportConfig::with_uri(url.to_owned())
                     .auth_header(token.to_owned()),
             );
@@ -6429,7 +6430,7 @@ auth_token = { secret = "gateway-key" }
             origin,
             token: "station-token".to_owned(),
             station: "hq".to_owned(),
-            agents: Arc::new(Agents::new(TlsConfig::default())),
+            agents: Arc::new(Agents::new(Network::system())),
             tables: Arc::new(|| (AssistantLimits::default(), AssistantDeskLimits::default())),
         };
         let listed = |status, body| {
@@ -6575,7 +6576,7 @@ event_bytes = 7
             origin,
             token: "station-token".to_owned(),
             station: "hq".to_owned(),
-            agents: Arc::new(Agents::new(TlsConfig::default())),
+            agents: Arc::new(Agents::new(Network::system())),
             tables: Arc::new(|| {
                 let mut desk = AssistantDeskLimits::default();
                 // Past the server's deadline: pacing by this would lose the second poll.
@@ -6637,11 +6638,11 @@ event_bytes = 7
 
     #[test]
     fn the_desk_reaches_an_enterprise_gateway_only_with_its_ca() {
+        use crate::http::Network as Trusting;
         use crate::station::publisher::tls_gateway;
-        use crate::tls::trusting;
 
         let gateway = tls_gateway::start("127.0.0.1");
-        let link = |tls: TlsConfig| Link {
+        let link = |tls: Network| Link {
             origin: Url::parse(&gateway.origin).unwrap(),
             token: "station-token".to_owned(),
             agents: Arc::new(Agents::new(tls)),
@@ -6649,7 +6650,7 @@ event_bytes = 7
             tables: Arc::new(Default::default),
         };
         let asked = |link: Link| link.finish_page("c", "d", Ok(Vec::new()));
-        assert!(asked(link(TlsConfig::default())).is_err());
+        assert!(asked(link(Network::system())).is_err());
         assert_eq!(
             gateway
                 .paths
@@ -6658,7 +6659,10 @@ event_bytes = 7
             None,
             "no request crosses a handshake the desk does not trust"
         );
-        assert!(asked(link(trusting(&gateway.ca))).is_err(), "a 503");
+        assert!(
+            asked(link(Trusting::trusting(&gateway.ca))).is_err(),
+            "a 503"
+        );
         assert!(
             gateway
                 .paths
@@ -6679,7 +6683,7 @@ event_bytes = 7
             let link = Link {
                 origin,
                 token: "station-token".to_owned(),
-                agents: Arc::new(Agents::new(TlsConfig::default())),
+                agents: Arc::new(Agents::new(Network::system())),
                 station: "hq".to_owned(),
                 tables: Arc::new(Default::default),
             };

@@ -267,7 +267,7 @@ async fn an_a2a_client_reaches_the_agent_through_the_loopback_command() {
         &url,
     );
     assert!(base.starts_with("http://127.0.0.1:"), "{base}");
-    let http = reqwest::Client::new();
+    let http = test_client();
 
     let answer = until_answered(
         &http,
@@ -340,4 +340,12 @@ async fn a_remote_that_is_not_the_peer_named_stops_the_command() {
     );
     stop.store(true, Ordering::SeqCst);
     peer_thread.join().unwrap();
+}
+
+/// A client with no failover relay, so a test needs no process-wide crypto provider.
+fn test_client() -> reqwest::Client {
+    coqui_syshttp::reqwest::builder()
+        .failover(false)
+        .build()
+        .unwrap()
 }

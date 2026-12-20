@@ -3444,7 +3444,8 @@ mod tests {
             streamable_http_client::StreamableHttpClientTransportConfig,
         };
         let environment = state.runs.lock().unwrap()[mission_id].environment.clone();
-        let transport = StreamableHttpClientTransport::from_config(
+        let transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(environment["AI6_CABLE_MCP_URL"].clone())
                 .auth_header(environment["AI6_CABLE_MCP_TOKEN"].clone()),
         );
@@ -3525,7 +3526,8 @@ mod tests {
             streamable_http_client::StreamableHttpClientTransportConfig,
         };
         let environment = state.runs.lock().unwrap()[mission_id].environment.clone();
-        let transport = StreamableHttpClientTransport::from_config(
+        let transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(environment["AI6_CABLE_MCP_URL"].clone())
                 .auth_header(environment["AI6_CABLE_MCP_TOKEN"].clone()),
         );
@@ -3587,7 +3589,8 @@ mod tests {
             streamable_http_client::StreamableHttpClientTransportConfig,
         };
         let environment = state.runs.lock().unwrap()[mission_id].environment.clone();
-        let transport = StreamableHttpClientTransport::from_config(
+        let transport = StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(environment["AI6_CABLE_MCP_URL"].clone())
                 .auth_header(environment["AI6_CABLE_MCP_TOKEN"].clone()),
         );

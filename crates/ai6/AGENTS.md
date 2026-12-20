@@ -20,7 +20,7 @@ Development documentation lives with the source at <https://github.com/Boriken-D
 
 MSRV: Rust 1.89. The crate depends on Guatiao, `coqui-access`, `coqui-roles`, `coqui-peer` (digest text for pins), serde, toml, fs2, sha2, lru, zeroize, and `rustls-pki-types` and `rustls-webpki` (no crypto provider) to read a `ca_file`.
 `daemon` adds Axum, Tokio, Guatiao provider loading, `ureq`, `subtle`, `futures-util` and `ring` (Ed25519 publisher signatures),
-`publisher` adds `url`, `webpki-root-certs`, `station-tls`, and `cabuya`, `coqui-transport-web` and `coqui-a2a` for the link to the gateway, and `station-tls` adds `coqui-peer-tls` and rustls.
+`publisher` adds `url`, `coqui-syshttp` (the system's proxy and trust for every outbound client: `ai6::http`, `ai6::tls`), `station-tls`, and `cabuya`, `coqui-transport-web` and `coqui-a2a` for the link to the gateway, and `station-tls` adds `coqui-peer-tls` and rustls.
 The SQL layer is `coqui-db`, always a dependency (it is small without a driver) and a git dependency at a pinned revision: `sqlite` turns on its SQLite driver (SQLite compiled in, so a C compiler at build time) and `postgres` its PostgreSQL driver (`tokio-postgres`, Tokio, `tokio-rustls`, rustls (ring) and `rustls-native-certs`). `cli` adds clap and Tokio signal support. The crate builds as a
 Rust library and contains no `unsafe` code. `cables-mcp` adds RMCP's Streamable HTTP
 server, JSON Schema support, constant-time bearer checks and per-Run tokens; the
@@ -1422,6 +1422,27 @@ pub fn platform_state_dir() -> Result<PathBuf, BootstrapError>;   // %LOCALAPPDA
 //   parse(path, text) -> guatiao::Value, read::<T: FromValue>(path, text),
 //         from_str<T>(Format, &str), to_string<T>(Format, &T), FormatError
 // public: public_file(&Bootstrap) -> Result<PublicFile { text, left_out }, PublicError>
+```
+
+Outbound HTTP (`ai6::http`, feature `http`; `ai6::tls`, feature `tls-roots`): every ureq agent AI6 calls out with goes by the
+system's proxy settings (a PAC script, the proxy's login, `HTTPS_PROXY`, `NO_PROXY`; loopback is never proxied) and the operating
+system's trust store, through `coqui-syshttp`.
+
+```rust
+#[derive(Clone, Default, Debug)] pub struct Network { /* private */ }   // clones share one TLS configuration, made at the first agent
+impl Network {
+    pub fn system() -> Self;                                            // the system's trust and proxy (shared by the process)
+    pub fn trusting(certificates: &[Vec<u8>]) -> Self;                  // the system's roots and these authorities (DER); none = system()
+    pub fn trusting_file(ca_file: &Path) -> Result<Self, String>;       // `ca_file`: absolute path, PEM; the message names it
+    pub fn resolver(self, resolver: coqui_syshttp::Resolver) -> Self;   // other proxy settings than the system's
+    pub fn agent(&self, config: ureq::config::Config) -> ureq::Agent;   // config's timeouts, redirects and status handling; its proxy and TLS are the network's
+}
+pub fn agent(config: ureq::config::Config) -> ureq::Agent;              // Network::system().agent(config)
+// An agent whose TLS configuration could not be made fails each request with that reason; nothing is sent unverified.
+
+pub fn tls::trust(certificates: &[Vec<u8>]) -> coqui_syshttp::tls::Trust;  // System when none, else the system's roots and these
+pub fn tls::authorities(ca_file: &Path) -> Result<Vec<Vec<u8>>, String>;   // the DER of a `ca_file`, absolute path only
+pub fn tls::system_roots() -> ureq::tls::TlsConfig;                        // feature `http`: for a client with its own connector (the account fetch guard)
 ```
 
 `StationConfig::state_dir`, `protected_path` (a directory an assistant's
@@ -7415,8 +7436,8 @@ publication through `serve_with_options`. The `ai6` command publishes when its b
 file's `[unex]` has a `token` besides its `url`; a `url` alone (what `ai6ctl` reads)
 publishes nothing. `Config::ca_certificates(&[der])` (`[unex] ca_file`, read by
 `bootstrap::read_ca_file`; a bad file stops `ai6 serve` at start) trusts those authorities
-besides the public roots on every link to the gateway: publishing, input, controls and the
-assistant desk. Without it the built-in public roots alone apply. Redirects are disabled. A bounded
+besides the system's roots on every link to the gateway: publishing, input, controls and the
+assistant desk. Without it the system's trust alone applies. Every link goes by the system's proxy settings (`coqui-syshttp`; `ai6::http::Network`). Redirects are disabled. A bounded
 background thread orders Run registration, lifecycle updates and raw terminal chunks
 on one event cursor. A separate authenticated long-poll receives validated Guatiao input
 and resize frames from `/v1/station/inputs/next`; AI6 dispatches them only to the live terminal

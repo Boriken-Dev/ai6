@@ -14,7 +14,7 @@ exclude = [".*", "*.local.*"]
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-ai6 = { path = "../../../ai6", default-features = false, features = ["tls-roots"] }
+ai6 = { path = "../../../ai6", default-features = false, features = ["http"] }
 serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true

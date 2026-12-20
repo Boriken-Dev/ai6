@@ -71,7 +71,7 @@ impl Authorizer for PolicyAuth {
 }
 
 async fn login_token(server: &str, secret: &str) -> String {
-    let login: Value = reqwest::Client::new()
+    let login: Value = test_client()
         .post(format!("{server}/v1/auth/login"))
         .header("origin", "https://exports.example")
         .header("x-forwarded-proto", "https")
@@ -474,4 +474,12 @@ async fn submit_reads_pin_from_stdin_and_refuses_pin_on_argv() {
         .unwrap();
     assert_eq!(received["slot"], 2);
     assert_eq!(received["pin"], "654321");
+}
+
+/// A client with no failover relay, so a test needs no process-wide crypto provider.
+fn test_client() -> reqwest::Client {
+    coqui_syshttp::reqwest::builder()
+        .failover(false)
+        .build()
+        .unwrap()
 }

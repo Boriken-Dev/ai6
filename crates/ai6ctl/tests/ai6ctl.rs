@@ -145,7 +145,7 @@ async fn start_gateway() -> (String, oneshot::Sender<()>, String, tempfile::Temp
             .unwrap();
     });
     let server = format!("http://{address}");
-    let login = reqwest::Client::new()
+    let login = test_client()
         .post(format!("{server}/v1/auth/login"))
         .header("origin", "https://exports.example")
         .header("x-forwarded-proto", "https")
@@ -228,7 +228,11 @@ async fn mission_backfill_prints_counts_and_unfilled_missions() {
 async fn health_stations_missions_and_run_commands_use_the_public_gateway() {
     let (server, shutdown, access_token, _registry_dir) = start_gateway().await;
 
-    let response = reqwest::get(format!("{server}/health")).await.unwrap();
+    let response = test_client()
+        .get(format!("{server}/health"))
+        .send()
+        .await
+        .unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
 
     let health = ai6ctl(server.clone(), None, &["health"]).await;
@@ -376,7 +380,7 @@ const STATION_TOKEN: &str = "exports-test-credential-with-more-than-32-bytes";
 #[tokio::test]
 async fn mission_prints_the_reason_a_station_gave_for_a_runs_state() {
     let (server, shutdown, access_token, _registry_dir) = start_gateway().await;
-    let published = reqwest::Client::new()
+    let published = test_client()
         .post(format!(
             "{server}/v1/station/runs/provider-id-007/lifecycle/2"
         ))
@@ -418,7 +422,7 @@ fn decode_control(schema: &[u8], frame: &[u8]) -> MissionControl {
 /// Plays the Station: takes each control queued for `station-01` and reports the outcome a
 /// real Station would give the Mission the test drives through its states.
 async fn fake_station(server: String, stop: tokio::sync::watch::Receiver<bool>) {
-    let client = reqwest::Client::new();
+    let client = test_client();
     let template = MissionControl::new(
         ControlId::new("schema").unwrap(),
         OperationId::new("schema").unwrap(),
@@ -1859,7 +1863,7 @@ async fn start_tree_gateway() -> (String, oneshot::Sender<()>, String, tempfile:
             .unwrap();
     });
     let server = format!("http://{address}");
-    let login = reqwest::Client::new()
+    let login = test_client()
         .post(format!("{server}/v1/auth/login"))
         .header("origin", "https://exports.example")
         .header("x-forwarded-proto", "https")
@@ -2411,7 +2415,9 @@ mod client_certificates {
             .env_remove("https_proxy")
             .env_remove("ALL_PROXY")
             .env_remove("all_proxy")
-            .env_remove("NO_PROXY")
+            // Loopback is never proxied unless NO_PROXY takes that bypass away, and this
+            // gateway is on loopback.
+            .env("NO_PROXY", "<-loopback>")
             .env_remove("no_proxy")
             .output()
             .unwrap();
@@ -2576,7 +2582,7 @@ async fn a_mission_is_found_by_any_handle_it_had_and_renamed_through_the_gateway
         .unwrap();
     let uid = entered.key();
     assert_eq!(entered.handle.as_deref(), Some("station-01-1"));
-    let registered = reqwest::Client::new()
+    let registered = test_client()
         .post(format!("{server}/v1/station/runs"))
         .bearer_auth("exports-test-credential-with-more-than-32-bytes")
         .json(&serde_json::json!({
@@ -3504,4 +3510,12 @@ async fn missions_verdict_passes_the_run() {
     assert_eq!(kept.verdict, ai6::OutcomeVerdict::Disputed);
     assert_eq!(registry.run("behind-2").unwrap().unwrap().verdict, None);
     let _ = shutdown.send(());
+}
+
+/// A client with no failover relay, so a test needs no process-wide crypto provider.
+fn test_client() -> reqwest::Client {
+    coqui_syshttp::reqwest::builder()
+        .failover(false)
+        .build()
+        .unwrap()
 }

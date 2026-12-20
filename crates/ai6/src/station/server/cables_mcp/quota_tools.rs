@@ -93,7 +93,8 @@ mod tests {
     use crate::station::server::usage_reads::Read;
 
     async fn connect(endpoint: &Endpoint) -> RunningService<RoleClient, ()> {
-        ().serve(StreamableHttpClientTransport::from_config(
+        ().serve(StreamableHttpClientTransport::with_client(
+            crate::http::mcp_client(),
             StreamableHttpClientTransportConfig::with_uri(endpoint.url().to_owned())
                 .auth_header(endpoint.token().to_owned()),
         ))

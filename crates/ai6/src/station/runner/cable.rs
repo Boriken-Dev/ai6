@@ -396,12 +396,13 @@ impl CableTunnel {
                 url: url.to_owned(),
                 token: token.to_owned(),
                 request_bytes: limits.cable_request_bytes.or_max(),
-                agent: ureq::Agent::config_builder()
-                    .http_status_as_error(false)
-                    .max_redirects(0)
-                    .timeout_connect(Some(limits.cable_connect_timeout.0))
-                    .build()
-                    .into(),
+                agent: crate::http::agent(
+                    ureq::config::Config::builder()
+                        .http_status_as_error(false)
+                        .max_redirects(0)
+                        .timeout_connect(Some(limits.cable_connect_timeout.0))
+                        .build(),
+                ),
                 streams: limits.cable_streams.or_max(),
                 open: AtomicUsize::new(0),
                 reading: Mutex::new(BTreeMap::new()),
@@ -699,10 +700,11 @@ mod tests {
     }
 
     fn post(url: &str, token: &str, body: &str) -> (u16, Option<String>, serde_json::Value) {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let agent: ureq::Agent = crate::http::agent(
+            ureq::config::Config::builder()
+                .http_status_as_error(false)
+                .build(),
+        );
         let mut response = agent
             .post(url)
             .header("Authorization", &format!("Bearer {token}"))

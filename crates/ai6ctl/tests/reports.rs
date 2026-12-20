@@ -211,7 +211,7 @@ async fn start() -> (String, String, oneshot::Sender<()>, tempfile::TempDir) {
             .await;
     });
     let server = format!("http://{address}");
-    let login: Value = reqwest::Client::new()
+    let login: Value = test_client()
         .post(format!("{server}/v1/auth/login"))
         .header("origin", "https://exports.example")
         .header("x-forwarded-proto", "https")
@@ -502,4 +502,12 @@ async fn assess_sends_the_role() {
         seen[1].get("role").is_none(),
         "no role is sent unless asked: {seen:?}"
     );
+}
+
+/// A client with no failover relay, so a test needs no process-wide crypto provider.
+fn test_client() -> reqwest::Client {
+    coqui_syshttp::reqwest::builder()
+        .failover(false)
+        .build()
+        .unwrap()
 }

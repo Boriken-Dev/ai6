@@ -114,7 +114,7 @@ async fn start() -> (
             .await;
     });
     let server = format!("http://{address}");
-    let login: Value = reqwest::Client::new()
+    let login: Value = test_client()
         .post(format!("{server}/v1/auth/login"))
         .header("origin", "https://exports.example")
         .header("x-forwarded-proto", "https")
@@ -236,4 +236,12 @@ async fn sleepers_are_listed_authorized_run_now_and_revoked() {
     assert!(revoked.contains("revoked"), "{revoked}");
     assert!(printed(&ctl(vec!["sleeper", "list", "G"]).await).contains("waiting"));
     let _ = shutdown.send(());
+}
+
+/// A client with no failover relay, so a test needs no process-wide crypto provider.
+fn test_client() -> reqwest::Client {
+    coqui_syshttp::reqwest::builder()
+        .failover(false)
+        .build()
+        .unwrap()
 }

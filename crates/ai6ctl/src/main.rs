@@ -1974,18 +1974,22 @@ async fn run() -> Result<(), String> {
     let authorities = ca_authorities(cli.ca_file.as_deref(), cli.config.as_deref())?;
     let selection = client_certificate(cli.client_cert, cli.config.as_deref())?;
     let tls = tls::config(&server, authorities, selection)?;
-    // A configured proxy is kept: through an `http://` proxy's CONNECT tunnel the TLS session,
-    // and so the client certificate, is end to end with Universal Exports. An `https://` proxy
-    // gets the same configuration, so one that asks is answered by the same selection rule.
-    let mut builder = Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .use_preconfigured_tls((*tls).clone());
+    // The system's proxy (PAC, proxy login, the environment's variables) and the TLS the
+    // operator's certificate and the gateway's authorities make: through an `http://` proxy's
+    // CONNECT tunnel the TLS session, and so the client certificate, is end to end with
+    // Universal Exports.
     let _ = REQUEST_LIMIT.set((cli.timeout, std::time::Instant::now()));
-    if cli.timeout > 0.0 {
-        builder =
-            builder.timeout(Duration::try_from_secs_f64(cli.timeout).unwrap_or(Duration::MAX));
-    }
-    let client = builder
+    let timeout = (cli.timeout > 0.0)
+        .then(|| Duration::try_from_secs_f64(cli.timeout).unwrap_or(Duration::MAX));
+    let client = coqui_syshttp::reqwest::builder()
+        .tls_config(tls.clone())
+        .configure(move |builder| {
+            let builder = builder.redirect(reqwest::redirect::Policy::none());
+            match timeout {
+                Some(timeout) => builder.timeout(timeout),
+                None => builder,
+            }
+        })
         .build()
         .map_err(|_| "could not initialize the HTTP client".to_owned())?;
 
@@ -6612,6 +6616,14 @@ fn print_sleepers(list: &SleeperList) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A client with no failover relay, so a test needs no runtime and no process-wide crypto provider.
+    fn test_client() -> Client {
+        coqui_syshttp::reqwest::builder()
+            .failover(false)
+            .build()
+            .unwrap()
+    }
+
     use clap::CommandFactory;
 
     fn control(status: &str, reason: Option<&str>) -> ControlStatus {
@@ -7003,7 +7015,7 @@ mod tests {
     #[test]
     fn board_request_uses_the_authorized_api_with_a_user_bearer() {
         let server = server_url("https://exports.example").unwrap();
-        let request = board_request(&Client::new(), &server, "user-token")
+        let request = board_request(&test_client(), &server, "user-token")
             .build()
             .unwrap();
 
@@ -7020,12 +7032,12 @@ mod tests {
     #[test]
     fn missions_request_uses_the_authorized_api_with_a_user_bearer() {
         let server = server_url("https://exports.example").unwrap();
-        let request = missions_request(&Client::new(), &server, "user-token", None)
+        let request = missions_request(&test_client(), &server, "user-token", None)
             .build()
             .unwrap();
 
         assert_eq!(request.url().path(), "/v1/missions");
-        let subtree = missions_request(&Client::new(), &server, "t", Some(("P", true)))
+        let subtree = missions_request(&test_client(), &server, "t", Some(("P", true)))
             .build()
             .unwrap();
         assert_eq!(subtree.url().query(), Some("operation=P&subtree=true"));
@@ -7093,7 +7105,7 @@ mod tests {
     #[test]
     fn stations_request_uses_the_authorized_api_with_a_user_bearer() {
         let server = server_url("https://exports.example").unwrap();
-        let request = stations_request(&Client::new(), &server, "user-token")
+        let request = stations_request(&test_client(), &server, "user-token")
             .build()
             .unwrap();
 
@@ -7110,7 +7122,7 @@ mod tests {
     #[test]
     fn agent_role_request_encodes_the_operation_and_uses_a_user_bearer() {
         let server = server_url("https://exports.example").unwrap();
-        let request = agent_roles_request(&Client::new(), &server, "user-token", "op/alpha")
+        let request = agent_roles_request(&test_client(), &server, "user-token", "op/alpha")
             .unwrap()
             .build()
             .unwrap();
@@ -7131,7 +7143,7 @@ mod tests {
     #[test]
     fn control_requests_encode_the_mission_path_and_use_a_user_bearer() {
         let server = server_url("https://exports.example").unwrap();
-        let request = control_request(&Client::new(), &server, "user-token", "op/alpha", "m 1")
+        let request = control_request(&test_client(), &server, "user-token", "op/alpha", "m 1")
             .unwrap()
             .build()
             .unwrap();
@@ -7334,7 +7346,7 @@ mod tests {
     fn green_ink_requests_encode_each_segment_and_use_a_user_bearer() {
         let server = server_url("https://exports.example").unwrap();
         let request = operation_request(
-            &Client::new(),
+            &test_client(),
             &server,
             "user-token",
             Method::POST,
@@ -7505,7 +7517,7 @@ mod tests {
         assert_eq!(rows[0].kinds, ["duplicate", "review"]);
         assert!(rows[1].title.is_none() && rows[1].handle.is_none());
         let request = operation_request(
-            &Client::new(),
+            &test_client(),
             &server_url("https://exports.example").unwrap(),
             "user-token",
             Method::POST,

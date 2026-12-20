@@ -355,7 +355,7 @@ impl Outbound {
             .map_err(|error| error.to_string())?;
         let mut dialer = Dialer::builder().frames(Frames::Binary);
         if url.scheme() == "wss" {
-            dialer = dialer.tls(public_roots()?);
+            dialer = dialer.tls(system_trust()?);
         } else if self.liaison.inner.config.plain_beyond_loopback {
             dialer = dialer.plain_beyond_loopback(true);
         }
@@ -631,23 +631,14 @@ impl Outbound {
     }
 }
 
-/// The public roots, for a `wss://` peer: its proof names it, and TLS hides the link from the
-/// network.
-fn public_roots() -> Result<Arc<rustls::ClientConfig>, String> {
-    let mut roots = rustls::RootCertStore::empty();
-    for certificate in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
-        roots
-            .add(certificate.clone())
-            .map_err(|error| error.to_string())?;
-    }
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|error| error.to_string())?
-    .with_root_certificates(roots)
-    .with_no_client_auth();
-    Ok(Arc::new(config))
+/// The system's trust, for a `wss://` peer: its proof names it, and TLS hides the link from the
+/// network. No client certificate is offered.
+fn system_trust() -> Result<Arc<rustls::ClientConfig>, String> {
+    coqui_sslcontext::Tls::builder()
+        .client_certificates(coqui_sslcontext::ClientCertificates::None)
+        .build()
+        .and_then(|tls| tls.client_config(""))
+        .map_err(|error| error.to_string())
 }
 
 /// What a peer's Cables are stamped with when Liaison carries them: its key, else its principal.

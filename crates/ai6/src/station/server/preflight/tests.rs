@@ -874,7 +874,8 @@ async fn an_endpoint_lists_the_verdict_tool_only_when_the_turn_opened_it() {
             }
             let mut environment = BTreeMap::new();
             endpoint.add_environment(&mut environment);
-            let transport = StreamableHttpClientTransport::from_config(
+            let transport = StreamableHttpClientTransport::with_client(
+                crate::http::mcp_client(),
                 StreamableHttpClientTransportConfig::with_uri(
                     environment["AI6_CABLE_MCP_URL"].clone(),
                 )

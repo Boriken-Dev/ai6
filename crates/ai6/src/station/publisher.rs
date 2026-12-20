@@ -14,8 +14,8 @@ use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::http::Network;
 use serde::Serialize;
-use ureq::tls::TlsConfig;
 use url::{Host, Url};
 
 use crate::MissionId;
@@ -135,17 +135,25 @@ impl Config {
             origin,
             token,
             limits: LiveLimits::new(PublisherLimits::default()),
-            tls: TlsConfig::default().into(),
+            tls: Network::system().into(),
             link: None,
         })
     }
 
     /// Trusts `certificates` (DER, as [`read_ca_file`](crate::bootstrap::read_ca_file) returns
-    /// them) for Universal Exports besides the public roots, on every link of the Station to
-    /// it. Without this call only the public roots are trusted.
+    /// them) for Universal Exports besides the system's trust, on every link of the Station to
+    /// it. Without this call only the system's trust applies. The Station reaches the gateway by
+    /// the system's proxy settings either way.
     #[must_use]
     pub fn ca_certificates(mut self, certificates: &[Vec<u8>]) -> Self {
-        self.tls.tls = crate::tls::trusting(certificates);
+        self.tls.tls = Network::trusting(certificates);
+        self
+    }
+
+    /// Reaches the gateway by `resolver`'s routes in place of the system's.
+    #[cfg(test)]
+    fn through(mut self, resolver: coqui_syshttp::Resolver) -> Self {
+        self.tls.tls = self.tls.tls.resolver(resolver);
         self
     }
 
@@ -266,12 +274,12 @@ fn is_loopback(host: Host<&str>) -> bool {
 /// token after all and says so once; a gateway that pins a root refuses it.
 #[derive(Clone)]
 pub(crate) struct GatewayTrust {
-    tls: TlsConfig,
+    tls: Network,
     credential: Option<Arc<StationCredential>>,
 }
 
-impl From<TlsConfig> for GatewayTrust {
-    fn from(tls: TlsConfig) -> Self {
+impl From<Network> for GatewayTrust {
+    fn from(tls: Network) -> Self {
         Self {
             tls,
             credential: None,
@@ -344,20 +352,19 @@ impl ureq::middleware::Middleware for Presenting {
 /// An agent for one link to Universal Exports: no redirects, the Station's trust, and at most
 /// `timeout` per request.
 pub(crate) fn gateway_agent(trust: &GatewayTrust, timeout: Duration) -> ureq::Agent {
-    let builder = ureq::Agent::config_builder()
+    let builder = ureq::config::Config::builder()
         .timeout_global(Some(timeout))
-        .max_redirects(0)
-        .tls_config(trust.tls.clone());
-    match &trust.credential {
+        .max_redirects(0);
+    let config = match &trust.credential {
         Some(credential) => builder
             .middleware(Presenting {
                 credential: credential.clone(),
                 reported: Mutex::new(None),
             })
-            .build()
-            .into(),
-        None => builder.build().into(),
-    }
+            .build(),
+        None => builder.build(),
+    };
+    trust.tls.agent(config)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -2804,25 +2811,6 @@ mod tests {
     }
 
     #[test]
-    fn the_public_roots_stay_trusted_beside_a_ca_file() {
-        use ureq::tls::RootCerts;
-
-        let config = Config::try_new("https://gateway.example", "secret").unwrap();
-        assert!(
-            matches!(config.tls.tls.root_certs(), RootCerts::WebPki),
-            "unset, the built-in roots"
-        );
-        let config = config.ca_certificates(&[vec![1, 2, 3]]);
-        let RootCerts::Specific(roots) = config.tls.tls.root_certs() else {
-            panic!("a list of roots");
-        };
-        let public = webpki_root_certs::TLS_SERVER_ROOT_CERTS;
-        assert_eq!(roots.len(), public.len() + 1);
-        assert_eq!(roots[0].der(), public[0].as_ref());
-        assert_eq!(roots[public.len()].der(), [1, 2, 3]);
-    }
-
-    #[test]
     fn an_enterprise_gateway_is_refused_without_its_ca_and_reached_on_every_link_with_it() {
         let gateway = tls_gateway::start("127.0.0.1");
         let refused = Publisher::start(Config::try_new(&gateway.origin, "t").unwrap()).unwrap();
@@ -2872,6 +2860,47 @@ mod tests {
         assert_eq!(
             gateway.paths.recv_timeout(Duration::from_secs(2)).ok(),
             None
+        );
+    }
+
+    #[test]
+    fn a_gateway_is_reached_through_the_system_proxy_and_verified_by_the_ca_file() {
+        let gateway = tls_gateway::start("127.0.0.1");
+        let proxy = connect_proxy::start();
+        // The environment's proxy variables, with the loopback bypass off so the proxy stands
+        // between the Station and a gateway on this machine.
+        let resolver = coqui_syshttp::Resolver::builder()
+            .environment(coqui_syshttp::Environment::from_pairs([
+                ("HTTPS_PROXY", proxy.address.as_str()),
+                ("NO_PROXY", "<-loopback>"),
+            ]))
+            .system(false)
+            .build();
+        let config = Config::try_new(&gateway.origin, "t")
+            .unwrap()
+            .ca_certificates(&gateway.ca)
+            .through(resolver);
+        let publisher = Publisher::start(config).unwrap();
+        let _controls = publisher.receive_controls("hq").unwrap();
+        publisher
+            .run(
+                "operation-a".to_owned(),
+                MissionId::try_new("mission-a").unwrap(),
+            )
+            .bind(RunId::try_new("run-a").unwrap());
+        let path = gateway
+            .paths
+            .recv_timeout(Duration::from_secs(10))
+            .expect("a request crosses the proxy and the handshake");
+        assert!(path.starts_with("/v1/station/"), "{path}");
+        let tunnelled = proxy
+            .tunnels
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the proxy was asked for a tunnel");
+        assert_eq!(
+            format!("https://{tunnelled}"),
+            gateway.origin,
+            "the tunnel is to the gateway"
         );
     }
 
@@ -3237,7 +3266,7 @@ mod tests {
     fn a_station_with_a_credential_sends_its_proof_in_place_of_the_shared_token() {
         let now = unix_seconds();
         let credential = a_certified_credential((now - 60.0, now + 3600.0));
-        let trust = GatewayTrust::from(TlsConfig::default()).credential(credential);
+        let trust = GatewayTrust::from(Network::system()).credential(credential);
         let head = head_of_one_request(move |url| {
             let agent = gateway_agent(&trust, Duration::from_secs(5));
             agent
@@ -3256,7 +3285,7 @@ mod tests {
     fn a_station_whose_certificate_does_not_hold_falls_back_to_the_shared_token() {
         let now = unix_seconds();
         let credential = a_certified_credential((now - 7200.0, now - 3600.0));
-        let trust = GatewayTrust::from(TlsConfig::default()).credential(credential);
+        let trust = GatewayTrust::from(Network::system()).credential(credential);
         let head = head_of_one_request(move |url| {
             let agent = gateway_agent(&trust, Duration::from_secs(5));
             agent
@@ -3277,7 +3306,7 @@ mod tests {
     fn a_station_with_no_credential_sends_the_token_as_before() {
         let head = head_of_one_request(|url| {
             let agent = gateway_agent(
-                &GatewayTrust::from(TlsConfig::default()),
+                &GatewayTrust::from(Network::system()),
                 Duration::from_secs(5),
             );
             agent
@@ -3448,7 +3477,7 @@ mod tests {
         assert_eq!(publisher.outbox.queue, 5, "the queue was sized at start");
 
         // The listener takes a connection and never answers, so a request ends by its timeout.
-        let agents = Agents::new(TlsConfig::default());
+        let agents = Agents::new(Network::system());
         let timed = |timeout: Duration| {
             let started = Instant::now();
             let _ = agents.get(timeout).get(&url).call();
@@ -3781,5 +3810,74 @@ pub(crate) mod tls_gateway {
             ca: vec![ca_certificate.der().to_vec()],
             paths,
         }
+    }
+}
+
+/// A proxy that tunnels `CONNECT`, standing in for the system's.
+#[cfg(test)]
+pub(crate) mod connect_proxy {
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::mpsc::{self, Receiver};
+    use std::thread;
+    use std::time::Duration;
+
+    pub(crate) struct ConnectProxy {
+        /// Its address as a proxy URL.
+        pub(crate) address: String,
+        /// The `host:port` of each tunnel it was asked for.
+        pub(crate) tunnels: Receiver<String>,
+    }
+
+    pub(crate) fn start() -> ConnectProxy {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, tunnels) = mpsc::channel();
+        thread::spawn(move || {
+            for client in listener.incoming().map_while(Result::ok) {
+                let sender = sender.clone();
+                thread::spawn(move || tunnel(client, &sender));
+            }
+        });
+        ConnectProxy { address, tunnels }
+    }
+
+    fn tunnel(mut client: TcpStream, sender: &mpsc::Sender<String>) {
+        let _ = client.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut head = Vec::new();
+        let mut byte = [0; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            match client.read(&mut byte) {
+                Ok(1) => head.push(byte[0]),
+                _ => return,
+            }
+        }
+        let head = String::from_utf8_lossy(&head).into_owned();
+        let mut words = head.split_whitespace();
+        let (Some("CONNECT"), Some(target)) = (words.next(), words.next()) else {
+            let _ = client.write_all(b"HTTP/1.1 405 Method Not Allowed\r\n\r\n");
+            return;
+        };
+        let Ok(upstream) = TcpStream::connect(target) else {
+            let _ = client.write_all(b"HTTP/1.1 502 Bad Gateway\r\n\r\n");
+            return;
+        };
+        let _ = sender.send(target.to_owned());
+        if client
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .is_err()
+        {
+            return;
+        }
+        let _ = client.set_read_timeout(None);
+        let (mut from_client, mut to_upstream) =
+            (client.try_clone().unwrap(), upstream.try_clone().unwrap());
+        thread::spawn(move || {
+            let _ = std::io::copy(&mut from_client, &mut to_upstream);
+            let _ = to_upstream.shutdown(std::net::Shutdown::Write);
+        });
+        let (mut from_upstream, mut to_client) = (upstream, client);
+        let _ = std::io::copy(&mut from_upstream, &mut to_client);
+        let _ = to_client.shutdown(std::net::Shutdown::Write);
     }
 }

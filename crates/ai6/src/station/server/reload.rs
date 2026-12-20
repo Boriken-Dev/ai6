@@ -1920,10 +1920,11 @@ queue = 3
         let get = move |path: String| {
             let token = token.clone();
             tokio::task::spawn_blocking(move || {
-                let agent: ureq::Agent = ureq::Agent::config_builder()
-                    .http_status_as_error(false)
-                    .build()
-                    .into();
+                let agent: ureq::Agent = crate::http::agent(
+                    ureq::config::Config::builder()
+                        .http_status_as_error(false)
+                        .build(),
+                );
                 agent
                     .get(format!("http://{address}{path}"))
                     .header("Authorization", format!("Bearer {token}"))

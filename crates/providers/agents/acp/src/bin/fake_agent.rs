@@ -97,10 +97,11 @@ impl Mcp {
             url: server["url"].as_str()?.to_owned(),
             headers,
             run: None,
-            agent: ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .build()
-                .into(),
+            agent: ai6::http::agent(
+                ureq::config::Config::builder()
+                    .http_status_as_error(false)
+                    .build(),
+            ),
             next: 1,
         })
     }

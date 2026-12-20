@@ -126,18 +126,26 @@ pub(crate) fn config(
     authorities: Vec<Vec<u8>>,
     selection: ClientCertificate,
 ) -> Result<Arc<ClientConfig>, String> {
-    let roots = webpki_root_certs::TLS_SERVER_ROOT_CERTS
-        .iter()
-        .cloned()
-        .chain(authorities.into_iter().map(CertificateDer::from))
-        .collect();
+    // The system's roots, and the gateway's own authorities beside them when the operator names
+    // some; with none, the operating system verifies.
+    let trust = if authorities.is_empty() {
+        Trust::System
+    } else {
+        Trust::Roots(
+            rustls_native_certs::load_native_certs()
+                .certs
+                .into_iter()
+                .chain(authorities.into_iter().map(CertificateDer::from))
+                .collect(),
+        )
+    };
     let certificates = if server.scheme() == "https" {
         identities(selection)?
     } else {
         ClientCertificates::None
     };
     let tls = Tls::builder()
-        .trust(Trust::Roots(roots))
+        .trust(trust)
         .client_certificates(certificates)
         .alpn([b"http/1.1".to_vec()])
         .build()

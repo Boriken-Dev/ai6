@@ -22,14 +22,16 @@ host-node = ["daemon", "host-providers", "link-key", "station-tls", "dep:bohio",
 # and the `acp` handler drive agents with, and the agent side serving any AgentHandler.
 acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]
 # The harness gate's client of a Station's Cable endpoint (`ai6::directorates::section_00::gate`).
-gate = ["dep:ureq", "dep:url"]
+gate = ["http", "dep:url"]
 # Adds bounded background event publication to the Universal Exports gateway, over HTTP and over the
 # link a Station holds to it (`ai6::station::gateway_link`).
-publisher = ["daemon", "link-key", "tls-roots", "station-tls", "dep:base64", "dep:url", "dep:cabuya", "dep:coqui-transport-web", "dep:coqui-a2a"]
+publisher = ["daemon", "link-key", "http", "station-tls", "dep:base64", "dep:url", "dep:cabuya", "dep:coqui-transport-web", "dep:coqui-a2a"]
 # `ai6::private_file::open_link_key`: a cabuya link key written owner-only.
 link-key = ["dep:cabuya"]
-# `ai6::tls`: HTTPS trust for a ureq client, the public roots and a deployment's own authorities.
-tls-roots = ["dep:ureq", "dep:webpki-root-certs"]
+# `ai6::tls`: the system's roots and a deployment's own authorities, as a trust for a TLS client.
+# `ai6::http`: the ureq agents every AI6 component makes its outbound calls with (the system proxy and trust).
+tls-roots = ["dep:coqui-syshttp", "dep:rustls-native-certs"]
+http = ["tls-roots", "dep:ureq"]
 cables-mcp = ["daemon", "dep:rmcp", "dep:schemars"]
 station-tls = ["dep:coqui-peer-tls", "dep:rustls", "dep:base64"]
 # A Registry and roster kept in a SQLite database file.
@@ -164,7 +166,8 @@ globset.workspace = true
 lru.workspace = true
 rustls-pki-types.workspace = true
 rustls-webpki.workspace = true
-webpki-root-certs = { workspace = true, optional = true }
+coqui-syshttp = { workspace = true, optional = true, features = ["ureq"] }
+rustls-native-certs = { workspace = true, optional = true }
 regex.workspace = true
 sysinfo = { workspace = true, optional = true }
 tempfile.workspace = true
@@ -211,6 +214,10 @@ ai6-api = { path = "../ai6-api", features = ["test-support"] }
 bohio-client.workspace = true
 bohio-proto.workspace = true
 rmcp = { workspace = true, features = ["client", "transport-streamable-http-client-reqwest"] }
+# rmcp's client transport is given a reqwest 0.13 client built through coqui-syshttp
+# (`ai6::http`), never reqwest's default, whose TLS depends on the rest of the build.
+reqwest = { version = "0.13", default-features = false }
+coqui-syshttp = { workspace = true, features = ["ureq", "reqwest"] }
 tokio.workspace = true
 rcgen.workspace = true
 # A schema of its own on a PostgreSQL test server, and a connection to run statements on it.

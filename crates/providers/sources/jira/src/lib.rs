@@ -232,14 +232,17 @@ impl Jira {
                 return Err(format!("{name} must be at least 1"));
             }
         }
-        let mut agent = ureq::Agent::config_builder()
+        let config = ureq::config::Config::builder()
             .timeout_global(Some(Duration::from_secs(settings.request_timeout_secs)))
             .max_redirects(0)
-            .http_status_as_error(false);
-        if let Some(ca_file) = &settings.ca_file {
-            agent = agent.tls_config(ai6::tls::trusting_file(ca_file)?);
-        }
-        let agent = agent.build().into();
+            .http_status_as_error(false)
+            .build();
+        // The system's proxy and trust; `ca_file` adds a deployment's own authorities to the trust.
+        let network = match &settings.ca_file {
+            Some(ca_file) => ai6::http::Network::trusting_file(ca_file)?,
+            None => ai6::http::Network::system(),
+        };
+        let agent = network.agent(config);
         Ok(Self {
             settings,
             site,

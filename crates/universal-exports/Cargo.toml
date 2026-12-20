@@ -96,9 +96,9 @@ cabuya = { workspace = true }
 coqui-peer-noise = { workspace = true }
 coqui-peer-webcrypto = { workspace = true }
 coqui-transport-web = { workspace = true, features = ["webtransport"] }
-# A peer's url, and the public roots a wss:// peer is dialed with.
+# A peer's url, and the system's trust a wss:// peer is dialed with.
 url = { workspace = true }
-webpki-root-certs = { workspace = true }
+coqui-sslcontext = { workspace = true, features = ["system"] }
 
 [dev-dependencies]
 # The SQLite Registry and roster the gateway's unit tests run against.

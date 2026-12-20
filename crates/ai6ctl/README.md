@@ -121,7 +121,7 @@ and print the control's `STATUS`, the Mission's `STATE` and any `REASON`.
 | Variable | Purpose | Default |
 | --- | --- | --- |
 | `UNEX_URL` | Universal Exports origin; overridden by `--server`. | `[unex] url` of `ai6.cfg`, else `http://127.0.0.1:7082` |
-| `UNEX_CA_FILE` | PEM file of certificate authorities trusted besides the public roots; overridden by `--ca-file`. | `[unex] ca_file` of `ai6.cfg`, else the public roots alone |
+| `UNEX_CA_FILE` | PEM file of certificate authorities trusted besides the public roots; overridden by `--ca-file`. | `[unex] ca_file` of `ai6.cfg`, else the system's roots alone |
 | `UNEX_CLIENT_CERT` | Keystore certificate selection (`auto`, `none`, thumbprint or subject query); overridden by `--client-cert`. | `[unex] client_cert` of `ai6.cfg`, else `auto` |
 | `AI6_CONFIG` | The `ai6.cfg` to read `[unex] url`, `ca_file` and `client_cert` from; must exist when set. | `ai6.cfg` in the user's, then the system's configuration directory |
 | `UNEX_ACCESS_TOKEN` | User bearer required by every command except `health`. | None |
