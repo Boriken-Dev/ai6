@@ -1,30 +1,65 @@
 //! Keys a parent Operation locks: the value it holds is a ceiling for every Operation under it.
 //!
 //! A child may set a locked key tighter, never looser. Only keys with an order of strictness can
-//! be locked ([`LOCKABLE`]). The check reads the resolved Operations, so a value a child inherits
+//! be locked ([`LockableKey::ALL`]). The check reads the resolved Operations, so a value a child inherits
 //! and one it sets count alike, and `inherit = false` is no way out: the key it then leaves unset
 //! is the loosest value there is.
 
 use std::collections::BTreeMap;
 
+use ai6_diptel::{from_word, word_of};
+use guatiao::{FromValue, Schema, ToValue};
+
 use crate::directorates::m::assistant::NetworkPolicy;
-use crate::directorates::m::roster::{CLEARANCES, Operation, Roster, RosterError, clearance_rank};
+use crate::directorates::m::roster::{
+    ClearanceLevel, Operation, Roster, RosterError, clearance_rank,
+};
 use crate::directorates::m::web::{hosts_within, reach};
 use crate::directorates::medical::usage::usd_text;
 
-/// The keys an Operation may list in `locked`, with what "tighter" means for each: a lower number
-/// (unset is no limit, the loosest), a lower clearance, `private` on, or less web: `denied`, then
-/// `limited` to fewer hosts, then `open`.
-pub const LOCKABLE: [&str; 8] = [
-    "clearance",
-    "max_concurrent",
-    "private",
-    "web",
-    "budget.run_tokens",
-    "budget.mission_tokens",
-    "budget.mission_cost_usd",
-    "budget.operation_cost_usd_per_day",
-];
+/// A setting an Operation may lock for its descendants.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub enum LockableKey {
+    /// The clearance setting.
+    #[map(rename = "clearance")]
+    Clearance,
+    /// The max_concurrent setting.
+    #[map(rename = "max_concurrent")]
+    MaxConcurrent,
+    /// The private setting.
+    #[map(rename = "private")]
+    Private,
+    /// The web setting.
+    #[map(rename = "web")]
+    Web,
+    /// The budget.run_tokens setting.
+    #[map(rename = "budget.run_tokens")]
+    RunTokens,
+    /// The budget.mission_tokens setting.
+    #[map(rename = "budget.mission_tokens")]
+    MissionTokens,
+    /// The budget.mission_cost_usd setting.
+    #[map(rename = "budget.mission_cost_usd")]
+    MissionCostUsd,
+    /// The budget.operation_cost_usd_per_day setting.
+    #[map(rename = "budget.operation_cost_usd_per_day")]
+    OperationCostUsdPerDay,
+}
+
+impl LockableKey {
+    /// Every setting that may be locked.
+    pub const ALL: [Self; 8] = [
+        Self::Clearance,
+        Self::MaxConcurrent,
+        Self::Private,
+        Self::Web,
+        Self::RunTokens,
+        Self::MissionTokens,
+        Self::MissionCostUsd,
+        Self::OperationCostUsdPerDay,
+    ];
+}
 
 /// Refuses a `locked` list that names a key with no order of strictness.
 ///
@@ -32,10 +67,17 @@ pub const LOCKABLE: [&str; 8] = [
 ///
 /// Returns a message naming the first key that cannot be locked.
 pub fn validate(locked: &[String]) -> Result<(), String> {
-    match locked.iter().find(|key| !LOCKABLE.contains(&key.as_str())) {
+    match locked
+        .iter()
+        .find(|key| from_word::<LockableKey>(key).is_none())
+    {
         Some(key) => Err(format!(
             "locked: {key:?} cannot be locked; the lockable keys are {}",
-            LOCKABLE.join(", ")
+            LockableKey::ALL
+                .iter()
+                .map(word_of)
+                .collect::<Vec<_>>()
+                .join(", ")
         )),
         None => Ok(()),
     }
@@ -62,30 +104,29 @@ enum Unit {
 }
 
 impl Held {
-    fn of(operation: &Operation, key: &str) -> Option<Self> {
+    fn of(operation: &Operation, key: LockableKey) -> Option<Self> {
         let budget = &operation.budget;
         Some(match key {
-            "clearance" => Self::Level(
+            LockableKey::Clearance => Self::Level(
                 clearance_rank(&operation.clearance).ok()?,
                 operation.clearance.clone(),
             ),
-            "max_concurrent" => Self::Limit(
+            LockableKey::MaxConcurrent => Self::Limit(
                 operation.max_concurrent.map(|limit| limit as u64),
                 Unit::Count,
             ),
-            "private" => Self::On(operation.private),
-            "web" => Self::Web(
+            LockableKey::Private => Self::On(operation.private),
+            LockableKey::Web => Self::Web(
                 reach(operation.web, &operation.web_hosts),
                 operation.web_hosts.clone(),
                 operation.web_denied.clone(),
             ),
-            "budget.run_tokens" => Self::Limit(budget.run_tokens, Unit::Count),
-            "budget.mission_tokens" => Self::Limit(budget.mission_tokens, Unit::Count),
-            "budget.mission_cost_usd" => Self::Limit(budget.mission_cost_micro_usd, Unit::Usd),
-            "budget.operation_cost_usd_per_day" => {
+            LockableKey::RunTokens => Self::Limit(budget.run_tokens, Unit::Count),
+            LockableKey::MissionTokens => Self::Limit(budget.mission_tokens, Unit::Count),
+            LockableKey::MissionCostUsd => Self::Limit(budget.mission_cost_micro_usd, Unit::Usd),
+            LockableKey::OperationCostUsdPerDay => {
                 Self::Limit(budget.operation_cost_micro_usd_per_day, Unit::Usd)
             }
-            _ => return None,
         })
     }
 
@@ -151,7 +192,11 @@ pub(crate) fn check<'a>(
                 break;
             };
             for key in &parent.locked {
-                let (Some(own), Some(ceiling)) = (Held::of(operation, key), Held::of(parent, key))
+                let Some(locked) = from_word::<LockableKey>(key) else {
+                    continue;
+                };
+                let (Some(own), Some(ceiling)) =
+                    (Held::of(operation, locked), Held::of(parent, locked))
                 else {
                     continue;
                 };
@@ -213,7 +258,10 @@ pub fn ceiling_changes(before: &Roster, after: &Roster) -> Vec<String> {
             lines.push(format!("Operation {id:?}: subtree {line}"));
         }
         for key in &old.locked {
-            let (Some(was), Some(now)) = (Held::of(old, key), Held::of(new, key)) else {
+            let Some(locked) = from_word::<LockableKey>(key) else {
+                continue;
+            };
+            let (Some(was), Some(now)) = (Held::of(old, locked), Held::of(new, locked)) else {
                 continue;
             };
             if !new.locked.contains(key) {
@@ -257,7 +305,7 @@ fn cap_raised(key: &str, was: Option<u64>, now: Option<u64>, usd: bool) -> Optio
 /// What binds an Operation placed under another, for one locked key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ceiling {
-    /// The locked key (one of [`LOCKABLE`]).
+    /// The locked key (one of [`LockableKey::ALL`]).
     pub key: String,
     /// The Operation whose value is the ceiling.
     pub ancestor: String,
@@ -300,13 +348,14 @@ pub fn ceilings_below(roster: &Roster, id: &str) -> Vec<Ceiling> {
         )
         .collect();
     let mut ceilings = Vec::new();
-    for key in LOCKABLE {
+    for locked_key in LockableKey::ALL {
+        let key = word_of(&locked_key);
         let mut kept: Option<(&Operation, Held)> = None;
         for holder in &holders {
-            if !holder.locked.iter().any(|locked| locked == key) {
+            if !holder.locked.iter().any(|locked| locked == &key) {
                 continue;
             }
-            let Some(held) = Held::of(holder, key) else {
+            let Some(held) = Held::of(holder, locked_key) else {
                 continue;
             };
             if matches!(held, Held::Limit(None, _) | Held::On(false)) {
@@ -318,7 +367,7 @@ pub fn ceilings_below(roster: &Roster, id: &str) -> Vec<Ceiling> {
         }
         if let Some((holder, held)) = kept {
             ceilings.push(Ceiling {
-                key: key.to_owned(),
+                key,
                 ancestor: holder.id.clone(),
                 shown: held.show(),
                 bound: held.bound(),
@@ -337,10 +386,10 @@ impl Held {
                 usd: *unit == Unit::Usd,
             },
             Self::Level(rank, _) => Bound::OneOf(
-                CLEARANCES
+                ClearanceLevel::ALL
                     .iter()
                     .take(rank + 1)
-                    .map(|name| (*name).to_owned())
+                    .map(word_of)
                     .collect(),
             ),
             Self::On(_) => Bound::On,
@@ -356,5 +405,32 @@ impl Held {
                 .collect(),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn lockablekey_vocabulary() {
+        for (variant, word) in [
+            (LockableKey::Clearance, "clearance"),
+            (LockableKey::MaxConcurrent, "max_concurrent"),
+            (LockableKey::Private, "private"),
+            (LockableKey::Web, "web"),
+            (LockableKey::RunTokens, "budget.run_tokens"),
+            (LockableKey::MissionTokens, "budget.mission_tokens"),
+            (LockableKey::MissionCostUsd, "budget.mission_cost_usd"),
+            (
+                LockableKey::OperationCostUsdPerDay,
+                "budget.operation_cost_usd_per_day",
+            ),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<LockableKey>(word), Some(variant));
+        }
+        assert_eq!(from_word::<LockableKey>("unknown-word"), None);
     }
 }

@@ -53,8 +53,6 @@ use crate::provider_settings::ChosenSettings;
 
 /// An Operation's own agents file, without its extension.
 const AGENTS_STEM: &str = "agents";
-/// The clearances, lowest first.
-pub(crate) const CLEARANCES: &[&str] = &["desk", "field", "00"];
 
 /// The default of `web_denied`.
 fn default_web_denied() -> Vec<String> {
@@ -65,8 +63,11 @@ fn default_web_denied() -> Vec<String> {
 }
 
 /// A clearance as a person chooses it, lowest first.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
-pub(crate) enum ClearanceLevel {
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, ToValue, FromValue, Schema,
+)]
+#[non_exhaustive]
+pub enum ClearanceLevel {
     /// Reads and reports.
     #[map(rename = "desk")]
     #[schema(label = "Desk: reads and reports")]
@@ -83,14 +84,8 @@ pub(crate) enum ClearanceLevel {
 }
 
 impl ClearanceLevel {
-    /// The name used in configuration.
-    pub(crate) const fn as_str(self) -> &'static str {
-        match self {
-            Self::Desk => "desk",
-            Self::Field => "field",
-            Self::DoubleO => "00",
-        }
-    }
+    /// Every clearance, in ascending order.
+    pub const ALL: [Self; 3] = [Self::Desk, Self::Field, Self::DoubleO];
 }
 
 /// A resolved Agent configuration.
@@ -241,17 +236,6 @@ pub enum ModelCheck {
     Completion,
 }
 
-impl ModelCheck {
-    /// The name used in configuration.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Models => "models",
-            Self::Readiness => "readiness",
-            Self::Completion => "completion",
-        }
-    }
-}
-
 impl AgentRoute {
     /// A route through `handler`, taking everything else from its Agent.
     pub fn new(handler: impl Into<String>) -> Self {
@@ -357,20 +341,11 @@ pub enum OnRetire {
     Retired,
 }
 
-impl OnRetire {
-    /// The name used in configuration and on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Desk => "desk",
-            Self::Retired => "retired",
-        }
-    }
-}
-
 /// Where an Agent stands against its `retire_on` date.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum Retirement {
     /// No date, or the date is further off than the warning window.
     Serving,
@@ -380,18 +355,6 @@ pub enum Retirement {
     DeskDuty,
     /// The date has come and the Agent is never chosen.
     Retired,
-}
-
-impl Retirement {
-    /// The name used on the wire: `serving`, `retiring`, `desk_duty` or `retired`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Serving => "serving",
-            Self::Retiring => "retiring",
-            Self::DeskDuty => "desk_duty",
-            Self::Retired => "retired",
-        }
-    }
 }
 
 impl Agent {
@@ -540,7 +503,7 @@ impl Agent {
         ) {
             effective = 0;
         }
-        CLEARANCES[effective].to_owned()
+        ai6_diptel::word_of(&ClearanceLevel::ALL[effective])
     }
 }
 
@@ -806,7 +769,7 @@ pub struct Operation {
     /// What this Operation caps across itself and everything under it; none is set unless
     /// configured.
     pub subtree: SubtreeCaps,
-    /// Keys whose value here is a ceiling for every Operation under it ([`locks::LOCKABLE`]); a
+    /// Keys whose value here is a ceiling for every Operation under it ([`locks::LockableKey::ALL`]); a
     /// child may set one tighter, never looser. None unless configured.
     pub locked: Vec<String>,
     /// What a Run may do once it has read untrusted input; strict unless configured.
@@ -1233,10 +1196,10 @@ impl AgentEntry {
         }
     }
 
-    fn clearance(&self) -> &str {
+    fn clearance(&self) -> String {
         match self {
-            Self::Defined(definition) => definition.clearance.unwrap_or_default().as_str(),
-            Self::Built(agent) => &agent.clearance,
+            Self::Defined(definition) => ai6_diptel::word_of(&definition.clearance.unwrap_or_default()),
+            Self::Built(agent) => agent.clearance.clone(),
         }
     }
 }
@@ -1489,7 +1452,7 @@ impl Roster {
                 .and_then(|layers| layers.effective())
                 .map_err(|e| error(format!("policies: {e}")))?;
                 effective
-                    .judge_charge_keeper(&scope.to_string(), agent, entry.clearance())
+                    .judge_charge_keeper(&scope.to_string(), agent, &entry.clearance())
                     .map_err(error)?;
             }
             if let Some(operation) = charge.settings.cable_operation(&charge.scope)
@@ -1980,7 +1943,7 @@ impl Roster {
         lineage
     }
 
-    /// Whether an Operation above `key` locks `key`'s own `setting` (one of [`locks::LOCKABLE`]),
+    /// Whether an Operation above `key` locks `key`'s own `setting` (one of [`locks::LockableKey::ALL`]),
     /// so that its value is a ceiling and not a choice.
     pub fn locked_above(&self, key: &str, setting: &str) -> bool {
         self.lineage(key).into_iter().any(|ancestor| {
@@ -2263,15 +2226,6 @@ enum OnBlown {
     /// File the Mission as failed.
     #[schema(label = "File the Mission as failed")]
     Fail,
-}
-
-impl OnBlown {
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Flag => "flag",
-            Self::Fail => "fail",
-        }
-    }
 }
 
 /// An Operation: a project and how Missions work on it.
@@ -2727,7 +2681,7 @@ impl OperationDefinition {
                 "Operation {id:?}: memory_write is field or 00: a desk Agent only proposes"
             )));
         }
-        let memory_write = self.memory_write.map(|level| level.as_str().to_owned());
+        let memory_write = self.memory_write.map(|level| ai6_diptel::word_of(&level));
         let green_ink = self
             .green_ink
             .resolve()
@@ -2765,14 +2719,14 @@ impl OperationDefinition {
             config,
             private: self.private,
             roster: self.roster,
-            clearance: self.clearance.as_str().to_owned(),
+            clearance: ai6_diptel::word_of(&self.clearance),
             max_concurrent: self.max_concurrent,
             workspace,
             station_labels: self.station_labels,
             stations: self.stations,
             cover: self.cover,
             cover_identity: self.cover_identity,
-            on_blown: self.on_blown.as_str().to_owned(),
+            on_blown: ai6_diptel::word_of(&self.on_blown),
             on_limit: self.on_limit,
             limit_fallback_secs: self.limit_fallback_secs,
             on_lost: self.on_lost,
@@ -3573,9 +3527,9 @@ fn resolve_agent(
         },
         clearance: definition
             .clearance
-            .map(|clearance| clearance.as_str().to_owned())
+            .map(|clearance| ai6_diptel::word_of(&clearance))
             .or_else(|| base.as_ref().map(|agent| agent.clearance.clone()))
-            .unwrap_or_else(|| ClearanceLevel::default().as_str().to_owned()),
+            .unwrap_or_else(|| ai6_diptel::word_of(&ClearanceLevel::default())),
         priority: definition
             .priority
             .or_else(|| base.as_ref().map(|agent| agent.priority))
@@ -3770,9 +3724,8 @@ fn validate_codename(id: &str) -> Result<(), RosterError> {
 }
 
 pub(crate) fn clearance_rank(clearance: &str) -> Result<usize, RosterError> {
-    CLEARANCES
-        .iter()
-        .position(|known| *known == clearance)
+    ai6_diptel::from_word::<ClearanceLevel>(clearance)
+        .map(|level| level as usize)
         .ok_or_else(|| error(format!("unknown clearance {clearance:?}")))
 }
 
@@ -5854,5 +5807,69 @@ sources = {{ jira = \"GUA\" }}\n",
         // A Station refuses a roster with a cycle whole, as it refuses any Agent it cannot resolve.
         let refused = Roster::read_dir(&directory.0).unwrap_err().to_string();
         assert!(refused.contains("cycle"), "{refused}");
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn clearancelevel_vocabulary() {
+        for (variant, word) in [
+            (ClearanceLevel::Desk, "desk"),
+            (ClearanceLevel::Field, "field"),
+            (ClearanceLevel::DoubleO, "00"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<ClearanceLevel>(word), Some(variant));
+        }
+        assert_eq!(from_word::<ClearanceLevel>("unknown-word"), None);
+    }
+
+    #[test]
+    fn modelcheck_vocabulary() {
+        for (variant, word) in [
+            (ModelCheck::Models, "models"),
+            (ModelCheck::Readiness, "readiness"),
+            (ModelCheck::Completion, "completion"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<ModelCheck>(word), Some(variant));
+        }
+        assert_eq!(from_word::<ModelCheck>("unknown-word"), None);
+    }
+
+    #[test]
+    fn onretire_vocabulary() {
+        for (variant, word) in [(OnRetire::Desk, "desk"), (OnRetire::Retired, "retired")] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<OnRetire>(word), Some(variant));
+        }
+        assert_eq!(from_word::<OnRetire>("unknown-word"), None);
+    }
+
+    #[test]
+    fn retirement_vocabulary() {
+        for (variant, word) in [
+            (Retirement::Serving, "serving"),
+            (Retirement::Retiring, "retiring"),
+            (Retirement::DeskDuty, "desk_duty"),
+            (Retirement::Retired, "retired"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Retirement>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Retirement>("unknown-word"), None);
+    }
+
+    #[test]
+    fn onblown_vocabulary() {
+        for (variant, word) in [(OnBlown::Flag, "flag"), (OnBlown::Fail, "fail")] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<OnBlown>(word), Some(variant));
+        }
+        assert_eq!(from_word::<OnBlown>("unknown-word"), None);
     }
 }

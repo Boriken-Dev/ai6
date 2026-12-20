@@ -23,7 +23,7 @@ use std::time::Duration;
 use globset::{Glob, GlobMatcher};
 use serde::{Deserialize, Serialize};
 
-use crate::directorates::m::roster::{CLEARANCES, ClearanceLevel};
+use crate::directorates::m::roster::ClearanceLevel;
 
 /// The kinds of step every Operation governs.
 pub const BUILTIN_KINDS: [&str; 9] = [
@@ -761,10 +761,7 @@ impl GreenInkDefinition {
             }
         }
         if let Some(requesters) = &self.requesters {
-            policy.requesters = requesters
-                .iter()
-                .map(|clearance| clearance.as_str().to_owned())
-                .collect();
+            policy.requesters = requesters.iter().map(ai6_diptel::word_of).collect();
         }
         if let Some(unattended) = &self.unattended {
             for (clearance, kinds) in unattended {
@@ -831,12 +828,12 @@ impl GreenInkDefinition {
 /// Whether an Agent of clearance `have` meets a minimum of `min`; an unknown clearance on
 /// either side does not.
 pub fn clearance_at_least(have: &str, min: &str) -> bool {
-    let rank = |clearance| CLEARANCES.iter().position(|known| *known == clearance);
+    let rank = |clearance| ai6_diptel::from_word::<ClearanceLevel>(clearance);
     matches!((rank(have), rank(min)), (Some(have), Some(min)) if have >= min)
 }
 
 fn known_clearance(clearance: &str, key: &str) -> Result<String, String> {
-    if CLEARANCES.contains(&clearance) {
+    if ai6_diptel::from_word::<ClearanceLevel>(clearance).is_some() {
         Ok(clearance.to_owned())
     } else {
         Err(format!(

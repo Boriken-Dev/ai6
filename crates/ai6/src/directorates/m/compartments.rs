@@ -85,36 +85,12 @@ impl CompartmentAction {
         Self::MemoryRead,
     ];
 
-    /// The name written in a record.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::MissionStatus => "mission.status",
-            Self::MissionRead => "mission.read",
-            Self::ProductRead => "product.read",
-            Self::CableSend => "cable.send",
-            Self::CableRead => "cable.read",
-            Self::MissionPropose => "mission.propose",
-            Self::MemoryRead => "memory.read",
-        }
-    }
-
-    /// The action written `name`.
-    pub fn parse(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|action| action.as_str() == name)
-    }
-
     const fn for_people(self) -> bool {
         !matches!(self, Self::MissionPropose)
     }
 
     const fn for_agents(self) -> bool {
         !matches!(self, Self::CableRead)
-    }
-}
-
-impl fmt::Display for CompartmentAction {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
     }
 }
 
@@ -479,7 +455,7 @@ impl Compartment {
         definition.set("description", self.description.as_str());
         let mut actions = guatiao::List::new();
         for action in &self.actions {
-            actions.push(action.as_str());
+            actions.push(ai6_diptel::word_of(action));
         }
         definition.set("actions", actions);
         let mut covers = guatiao::List::new();
@@ -546,7 +522,9 @@ impl Compartment {
             actions: parsed.actions.into_iter().collect(),
             covers,
             read_in,
-            min_clearance: parsed.min_clearance.map(|level| level.as_str().to_owned()),
+            min_clearance: parsed
+                .min_clearance
+                .map(|level| ai6_diptel::word_of(&level)),
             limits: parsed.limits,
         };
         compartment.validate()?;
@@ -633,7 +611,7 @@ fn check_actions(definition: &StoredRecord) -> Result<(), String> {
     };
     for action in actions.iter() {
         let name = <&str>::try_from(action).unwrap_or_default();
-        if CompartmentAction::parse(name).is_none() {
+        if CompartmentAction::from_value(action).is_err() {
             return Err(format!(
                 "action {name:?} is not one a compartment grants: a compartment grants no policy authority"
             ));
@@ -659,7 +637,7 @@ impl CompartmentSettings {
         let mut compartment = base.unwrap_or_else(|| Compartment::new(id));
         compartment.description = self.description;
         compartment.actions = self.actions.into_iter().collect();
-        compartment.min_clearance = self.min_clearance.map(|level| level.as_str().to_owned());
+        compartment.min_clearance = self.min_clearance.map(|level| ai6_diptel::word_of(&level));
         compartment.limits = self.limits;
         compartment
     }
@@ -881,15 +859,14 @@ impl CompiledOne {
         }
         let scopes: Vec<String> = compartment.covers.iter().map(cover_scope).collect();
         let build = |subjects: Vec<String>, keep: fn(CompartmentAction) -> bool| {
-            let mut names: Vec<&str> = actions
+            let mut names: Vec<String> = actions
                 .iter()
-                .copied()
-                .filter(|action| keep(*action))
-                .map(CompartmentAction::as_str)
+                .filter(|action| keep(**action))
+                .map(ai6_diptel::word_of)
                 .collect();
             // A compartment of only cable.read grants a Run nothing, and is still valid.
             if names.is_empty() {
-                names.push(NOTHING);
+                names.push(NOTHING.to_owned());
             }
             let mut builder = RoleAuthorizer::builder()
                 .scope_kinds(SCOPE_KINDS)
@@ -1026,7 +1003,7 @@ fn request(
     };
     AuthorizationRequest {
         person,
-        action: action.as_str().to_owned(),
+        action: ai6_diptel::word_of(&action),
         resource: scope,
         ancestors,
     }
@@ -1398,3 +1375,26 @@ fn lineage_of(operations: &[(String, StoredRecord)]) -> Lineage {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn compartmentaction_vocabulary() {
+        for (variant, word) in [
+            (CompartmentAction::MissionStatus, "mission.status"),
+            (CompartmentAction::MissionRead, "mission.read"),
+            (CompartmentAction::ProductRead, "product.read"),
+            (CompartmentAction::CableSend, "cable.send"),
+            (CompartmentAction::CableRead, "cable.read"),
+            (CompartmentAction::MissionPropose, "mission.propose"),
+            (CompartmentAction::MemoryRead, "memory.read"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<CompartmentAction>(word), Some(variant));
+        }
+        assert_eq!(from_word::<CompartmentAction>("unknown-word"), None);
+    }
+}

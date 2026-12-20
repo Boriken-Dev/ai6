@@ -32,8 +32,6 @@ use crate::{
     ensure_operation_registered, resolve_user, resource_action_allowed, unix_timestamp,
 };
 
-const CLEARANCES: [&str; 3] = ["desk", "field", "00"];
-
 /// One Agent of an Operation and its record there.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -258,8 +256,8 @@ impl Headquarters {
             .find(|notice| notice.agent == agent)
             .map(|notice| RetirementNotice {
                 retire_on: notice.retire_on.clone(),
-                on_retire: notice.on_retire.as_str().to_owned(),
-                status: notice.status.as_str().to_owned(),
+                on_retire: ai6_diptel::word_of(&notice.on_retire),
+                status: ai6_diptel::word_of(&notice.status),
             })
     }
 }
@@ -579,7 +577,8 @@ pub(crate) async fn lower(
 ) -> Result<Json<ClearanceGrant>, ApiError> {
     valid_agent(&agent)?;
     let reason = request.reason.trim().to_owned();
-    if !CLEARANCES.contains(&request.clearance.as_str())
+    if ai6_diptel::from_word::<ai6::directorates::m::roster::ClearanceLevel>(&request.clearance)
+        .is_none()
         || reason.is_empty()
         || !gateway
             .config

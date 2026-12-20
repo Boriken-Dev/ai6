@@ -178,11 +178,7 @@ impl CompartmentDesk {
             .map(|held| HeldCompartment {
                 id: held.id,
                 description: held.description,
-                actions: held
-                    .actions
-                    .iter()
-                    .map(|action| action.as_str().to_owned())
-                    .collect(),
+                actions: held.actions.iter().map(ai6_diptel::word_of).collect(),
                 operations: held.operations,
                 missions: held.missions,
             })

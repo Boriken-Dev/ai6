@@ -147,6 +147,7 @@ impl CompartmentAccess {
             return Err(());
         };
         let at = unix_timestamp().map_err(|_| ())?;
+        let action = ai6_diptel::word_of(&action);
         let key = format!(
             "{}\u{1f}{compartment}\u{1f}{action}\u{1f}{resource}",
             person.id
@@ -298,7 +299,7 @@ fn view_of(
         actions: compartment
             .actions
             .iter()
-            .map(|action| action.as_str().to_owned())
+            .map(ai6_diptel::word_of)
             .collect(),
         min_clearance: compartment.min_clearance.clone(),
         limits: definition

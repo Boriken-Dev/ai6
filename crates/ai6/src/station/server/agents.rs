@@ -510,7 +510,7 @@ pub(super) fn log_retirements(roster: &Roster, now: i64) {
                 _ => "retired",
             },
             notice.retire_on,
-            notice.on_retire.as_str()
+            ai6_diptel::word_of(&notice.on_retire)
         );
     }
 }
@@ -772,7 +772,7 @@ mod tests {
         );
         let statuses: Vec<_> = super::retirements(&state.roster, state.clock.now())
             .into_iter()
-            .map(|notice| notice.status.as_str())
+            .map(|notice| ai6_diptel::word_of(&notice.status))
             .collect();
         assert_eq!(statuses, ["retired", "desk_duty"]);
 

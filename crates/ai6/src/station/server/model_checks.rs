@@ -61,7 +61,12 @@ impl Checks {
 /// again. Blocks for at most `[accounts] model_probe_timeout` seconds.
 pub(super) fn refusal(state: &DaemonState, agent: &Agent, route: &AgentRoute) -> Option<String> {
     let kind = route.model_check?;
-    let key = format!("{}/{}/{}", agent.id, route.reference(), kind.as_str());
+    let key = format!(
+        "{}/{}/{}",
+        agent.id,
+        route.reference(),
+        ai6_diptel::word_of(&kind)
+    );
     let now = state.clock.now() as f64;
     let every = state.roster.settings().model_check.every.0;
     if let Some(kept) = state.models.checks.standing(&key, now, every) {

@@ -8,7 +8,9 @@
 //! 30 days, and `field` to `00` after 25 done, at most 10 % failed or blown and no incident
 //! in 60 days. `missions = 0` turns a step off.
 
-use crate::directorates::m::roster::CLEARANCES;
+use ai6_diptel::{from_word, word_of};
+
+use crate::directorates::m::roster::ClearanceLevel;
 use crate::directorates::registry::agent_records::{AgentOutcome, AgentTally};
 
 /// The green ink kind of a promotion request.
@@ -162,18 +164,20 @@ impl PromotionPolicy {
         incidents: &[&AgentTally],
         now: f64,
     ) -> Option<Promotion> {
-        let (step, to) = match current {
-            "desk" => (&self.field, "field"),
-            "field" => (&self.double_o, "00"),
-            _ => return None,
+        let (step, to) = match from_word::<ClearanceLevel>(current)? {
+            ClearanceLevel::Desk => (&self.field, ClearanceLevel::Field),
+            ClearanceLevel::Field => (&self.double_o, ClearanceLevel::DoubleO),
+            ClearanceLevel::DoubleO => return None,
         };
-        let rank = |clearance| CLEARANCES.iter().position(|known| *known == clearance);
-        if rank(to)? > rank(ceiling)? || step.shortfall(counted, incidents, now).is_some() {
+        if to > from_word::<ClearanceLevel>(ceiling)?
+            || step.shortfall(counted, incidents, now).is_some()
+        {
             return None;
         }
+        let to = word_of(&to);
         Some(Promotion {
             from: current.to_owned(),
-            to: to.to_owned(),
+            to: to.clone(),
             round: counted.done / step.missions,
             reason: format!(
                 "{} Missions done; meets {current} to {to}: {}",

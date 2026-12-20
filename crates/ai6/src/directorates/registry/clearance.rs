@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::limits::ClearanceLimits;
 use super::store::{FileRegistry, invalid_data, safe_component, validate_registry_key};
-use crate::directorates::m::roster::CLEARANCES;
+use crate::directorates::m::roster::ClearanceLevel;
 
 /// An Agent's clearance in one Operation, raised by green ink or lowered by a person.
 #[non_exhaustive]
@@ -158,15 +158,15 @@ impl ClearanceGrant {
                 && limits.text_bytes.allows(text.len())
                 && !text.contains(char::is_control)
         };
-        if !CLEARANCES.contains(&self.clearance.as_str())
+        if ai6_diptel::from_word::<ClearanceLevel>(&self.clearance).is_none()
             || !bounded(&self.signer)
             || self.approval.as_deref().is_some_and(|id| !bounded(id))
             || self.model.as_deref().is_some_and(|model| !bounded(model))
             || self.raises()
-                && !self
+                && self
                     .base
                     .as_deref()
-                    .is_some_and(|base| CLEARANCES.contains(&base))
+                    .is_none_or(|base| ai6_diptel::from_word::<ClearanceLevel>(base).is_none())
             || self
                 .reason
                 .as_deref()
