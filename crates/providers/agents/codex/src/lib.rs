@@ -2626,7 +2626,7 @@ mod tests {
         let refused = handler
             .start(field, terminal.clone().into_object())
             .err()
-            .expect("a thread with no tool host is refused");
+            .unwrap_or_else(|| panic!("a thread with no tool host was started"));
         let said = refused.to_string();
         let host = dir.path().join(format!(
             "{CODE_MODE_HOST_PROGRAM}{}",
