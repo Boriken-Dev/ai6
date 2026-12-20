@@ -26,6 +26,13 @@ Rust library and contains no `unsafe` code. `cables-mcp` adds RMCP's Streamable 
 server, JSON Schema support, constant-time bearer checks and per-Run tokens; the
 default feature set remains dependency-light.
 
+Word vocabularies for Mission and review states, clearance, lockable settings, compartment actions,
+network and Theater policies, deliverables, provisioning, approval and Report words, findings,
+Agent outcomes and run verdicts derive guatiao's `ToValue`, `FromValue` and `Schema`.
+Use `ai6_diptel::word_of(&value)` to write a spelling and `ai6_diptel::from_word::<T>(text)`
+to read one. Each closed vocabulary refuses unknown words; the stored spellings are those
+listed below. The existing `FromStr` and `Display` adapters use the same derived words.
+
 Naming. A setter is named for its setting (`ServeConfig::plugin_paths`), never `with_`; `with_` names only a
 constructor taking one extra resource (`Watchdog::with_config`, `SecretLeaseRequest::with_ttl`). A type whose getter
 has a setting's name takes its settings on a builder: `AssistantNarrowing`, `AssistantSettings`, `AccessTokenRecord`,
@@ -278,7 +285,7 @@ live; a seat or a choice naming something the global roster lacks makes the conf
 pub const NO_REVIEW: &str /* "none" */;
 pub const PLAN_REASON: &str /* "review-plan" */; pub const OUTPUT_REASON: &str /* "review-output" */;
 pub const REDO_REASON: &str /* "review-redo" */; pub const DEFAULT_REVIEWER_TIMEOUT_SECS: u64 /* 3600 */;
-#[non_exhaustive] pub enum ReviewGate { Plan, Output } // as_str, reason
+#[non_exhaustive] pub enum ReviewGate { Plan, Output } // lowercase; reason()
 pub fn is_review_reason(reason: &str) -> bool;
 #[non_exhaustive] pub struct ReviewChoice { pub plan: Option<String>, pub output: Option<String> } // at, named
 #[non_exhaustive] pub struct PanelSeat { pub agent: Option<String>, pub role: Option<String>, pub weight: u32 /* 1 */, pub veto: bool }
@@ -377,7 +384,7 @@ no policy authority. The `compartment` family is global and applies live.
 #[non_exhaustive] pub enum CompartmentAction { MissionStatus, MissionRead /* implies status */,
     ProductRead, CableSend, CableRead /* people */, MissionPropose /* Agents */,
     MemoryRead /* an Operation's memory, audited as a crossing */ }
-    // written mission.status ...; ALL, as_str(), parse(name) -> Option; anything else is Invalid
+    // written mission.status ...; ALL; the vocabulary is closed
 #[non_exhaustive] pub enum CoverTarget { Operation(String), Mission(String) } // Display, parse(text)
 #[non_exhaustive] pub struct CompartmentCover { pub target: CoverTarget, pub propagate: bool } // new, propagate
 #[non_exhaustive] pub enum ReadInSubject { Person(String), Group(String), Account(String),
@@ -724,8 +731,10 @@ impl Agent {
     pub fn effective_clearance(&self, operation: &Operation, grant: Option<&ClearanceGrant>,
                                now: i64) -> String;
 }
-#[non_exhaustive] pub enum OnRetire { Desk /* default */, Retired }      // snake_case; as_str()
-#[non_exhaustive] pub enum Retirement { Serving, Retiring, DeskDuty, Retired } // as_str(): serving | retiring | desk_duty | retired
+#[non_exhaustive] pub enum ClearanceLevel { Desk, Field, DoubleO } // roster::ClearanceLevel; desk | field | 00; ALL, lowest first
+#[non_exhaustive] pub enum LockableKey { Clearance, MaxConcurrent, Private, Web, RunTokens, MissionTokens, MissionCostUsd, OperationCostUsdPerDay } // locks::LockableKey; ALL
+#[non_exhaustive] pub enum OnRetire { Desk /* default */, Retired }      // snake_case
+#[non_exhaustive] pub enum Retirement { Serving, Retiring, DeskDuty, Retired } // serving | retiring | desk_duty | retired
 /// What select_agent looks for; Default is any Agent of the global roster.
 #[non_exhaustive] #[derive(Clone, Copy, Default)] #[must_use]
 pub struct AgentQuery<'a> { pub operation: Option<&'a str>, pub role: Option<&'a str>,
@@ -948,7 +957,7 @@ pub struct AssistantPageLimits { pub max_file_bytes, max_page_bytes, max_page_fi
     staged_uploads, handoffs: Limit, pub default_ttl, open_ttl, handoff_ttl, live_refresh, upload_wait, stage_ttl, sweep_every: Seconds,
     pub scripts, feeds, frame, sharing: bool, pub network: PageNetwork }   // [assistant.pages]; network
     // is own by default; validate() refuses a zero; weakenings() reports only network = open (a quota moves either way)
-#[non_exhaustive] pub enum PageNetwork { Open, Own, None }   // serde lowercase; default Own; as_str(), tighter(other)
+#[non_exhaustive] pub enum PageNetwork { Open, Own, None }   // lowercase; default Own; tighter(other)
 impl AssistantSettings { pub fn pages(&self) -> &AssistantPageLimits;
                          pub fn pages(self, pages: AssistantPageLimits) -> Self; }
 pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_timeout, idle_ping,
@@ -1031,7 +1040,7 @@ impl AssistantSettingsBuilder {   // build() -> AssistantSettings
 }
 #[non_exhaustive] #[derive(Default, PartialOrd, Ord)] // serde lowercase; Denied < Limited < Open
 pub enum NetworkPolicy { #[default] Denied, Limited, Open }
-impl NetworkPolicy { pub fn as_str(self) -> &'static str; }
+// NetworkPolicy: denied, limited, open.
 #[derive(Default, Serialize, Deserialize)] // serde: unknown keys refused; every key optional
 pub struct AssistantNarrowing;  // interpreters, network, allowed_hosts, denied_networks,
                                 // unsandboxed_scripts, skills
@@ -1129,7 +1138,7 @@ its parent's `preset`. Never inherited: `ai6::directorates::m::inherit::NOT_INHE
 its own children take nothing from above it either; it stays in the tree for access, pools
 and Cables. A child cannot return a parent's key to unset except that way. Counters
 (`max_concurrent`, budgets, vetting rates) stay per Operation; `[operation.X.subtree]` (`max_concurrent`,
-`cost_usd_per_day`) caps X and everything under it, off unless set. `[operation.X] locked` (`ai6::directorates::m::locks::LOCKABLE`: `clearance`,
+`cost_usd_per_day`) caps X and everything under it, off unless set. `[operation.X] locked` (`ai6::directorates::m::locks::LockableKey::ALL`: `clearance`,
 `max_concurrent`, `private`, `web`, `budget.{run_tokens,mission_tokens,mission_cost_usd,operation_cost_usd_per_day}`) makes X's value a ceiling for every
 descendant: a looser resolved value, `inherit = false` included, refuses the roster naming the key and both Operations; not inherited. A record built in code takes
 nothing from its parent. Weakening reports read the resolved records.
@@ -1783,11 +1792,11 @@ impl TransportAccess {
     pub fn setting(self, key: impl Into<String>, value: impl Into<guatiao::Value>) -> Self;
 }
 #[non_exhaustive]
-pub enum AgentMode { Auto, Local, RemoteHands }        // default Auto; as_str() -> "auto" | "local" | "remote-hands"
+pub enum AgentMode { Auto, Local, RemoteHands }        // default Auto; "auto" | "local" | "remote-hands"
 #[non_exhaustive]
 pub enum CableReach { Required, Optional }  // default Required; TOML `cables`: "required" | "optional"
 #[non_exhaustive]
-pub enum RunnerBuildMatch { Same, Any }     // default Same; TOML `runner_build`: "same" | "any"; as_str()
+pub enum RunnerBuildMatch { Same, Any }     // default Same; TOML `runner_build`: "same" | "any"
 #[non_exhaustive]
 pub enum Egress { Direct, Proxy(String), Station, Isolated }  // TOML: "direct", { proxy = URL }, "station", "none"
 impl Egress { pub fn kind(&self) -> EgressKind; }
@@ -1838,7 +1847,7 @@ impl Theater {
     pub fn summary(&self) -> TheaterSummary;     // no capabilities: the Station adds them
 }
 #[non_exhaustive]
-pub enum TheaterKind { Local, Ssh, Transport, Ephemeral, Station }   // as_str() -> "local" | "ssh" | "transport" | "ephemeral" | "station"
+pub enum TheaterKind { Local, Ssh, Transport, Ephemeral, Station }   // "local" | "ssh" | "transport" | "ephemeral" | "station"
 #[non_exhaustive]
 pub struct TheaterSummary {                  // what a Station publishes; no user, port, key path or proxy URL
     pub id: String, pub access: TheaterKind, pub host: Option<String>, pub provider: Option<String>,
@@ -1952,7 +1961,7 @@ impl ProvisionSpec { pub fn runner(self, path) -> Self; pub fn plugin(self, path
 pub struct ProbeReport { pub checked_at: u64, pub os: Option<String>, pub found: BTreeMap<String, String> /* name -> --version line */,
     pub free_mb: Option<u64>, pub resources: Option<Resources>, pub unmet: Vec<Unmet>, pub ambient: Vec<String>, pub error: Option<String> }
 impl ProbeReport { pub fn failed(error: impl Into<String>) -> Self; pub fn is_fit(&self) -> bool; }
-#[non_exhaustive] pub enum StepStatus { Ok, Changed, WouldChange, Failed }   // as_str(): ok | changed | would-change | failed
+#[non_exhaustive] pub enum StepStatus { Ok, Changed, WouldChange, Failed }   // ok | changed | would-change | failed
 #[non_exhaustive] pub struct ProvisionStep { pub name: String, pub status: StepStatus, pub detail: String }
 /// Never fails: an unprobeable Theater answers a report with only `error` set.
 /// A program name longer than `limits.name_bytes` fails the probe.
@@ -2083,7 +2092,7 @@ pub struct OperationPolicy {
     pub placement: PlacementStrategy, // serde default Spread
 }
 #[non_exhaustive]
-pub enum PlacementStrategy { Spread, Pack }   // default Spread; serde/as_str "spread" | "pack"
+pub enum PlacementStrategy { Spread, Pack }   // default Spread; "spread" | "pack"
 pub const DEFAULT_MIN_FREE_MEMORY_MB: u64;    // 512
 pub const DEFAULT_MAX_CPU_PERCENT: u32;       // 95
 #[non_exhaustive]
@@ -2144,7 +2153,7 @@ pub struct PlacementRequest {
 pub struct PlacementChoice { pub station: String, pub theater: String, pub agent: String, pub handler: Option<String>, pub mode: ExecutionMode,
     pub score: f64 }                  // 0-4, thousandths; serde default 0; Eq holds (always finite)
 #[non_exhaustive]
-pub enum ExecutionMode { Field, RemoteHands }   // default Field; as_str() -> "field" | "remote-hands"
+pub enum ExecutionMode { Field, RemoteHands }   // default Field; "field" | "remote-hands"
 /// How a Run would run on `theater`, or the capability that is missing.
 pub fn execution_mode(theater: &TheaterSummary) -> Result<ExecutionMode, String>;
 /// Why the Theater's `requires` rule it out: unchecked, or an unmet os/tool/disk. Ok without
@@ -2202,7 +2211,7 @@ requested Agent, no handler configured, role or tag mismatch) have no `station`.
 ```rust
 pub const DEFAULT_LIMIT_FALLBACK_SECS: u64 = 1800;
 #[non_exhaustive] pub enum OnLimit { Rotate /* default */, Wait, Backup }   // serde: "rotate" | "wait" | "backup"
-impl OnLimit { pub fn as_str(self) -> &'static str }
+// OnLimit: rotate, wait, backup.
 pub fn parked_until(now: i64, resets_at: Option<i64>, fallback_secs: u64, grace_secs: i64) -> i64
 ```
 
@@ -2746,7 +2755,7 @@ secret backends.
 ## Bona fides (`ai6::directorates::registry::bona_fides`)
 
 ```rust
-#[non_exhaustive] pub enum Origin { Operator, Source, Sleeper, Proposal, Review, RegistryDrop } // snake_case; as_str()
+#[non_exhaustive] pub enum Origin { Operator, Source, Sleeper, Proposal, Review, RegistryDrop } // snake_case
                                                        // Review: a Chief of Staff review Headquarters queued
 #[non_exhaustive] pub struct Provenance {
     pub origin: Origin,
@@ -3185,7 +3194,7 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     // The Station also tells the Mission's timeline: `safe-house.detached`, `safe-house.rolled-over`.
 #[non_exhaustive] pub struct WorkspaceRollover { pub cause: RolloverCause, pub reason: String /* the provider's words */,
     pub abandoned: String /* path */, pub changes: u32 /* it had reported */, pub kept: bool /* still on disk */, pub now: String }
-#[non_exhaustive] pub enum RolloverCause { Missing, Refused }   // lowercase; as_str(). Missing: the directory is gone
+#[non_exhaustive] pub enum RolloverCause { Missing, Refused }   // lowercase. Missing: the directory is gone
 #[non_exhaustive] pub struct RunEnd { pub by: RunEndKind, pub code: Option<i64>, pub signal: Option<i64> }
     // new(RunEndKind), exit_code(i64), signal(i64), from_reason(&str, fallback) (reads "exited with code N"); Display
 #[non_exhaustive] pub enum RunEndKind { ExitCode, Signal, StreamClosed, StationGone, Stopped, Unknown }   // kebab-case on the wire
@@ -3195,7 +3204,7 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
 #[non_exhaustive] pub struct PromptRecord { pub excerpt: String, pub chars: u64, pub sha256: String }
     // new(prompt, excerpt_chars): the first characters (cut again to prompt_excerpt_chars, 200, on write), the whole
     // prompt's length in characters and its lowercase hex SHA-256.
-#[non_exhaustive] pub enum ProbeResult { Found, Missing, Unprobed, Failed }   // serde kebab-case; as_str()
+#[non_exhaustive] pub enum ProbeResult { Found, Missing, Unprobed, Failed }   // kebab-case
     // Missing: the place was read and it is not there. Failed: the look failed or timed out, nothing is known.
 #[non_exhaustive] pub struct Evidence { pub deliverable: Deliverable, pub result: ProbeResult,
     pub detail: String /* one line, data: may quote a tracker or server */, pub at: f64,
@@ -3219,7 +3228,7 @@ impl RunResult { pub const HANDED_OFF: &'static str; pub fn new(state) -> Self;
 impl RunRecord { pub fn leased_at(&self, now: f64) -> bool;   // false once closed
     pub fn takes_verdict(&self) -> Result<(), RunError> }   // Unsettled unless it ended done or held, or is verifying
 #[non_exhaustive] pub enum OutcomeVerdict { Confirmed, Disputed, FailedVerification, Redispatch }   // serde kebab-case;
-    // ALL, as_str(), from_name(), is_fault() (every verdict but Confirmed). Redispatch only settles a verifying Mission:
+    // ALL, is_fault() (every verdict but Confirmed). Redispatch only settles a verifying Mission:
     // its next run, told the note and the amendment; the verified run counts against its Agent.
 #[non_exhaustive] pub struct MissionVerdict { pub verdict: OutcomeVerdict, pub note: Option<String>,
     pub amendment: Option<String> /* a redispatch's, within amendment_bytes (8 KiB) */,
@@ -3421,7 +3430,7 @@ brief with no Agent) is not a run.
 ```rust
 #[non_exhaustive] pub enum Judgment { Done, Failed, Blown, Stalled, Disputed, WaitingOnPerson, BudgetStop,
     Parked, Lost, HandedOff, Withdrawn, Running, Unrecorded }   // serde snake_case
-impl Judgment { pub const ALL: [Self; 13]; pub fn as_str(self) -> &'static str;
+impl Judgment { pub const ALL: [Self; 13];
     pub fn is_judged(self) -> bool; pub fn is_fault(self) -> bool /* failed, blown, stalled, disputed */ }
 pub fn judge(record: &RunRecord) -> Judgment;
 pub const DEFAULT_WINDOW_DAYS: u64 /* 30 */; pub const DEFAULT_SMALL_SAMPLE: u64 /* 5 */;
@@ -3526,14 +3535,14 @@ pub enum ReportScope { Operation(String), Station(String), M, Person(String), Gl
     // "operation:ID", "station:ID", "m", "person:ID", "global"; Display, FromStr, serde. Person and
     // Global hold known kinds only (a Registry refusal otherwise)
 impl ReportScope { pub fn operation(&self) -> Option<&str>; }
-#[non_exhaustive] pub enum ReportState { Open, Assessed, Closed, Standing } // snake_case; as_str, FromStr;
+#[non_exhaustive] pub enum ReportState { Open, Assessed, Closed, Standing } // snake_case; FromStr;
     // Standing: a known kind, current, which no verdict closes
 #[non_exhaustive] pub enum ReportFiler { Source { source, item }, Outside { person, origin } /* an assistant outside AI6 through a key or session token; source key `outside:ORIGIN` */, Agent { agent, run /* provider
     Run, or the Mission's ID until known */, mission }, Person { person }, Probe { probe },
     Review { mission }, Watchdog, Assistant { person } /* Moneypenny for a person: untrusted */,
     BuiltIn /* a guide the build ships (`m::guides`): never stored, its text not untrusted */ }
     // serde tag "type"; is_person(), run(), source_key()
-#[non_exhaustive] pub enum ReportLinkKind { Mission, Report, Decision, Evidence } // as_str, FromStr
+#[non_exhaustive] pub enum ReportLinkKind { Mission, Report, Decision, Evidence } // FromStr
 pub struct ReportLink { pub kind: ReportLinkKind, pub id: String } // new(kind, id), mission(id)
 #[non_exhaustive] pub struct Tearline { pub text, pub classification: Option<String>, pub compartments: Vec<String> }
     // new(text), classified, in_compartments; never above its Report, compartments within the Report's
@@ -3572,7 +3581,7 @@ impl Report { pub fn new(id, scope, kind, severity, title, text, filer, at) -> S
 #[non_exhaustive] #[derive(Default)] pub struct ReportFilter { pub scope, pub state, pub kind, pub mission, pub source, pub limit, pub skip,
     pub priorities: Vec<String> /* the default list */ } // all(), in_scope, about_mission, from_source(key), in_state, of_kind,
     // at_most, skipping(n) /* the page after the first n */, ordered_by(priorities): pass the deployment's ReportSettings::priorities
-#[non_exhaustive] pub enum Reliability { A, B, C, D, E, F }   // Ord: A first; as_str, FromStr
+#[non_exhaustive] pub enum Reliability { A, B, C, D, E, F }   // Ord: A first; FromStr
 #[non_exhaustive] pub struct ReportSource { pub key, pub reliability: Reliability, pub rated: f64,
     pub counted: u32, pub confirmed: u32 } // new(key): F; the tally `assessments::rate` keeps
 #[non_exhaustive] pub struct ReportClearance { pub subject /* person:ID, group:NAME, agent:CODENAME */,
@@ -3845,7 +3854,7 @@ Counts only; Missions and audit stay the detail.
 ```rust
 pub const NO_OPERATION: &str = "";   // Operation key: outside any Operation, and quarantines in every Operation
 #[non_exhaustive] pub enum AgentOutcome { Done, Failed, Blown, Abandoned, Stalled, Lost, Quarantined,
-                                          BudgetStop, GreenInkRejected }   // snake_case; as_str(), from_name()
+                                          BudgetStop, GreenInkRejected }   // snake_case
 impl AgentOutcome { pub const ALL: [Self; 9];
                     pub fn is_incident(self) -> bool         // not Done, Failed, Abandoned or Lost
                     pub fn is_run_outcome(self) -> bool  // Done, Failed, Blown, Abandoned, Stalled, Lost }
@@ -4137,7 +4146,7 @@ impl ApprovalRequest {
 }
 pub fn validate_form_schema(form: &ApprovalForm, limits: &ApprovalLimits) -> io::Result<()>;
 pub fn validate_form_answers(form: &ApprovalForm, answers: &ApprovalAnswers) -> io::Result<()>;
-#[non_exhaustive] pub enum Decision { Approved, Rejected, Expired }   // serde snake_case; as_str(); Expired is not a refusal: the request's OnExpiry says what the Station does
+#[non_exhaustive] pub enum Decision { Approved, Rejected, Expired }   // snake_case; Expired is not a refusal: the request's OnExpiry says what the Station does
 pub struct Revocation { pub by: String, pub at: f64, pub note: Option<String> }   // new(by, at, note)
 #[non_exhaustive] pub struct Approval { pub request: ApprovalRequest, pub decision: Decision,
     pub signer: String /* person, "class:ID" or "expiry" */, pub at: f64, pub expires_at: Option<f64>,
@@ -4155,7 +4164,7 @@ impl Approval { pub fn is_live(&self, now: f64) -> bool;   // approved, not revo
 impl Ruling { pub fn approve(signer, at, expires_at) -> Self; pub fn reject(signer, at, note: Option<String>) -> Self;
               pub fn note(self, note) -> Self; pub fn option(self, option: String) -> Self;
               pub fn answers(self, answers: ApprovalAnswers) -> Self }
-pub enum ApprovalStatus { Pending(ApprovalRequest), Decided(Approval) }   // request(), name()
+pub enum ApprovalStatus { Pending(ApprovalRequest), Decided(Approval) }   // request(), name() -> String
 #[non_exhaustive] pub struct ClassAuthorization { pub id: String /* class-<uuid> */, pub operation: String,
     pub kinds: Vec<String>, pub target_pattern: String /* glob */, pub agents: Vec<String> /* "*" = any */,
     pub roles: Vec<String>, pub clearance_min: String /* "field" */, pub max_uses: Option<u32>, pub uses: u32,
@@ -4771,7 +4780,7 @@ published with the Station's check-in.
 
 ```rust
 pub const HEAD_OF_STATION_CHANNEL: &str = "heads-of-station";
-#[non_exhaustive] pub enum StationFindingKind { Disk, Theater, SafeHouse, Provider, Other } // kebab-case; as_str, FromStr, Display
+#[non_exhaustive] pub enum StationFindingKind { Disk, Theater, SafeHouse, Provider, Other } // kebab-case; FromStr, Display
 #[non_exhaustive] pub enum Severity { Info, Warning, Critical }                     // lowercase; ordered
 #[non_exhaustive] pub struct StationFinding { pub kind: StationFindingKind, pub severity: Severity, pub text: String }
 impl StationFinding { pub fn new(kind, severity, text) -> Self; }
@@ -4987,7 +4996,7 @@ pub const CHIEF_OF_STAFF_ROLE: &str = "chief-of-staff";
 pub const PROPOSAL_SOURCE: &str = "ai6-agent-proposal";
 
 #[non_exhaustive] pub enum FindingKind { Malformed, Duplicate, Rate, Budget, Screening, Review }
-                  // serde snake_case; ::ALL; .as_str()
+                  // snake_case; ::ALL
 #[non_exhaustive] pub struct Finding { pub kind: FindingKind, pub detail: String /* never brief text */, pub related: Option<String> }
 impl Finding { pub fn new(kind, detail) -> Self; pub fn related(self, mission_or_key) -> Self; }
 #[non_exhaustive] pub enum VettingVerdict { Pass, Hold, Refuse }   // serde snake_case
@@ -5530,7 +5539,7 @@ impl Vault { pub fn station(&self) -> &str; pub fn registry(&self) -> &dyn Regis
 pub struct RegistrySecrets;   // ::new(Arc<Vault>): SecretProvider `registry`, read answers a revision, store refuses another with GUATIAO_ERR_BUSY
 // Scope-key records and secret requests are signed (sealing::signing). Strict by default: a Vault with no root refuses every record.
 pub struct SigningKey; pub struct PublicKey;   // Ed25519: SigningKey::generate() ::from_text(pkcs8 base64) .to_text() .public_key(); PublicKey::parse("ed25519:HEX") .to_text()
-pub enum Purpose { ScopeKeyRecords, SecretRequests, StationSealing, SecretAnswers, Headquarters, SecretPrompts, SecretFrontends }
+pub enum Purpose { ScopeKeyRecords, SecretRequests, StationSealing, SecretAnswers, Headquarters, SecretPrompts, SecretFrontends, HostGrants } // kebab-case
 pub struct Certificate { pub subject, pub key, pub purposes, pub serial, pub not_before, pub not_after, pub issuer, pub signature }   // ::issue(root, subject, key, purposes, serial, (from, until)) .to_json() ::from_json(text); a lower serial than one a Station accepted retires the key
 pub struct Trust;   // ::strict(roots) ::unsigned() (the reported weakening) .weakening(); Default is strict with no root; ::builder(roots) -> TrustBuilder (strict; setters below; build())
 pub struct TrustFile { pub roots, pub unsigned, pub signer_file }   // sealing.trust (TRUST_FILE) beside sealing.key: ::open(path) .save(path) .trust(); a Registry writer cannot reach it
@@ -6721,7 +6730,7 @@ before. A `held` Mission (a role's `require_approval_before_done` unmet) stays `
 
 ```rust
 #[non_exhaustive] pub enum DeliverableKind { Branch, CommitOn, Comment, Artifact, Approval, File }
-    // ALL, as_str() ("branch", "commit_on", "comment", "artifact", "approval", "file"), from_name()
+    // ALL; "branch", "commit_on", "comment", "artifact", "approval", "file"
 #[non_exhaustive] pub struct Deliverable { pub kind: DeliverableKind, pub target: Option<String>, pub accepts_prior: bool }
     // text `kind` or `kind:target` (serde, Display, Deliverable::parse); commit_on, comment, artifact
     // and file need a target: `commit_on:BRANCH[@COMMIT]`, `comment:TEXT`, `artifact:URL`, `file:PATH`.
