@@ -16,11 +16,13 @@ ai6::guatiao::providers!(Github);
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
+use ai6::source_http::{
+    self, SourceHttp, Vendor, encode_segment, failure, header, next_link, read_json,
+};
 use ai6::{
     IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,
     LandedRequest, Landing, PostedComment, Reply, ReplyBatch, ReplyPoll, Source, SourceBatch,
@@ -152,13 +154,11 @@ pub struct Settings {
 pub struct Github {
     settings: Settings,
     api: Url,
-    agent: ureq::Agent,
+    http: SourceHttp,
     /// The repository-level capabilities and when they were read.
     capabilities: Mutex<Option<(Instant, TrackerCapabilities)>>,
     /// The token's own login, once asked for: `Some(None)` when GitHub gave none.
     login: Mutex<Option<Option<String>>>,
-    /// Seconds the last rate-limited answer asked to wait; 0 when it asked for none.
-    rate_limited: AtomicU64,
 }
 
 impl Github {
@@ -218,14 +218,22 @@ impl Github {
             Some(ca_file) => ai6::http::Network::trusting_file(ca_file)?,
             None => ai6::http::Network::system(),
         };
-        let agent = network.agent(config);
+        let http = SourceHttp::new(
+            network.agent(config),
+            Vendor {
+                name: "GitHub",
+                user_agent: "ai6-source-github",
+                default_wait_secs: settings.rate_limit_wait_secs,
+                remaining_header: Some("x-ratelimit-remaining"),
+                reset_header: Some("x-ratelimit-reset"),
+            },
+        );
         Ok(Self {
             settings,
             api,
-            agent,
+            http,
             capabilities: Mutex::new(None),
             login: Mutex::new(None),
-            rate_limited: AtomicU64::new(0),
         })
     }
 
@@ -271,7 +279,7 @@ impl Github {
         url: &str,
         query: &[(&str, String)],
         body: Option<&B>,
-    ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
+    ) -> Result<source_http::Response, ProviderError> {
         self.send_as(JSON_ACCEPT, method, url, query, body)
     }
 
@@ -283,19 +291,13 @@ impl Github {
         url: &str,
         query: &[(&str, String)],
         body: Option<&B>,
-    ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
-        let mut url = Url::parse(url).map_err(|e| failure(&format!("bad address: {e}")))?;
-        for (key, value) in query {
-            url.query_pairs_mut().append_pair(key, value);
-        }
-        let mut request = ureq::http::Request::builder()
-            .method(method)
-            .uri(url.as_str())
-            .header("Accept", accept)
-            .header("X-GitHub-Api-Version", API_VERSION)
-            .header("User-Agent", "ai6-source-github");
+    ) -> Result<source_http::Response, ProviderError> {
+        let mut headers = vec![
+            ("Accept", accept.to_owned()),
+            ("X-GitHub-Api-Version", API_VERSION.to_owned()),
+        ];
         match self.token() {
-            Some(token) => request = request.header("Authorization", format!("Bearer {token}")),
+            Some(token) => headers.push(("Authorization", format!("Bearer {token}"))),
             None if method != "GET" => {
                 return Err(failure(&format!(
                     "no token: set the environment variable {}",
@@ -304,19 +306,7 @@ impl Github {
             }
             None => {}
         }
-        let bytes = match body {
-            Some(body) => {
-                request = request.header("Content-Type", "application/json");
-                serde_json::to_vec(body).map_err(|e| failure(&e.to_string()))?
-            }
-            None => Vec::new(),
-        };
-        let request = request
-            .body(bytes)
-            .map_err(|e| failure(&format!("bad request: {e}")))?;
-        self.agent
-            .run(request)
-            .map_err(|e| failure(&format!("request failed: {e}")))
+        self.http.send(method, url, query, &headers, body)
     }
 
     /// One request whose status must be a success.
@@ -326,7 +316,7 @@ impl Github {
         url: &str,
         query: &[(&str, String)],
         body: Option<&B>,
-    ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
+    ) -> Result<source_http::Response, ProviderError> {
         let response = self.send(method, url, query, body)?;
         self.check(&response)?;
         Ok(response)
@@ -336,7 +326,7 @@ impl Github {
         &self,
         url: &str,
         query: &[(&str, String)],
-    ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
+    ) -> Result<source_http::Response, ProviderError> {
         self.call("GET", url, query, None::<&()>)
     }
 
@@ -348,29 +338,20 @@ impl Github {
         read_json(self.get(url, query)?)
     }
 
-    fn check(&self, response: &ureq::http::Response<ureq::Body>) -> Result<(), ProviderError> {
+    fn check(&self, response: &source_http::Response) -> Result<(), ProviderError> {
         let status = response.status().as_u16();
-        let header = |name: &str| {
-            response
-                .headers()
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-        };
+        let headers = response.headers();
         match status {
             200..=299 => Ok(()),
             429 => {
-                let wait = header("retry-after")
-                    .and_then(|value| value.trim().parse::<u64>().ok())
-                    .unwrap_or(self.settings.rate_limit_wait_secs)
-                    .max(1);
-                self.rate_limited.store(wait, Ordering::Relaxed);
+                let wait = self.http.rate_limited(headers);
                 Err(failure(&format!(
                     "GitHub rate limit reached; retry after {wait}s"
                 )))
             }
-            403 if header("x-ratelimit-remaining") == Some("0") => Err(failure(&format!(
+            403 if self.http.quota_exhausted(headers) => Err(failure(&format!(
                 "GitHub rate limit exhausted; the quota resets at epoch second {}",
-                header("x-ratelimit-reset").unwrap_or("unknown")
+                self.http.quota_reset(headers).unwrap_or("unknown")
             ))),
             401 | 403 => Err(failure(&format!(
                 "GitHub refused the token in {}",
@@ -453,7 +434,7 @@ impl Github {
                 },
             )?;
             first = false;
-            let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
+            let next = next_link(header(response.headers(), "link"))
                 .filter(|next| same_origin(next, &self.api));
             let page: Vec<LabelDto> = read_json(response)?;
             labels.extend(page.into_iter().map(|label| label.name));
@@ -552,13 +533,9 @@ impl Github {
         for _ in 0..self.settings.max_pages {
             let response = self.get(&url, if first { &query } else { &[] })?;
             first = false;
-            let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
+            let next = next_link(header(response.headers(), "link"))
                 .filter(|next| same_origin(next, &self.api));
-            let exhausted = response
-                .headers()
-                .get("x-ratelimit-remaining")
-                .and_then(|value| value.to_str().ok())
-                == Some("0");
+            let exhausted = self.http.quota_exhausted(response.headers());
             let page: Vec<IssueDto> = read_json(response)?;
             items.extend(
                 page.into_iter()
@@ -617,13 +594,12 @@ impl Source for Github {
     }
 
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
-        self.rate_limited.store(0, Ordering::Relaxed);
-        self.changed_batch(request).or_else(|error| {
-            match self.rate_limited.swap(0, Ordering::Relaxed) {
-                0 => Err(error),
-                wait => Ok(SourceBatch::rate_limited(wait)),
-            }
-        })
+        self.http.clear_rate_limit();
+        self.changed_batch(request)
+            .or_else(|error| match self.http.take_rate_limit() {
+                None => Err(error),
+                Some(wait) => Ok(SourceBatch::rate_limited(wait)),
+            })
     }
 
     fn board_url(&self) -> Result<Option<String>, ProviderError> {
@@ -708,7 +684,7 @@ impl Github {
         for _ in 0..self.settings.max_pages {
             let response = self.get(&url, if first { query } else { &[] })?;
             first = false;
-            let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
+            let next = next_link(header(response.headers(), "link"))
                 .filter(|next| same_origin(next, &self.api));
             items.extend(read_json::<Vec<T>>(response)?);
             match next {
@@ -883,7 +859,7 @@ impl Tracker for Github {
             for _ in 0..self.settings.max_pages {
                 let response = self.get(&url, if first { &query } else { &[] })?;
                 first = false;
-                let next = next_link(response.headers().get("link").and_then(|v| v.to_str().ok()))
+                let next = next_link(header(response.headers(), "link"))
                     .filter(|next| same_origin(next, &self.api));
                 let page: Vec<CommentDto> = read_json(response)?;
                 for comment in page {
@@ -1430,15 +1406,6 @@ struct SubIssueRequest {
     sub_issue_id: u64,
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(
-    mut response: ureq::http::Response<ureq::Body>,
-) -> Result<T, ProviderError> {
-    response
-        .body_mut()
-        .read_json()
-        .map_err(|e| failure(&format!("unreadable response: {e}")))
-}
-
 /// Whether a classic token's scopes (the `X-OAuth-Scopes` header) let it write to a repository
 /// of this visibility: `repo`, or `public_repo` for a public one. A response with no such header
 /// (a fine-grained token or an app) does not say, so it is taken to write.
@@ -1455,19 +1422,6 @@ fn token_writes(scopes: Option<&str>, visibility: &str) -> bool {
 /// The number at the end of an API URL such as `.../issues/12`.
 fn trailing_number(url: &str) -> Option<u64> {
     url.trim_end_matches('/').rsplit('/').next()?.parse().ok()
-}
-
-/// Percent-encodes one path segment.
-fn encode_segment(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
 }
 
 fn issue_of(repo: &str, issue: IssueDto) -> TrackerIssue {
@@ -1525,23 +1479,6 @@ fn item_of(repo: &str, issue: IssueDto) -> SourceItem {
     }
 }
 
-/// The `rel="next"` target of an RFC 8288 `Link` header.
-fn next_link(header: Option<&str>) -> Option<String> {
-    header?.split(',').find_map(|part| {
-        let (target, params) = part.split_once(';')?;
-        params
-            .split(';')
-            .any(|param| param.trim().replace(' ', "") == "rel=\"next\"")
-            .then(|| {
-                target
-                    .trim()
-                    .trim_start_matches('<')
-                    .trim_end_matches('>')
-                    .to_owned()
-            })
-    })
-}
-
 /// Pagination links must stay on the API origin, so the token is never sent elsewhere.
 fn same_origin(candidate: &str, api: &Url) -> bool {
     Url::parse(candidate).is_ok_and(|url| url.origin() == api.origin())
@@ -1558,10 +1495,6 @@ fn https_page(text: &str) -> Result<(), String> {
         return Err("must be an https address without credentials".to_owned());
     }
     Ok(())
-}
-
-fn failure(message: &str) -> ProviderError {
-    ProviderError::new(Status::GUATIAO_ERR_INTERNAL, message)
 }
 
 #[cfg(test)]

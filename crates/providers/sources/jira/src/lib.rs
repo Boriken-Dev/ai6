@@ -13,11 +13,11 @@ mod adf;
 
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use ai6::guatiao::library::ProviderError;
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
+use ai6::source_http::{self, SourceHttp, Vendor, failure, read_json};
 use ai6::{
     IssueSpec, LANDING_CLOSED_COMPLETED, LandedAnswer, LandedRequest, Landing, PostedComment,
     Reply, ReplyBatch, ReplyPoll, Source, SourceBatch, SourceFacts, SourceItem, SourcePoll,
@@ -175,11 +175,9 @@ struct Discovered {
 pub struct Jira {
     settings: Settings,
     site: Url,
-    agent: ureq::Agent,
+    http: SourceHttp,
     /// The project-level answers and when they were read.
     discovered: Mutex<Option<(Instant, Discovered)>>,
-    /// Seconds the last rate-limited answer asked to wait; 0 when it asked for none.
-    rate_limited: AtomicU64,
 }
 
 impl Jira {
@@ -242,13 +240,21 @@ impl Jira {
             Some(ca_file) => ai6::http::Network::trusting_file(ca_file)?,
             None => ai6::http::Network::system(),
         };
-        let agent = network.agent(config);
+        let http = SourceHttp::new(
+            network.agent(config),
+            Vendor {
+                name: "Jira",
+                user_agent: "ai6-source-jira",
+                default_wait_secs: settings.rate_limit_wait_secs,
+                remaining_header: None,
+                reset_header: None,
+            },
+        );
         Ok(Self {
             settings,
             site,
-            agent,
+            http,
             discovered: Mutex::new(None),
-            rate_limited: AtomicU64::new(0),
         })
     }
 
@@ -291,30 +297,12 @@ impl Jira {
         query: &[(&str, String)],
         body: Option<&B>,
         rejected: &str,
-    ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
-        let mut url = Url::parse(url).map_err(|e| failure(&format!("bad address: {e}")))?;
-        for (key, value) in query {
-            url.query_pairs_mut().append_pair(key, value);
-        }
-        let mut request = ureq::http::Request::builder()
-            .method(method)
-            .uri(url.as_str())
-            .header("Accept", "application/json")
-            .header("Authorization", self.authorization()?);
-        let bytes = match body {
-            Some(body) => {
-                request = request.header("Content-Type", "application/json");
-                serde_json::to_vec(body).map_err(|e| failure(&e.to_string()))?
-            }
-            None => Vec::new(),
-        };
-        let request = request
-            .body(bytes)
-            .map_err(|e| failure(&format!("bad request: {e}")))?;
-        let response = self
-            .agent
-            .run(request)
-            .map_err(|e| failure(&format!("request failed: {e}")))?;
+    ) -> Result<source_http::Response, ProviderError> {
+        let headers = [
+            ("Accept", "application/json".to_owned()),
+            ("Authorization", self.authorization()?),
+        ];
+        let response = self.http.send(method, url, query, &headers, body)?;
         self.check(&response, rejected)?;
         Ok(response)
     }
@@ -324,7 +312,7 @@ impl Jira {
         url: &str,
         query: &[(&str, String)],
         rejected: &str,
-    ) -> Result<ureq::http::Response<ureq::Body>, ProviderError> {
+    ) -> Result<source_http::Response, ProviderError> {
         self.call("GET", url, query, None::<&()>, rejected)
     }
 
@@ -339,23 +327,12 @@ impl Jira {
 
     /// `rejected` is the message for a 400, which Jira gives for what was asked, not for who
     /// asked.
-    fn check(
-        &self,
-        response: &ureq::http::Response<ureq::Body>,
-        rejected: &str,
-    ) -> Result<(), ProviderError> {
+    fn check(&self, response: &source_http::Response, rejected: &str) -> Result<(), ProviderError> {
         let status = response.status().as_u16();
         match status {
             200..=299 => Ok(()),
             429 => {
-                let wait = response
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.trim().parse::<u64>().ok())
-                    .unwrap_or(self.settings.rate_limit_wait_secs)
-                    .max(1);
-                self.rate_limited.store(wait, Ordering::Relaxed);
+                let wait = self.http.rate_limited(response.headers());
                 Err(failure(&format!(
                     "Jira rate limit reached; retry after {wait}s"
                 )))
@@ -499,13 +476,11 @@ impl Jira {
                 format!("Jira refused the credential in {token_env}"),
             ),
         };
-        let response = self
-            .agent
-            .get(&url)
-            .header("Accept", "application/json")
-            .header("Authorization", &self.authorization()?)
-            .call()
-            .map_err(|e| failure(&format!("request failed: {e}")))?;
+        let headers = [
+            ("Accept", "application/json".to_owned()),
+            ("Authorization", self.authorization()?),
+        ];
+        let response = self.http.send("GET", &url, &[], &headers, None::<&()>)?;
         match response.status().as_u16() {
             404 => Err(failure(&unseen)),
             _ => self.check(&response, &unseen),
@@ -678,13 +653,12 @@ impl Jira {
 
 impl Source for Jira {
     fn poll(&self, request: SourcePoll) -> Result<SourceBatch, ProviderError> {
-        self.rate_limited.store(0, Ordering::Relaxed);
-        self.changed_batch(request).or_else(|error| {
-            match self.rate_limited.swap(0, Ordering::Relaxed) {
-                0 => Err(error),
-                wait => Ok(SourceBatch::rate_limited(wait)),
-            }
-        })
+        self.http.clear_rate_limit();
+        self.changed_batch(request)
+            .or_else(|error| match self.http.take_rate_limit() {
+                None => Err(error),
+                Some(wait) => Ok(SourceBatch::rate_limited(wait)),
+            })
     }
 
     fn facts(&self) -> Result<SourceFacts, ProviderError> {
@@ -1485,15 +1459,6 @@ struct RemoteLinkObject<'a> {
     title: &'a str,
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(
-    mut response: ureq::http::Response<ureq::Body>,
-) -> Result<T, ProviderError> {
-    response
-        .body_mut()
-        .read_json()
-        .map_err(|e| failure(&format!("unreadable response: {e}")))
-}
-
 /// The comment entity property AI6 sets on every comment it writes. A person's comment cannot carry
 /// it by accident, whoever's account it is on: Jira's UI sets no property, and only a comment read
 /// with `expand=properties` shows one. Tested on Jira Cloud's REST API v3.
@@ -1726,10 +1691,6 @@ fn https_page(text: &str) -> Result<(), String> {
         return Err("must be an https address without credentials".to_owned());
     }
     Ok(())
-}
-
-fn failure(message: &str) -> ProviderError {
-    ProviderError::new(Status::GUATIAO_ERR_INTERNAL, message)
 }
 
 #[cfg(test)]
