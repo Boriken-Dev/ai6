@@ -14,7 +14,7 @@ use ai6::directorates::q::terminal::TerminalBridge;
 use ai6::station::limits::TerminalOutputLimits;
 use ai6::station::plugins::Plugins;
 use ai6_api::handler_terminal::{Link, TerminalSpawn, child_environment};
-use coqui_acp_claude::harness::process::{Launch, Process, Spawn, Spawned};
+use coqui_acp_claude::harness::process::{Launch, Spawn, Spawned};
 
 /// A stand-in for Claude Code's `http` hook: a shell that posts a `StopFailure` to the listener
 /// with the token from its own environment, as the plugin's hook does.
