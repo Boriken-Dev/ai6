@@ -31,7 +31,10 @@ void main() {
     await open(tester, Api(), desktop);
     final account = tester.widget<TextField>(find.byType(TextField).at(0));
     final password = tester.widget<TextField>(find.byType(TextField).at(1));
-    expect(account.autofillHints, [AutofillHints.username]);
+    expect(account.autofillHints, [
+      AutofillHints.username,
+      AutofillHints.email,
+    ]);
     expect(account.keyboardType, TextInputType.emailAddress);
     expect(password.autofillHints, [AutofillHints.password]);
     expect(find.byType(AutofillGroup), findsOneWidget);

@@ -79,6 +79,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(board.accessToken, isNull);
       expect(board.pendingSignIn, 'opaque-1');
+      expect(find.byKey(const ValueKey('sign-in-notice')), findsOneWidget);
       expect(find.textContaining('That code did not work'), findsOneWidget);
       expect(
         tester.widget<TextField>(find.byType(TextField).first).controller!.text,

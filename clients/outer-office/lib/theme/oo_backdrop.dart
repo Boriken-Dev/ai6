@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:caney/sign_in.dart' show recolourSvg;
 import 'package:flutter/services.dart' show rootBundle;
@@ -12,14 +11,8 @@ import 'oo_tokens.dart';
 const ooWallpaperAsset = 'assets/backdrops/wallpaper.svg';
 const ooWallpaperLabelAsset = 'assets/backdrops/wallpaper-label.svg';
 
-/// The size the drawing and the label's place in it are measured in.
-const _drawing = Size(1920, 1080);
-const _labelLeft = 124.0;
-const _labelBottom = 133.0;
+/// The size the label's outlines are drawn in.
 const _labelText = Size(229, 21);
-const _labelRule = 648.0;
-const _labelTick = 53.0;
-const _labelInset = 16.0;
 
 /// The colours the drawings are made in, each with the colour [wallpaper] paints in its place.
 Map<String, Color> ooWallpaperColours(OoWallpaper wallpaper) => {
@@ -40,10 +33,12 @@ final _loaded = <String, String>{};
 /// The drawing [asset] in [wallpaper]'s colours; nothing until it has loaded, or if it cannot,
 /// and the page's own background shows.
 class _Drawing extends StatefulWidget {
-  const _Drawing(this.asset, this.wallpaper, {required this.fit});
+  const _Drawing(this.asset, this.colours, {required this.fit});
 
   final String asset;
-  final OoWallpaper wallpaper;
+
+  /// Each colour the drawing is made in, with the colour painted in its place.
+  final Map<String, Color> colours;
   final BoxFit fit;
 
   @override
@@ -71,7 +66,7 @@ class _DrawingState extends State<_Drawing> {
     final svg = _loaded[widget.asset];
     if (svg == null) return const SizedBox.shrink();
     return SvgPicture.string(
-      recolourSvg(svg, ooWallpaperColours(widget.wallpaper)),
+      recolourSvg(svg, widget.colours),
       fit: widget.fit,
       excludeFromSemantics: true,
     );
@@ -84,15 +79,11 @@ class _DrawingState extends State<_Drawing> {
 /// Only for the sign-in page, the Overview header and empty states: never behind tables,
 /// terminals, Run pages, dialogs, green ink, briefings or the chat. Paints only the panel
 /// when the theme has no wallpaper, it is turned off, or high contrast is on.
-///
-/// With [labelClear], the width kept for a centred panel, it also draws the wallpaper's label at
-/// the lower left, whole, where it fits beside that panel, and not at all where it does not.
 class OoBackdrop extends StatelessWidget {
   const OoBackdrop({
     required this.child,
     this.padding = const EdgeInsets.all(24),
     this.alignment,
-    this.labelClear,
     super.key,
   });
 
@@ -103,8 +94,6 @@ class OoBackdrop extends StatelessWidget {
 
   /// Where the panel sits at its own size; without one it fills the space it is given.
   final AlignmentGeometry? alignment;
-
-  final double? labelClear;
 
   @override
   Widget build(BuildContext context) {
@@ -132,69 +121,29 @@ class OoBackdrop extends StatelessWidget {
           // Paints once per size: the page above it may change every second.
           child: RepaintBoundary(
             child: ClipRect(
-              child: _Drawing(ooWallpaperAsset, wallpaper, fit: BoxFit.cover),
+              child: _Drawing(
+                ooWallpaperAsset,
+                ooWallpaperColours(wallpaper),
+                fit: BoxFit.cover,
+              ),
             ),
           ),
         ),
-        if (labelClear case final clear?)
-          Positioned.fill(
-            child: LayoutBuilder(
-              builder: (context, box) =>
-                  label(box.biggest, clear, wallpaper) ??
-                  const SizedBox.shrink(),
-            ),
-          ),
         framed,
       ],
     );
   }
-
-  /// The label for a window of [window]: at the place the drawing gives it, scaled as the
-  /// drawing is, or null when it would not fit whole beside a centred panel [clear] wide.
-  static Widget? label(Size window, double clear, OoWallpaper wallpaper) {
-    final scale = math.max(
-      window.width / _drawing.width,
-      window.height / _drawing.height,
-    );
-    final side = (window.width - clear) / 2;
-    final left = _labelLeft * window.width / _drawing.width;
-    final textLeft = _labelInset * scale;
-    final text = Size(_labelText.width * scale, _labelText.height * scale);
-    final room = side - left - _labelInset;
-    if (textLeft + text.width > room) return null;
-    final tick = _labelTick * scale;
-    return Stack(
-      children: [
-        Positioned(
-          key: const ValueKey('wallpaper-label'),
-          left: left,
-          bottom: _labelBottom * window.height / _drawing.height,
-          width: math.min(_labelRule * scale, room),
-          height: tick,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(
-                left: BorderSide(color: wallpaper.rule, width: 2),
-                bottom: BorderSide(color: wallpaper.rule, width: 2),
-              ),
-            ),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Padding(
-                padding: EdgeInsets.only(left: textLeft),
-                child: SizedBox.fromSize(
-                  size: text,
-                  child: _Drawing(
-                    ooWallpaperLabelAsset,
-                    wallpaper,
-                    fit: BoxFit.contain,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
 }
+
+/// The wallpaper's label, its text as outlines in the theme's text colour, for
+/// `SignInBackground.label`: caney draws it on a panel of the theme's surface.
+Widget ooWallpaperLabel(OoWallpaper wallpaper) => Builder(
+  builder: (context) => SizedBox.fromSize(
+    key: const ValueKey('wallpaper-label'),
+    size: _labelText,
+    child: _Drawing(ooWallpaperLabelAsset, {
+      ...ooWallpaperColours(wallpaper),
+      '#a00009': Theme.of(context).colorScheme.onSurface,
+    }, fit: BoxFit.contain),
+  ),
+);

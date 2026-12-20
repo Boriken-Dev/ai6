@@ -5,7 +5,6 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
-import 'package:outer_office/shell/sign_in_page.dart';
 import 'package:outer_office/theme/oo_art.dart';
 import 'package:outer_office/theme/oo_backdrop.dart';
 import 'package:outer_office/theme/oo_theme.dart';
@@ -189,16 +188,25 @@ void main() {
           );
           return;
         }
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('sign-in-label')),
+            matching: label,
+          ),
+          findsOneWidget,
+          reason: "drawn by the screen's own label slot",
+        );
         final rect = tester.getRect(label);
         expect(rect.left, greaterThanOrEqualTo(0));
         expect(rect.bottom, lessThanOrEqualTo(height));
         expect(rect.top, greaterThanOrEqualTo(0));
-        final panel = (width - SignInPage.panelWidth) / 2;
-        expect(
-          rect.right,
-          lessThanOrEqualTo(panel),
-          reason: 'clear of the panel',
-        );
+        for (final key in const ['sign-in-account', 'sign-in-submit']) {
+          expect(
+            rect.overlaps(tester.getRect(find.byKey(ValueKey(key)))),
+            isFalse,
+            reason: 'clear of the $key',
+          );
+        }
       });
     }
   });

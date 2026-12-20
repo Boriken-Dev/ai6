@@ -1,12 +1,13 @@
 import 'dart:async';
 
 import 'package:caney/sign_in.dart';
-import 'package:flutter/services.dart' show TextInput;
+import 'package:flutter/services.dart' show AutofillHints, TextInput;
 import 'package:material_ui/material_ui.dart';
 
 import '../access/passkey_credentials.dart';
 import '../main.dart';
 import '../theme/oo_backdrop.dart';
+import '../theme/oo_decor.dart';
 import '../theme/oo_tokens.dart';
 
 /// The first page of a board with no sign-in: caney's [SignInScreen] over the methods the gateway
@@ -28,15 +29,9 @@ class _SignInPageState extends State<SignInPage> {
   /// What the gateway accepts; the password form until it says otherwise.
   SignInMethods _methods = SignInMethods.unknown;
 
-  /// Bumped by Start again: the screen is built anew, at the first step.
-  int _attempt = 0;
-
-  /// Why the last sign-in or run ended, which the screen cannot be told; said until the person
-  /// tries again.
+  /// Why the last sign-in or run ended, which the screen cannot be told; its notice until the
+  /// person tries again.
   String? _reason;
-
-  /// Whether a callback is running.
-  bool _busy = false;
 
   @override
   void initState() {
@@ -63,14 +58,12 @@ class _SignInPageState extends State<SignInPage> {
     required bool first,
     String? account,
   }) async {
-    setState(() {
-      _reason = null;
-      _busy = true;
-    });
+    setState(() => _reason = null);
     try {
       await call();
     } finally {
-      if (mounted) setState(() => _busy = false);
+      // The board's state changed: what the page offers follows it.
+      if (mounted) setState(() {});
     }
     return _outcome(first: first, account: account);
   }
@@ -125,9 +118,6 @@ class _SignInPageState extends State<SignInPage> {
   ];
 
   SignInStrings get _strings => SignInStrings(
-    title: _methods.password
-        ? 'Use your directory account or an AI6 access key.'
-        : 'Sign in',
     submit: 'Continue',
     waitMessage: 'Too many sign-in tries.',
     certificateNote:
@@ -163,118 +153,43 @@ class _SignInPageState extends State<SignInPage> {
           _try(board.loginViaProxy, first: true, account: account),
       passkey: (account, _) =>
           _try(board.loginPasskey, first: account == null, account: account),
+      startAgain: () {
+        board.cancelPendingSignIn();
+        setState(() => _reason = null);
+      },
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
-    final wallpaper = tokens.decorated ? tokens.backdrop : null;
     final methods = _firstMethods;
     final background = signInBackground(tokens);
-    final body = methods.isEmpty
-        ? _Notice(
-            'This gateway has no sign-in set up. An administrator can configure one.',
-            background: background,
-          )
-        : SignInScreen(
-            key: ValueKey(_attempt),
-            methods: methods,
-            callbacks: _callbacks,
-            brand: SignInBrand(name: 'Outer Office', accent: tokens.accent),
-            background: background,
-            strings: _strings,
-            passkeys: _BoardPasskeys(widget.board.passkeyCredentials),
-          );
-    final reason = _reason;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        body,
-        if (wallpaper != null)
-          Positioned.fill(
-            child: IgnorePointer(
-              child: LayoutBuilder(
-                builder: (context, box) =>
-                    OoBackdrop.label(
-                      box.biggest,
-                      SignInPage.panelWidth,
-                      wallpaper,
-                    ) ??
-                    const SizedBox.shrink(),
-              ),
-            ),
-          ),
-        if (reason != null)
-          Align(
-            alignment: Alignment.topCenter,
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: _Banner(
-                  tokens: tokens,
-                  child: Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      reason,
-                      key: const ValueKey('sign-in-error'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: tokens.danger),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        if (_waiting)
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: _Banner(
-                  tokens: tokens,
-                  child: TextButton(
-                    key: const ValueKey('sign-in-start-again'),
-                    onPressed: _busy
-                        ? null
-                        : () {
-                            widget.board.cancelPendingSignIn();
-                            setState(() {
-                              _attempt++;
-                              _reason = null;
-                            });
-                          },
-                    child: const Text('Start again'),
-                  ),
-                ),
-              ),
-            ),
-          ),
-      ],
+    if (methods.isEmpty) {
+      return _Notice(
+        'This gateway has no sign-in set up. An administrator can configure one.',
+        background: background,
+      );
+    }
+    return SignInScreen(
+      methods: methods,
+      callbacks: _callbacks,
+      brand: SignInBrand(
+        name: 'Outer Office',
+        wordmark: const FittedBox(
+          fit: BoxFit.scaleDown,
+          child: OoWordmark(size: 34),
+        ),
+        accent: tokens.accent,
+      ),
+      background: background,
+      strings: _strings,
+      // The account is a directory name or an e-mail address.
+      accountHints: const [AutofillHints.username, AutofillHints.email],
+      notice: _reason,
+      passkeys: _BoardPasskeys(widget.board.passkeyCredentials),
     );
   }
-}
-
-/// A line of text on a panel over the screen's own background.
-class _Banner extends StatelessWidget {
-  const _Banner({required this.tokens, required this.child});
-
-  final OoTokens tokens;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: const BoxConstraints(maxWidth: SignInPage.panelWidth),
-    child: Material(
-      color: tokens.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: tokens.border),
-      ),
-      child: Padding(padding: const EdgeInsets.all(12), child: child),
-    ),
-  );
 }
 
 /// What the page says when the gateway offers nothing to sign in with.
@@ -378,5 +293,6 @@ SignInBackground? signInBackground(OoTokens tokens) {
     },
     scrim: 0,
     panelOpacity: ooArtPanelOpacity,
+    label: ooWallpaperLabel(wallpaper),
   );
 }

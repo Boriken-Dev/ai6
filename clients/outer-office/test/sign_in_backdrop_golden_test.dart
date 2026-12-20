@@ -1,74 +1,62 @@
-// The two drawings behind the sign-in page, as caney's SignInBackground paints them: the wallpaper
-// and its label, in one light and one dark theme. Regenerate with
+// The sign-in screen over the wallpaper, as caney paints it with Outer Office's wordmark and the
+// wallpaper's label, in one light and one dark theme. Regenerate with
 // `flutter test test/sign_in_backdrop_golden_test.dart --update-goldens`; the test font draws
 // layout and colour, not letterforms, and the drawings carry no text.
 import 'package:caney/sign_in.dart';
-import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart' show PlatformAssetBundle;
+import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/shell/sign_in_page.dart';
-import 'package:outer_office/theme/oo_backdrop.dart';
+import 'package:outer_office/theme/oo_decor.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
-const _window = Size(960, 540);
-
-Future<void> _pump(
-  WidgetTester tester,
-  OoThemeId id,
-  Widget Function(OoTokens tokens) scene,
-) async {
-  tester.view.physicalSize = _window;
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.reset);
-  await tester.pumpWidget(
-    MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: ooTheme(id),
-      home: DefaultAssetBundle(
-        bundle: PlatformAssetBundle(),
-        child: RepaintBoundary(child: scene(id.tokens)),
-      ),
-    ),
-  );
-  // The drawing is read from the asset bundle, then painted.
-  await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 3)));
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 400));
-}
+const _window = Size(1280, 720);
 
 void main() {
   for (final id in [OoThemeId.light, OoThemeId.nightOps]) {
     final mode = id.brightness == Brightness.dark ? 'dark' : 'light';
 
-    testWidgets('the wallpaper in the $mode theme', (tester) async {
-      await _pump(tester, id, (tokens) {
-        final background = signInBackground(tokens)!;
-        return SignInBackdrop(
-          background: background,
-          brightness: id.brightness,
-          base: tokens.bg,
-          child: const SizedBox.expand(),
-        );
-      });
-      await expectLater(
-        find.byType(RepaintBoundary).first,
-        matchesGoldenFile('goldens/sign_in_wallpaper_$mode.png'),
-      );
-    });
-
-    testWidgets('the wallpaper label in the $mode theme', (tester) async {
-      await _pump(tester, id, (tokens) {
-        final wallpaper = tokens.backdrop!;
-        return ColoredBox(
-          color: tokens.bg,
-          child: SizedBox.expand(
-            child: OoBackdrop.label(_window, SignInPage.panelWidth, wallpaper),
+    testWidgets('the sign-in screen over the wallpaper in the $mode theme', (
+      tester,
+    ) async {
+      tester.view.physicalSize = _window;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final tokens = id.tokens;
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: ooTheme(id),
+          home: DefaultAssetBundle(
+            bundle: PlatformAssetBundle(),
+            child: RepaintBoundary(
+              child: SignInScreen(
+                methods: const [
+                  SignInMethod(SignInMethodKind.password, 'Password'),
+                ],
+                callbacks: SignInCallbacks(
+                  password: (_, _) => const SignInRefused('Not here.'),
+                ),
+                brand: SignInBrand(
+                  name: 'Outer Office',
+                  wordmark: const OoWordmark(size: 34),
+                  accent: tokens.accent,
+                ),
+                background: signInBackground(tokens),
+              ),
+            ),
           ),
-        );
-      });
+        ),
+      );
+      // The drawings are read from the asset bundle, then painted.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(seconds: 3)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
       await expectLater(
         find.byType(RepaintBoundary).first,
-        matchesGoldenFile('goldens/sign_in_wallpaper_label_$mode.png'),
+        matchesGoldenFile('goldens/sign_in_page_$mode.png'),
       );
     });
   }

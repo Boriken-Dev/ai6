@@ -11,6 +11,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
 import 'package:outer_office/shell/sign_in_page.dart';
 import 'package:outer_office/shell/top_bar.dart';
+import 'package:outer_office/theme/oo_decor.dart';
 import 'package:outer_office/theme/oo_tokens.dart';
 
 import 'widget_test.dart' show userProfileResponse;
@@ -119,17 +120,19 @@ void main() {
     ('a small phone', smallPhone),
   ]) {
     group('at $name width', () {
-      testWidgets('the form shows the product over the wallpaper', (
+      testWidgets('the form shows the wordmark over the wallpaper', (
         tester,
       ) async {
         final api = Api();
         await open(tester, api, size);
         expect(find.byType(SignInPage), findsOneWidget);
         expect(find.byType(SignInScreen), findsOneWidget);
-        expect(find.text('Outer Office'), findsOneWidget);
+        expect(find.byType(OoWordmark), findsOneWidget);
         expect(find.byType(SignInBackdrop), findsOneWidget);
+        expect(find.text('Sign in'), findsOneWidget);
         expect(find.text('Account'), findsOneWidget);
         expect(find.text('Password'), findsOneWidget);
+        expect(continueButton(tester).onPressed, isNull);
         final password = tester.widget<TextField>(find.byType(TextField).at(1));
         expect(password.obscureText, isTrue);
         expect(tester.takeException(), isNull);
@@ -161,20 +164,17 @@ void main() {
         final board = await open(tester, api, size);
         await tryToSignIn(tester, 'operator', 'wrong');
         expect(
-          find.text('That account and password did not work.'),
+          find.descendant(
+            of: find.byKey(const ValueKey('sign-in-notice')),
+            matching: find.text('That account and password did not work.'),
+          ),
           findsOneWidget,
+          reason: 'inline in the panel, not over the screen',
         );
         expect(board.accessToken, isNull);
         expect(typed(tester, 0), 'operator');
         expect(typed(tester, 1), isEmpty);
-        // An empty password is asked for, not sent: a try counts against the login limit.
-        await tester.tap(find.text('Continue'));
-        await tester.pumpAndSettle();
-        expect(find.text('Enter it to continue.'), findsOneWidget);
-        expect(
-          api.requests.where((r) => r.url.path == '/v1/auth/login'),
-          hasLength(1),
-        );
+        expect(continueButton(tester).onPressed, isNull);
         expect(tester.takeException(), isNull);
       });
 
@@ -232,7 +232,10 @@ void main() {
     final fields = tester
         .widgetList<TextField>(find.byType(TextField))
         .toList();
-    expect(fields[0].autofillHints, [AutofillHints.username]);
+    expect(fields[0].autofillHints, [
+      AutofillHints.username,
+      AutofillHints.email,
+    ]);
     expect(fields[1].autofillHints, [AutofillHints.password]);
     expect(find.byType(AutofillGroup), findsOneWidget);
     expect(
@@ -247,23 +250,22 @@ void main() {
     expect(board.accessToken, 'user-token');
   });
 
-  testWidgets('the password is hidden', (tester) async {
-    await open(tester, Api(), desktop);
-    expect(
-      tester.widget<TextField>(find.byType(TextField).at(1)).obscureText,
-      isTrue,
-    );
-  });
-
-  testWidgets('the form says a directory account and an access key both work', (
-    tester,
-  ) async {
-    await open(tester, Api(), phone);
-    expect(
-      find.text('Use your directory account or an AI6 access key.'),
-      findsOneWidget,
-    );
-  });
+  testWidgets(
+    'the password is hidden until the person shows it, and hidden again',
+    (tester) async {
+      await open(tester, Api(), desktop);
+      bool obscured() =>
+          tester.widget<TextField>(find.byType(TextField).at(1)).obscureText;
+      expect(obscured(), isTrue);
+      await tester.tap(find.byTooltip('Show password'));
+      await tester.pump();
+      expect(obscured(), isFalse);
+      expect(find.byTooltip('Hide password'), findsOneWidget);
+      await tester.tap(find.byTooltip('Hide password'));
+      await tester.pump();
+      expect(obscured(), isTrue);
+    },
+  );
 
   testWidgets('a proxy alone is explained by what it does', (tester) async {
     await open(tester, Api(methods: const ['proxy']), phone);
@@ -301,7 +303,14 @@ void main() {
     ]) {
       api.login = () => http.Response('no', status);
       await tryToSignIn(tester, 'operator', 'secret');
-      expect(find.textContaining(says), findsOneWidget, reason: '$status');
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('sign-in-notice')),
+          matching: find.textContaining(says),
+        ),
+        findsOneWidget,
+        reason: '$status',
+      );
     }
   });
 
@@ -413,7 +422,7 @@ void main() {
     testWidgets('it draws in ${theme.label} at both widths', (tester) async {
       for (final size in [desktop, phone]) {
         await open(tester, Api(), size, themeId: theme.id);
-        expect(find.text('Outer Office'), findsOneWidget);
+        expect(find.byType(OoWordmark), findsOneWidget);
         expect(tester.takeException(), isNull);
       }
     });
