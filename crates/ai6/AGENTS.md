@@ -2376,7 +2376,7 @@ impl QuarantineLimits { pub fn history_bytes(&self) -> Limit; }   // 16 × recor
 ## Bounds (`ai6::bounds`, also at the crate root)
 
 ```rust
-pub struct Limit;       // u64 or no bound; reads a number, null or "none"; writes a number or null
+pub struct Limit;       // declared in ai6-api, re-exported here; u64 or no bound; reads a number, null or "none"; writes a number or null
 impl Limit { pub const UNBOUNDED: Self; pub const fn at(n: u64) -> Self; pub const fn get(self) -> Option<u64>;
     pub fn allows<N: TryInto<u64>>(self, n: N) -> bool; pub fn or_max(self) -> usize; }   // Display: n or "none"
 pub struct Rate;        // a number per second or no bound, same null / "none"; at(f64), get(), UNBOUNDED, Display
@@ -6601,6 +6601,8 @@ The daemon logs the handler and terminal provider of each harness it starts or r
 `ai6: assistant conversation <digest>: …` for Moneypenny. A Mission's Run record also keeps
 both, in `RunLaunch { handler, terminal }`; an assistant Run has no record.
 
+`AgentTerminal`, `TerminalRun`, `Spec`, `ExitInfo`, `JsonLines`, `StreamLine`, `TerminalOutputLimits` and the items below are declared in `ai6-api` (`ai6_api::terminal`) so a handler links without the Station; this module re-exports them. The terminal the Claude Code and Codex handlers share is `ai6_api::handler_terminal` (feature `handler-terminal`).
+
 A handler whose harness writes one JSON value per line reads it with `JsonLines`, because a
 pseudo-terminal is not a pipe: ConPTY on Windows renders a console, so its output carries
 mode and title sequences, may move the cursor instead of writing a line break, and breaks a
@@ -6612,7 +6614,7 @@ pub const STREAM_COLS: u16 = 32767;          // widest terminal every provider a
 /// escapes; keeps line breaks.
 pub fn strip_controls(bytes: &[u8], csi_bytes: Limit) -> Vec<u8>;
 pub enum StreamLine {
-    Json { value: serde_json::Value, text: Vec<u8>,
+    Json { value: OpaqueJson, text: Vec<u8>,
            rebuilt: bool /* joined from a broken line, or a non-SGR control removed inside */ },
     Text(String),
 }

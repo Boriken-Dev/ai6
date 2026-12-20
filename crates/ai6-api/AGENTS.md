@@ -1,7 +1,10 @@
 # `ai6-api` — API header
 
 Provider kinds as Guatiao traits and the values their slots carry. `#![forbid(unsafe_code)]`.
-Depends on `guatiao` (feature `provider`), `coqui-acp-api` and `serde`.
+Depends on `guatiao` (feature `provider`), `coqui-acp-api`, `coqui-builder`, `serde` and `serde_json`.
+
+Features: `handler-terminal` (adds `coqui-acp-harness` and the `handler_terminal` module), `test-support`
+(`OpaqueJson::of(serde_json::Value)` and `OpaqueJson::json()`, for a test that writes JSON by hand).
 
 | Module | Kind (`name =`) | Items |
 | --- | --- | --- |
@@ -9,6 +12,23 @@ Depends on `guatiao` (feature `provider`), `coqui-acp-api` and `serde`.
 | `tracker` | `ai6_tracker` | `Tracker`, `TrackerCapabilities`, `TrackerIssue`, `Reply*`, `Tracker*`, `Source*` read types |
 | `safehouse` | `ai6_safehouse`, `ai6_safehouse_run` | `SafeHouseProvider`, `SafeHouseRun`, `SafeHouseSpec` and the values of its slots |
 | `account` | `ai6_account_provider`, `ai6_account_host`, `ai6_egress` | `Ai6AccountProvider`, `AccountHost`, `Egress`, `NativeAccountProvider`, `NoAccountHost`, `AccountHostContext`, `HttpRequest`, `HttpResponse`, `HttpHeader` |
+| `terminal` | `ai6_agent_terminal`, `ai6_terminal_run` | `AgentTerminal`, `TerminalRun`, `Spec`, `ExitInfo`, `JsonLines`, `StreamLine`, `TerminalOutputLimits`, `strip_controls`, `exit_code_text`, `READ_TIMED_OUT`, `STREAM_COLS` |
+| `handler_terminal` (feature `handler-terminal`) | | `TerminalSpawn`, `Link`, `child_environment` |
+| crate root | | `Limit` (a count or a number of bytes, or no bound), `OpaqueJson` (a pass-through external payload), and the spelling of a lifted bound: `NO_BOUND`, `NO_BOUND_LABEL`, `is_no_bound`, `unbounded_in` |
+
+The `Terminal` provider kind (`ai6_terminal`), which starts a `Spec` and answers a `TerminalRun`, stays in `ai6`
+(`ai6::directorates::q::terminal`), which re-exports everything above that is a terminal item, `Limit`, `OpaqueJson`
+and `TerminalOutputLimits` at the paths they always had.
+
+`handler_terminal` is the terminal a Claude Code or Codex handler starts its harness through, one JSON value per
+line. `TerminalSpawn { terminal: Object<dyn AgentTerminal>, environment, limits: TerminalOutputLimits, link:
+Arc<Link>, launch_environment }` is a `coqui_acp_harness::process::Spawn`: it starts the launch's program through
+the terminal, reads its output through `JsonLines` (controls removed, a broken line joined) and drops the echo of
+each JSON line written to it, so the driver reads only the program's own lines. `launch_environment` says whether the
+launch's own `env`, `clear_env` and `remove_env` are applied to `environment` (`child_environment(run, launch)`), or
+`environment` is the program's whole environment as it stands. `Link::default()` is what the Run keeps of the
+terminal: `kill()` ends the program and everything it started, `rebuilt: AtomicBool` says whether the line read last
+was rebuilt from the terminal's rendering rather than read as written, and `last: Mutex<Vec<u8>>` is its text.
 
 `Ai6AccountProvider` is coqui-acp's `AccountProvider` (`coqui-acp-api`, same requests and answers) with
 `host: Object<dyn AccountHost>` appended to `login`, `renew`, `watch`, `usage`, `models` and `signed_in`;
