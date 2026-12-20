@@ -560,11 +560,11 @@ a person who removes their last one signs in by another method the policy offers
 and every answer is counted in the login limits, so a client that guesses is held off with `429` as
 one that guesses passwords is.
 
-Outer Office on the web offers **Sign in with a passkey** on its sign-in page when `GET /v1/auth/methods`
+Outer Office on the web offers a **Passkey** tab (button **Sign in with a passkey**) on its sign-in page when `GET /v1/auth/methods`
 (or a waiting sign-in's `methods`) lists `passkey` and the browser has WebAuthn, and keeps a person's
 passkeys under **Passkeys** in the **API keys** tab of their account page: each with its name, when it was
 made and last used, and add, rename and remove. The options and the browser's answer pass through as
-text. The desktop app has no WebAuthn API: it shows no passkey button and says passkeys are a web
+text. The desktop app has no WebAuthn API: it lists no passkey tab beside other methods, and says passkeys are a web
 sign-in.
 
 ## Signing in from a browser
@@ -572,7 +572,7 @@ sign-in.
 Outer Office on the web signs in at its own origin. `GET /v1/auth/methods`, which needs no
 token, says what `POST /v1/auth/login` accepts for this request, as [the sign-in policy](#the-sign-in-policy)
 offers it: `password` (a name and a secret) or `proxy` (an identity the reverse proxy asserts). The
-sign-in page shows the form, the proxy's button or both; when the gateway does not answer it shows the
+sign-in page shows the form, the proxy's button (a tab beside it) or both; when the gateway does not answer it shows the
 form. A wrong password and an unknown
 account read the same, a `429` counts its `Retry-After` down and holds **Continue** until then,
 and a `403` asks an administrator to check `public_origin` and the proxy. The token stays in the

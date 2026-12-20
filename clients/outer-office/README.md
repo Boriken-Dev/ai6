@@ -357,7 +357,7 @@ Web uses its own origin: a reverse proxy serves the build and passes `/v1/` to U
 Exports on one HTTPS origin, which is the gateway's `public_origin`, so a live web build opened
 straight from the Flutter dev server cannot sign in. [Access and
 sign-in](https://boriken-dev.github.io/ai6/access/#signing-in-from-a-browser) lists what the proxy must
-pass. The sign-in page asks `GET /v1/auth/methods` what the gateway accepts and shows its name and
+pass. The sign-in page asks `GET /v1/auth/methods` what the gateway accepts and shows, through the shared sign-in screen of caney (one tab per method, a picker on a narrow window), its name and
 password form, the button of an organization proxy that vouches for the person, or both, on web
 and desktop alike. The bearer token is kept in memory only, and signing out revokes it. On the web
 a sign-in also gets an HttpOnly session cookie that this code cannot read, nothing else is kept, and
