@@ -31,15 +31,9 @@ void main() {
     await open(tester, Api(), desktop);
     final account = tester.widget<TextField>(find.byType(TextField).at(0));
     final password = tester.widget<TextField>(find.byType(TextField).at(1));
-    expect(account.autofillHints, [
-      AutofillHints.username,
-      AutofillHints.email,
-    ]);
+    expect(account.autofillHints, [AutofillHints.username]);
     expect(account.keyboardType, TextInputType.emailAddress);
     expect(password.autofillHints, [AutofillHints.password]);
-    // The web engine writes autocorrect="off" and nothing for suggestions; neither is needed.
-    expect(account.autocorrect, isNot(false));
-    expect(password.autocorrect, isNot(false));
     expect(find.byType(AutofillGroup), findsOneWidget);
   });
 

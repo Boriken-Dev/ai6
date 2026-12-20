@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:caney/sign_in.dart' show recolourSvg;
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,45 +21,18 @@ const _labelRule = 648.0;
 const _labelTick = 53.0;
 const _labelInset = 16.0;
 
-/// The colours the drawings are made in, replaced by the theme's when they are painted.
-const _sentinels = {
-  '#a00001': _Slot.centre,
-  '#a00002': _Slot.middle,
-  '#a00003': _Slot.edge,
-  '#a00004': _Slot.grid,
-  '#a00005': _Slot.circle,
-  '#a00006': _Slot.line,
-  '#a00007': _Slot.ring,
-  '#a00008': _Slot.dot,
-  '#a00009': _Slot.label,
+/// The colours the drawings are made in, each with the colour [wallpaper] paints in its place.
+Map<String, Color> ooWallpaperColours(OoWallpaper wallpaper) => {
+  '#a00001': wallpaper.centre,
+  '#a00002': wallpaper.middle,
+  '#a00003': wallpaper.edge,
+  '#a00004': wallpaper.grid,
+  '#a00005': wallpaper.circle,
+  '#a00006': wallpaper.line,
+  '#a00007': wallpaper.ring,
+  '#a00008': wallpaper.dot,
+  '#a00009': wallpaper.label,
 };
-
-enum _Slot { centre, middle, edge, grid, circle, line, ring, dot, label }
-
-String _hex(Color color) =>
-    '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
-
-/// [svg] in [wallpaper]'s colours.
-String _inColours(String svg, OoWallpaper wallpaper) {
-  var out = svg;
-  _sentinels.forEach((sentinel, slot) {
-    out = out.replaceAll(
-      sentinel,
-      _hex(switch (slot) {
-        _Slot.centre => wallpaper.centre,
-        _Slot.middle => wallpaper.middle,
-        _Slot.edge => wallpaper.edge,
-        _Slot.grid => wallpaper.grid,
-        _Slot.circle => wallpaper.circle,
-        _Slot.line => wallpaper.line,
-        _Slot.ring => wallpaper.ring,
-        _Slot.dot => wallpaper.dot,
-        _Slot.label => wallpaper.label,
-      }),
-    );
-  });
-  return out;
-}
 
 /// The drawings already loaded: a page opened later paints at once.
 final _loaded = <String, String>{};
@@ -97,7 +71,7 @@ class _DrawingState extends State<_Drawing> {
     final svg = _loaded[widget.asset];
     if (svg == null) return const SizedBox.shrink();
     return SvgPicture.string(
-      _inColours(svg, widget.wallpaper),
+      recolourSvg(svg, ooWallpaperColours(widget.wallpaper)),
       fit: widget.fit,
       excludeFromSemantics: true,
     );
@@ -166,7 +140,7 @@ class OoBackdrop extends StatelessWidget {
           Positioned.fill(
             child: LayoutBuilder(
               builder: (context, box) =>
-                  _label(box.biggest, clear, wallpaper) ??
+                  label(box.biggest, clear, wallpaper) ??
                   const SizedBox.shrink(),
             ),
           ),
@@ -177,7 +151,7 @@ class OoBackdrop extends StatelessWidget {
 
   /// The label for a window of [window]: at the place the drawing gives it, scaled as the
   /// drawing is, or null when it would not fit whole beside a centred panel [clear] wide.
-  Widget? _label(Size window, double clear, OoWallpaper wallpaper) {
+  static Widget? label(Size window, double clear, OoWallpaper wallpaper) {
     final scale = math.max(
       window.width / _drawing.width,
       window.height / _drawing.height,

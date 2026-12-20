@@ -198,6 +198,9 @@ void main() {
       final gateway = Gateway();
       final device = FakePasskeys();
       final board = await _signIn(tester, gateway, device);
+      // A tab beside the password, whose button is the passkey's.
+      await tester.tap(find.byKey(const ValueKey('sign-in-tab-passkey')));
+      await tester.pumpAndSettle();
       expect(find.text('Sign in with a passkey'), findsOneWidget);
 
       await tester.tap(find.text('Sign in with a passkey'));
@@ -222,7 +225,12 @@ void main() {
         'is the only way in', (tester) async {
       final gateway = Gateway(methods: ['passkey']);
       await _signIn(tester, gateway, FakePasskeys(available: false));
-      expect(find.text('Sign in with a passkey'), findsNothing);
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('sign-in-submit')))
+            .onPressed,
+        isNull,
+      );
       expect(find.textContaining('only a browser can use'), findsOneWidget);
       expect(find.textContaining('no sign-in set up'), findsNothing);
       expect(gateway.sent('POST', '/v1/auth/passkey/challenge'), isEmpty);
@@ -277,6 +285,8 @@ void main() {
       final device = FakePasskeys()
         ..refuse = 'The passkey prompt was cancelled.';
       final board = await _signIn(tester, gateway, device);
+      await tester.tap(find.byKey(const ValueKey('sign-in-tab-passkey')));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Sign in with a passkey'));
       await tester.pumpAndSettle();
       expect(find.text('The passkey prompt was cancelled.'), findsOneWidget);

@@ -41,7 +41,7 @@ void main() {
       final board = await open(tester, api, desktop);
       await tryToSignIn(tester, 'ada', 'hunter2');
       expect(board.pendingSignIn, 'opaque-1');
-      expect(find.text('Code'), findsOneWidget);
+      expect(find.byKey(const ValueKey('sign-in-secret-totp')), findsOneWidget);
       expect(find.text('Password'), findsNothing);
       await tester.enterText(find.byType(TextField).first, '123456');
       await tester.pump();
@@ -79,14 +79,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(board.accessToken, isNull);
       expect(board.pendingSignIn, 'opaque-1');
-      expect(find.byKey(const ValueKey('sign-in-error')), findsOneWidget);
       expect(find.textContaining('That code did not work'), findsOneWidget);
       expect(
         tester.widget<TextField>(find.byType(TextField).first).controller!.text,
         isEmpty,
       );
       // A recovery code is offered, and sent as such.
-      await tester.tap(find.text('Use a recovery code'));
+      await tester.tap(find.byKey(const ValueKey('sign-in-tab-recovery_code')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).first, 'ABCDE-FGHJK');
       await tester.pump();
@@ -115,7 +114,10 @@ void main() {
       });
       await open(tester, api, desktop);
       await tryToSignIn(tester, 'ada', 'hunter2');
-      expect(find.text('Use a recovery code'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('sign-in-tab-recovery_code')),
+        findsNothing,
+      );
     });
   });
 

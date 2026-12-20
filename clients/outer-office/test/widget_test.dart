@@ -1562,7 +1562,7 @@ void main() {
     await tester.pumpWidget(
       OuterOfficeApp(board: board, desktopWindows: false),
     );
-    expect(find.text('Sign in'), findsOneWidget);
+    expect(find.text('Outer Office'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).at(0), 'operator');
     await tester.enterText(find.byType(TextField).at(1), 'secret');
@@ -1594,30 +1594,39 @@ void main() {
     ]);
   });
 
-  testWidgets('Continue is enabled only when both credentials are present', (
-    tester,
-  ) async {
+  testWidgets('Continue asks for what is missing and sends nothing until both '
+      'credentials are present', (tester) async {
+    final requests = <http.Request>[];
     final board = MissionBoard(
       apiOrigin: Uri.parse('https://oo.example'),
       pollInterval: null,
-      client: MockClient((_) async => http.Response('', 500)),
+      client: MockClient((request) async {
+        requests.add(request);
+        return http.Response('', 500);
+      }),
     );
     addTearDown(board.dispose);
 
     await tester.pumpWidget(
       OuterOfficeApp(board: board, desktopWindows: false),
     );
+    await tester.pumpAndSettle();
+    bool sentLogin() =>
+        requests.any((request) => request.url.path == '/v1/auth/login');
 
-    FilledButton button() =>
-        tester.widget<FilledButton>(find.byType(FilledButton));
-    expect(button().onPressed, isNull);
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    expect(find.text('Enter the account.'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).at(0), 'operator');
+    await tester.tap(find.text('Continue'));
     await tester.pump();
-    expect(button().onPressed, isNull);
+    expect(find.text('Enter it to continue.'), findsOneWidget);
+    expect(sentLogin(), isFalse);
 
     await tester.enterText(find.byType(TextField).at(1), 'secret');
-    await tester.pump();
-    expect(button().onPressed, isNotNull);
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(sentLogin(), isTrue);
   });
 }
