@@ -387,6 +387,8 @@ pub ai6::bootstrap::StationSettings::peers: ai6::bootstrap::PeerSettings
 pub ai6::bootstrap::StationSettings::plugins: ai6::bootstrap::PluginSettings
 pub ai6::bootstrap::StationSettings::secrets: ai6::bootstrap::SecretSettings
 pub ai6::bootstrap::StationSettings::state_dir: core::option::Option<std::path::PathBuf>
+#[non_exhaustive] pub struct ai6::bootstrap::UnexLinkSettings
+pub ai6::bootstrap::UnexLinkSettings::webtransport: core::option::Option<core::net::socket_addr::SocketAddr>
 #[non_exhaustive] pub struct ai6::bootstrap::UnexSettings
 pub ai6::bootstrap::UnexSettings::access: ai6::bootstrap::AccessSettings
 pub ai6::bootstrap::UnexSettings::agent_link_identity: core::option::Option<ai6::bootstrap::SecretRef>
@@ -396,6 +398,7 @@ pub ai6::bootstrap::UnexSettings::client_cert: core::option::Option<alloc::strin
 pub ai6::bootstrap::UnexSettings::factor_key: core::option::Option<ai6::bootstrap::SecretRef>
 pub ai6::bootstrap::UnexSettings::factor_key_min_bytes: core::option::Option<u64>
 pub ai6::bootstrap::UnexSettings::liaison: ai6::bootstrap::LiaisonSettings
+pub ai6::bootstrap::UnexSettings::link: ai6::bootstrap::UnexLinkSettings
 pub ai6::bootstrap::UnexSettings::listen: core::option::Option<core::net::socket_addr::SocketAddr>
 pub ai6::bootstrap::UnexSettings::pages: ai6::bootstrap::PagesSettings
 pub ai6::bootstrap::UnexSettings::pages_key: core::option::Option<ai6::bootstrap::SecretRef>
@@ -14301,6 +14304,17 @@ pub fn ai6::directorates::section_00::turn_facts::TurnFacts::record(&self, i64) 
 pub const ai6::directorates::section_00::turn_facts::MAX_SUBAGENTS: usize
 pub const ai6::directorates::section_00::turn_facts::MAX_SUBAGENT_TEXT: usize
 pub const ai6::directorates::section_00::turn_facts::TURN_FACTS_EVENT: &str
+pub mod ai6::http
+pub struct ai6::http::Network
+impl ai6::http::Network
+pub fn ai6::http::Network::agent(&self, ureq::config::Config) -> ureq::agent::Agent
+pub fn ai6::http::Network::resolver(self, coqui_proxy::resolver::Resolver) -> Self
+pub fn ai6::http::Network::system() -> Self
+pub fn ai6::http::Network::trusting(&[alloc::vec::Vec<u8>]) -> Self
+pub fn ai6::http::Network::trusting_file(&std::path::Path) -> core::result::Result<Self, alloc::string::String>
+impl core::fmt::Debug for ai6::http::Network
+pub fn ai6::http::Network::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn ai6::http::agent(ureq::config::Config) -> ureq::agent::Agent
 pub mod ai6::kinds
 pub const ai6::kinds::KINDS: &[guatiao::library::kind::parts::Describe]
 pub fn ai6::kinds::json() -> alloc::string::String
@@ -16458,8 +16472,9 @@ pub fn ai6::station::sign_in::hide_echo() -> ai6::station::sign_in::Hidden
 pub fn ai6::station::sign_in::plain_http_address(&ai6::Account, &[(alloc::string::String, alloc::string::String)]) -> core::option::Option<alloc::string::String>
 pub fn ai6::station::sign_in::sign_in(ai6::station::sign_in::SignIn<'_>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::LoginPrompter>) -> core::result::Result<ai6::station::sign_in::Signed, ai6::station::sign_in::SignInError>
 pub mod ai6::tls
-pub fn ai6::tls::trusting(&[alloc::vec::Vec<u8>]) -> ureq::tls::TlsConfig
-pub fn ai6::tls::trusting_file(&std::path::Path) -> core::result::Result<ureq::tls::TlsConfig, alloc::string::String>
+pub fn ai6::tls::authorities(&std::path::Path) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<u8>>, alloc::string::String>
+pub fn ai6::tls::system_roots() -> ureq::tls::TlsConfig
+pub fn ai6::tls::trust(&[alloc::vec::Vec<u8>]) -> coqui_sslcontext::client::Trust
 pub mod ai6::wire
 pub use ai6::wire::NoticeKind
 pub use ai6::wire::OpaqueJson
@@ -17005,16 +17020,26 @@ pub ai6::wire::link::Publish::Lifecycle
 pub ai6::wire::link::Publish::Lifecycle::report: ai6_diptel::station::LifecycleReport
 pub ai6::wire::link::Publish::Lifecycle::run_id: alloc::string::String
 pub ai6::wire::link::Publish::Lifecycle::sequence: u64
-pub ai6::wire::link::Publish::Register(alloc::boxed::Box<ai6::wire::RunRegistration>)
+pub ai6::wire::link::Publish::Register(ai6::wire::RunRegistration)
 pub ai6::wire::link::Publish::Terminal
+pub ai6::wire::link::Publish::Terminal::frame: guatiao::value::convert::Bytes
 pub ai6::wire::link::Publish::Terminal::run_id: alloc::string::String
 pub ai6::wire::link::Publish::Terminal::sequence: u64
+pub enum ai6::wire::link::Transport
+pub ai6::wire::link::Transport::WebSocket
+pub ai6::wire::link::Transport::WebTransport
+pub ai6::wire::link::Transport::WebTransport::port: u16
 pub struct ai6::wire::link::Enrolment
 pub ai6::wire::link::Enrolment::peer: alloc::string::String
 pub ai6::wire::link::Enrolment::station: alloc::string::String
+pub struct ai6::wire::link::Handed
+pub ai6::wire::link::Handed::frame: guatiao::value::convert::Bytes
+pub ai6::wire::link::Handed::order: ai6::wire::link::Order
 pub struct ai6::wire::link::Hello
 pub ai6::wire::link::Hello::fresh: bool
 pub ai6::wire::link::Hello::station: alloc::string::String
+pub struct ai6::wire::link::LinkDocument
+pub ai6::wire::link::LinkDocument::transports: alloc::vec::Vec<ai6::wire::link::Transport>
 pub struct ai6::wire::link::Offer
 pub ai6::wire::link::Offer::max_message: usize
 pub ai6::wire::link::Offer::path: alloc::string::String
@@ -17025,11 +17050,13 @@ pub ai6::wire::link::Reply::status: u16
 pub struct ai6::wire::link::Welcome
 pub ai6::wire::link::Welcome::max_message: usize
 pub const ai6::wire::link::DIPTEL: &str
+pub const ai6::wire::link::DOCUMENT_PATH: &str
 pub const ai6::wire::link::ENROLMENT_PATH: &str
-pub const ai6::wire::link::FRAME_MEDIA_TYPE: &str
+pub const ai6::wire::link::GUATIAO_MEDIA_TYPE: &str
 pub const ai6::wire::link::LINK_PATH: &str
-pub fn ai6::wire::link::frame<T: serde_core::ser::Serialize>(&T, &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, serde_json::error::Error>
-pub fn ai6::wire::link::unframe<'a, T: for<'de> serde_core::de::Deserialize<'de>>(&'a [u8]) -> core::option::Option<(T, &'a [u8])>
+pub const ai6::wire::link::ORDERS: &str
+pub fn ai6::wire::link::decode<T: guatiao::value::visit::FromWalk>(&[u8]) -> core::option::Option<T>
+pub fn ai6::wire::link::encode<T: guatiao::value::visit::Walk>(&T) -> core::result::Result<alloc::vec::Vec<u8>, guatiao::value::error::ValueError>
 pub mod ai6::wire::login
 pub struct ai6::wire::login::FactorBegun
 pub ai6::wire::login::FactorBegun::recovery_codes: alloc::vec::Vec<alloc::string::String>

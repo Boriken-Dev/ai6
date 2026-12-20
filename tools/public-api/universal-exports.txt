@@ -493,6 +493,8 @@ pub fn universal_exports::Gateway::set_shared_station_token(&self, universal_exp
 pub fn universal_exports::Gateway::shared_station_token_accepted(&self) -> bool
 pub fn universal_exports::Gateway::station_auth(self, universal_exports::SharedStationToken, usize) -> Self
 impl universal_exports::Gateway
+pub fn universal_exports::Gateway::start_station_webtransport(&self, core::net::socket_addr::SocketAddr, alloc::sync::Arc<rustls::server::server_conn::ServerConfig>) -> core::io::error::Result<universal_exports::StationWebTransport>
+impl universal_exports::Gateway
 pub async fn universal_exports::Gateway::sweep_moved_credentials(&self) -> core::result::Result<universal_exports::SweepReport, alloc::string::String>
 impl core::fmt::Debug for universal_exports::Gateway
 pub fn universal_exports::Gateway::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -708,6 +710,13 @@ pub universal_exports::SealedCredential::account: alloc::string::String
 pub universal_exports::SealedCredential::key: alloc::string::String
 pub universal_exports::SealedCredential::request: alloc::string::String
 pub universal_exports::SealedCredential::secret: alloc::string::String
+pub struct universal_exports::StationWebTransport
+impl universal_exports::StationWebTransport
+pub fn universal_exports::StationWebTransport::local_addr(&self) -> core::net::socket_addr::SocketAddr
+impl core::fmt::Debug for universal_exports::StationWebTransport
+pub fn universal_exports::StationWebTransport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for universal_exports::StationWebTransport
+pub fn universal_exports::StationWebTransport::drop(&mut self)
 #[non_exhaustive] pub struct universal_exports::SweepReport
 pub universal_exports::SweepReport::orphans: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::SweepReport::removed: alloc::vec::Vec<alloc::string::String>
