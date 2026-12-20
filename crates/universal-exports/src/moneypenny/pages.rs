@@ -639,8 +639,9 @@ impl PageStore {
         expires: f64,
     ) -> String {
         let expires = format!("{:.0}", (expires * 1000.0).floor());
-        let mark = self.keyed_text(&["view", page, viewer, network.as_str(), &expires]);
-        format!("{expires}.{}.{mark}", network.as_str())
+        let network = ai6_diptel::word_of(&network);
+        let mark = self.keyed_text(&["view", page, viewer, &network, &expires]);
+        format!("{expires}.{network}.{mark}")
     }
 
     /// The network of the view token `token` when it is `viewer`'s for `page` and has not
@@ -656,18 +657,14 @@ impl PageStore {
         else {
             return Err("a view token that is none");
         };
-        let network = match network {
-            "open" => PageNetwork::Open,
-            "own" => PageNetwork::Own,
-            "none" => PageNetwork::None,
-            _ => return Err("a view token that is none"),
-        };
-        let expected = self.keyed_text(&["view", page, viewer, network.as_str(), expires]);
+        let policy =
+            ai6_diptel::from_word::<PageNetwork>(network).ok_or("a view token that is none")?;
+        let expected = self.keyed_text(&["view", page, viewer, network, expires]);
         if !coqui_access_kit::secret::same(&expected, mark) {
             return Err("a view token that is not this viewer's for this page");
         }
         match expires.parse::<f64>() {
-            Ok(end) if end / 1000.0 > now() => Ok(network),
+            Ok(end) if end / 1000.0 > now() => Ok(policy),
             _ => Err("a view token that has expired; reload the page"),
         }
     }
@@ -2088,10 +2085,10 @@ async fn open_frame(
     };
     let asked_network = match network {
         None => None,
-        Some("none") => Some(PageNetwork::None),
-        Some("own") => Some(PageNetwork::Own),
-        Some("open") => Some(PageNetwork::Open),
-        Some(_) => return StatusCode::BAD_REQUEST.into_response(),
+        Some(word) => match ai6_diptel::from_word::<PageNetwork>(word) {
+            Some(policy) => Some(policy),
+            None => return StatusCode::BAD_REQUEST.into_response(),
+        },
     };
     let network = profile(&limits, asked_network);
     let mut expires = now() + limits.open_ttl.0.as_secs_f64();
@@ -2147,7 +2144,7 @@ async fn audit_opened(gateway: &Gateway, viewer: &Person, page: &Page, network: 
         "moneypenny.page.opened",
         String::new(),
         Some(RESOURCE.to_owned()),
-        &format!("{} ({})", page.id, network.as_str()),
+        &format!("{} ({})", page.id, ai6_diptel::word_of(&network)),
     )
     .await;
 }
@@ -2643,7 +2640,7 @@ async fn withdraw(
         "{}/p/{}/?network={}",
         pages_base(&gateway),
         percent(&page.id),
-        network.as_str()
+        ai6_diptel::word_of(&network)
     ))
 }
 
@@ -2678,7 +2675,7 @@ async fn confirm(
         "{}/p/{}/?network={}",
         pages_base(&gateway),
         percent(&page.id),
-        network.as_str()
+        ai6_diptel::word_of(&network)
     ))
 }
 

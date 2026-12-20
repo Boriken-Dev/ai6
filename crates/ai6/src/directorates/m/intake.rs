@@ -42,14 +42,6 @@ pub enum SourceIntake {
 }
 
 impl SourceIntake {
-    /// `charge` or `direct`.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Charge => "charge",
-            Self::Direct => "direct",
-        }
-    }
-
     /// What `direct` changes from the default, as a notice for the log and the check-in.
     pub fn non_default(self) -> Option<SettingsNotice> {
         match self {
@@ -60,5 +52,23 @@ impl SourceIntake {
                 ),
             ),
         }
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn source_intake_vocabulary() {
+        for (variant, word) in [
+            (SourceIntake::Charge, "charge"),
+            (SourceIntake::Direct, "direct"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<SourceIntake>(word), Some(variant));
+        }
+        assert_eq!(from_word::<SourceIntake>("unknown-word"), None);
     }
 }

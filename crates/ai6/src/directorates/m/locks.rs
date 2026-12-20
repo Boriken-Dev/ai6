@@ -165,7 +165,11 @@ impl Held {
                 denied.join(", ")
             ),
             Self::Web(policy, _, denied) => {
-                format!("{} and denying {}", policy.as_str(), denied.join(", "))
+                format!(
+                    "{} and denying {}",
+                    ai6_diptel::word_of(policy),
+                    denied.join(", ")
+                )
             }
         }
     }
@@ -401,7 +405,7 @@ impl Held {
                 ]
                 .into_iter()
                 .filter(|level| level <= policy)
-                .map(|level| level.as_str().to_owned())
+                .map(|level| ai6_diptel::word_of(&level))
                 .collect(),
             ),
         }

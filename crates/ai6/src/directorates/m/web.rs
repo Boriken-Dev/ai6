@@ -105,9 +105,9 @@ pub fn narrowed(own: &RunNetwork, asked: Option<&BriefWeb>) -> Resolved {
             refused: Some(format!(
                 "the brief asked for web {}{}, which is more than the Operation's {}{}; the Run \
                  gets the Operation's",
-                asked.policy.as_str(),
+                ai6_diptel::word_of(&asked.policy),
                 hosts_text(&asked.hosts),
-                held.as_str(),
+                ai6_diptel::word_of(&held),
                 hosts_text(&own.allowed_hosts)
             )),
         };

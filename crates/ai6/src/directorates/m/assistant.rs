@@ -547,8 +547,8 @@ impl AssistantNarrowing {
             return Err(format!(
                 "{prefix}.network: {:?} is looser than assistant.network ({:?}); a table may \
                  only narrow it",
-                network.as_str(),
-                settings.network.as_str()
+                ai6_diptel::word_of(&network),
+                ai6_diptel::word_of(&settings.network)
             ));
         }
         if let Some(hosts) = &self.allowed_hosts {
@@ -1212,8 +1212,8 @@ impl AssistantSettings {
         if self.network != current.network {
             changes.push(format!(
                 "assistant.network changes from {:?} to {:?}",
-                current.network.as_str(),
-                self.network.as_str()
+                ai6_diptel::word_of(&current.network),
+                ai6_diptel::word_of(&self.network)
             ));
         }
         for host in self
@@ -2314,5 +2314,24 @@ lives = 1"
         );
         let text = format!("{}\n", next.changes_from(&current).join("\n"));
         crate::golden::check("assistant_narrowing_changes.txt", &text);
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn network_policy_vocabulary() {
+        for (variant, word) in [
+            (NetworkPolicy::Denied, "denied"),
+            (NetworkPolicy::Limited, "limited"),
+            (NetworkPolicy::Open, "open"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<NetworkPolicy>(word), Some(variant));
+        }
+        assert_eq!(from_word::<NetworkPolicy>("unknown-word"), None);
     }
 }

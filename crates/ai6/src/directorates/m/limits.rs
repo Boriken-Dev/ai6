@@ -37,17 +37,6 @@ pub enum OnLimit {
     Backup,
 }
 
-impl OnLimit {
-    /// The configuration spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Rotate => "rotate",
-            Self::Wait => "wait",
-            Self::Backup => "backup",
-        }
-    }
-}
-
 /// When a Run stopped at `now` (Unix seconds) may resume.
 ///
 /// A reset time in the future is honoured plus `grace_secs`, so the resumed Run does not
@@ -117,5 +106,24 @@ mod tests {
         let parsed: OnLimit = serde_json::from_str("\"wait\"").unwrap();
         assert_eq!(parsed, OnLimit::Wait);
         assert!(serde_json::from_str::<OnLimit>("\"retry\"").is_err());
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn on_limit_vocabulary() {
+        for (variant, word) in [
+            (OnLimit::Rotate, "rotate"),
+            (OnLimit::Wait, "wait"),
+            (OnLimit::Backup, "backup"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<OnLimit>(word), Some(variant));
+        }
+        assert_eq!(from_word::<OnLimit>("unknown-word"), None);
     }
 }

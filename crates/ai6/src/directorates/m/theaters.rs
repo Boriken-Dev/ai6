@@ -313,6 +313,8 @@ impl SshAccess {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "kebab-case")]
 pub enum AgentMode {
     /// Field mode when the Theater can host the harness, remote-hands mode otherwise.
     #[default]
@@ -321,17 +323,6 @@ pub enum AgentMode {
     Local,
     /// The harness runs on the Station and acts on the Theater through its transport.
     RemoteHands,
-}
-
-impl AgentMode {
-    /// The name used in configuration and on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Auto => "auto",
-            Self::Local => "local",
-            Self::RemoteHands => "remote-hands",
-        }
-    }
 }
 
 /// Whether a Run on a Theater must reach its Cable endpoint.
@@ -362,14 +353,6 @@ pub enum CableReach {
 }
 
 impl CableReach {
-    /// The name used in configuration and on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Required => "required",
-            Self::Optional => "optional",
-        }
-    }
-
     fn is_required(&self) -> bool {
         *self == Self::Required
     }
@@ -404,14 +387,6 @@ pub enum RunnerBuildMatch {
 }
 
 impl RunnerBuildMatch {
-    /// The name used in configuration and on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Same => "same",
-            Self::Any => "any",
-        }
-    }
-
     fn is_same(&self) -> bool {
         *self == Self::Same
     }
@@ -450,6 +425,8 @@ impl Egress {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum EgressKind {
     /// Straight to the internet.
     #[default]
@@ -460,19 +437,8 @@ pub enum EgressKind {
     Station,
     /// Not at all.
     #[serde(rename = "none")]
+    #[map(rename = "none")]
     Isolated,
-}
-
-impl EgressKind {
-    /// The name used in configuration and on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Direct => "direct",
-            Self::Proxy => "proxy",
-            Self::Station => "station",
-            Self::Isolated => "none",
-        }
-    }
 }
 
 /// A runner on a Theater: the `ai6` binary in its runner mode supervises the harness there and
@@ -880,6 +846,8 @@ pub fn is_sha256_pin(pin: &str) -> bool {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum TheaterKind {
     /// The Station's own host.
     Local,
@@ -893,19 +861,6 @@ pub enum TheaterKind {
     /// Another Station's host, reached through its Bohio node; [`TheaterSummary::host`] is the
     /// Station.
     Station,
-}
-
-impl TheaterKind {
-    /// The name used in configuration and on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Local => "local",
-            Self::Ssh => "ssh",
-            Self::Transport => "transport",
-            Self::Ephemeral => "ephemeral",
-            Self::Station => "station",
-        }
-    }
 }
 
 /// What a Station tells the Registry about one Theater it reaches: no user, port, key path,
@@ -1607,5 +1562,77 @@ access = { ssh = { host = "t.example", trust_on_first_use = true } }
             refused.contains("x") && refused.contains("Station ID"),
             "{refused}"
         );
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn agent_mode_vocabulary() {
+        for (variant, word) in [
+            (AgentMode::Auto, "auto"),
+            (AgentMode::Local, "local"),
+            (AgentMode::RemoteHands, "remote-hands"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<AgentMode>(word), Some(variant));
+        }
+        assert_eq!(from_word::<AgentMode>("unknown-word"), None);
+    }
+
+    #[test]
+    fn cable_reach_vocabulary() {
+        for (variant, word) in [
+            (CableReach::Required, "required"),
+            (CableReach::Optional, "optional"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<CableReach>(word), Some(variant));
+        }
+        assert_eq!(from_word::<CableReach>("unknown-word"), None);
+    }
+
+    #[test]
+    fn runner_build_match_vocabulary() {
+        for (variant, word) in [
+            (RunnerBuildMatch::Same, "same"),
+            (RunnerBuildMatch::Any, "any"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<RunnerBuildMatch>(word), Some(variant));
+        }
+        assert_eq!(from_word::<RunnerBuildMatch>("unknown-word"), None);
+    }
+
+    #[test]
+    fn egress_kind_vocabulary() {
+        for (variant, word) in [
+            (EgressKind::Direct, "direct"),
+            (EgressKind::Proxy, "proxy"),
+            (EgressKind::Station, "station"),
+            (EgressKind::Isolated, "none"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<EgressKind>(word), Some(variant));
+        }
+        assert_eq!(from_word::<EgressKind>("unknown-word"), None);
+    }
+
+    #[test]
+    fn theater_kind_vocabulary() {
+        for (variant, word) in [
+            (TheaterKind::Local, "local"),
+            (TheaterKind::Ssh, "ssh"),
+            (TheaterKind::Transport, "transport"),
+            (TheaterKind::Ephemeral, "ephemeral"),
+            (TheaterKind::Station, "station"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<TheaterKind>(word), Some(variant));
+        }
+        assert_eq!(from_word::<TheaterKind>("unknown-word"), None);
     }
 }

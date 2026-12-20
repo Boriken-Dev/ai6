@@ -14,7 +14,10 @@ use crate::directorates::registry::brief_data::BriefData;
 
 /// What kind of thing a deliverable is, and so how it is read back.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, guatiao::ToValue, guatiao::FromValue, guatiao::Schema,
+)]
+#[map(rename_all = "snake_case")]
 pub enum DeliverableKind {
     /// A branch on the remote. The target is its name; none means the Mission's own branch.
     Branch,
@@ -44,23 +47,6 @@ impl DeliverableKind {
         Self::Approval,
         Self::File,
     ];
-
-    /// The spelling in configuration and on the wire.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Branch => "branch",
-            Self::CommitOn => "commit_on",
-            Self::Comment => "comment",
-            Self::Artifact => "artifact",
-            Self::Approval => "approval",
-            Self::File => "file",
-        }
-    }
-
-    /// The kind its spelling names.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.as_str() == name)
-    }
 
     /// Whether a deliverable of this kind must name its target.
     const fn needs_target(self) -> bool {
@@ -131,10 +117,14 @@ impl Deliverable {
             Some((name, target)) => (name, Some(target)),
             None => (text, None),
         };
-        let kind = DeliverableKind::from_name(name.trim()).ok_or_else(|| {
+        let kind = ai6_diptel::from_word::<DeliverableKind>(name.trim()).ok_or_else(|| {
             InvalidDeliverable(format!(
                 "{text:?} is not a deliverable: a kind is one of {}",
-                DeliverableKind::ALL.map(DeliverableKind::as_str).join(", ")
+                DeliverableKind::ALL
+                    .iter()
+                    .map(ai6_diptel::word_of)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))
         })?;
         let target = target.map(str::trim);
@@ -144,10 +134,9 @@ impl Deliverable {
             )));
         }
         if kind.needs_target() && target.is_none() {
+            let word = ai6_diptel::word_of(&kind);
             return Err(InvalidDeliverable(format!(
-                "a {} deliverable needs a target, as {}:TARGET",
-                kind.as_str(),
-                kind.as_str()
+                "a {word} deliverable needs a target, as {word}:TARGET"
             )));
         }
         Ok(Self::new(kind, target.map(str::to_owned)))
@@ -160,8 +149,8 @@ impl fmt::Display for Deliverable {
             f.write_str(ACCEPTS_PRIOR)?;
         }
         match &self.target {
-            Some(target) => write!(f, "{}:{target}", self.kind.as_str()),
-            None => f.write_str(self.kind.as_str()),
+            Some(target) => write!(f, "{}:{target}", ai6_diptel::word_of(&self.kind)),
+            None => f.write_str(&ai6_diptel::word_of(&self.kind)),
         }
     }
 }
@@ -288,5 +277,27 @@ mod tests {
         let json = serde_json::to_string(&Deliverable::parse("branch:x").unwrap()).unwrap();
         assert_eq!(json, "\"branch:x\"");
         assert!(serde_json::from_str::<Deliverable>("\"nope\"").is_err());
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn deliverable_kind_vocabulary() {
+        for (variant, word) in [
+            (DeliverableKind::Branch, "branch"),
+            (DeliverableKind::CommitOn, "commit_on"),
+            (DeliverableKind::Comment, "comment"),
+            (DeliverableKind::Artifact, "artifact"),
+            (DeliverableKind::Approval, "approval"),
+            (DeliverableKind::File, "file"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<DeliverableKind>(word), Some(variant));
+        }
+        assert_eq!(from_word::<DeliverableKind>("unknown-word"), None);
     }
 }

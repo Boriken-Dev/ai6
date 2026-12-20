@@ -577,15 +577,6 @@ pub enum PageNetwork {
 }
 
 impl PageNetwork {
-    /// The word as the record and the app spell it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Own => "own",
-            Self::None => "none",
-        }
-    }
-
     /// The tighter of two profiles.
     #[must_use]
     pub fn tighter(self, other: Self) -> Self {
@@ -1373,5 +1364,24 @@ default_ttl = 3600",
                 "{refused}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn page_network_vocabulary() {
+        for (variant, word) in [
+            (PageNetwork::Open, "open"),
+            (PageNetwork::Own, "own"),
+            (PageNetwork::None, "none"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<PageNetwork>(word), Some(variant));
+        }
+        assert_eq!(from_word::<PageNetwork>("unknown-word"), None);
     }
 }

@@ -76,17 +76,6 @@ pub enum ProjectSettings {
     Load,
 }
 
-impl ProjectSettings {
-    /// `ignore`, `pinned` or `load`.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Ignore => "ignore",
-            Self::Pinned => "pinned",
-            Self::Load => "load",
-        }
-    }
-}
-
 /// An Operation's harness policy (`[operation.ID.harness]`); `ignore` unless configured.
 #[non_exhaustive]
 #[derive(
@@ -882,5 +871,24 @@ command: ./not/config.sh
         );
         assert!(ProjectManifest::read_tree(&root.path().join("SKILL.md")).is_err());
         assert!(ProjectManifest::read_tree(&root.path().join("missing")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn project_settings_vocabulary() {
+        for (variant, word) in [
+            (ProjectSettings::Ignore, "ignore"),
+            (ProjectSettings::Pinned, "pinned"),
+            (ProjectSettings::Load, "load"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<ProjectSettings>(word), Some(variant));
+        }
+        assert_eq!(from_word::<ProjectSettings>("unknown-word"), None);
     }
 }

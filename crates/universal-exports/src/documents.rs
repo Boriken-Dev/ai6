@@ -1539,7 +1539,7 @@ pub(crate) async fn brief(
             .with("role", manifest.role_id.clone())
             .with("station", manifest.station_id.clone())
             .with("theater", manifest.theater_id.clone())
-            .with("mode", manifest.mode.as_str())
+            .with("mode", ai6_diptel::word_of(&manifest.mode))
             .with("handler", manifest.handler_provider.clone())
             .with("terminal", manifest.terminal_provider.clone())
             .with("working_directory", manifest.working_directory.clone())

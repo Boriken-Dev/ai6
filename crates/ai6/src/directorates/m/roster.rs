@@ -1198,7 +1198,9 @@ impl AgentEntry {
 
     fn clearance(&self) -> String {
         match self {
-            Self::Defined(definition) => ai6_diptel::word_of(&definition.clearance.unwrap_or_default()),
+            Self::Defined(definition) => {
+                ai6_diptel::word_of(&definition.clearance.unwrap_or_default())
+            }
             Self::Built(agent) => agent.clearance.clone(),
         }
     }

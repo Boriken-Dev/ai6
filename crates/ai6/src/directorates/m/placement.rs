@@ -93,16 +93,6 @@ pub enum PlacementStrategy {
     Pack,
 }
 
-impl PlacementStrategy {
-    /// The name used in configuration and on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Spread => "spread",
-            Self::Pack => "pack",
-        }
-    }
-}
-
 /// The part of an Agent that placement looks at.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -501,16 +491,6 @@ pub enum ExecutionMode {
     /// The harness runs on the Station; its shell and file tools act on the Theater through
     /// the transport.
     RemoteHands,
-}
-
-impl ExecutionMode {
-    /// The name used on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Field => "field",
-            Self::RemoteHands => "remote-hands",
-        }
-    }
 }
 
 /// One place a Mission may run.
@@ -2248,5 +2228,35 @@ mod tests {
             facts.last_used_ms = None;
         }
         assert_eq!(order(&policy), ["d", "a", "b", "c"]);
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn placement_strategy_vocabulary() {
+        for (variant, word) in [
+            (PlacementStrategy::Spread, "spread"),
+            (PlacementStrategy::Pack, "pack"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<PlacementStrategy>(word), Some(variant));
+        }
+        assert_eq!(from_word::<PlacementStrategy>("unknown-word"), None);
+    }
+
+    #[test]
+    fn execution_mode_vocabulary() {
+        for (variant, word) in [
+            (ExecutionMode::Field, "field"),
+            (ExecutionMode::RemoteHands, "remote-hands"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<ExecutionMode>(word), Some(variant));
+        }
+        assert_eq!(from_word::<ExecutionMode>("unknown-word"), None);
     }
 }

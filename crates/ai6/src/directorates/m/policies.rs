@@ -61,17 +61,6 @@ pub enum OnUnmet {
     Refuse,
 }
 
-impl OnUnmet {
-    /// Wire name of this response.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Report => "report",
-            Self::Refuse => "refuse",
-        }
-    }
-}
-
 /// What a rule expects of a key, as coqui-builder's [`Expect`] names it.
 #[non_exhaustive]
 #[derive(
@@ -1307,9 +1296,9 @@ impl EffectivePolicy {
                                     },
                                     response: if rule.on_unmet() == coqui_builder::Response::Refuse
                                     {
-                                        OnUnmet::Refuse.as_str().to_owned()
+                                        ai6_diptel::word_of(&OnUnmet::Refuse)
                                     } else {
-                                        OnUnmet::Report.as_str().to_owned()
+                                        ai6_diptel::word_of(&OnUnmet::Report)
                                     },
                                     note: section.note(&key).map(str::to_owned),
                                     layer: section
@@ -2415,7 +2404,7 @@ impl SettingFinding {
             },
             note: self.note.clone(),
             reason: self.reason.clone(),
-            response: self.response.as_str().to_owned(),
+            response: ai6_diptel::word_of(&self.response),
         }
     }
 }
@@ -2519,3 +2508,18 @@ pub mod facts;
 
 #[cfg(test)]
 mod facts_tests;
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn on_unmet_vocabulary() {
+        for (variant, word) in [(OnUnmet::Report, "report"), (OnUnmet::Refuse, "refuse")] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<OnUnmet>(word), Some(variant));
+        }
+        assert_eq!(from_word::<OnUnmet>("unknown-word"), None);
+    }
+}
