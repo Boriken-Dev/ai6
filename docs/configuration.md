@@ -97,7 +97,7 @@ sqlite_busy_timeout = 30              # seconds a SQLite connection waits for a 
 [unex]                                # where Universal Exports is, and how it runs
 # Its clients: a Station, ai6ctl and Outer Office.
 url = "https://ai6.example"           # its origin; ai6ctl reads this, ca_file and client_cert
-ca_file = "enterprise-ca.pem"         # certificate authorities to trust for it; default: the public roots alone
+ca_file = "enterprise-ca.pem"         # certificate authorities to trust for it, besides the system's; default: the system's alone
 client_cert = "auto"                  # ai6ctl: auto, none, a certificate thumbprint or subject query
 # Both sides of the Station channel.
 station_token = { provider = "file", key = "station-token" }   # a Station publishes with it, and the gateway requires it
@@ -166,9 +166,9 @@ A Station publishes when the file has both `[unex] url` and `station_token`; a `
 `ai6ctl` and Outer Office. The Station's `[unex] station_token` and the gateway's are one value, so a
 host running both names it once.
 
-Universal Exports' certificate must chain to a public root unless `[unex] ca_file` names a PEM
-file of more authorities to trust. They are added to the public roots, for every request of the
-Station and of `ai6ctl` to Universal Exports. A relative path is beside this file. A file that
+Universal Exports' certificate must chain to a root the operating system trusts (its certificate store, where a company's own authority is installed) unless `[unex] ca_file` names a PEM
+file of more authorities to trust. They are added to the system's roots, for every request of the
+Station and of `ai6ctl` to Universal Exports. Every outbound request of AI6 (the Station, `ai6ctl`, the Sources) goes by the system's proxy settings (a PAC script, the proxy's login, `HTTPS_PROXY` and `NO_PROXY`) and trusts the system's store; with `ca_file` set the chain is checked against the roots the system lists and those authorities. A relative path is beside this file. A file that
 cannot be read, holds no certificate or holds a broken one stops `ai6 serve` at start, naming the
 path, with or without a `station_token`. A set `ca_file` is reported as a weakening: more authorities can
 vouch for the gateway. A harness Moneypenny runs reaches the gateway's MCP endpoint on its own TLS
@@ -741,7 +741,7 @@ it.
 limit) bounds each HTTP request and the control commands take `--poll-interval SECONDS` (default
 0.5). Its Universal Exports origin is `--server`, else `UNEX_URL`,
 else `[unex] url` of the `ai6.cfg` found as above (`--config` included), else
-`http://127.0.0.1:7082`. Besides the public roots it trusts the authorities of `--ca-file`, else
+`http://127.0.0.1:7082`. Besides the system's roots it trusts the authorities of `--ca-file`, else
 `UNEX_CA_FILE`, else `[unex] ca_file` of that `ai6.cfg`; one that cannot be read or holds no
 certificate is refused before any request, naming the path. Its user token comes only from
 `UNEX_ACCESS_TOKEN`; it never reads `[unex] station_token`.
