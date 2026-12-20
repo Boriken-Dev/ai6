@@ -4900,7 +4900,8 @@ pub const TURN_WINDOW_SECS: f64 = 3_600.0;
 #[non_exhaustive] pub struct ChargeRecord { pub scope, pub agent, pub station, pub fence: u64, pub lease_expires: f64,
     pub opened_at: f64, pub provider_id: Option<String>, pub handler: Option<String>, pub last_wake: Option<f64>, pub next_wake: Option<f64>,
     pub turns: Vec<f64>, pub logbook: Vec<ChargeLogEntry>, pub seen: Vec<String>, pub controls: Vec<ChargeControl>,
-    pub failed_turns: u32,   // turns in a row that failed or took no harness; a good turn or an acknowledgement makes it 0
+    pub failed_turns: u32,   // turns in a row that failed or took no harness; a good turn or an acknowledgement makes it 0 (a good turn with no tool answering, after turns that ended so, does not)
+    pub failing: Option<ChargeFailing>,   // while failed_turns > 0: reason (how the last failed turn ended), retry_after (Unix s; the doubling wait), tools_unanswered; absent reads as none
     pub triage: ChargeTriage,   // the triage Agent's Run (agent, provider_id, handler, context_tokens) and turns, kept apart from the charge's
     pub ran_on: Option<RanOn>,   // the roster revision and route of the Run that took its last turn
     pub running_since: Option<f64> }   // when the turn under way began; its Station writes it at the start and a turn's end clears it; trusted only under a live lease
@@ -6315,6 +6316,10 @@ impl DenyList { pub fn parse<S: AsRef<str>>(entries: &[S]) -> Result<Self, Strin
 // fd00:ec2::254, metadata.google.internal, 100.100.100.200, 192.0.0.192, 168.63.129.16.
 
 // ai6::directorates::section_00::programs: where a harness's programs are installed
+pub fn missing_companion(program: &str, companion: &str, environment: &BTreeMap<String, String>)
+    -> Option<MissingCompanion>;   // companion not beside the executable `program` resolves to (links followed); None when it is there or `program` is not found from here
+// AgentHandler::companion_programs() -> Result<Vec<String>, ProviderError>   // default none; the Station reports a missing one as degraded `tool-host`
+// ai6::TOOL_FAILED_EVENT = "tool-failed": a handler's event for a tool call that failed; its text is the error, which a failed charge turn quotes
 pub fn program_dirs(programs: &[&str], cwd: &Path, environment: &BTreeMap<String, String>)
     -> Vec<PathBuf>;   // install dirs on the environment's PATH, links followed; leaves out `/`
                        // and any dir that is/holds HOME, cwd, cwd's parent or a credential dir

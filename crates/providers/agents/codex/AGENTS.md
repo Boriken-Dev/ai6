@@ -538,6 +538,8 @@ unwritten, and the script saw `rejected by user`. So `refuse` holds the write li
 
 ## Gotchas
 
+Codex starts `codex-code-mode-host` from the directory its own executable resolves to (links followed) to run `exec`'s JavaScript, and a model that has code mode reaches the shell and every MCP tool only through `exec`. `start` and `resume` refuse, naming both paths, a thread that is given tools (every thread but an answer-only one with no scripts) when the executable is found from here and no host sits beside it. An executable not found from the terminal environment's `PATH` is not judged. `CodexHandler::companion_programs` returns `["codex-code-mode-host"]` for the Station's health. A completed thread item that ended `failed` (a command, MCP, dynamic tool or file change) is reported as an `ai6::TOOL_FAILED_EVENT` event whose text is its error.
+
 `AgentStart::cache_lifetime` is ignored: Codex 0.166 has no control for how long its prompt cache lives.
 
 The Codex executable must be available to the terminal environment. Tests use protocol
