@@ -226,6 +226,8 @@ impl fmt::Debug for SigningKey {
 /// What a certified key is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "kebab-case")]
 pub enum Purpose {
     /// Signs scope-key records: M's key.
     ScopeKeyRecords,
@@ -247,29 +249,6 @@ pub enum Purpose {
     /// Signs what a node of a Station's host answers by: the grants, the people's answers and the
     /// enrolled keys. The gateway's key; a Station holds none.
     HostGrants,
-}
-
-impl Purpose {
-    /// The purpose as `ai6 secret-trust` spells it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::ScopeKeyRecords => "scope-key-records",
-            Self::SecretRequests => "secret-requests",
-            Self::StationSealing => "station-sealing",
-            Self::SecretAnswers => "secret-answers",
-            Self::Headquarters => "headquarters",
-            Self::SecretPrompts => "secret-prompts",
-            Self::SecretFrontends => "secret-frontends",
-            Self::HostGrants => "host-grants",
-        }
-    }
-
-    /// The purpose `text` spells, or `None`.
-    pub fn parse(text: &str) -> Option<Self> {
-        let text: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
-            serde::de::IntoDeserializer::into_deserializer(text);
-        Self::deserialize(text).ok()
-    }
 }
 
 /// The subject a Station's certificate names.
@@ -423,7 +402,7 @@ impl Certificate {
         put(&mut out, self.key.as_bytes());
         out.extend_from_slice(&(self.purposes.len() as u64).to_be_bytes());
         for purpose in &self.purposes {
-            put(&mut out, purpose.as_str().as_bytes());
+            put(&mut out, ai6_diptel::word_of(purpose).as_bytes());
         }
         match &self.sealing {
             Some(sealing) => {
@@ -676,7 +655,7 @@ impl Trust {
         if !certificate.purposes.contains(&purpose) {
             return Err(format!(
                 "its certificate does not allow {}",
-                purpose.as_str()
+                ai6_diptel::word_of(&purpose)
             ));
         }
         if check_current {
@@ -1742,3 +1721,27 @@ impl super::Vault {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn purpose_vocabulary() {
+        for (variant, word) in [
+            (Purpose::ScopeKeyRecords, "scope-key-records"),
+            (Purpose::SecretRequests, "secret-requests"),
+            (Purpose::StationSealing, "station-sealing"),
+            (Purpose::SecretAnswers, "secret-answers"),
+            (Purpose::Headquarters, "headquarters"),
+            (Purpose::SecretPrompts, "secret-prompts"),
+            (Purpose::SecretFrontends, "secret-frontends"),
+            (Purpose::HostGrants, "host-grants"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Purpose>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Purpose>("unknown-word"), None);
+    }
+}

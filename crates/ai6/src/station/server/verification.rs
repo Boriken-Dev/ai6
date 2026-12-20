@@ -433,7 +433,7 @@ fn report_readback(state: &DaemonState, mission: &Mission, attempt: &str, eviden
             format!(
                 "{}: {} ({}; {from}{})",
                 found.deliverable,
-                found.result.as_str(),
+                ai6_diptel::word_of(&found.result),
                 found.detail,
                 if found.prior { ", prior" } else { "" },
             )

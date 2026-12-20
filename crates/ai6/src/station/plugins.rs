@@ -414,7 +414,7 @@ impl Plugins {
         let mut registry = Registry::new("ai6", env!("CARGO_PKG_VERSION"));
         register_builtins(&mut registry);
         let mut summary = PluginScanSummary {
-            profile: policy.profile.as_str().to_owned(),
+            profile: ai6_diptel::word_of(&policy.profile),
             policy_keys: plugin_scan_keys(policy),
             ..PluginScanSummary::default()
         };
@@ -1951,7 +1951,7 @@ fn judge_bytes(
             if let Some(why) = refused_by_policy(policy, &keys) {
                 let line = format!(
                     "{shown}: {file} is not pinned ({digest}) and loads under the profile `{}`, which the policy refuses: {why}",
-                    profile.as_str()
+                    ai6_diptel::word_of(&profile)
                 );
                 if !summary.refused.contains(&line) {
                     summary.refused.push(line);
@@ -1964,7 +1964,7 @@ fn judge_bytes(
                     .value(digest)
                     .detail(format!(
                         "not pinned, and loads because the plugin profile is {}",
-                        profile.as_str()
+                        ai6_diptel::word_of(&profile)
                     )),
             );
             Ok(())
@@ -1977,7 +1977,7 @@ fn judge_bytes(
             if let Some(refusal) = refused_by_policy(policy, &keys) {
                 let line = format!(
                     "{shown}: {file} does not match its pin ({why}) and loads under the profile `{}`, which the policy refuses: {refusal}",
-                    profile.as_str()
+                    ai6_diptel::word_of(&profile)
                 );
                 if !summary.refused.contains(&line) {
                     summary.refused.push(line);
@@ -1990,7 +1990,7 @@ fn judge_bytes(
                     .value(digest)
                     .detail(format!(
                         "not accepted by its pin ({why}), and loads because the plugin profile is {}",
-                        profile.as_str()
+                        ai6_diptel::word_of(&profile)
                     )),
             );
             Ok(())
@@ -2205,7 +2205,7 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
 /// scan by a Station configured so would record, in `policy_keys` as well, with nothing loaded.
 pub fn check_libraries_under(paths: &[PathBuf], policy: &PluginPolicy) -> PluginScanSummary {
     let mut summary = PluginScanSummary {
-        profile: policy.profile.as_str().to_owned(),
+        profile: ai6_diptel::word_of(&policy.profile),
         policy_keys: plugin_scan_keys(policy),
         ..PluginScanSummary::default()
     };

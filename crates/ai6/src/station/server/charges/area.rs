@@ -846,7 +846,7 @@ pub(in crate::station::server) fn report_duty(
         .map(|report| DutyReport {
             id: report.id.clone(),
             kind: report.kind.clone(),
-            severity: report.severity.as_str(),
+            severity: report.severity,
             filed_at: report.created,
         })
         .collect();
@@ -873,6 +873,6 @@ pub(in crate::station::server) struct ReportDuty {
 struct DutyReport {
     id: String,
     kind: String,
-    severity: &'static str,
+    severity: crate::directorates::registry::logbook::Severity,
     filed_at: f64,
 }

@@ -345,7 +345,7 @@ impl AreaDesk {
                 station: &run.station,
                 status: run.status,
                 state: run.result.as_ref().map(|result| result.state.as_str()),
-                decided: run.verdict.as_ref().map(|verdict| verdict.verdict.as_str()),
+                decided: run.verdict.as_ref().map(|verdict| verdict.verdict),
             })
             .collect();
         Ok(fenced(
@@ -1159,7 +1159,7 @@ struct RunRow<'a> {
     station: &'a str,
     status: RunStatus,
     state: Option<&'a str>,
-    decided: Option<&'a str>,
+    decided: Option<crate::directorates::registry::runs::OutcomeVerdict>,
 }
 
 /// A Mission filed `failed` or `stalled`.
@@ -1226,7 +1226,7 @@ struct Filed<'a> {
 struct Controlled<'a> {
     verb: &'static str,
     mission: &'a str,
-    state: Option<&'static str>,
+    state: Option<String>,
 }
 
 #[cfg(feature = "publisher")]

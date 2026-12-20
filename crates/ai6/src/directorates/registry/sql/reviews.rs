@@ -15,7 +15,7 @@ impl MissionReviewStore for SqlRegistry {
         self.read_lone(|tx| {
             tx.query_opt(
                 "SELECT record FROM ai6_mission_reviews WHERE mission_id = $1 AND gate = $2",
-                &[mission_id.into(), gate.as_str().into()],
+                &[mission_id.into(), ai6_diptel::word_of(&gate).into()],
             )?
             .map(|row| from_json(&row.text(0)?, "Mission review"))
             .transpose()
@@ -41,7 +41,7 @@ impl MissionReviewStore for SqlRegistry {
                     "SELECT record FROM ai6_mission_reviews WHERE mission_id = $1 AND gate = $2",
                     &[
                         review.mission_id.as_str().into(),
-                        review.gate.as_str().into(),
+                        ai6_diptel::word_of(&review.gate).into(),
                     ],
                 )?
                 .map(|row| from_json::<MissionReview>(&row.text(0)?, "Mission review"))
@@ -57,7 +57,7 @@ impl MissionReviewStore for SqlRegistry {
                  record = excluded.record, revision = excluded.revision",
                 &[
                     written.mission_id.as_str().into(),
-                    written.gate.as_str().into(),
+                    ai6_diptel::word_of(&written.gate).into(),
                     to_json(&written)?.into(),
                     revision.into(),
                 ],

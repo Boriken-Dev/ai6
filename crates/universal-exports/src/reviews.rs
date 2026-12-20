@@ -230,13 +230,17 @@ pub(crate) async fn overrule(
         action: "mission.review.overrule".to_owned(),
         operation: operation.to_string(),
         resource: None,
-        target: format!("{mission_id}:{}:{}", gate.as_str(), decision.as_str()),
+        target: format!(
+            "{mission_id}:{}:{}",
+            ai6_diptel::word_of(&gate),
+            decision.as_str()
+        ),
         at,
     };
     let event = TimelineEvent::new("review", "overruled", operation.to_string(), at)
         .mission(mission_id.as_str())
         .actor(person.id.clone())
-        .detail(TimelineDetailKey::Gate, gate.as_str())
+        .detail(TimelineDetailKey::Gate, ai6_diptel::word_of(&gate))
         .detail(TimelineDetailKey::Decision, decision.as_str());
     tokio::task::spawn_blocking(move || {
         registry.record_audit(&audit)?;

@@ -293,6 +293,8 @@ fn is_first_revision(revision: &u32) -> bool {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum Awaiting {
     /// A person decides, or answers.
     #[default]
@@ -304,14 +306,6 @@ pub enum Awaiting {
 impl Awaiting {
     fn is_person(&self) -> bool {
         *self == Self::Person
-    }
-
-    /// The wire spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Person => "person",
-            Self::Agent => "agent",
-        }
     }
 }
 
@@ -843,6 +837,8 @@ impl ApprovalRequest {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum Decision {
     /// A person or a class authorisation approved the step.
     Approved,
@@ -852,17 +848,6 @@ pub enum Decision {
     /// refused: the request's [`OnExpiry`] says what the Station does with it (parked by
     /// default), and a person may re-arm it.
     Expired,
-}
-
-impl Decision {
-    /// The wire spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Approved => "approved",
-            Self::Rejected => "rejected",
-            Self::Expired => "expired",
-        }
-    }
 }
 
 /// Who withdrew an approval or class authorisation, when and why.
@@ -1095,10 +1080,10 @@ impl ApprovalStatus {
     }
 
     /// `pending`, or the decision's spelling.
-    pub fn name(&self) -> &'static str {
+    pub fn name(&self) -> String {
         match self {
-            Self::Pending(_) => "pending",
-            Self::Decided(approval) => approval.decision.as_str(),
+            Self::Pending(_) => "pending".to_owned(),
+            Self::Decided(approval) => ai6_diptel::word_of(&approval.decision),
         }
     }
 }
@@ -2075,7 +2060,10 @@ impl ApprovalStore for FileRegistry {
             }
             Some(ApprovalStatus::Decided(approval)) => Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
-                format!("the request was already {}", approval.decision.as_str()),
+                format!(
+                    "the request was already {}",
+                    ai6_diptel::word_of(&approval.decision)
+                ),
             )),
             Some(ApprovalStatus::Pending(request)) => {
                 let approval = ruled(request, ruling)?;
@@ -2459,7 +2447,10 @@ pub(super) fn pending_for_amendment(status: Option<ApprovalStatus>) -> io::Resul
         Some(ApprovalStatus::Pending(request)) => Ok(request),
         Some(ApprovalStatus::Decided(approval)) => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            format!("the request was already {}", approval.decision.as_str()),
+            format!(
+                "the request was already {}",
+                ai6_diptel::word_of(&approval.decision)
+            ),
         )),
     }
 }
@@ -2639,7 +2630,10 @@ pub(super) fn expired_undecided(status: Option<ApprovalStatus>) -> io::Result<Ap
         }
         Some(ApprovalStatus::Decided(approval)) => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            format!("the request was {}", approval.decision.as_str()),
+            format!(
+                "the request was {}",
+                ai6_diptel::word_of(&approval.decision)
+            ),
         )),
         Some(ApprovalStatus::Pending(_)) => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
@@ -2744,7 +2738,10 @@ pub(super) fn enacted(approval: Approval, at: f64, expires_at: f64) -> io::Resul
     if approval.decision != Decision::Expired {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
-            format!("the request was {}", approval.decision.as_str()),
+            format!(
+                "the request was {}",
+                ai6_diptel::word_of(&approval.decision)
+            ),
         ));
     }
     let request = approval.request;
@@ -3582,7 +3579,7 @@ mod tests {
         registry
             .decide_approval("G", &decided.id, &Ruling::reject("p", NOW + 1.0, None))
             .unwrap();
-        let mut found: Vec<(String, &'static str)> = registry
+        let mut found: Vec<(String, String)> = registry
             .step_requests("G", "release")
             .unwrap()
             .iter()
@@ -3590,8 +3587,8 @@ mod tests {
             .collect();
         found.sort();
         let mut expected = vec![
-            (waiting.id.clone(), "pending"),
-            (decided.id.clone(), "rejected"),
+            (waiting.id.clone(), "pending".to_owned()),
+            (decided.id.clone(), "rejected".to_owned()),
         ];
         expected.sort();
         assert_eq!(found, expected);
@@ -4790,5 +4787,33 @@ mod tests {
         let err = validate_form_schema(&too_many, &ApprovalLimits::default()).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
         assert!(err.to_string().contains("form_fields"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn awaiting_vocabulary() {
+        for (variant, word) in [(Awaiting::Person, "person"), (Awaiting::Agent, "agent")] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Awaiting>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Awaiting>("unknown-word"), None);
+    }
+
+    #[test]
+    fn decision_vocabulary() {
+        for (variant, word) in [
+            (Decision::Approved, "approved"),
+            (Decision::Rejected, "rejected"),
+            (Decision::Expired, "expired"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Decision>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Decision>("unknown-word"), None);
     }
 }

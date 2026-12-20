@@ -528,7 +528,7 @@ async fn an_assessment_names_a_role_that_exists_and_only_for_a_mission_verdict()
         "the refusal names the roles there are: {said}"
     );
     assert_eq!(
-        registry.report(&first).unwrap().unwrap().state.as_str(),
+        ai6_diptel::word_of(&registry.report(&first).unwrap().unwrap().state),
         "open"
     );
 
@@ -590,7 +590,7 @@ async fn a_person_with_mission_control_decides_a_source_item_once_and_it_is_audi
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(
-        registry.report(&first).unwrap().unwrap().state.as_str(),
+        ai6_diptel::word_of(&registry.report(&first).unwrap().unwrap().state),
         "open"
     );
     let (status, _) = fixture
@@ -722,10 +722,10 @@ async fn a_person_assesses_any_report_reopens_it_and_reads_its_sources_standing(
         stored
             .links
             .iter()
-            .any(|link| link.kind.as_str() == "report" && link.id == *a),
+            .any(|link| ai6_diptel::word_of(&link.kind) == "report" && link.id == *a),
         "the report it repeats names it back"
     );
-    assert_eq!(stored.state.as_str(), "open");
+    assert_eq!(ai6_diptel::word_of(&stored.state), "open");
 
     // Bounds: a likelihood without its confidence, a priority off the list, a mission unnamed.
     for body in [

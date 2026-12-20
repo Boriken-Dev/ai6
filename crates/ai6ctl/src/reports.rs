@@ -513,17 +513,17 @@ fn print_listed(reports: &[ReportView]) {
         let (priority, state, severity, title) = match report {
             ReportView::Content(view) => (
                 view.priority.as_deref(),
-                view.state.as_str(),
-                view.severity.as_str(),
+                ai6_diptel::word_of(&view.state),
+                ai6_diptel::word_of(&view.severity),
                 plain(&view.title),
             ),
             ReportView::Tearline(view) => (
                 view.priority.as_deref(),
-                view.state.as_str(),
-                view.severity.as_str(),
+                ai6_diptel::word_of(&view.state),
+                ai6_diptel::word_of(&view.severity),
                 "(tearline)".to_owned(),
             ),
-            _ => (None, "", "", "(withheld)".to_owned()),
+            _ => (None, String::new(), String::new(), "(withheld)".to_owned()),
         };
         println!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}",
@@ -546,7 +546,7 @@ fn print_found(found: &ReportSearchReply) {
             plain(&report.id),
             report.scope,
             plain(&report.kind),
-            report.state.as_str(),
+            ai6_diptel::word_of(&report.state),
             plain(&report.title),
             plain(report.summary.as_deref().unwrap_or_default()),
         );
@@ -689,7 +689,7 @@ pub(crate) async fn run(
             println!(
                 "{}\t{}\t{}",
                 plain(&written.id),
-                written.state.as_str(),
+                ai6_diptel::word_of(&written.state),
                 written.revision
             );
         }
@@ -705,7 +705,7 @@ pub(crate) async fn run(
                     println!("{}\tforgotten", plain(&forgotten));
                 }
                 ForgottenReply::Knowledge(view) => {
-                    println!("{}\t{}", plain(&view.id), view.state.as_str());
+                    println!("{}\t{}", plain(&view.id), ai6_diptel::word_of(&view.state));
                 }
             }
         }
@@ -770,13 +770,13 @@ pub(crate) async fn run(
             .await?;
             let (state, verdict) = match &decided {
                 ReportView::Content(view) => (
-                    view.state.as_str(),
+                    ai6_diptel::word_of(&view.state),
                     view.assessment
                         .as_ref()
                         .map_or("", |assessment| assessment.verdict.as_str()),
                 ),
-                ReportView::Tearline(view) => (view.state.as_str(), ""),
-                _ => ("", ""),
+                ReportView::Tearline(view) => (ai6_diptel::word_of(&view.state), ""),
+                _ => (String::new(), ""),
             };
             println!("{}\t{state}\t{}", plain(decided.id()), plain(verdict));
         }
@@ -789,9 +789,9 @@ pub(crate) async fn run(
             )
             .await?;
             let state = match &opened {
-                ReportView::Content(view) => view.state.as_str(),
-                ReportView::Tearline(view) => view.state.as_str(),
-                _ => "",
+                ReportView::Content(view) => ai6_diptel::word_of(&view.state),
+                ReportView::Tearline(view) => ai6_diptel::word_of(&view.state),
+                _ => String::new(),
             };
             println!("{}\t{state}", plain(opened.id()));
         }
@@ -804,7 +804,7 @@ pub(crate) async fn run(
             )
             .await?;
             println!("source\t{}", plain(&source.source));
-            println!("reliability\t{}", source.reliability.as_str());
+            println!("reliability\t{}", ai6_diptel::word_of(&source.reliability));
             println!("counted\t{}", source.counted);
             println!("confirmed\t{}", source.confirmed);
             println!("rated\t{}", source.rated);
@@ -911,23 +911,23 @@ fn print_report(report: &ReportView) {
     let (kind, severity, state, priority, source) = match report {
         ReportView::Content(view) => (
             view.kind.as_str(),
-            view.severity.as_str(),
-            view.state.as_str(),
+            ai6_diptel::word_of(&view.severity),
+            ai6_diptel::word_of(&view.state),
             view.priority.as_deref().unwrap_or_default(),
             view.source.as_str(),
         ),
         ReportView::Tearline(view) => (
             view.kind.as_str(),
-            view.severity.as_str(),
-            view.state.as_str(),
+            ai6_diptel::word_of(&view.severity),
+            ai6_diptel::word_of(&view.state),
             view.priority.as_deref().unwrap_or_default(),
             "",
         ),
-        _ => ("", "", "", "", ""),
+        _ => ("", String::new(), String::new(), "", ""),
     };
     line("kind", kind);
-    line("severity", severity);
-    line("state", state);
+    line("severity", &severity);
+    line("state", &state);
     line("priority", priority);
     line("source", source);
     if let ReportView::Content(view) = report {
@@ -955,8 +955,8 @@ fn print_report(report: &ReportView) {
     println!(
         "reliability\t{}",
         match report {
-            ReportView::Content(view) => view.reliability.as_str(),
-            _ => "",
+            ReportView::Content(view) => ai6_diptel::word_of(&view.reliability),
+            _ => String::new(),
         }
     );
     let untrusted = match report {

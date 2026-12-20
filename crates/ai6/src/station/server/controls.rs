@@ -122,19 +122,19 @@ pub(super) async fn apply(state: &DaemonState, control: &MissionControl) -> Cont
             }),
         };
     };
-    let current = Some(mission.state.as_str());
+    let current = Some(ai6_diptel::word_of(&mission.state));
     // An entry in this Station's queue is this Station's to end, whoever holds the Run.
     let own_queue = matches!(
         control.action(),
         ControlAction::Drop | ControlAction::Reload
     );
     if !own_queue && let Err(reason) = check_lease(state, mission_id, control.action()) {
-        return ControlOutcome::rejected(current, reason);
+        return ControlOutcome::rejected(current.clone(), reason);
     }
     if let Some(expected) = control.run_id()
         && !is_current_run(state, mission_id, &mission, expected.as_str())
     {
-        return ControlOutcome::rejected(current, crate::wire::controls::ENDED_RUN);
+        return ControlOutcome::rejected(current.clone(), crate::wire::controls::ENDED_RUN);
     }
     let result = match control.action() {
         ControlAction::Cancel => cancel(state, &mission).await,
@@ -159,7 +159,7 @@ pub(super) async fn apply(state: &DaemonState, control: &MissionControl) -> Cont
             if !announced {
                 announce(state, &mission, after);
             }
-            ControlOutcome::applied(after.as_str())
+            ControlOutcome::applied(ai6_diptel::word_of(&after))
         }
         Err(reason) => {
             let now = state
@@ -167,7 +167,7 @@ pub(super) async fn apply(state: &DaemonState, control: &MissionControl) -> Cont
                 .lock()
                 .ok()
                 .and_then(|missions| missions.get(mission_id).map(|mission| mission.state))
-                .map_or(current, |after| Some(after.as_str()));
+                .map_or(current, |after| Some(ai6_diptel::word_of(&after)));
             ControlOutcome::rejected(now, reason)
         }
     }
@@ -251,7 +251,7 @@ fn retry_filed(state: &DaemonState, control: &MissionControl) -> Option<ControlO
             named,
         ) {
             Ok(agent) => Some(agent),
-            Err(why) => return Some(ControlOutcome::rejected(Some("failed"), why)),
+            Err(why) => return Some(ControlOutcome::rejected(Some("failed".to_owned()), why)),
         },
         None => None,
     };
@@ -269,7 +269,7 @@ fn retry_filed(state: &DaemonState, control: &MissionControl) -> Option<ControlO
         Ok(Reentry::Queued(_)) => Some(ControlOutcome::applied("queued")),
         Ok(_) => None,
         Err(error) => Some(ControlOutcome::rejected(
-            Some("failed"),
+            Some("failed".to_owned()),
             format!("the Mission could not be queued again: {error}"),
         )),
     }
@@ -474,7 +474,7 @@ async fn queue_next_run(
     ) {
         return Err(format!(
             "only a stalled or finished Mission can be retried; this one is {}",
-            mission.state.as_str()
+            ai6_diptel::word_of(&mission.state)
         ));
     }
     super::check_decision_pause(state, mission).map_err(reason)?;
@@ -558,7 +558,7 @@ async fn resume_run(
     ) {
         return Err(format!(
             "only a parked, blocked or stalled Mission can resume; this one is {}",
-            mission.state.as_str()
+            ai6_diptel::word_of(&mission.state)
         ));
     }
     let (_, Json(started)) = resume_mission(
@@ -628,7 +628,7 @@ async fn interrupt(state: &DaemonState, mission: &Mission) -> Result<Applied, St
     if mission.state != MissionState::Working || !has_live_run(state, mission) {
         return Err(format!(
             "only a working Run can be interrupted; this Mission is {}",
-            mission.state.as_str()
+            ai6_diptel::word_of(&mission.state)
         ));
     }
     let interrupted = interrupt_mission(State(state.clone()), Path(mission.mission_id.to_string()))
@@ -1077,7 +1077,7 @@ mod tests {
         // A live Mission is not retried.
         let refused = apply(&state, &control("mission-1", ControlAction::Retry)).await;
         assert_eq!(refused.outcome, "rejected");
-        assert_eq!(refused.state, Some("blocked"));
+        assert_eq!(refused.state.as_deref(), Some("blocked"));
 
         apply(&state, &control("mission-1", ControlAction::Cancel)).await;
         let unknown = control("mission-1", ControlAction::Retry)
@@ -1108,7 +1108,7 @@ mod tests {
         state.intake.request_approval(&ask).unwrap();
         let paused = apply(&state, &retry).await;
         assert_eq!(paused.outcome, "rejected");
-        assert_eq!(paused.state, Some("abandoned"));
+        assert_eq!(paused.state.as_deref(), Some("abandoned"));
         state
             .intake
             .decide_approval("G", &ask.id, &crate::Ruling::reject("m", now, None))
@@ -1178,7 +1178,7 @@ mod tests {
             .build();
         let outcome = apply(&state, &retry).await;
         assert_eq!(outcome.outcome, "rejected");
-        assert_eq!(outcome.state, Some("failed"));
+        assert_eq!(outcome.state.as_deref(), Some("failed"));
         assert!(outcome.reason.unwrap().contains("not qualified"));
     }
 
@@ -1188,7 +1188,7 @@ mod tests {
         let state = state_in(root.path(), TWO_AGENTS);
         let queued = apply(&state, &control("mission-1", ControlAction::Resume)).await;
         assert_eq!(queued.outcome, "rejected");
-        assert_eq!(queued.state, Some("queued"));
+        assert_eq!(queued.state.as_deref(), Some("queued"));
 
         blocked_mission(&state).await;
         let resume = on_run(control("mission-1", ControlAction::Resume))
@@ -1282,7 +1282,7 @@ mod tests {
         let refused = apply(&state, &on_run(control("mission-1", ControlAction::Resume))).await;
 
         assert_eq!(refused.outcome, "rejected");
-        assert_eq!(refused.state, Some("blocked"));
+        assert_eq!(refused.state.as_deref(), Some("blocked"));
         wait_for_publication(&requests, registered).expect("the resume binds the Run again");
         // The gateway may be told the Run's earlier states again, in order, before the current one.
         let lifecycle = wait_for_publication(&requests, |path, body| {

@@ -463,7 +463,7 @@ impl RunnerLink {
                         "--pins".into(),
                         path.into_os_string(),
                         "--plugin-profile".into(),
-                        profile.as_str().into(),
+                        ai6_diptel::word_of(&profile).into(),
                     ]);
                 }
                 super::spawn_detached(command, &arguments, state_dir, &self.settings.runner)

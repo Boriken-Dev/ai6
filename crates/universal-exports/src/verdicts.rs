@@ -104,7 +104,7 @@ pub(crate) async fn give(
     Path((operation_id, mission_id)): Path<(String, String)>,
     Json(request): Json<VerdictRequest>,
 ) -> Result<Json<GivenVerdict>, Refused> {
-    let word = OutcomeVerdict::from_name(&request.verdict)
+    let word = ai6_diptel::from_word::<OutcomeVerdict>(&request.verdict)
         .filter(|word| *word != OutcomeVerdict::Redispatch)
         .ok_or_else(|| {
             refused::refused(
@@ -126,7 +126,7 @@ pub(crate) async fn give(
         action: "mission.verdict".to_owned(),
         operation: operation.to_string(),
         resource: Some(format!("mission:{uid}")),
-        target: format!("{uid} {}", word.as_str()),
+        target: format!("{uid} {}", ai6_diptel::word_of(&word)),
         at,
     };
     let (key, recorded, named) = (operation.to_string(), verdict.clone(), request.run);
@@ -153,10 +153,15 @@ pub(crate) async fn give(
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(refused_by)?;
-    let event = TimelineEvent::new("verdict", word.as_str(), operation.to_string(), at)
-        .mission(record.mission_id.clone())
-        .run(record.id.clone())
-        .actor(person.id);
+    let event = TimelineEvent::new(
+        "verdict",
+        ai6_diptel::word_of(&word),
+        operation.to_string(),
+        at,
+    )
+    .mission(record.mission_id.clone())
+    .run(record.id.clone())
+    .actor(person.id);
     // A timeline entry that fails is left out; the audit record and the verdict stand.
     let _ = tokio::task::spawn_blocking(move || registry.record_event(&event)).await;
     Ok(Json(GivenVerdict {

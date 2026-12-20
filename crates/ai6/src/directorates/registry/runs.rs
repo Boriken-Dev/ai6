@@ -327,16 +327,6 @@ pub enum RolloverCause {
     Refused,
 }
 
-impl RolloverCause {
-    /// The spelling used in the timeline and by `ai6ctl`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Missing => "missing",
-            Self::Refused => "refused",
-        }
-    }
-}
-
 /// A standing Mission's move from a safe house it could not re-attach to a fresh one.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
@@ -700,7 +690,7 @@ impl BriefGeneration {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-#[derive(guatiao::Schema)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 #[map(rename_all = "kebab-case")]
 pub enum ProbeResult {
     /// It is there.
@@ -711,18 +701,6 @@ pub enum ProbeResult {
     Unprobed,
     /// The look failed or ran out of time, so nothing is known.
     Failed,
-}
-
-impl ProbeResult {
-    /// The spelling on the wire and in reports.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Found => "found",
-            Self::Missing => "missing",
-            Self::Unprobed => "unprobed",
-            Self::Failed => "failed",
-        }
-    }
 }
 
 /// What one probe of one deliverable found, kept on the run it was run for.
@@ -904,7 +882,7 @@ pub struct EvidenceFlag {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-#[derive(guatiao::Schema)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 #[map(rename_all = "kebab-case")]
 pub enum OutcomeVerdict {
     /// The work is what the Agent said it was.
@@ -925,23 +903,6 @@ impl OutcomeVerdict {
         Self::FailedVerification,
         Self::Redispatch,
     ];
-
-    /// The wire spelling.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::Disputed => "disputed",
-            Self::FailedVerification => "failed-verification",
-            Self::Redispatch => "redispatch",
-        }
-    }
-
-    /// The verdict its wire spelling names.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|verdict| verdict.as_str() == name)
-    }
 
     /// Whether the outcome counts as a failure of the Agent that ran it.
     pub const fn is_fault(self) -> bool {
@@ -4247,5 +4208,51 @@ mod tests {
             ));
         }
         assert!(registry.run("../escape").is_err());
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn rollover_cause_vocabulary() {
+        for (variant, word) in [
+            (RolloverCause::Missing, "missing"),
+            (RolloverCause::Refused, "refused"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<RolloverCause>(word), Some(variant));
+        }
+        assert_eq!(from_word::<RolloverCause>("unknown-word"), None);
+    }
+
+    #[test]
+    fn probe_result_vocabulary() {
+        for (variant, word) in [
+            (ProbeResult::Found, "found"),
+            (ProbeResult::Missing, "missing"),
+            (ProbeResult::Unprobed, "unprobed"),
+            (ProbeResult::Failed, "failed"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<ProbeResult>(word), Some(variant));
+        }
+        assert_eq!(from_word::<ProbeResult>("unknown-word"), None);
+    }
+
+    #[test]
+    fn outcome_verdict_vocabulary() {
+        for (variant, word) in [
+            (OutcomeVerdict::Confirmed, "confirmed"),
+            (OutcomeVerdict::Disputed, "disputed"),
+            (OutcomeVerdict::FailedVerification, "failed-verification"),
+            (OutcomeVerdict::Redispatch, "redispatch"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<OutcomeVerdict>(word), Some(variant));
+        }
+        assert_eq!(from_word::<OutcomeVerdict>("unknown-word"), None);
     }
 }

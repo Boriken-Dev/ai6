@@ -493,7 +493,7 @@ pub(super) fn fail_runs(state: &DaemonState, mission_id: &str, reason: Option<St
 /// Ends the results of the earlier Runs of a Mission that is over, which a lost or replaced Run
 /// left reporting `queued` or `working`; the Run that ended it already says how.
 pub(super) fn settle_earlier_runs(state: &DaemonState, mission_id: &str, over: MissionState) {
-    let latest = RunResult::new(over.as_str());
+    let latest = RunResult::new(ai6_diptel::word_of(&over));
     let earlier = RunResult::new("abandoned").reason(Some(SUPERSEDED.to_owned()));
     if let Err(error) = state.intake.settle_results(mission_id, &latest, &earlier) {
         tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");

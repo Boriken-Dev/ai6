@@ -1086,7 +1086,7 @@ pub(super) fn settle_ended_run(state: &DaemonState, lease: &Lease) -> bool {
             format!(
                 "its Run {} ended {} on Station {:?}, which went away before filing the brief",
                 record.id,
-                ended.as_str(),
+                ai6_diptel::word_of(&ended),
                 lease.station()
             )
         })
@@ -1107,7 +1107,7 @@ pub(super) fn settle_ended_run(state: &DaemonState, lease: &Lease) -> bool {
         tracing::info!(
             "Mission {mission_id:?} ended {} on Station {:?} and its claim ran out; filed from \
              the Registry's record of Run {}",
-            ended.as_str(),
+            ai6_diptel::word_of(&ended),
             lease.station(),
             record.id
         );

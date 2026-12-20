@@ -134,6 +134,8 @@ impl<'de> Deserialize<'de> for ReportScope {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum ReportState {
     /// Filed and not yet assessed.
     Open,
@@ -145,37 +147,19 @@ pub enum ReportState {
     Standing,
 }
 
-impl ReportState {
-    /// The name used on the wire: `open`, `assessed`, `closed` or `standing`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Open => "open",
-            Self::Assessed => "assessed",
-            Self::Closed => "closed",
-            Self::Standing => "standing",
-        }
-    }
-}
-
 impl FromStr for ReportState {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text {
-            "open" => Ok(Self::Open),
-            "assessed" => Ok(Self::Assessed),
-            "closed" => Ok(Self::Closed),
-            "standing" => Ok(Self::Standing),
-            other => Err(format!(
-                "{other:?} is not a state: use open, assessed, closed or standing"
-            )),
-        }
+        ai6_diptel::from_word(text).ok_or_else(|| {
+            format!("{text:?} is not a state: use open, assessed, closed or standing")
+        })
     }
 }
 
 impl fmt::Display for ReportState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(&ai6_diptel::word_of(self))
     }
 }
 
@@ -294,6 +278,8 @@ impl ReportFiler {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum ReportLinkKind {
     /// A Mission, by its ID.
     Mission,
@@ -305,31 +291,13 @@ pub enum ReportLinkKind {
     Evidence,
 }
 
-impl ReportLinkKind {
-    /// The name used on the wire.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Mission => "mission",
-            Self::Report => "report",
-            Self::Decision => "decision",
-            Self::Evidence => "evidence",
-        }
-    }
-}
-
 impl FromStr for ReportLinkKind {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text {
-            "mission" => Ok(Self::Mission),
-            "report" => Ok(Self::Report),
-            "decision" => Ok(Self::Decision),
-            "evidence" => Ok(Self::Evidence),
-            other => Err(format!(
-                "{other:?} is not a link: use mission, report, decision or evidence"
-            )),
-        }
+        ai6_diptel::from_word(text).ok_or_else(|| {
+            format!("{text:?} is not a link: use mission, report, decision or evidence")
+        })
     }
 }
 
@@ -1121,7 +1089,21 @@ impl ReportFilter {
 
 /// How far a source has earned belief, `A` (completely reliable) to `F` (cannot be judged).
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 pub enum Reliability {
     /// Completely reliable.
     A,
@@ -1137,39 +1119,18 @@ pub enum Reliability {
     F,
 }
 
-impl Reliability {
-    /// The letter.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::A => "A",
-            Self::B => "B",
-            Self::C => "C",
-            Self::D => "D",
-            Self::E => "E",
-            Self::F => "F",
-        }
-    }
-}
-
 impl FromStr for Reliability {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Ok(match text {
-            "A" => Self::A,
-            "B" => Self::B,
-            "C" => Self::C,
-            "D" => Self::D,
-            "E" => Self::E,
-            "F" => Self::F,
-            other => return Err(format!("{other:?} is not a reliability: use A to F")),
-        })
+        ai6_diptel::from_word(text)
+            .ok_or_else(|| format!("{text:?} is not a reliability: use A to F"))
     }
 }
 
 impl fmt::Display for Reliability {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(&ai6_diptel::word_of(self))
     }
 }
 
@@ -2376,5 +2337,55 @@ mod tests {
             .raw_report("v1-report", &operation("G"))
             .expect("raw stored report");
         assert_eq!(stored, raw);
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn report_state_vocabulary() {
+        for (variant, word) in [
+            (ReportState::Open, "open"),
+            (ReportState::Assessed, "assessed"),
+            (ReportState::Closed, "closed"),
+            (ReportState::Standing, "standing"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<ReportState>(word), Some(variant));
+        }
+        assert_eq!(from_word::<ReportState>("unknown-word"), None);
+    }
+
+    #[test]
+    fn report_link_kind_vocabulary() {
+        for (variant, word) in [
+            (ReportLinkKind::Mission, "mission"),
+            (ReportLinkKind::Report, "report"),
+            (ReportLinkKind::Decision, "decision"),
+            (ReportLinkKind::Evidence, "evidence"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<ReportLinkKind>(word), Some(variant));
+        }
+        assert_eq!(from_word::<ReportLinkKind>("unknown-word"), None);
+    }
+
+    #[test]
+    fn reliability_vocabulary() {
+        for (variant, word) in [
+            (Reliability::A, "A"),
+            (Reliability::B, "B"),
+            (Reliability::C, "C"),
+            (Reliability::D, "D"),
+            (Reliability::E, "E"),
+            (Reliability::F, "F"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Reliability>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Reliability>("unknown-word"), None);
     }
 }

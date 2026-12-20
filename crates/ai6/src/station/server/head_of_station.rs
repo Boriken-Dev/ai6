@@ -169,7 +169,7 @@ impl Desk {
         )
         .actor(self.agent.clone());
         if let Some(worst) = report.worst() {
-            event = event.detail(TimelineDetailKey::Worst, worst.as_str());
+            event = event.detail(TimelineDetailKey::Worst, ai6_diptel::word_of(&worst));
         }
         if let Err(error) = state.intake.record_event(&event) {
             tracing::warn!(%error, "Head of Station report event was not recorded");
@@ -486,7 +486,10 @@ pub(super) mod tests {
             .unwrap();
         let published = record.check_in().head_of_station.as_ref().unwrap();
         assert_eq!(published.summary, "One safe house holds unexported work.");
-        assert_eq!(published.findings[0].kind.as_str(), "safe-house");
+        assert_eq!(
+            ai6_diptel::word_of(&published.findings[0].kind),
+            "safe-house"
+        );
         assert_eq!(published.agent.as_deref(), Some("M"));
         assert_eq!(state.intake.logbook("test").unwrap().len(), 1);
 

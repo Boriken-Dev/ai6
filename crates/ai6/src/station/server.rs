@@ -2868,7 +2868,7 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) -> bool {
         update = update.account(account);
     }
     update = update.result(
-        RunResult::new(mission.state.as_str())
+        RunResult::new(ai6_diptel::word_of(&mission.state))
             .reason(
                 mission
                     .blocked_reason

@@ -125,17 +125,6 @@ impl Restriction {
         Self::Secrets,
         Self::Issues,
     ];
-
-    /// The configuration spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Proposals => "proposals",
-            Self::Approvals => "approvals",
-            Self::Cables => "cables",
-            Self::Secrets => "secrets",
-            Self::Issues => "issues",
-        }
-    }
 }
 
 /// Named sets of restrictions.
@@ -431,5 +420,26 @@ restrict = [\"secrets\"]
         let policy = replaced.resolve().unwrap();
         assert!(policy.restricts(Restriction::Secrets) && !policy.restricts(Restriction::Cables));
         assert!(ExposurePolicy::default().restricts(Restriction::Secrets));
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn restriction_vocabulary() {
+        for (variant, word) in [
+            (Restriction::Proposals, "proposals"),
+            (Restriction::Approvals, "approvals"),
+            (Restriction::Cables, "cables"),
+            (Restriction::Secrets, "secrets"),
+            (Restriction::Issues, "issues"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Restriction>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Restriction>("unknown-word"), None);
     }
 }

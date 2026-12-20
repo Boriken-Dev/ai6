@@ -22,7 +22,7 @@ pub const HEAD_OF_STATION_CHANNEL: &str = "heads-of-station";
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-#[derive(guatiao::Schema)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 #[map(rename_all = "kebab-case")]
 pub enum StationFindingKind {
     /// Free space under the Station's state directory.
@@ -37,41 +37,21 @@ pub enum StationFindingKind {
     Other,
 }
 
-impl StationFindingKind {
-    /// The name used on the wire: `disk`, `theater`, `safe-house`, `provider` or `other`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Disk => "disk",
-            Self::Theater => "theater",
-            Self::SafeHouse => "safe-house",
-            Self::Provider => "provider",
-            Self::Other => "other",
-        }
-    }
-}
-
 impl FromStr for StationFindingKind {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Ok(match text {
-            "disk" => Self::Disk,
-            "theater" => Self::Theater,
-            "safe-house" => Self::SafeHouse,
-            "provider" => Self::Provider,
-            "other" => Self::Other,
-            other => {
-                return Err(format!(
-                    "{other:?} is not a finding kind: use disk, theater, safe-house, provider or other"
-                ));
-            }
+        ai6_diptel::from_word(text).ok_or_else(|| {
+            format!(
+                "{text:?} is not a finding kind: use disk, theater, safe-house, provider or other"
+            )
         })
     }
 }
 
 impl fmt::Display for StationFindingKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(&ai6_diptel::word_of(self))
     }
 }
 
@@ -79,7 +59,7 @@ impl fmt::Display for StationFindingKind {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-#[derive(guatiao::Schema)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 #[map(rename_all = "lowercase")]
 pub enum Severity {
     /// Worth knowing; nothing to do.
@@ -90,37 +70,18 @@ pub enum Severity {
     Critical,
 }
 
-impl Severity {
-    /// The name used on the wire: `info`, `warning` or `critical`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Info => "info",
-            Self::Warning => "warning",
-            Self::Critical => "critical",
-        }
-    }
-}
-
 impl FromStr for Severity {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Ok(match text {
-            "info" => Self::Info,
-            "warning" => Self::Warning,
-            "critical" => Self::Critical,
-            other => {
-                return Err(format!(
-                    "{other:?} is not a severity: use info, warning or critical"
-                ));
-            }
-        })
+        ai6_diptel::from_word(text)
+            .ok_or_else(|| format!("{text:?} is not a severity: use info, warning or critical"))
     }
 }
 
 impl fmt::Display for Severity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+        f.write_str(&ai6_diptel::word_of(self))
     }
 }
 
@@ -386,16 +347,56 @@ mod tests {
             StationFindingKind::Provider,
             StationFindingKind::Other,
         ] {
-            assert_eq!(kind.as_str().parse::<StationFindingKind>(), Ok(kind));
+            assert_eq!(
+                ai6_diptel::word_of(&kind).parse::<StationFindingKind>(),
+                Ok(kind)
+            );
             assert_eq!(
                 serde_json::to_value(kind).unwrap(),
-                serde_json::json!(kind.as_str())
+                serde_json::json!(ai6_diptel::word_of(&kind))
             );
         }
         for severity in [Severity::Info, Severity::Warning, Severity::Critical] {
-            assert_eq!(severity.as_str().parse::<Severity>(), Ok(severity));
+            assert_eq!(
+                ai6_diptel::word_of(&severity).parse::<Severity>(),
+                Ok(severity)
+            );
         }
         assert!("safe_house".parse::<StationFindingKind>().is_err());
         assert!(Severity::Critical > Severity::Warning);
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn station_finding_kind_vocabulary() {
+        for (variant, word) in [
+            (StationFindingKind::Disk, "disk"),
+            (StationFindingKind::Theater, "theater"),
+            (StationFindingKind::SafeHouse, "safe-house"),
+            (StationFindingKind::Provider, "provider"),
+            (StationFindingKind::Other, "other"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<StationFindingKind>(word), Some(variant));
+        }
+        assert_eq!(from_word::<StationFindingKind>("unknown-word"), None);
+    }
+
+    #[test]
+    fn severity_vocabulary() {
+        for (variant, word) in [
+            (Severity::Info, "info"),
+            (Severity::Warning, "warning"),
+            (Severity::Critical, "critical"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Severity>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Severity>("unknown-word"), None);
     }
 }

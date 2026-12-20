@@ -38,7 +38,7 @@ pub(super) fn put(
         &[
             report.id.as_str().into(),
             report.scope.to_string().into(),
-            report.state.as_str().into(),
+            ai6_diptel::word_of(&report.state).into(),
             report.kind.as_str().into(),
             report.filer.run().unwrap_or_default().into(),
             report.filer.source_key().into(),
@@ -61,7 +61,7 @@ pub(super) fn put(
              ON CONFLICT (report_id, kind, target) DO NOTHING",
             &[
                 report.id.as_str().into(),
-                link.kind.as_str().into(),
+                ai6_diptel::word_of(&link.kind).into(),
                 link.id.as_str().into(),
             ],
         )?;
@@ -154,7 +154,10 @@ impl SqlRegistry {
                 .then(|| closed_before(limits, report.created))
                 .flatten()
             {
-                let stale = [before.into(), ReportState::Closed.as_str().into()];
+                let stale = [
+                    before.into(),
+                    ai6_diptel::word_of(&ReportState::Closed).into(),
+                ];
                 drop_search_words(self, tx, &stale)?;
                 tx.execute(
                     "DELETE FROM ai6_report_versions WHERE id IN \
@@ -214,7 +217,7 @@ impl ReportStore for SqlRegistry {
             bind("r.scope = ?", scope.to_string().into());
         }
         if let Some(state) = filter.state {
-            bind("r.state = ?", state.as_str().into());
+            bind("r.state = ?", ai6_diptel::word_of(&state).into());
         }
         if let Some(kind) = &filter.kind {
             bind("r.kind = ?", kind.as_str().into());
@@ -318,7 +321,7 @@ impl ReportStore for SqlRegistry {
                      VALUES ($1, $2, $3, $4)",
                     &[
                         source.key.as_str().into(),
-                        source.reliability.as_str().into(),
+                        ai6_diptel::word_of(&source.reliability).into(),
                         to_json(&source)?.into(),
                         revision.into(),
                     ],
@@ -356,7 +359,7 @@ impl ReportStore for SqlRegistry {
                  VALUES ($1, $2, $3, $4)",
                 &[
                     source.key.as_str().into(),
-                    source.reliability.as_str().into(),
+                    ai6_diptel::word_of(&source.reliability).into(),
                     text.into(),
                     revision.into(),
                 ],

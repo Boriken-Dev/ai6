@@ -501,7 +501,10 @@ impl ApprovalStore for SqlRegistry {
                     }
                     Some(ApprovalStatus::Decided(approval)) => Err(io::Error::new(
                         io::ErrorKind::AlreadyExists,
-                        format!("the request was already {}", approval.decision.as_str()),
+                        format!(
+                            "the request was already {}",
+                            ai6_diptel::word_of(&approval.decision)
+                        ),
                     )),
                     Some(ApprovalStatus::Pending(request)) => {
                         let approval = ruled(request, ruling)?;

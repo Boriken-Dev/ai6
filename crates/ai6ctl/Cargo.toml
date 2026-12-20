@@ -13,6 +13,7 @@ exclude = [".*", "*.local.*"]
 [dependencies]
 # The bootstrap file's [unex] url and ca_file; no features, so none of the Station comes with it.
 ai6 = { path = "../ai6" }
+ai6-diptel = { path = "../ai6-diptel" }
 clap = { workspace = true, features = ["env", "error-context", "suggestions"] }
 reqwest = { workspace = true }
 serde = { workspace = true, features = ["std"] }
@@ -47,6 +48,5 @@ axum = { workspace = true }
 rcgen = { workspace = true }
 rustls = { workspace = true }
 universal-exports = { path = "../universal-exports" }
-ai6-diptel = { path = "../ai6-diptel" }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time"] }

@@ -125,7 +125,7 @@ pub(in crate::station::server) enum Health {
         mission: String,
         operation: Option<String>,
         agent: Option<String>,
-        state: &'static str,
+        state: crate::directorates::m::mission::MissionState,
         quiet_secs: Option<u64>,
         tool: &'static str,
     },

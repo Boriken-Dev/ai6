@@ -32,6 +32,8 @@ const CLEARANCE_NAME_BYTES: Limit = Limit::at(16);
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum AgentOutcome {
     /// A Mission finished its work.
     Done,
@@ -66,28 +68,6 @@ impl AgentOutcome {
         Self::BudgetStop,
         Self::GreenInkRejected,
     ];
-
-    /// The wire spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Blown => "blown",
-            Self::Abandoned => "abandoned",
-            Self::Stalled => "stalled",
-            Self::Lost => "lost",
-            Self::Quarantined => "quarantined",
-            Self::BudgetStop => "budget_stop",
-            Self::GreenInkRejected => "green_ink_rejected",
-        }
-    }
-
-    /// The outcome its wire spelling names.
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|outcome| outcome.as_str() == name)
-    }
 
     /// Whether it is an incident: a blown cover, a stall, a quarantine, a budget stop or a
     /// refused green ink request. A failure, an abandoned Mission or a lost Run is not.
@@ -730,12 +710,40 @@ mod tests {
     #[test]
     fn outcomes_round_trip_by_name_and_incidents_are_named() {
         for outcome in AgentOutcome::ALL {
-            assert_eq!(AgentOutcome::from_name(outcome.as_str()), Some(outcome));
+            assert_eq!(
+                ai6_diptel::from_word::<AgentOutcome>(&ai6_diptel::word_of(&outcome)),
+                Some(outcome)
+            );
             let json = serde_json::to_string(&outcome).unwrap();
-            assert_eq!(json, format!("\"{}\"", outcome.as_str()));
+            assert_eq!(json, format!("\"{}\"", ai6_diptel::word_of(&outcome)));
         }
         assert!(!AgentOutcome::Failed.is_incident());
         assert!(!AgentOutcome::Lost.is_incident());
         assert!(AgentOutcome::GreenInkRejected.is_incident());
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn agent_outcome_vocabulary() {
+        for (variant, word) in [
+            (AgentOutcome::Done, "done"),
+            (AgentOutcome::Failed, "failed"),
+            (AgentOutcome::Blown, "blown"),
+            (AgentOutcome::Abandoned, "abandoned"),
+            (AgentOutcome::Stalled, "stalled"),
+            (AgentOutcome::Lost, "lost"),
+            (AgentOutcome::Quarantined, "quarantined"),
+            (AgentOutcome::BudgetStop, "budget_stop"),
+            (AgentOutcome::GreenInkRejected, "green_ink_rejected"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<AgentOutcome>(word), Some(variant));
+        }
+        assert_eq!(from_word::<AgentOutcome>("unknown-word"), None);
     }
 }

@@ -145,6 +145,8 @@ impl fmt::Display for Likelihood {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum Confidence {
     /// High confidence.
     High,
@@ -154,29 +156,12 @@ pub enum Confidence {
     Low,
 }
 
-impl Confidence {
-    /// The wire word: `high`, `moderate` or `low`.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::High => "high",
-            Self::Moderate => "moderate",
-            Self::Low => "low",
-        }
-    }
-}
-
 impl FromStr for Confidence {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "high" => Ok(Self::High),
-            "moderate" => Ok(Self::Moderate),
-            "low" => Ok(Self::Low),
-            _ => Err(format!(
-                "{text:?} is not a confidence: use high, moderate or low"
-            )),
-        }
+        ai6_diptel::from_word(&text.trim().to_ascii_lowercase())
+            .ok_or_else(|| format!("{text:?} is not a confidence: use high, moderate or low"))
     }
 }
 
@@ -223,7 +208,7 @@ impl Judgement {
             "{} ({}), {} confidence",
             self.likelihood.words(),
             self.likelihood.band(),
-            self.confidence.as_str()
+            ai6_diptel::word_of(&self.confidence)
         )
     }
 }
@@ -640,7 +625,7 @@ pub fn assess(
     if stored.state != ReportState::Open {
         return Err(invalid(format!(
             "this report is {}: only an open report is assessed",
-            stored.state.as_str()
+            ai6_diptel::word_of(&stored.state)
         )));
     }
     if a.reason.trim().is_empty() {
@@ -1453,3 +1438,22 @@ fn reopen_if_assessed(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn confidence_vocabulary() {
+        for (variant, word) in [
+            (Confidence::High, "high"),
+            (Confidence::Moderate, "moderate"),
+            (Confidence::Low, "low"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Confidence>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Confidence>("unknown-word"), None);
+    }
+}

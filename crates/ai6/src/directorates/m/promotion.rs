@@ -96,7 +96,7 @@ impl PromotionStep {
             let names = self
                 .quiet_on
                 .iter()
-                .map(|outcome| outcome.as_str())
+                .map(ai6_diptel::word_of)
                 .collect::<Vec<_>>()
                 .join(", ");
             parts.push(format!("no {names} in {} days", self.quiet_days));
@@ -237,7 +237,7 @@ impl PromotionStep {
             let names = self
                 .quiet_on
                 .iter()
-                .map(|outcome| outcome.as_str())
+                .map(ai6_diptel::word_of)
                 .collect::<Vec<_>>()
                 .join(", ");
             rows.push(Row {
@@ -360,7 +360,7 @@ impl StepDefinition {
             step.quiet_on = names
                 .iter()
                 .map(|name| {
-                    AgentOutcome::from_name(name)
+                    ai6_diptel::from_word::<AgentOutcome>(name)
                         .ok_or_else(|| format!("promotion {name:?} is not an Agent outcome"))
                 })
                 .collect::<Result<_, _>>()?;

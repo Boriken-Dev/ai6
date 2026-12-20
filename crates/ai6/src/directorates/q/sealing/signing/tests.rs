@@ -1035,7 +1035,10 @@ fn an_epoch_statement_and_a_purpose_read_as_they_were_written() {
         Purpose::SecretPrompts,
         Purpose::SecretFrontends,
     ] {
-        assert_eq!(Purpose::parse(purpose.as_str()), Some(purpose));
+        assert_eq!(
+            ai6_diptel::from_word::<Purpose>(&ai6_diptel::word_of(&purpose)),
+            Some(purpose)
+        );
     }
     for text in [
         "",
@@ -1044,7 +1047,7 @@ fn an_epoch_statement_and_a_purpose_read_as_they_were_written() {
         "Headquarters",
         "headquarters ",
     ] {
-        assert_eq!(Purpose::parse(text), None, "{text}");
+        assert_eq!(ai6_diptel::from_word::<Purpose>(text), None, "{text}");
     }
 }
 

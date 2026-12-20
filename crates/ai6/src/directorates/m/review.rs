@@ -41,6 +41,8 @@ pub const DEFAULT_REVIEWER_TIMEOUT_SECS: u64 = 3_600;
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "lowercase")]
 pub enum ReviewGate {
     /// How the Agent proposes to do the work, before it changes anything.
     Plan,
@@ -49,14 +51,6 @@ pub enum ReviewGate {
 }
 
 impl ReviewGate {
-    /// The name used in records and on the board.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Plan => "plan",
-            Self::Output => "output",
-        }
-    }
-
     /// The reason a Mission waiting at this gate is blocked for.
     pub const fn reason(self) -> &'static str {
         match self {
@@ -68,7 +62,7 @@ impl ReviewGate {
 
 impl fmt::Display for ReviewGate {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
+        formatter.write_str(&ai6_diptel::word_of(self))
     }
 }
 
@@ -1091,6 +1085,8 @@ fn model_groups<'a>(
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "lowercase")]
 pub enum Vote {
     /// It meets the goals.
     Pass,
@@ -1101,18 +1097,6 @@ pub enum Vote {
     /// The reviewer failed, timed out or gave no answer that can be read. Shown as abstaining, but
     /// its weight stays in the share: a pass cannot come from silencing a reviewer.
     Absent,
-}
-
-impl Vote {
-    /// The name used in records and on the board.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pass => "pass",
-            Self::Redo => "redo",
-            Self::Abstain => "abstain",
-            Self::Absent => "absent",
-        }
-    }
 }
 
 /// One seat's vote in a round.
@@ -1529,7 +1513,7 @@ pub fn panel_brief(
             format!(
                 "- {} voted {}: {}\n",
                 line(agent),
-                vote.as_str(),
+                ai6_diptel::word_of(&vote),
                 line(reason)
             )
         })
@@ -1664,3 +1648,32 @@ pub fn one_line(text: &str, limit: Limit) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn review_gate_vocabulary() {
+        for (variant, word) in [(ReviewGate::Plan, "plan"), (ReviewGate::Output, "output")] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<ReviewGate>(word), Some(variant));
+        }
+        assert_eq!(from_word::<ReviewGate>("unknown-word"), None);
+    }
+
+    #[test]
+    fn vote_vocabulary() {
+        for (variant, word) in [
+            (Vote::Pass, "pass"),
+            (Vote::Redo, "redo"),
+            (Vote::Abstain, "abstain"),
+            (Vote::Absent, "absent"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Vote>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Vote>("unknown-word"), None);
+    }
+}

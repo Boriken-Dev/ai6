@@ -26,6 +26,8 @@ const FAMILY: &str = "repair_requests";
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum RepairState {
     /// Waiting for a person.
     Pending,
@@ -39,23 +41,9 @@ pub enum RepairState {
     Lapsed,
 }
 
-impl RepairState {
-    /// The state's wire name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::Approved => "approved",
-            Self::Denied => "denied",
-            Self::Taken => "taken",
-            Self::Lapsed => "lapsed",
-        }
-    }
-}
-
 impl fmt::Display for RepairState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.as_str())
+        formatter.write_str(&ai6_diptel::word_of(self))
     }
 }
 
@@ -521,5 +509,26 @@ mod tests {
                 .put_repair_request(&RepairRequest::ask("rr-7", "", "install", vec![], "m", "r"))
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn repair_state_vocabulary() {
+        for (variant, word) in [
+            (RepairState::Pending, "pending"),
+            (RepairState::Approved, "approved"),
+            (RepairState::Denied, "denied"),
+            (RepairState::Taken, "taken"),
+            (RepairState::Lapsed, "lapsed"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<RepairState>(word), Some(variant));
+        }
+        assert_eq!(from_word::<RepairState>("unknown-word"), None);
     }
 }

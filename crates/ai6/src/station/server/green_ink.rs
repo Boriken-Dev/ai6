@@ -79,7 +79,7 @@ pub(super) struct Answer {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) request_id: Option<String>,
     /// `approved`, `pending`, `rejected`, `expired`, `revoked` or `not_required`.
-    pub(super) status: &'static str,
+    pub(super) status: String,
     /// When an approval stops covering the step, or when a pending request expires.
     #[serde(skip_serializing_if = "Option::is_none")]
     expires_at: Option<f64>,
@@ -312,7 +312,7 @@ impl Desk {
                 Err(format!(
                     "request {request_id} was already {}; ask again as a new request with a new \
                      idempotency_key",
-                    approval.decision.as_str()
+                    ai6_diptel::word_of(&approval.decision)
                 ))
             }
             _ => Err("this Mission has no such request".to_owned()),
@@ -396,7 +396,7 @@ impl Desk {
         if !needs_ink && !always {
             return Ok(Answer {
                 request_id: None,
-                status: "not_required",
+                status: "not_required".to_owned(),
                 expires_at: None,
                 message: Some("the Operation's policy lets this Agent take the step".into()),
                 different_step: false,
@@ -653,7 +653,7 @@ impl Desk {
                 ApprovalStatus::Decided(approval) if approval.decision == Decision::Rejected => {
                     Answer {
                         request_id: Some(request.id.clone()),
-                        status: "rejected",
+                        status: "rejected".to_owned(),
                         expires_at: None,
                         different_step: false,
                         option: None,
@@ -710,7 +710,7 @@ impl Desk {
         );
         Answer {
             request_id: Some(first.id.clone()),
-            status: "pending",
+            status: "pending".to_owned(),
             expires_at: Some(first.expires_at),
             message: Some(format!(
                 "{about} ({}) for {} {}. Only the step the operator approves may be taken.",
@@ -1002,7 +1002,8 @@ fn answer_at(status: &ApprovalStatus, now: f64) -> Answer {
             "revoked"
         } else {
             "expired"
-        };
+        }
+        .to_owned();
         found.message = Some(
             "the approval no longer covers the step; ask again with a new idempotency_key"
                 .to_owned(),
@@ -1016,7 +1017,7 @@ fn answer(status: &ApprovalStatus) -> Answer {
     match status {
         ApprovalStatus::Pending(_) => Answer {
             request_id: Some(request.id.clone()),
-            status: "pending",
+            status: "pending".to_owned(),
             expires_at: Some(request.expires_at),
             message: Some(if request.question {
                 "a person answers; the answers arrive as a message".to_owned()
@@ -1031,7 +1032,7 @@ fn answer(status: &ApprovalStatus) -> Answer {
         },
         ApprovalStatus::Decided(approval) => Answer {
             request_id: Some(request.id.clone()),
-            status: approval.decision.as_str(),
+            status: ai6_diptel::word_of(&approval.decision),
             expires_at: approval.expires_at,
             message: approval.note.clone(),
             different_step: false,
@@ -1713,7 +1714,12 @@ fn told(state: &DaemonState, approval: &Approval, now: f64) {
             request.id
         );
     }
-    record_event(state, request, approval.decision.as_str(), &approval.signer);
+    record_event(
+        state,
+        request,
+        &ai6_diptel::word_of(&approval.decision),
+        &approval.signer,
+    );
     if approval.decision == Decision::Expired {
         audit(state, "green_ink.expired", &approval.signer, request, now);
         // Told as expired, a request is parked, whatever mode it asked for and could not be given.
@@ -1742,7 +1748,7 @@ fn told(state: &DaemonState, approval: &Approval, now: f64) {
             kind: GREEN_INK_EVENT.to_owned(),
             text: Some(format!(
                 "green ink {} for {} {} ({})",
-                approval.decision.as_str(),
+                ai6_diptel::word_of(&approval.decision),
                 request.scope.kind,
                 request.scope.target,
                 request.id

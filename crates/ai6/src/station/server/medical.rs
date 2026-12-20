@@ -325,7 +325,7 @@ pub(super) fn record_exposure_change(
     let list = |restrictions: &[Restriction]| {
         restrictions
             .iter()
-            .map(|restriction| restriction.as_str())
+            .map(ai6_diptel::word_of)
             .collect::<Vec<_>>()
             .join(", ")
     };

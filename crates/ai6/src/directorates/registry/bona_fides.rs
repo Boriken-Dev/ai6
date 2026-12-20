@@ -38,24 +38,9 @@ pub enum Origin {
     Review,
 }
 
-impl Origin {
-    /// The name used in records and on the board: `operator`, `source`, `sleeper`,
-    /// `proposal`, `registry_drop`, `review`.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Operator => "operator",
-            Self::Source => "source",
-            Self::Sleeper => "sleeper",
-            Self::Proposal => "proposal",
-            Self::RegistryDrop => "registry_drop",
-            Self::Review => "review",
-        }
-    }
-}
-
 impl core::fmt::Display for Origin {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str(self.as_str())
+        formatter.write_str(&ai6_diptel::word_of(self))
     }
 }
 
@@ -251,15 +236,6 @@ pub enum PluginProfile {
 }
 
 impl PluginProfile {
-    /// `strict`, `report` or `off`.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Strict => "strict",
-            Self::Report => "report",
-            Self::Off => "off",
-        }
-    }
-
     /// The profile a Station uses when none is named: `strict` with a pin set, `report`
     /// without one, so a Station that never pinned anything loads what it did before.
     pub const fn default_for(pins: bool) -> Self {
@@ -271,14 +247,8 @@ impl core::str::FromStr for PluginProfile {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        match text {
-            "strict" => Ok(Self::Strict),
-            "report" => Ok(Self::Report),
-            "off" => Ok(Self::Off),
-            other => Err(format!(
-                "plugin profile {other:?} is not strict, report or off"
-            )),
-        }
+        ai6_diptel::from_word(text)
+            .ok_or_else(|| format!("plugin profile {text:?} is not strict, report or off"))
     }
 }
 
@@ -1221,5 +1191,40 @@ reach = [\"ai6_secret\", \"ai6_source\"]
             "registry_drop"
         );
         assert_eq!(Origin::Operator.to_string(), "operator");
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn origin_vocabulary() {
+        for (variant, word) in [
+            (Origin::Operator, "operator"),
+            (Origin::Source, "source"),
+            (Origin::Sleeper, "sleeper"),
+            (Origin::Proposal, "proposal"),
+            (Origin::RegistryDrop, "registry_drop"),
+            (Origin::Review, "review"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Origin>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Origin>("unknown-word"), None);
+    }
+
+    #[test]
+    fn plugin_profile_vocabulary() {
+        for (variant, word) in [
+            (PluginProfile::Strict, "strict"),
+            (PluginProfile::Report, "report"),
+            (PluginProfile::Off, "off"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<PluginProfile>(word), Some(variant));
+        }
+        assert_eq!(from_word::<PluginProfile>("unknown-word"), None);
     }
 }

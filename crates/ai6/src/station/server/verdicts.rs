@@ -169,7 +169,11 @@ pub(super) fn settle_ended_claims(state: &DaemonState) {
 }
 
 fn settle(state: &DaemonState, mission_id: &str, verdict: &MissionVerdict) {
-    let spoken = format!("{} by {}", verdict.verdict.as_str(), verdict.by);
+    let spoken = format!(
+        "{} by {}",
+        ai6_diptel::word_of(&verdict.verdict),
+        verdict.by
+    );
     let kind = if verdict.verdict == OutcomeVerdict::Confirmed {
         "completed"
     } else {

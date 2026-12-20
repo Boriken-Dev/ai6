@@ -26,7 +26,7 @@ use crate::directorates::registry::mission_issues::{
     IssueLink, IssueSnapshot, LinkRelation, LinkState,
 };
 use crate::directorates::registry::outcome::MissionOutcome;
-use crate::directorates::registry::reports::{Report, ReportFiler, ReportLink};
+use crate::directorates::registry::reports::{Report, ReportFiler, ReportLink, ReportState};
 use crate::directorates::registry::sleepers::{
     Fire, FireRequest, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark,
     standing_decision_pause, window_label,
@@ -514,7 +514,7 @@ struct SourceItemNotice<'a> {
     url: Option<&'a str>,
     title: &'a str,
     labels: &'a [String],
-    state: &'a str,
+    state: ReportState,
     previous_decision: Option<&'a str>,
 }
 
@@ -537,7 +537,7 @@ fn notice_of(instance: &str, change: &str, report: &Report) -> (String, String) 
             url: item.and_then(|item| item.url.as_deref()),
             title: &report.title,
             labels: item.map_or(&[], |item| item.labels.as_slice()),
-            state: report.state.as_str(),
+            state: report.state,
             previous_decision: report
                 .assessment
                 .as_ref()

@@ -243,7 +243,9 @@ fn create(
         summary: fields.summary,
         topics: fields.topics.unwrap_or_default(),
         kind: fields.kind,
-        severity: fields.severity.map(|severity| severity.as_str().to_owned()),
+        severity: fields
+            .severity
+            .map(|severity| ai6_diptel::word_of(&severity)),
         priority: fields.priority,
         deadline: fields.deadline,
         information_from: fields.from,
@@ -261,7 +263,7 @@ fn create(
             .unwrap_or_default()
             .into_iter()
             .map(|link| LinkFiling {
-                kind: link.kind.as_str().to_owned(),
+                kind: ai6_diptel::word_of(&link.kind),
                 id: link.id,
             })
             .collect(),

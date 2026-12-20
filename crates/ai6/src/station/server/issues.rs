@@ -1573,7 +1573,7 @@ impl IssueDesk {
         } else {
             desk.request(asked)
         }?;
-        match answer.status {
+        match answer.status.as_str() {
             "not_required" | "approved" => Ok(Gate::Free),
             "pending" if answer.different_step => Err(format!(
                 "{} Retry this issue write once that decision is in.",

@@ -19,6 +19,8 @@ use crate::directorates::m::review::{Ballot, ReviewGate, ReviewPolicy, Reviewer,
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum ReviewStatus {
     /// The panel is being asked or has not answered.
     Reviewing,
@@ -34,21 +36,6 @@ pub enum ReviewStatus {
     Passed,
     /// It ended the Mission as failed.
     Refused,
-}
-
-impl ReviewStatus {
-    /// The name used in records and on the board.
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Reviewing => "reviewing",
-            Self::Waiting => "waiting",
-            Self::Person => "person",
-            Self::SendingBack => "sending_back",
-            Self::Redoing => "redoing",
-            Self::Passed => "passed",
-            Self::Refused => "refused",
-        }
-    }
 }
 
 /// What a reviewer judges, kept so every round reads the same, and so a restart can ask again.
@@ -467,7 +454,7 @@ impl FileRegistry {
         self.review_dir().join(format!(
             "{}.{}.json",
             safe_component(mission_id),
-            gate.as_str()
+            ai6_diptel::word_of(&gate)
         ))
     }
 }
@@ -668,5 +655,28 @@ mod tests {
             update_mission_review(registry.as_ref(), ("none", ReviewGate::Output), 3, |_| true)
                 .unwrap_err();
         assert_eq!(missing.kind(), io::ErrorKind::NotFound);
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn review_status_vocabulary() {
+        for (variant, word) in [
+            (ReviewStatus::Reviewing, "reviewing"),
+            (ReviewStatus::Waiting, "waiting"),
+            (ReviewStatus::Person, "person"),
+            (ReviewStatus::SendingBack, "sending_back"),
+            (ReviewStatus::Redoing, "redoing"),
+            (ReviewStatus::Passed, "passed"),
+            (ReviewStatus::Refused, "refused"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<ReviewStatus>(word), Some(variant));
+        }
+        assert_eq!(from_word::<ReviewStatus>("unknown-word"), None);
     }
 }

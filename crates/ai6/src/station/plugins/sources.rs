@@ -820,7 +820,7 @@ pub(super) fn check_scripts(
                     .value(digest)
                     .detail(format!(
                         "not pinned, and loads because the plugin profile is {}",
-                        profile.as_str()
+                        ai6_diptel::word_of(&profile)
                     )),
                 );
                 accepted.push(Accepted {
@@ -844,7 +844,7 @@ pub(super) fn check_scripts(
                     .value(digest)
                     .detail(format!(
                         "not accepted by its pin ({why}), and loads because the plugin profile is {}",
-                        profile.as_str()
+                        ai6_diptel::word_of(&profile)
                     )),
                 );
                 accepted.push(Accepted {

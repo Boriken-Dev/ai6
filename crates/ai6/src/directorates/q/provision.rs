@@ -724,6 +724,8 @@ fn os_name(uname: &str) -> String {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "kebab-case")]
 pub enum StepStatus {
     /// Already as declared; nothing was done.
     Ok,
@@ -733,18 +735,6 @@ pub enum StepStatus {
     WouldChange,
     /// It is not as declared and could not be made so.
     Failed,
-}
-
-impl StepStatus {
-    /// The name printed for the step.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Ok => "ok",
-            Self::Changed => "changed",
-            Self::WouldChange => "would-change",
-            Self::Failed => "failed",
-        }
-    }
 }
 
 /// One provisioning step and what it did.
@@ -1354,5 +1344,25 @@ mod tests {
             ..runs
         };
         assert!(probe_resources(&client, &windows, &ProvisionLimits::default()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn step_status_vocabulary() {
+        for (variant, word) in [
+            (StepStatus::Ok, "ok"),
+            (StepStatus::Changed, "changed"),
+            (StepStatus::WouldChange, "would-change"),
+            (StepStatus::Failed, "failed"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<StepStatus>(word), Some(variant));
+        }
+        assert_eq!(from_word::<StepStatus>("unknown-word"), None);
     }
 }

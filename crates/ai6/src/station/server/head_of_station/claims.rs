@@ -52,7 +52,7 @@ fn not_stalled(
         (MissionState::Working, None, _) => "it has no Run here that can be judged".to_owned(),
         (other, _, _) => format!(
             "it is {}: it waits on someone or has ended, which is not a stall",
-            other.as_str()
+            ai6_diptel::word_of(&other)
         ),
     })
 }
@@ -122,7 +122,7 @@ pub(super) fn surrender(
         .and_then(|missions| missions.get(mission_id).map(|mission| mission.state));
     Ok(Surrendered {
         mission: mission_id.to_owned(),
-        state: now.unwrap_or(mission.state).as_str().to_owned(),
+        state: ai6_diptel::word_of(&now.unwrap_or(mission.state)),
         quiet_secs: quiet.map(|quiet| quiet.as_secs()),
     })
 }

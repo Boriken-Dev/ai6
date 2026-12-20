@@ -39,7 +39,7 @@ fn rolled_over_reason(rollover: &WorkspaceRollover) -> String {
     format!(
         "its kept safe house {} could not be re-attached ({}: {}); it held {} reported change(s) and is {left}; this Run works in {}",
         rollover.abandoned,
-        rollover.cause.as_str(),
+        ai6_diptel::word_of(&rollover.cause),
         rollover.reason,
         rollover.changes,
         rollover.now

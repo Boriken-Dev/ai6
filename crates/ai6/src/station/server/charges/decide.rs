@@ -311,12 +311,12 @@ impl DecisionDesk {
                             "{wanted}: its finding was {} ({}), so it is not fresh coverage; \
                              read it back for this Run",
                             freshness.says(),
-                            found.result.as_str()
+                            ai6_diptel::word_of(&found.result)
                         ));
                     } else if matches!(found.result, ProbeResult::Missing | ProbeResult::Failed) {
                         open.push(format!(
                             "{wanted}: {} ({})",
-                            found.result.as_str(),
+                            ai6_diptel::word_of(&found.result),
                             found.detail
                         ));
                     }
@@ -585,7 +585,7 @@ fn item_row(report: &Report) -> ItemRow<'_> {
         item: item.map(|item| item.id.as_str()),
         url: item.and_then(|item| item.url.as_deref()),
         title: &report.title,
-        state: report.state.as_str(),
+        state: report.state,
         decision: report
             .assessment
             .as_ref()
@@ -661,7 +661,7 @@ struct ItemRow<'a> {
     item: Option<&'a str>,
     url: Option<&'a str>,
     title: &'a str,
-    state: &'a str,
+    state: ReportState,
     decision: Option<&'a str>,
     filed: f64,
     changed: f64,

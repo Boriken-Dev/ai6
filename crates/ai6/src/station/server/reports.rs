@@ -328,14 +328,14 @@ pub(super) enum Written {
         filed: bool,
         id: String,
         scope: String,
-        state: &'static str,
+        state: ReportState,
         revision: u64,
     },
     Proposed {
         filed: bool,
         id: String,
         scope: String,
-        state: &'static str,
+        state: ReportState,
         note: &'static str,
     },
 }
@@ -346,7 +346,7 @@ pub(super) struct Forgot {
     status: &'static str,
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    state: Option<&'static str>,
+    state: Option<ReportState>,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<&'static str>,
 }
@@ -356,7 +356,7 @@ pub(super) struct Forgot {
 struct Assessed {
     assessed: Option<String>,
     report: String,
-    state: &'static str,
+    state: ReportState,
     judgement: Option<String>,
     note: &'static str,
 }
@@ -365,7 +365,7 @@ struct Assessed {
 #[derive(Serialize)]
 struct Reopened {
     reopened: String,
-    state: &'static str,
+    state: ReportState,
 }
 
 /// What reading a Report answers.
@@ -818,7 +818,7 @@ impl ReportDesk {
                         .as_ref()
                         .map(|each| each.verdict.as_str().to_owned()),
                     report: assessed.id.clone(),
-                    state: assessed.state.as_str(),
+                    state: assessed.state,
                     judgement: assessed
                         .assessment
                         .as_ref()
@@ -896,14 +896,14 @@ impl ReportDesk {
                     filed: true,
                     id: done.report.id.clone(),
                     scope: done.report.scope.to_string(),
-                    state: done.report.state.as_str(),
+                    state: done.report.state,
                     revision: done.report.revision,
                 }),
                 Ok(KnowledgeOutcome::Proposed(proposal)) => Reply::Done(Written::Proposed {
                     filed: true,
                     id: proposal.id.clone(),
                     scope: proposal.scope.to_string(),
-                    state: proposal.state.as_str(),
+                    state: proposal.state,
                     note: WAITS_FOR_VERDICT,
                 }),
                 Err(refusal) => refused(refusal.to_string()),
@@ -932,7 +932,7 @@ impl ReportDesk {
                 Ok(KnowledgeForgotten::Retired(kept)) => Reply::Done(Forgot {
                     status: "retired",
                     id: kept.id.clone(),
-                    state: Some(kept.state.as_str()),
+                    state: Some(kept.state),
                     note: None,
                 }),
                 Ok(KnowledgeForgotten::Proposed(proposal)) => Reply::Done(Forgot {
@@ -969,7 +969,7 @@ impl ReportDesk {
             ) {
                 Ok(opened) => Reply::Done(Reopened {
                     reopened: opened.id.clone(),
-                    state: opened.state.as_str(),
+                    state: opened.state,
                 }),
                 Err(error) => refused(store_refusal(&error)),
             }

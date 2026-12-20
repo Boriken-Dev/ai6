@@ -2148,7 +2148,10 @@ async fn runner_command(command: RunnerCommand) -> ExitCode {
                     arguments.extend(["--pins".into(), pins.into()]);
                 }
                 if let Some(profile) = args.pins.plugin_profile {
-                    arguments.extend(["--plugin-profile".into(), profile.as_str().into()]);
+                    arguments.extend([
+                        "--plugin-profile".into(),
+                        ai6_diptel::word_of(&profile).into(),
+                    ]);
                 }
                 let started = std::env::current_exe().and_then(|program| {
                     ai6::station::runner::spawn_detached(
@@ -2750,7 +2753,7 @@ fn provision_command(
     for step in &steps {
         println!(
             "{:<12} {:<18} {}",
-            step.status.as_str(),
+            ai6_diptel::word_of(&step.status),
             step.name,
             step.detail
         );
@@ -2991,7 +2994,7 @@ fn secret_trust_command(
                 .ok_or("the key is no ed25519:HEX key")?;
             let purposes: std::collections::BTreeSet<Purpose> = purposes
                 .iter()
-                .map(|text| match Purpose::parse(text) {
+                .map(|text| match ai6_diptel::from_word::<Purpose>(text) {
                     Some(
                         purpose @ (Purpose::ScopeKeyRecords
                         | Purpose::SecretRequests

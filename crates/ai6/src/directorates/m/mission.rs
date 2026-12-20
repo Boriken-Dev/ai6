@@ -59,6 +59,8 @@ pub struct Deciding {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum MissionState {
     /// Accepted by AI6 and waiting for assignment.
     Queued,
@@ -88,26 +90,6 @@ pub enum MissionState {
     /// Mission was to deliver. It leaves this state only by a decision: done, redispatched as
     /// the next run, or failed.
     Verifying,
-}
-
-impl MissionState {
-    /// The state as Universal Exports and its clients spell it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Queued => "queued",
-            Self::Working => "working",
-            Self::Blocked => "blocked",
-            Self::Stalled => "stalled",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Blown => "blown",
-            Self::Abandoned => "abandoned",
-            Self::Parked => "parked",
-            Self::Quarantined => "quarantined",
-            Self::Held => "held",
-            Self::Verifying => "verifying",
-        }
-    }
 }
 
 /// The pool account a provider limit parked a Mission on, and the model it needs room for.
@@ -1841,5 +1823,33 @@ mod tests {
         let reopened = MissionStore::open(&path).unwrap();
         let hold = reopened.operation("held-1").unwrap().run.unwrap();
         assert_eq!((hold.id.as_str(), hold.number, hold.fence), ("s-1", 2, 7));
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn mission_state_vocabulary() {
+        for (variant, word) in [
+            (MissionState::Queued, "queued"),
+            (MissionState::Working, "working"),
+            (MissionState::Blocked, "blocked"),
+            (MissionState::Stalled, "stalled"),
+            (MissionState::Done, "done"),
+            (MissionState::Failed, "failed"),
+            (MissionState::Blown, "blown"),
+            (MissionState::Abandoned, "abandoned"),
+            (MissionState::Parked, "parked"),
+            (MissionState::Quarantined, "quarantined"),
+            (MissionState::Held, "held"),
+            (MissionState::Verifying, "verifying"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<MissionState>(word), Some(variant));
+        }
+        assert_eq!(from_word::<MissionState>("unknown-word"), None);
     }
 }

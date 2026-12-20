@@ -101,9 +101,9 @@ pub(crate) async fn run(
 fn print_review(review: &ReviewView) {
     println!(
         "{}\t{}\t{}\titeration {}\tround {}\tsent back {}\tturns {}\ttokens {}",
-        review.gate.as_str(),
+        ai6_diptel::word_of(&review.gate),
         plain(&review.policy),
-        review.status.as_str(),
+        ai6_diptel::word_of(&review.status),
         review.iteration,
         review.round,
         review.sent_back,
@@ -143,7 +143,7 @@ fn print_review(review: &ReviewView) {
             vote.round,
             plain(&vote.agent),
             if vote.arbiter { " (arbiter)" } else { "" },
-            vote.vote.as_str(),
+            ai6_diptel::word_of(&vote.vote),
             vote.weight,
             plain(&vote.model),
             reasons,

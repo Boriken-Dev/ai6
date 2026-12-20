@@ -1717,7 +1717,7 @@ fn restrictions_column(restrictions: &[ai6::Restriction]) -> String {
     }
     restrictions
         .iter()
-        .map(|restriction| restriction.as_str())
+        .map(ai6_diptel::word_of)
         .collect::<Vec<_>>()
         .join(",")
 }
@@ -2642,7 +2642,7 @@ async fn run() -> Result<(), String> {
                 "{} run {}: {} by {}",
                 plain(&given.mission_id),
                 given.number,
-                given.verdict.verdict.as_str(),
+                ai6_diptel::word_of(&given.verdict.verdict),
                 plain(&given.verdict.by)
             );
         }
@@ -3575,7 +3575,7 @@ fn print_verification(attempt: &MissionRun, since: Option<f64>) {
     {
         println!(
             "RECOMMENDED\t{}\t{}\t{}",
-            advice.verdict.as_str(),
+            ai6_diptel::word_of(&advice.verdict),
             plain(&advice.by),
             plain(advice.note.as_deref().unwrap_or(""))
         );
@@ -3616,7 +3616,7 @@ fn print_verification(attempt: &MissionRun, since: Option<f64>) {
             println!(
                 "{}\t{}\t{}\t{}\t{collected}\t{freshness}",
                 plain(&found.deliverable.to_string()),
-                found.result.as_str(),
+                ai6_diptel::word_of(&found.result),
                 plain(&found.detail),
                 plain(found.run.as_deref().unwrap_or("-")),
             );
@@ -6377,7 +6377,7 @@ fn print_workspace(workspace: &WorkspaceNotes) {
     if let Some(rollover) = &workspace.rolled_over {
         println!(
             "WORKSPACE\trolled-over\t{}\t{}\t{} change(s)\t{}\t{}\t{}",
-            rollover.cause.as_str(),
+            ai6_diptel::word_of(&rollover.cause),
             plain(&rollover.abandoned),
             rollover.changes,
             if rollover.kept { "kept" } else { "gone" },
@@ -6442,7 +6442,7 @@ fn print_mission(mission: &BoardMission) {
             if let Some(verdict) = &run.verdict {
                 println!(
                     "VERDICT\t{}\t{}\t{}",
-                    verdict.verdict.as_str(),
+                    ai6_diptel::word_of(&verdict.verdict),
                     plain(&verdict.by),
                     plain(verdict.note.as_deref().unwrap_or("-"))
                 );

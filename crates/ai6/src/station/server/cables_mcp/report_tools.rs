@@ -276,7 +276,7 @@ impl FileReportArgs {
             kind: self.kind,
             severity: self
                 .severity
-                .or_else(|| worst.map(|severity| severity.as_str().to_owned())),
+                .or_else(|| worst.map(|severity| ai6_diptel::word_of(&severity))),
             priority: self.priority,
             deadline: self.deadline,
             information_from: self.information_from,

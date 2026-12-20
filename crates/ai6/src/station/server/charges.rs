@@ -1008,7 +1008,7 @@ fn stalled_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
                         mission: id.clone(),
                         operation: mission.operation_id,
                         agent: mission.agent_id,
-                        state: mission.state.as_str(),
+                        state: mission.state,
                         quiet_secs: quiet.map(|quiet| quiet.as_secs()),
                         tool: "surrender_claim",
                     }),

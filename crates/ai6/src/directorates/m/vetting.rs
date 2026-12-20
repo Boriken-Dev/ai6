@@ -45,6 +45,8 @@ pub const REVIEW_SOURCE: &str = "ai6-vetting";
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum FindingKind {
     /// The brief is empty of visible text or larger than the Operation accepts. Refused.
     Malformed,
@@ -74,19 +76,6 @@ impl FindingKind {
         Self::Review,
         Self::Landed,
     ];
-
-    /// The wire spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Malformed => "malformed",
-            Self::Duplicate => "duplicate",
-            Self::Rate => "rate",
-            Self::Budget => "budget",
-            Self::Screening => "screening",
-            Self::Review => "review",
-            Self::Landed => "landed",
-        }
-    }
 }
 
 /// One thing a check found.
@@ -196,7 +185,7 @@ impl Vetting {
     pub fn summary(&self) -> String {
         self.kinds()
             .into_iter()
-            .map(FindingKind::as_str)
+            .map(|kind| ai6_diptel::word_of(&kind))
             .collect::<Vec<_>>()
             .join(",")
     }
@@ -2044,5 +2033,28 @@ mod tests {
             assert!(table(bad).is_err(), "{bad}");
         }
         assert!(read(serde_json::json!("maybe")).is_err());
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn finding_kind_vocabulary() {
+        for (variant, word) in [
+            (FindingKind::Malformed, "malformed"),
+            (FindingKind::Duplicate, "duplicate"),
+            (FindingKind::Rate, "rate"),
+            (FindingKind::Budget, "budget"),
+            (FindingKind::Screening, "screening"),
+            (FindingKind::Review, "review"),
+            (FindingKind::Landed, "landed"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<FindingKind>(word), Some(variant));
+        }
+        assert_eq!(from_word::<FindingKind>("unknown-word"), None);
     }
 }

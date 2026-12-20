@@ -174,7 +174,7 @@ pub(crate) fn settle(
     match registry.decide_approval(&link.operation, &request.id, &ruling) {
         Ok(_) => note(
             "decision",
-            format!("{} {}", ruling.decision.as_str(), request.id),
+            format!("{} {}", ai6_diptel::word_of(&ruling.decision), request.id),
         ),
         Err(error) => {
             tracing::warn!(%error, "tracker decision on {item} not applied");

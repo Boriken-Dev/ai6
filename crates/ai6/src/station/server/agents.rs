@@ -556,7 +556,7 @@ pub(super) fn count_mission(state: &DaemonState, mission_id: &str, attempt: u32)
         agent,
         mission.operation_id.as_deref(),
         outcome,
-        format!("{mission_id}#{attempt}#{}", outcome.as_str()),
+        format!("{mission_id}#{attempt}#{}", ai6_diptel::word_of(&outcome)),
         launched,
     );
 }
@@ -608,7 +608,7 @@ pub(super) fn count(
     if let Err(error) = state.intake.record_agent_outcome(&report) {
         tracing::info!(
             "{} of Agent {agent:?} was not counted: {error}",
-            outcome.as_str()
+            ai6_diptel::word_of(&outcome)
         );
     }
 }

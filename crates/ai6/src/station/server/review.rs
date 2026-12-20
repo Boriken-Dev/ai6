@@ -352,7 +352,7 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
             mission_id,
             "ignored",
             &[
-                (TimelineDetailKey::Gate, gate.as_str().to_owned()),
+                (TimelineDetailKey::Gate, ai6_diptel::word_of(&gate)),
                 (TimelineDetailKey::Named, text(state, &ignored.named)),
                 (TimelineDetailKey::Why, text(state, &ignored.why)),
             ],
@@ -390,7 +390,7 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
             mission_id,
             "weakened",
             &[
-                (TimelineDetailKey::Gate, gate.as_str().to_owned()),
+                (TimelineDetailKey::Gate, ai6_diptel::word_of(&gate)),
                 (TimelineDetailKey::From, text(state, weakens)),
                 (TimelineDetailKey::To, text(state, chosen)),
                 (TimelineDetailKey::By, text(state, &by)),
@@ -411,7 +411,7 @@ fn note_refusal(state: &DaemonState, mission: &Mission, gate: ReviewGate, why: &
         mission_id,
         "waiting",
         &[
-            (TimelineDetailKey::Gate, gate.as_str().to_owned()),
+            (TimelineDetailKey::Gate, ai6_diptel::word_of(&gate)),
             (TimelineDetailKey::Why, text(state, why)),
         ],
     );
@@ -1086,7 +1086,7 @@ fn record_vote(state: &DaemonState, target: &PanelTarget, mission: &Mission, ans
                     weighed,
                     (TimelineDetailKey::Round, target.round.to_string()),
                     (TimelineDetailKey::Iteration, target.iteration.to_string()),
-                    (TimelineDetailKey::Vote, answer_vote.as_str().to_owned()),
+                    (TimelineDetailKey::Vote, ai6_diptel::word_of(&answer_vote)),
                     (TimelineDetailKey::Reasons, self::text(state, &joined)),
                 ],
             );
@@ -1102,7 +1102,7 @@ fn record_vote(state: &DaemonState, target: &PanelTarget, mission: &Mission, ans
                     target.iteration,
                     target.round,
                     target.seat,
-                    answer_vote.as_str()
+                    ai6_diptel::word_of(&answer_vote)
                 ),
                 now.max(1.0),
             );
@@ -1150,7 +1150,7 @@ pub(super) fn reviewer_ended(state: &DaemonState, lease: &Lease, mission: &Missi
             );
         }
     }
-    let state_name = mission.state.as_str();
+    let state_name = ai6_diptel::word_of(&mission.state);
     record_vote(
         state,
         &target,
@@ -1197,7 +1197,7 @@ fn sweep_reviewers(state: &DaemonState) -> Vec<String> {
         }
         match mission.state {
             MissionState::Stalled | MissionState::Quarantined => {
-                let why = format!("its turn is {}", mission.state.as_str());
+                let why = format!("its turn is {}", ai6_diptel::word_of(&mission.state));
                 record_vote(
                     state,
                     &target,
@@ -1681,7 +1681,7 @@ fn record(
     details: &[(TimelineDetailKey, String)],
 ) {
     let mut all = vec![
-        (TimelineDetailKey::Gate, review.gate.as_str().to_owned()),
+        (TimelineDetailKey::Gate, ai6_diptel::word_of(&review.gate)),
         (TimelineDetailKey::Iteration, review.iteration.to_string()),
     ];
     all.extend(details.iter().cloned());

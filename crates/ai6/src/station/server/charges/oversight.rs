@@ -162,7 +162,7 @@ struct RequestRow<'a> {
 struct StatusRow<'a> {
     #[serde(flatten)]
     request: RequestRow<'a>,
-    decision: Option<&'a str>,
+    decision: Option<crate::directorates::registry::approvals::Decision>,
     #[serde(skip_serializing_if = "Option::is_none")]
     signer: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -425,7 +425,7 @@ fn status_row(status: &ApprovalStatus) -> StatusRow<'_> {
         },
         ApprovalStatus::Decided(approval) => StatusRow {
             request: request_row(&approval.request),
-            decision: Some(approval.decision.as_str()),
+            decision: Some(approval.decision),
             signer: Some(&approval.signer),
             at: Some(approval.at),
         },

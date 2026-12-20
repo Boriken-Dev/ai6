@@ -558,21 +558,21 @@ pub(crate) struct ControlOutcome {
     /// `applied` or `rejected`.
     pub(crate) outcome: &'static str,
     /// The Mission's state afterwards, when the Station has the Mission.
-    pub(crate) state: Option<&'static str>,
+    pub(crate) state: Option<String>,
     /// Why a control was rejected; AI6's own wording, never provider or Agent text.
     pub(crate) reason: Option<String>,
 }
 
 impl ControlOutcome {
-    pub(crate) fn applied(state: &'static str) -> Self {
+    pub(crate) fn applied(state: impl Into<String>) -> Self {
         Self {
             outcome: "applied",
-            state: Some(state),
+            state: Some(state.into()),
             reason: None,
         }
     }
 
-    pub(crate) fn rejected(state: Option<&'static str>, reason: impl Into<String>) -> Self {
+    pub(crate) fn rejected(state: Option<String>, reason: impl Into<String>) -> Self {
         Self {
             outcome: "rejected",
             state,
@@ -1012,7 +1012,7 @@ fn report_control(link: &ControlLink, control_id: &ControlId, outcome: &ControlO
             .send_json(ControlReport::new(
                 link.station.as_str(),
                 outcome.outcome,
-                outcome.state.map(str::to_owned),
+                outcome.state.clone(),
                 outcome.reason.clone(),
             ));
         // Universal Exports refuses a report for a control it finished or forgot; retrying
@@ -1450,12 +1450,7 @@ fn carry_control(station: &str, controls: &ControlSlot, frame: &[u8]) -> Control
     let outcome = outcome
         .blocking_recv()
         .unwrap_or_else(|_| ControlOutcome::rejected(None, "the Station is stopping"));
-    ControlReport::new(
-        station,
-        outcome.outcome,
-        outcome.state.map(str::to_owned),
-        outcome.reason,
-    )
+    ControlReport::new(station, outcome.outcome, outcome.state, outcome.reason)
 }
 
 /// Why an event did not go out.

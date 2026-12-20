@@ -38,6 +38,8 @@ const DAY_SECS: f64 = 86_400.0;
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum Judgment {
     /// The Mission finished: for the Agent.
     Done,
@@ -84,25 +86,6 @@ impl Judgment {
         Self::Running,
         Self::Unrecorded,
     ];
-
-    /// The wire spelling.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Blown => "blown",
-            Self::Stalled => "stalled",
-            Self::Disputed => "disputed",
-            Self::WaitingOnPerson => "waiting_on_person",
-            Self::BudgetStop => "budget_stop",
-            Self::Parked => "parked",
-            Self::Lost => "lost",
-            Self::HandedOff => "handed_off",
-            Self::Withdrawn => "withdrawn",
-            Self::Running => "running",
-            Self::Unrecorded => "unrecorded",
-        }
-    }
 
     /// Whether the outcome is plausibly the Agent's own, so it is judged.
     pub fn is_judged(self) -> bool {
@@ -947,5 +930,34 @@ mod tests {
             crate::directorates::m::records::from_toml::<ScorecardDefinition>("days = 7\n")
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod vocabulary_tests {
+    use super::*;
+    use ai6_diptel::{from_word, word_of};
+
+    #[test]
+    fn judgment_vocabulary() {
+        for (variant, word) in [
+            (Judgment::Done, "done"),
+            (Judgment::Failed, "failed"),
+            (Judgment::Blown, "blown"),
+            (Judgment::Stalled, "stalled"),
+            (Judgment::Disputed, "disputed"),
+            (Judgment::WaitingOnPerson, "waiting_on_person"),
+            (Judgment::BudgetStop, "budget_stop"),
+            (Judgment::Parked, "parked"),
+            (Judgment::Lost, "lost"),
+            (Judgment::HandedOff, "handed_off"),
+            (Judgment::Withdrawn, "withdrawn"),
+            (Judgment::Running, "running"),
+            (Judgment::Unrecorded, "unrecorded"),
+        ] {
+            assert_eq!(word_of(&variant), word);
+            assert_eq!(from_word::<Judgment>(word), Some(variant));
+        }
+        assert_eq!(from_word::<Judgment>("unknown-word"), None);
     }
 }
