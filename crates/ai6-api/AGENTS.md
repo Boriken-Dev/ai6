@@ -4,11 +4,13 @@ Provider kinds as Guatiao traits and the values their slots carry. `#![forbid(un
 Depends on `guatiao` (feature `provider`), `coqui-acp-api`, `coqui-builder`, `serde` and `serde_json`.
 
 Features: `handler-terminal` (adds `coqui-acp-harness` and the `handler_terminal` module), `test-support`
-(`OpaqueJson::of(serde_json::Value)` and `OpaqueJson::json()`, for a test that writes JSON by hand).
+(`OpaqueJson::of(serde_json::Value)` and `OpaqueJson::json()`, for a test that writes JSON by hand), `source-http`
+(adds `ureq`, `url` and the `source_http` module; `ai6`'s `http` feature turns it on).
 
 | Module | Kind (`name =`) | Items |
 | --- | --- | --- |
 | `source` | `ai6_source` | `Source`, `SourceItem`, `SourcePoll`, `SourceBatch` |
+| `source_http` (feature `source-http`) | | `SourceHttp`, `Vendor`, `Response`, `read_json`, `next_link`, `encode_segment`, `retry_wait`, `header`, `failure` |
 | `tracker` | `ai6_tracker` | `Tracker`, `TrackerCapabilities`, `TrackerIssue`, `Reply*`, `Tracker*`, `Source*` read types |
 | `safehouse` | `ai6_safehouse`, `ai6_safehouse_run` | `SafeHouseProvider`, `SafeHouseRun`, `SafeHouseSpec` and the values of its slots |
 | `account` | `ai6_account_provider`, `ai6_account_host`, `ai6_egress` | `Ai6AccountProvider`, `AccountHost`, `Egress`, `NativeAccountProvider`, `NoAccountHost`, `AccountHostContext`, `HttpRequest`, `HttpResponse`, `HttpHeader` |
@@ -19,6 +21,16 @@ Features: `handler-terminal` (adds `coqui-acp-harness` and the `handler_terminal
 The `Terminal` provider kind (`ai6_terminal`), which starts a `Spec` and answers a `TerminalRun`, stays in `ai6`
 (`ai6::directorates::q::terminal`), which re-exports everything above that is a terminal item, `Limit`, `OpaqueJson`
 and `TerminalOutputLimits` at the paths they always had.
+
+`source_http` is the HTTP layer of the GitHub, GitLab and Jira Sources (`ai6::source_http`). A provider builds a
+`SourceHttp::new(agent, Vendor { name, user_agent, default_wait_secs, remaining_header, reset_header })` from the agent it
+made from the system's network. `send(method, url, query, headers, body)` answers whatever status came (the body is
+serialized as JSON); `rate_limited(headers)` records a 429's wait (its `Retry-After` seconds, else the vendor's
+`default_wait_secs`, at least 1) and `take_rate_limit()` hands it to the poll once; `quota_exhausted` and `quota_reset` read
+the vendor's quota headers. `read_json::<T>(response)` decodes a typed body, `next_link(header)` returns the first `rel`
+containing `next` of an RFC 8288 `Link` header (commas inside targets and quoted parameters, a `rel` listing several
+relations, quoted or bare), `encode_segment` percent-encodes a path segment. The vendor's status texts and pagination
+scheme stay in the provider.
 
 `handler_terminal` is the terminal a Claude Code or Codex handler starts its harness through, one JSON value per
 line. `TerminalSpawn { terminal: Object<dyn AgentTerminal>, environment, limits: TerminalOutputLimits, link:
