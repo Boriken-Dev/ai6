@@ -177,22 +177,28 @@ async fn audit(
     blocking(move || registry.record_audit(&record)).await
 }
 
+/// Every Station the Registry knows, by ID.
+async fn known_stations(gateway: &Gateway) -> Result<Vec<String>, ApiError> {
+    let registry = registry_of(gateway)?;
+    let mut ids: Vec<String> = blocking(move || {
+        registry.stations(Duration::MAX).map(|all| {
+            all.iter()
+                .map(|station| station.station().to_owned())
+                .collect()
+        })
+    })
+    .await?;
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
 /// The Stations a grant to `scope` touches, each of which the person must hold `action` on.
 async fn stations_of(gateway: &Gateway, scope: &NodeScope) -> Result<Vec<String>, ApiError> {
     match scope {
         NodeScope::Station(id) => Ok(vec![id.clone()]),
         NodeScope::Every => {
-            let registry = registry_of(gateway)?;
-            let mut ids: Vec<String> = blocking(move || {
-                registry.stations(Duration::MAX).map(|all| {
-                    all.iter()
-                        .map(|station| station.station().to_owned())
-                        .collect()
-                })
-            })
-            .await?;
-            ids.sort();
-            ids.dedup();
+            let ids = known_stations(gateway).await?;
             if ids.is_empty() {
                 return Err(ApiError::refused(
                     StatusCode::CONFLICT,
@@ -705,6 +711,190 @@ impl HostChecks {
             }
         });
     }
+}
+
+/// A Station that is to place work on another Station's host, and the host.
+type Wanted = (String, String);
+
+/// What the grants made for the Theater `key` of `scope` are issued by.
+fn theater_issuer(scope: &ai6::ConfigScope, key: &str) -> String {
+    match scope {
+        ai6::ConfigScope::Station(station) => format!("theater:{key}@{station}"),
+        _ => format!("theater:{key}"),
+    }
+}
+
+/// The grants a Theater record asks of the nodes: `(host, Station)` for each Station that manages
+/// the Theater when its `access` names another Station's host (every Station of the Registry, for a
+/// Theater of every Station; the host's own is left out). `definition` is none for a record being
+/// removed, which asks for none.
+pub(crate) async fn theater_wants(
+    gateway: &Gateway,
+    scope: &ai6::ConfigScope,
+    key: &str,
+    definition: Option<&ai6::StoredRecord>,
+) -> Result<Vec<Wanted>, ApiError> {
+    let Some(host) =
+        definition.and_then(|definition| ai6::Theaters::host_station_of(key, definition.value()))
+    else {
+        return Ok(Vec::new());
+    };
+    let managing = match scope {
+        ai6::ConfigScope::Station(station) => vec![station.clone()],
+        _ => known_stations(gateway).await?,
+    };
+    Ok(managing
+        .into_iter()
+        .filter(|station| *station != host)
+        .map(|station| (host.clone(), station))
+        .collect())
+}
+
+/// Holds `station.host.grant` on every host `wanted` names, and what the policy in force says of
+/// the grant a Theater makes does not refuse it; or the refusal.
+pub(crate) async fn may_grant_theater(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    wanted: &[Wanted],
+) -> Result<(), ApiError> {
+    let mut hosts: Vec<&String> = wanted.iter().map(|(host, _)| host).collect();
+    hosts.sort();
+    hosts.dedup();
+    for host in hosts {
+        authorize_resource_action(
+            gateway,
+            person.clone(),
+            format!("station:{host}"),
+            "station.host.grant",
+        )
+        .await?;
+    }
+    if !wanted.is_empty() {
+        judged(gateway, &gateway.config.unex().gateway.theater_grant).await?;
+    }
+    Ok(())
+}
+
+/// Makes the node grants the Theater `key` of `scope` asks for, signed, and takes away the ones it
+/// made before and no longer asks for (the Theater was removed, or now names another host or none).
+/// Each is audited first. A grant that could not be made or taken away is a sentence in what comes
+/// back, never a failure of the write that was already stored.
+pub(crate) async fn reconcile_theater(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    scope: &ai6::ConfigScope,
+    key: &str,
+    wanted: &[Wanted],
+) -> Vec<String> {
+    match reconcile(gateway, person, scope, key, wanted).await {
+        Ok(notes) => notes,
+        Err(error) => vec![format!(
+            "the grants for Theater {key} on another Station's host were not brought up to date: {}",
+            error.message
+        )],
+    }
+}
+
+async fn reconcile(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    scope: &ai6::ConfigScope,
+    key: &str,
+    wanted: &[Wanted],
+) -> Result<Vec<String>, ApiError> {
+    let issuer = theater_issuer(scope, key);
+    let registry = registry_of(gateway)?;
+    let held = {
+        let (registry, issuer) = (registry.clone(), issuer.clone());
+        blocking(move || {
+            Ok(registry
+                .node_grants()?
+                .into_iter()
+                .filter(|grant| grant.issued_by == issuer)
+                .collect::<Vec<_>>())
+        })
+        .await?
+    };
+    let names = |grant: &NodeGrant| match (&grant.node, &grant.subject) {
+        (NodeScope::Station(host), NodeSubject::Station(station)) => {
+            Some((host.clone(), station.clone()))
+        }
+        _ => None,
+    };
+    let now = unix_timestamp()?;
+    let mut notes = Vec::new();
+    for grant in &held {
+        if names(grant).is_some_and(|pair| wanted.contains(&pair)) {
+            continue;
+        }
+        let host = match &grant.node {
+            NodeScope::Station(host) => host.clone(),
+            NodeScope::Every => String::new(),
+        };
+        audit(
+            gateway,
+            person,
+            &format!("station:{host}"),
+            "station.host.revoke",
+            &format!(
+                "{}: {} to {}, for Theater {key}",
+                grant.id,
+                grant.allow.join(","),
+                grant.subject
+            ),
+        )
+        .await?;
+        let (registry, id, by) = (
+            registry.clone(),
+            grant.id.clone(),
+            format!("person:{}", person.id),
+        );
+        let sealer = sealer_of(gateway)?;
+        blocking(move || registry.revoke_node_grant(&id, &by, now, Some(&sealer))).await?;
+        notes.push(format!("took away grant {} (Theater {key})", grant.id));
+    }
+    let limits = gateway.config.unex().gateway.clone();
+    for (host, station) in wanted {
+        if held
+            .iter()
+            .filter_map(names)
+            .any(|pair| pair == (host.clone(), station.clone()))
+        {
+            continue;
+        }
+        let id = format!("theater-{key}-{station}-{}", Uuid::new_v4().simple());
+        let mut grant = NodeGrant::new(
+            &id,
+            NodeScope::Station(host.clone()),
+            NodeSubject::Station(station.clone()),
+            limits.theater_grant.clone(),
+            issuer.clone(),
+            now,
+        );
+        grant.fs_roots = limits.theater_grant_roots.clone();
+        let grant = seal(grant, &sealer_of(gateway)?, now).map_err(|why| signing_failed(&why))?;
+        audit(
+            gateway,
+            person,
+            &format!("station:{host}"),
+            "station.host.grant",
+            &format!(
+                "{id}: {} to station:{station} on station:{host}, for Theater {key}",
+                grant.allow.join(",")
+            ),
+        )
+        .await?;
+        let (registry, made) = (registry.clone(), grant);
+        if blocking(move || registry.put_node_grant_once(&made)).await? {
+            notes.push(format!(
+                "granted station:{station} {id} on station:{host} (Theater {key})"
+            ));
+        }
+    }
+    if let Err(error) = refresh_answers(gateway).await {
+        tracing::warn!(status = %error.status, "the answers of who may reach a Station host were not refreshed");
+    }
+    Ok(notes)
 }
 
 #[cfg(test)]

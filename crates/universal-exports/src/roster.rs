@@ -1406,6 +1406,17 @@ pub(crate) async fn put_record(
         })
         .into_response());
     }
+    // A Theater on another Station's host is reached through that host's node, which grants the Stations
+    // that manage the Theater what they need there: the person must be able to make that grant, and the
+    // policy in force must not refuse it, before anything is stored.
+    let wanted = if record == ConfigRecord::Theater {
+        let wanted =
+            crate::node_grants::theater_wants(&gateway, &scope, &key, Some(&definition)).await?;
+        crate::node_grants::may_grant_theater(&gateway, &person, &wanted).await?;
+        wanted
+    } else {
+        Vec::new()
+    };
     // A credential a pool allows written in its record is moved into a Registry secret: the Stations are asked
     // before anything is stored, and a write nobody can be asked for is refused.
     let mut moved = None;
@@ -1451,6 +1462,7 @@ pub(crate) async fn put_record(
     let (reverting, reverting_scope) = (source.clone(), scope.clone());
     let expected = expected_revision(&headers);
     let pool_key = key.clone();
+    let theater_key = key.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
         // What an `assistant` record redirects is told against the settings in force just
@@ -1574,6 +1586,18 @@ pub(crate) async fn put_record(
         let mut changes = changes;
         changes.extend(notes);
         changes.extend(seeding_notes);
+        if record == ConfigRecord::Theater {
+            changes.extend(
+                crate::node_grants::reconcile_theater(
+                    &gateway,
+                    &person,
+                    &reverting_scope,
+                    &theater_key,
+                    &wanted,
+                )
+                .await,
+            );
+        }
         changes
     } else {
         changes
@@ -1731,6 +1755,19 @@ pub(crate) async fn remove_record(
             if record == ConfigRecord::Pool {
                 crate::inline_seal::after_write(&retiring, &retiring_scope, &retiring_key).await;
             }
+            let mut changes = ceilings.clone();
+            if record == ConfigRecord::Theater {
+                changes.extend(
+                    crate::node_grants::reconcile_theater(
+                        &gateway,
+                        &person,
+                        &retiring_scope,
+                        &retiring_key,
+                        &[],
+                    )
+                    .await,
+                );
+            }
             let ceilings_target = target.clone();
             let target = if names.is_empty() {
                 target
@@ -1745,7 +1782,7 @@ pub(crate) async fn remove_record(
                 Ok(Some(revision)),
                 "roster.remove",
                 Vec::new(),
-                ceilings.clone(),
+                changes,
                 Vec::new(),
             )
             .await?;

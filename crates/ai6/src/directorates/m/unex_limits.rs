@@ -271,6 +271,17 @@ pub struct UnexGatewayLimits {
     #[map(default = UnexGatewayLimits::default().host_acts_waiting)]
     #[builder(rank = "descending")]
     pub host_acts_waiting: Limit,
+    /// The Bohío permissions the gateway grants, on the node of another Station's host, to each Station
+    /// that manages a Theater whose `access` names that host (`access = { station = "<id>" }`),
+    /// written when the Theater is stored and taken away when it is removed or changes. An exec or a
+    /// shell is judged by the policy in force as a grant a person makes is.
+    #[schema(title = "Permissions of a Station on a Theater's host")]
+    #[map(default = UnexGatewayLimits::default().theater_grant)]
+    pub theater_grant: Vec<String>,
+    /// The directories the file operations of those grants reach.
+    #[schema(title = "Directories of a Station on a Theater's host")]
+    #[map(default = UnexGatewayLimits::default().theater_grant_roots)]
+    pub theater_grant_roots: Vec<String>,
     /// Attach tokens, connection tickets and socket opens one client address may try in a
     /// `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try
     /// past it is refused with a wait, whatever it names.
@@ -327,6 +338,10 @@ impl Default for UnexGatewayLimits {
             host_keys_per_person: 8,
             host_act_wait: Seconds::new(180),
             host_acts_waiting: Limit::at(16),
+            theater_grant: ["info", "fs.read", "fs.write", "exec", "shell"]
+                .map(str::to_owned)
+                .to_vec(),
+            theater_grant_roots: vec!["/".to_owned()],
             attach_tries: 60,
             mcp_requests_per_minute: None,
         }

@@ -979,6 +979,17 @@ impl Theaters {
         Self::from_value(&document.into())
     }
 
+    /// The Station whose host the `[theater.<id>]` record `value` reaches
+    /// (`access = { station = "<id>" }`); none for any other access, or a record that is not a
+    /// Theater.
+    #[must_use]
+    pub fn host_station_of(id: &str, value: &guatiao::Value) -> Option<String> {
+        match Self::from_record_value(id, value).ok()?.access {
+            TheaterAccess::Station(station) => Some(station),
+            _ => None,
+        }
+    }
+
     /// Reads one `[theater.<id>]` record `value` for policy evaluation.
     pub(crate) fn from_record_value(
         id: &str,

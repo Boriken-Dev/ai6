@@ -534,3 +534,169 @@ async fn a_grant_keeps_the_forward_rules_it_was_made_with() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(served.registry.node_grants().unwrap().len(), 1);
 }
+
+/// Who may write a Theater record besides what [`ROLES`] says: the operator, and the viewer who
+/// holds no right to grant on the host.
+const THEATER_ROLES: &str = r#"
+    [role.theaters]
+    actions = ["config.read", "config.manage"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:theater"
+    role = "theaters"
+
+    [[rule]]
+    subject = "person:viewer-007"
+    scope = "config:theater"
+    role = "theaters"
+"#;
+
+#[cfg(feature = "cli")]
+async fn served_with_theaters() -> (Served, tempfile::TempDir) {
+    let directory = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+    let source: std::sync::Arc<dyn ai6::ConfigProvider> =
+        std::sync::Arc::new(ai6::SqlProvider::open(&location).unwrap());
+    let served = served_configured(
+        &format!("{ROLES}{THEATER_ROLES}"),
+        Some(source),
+        None,
+        signing,
+    )
+    .await;
+    (served, directory)
+}
+
+fn theater(kind: &str) -> String {
+    format!("/v1/user/roster/theaters/{kind}")
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn configuring_a_theater_on_another_stations_host_writes_the_signed_grant_and_removing_it_takes_it_away()
+ {
+    use ai6::directorates::registry::node_grants::{NodeScope, NodeSubject, Sealed as _};
+    let (served, _directory) = served_with_theaters().await;
+    let (status, body) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::PUT,
+        &theater("lab"),
+        Some(json!({"access": {"station": "worker"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The Station that manages the Theater (every Station but the host, for a Theater of all) holds
+    // the permissions the gateway's setting names, on the host's node, signed.
+    let held = served.registry.node_grants().unwrap();
+    assert_eq!(held.len(), 1, "{held:?}");
+    let grant = &held[0];
+    assert_eq!(grant.node, NodeScope::Station("worker".to_owned()));
+    assert_eq!(grant.subject, NodeSubject::Station("hq".to_owned()));
+    assert_eq!(
+        grant.allow,
+        ["info", "fs.read", "fs.write", "exec", "shell"].map(str::to_owned)
+    );
+    assert_eq!(grant.fs_roots, ["/".to_owned()]);
+    assert_eq!(grant.issued_by, "theater:lab");
+    assert!(grant.seal_of().is_some(), "the grant was written unsigned");
+    assert!(
+        grant.live(now()),
+        "a Theater's grant stands until the Theater changes"
+    );
+    let made = audits(&served, "station.host.grant");
+    assert_eq!(made.len(), 1);
+    assert!(
+        made[0].target.contains("station:hq") && made[0].target.contains("lab"),
+        "{made:?}"
+    );
+
+    // The same Theater written again makes no second grant.
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::PUT,
+        &theater("lab"),
+        Some(json!({"access": {"station": "worker"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(served.registry.node_grants().unwrap().len(), 1);
+
+    // Moved to this host's own access, the Theater needs none.
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::PUT,
+        &theater("lab"),
+        Some(json!({"access": "local"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(served.registry.node_grants().unwrap().is_empty());
+
+    // And removing the Theater takes the grant it made away.
+    let (status, _) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::PUT,
+        &theater("lab"),
+        Some(json!({"access": {"station": "worker"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(served.registry.node_grants().unwrap().len(), 1);
+    let (status, body) = send(
+        &served,
+        &served.operator,
+        reqwest::Method::DELETE,
+        &theater("lab"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(served.registry.node_grants().unwrap().is_empty());
+    assert_eq!(audits(&served, "station.host.revoke").len(), 2);
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn a_theater_on_a_host_whose_grant_the_writer_may_not_make_is_not_stored() {
+    let (served, _directory) = served_with_theaters().await;
+    // The viewer may write Theaters but holds nothing on the host.
+    let (status, body) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::PUT,
+        &theater("lab"),
+        Some(json!({"access": {"station": "worker"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert!(served.registry.node_grants().unwrap().is_empty());
+    let (status, listed) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::GET,
+        "/v1/user/roster/theaters",
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert!(
+        !listed.to_string().contains("lab"),
+        "nothing was stored: {listed}"
+    );
+    // A Theater that needs no grant is the viewer's to write.
+    let (status, _) = send(
+        &served,
+        &served.viewer,
+        reqwest::Method::PUT,
+        &theater("lab"),
+        Some(json!({"access": "local"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(served.registry.node_grants().unwrap().is_empty());
+}

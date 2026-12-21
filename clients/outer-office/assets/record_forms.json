@@ -9264,6 +9264,32 @@
               "description": "Requests for a Station's host that wait for an answer at once through one gateway; a request past it is refused with a wait.",
               "default": 16
             },
+            "theater_grant": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "title": "Permissions of a Station on a Theater's host",
+              "description": "The Bohío permissions the gateway grants, on the node of another Station's host, to each Station that manages a Theater whose `access` names that host (`access = { station = \"<id>\" }`), written when the Theater is stored and taken away when it is removed or changes. An exec or a shell is judged by the policy in force as a grant a person makes is.",
+              "default": [
+                "info",
+                "fs.read",
+                "fs.write",
+                "exec",
+                "shell"
+              ]
+            },
+            "theater_grant_roots": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "title": "Directories of a Station on a Theater's host",
+              "description": "The directories the file operations of those grants reach.",
+              "default": [
+                "/"
+              ]
+            },
             "attach_tries": {
               "type": "integer",
               "minimum": 0,
@@ -9328,6 +9354,16 @@
             "host_keys_per_person": 8,
             "host_act_wait": 180.0,
             "host_acts_waiting": 16,
+            "theater_grant": [
+              "info",
+              "fs.read",
+              "fs.write",
+              "exec",
+              "shell"
+            ],
+            "theater_grant_roots": [
+              "/"
+            ],
             "attach_tries": 60
           }
         },
