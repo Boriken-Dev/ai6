@@ -408,6 +408,8 @@ void main() {
       expect(find.byType(TextField), findsNothing);
       expect(find.byType(FilledButton), findsNothing);
       expect(find.textContaining('no sign-in set up'), findsOneWidget);
+      // First run: it says the computer's own accounts sign in once their library is found.
+      expect(find.textContaining("computer's own accounts"), findsOneWidget);
     });
 
     testWidgets('a gateway that does not say gets the form', (tester) async {

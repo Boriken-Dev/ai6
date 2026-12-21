@@ -143,15 +143,22 @@ class _OperationsPageState extends State<OperationsPage>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(padding: const EdgeInsets.all(20), child: _actions()),
-          const Expanded(
+          Expanded(
             child: OoEmptyState(
               icon: OoIconName.operations,
               backdrop: true,
               title: 'No Operations are open to this account.',
               body:
-                  'An Operation is a project and its policy, and the Missions run under it. A '
-                  'controller grants access to one, and someone who manages the roster can add one '
-                  'here.',
+                  'An Operation is a project and its policy, and the Missions run under it. To '
+                  'start: register the folder your project is in, then give it the first task. '
+                  'Without access to register one, ask a controller to grant access to an '
+                  'Operation, or to sign you in with an account that has it.',
+              action: canChangeRecords
+                  ? ('Register this folder', () => unawaited(editRecord()))
+                  : null,
+              link: widget.pages.contains(OoPage.newMission)
+                  ? ('Give the first task', const OoRoute(OoPage.newMission))
+                  : null,
             ),
           ),
         ],

@@ -122,8 +122,10 @@ class _NewMissionPageState extends State<NewMissionPage> {
         icon: OoIconName.newMission,
         title: 'You cannot start a Mission',
         body:
-            'Your account cannot start one; a controller grants mission.create on an '
-            'Operation.',
+            'A Mission runs in an Operation. Register the folder your project is in as one '
+            'first, then give it the first task here. If you cannot register one, your account '
+            'cannot start a Mission yet: a controller grants mission.create on an Operation.',
+        link: ('Register this folder', OoRoute(OoPage.operations)),
       );
     }
     final inputs = widget.board.limits.inputs;

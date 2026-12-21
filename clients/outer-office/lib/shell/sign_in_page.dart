@@ -167,7 +167,9 @@ class _SignInPageState extends State<SignInPage> {
     final background = signInBackground(tokens);
     if (methods.isEmpty) {
       return _Notice(
-        'This gateway has no sign-in set up. An administrator can configure one.',
+        'This gateway has no sign-in set up. A gateway on the same computer signs in that '
+        "computer's own accounts once it finds their library; otherwise an administrator "
+        'can configure one.',
         background: background,
       );
     }
