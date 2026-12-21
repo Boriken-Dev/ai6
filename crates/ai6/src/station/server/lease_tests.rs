@@ -676,7 +676,10 @@ async fn a_verifying_runs_claim_is_renewed_not_settled() {
     schedule_intake_once(&state);
 
     let lease = state.intake.lease(&mission_id).unwrap().unwrap();
-    assert!(lease.expires() > before.expires() - 1.0, "renewed: {lease:?}");
+    assert!(
+        lease.expires() > before.expires() - 1.0,
+        "renewed: {lease:?}"
+    );
     assert!(lease.expires() - unix_now() > 30.0, "{lease:?}");
     let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
     assert_eq!(filed.state, "claimed", "{filed:?}");
