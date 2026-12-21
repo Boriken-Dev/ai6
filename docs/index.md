@@ -47,6 +47,20 @@ With no `ai6.cfg`, and a configuration directory that is empty, the provider is 
 holds files of yours stays the provider, and a directory takes no change, so a Station on one says it
 seeded nothing (give `[provider] location` a `sqlite:` file to have them written).
 
+Then start the gateway the same way, `universal-exports` with no `ai6.cfg`, on the same machine:
+
+- Its listener is loopback (`127.0.0.1:7082`), so it needs no keys of its own. It makes its Station
+  token in its state directory as `station-token`, for its owner alone, and takes `http://<listen>`
+  as its public origin; a Station run by the same user on the same machine reads the token from there
+  and publishes to the gateway, so nothing is copied between them. It makes the gateway's other key
+  files there the same way (the keys for agent links, browser links and page cookies).
+- People sign in with the accounts of the machine (the `coqui_access_system` library, found beside
+  the program like the Station's), and the OS account that runs the gateway is chief. Outer Office
+  opens on the sign-in, and on an account with no Operation it offers to register a folder
+  (an Operation) and then to give it the first task, on the web as on the desktop.
+- A listener beyond loopback still needs `[unex] public_origin`, `station_token` and the other keys,
+  and `universal-exports config check` fails without them.
+
 All of it is written once, only into a family that has no record, through the configuration
 provider, and audited as `config.seeded`; no record is ever overwritten, so a roster or a charge you
 write yourself is left as you wrote it. The stricter choices are profiles you pick: `use = "attended"`

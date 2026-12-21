@@ -287,8 +287,8 @@ name), and the last two are printed as a warning at start.
 | Key | Effect | Default |
 | --- | --- | --- |
 | `[unex] listen` | Loopback address behind the HTTPS reverse proxy (`127.0.0.1` only); `--listen`. | `127.0.0.1:7082` |
-| `[unex] public_origin` | Required browser HTTPS origin; `--public-origin`. | None |
-| `[unex] station_token` | Required secret: the Stations' channel bearer credential. | None |
+| `[unex] public_origin` | Browser origin; `--public-origin`. Required beyond loopback; on loopback it is `http://<listen>` (`https` with `[unex.tls]`). | `http://<listen>` on loopback, else none |
+| `[unex] station_token` | The Stations' channel bearer credential. Required beyond loopback; on loopback the gateway makes `station-token` in its state directory, owner-only, and a Station of the same user on the host reads it. | None |
 | `[unex] proxy_secret` | Secret the reverse proxy sends in `X-AI6-Proxy-Secret`; required with a proxy identity header, at least 32 characters. | None |
 | `[unex] state_dir` | Where verified provider libraries, and a default Registry, are kept. | The platform's state directory |
 | `[provider] location`, `password`, `poll` | The configuration provider Stations read; its roster is served under `/v1/user/roster` (a directory read-only, SQL editable); `--provider`. | The file's directory |

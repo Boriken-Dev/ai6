@@ -1365,6 +1365,14 @@ pub struct LiaisonSettings { listen: Option<SocketAddr>, identity: Option<Secret
     max_links: Option<u64>, plain_beyond_loopback: Option<bool>, peer: BTreeMap<String, LiaisonPeerSettings> }  // [unex.liaison]; defaults off, 1 s, 64, false; plain_beyond_loopback is a weakening
 pub struct LiaisonPeerSettings { id: Option<String>, principal: Option<String>, addressees: Vec<String>,
     a2a: Option<bool>, url: Option<String> }   // [unex.liaison.peer.<name>]; universal_exports::liaison::LiaisonConfig::from_settings checks them
+pub mod local_token {   // ai6::bootstrap::local_token: the Station token a loopback gateway makes for itself
+    pub const STATION_TOKEN_FILE: &str;   // "station-token", in the gateway's state directory
+    pub fn station_token_path(state_dir: &Path) -> PathBuf;
+    pub fn read_station_token(state_dir: &Path) -> Result<Option<Zeroizing<String>>, String>;   // None when no gateway made one; an error when the file is open to others or empty
+    pub fn open_or_create_station_token(state_dir: &Path) -> Result<Zeroizing<String>, String>;   // 64 hex digits, written owner-only by private_file::create_new; two racing gateways keep the first
+    pub fn loopback_origin(listen: SocketAddr) -> String;   // "http://<listen>"
+    pub fn local_station_channel(located: &Located<Bootstrap>) -> Result<Option<(String, Zeroizing<String>)>, String>;   // a Station's origin ([unex] url, else the listener) and that token, used when [unex] station_token names none
+}
 pub const PAGES_KEY_FILE: &str;   // ".key", the pages directory's key file when [unex] pages_key names none
 pub struct GatewayKey { reference: SecretRef, named: bool }   // a key the gateway keeps: the secret that holds it, and whether ai6.cfg names it (unnamed: the file earlier releases kept it in, read by the file provider); GatewayKey::{named(SecretRef), unnamed_file(path), file() -> Option<PathBuf>}
 pub struct UnexSettings { url: Option<String>, ca_file: Option<PathBuf>, client_cert: Option<String>,
@@ -1373,7 +1381,7 @@ pub struct UnexSettings { url: Option<String>, ca_file: Option<PathBuf>, client_
     factor_key_min_bytes: Option<u64>, state_dir: Option<PathBuf>, agent_link_identity: Option<SecretRef>,
     relay_key: Option<PathBuf>, browser_link_identity: Option<SecretRef>, pages_key: Option<SecretRef>, webtransport: bool,
     webtransport_listen: Option<SocketAddr>, plugins: PluginSettings, access: AccessSettings,
-    pages: PagesSettings, tls: UnexTlsSettings, liaison: LiaisonSettings }  // a Station publishes with url and station_token; client_cert is ai6ctl's keystore selection (auto, none, a thumbprint or subject query), read by no other program; paths resolved beside the file
+    pages: PagesSettings, tls: UnexTlsSettings, liaison: LiaisonSettings }  // a Station publishes with url and station_token (else, with neither named, the token a loopback gateway of its user made in the state directory, bootstrap::local_token); client_cert is ai6ctl's keystore selection (auto, none, a thumbprint or subject query), read by no other program; paths resolved beside the file
 pub struct Bootstrap { provider: ProviderSettings, registry: RegistrySettings, unex: UnexSettings,
     station: StationSettings, oo: serde_json::Map<String, serde_json::Value> }  // oo: unread here
 pub const DEFAULT_PAGES_LISTEN: SocketAddr;                              // 127.0.0.1:7083

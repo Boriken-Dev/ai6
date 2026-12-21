@@ -1598,7 +1598,13 @@ The optional `cli` feature builds the service command:
 - `universal-exports [--config <PATH>] [--provider <LOC>] [--registry <LOC>] [--listen <ADDR>]
   [--public-origin <HTTPS_ORIGIN>] [--plugin-path <PATH>]... [--plugin-profile P]` starts the
   loopback gateway from `ai6.cfg` (below) with these flags over it. Its `[unex] station_token` is
-  required and is never accepted as an argument. It opens the configuration provider and
+  never accepted as an argument; beyond loopback it and `public_origin` are required, and on loopback with
+  no `station_token` the gateway makes both (a first start: the token file `station-token` in `[unex] state_dir`,
+  owner-only, `ai6::bootstrap::local_token`; the origin `http://<listen>`), makes the link and pages keys it would
+  otherwise stop for, and, when its `unex` record names no way to sign in, signs the host's own accounts in
+  (`coqui_access_system`, found by the plugin scan) with the OS account that runs it (`USER`/`USERNAME`, resolved
+  through that directory to `person:<id>`) as a host chief held in memory, never stored. A library not found is
+  said at start and leaves the gateway with no sign-in. It opens the configuration provider and
   reads its `unex` record (`ai6::UnexRecord`: `authenticators` (ordered `{provider, config}`, each
   config checked against the provider's schema; the one that takes keys is the key provider),
   `directory`, `authorizer`, their `*_config` JSON objects, `key_ttl`, `proxy_user_header`, `proxy_lookup_by` (default `name`),
@@ -1629,7 +1635,8 @@ The optional `cli` feature builds the service command:
 - `universal-exports config make-keys [--config <PATH>] ...` makes each key `ai6.cfg` names that its provider does
   not hold yet (Liaison's only when it listens), stores it there and prints `made <setting> in <secret>` or `held
   <setting> in <secret>` per key, and `error ...` for one it cannot make or a key not named and absent. Exit 1 on an
-  error. The gateway's start makes no key.
+  error. The gateway's start makes no key, except on a loopback first start (no `station_token`), which makes each
+  missing one, owner-only; `config check` says which it would make and changes nothing.
 
 ### Second factors (`second_factor.rs`, `totp_store.rs`)
 
@@ -1853,8 +1860,8 @@ name), and the last two are printed as a warning at start.
 | Key | Effect | Default |
 | --- | --- | --- |
 | `[unex] listen` | Loopback address behind the HTTPS reverse proxy (`127.0.0.1` only); `--listen`. | `127.0.0.1:7082` |
-| `[unex] public_origin` | Required browser HTTPS origin; `--public-origin`. | None |
-| `[unex] station_token` | Required secret: the Stations' channel bearer credential. | None |
+| `[unex] public_origin` | Browser origin; `--public-origin`. Required beyond loopback; on loopback it is `http://<listen>` (`https` with `[unex.tls]`). | `http://<listen>` on loopback, else none |
+| `[unex] station_token` | The Stations' channel bearer credential. Required beyond loopback; on loopback the gateway makes `station-token` in its state directory, owner-only, and a Station of the same user on the host reads it. | None |
 | `[unex] proxy_secret` | Secret the reverse proxy sends in `X-AI6-Proxy-Secret`; required with a proxy identity header, at least 32 characters. | None |
 | `[unex] state_dir` | Where verified provider libraries, and a default Registry, are kept. | The platform's state directory |
 | `[provider] location`, `password`, `poll` | The configuration provider Stations read; its roster is served under `/v1/user/roster` (a directory read-only, SQL editable); `--provider`. | The file's directory |

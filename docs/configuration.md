@@ -31,7 +31,8 @@ arbitrary, and a checkout could plant a file there.
 A relative path in the file is relative to the file's directory. A key nobody knows is refused by
 every program, naming it, in any section but `[oo]`, which only Outer Office reads and judges. Each
 program says when a key it needs is missing: `universal-exports` needs `[unex] public_origin` and
-`station_token`, and nothing else does. A command-line flag beats the file, which beats the
+`station_token`, and nothing else does, unless its `listen` is loopback (the default): then it makes the
+token itself in its state directory and takes `http://<listen>` as the origin. A command-line flag beats the file, which beats the
 default; the only environment variables are `AI6_CONFIG` and the ones a secret reference names.
 
 ### Formats
@@ -169,6 +170,18 @@ theme = "night-ops"
 A Station publishes when the file has both `[unex] url` and `station_token`; a `url` alone is for
 `ai6ctl` and Outer Office. The Station's `[unex] station_token` and the gateway's are one value, so a
 host running both names it once.
+
+With no `station_token`, a gateway whose `listen` is loopback makes one: a file `station-token` in its
+state directory, with no access but its owner's (32 random bytes as 64 hex digits, never
+printed). A Station of the same user on the same host, with no `station_token` of its own, reads that file
+and publishes to `[unex] url`, else to `http://<listen>`; one that finds the file open to other users
+does not read it. On that first start the gateway also takes `http://<listen>` as its public origin when
+`public_origin` is unset, makes the link and page keys it would otherwise stop for, and signs the
+host's own accounts in (`coqui_access_system`) with the account that runs it as chief, when the `unex`
+record names no way to sign in and the library is found. A listener beyond loopback gets none of this:
+`public_origin` and `station_token` are required, the keys must exist (`config make-keys`), and
+`config check` fails for each one missing. `config check` changes nothing: it says which of these a start
+would make.
 
 Universal Exports' certificate must chain to a root the operating system trusts (its certificate store, where a company's own authority is installed) unless `[unex] ca_file` names a PEM
 file of more authorities to trust. They are added to the system's roots, for every request of the
