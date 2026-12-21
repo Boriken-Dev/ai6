@@ -1738,6 +1738,52 @@ preset = \"observe\"
     }
 
     #[tokio::test]
+    async fn a_standing_mission_shows_the_exposure_its_next_run_will_use() {
+        use crate::directorates::medical::exposure::Restriction;
+        use crate::wire::NextExposure;
+
+        let root = tempfile::tempdir().unwrap();
+        let mut state = standing_state(root.path(), false);
+        let mut warned = BTreeSet::new();
+        let mission = run_window(&state, FIRST, &mut warned).await;
+        let next = |state: &DaemonState| {
+            NextExposure::of(&state.roster, "G", state.config.status().revision)
+                .expect("the Operation is in the roster")
+        };
+        assert_eq!(
+            next(&state).restrictions,
+            Restriction::ALL,
+            "the default policy restricts everything"
+        );
+
+        // The Operation now only observes: the shown exposure follows, and the Run that ended
+        // keeps what it ran under.
+        let operations = root.path().join("operations.toml");
+        let mut text = std::fs::read_to_string(&operations).unwrap();
+        text.push_str("\n[operation.G.exposure]\npreset = \"observe\"\n");
+        std::fs::write(&operations, text).unwrap();
+        state.roster = std::sync::Arc::new(
+            crate::directorates::m::roster::Roster::read_dir(root.path()).unwrap(),
+        );
+        let shown = next(&state);
+        assert_eq!(shown.restrictions, Vec::<Restriction>::new());
+        assert_eq!(
+            runs(&state, &mission)[0].restrictions.as_deref(),
+            Some(&Restriction::ALL[..]),
+            "a completed Run keeps what it ran under"
+        );
+
+        // The next Run is the re-mint: it starts under what was shown.
+        run_window(&state, FIRST + DAY, &mut warned).await;
+        let both = runs(&state, &mission);
+        assert_eq!(
+            both[1].restrictions.as_deref(),
+            Some(&shown.restrictions[..])
+        );
+        stop(&state);
+    }
+
+    #[tokio::test]
     async fn a_launch_exposure_that_differs_from_mint_is_logged() {
         let root = tempfile::tempdir().unwrap();
         let state = standing_state(root.path(), false);

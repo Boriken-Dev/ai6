@@ -1779,6 +1779,17 @@ fn ran_line(run: &MissionRun) -> Option<String> {
     ))
 }
 
+/// The roster revision and restrictions the next Run of a standing Mission will start under,
+/// laid out as a `RAN` line is; `None` for a Mission that is not standing.
+fn next_line(mission: &BoardMission) -> Option<String> {
+    let next = mission.next_exposure.as_ref()?;
+    Some(format!(
+        "NEXT\t{}\t{}",
+        plain(next.roster_revision.as_deref().unwrap_or("-")),
+        restrictions_column(&next.restrictions)
+    ))
+}
+
 /// The catalog loadouts a run was handed at launch and the revision of each then, in the order
 /// they combined, when recorded.
 fn loadout_lines(run: &MissionRun) -> Vec<String> {
@@ -6525,6 +6536,9 @@ fn print_mission(mission: &BoardMission) {
     if let Some(url) = mission_item_url(mission) {
         println!("ITEM\t{}", plain(url));
     }
+    if let Some(line) = next_line(mission) {
+        println!("{line}");
+    }
     if !mission.history.is_empty() {
         println!("RUN\tSTATUS\tROUTE");
         for run in &mission.history {
@@ -6816,6 +6830,19 @@ mod tests {
         .unwrap();
         assert_eq!(ran_line(&older), None, "a record from before shows nothing");
         assert_eq!(restrictions_column(&[]), "none");
+
+        let standing: BoardMission = serde_json::from_value(serde_json::json!({
+            "operation_id": "G", "mission_id": "m", "runs": [], "brief": null, "usage": null,
+            "pending": null, "next_exposure": {"restrictions": ["proposals"], "roster_revision": "42"}
+        }))
+        .unwrap();
+        assert_eq!(next_line(&standing).unwrap(), "NEXT\t42\tproposals");
+        let single: BoardMission = serde_json::from_value(serde_json::json!({
+            "operation_id": "G", "mission_id": "m", "runs": [], "brief": null, "usage": null,
+            "pending": null
+        }))
+        .unwrap();
+        assert_eq!(next_line(&single), None);
 
         let charge: ShownCharge = serde_json::from_value(serde_json::json!({
             "scope": "operation:G", "agent": "007",

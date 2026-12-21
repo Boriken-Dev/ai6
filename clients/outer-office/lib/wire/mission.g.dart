@@ -18,6 +18,7 @@ class WireBoardMission {
     this.pending,
     this.revision,
     this.disposition,
+    this.nextExposure,
   });
 
   /// Project that owns the Mission.
@@ -53,6 +54,9 @@ class WireBoardMission {
   /// How the Mission's filed brief stands, apart from the state its Runs last reported: its filed end, a person's verdict on it and the Station that holds or ended it; absent when the Registry names no filed brief for it.
   final WireBoardMissionDisposition? disposition;
 
+  /// The exposure the next Run of a standing Mission will start under, read from its Operation's policy now; absent for a Mission that is not standing. The last Run's own `restrictions` stay what that Run ran under.
+  final WireBoardMissionNextExposure? nextExposure;
+
   factory WireBoardMission.fromJson(Map<String, dynamic> json) => WireBoardMission(
     operationId: json['operation_id'] as String,
     missionId: json['mission_id'] as String,
@@ -65,6 +69,7 @@ class WireBoardMission {
     pending: json['pending'] == null ? null : WireBoardMissionPending.fromJson(json['pending'] as Map<String, dynamic>),
     revision: json['revision'] == null ? null : (json['revision'] as num).toInt(),
     disposition: json['disposition'] == null ? null : WireBoardMissionDisposition.fromJson(json['disposition'] as Map<String, dynamic>),
+    nextExposure: json['next_exposure'] == null ? null : WireBoardMissionNextExposure.fromJson(json['next_exposure'] as Map<String, dynamic>),
   );
 }
 
@@ -913,5 +918,24 @@ class WireBoardMissionDisposition {
     outcome: json['outcome'] == null ? null : json['outcome'] as String,
     verdict: json['verdict'] == null ? null : json['verdict'] as String,
     owner: json['owner'] == null ? null : json['owner'] as String,
+  );
+}
+
+/// The exposure the next Run of a standing Mission will start under, read from its Operation's policy now; absent for a Mission that is not standing. The last Run's own `restrictions` stay what that Run ran under.
+class WireBoardMissionNextExposure {
+  const WireBoardMissionNextExposure({
+    this.restrictions = const [],
+    this.rosterRevision,
+  });
+
+  /// The restrictions the Operation's exposure policy holds an exposed Run to; empty for a policy that restricts nothing.
+  final List<String> restrictions;
+
+  /// The roster revision the policy was read at, when the roster has one.
+  final String? rosterRevision;
+
+  factory WireBoardMissionNextExposure.fromJson(Map<String, dynamic> json) => WireBoardMissionNextExposure(
+    restrictions: json['restrictions'] == null ? const [] : [for (final item0 in json['restrictions'] as List<dynamic>) item0 as String],
+    rosterRevision: json['roster_revision'] == null ? null : json['roster_revision'] as String,
   );
 }

@@ -4008,6 +4008,17 @@ async fn mission_detail(
         .map_err(|_| ApiError::internal())?;
         mission.history = attempts.remove(&mission.mission_id).unwrap_or_default();
         mission.conversation_tokens = conversation_tokens(&mission.history, mission.usage.as_ref());
+        let (registry, roster, operation, uid) = (
+            gateway.registry.clone(),
+            gateway.roster.clone(),
+            mission.operation_id.clone(),
+            mission.mission_id.clone(),
+        );
+        mission.next_exposure = tokio::task::spawn_blocking(move || {
+            next_exposure_of(registry?.as_ref(), roster?.as_ref(), &operation, &uid)
+        })
+        .await
+        .map_err(|_| ApiError::internal())?;
         let (registry, uid) = (gateway.registry.clone(), mission.mission_id.clone());
         mission.revision = tokio::task::spawn_blocking(move || {
             registry.and_then(|registry| registry.mission_revision(&uid).ok().flatten())
@@ -4024,6 +4035,33 @@ async fn mission_detail(
         queued::redact_reference(provenance, &caller.id);
     }
     Ok(Json(mission))
+}
+
+/// The exposure the next Run of the standing Mission `mission` will start under, read from the
+/// roster now; `None` for a Mission that is not standing, one filed for another Operation, or a
+/// roster that does not hold the Operation.
+fn next_exposure_of(
+    registry: &dyn RegistryBackend,
+    roster: &dyn ConfigProvider,
+    operation: &str,
+    mission: &str,
+) -> Option<ai6::wire::NextExposure> {
+    let filed = registry.filed_brief(mission).ok().flatten()?;
+    let standing = filed
+        .brief
+        .data
+        .sleeper
+        .as_ref()
+        .is_some_and(|origin| origin.standing);
+    if !standing || filed.brief.operation.as_deref() != Some(operation) {
+        return None;
+    }
+    let snapshot = roster.load("").ok()?;
+    ai6::wire::NextExposure::of(
+        &snapshot.roster,
+        operation,
+        Some(snapshot.revision.get().to_string()),
+    )
 }
 
 /// How the brief filed under `mission` stands, for a Mission of `operation`; `None` when the
@@ -5067,6 +5105,7 @@ fn group_missions(runs: Vec<BoardRun>) -> Vec<BoardMission> {
             pending: None,
             revision: None,
             disposition: None,
+            next_exposure: None,
         })
         .collect()
 }

@@ -500,3 +500,67 @@ async fn a_listed_mission_carries_its_filed_disposition_not_its_runs_state() {
         "a Mission no brief was filed for has no disposition: {missions}"
     );
 }
+
+/// Files the brief `title` for Operation `G` and claims it, as a window of a Sleeper whose
+/// windows are one standing Mission when `standing`; returns the Mission's key.
+fn filed_claimed(
+    registry: &(impl RegistryBackend + ?Sized),
+    title: &str,
+    standing: bool,
+) -> String {
+    let brief: ai6::Brief = serde_json::from_value(serde_json::json!({
+        "title": title, "body": "Do the work.", "id": title, "operation": "G",
+        "data": {"sleeper": {
+            "operation": "G", "name": "nightly", "window": "20261025T0300Z", "standing": standing,
+        }},
+    }))
+    .unwrap();
+    let brief = registry
+        .enter_brief(&brief, &ai6::MissionEntry::person(Some("G")))
+        .unwrap();
+    registry.claim_new(Some(&brief.key())).unwrap().unwrap();
+    brief.key()
+}
+
+#[tokio::test]
+async fn a_standing_mission_shows_the_exposure_its_next_run_will_use() {
+    use crate::controls::tests::{ROLES, served_with_roster};
+
+    let roster = ai6::directorates::m::roster::Roster::builder()
+        .operation(ai6::directorates::m::roster::Operation::new("G"))
+        .build()
+        .unwrap();
+    let source = std::sync::Arc::new(ai6::MemoryProvider::new(roster));
+    let served = served_with_roster(ROLES, Some(source.clone())).await;
+    let standing = filed_claimed(&served.registry, "Nightly", true);
+    let single = filed_claimed(&served.registry, "Once", false);
+    for mission in [&standing, &single] {
+        record(&served.registry, mission, "G", "done", RunStatus::Ended);
+    }
+    let shown = |mission: String| {
+        let (base, viewer) = (served.base.clone(), served.viewer.clone());
+        async move {
+            get(
+                &base,
+                &viewer,
+                &format!("/v1/operations/G/missions/{mission}"),
+            )
+            .await
+            .json::<Value>()
+            .await
+            .unwrap()
+        }
+    };
+
+    let detail = shown(standing.clone()).await;
+    assert_eq!(
+        detail["next_exposure"]["restrictions"],
+        serde_json::json!(["proposals", "approvals", "cables", "secrets", "issues"]),
+        "the default policy restricts everything: {detail}"
+    );
+    assert!(detail["next_exposure"]["roster_revision"].is_string());
+    assert!(
+        shown(single).await.get("next_exposure").is_none(),
+        "a Mission that is not standing has no next exposure"
+    );
+}

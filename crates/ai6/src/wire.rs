@@ -146,6 +146,40 @@ pub struct BoardMission {
     /// the Registry names no filed brief for it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disposition: Option<BoardDisposition>,
+    /// The exposure the next Run of a standing Mission will start under, read from its
+    /// Operation's policy now; absent for a Mission that is not standing. The last Run's own
+    /// `restrictions` stay what that Run ran under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_exposure: Option<NextExposure>,
+}
+
+/// What a standing Mission's next Run will be held to if it starts now: its Operation's
+/// restrictions and the roster revision they were read at. A change to the policy reaches the
+/// next Run; Runs that ended keep what they ran under.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
+pub struct NextExposure {
+    /// The restrictions the Operation's exposure policy holds an exposed Run to; empty for a
+    /// policy that restricts nothing.
+    pub restrictions: Vec<Restriction>,
+    /// The roster revision the policy was read at, when the roster has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roster_revision: Option<String>,
+}
+
+impl NextExposure {
+    /// The exposure `operation`'s next Run starts under, read from `roster`; `None` when the
+    /// roster does not hold the Operation.
+    pub fn of(
+        roster: &crate::directorates::m::roster::Roster,
+        operation: &str,
+        roster_revision: Option<String>,
+    ) -> Option<Self> {
+        let operation = roster.operation(operation).ok()?;
+        Some(Self {
+            restrictions: operation.exposure.restrictions().collect(),
+            roster_revision,
+        })
+    }
 }
 
 /// How a Mission's filed brief stands in the Registry: what a badge reads, not the state its
