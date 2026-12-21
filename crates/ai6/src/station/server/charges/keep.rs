@@ -13,6 +13,9 @@ use serde::Serialize;
 use super::super::{DaemonState, unix_now};
 use super::area::{self, MissionView, StuckDetail};
 use super::detail::reply;
+use super::notice::{self, Notice};
+use super::settle;
+use crate::station::server::reports::AssessCall;
 use crate::directorates::m::charges::ChargeScope;
 use crate::directorates::m::compartments::{
     CompartmentAction, CompartmentResource, FieldPrincipal,
@@ -1047,13 +1050,91 @@ impl AreaDesk {
     }
 
     /// Files a Report in the charge's own scope for a person, who sees it in the attention list:
-    /// what was found, and what the charge did or could not do. Blocks.
+    /// what was found, and what the charge did or could not do. One Report per subject: while
+    /// one of the notice's subject is open, it is updated instead (see [`notice`]). Blocks.
     pub(in crate::station::server) fn notify(
         &self,
-        filing: ReportFiling,
+        notice: Notice,
         run: Option<String>,
     ) -> Result<String, String> {
-        self.file(filing, run, "charge.notified")
+        self.admit()?;
+        let scope = self.scope.to_string();
+        let placed = notice::place(
+            &self.state,
+            self.report_scope(),
+            ReportFiler::Charge {
+                agent: self.agent.clone(),
+                run: run.unwrap_or_else(|| scope.clone()),
+                scope,
+            },
+            notice,
+            &|what, id| {
+                self.audit(
+                    if what == "filed" {
+                        "charge.notified"
+                    } else {
+                        "charge.notice_updated"
+                    },
+                    None,
+                    id,
+                )
+            },
+        )?;
+        reply(&Noticed {
+            filed: !placed.updated,
+            updated: placed.updated,
+            id: &placed.id,
+            scope: placed.scope.clone(),
+            occurrences: placed.occurrences,
+            subject: &placed.subject,
+        })
+    }
+
+    /// The Report scope the charge files its notices in.
+    fn report_scope(&self) -> ReportScope {
+        match &self.scope {
+            ChargeScope::M => ReportScope::M,
+            ChargeScope::Operation(operation) => ReportScope::Operation(operation.clone()),
+            ChargeScope::Station(station) => ReportScope::Station(station.clone()),
+            ChargeScope::EveryStation => ReportScope::Global,
+        }
+    }
+
+    /// Assesses a Report of a scope this charge covers: a Station's charge its own Station's, M's
+    /// the `m` scope and any scope with no charge. Audited first, as the charge. Blocks.
+    pub(in crate::station::server) fn assess(&self, call: &AssessCall) -> Result<String, String> {
+        self.admit()?;
+        if matches!(
+            self.scope,
+            ChargeScope::Operation(_) | ChargeScope::EveryStation
+        ) {
+            return Err("an Operation's charge assesses with its own decision tools".to_owned());
+        }
+        settle::assess(&self.state, &self.scope, &self.agent, call)
+    }
+
+    /// The open Reports of the scopes this charge covers, oldest first, as rows of their labels
+    /// and the subject, count and last time; the words stay in `read_report` (M's) or are not
+    /// shown (a Station's charge reads state, not text). Blocks.
+    pub(in crate::station::server) fn open_reports(&self) -> Result<String, String> {
+        let open = settle::open_covered(&self.state, &self.scope);
+        let rows: Vec<OpenRow<'_>> = open
+            .iter()
+            .map(|report| OpenRow {
+                report: &report.id,
+                scope: report.scope.to_string(),
+                kind: &report.kind,
+                severity: report.severity,
+                title: &report.title,
+                subject: report.subject.as_deref(),
+                occurrences: report.occurrences,
+                filed_at: report.created,
+                last_reported: report.last_reported,
+                condition: report.condition.as_ref().map(ToString::to_string),
+                by_a_charge: matches!(report.filer, ReportFiler::Charge { .. }),
+            })
+            .collect();
+        Ok(fenced("open_reports", &rows))
     }
 
     /// Files `filing` in the charge's own scope, audited as `action` before it is filed.
@@ -1211,6 +1292,42 @@ struct ChargeProposal<'a> {
 #[derive(Serialize)]
 struct Woken<'a> {
     woken: &'a str,
+}
+
+/// A notice put in front of a person: filed, or the open one of its subject updated.
+#[derive(Serialize)]
+struct Noticed<'a> {
+    filed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    updated: bool,
+    id: &'a str,
+    scope: String,
+    #[serde(skip_serializing_if = "is_once")]
+    occurrences: u32,
+    subject: &'a str,
+}
+
+fn is_once(count: &u32) -> bool {
+    *count == 1
+}
+
+/// One open Report of the scopes a charge covers, by its labels.
+#[derive(Serialize)]
+struct OpenRow<'a> {
+    report: &'a str,
+    scope: String,
+    kind: &'a str,
+    severity: crate::directorates::registry::logbook::Severity,
+    title: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<&'a str>,
+    occurrences: u32,
+    filed_at: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_reported: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    condition: Option<String>,
+    by_a_charge: bool,
 }
 
 /// A Report filed for a person.

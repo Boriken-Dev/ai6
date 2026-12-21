@@ -26,6 +26,8 @@ pub(super) fn settle(state: &DaemonState) {
         Ok(swept) => told(state, &swept),
         Err(error) => tracing::warn!(%error, "assessed reports not brought up to date"),
     }
+    // A notice about a condition AI6 tracks closes itself once the condition clears.
+    super::charges::conditions::sweep(state);
 }
 
 /// Closes the Reports assessed `mission` that name the Mission `mission_id`, which has just

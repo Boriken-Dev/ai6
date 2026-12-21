@@ -453,6 +453,23 @@ impl DecisionDesk {
     /// person does.
     pub(in crate::station::server) fn assess(&self, call: AssessCall) -> Result<String, String> {
         if self.any {
+            // M's charge also assesses the `m` scope and any scope with no charge of its own,
+            // each as the charge, audited first; anything else is a Report it does not cover.
+            let scope = self
+                .state
+                .intake
+                .report(&call.report)
+                .ok()
+                .flatten()
+                .map(|report| report.scope);
+            if scope.is_some_and(|scope| scope != ReportScope::Global) {
+                return super::settle::assess(
+                    &self.state,
+                    &crate::directorates::m::charges::ChargeScope::M,
+                    &self.agent,
+                    &call,
+                );
+            }
             // M's charge decides what is proposed to the global scope, as a person with
             // `memory.write` on `config:memory` may.
             return ReportDesk::for_m(self.state.clone()).assess(

@@ -501,6 +501,138 @@ fn first_revision() -> u64 {
     1
 }
 
+/// A condition AI6 tracks that a notice or flag reports on, so the Report closes itself when the
+/// condition clears. It reads and writes as one line: `station-dark:ID`, `charge-lapsed:SCOPE`,
+/// `charge-failed:SCOPE`, `source-poll-frozen:OPERATION/NAME` or `station-health:ID:SIGNAL`,
+/// where a signal is `memory`, `cpu` or `degraded:KIND`.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum ReportCondition {
+    /// A Station that stopped checking in.
+    StationDark {
+        /// The Station's ID.
+        station: String,
+    },
+    /// A charge whose lease lapsed.
+    ChargeLapsed {
+        /// The charge's scope: `m`, `operation:ID` or `station:ID`.
+        scope: String,
+    },
+    /// A charge whose turns keep failing.
+    ChargeFailed {
+        /// The charge's scope.
+        scope: String,
+    },
+    /// A Source poll that is not finishing.
+    SourcePollFrozen {
+        /// The Source, as `OPERATION/NAME`.
+        source: String,
+    },
+    /// A signal of a Station's own check-in: `memory`, `cpu` or `degraded:KIND`.
+    StationHealth {
+        /// The Station's ID.
+        station: String,
+        /// The signal.
+        signal: String,
+    },
+}
+
+impl ReportCondition {
+    /// The condition's kind word, as it starts its line.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::StationDark { .. } => "station-dark",
+            Self::ChargeLapsed { .. } => "charge-lapsed",
+            Self::ChargeFailed { .. } => "charge-failed",
+            Self::SourcePollFrozen { .. } => "source-poll-frozen",
+            Self::StationHealth { .. } => "station-health",
+        }
+    }
+}
+
+impl fmt::Display for ReportCondition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::StationDark { station } => write!(f, "station-dark:{station}"),
+            Self::ChargeLapsed { scope } => write!(f, "charge-lapsed:{scope}"),
+            Self::ChargeFailed { scope } => write!(f, "charge-failed:{scope}"),
+            Self::SourcePollFrozen { source } => write!(f, "source-poll-frozen:{source}"),
+            Self::StationHealth { station, signal } => {
+                write!(f, "station-health:{station}:{signal}")
+            }
+        }
+    }
+}
+
+impl FromStr for ReportCondition {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let wrong = || {
+            format!(
+                "{text:?} is not a condition: use station-dark:ID, charge-lapsed:SCOPE, \
+                 charge-failed:SCOPE, source-poll-frozen:OPERATION/NAME or \
+                 station-health:ID:memory|cpu|degraded:KIND"
+            )
+        };
+        let (kind, rest) = text.trim().split_once(':').ok_or_else(wrong)?;
+        if rest.is_empty() || rest.contains(char::is_control) {
+            return Err(wrong());
+        }
+        Ok(match kind {
+            "station-dark" => Self::StationDark {
+                station: rest.to_owned(),
+            },
+            "charge-lapsed" => Self::ChargeLapsed {
+                scope: rest.to_owned(),
+            },
+            "charge-failed" => Self::ChargeFailed {
+                scope: rest.to_owned(),
+            },
+            "source-poll-frozen" => Self::SourcePollFrozen {
+                source: rest.to_owned(),
+            },
+            "station-health" => {
+                let (station, signal) = rest.split_once(':').ok_or_else(wrong)?;
+                let known = matches!(signal, "memory" | "cpu")
+                    || signal
+                        .strip_prefix("degraded:")
+                        .is_some_and(|kind| !kind.is_empty());
+                if station.is_empty() || !known {
+                    return Err(wrong());
+                }
+                Self::StationHealth {
+                    station: station.to_owned(),
+                    signal: signal.to_owned(),
+                }
+            }
+            _ => return Err(wrong()),
+        })
+    }
+}
+
+impl Serialize for ReportCondition {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for ReportCondition {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer)?
+            .parse()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+fn once() -> u32 {
+    1
+}
+
+fn is_once(count: &u32) -> bool {
+    *count == 1
+}
+
 /// One observation, with its markings, its ties and its state.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -595,6 +727,19 @@ pub struct Report {
     /// Why that try failed, in AI6's own words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub untold_reason: Option<String>,
+    /// What a charge's notice or flag is about, one key: while a Report of it is open, the next
+    /// of the same subject updates it rather than filing another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    /// How many times the subject was reported while this Report was open, `1` when once.
+    #[serde(default = "once", skip_serializing_if = "is_once")]
+    pub occurrences: u32,
+    /// When the subject was last reported, as Unix seconds, when more than once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reported: Option<f64>,
+    /// The condition AI6 tracks that this Report is about: it closes when the condition clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<ReportCondition>,
 }
 
 impl Report {
@@ -642,6 +787,10 @@ impl Report {
             proposes: None,
             untold: None,
             untold_reason: None,
+            subject: None,
+            occurrences: 1,
+            last_reported: None,
+            condition: None,
         }
     }
 
@@ -815,6 +964,10 @@ impl Report {
             return Err(bad(
                 "a report's kind is a short label of letters, digits, '-' or '_'",
             ));
+        }
+        if self.subject.as_deref().is_some_and(|subject| !named(subject)) || self.occurrences == 0
+        {
+            return Err(bad("a report's subject is a key in bounds, counted from one"));
         }
         if !named(&self.title) {
             return Err(io::Error::new(

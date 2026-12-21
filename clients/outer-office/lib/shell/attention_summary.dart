@@ -169,6 +169,7 @@ class AttentionSummary {
     int? current,
     this.unverified = 0,
     this.historical = 0,
+    // ignore: prefer_initializing_formals
   }) : _current = current;
 
   factory AttentionSummary.fromJson(Map<String, dynamic> json) =>
@@ -226,9 +227,7 @@ class AttentionSummary {
   final int historical;
 
   /// How many need the person now or may: current and unverified, however many were listed.
-  int get openCount => _current == null
-      ? open.length
-      : _current + unverified;
+  int get openCount => _current == null ? open.length : _current + unverified;
 
   /// What needs the person now or may: current and unverified items.
   List<AttentionEntry> get open => [

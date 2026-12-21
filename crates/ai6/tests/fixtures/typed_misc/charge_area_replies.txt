@@ -467,6 +467,6 @@
 == wake
 {"woken":"station:stn-g2"}
 == notify
-{"filed":true,"id":"<id>","scope":"operation:G2"}
+{"filed":true,"id":"<id>","scope":"operation:G2","subject":"note|operation:G2|a thing to know"}
 == cancel held
 {"cancelled":true,"mission":"held-g2","state":"abandoned"}

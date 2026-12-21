@@ -11,6 +11,7 @@ use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::reports::ReportFiling;
 use crate::directorates::registry::store::Brief;
 use crate::station::server::charges::keep::AreaDesk;
+use crate::station::server::charges::notice::Notice;
 use crate::station::server::head_of_station::tests::{lease_mission, start};
 
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
@@ -145,7 +146,8 @@ async fn the_area_tools_answer_as_recorded() {
     }))
     .unwrap();
     let filing_desk = own.clone();
-    let reply = blocking(move || filing_desk.notify(filing, Some("run-1".to_owned()))).await;
+    let notice = Notice::new(filing, None, None).unwrap();
+    let reply = blocking(move || filing_desk.notify(notice, Some("run-1".to_owned()))).await;
     text.push_str(&line("notify", reply));
 
     // A Mission this Station holds is cancelled through the control the Station applies.

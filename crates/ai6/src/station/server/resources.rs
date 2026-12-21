@@ -420,8 +420,18 @@ const ASKED: &str = "asked";
 #[derive(Debug, Serialize)]
 pub(super) struct Flagged {
     filed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    updated: bool,
     id: String,
     scope: String,
+    #[serde(skip_serializing_if = "is_once")]
+    occurrences: u32,
+    subject: String,
+}
+
+#[cfg(feature = "cables-mcp")]
+fn is_once(count: &u32) -> bool {
+    *count == 1
 }
 
 /// A request as the 00 Agent's tool takes it.
@@ -562,40 +572,57 @@ impl ResourceDesk {
     /// Raises a flag on M's board: a Report of M's own scope, filed by this charge. Blocks.
     pub(super) fn flag(
         &self,
-        filing: crate::directorates::m::reports::ReportFiling,
+        notice: super::charges::notice::Notice,
         run: Option<String>,
     ) -> Result<Flagged, String> {
         use crate::directorates::registry::reports::{ReportFiler, ReportScope};
+        use crate::directorates::registry::store::AuditRecord;
         self.admit()?;
         if !self.is_m() {
             return Err("only M's charge raises flags on M's board".to_owned());
         }
         let state = &self.state;
         let scope = self.scope.to_string();
-        let report = filing.into_report(
+        // Audited first, as the charge: no record, no flag.
+        let audited = |what: &str, id: &str| {
+            let action = if what == "filed" {
+                "flag.raised"
+            } else {
+                "flag.updated"
+            };
+            state
+                .intake
+                .record_audit(&AuditRecord {
+                    id: format!("{action}-{}", uuid::Uuid::new_v4().simple()),
+                    actor: format!("charge:{}", self.scope),
+                    action: action.to_owned(),
+                    operation: String::new(),
+                    resource: Some(format!("station:{}", state.station_id)),
+                    target: id.to_owned(),
+                    at: state.clock.now() as f64,
+                })
+                .map_err(|error| {
+                    format!("the flag was not raised, since its audit record could not be written: {error}")
+                })
+        };
+        let placed = super::charges::notice::place(
+            state,
             ReportScope::M,
             ReportFiler::Charge {
                 agent: self.agent.clone(),
                 run: run.unwrap_or_else(|| scope.clone()),
                 scope,
             },
-            [],
-            state.clock.now() as f64,
-            &state.intake.limits().reports,
-            &state
-                .config
-                .report_settings()
-                .unwrap_or_else(|_| state.roster.settings().reports.clone()),
+            notice,
+            &audited,
         )?;
-        state
-            .intake
-            .file_report(&report)
-            .map_err(|error| format!("the flag was not filed: {error}"))?;
-        audit(state, "flag.raised", "", &self.agent, report.id.clone());
         Ok(Flagged {
-            filed: true,
-            id: report.id,
-            scope: report.scope.to_string(),
+            filed: !placed.updated,
+            updated: placed.updated,
+            id: placed.id,
+            scope: placed.scope,
+            occurrences: placed.occurrences,
+            subject: placed.subject,
         })
     }
 }

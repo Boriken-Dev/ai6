@@ -51,8 +51,10 @@ void main() {
     tester,
   ) async {
     await _pump(tester, _board(listed: 100, found: 105));
-    expect(find.descendant(of: find.byType(Badge), matching: find.text('105')),
-        findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(Badge), matching: find.text('105')),
+      findsOneWidget,
+    );
     expect(find.byTooltip('Needs attention: 105'), findsOneWidget);
   });
 

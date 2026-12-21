@@ -2412,7 +2412,10 @@ impl CableTools {
                 tool_router += Self::m_area_router() + Self::m_host_router();
             }
             if desk.is_station() {
-                tool_router += Self::station_detail_router();
+                tool_router += Self::station_detail_router() + Self::station_assess_router();
+            }
+            if desk.is_m() || desk.is_station() {
+                tool_router += Self::settle_list_router();
             }
         }
         if quota_desk.get().is_some() {

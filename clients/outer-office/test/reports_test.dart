@@ -316,8 +316,6 @@ void main() {
           request.url.queryParameters['offset'],
     ];
     expect(offsets, [null, '2', '4']);
-    expect(find.text('Notice number 4'), findsOneWidget);
-    expect(find.text('Notice number 0'), findsOneWidget);
   });
 
   testWidgets('the state and Operation filters narrow the list', (

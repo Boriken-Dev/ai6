@@ -14,6 +14,7 @@ use serde::Deserialize;
 use super::CableTools;
 use super::refusal::Refusal;
 use crate::directorates::m::reports::ReportFiling;
+use crate::station::server::charges::notice::Notice;
 use crate::station::server::resources::{Asked, ResourceDesk};
 
 #[derive(Deserialize, JsonSchema)]
@@ -40,6 +41,14 @@ struct FlagArgs {
     severity: Option<String>,
     /// A short label, `flag` when left out.
     kind: Option<String>,
+    /// What the flag is about, one key. While a flag of the subject is open it is updated (its
+    /// text, how many times and when last) instead of raising another. Left out, it is derived
+    /// from the kind, the condition or the title's words.
+    subject: Option<String>,
+    /// A condition AI6 tracks that the flag is about, so it closes itself when the condition
+    /// clears: station-dark:ID, charge-lapsed:SCOPE, charge-failed:SCOPE,
+    /// source-poll-frozen:OPERATION/NAME or station-health:ID:memory (or cpu, or degraded:KIND).
+    condition: Option<String>,
 }
 
 impl CableTools {
@@ -83,7 +92,7 @@ impl CableTools {
 impl CableTools {
     /// Raise a flag on M's board.
     #[tool(
-        description = "Raise a flag on M's board: a Report of M's own scope that the board shows to people, for what you found across the deployment that someone should know or decide about (a Station gone dark, a Source poll that froze, a Cable that cannot be placed). It starts no work and changes nothing: you act only through the controls M already has."
+        description = "Raise a flag on M's board: a Report of M's own scope that the board shows to people, for what you found across the deployment that someone should know or decide about (a Station gone dark, a Source poll that froze, a Cable that cannot be placed). It starts no work and changes nothing: you act only through the controls M already has. Raise only what needs a person, and close the flags you raised once they are handled (assess_report with no_action and the reason). One flag per subject: while one of the same subject is open, calling again updates it. Name the condition when AI6 tracks it and the flag closes itself when it clears."
     )]
     async fn raise_flag(&self, Parameters(args): Parameters<FlagArgs>) -> String {
         let run = self.bound_run();
@@ -95,7 +104,8 @@ impl CableTools {
                 kind: Some(args.kind.unwrap_or_else(|| "flag".to_owned())),
                 ..ReportFiling::default()
             };
-            desk.flag(filing, run)
+            let notice = Notice::new(filing, args.subject, args.condition.as_deref())?;
+            desk.flag(notice, run)
         })
         .await
     }

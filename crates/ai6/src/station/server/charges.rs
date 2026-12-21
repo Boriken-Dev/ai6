@@ -26,13 +26,17 @@
 //! deliverables, it probes and reads the work, then decides through [`decide::DecisionDesk`].
 
 pub(super) mod area;
+pub(super) mod conditions;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod decide;
 mod detail;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod keep;
+pub(super) mod notice;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod oversight;
+#[cfg(feature = "cables-mcp")]
+pub(super) mod settle;
 pub(super) mod triage;
 mod turn;
 

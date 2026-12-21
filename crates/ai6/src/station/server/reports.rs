@@ -850,6 +850,78 @@ impl ReportDesk {
         Ok(answer.to_string())
     }
 
+    /// Assesses the Report the call names as the charge `by` (M's or a Station's) in a scope the
+    /// charge covers: `covers` says which. A Report outside what it covers answers as unknown,
+    /// like one that does not exist. The assessment is audited first, as every assessment is;
+    /// `no_action`, `duplicate` and `related` close the Report with a resolution. Blocks.
+    pub(super) fn assess_covered(
+        &self,
+        call: &AssessCall,
+        by: &str,
+        agent: &str,
+        request_ttl: Duration,
+        covers: &dyn Fn(&ReportScope) -> bool,
+    ) -> Result<String, String> {
+        let state = self.state.current();
+        let report = match state.intake.report(&call.report) {
+            Ok(Some(report)) if covers(&report.scope) => report,
+            _ => return Ok(Reply::<Assessed>::Refused(refusal("no such report")).to_string()),
+        };
+        let settings = state
+            .config
+            .report_settings()
+            .map_err(|_| UNAVAILABLE.to_owned())?;
+        let now = state.clock.now() as f64;
+        let parts = VerdictParts {
+            of: call.of.as_deref(),
+            mission: call.mission.as_deref(),
+            question: call.question.as_deref(),
+            via: call.via.as_deref(),
+            ask: call.ask.as_deref(),
+            condition: call.condition.as_deref(),
+            wait_seconds: call.wait_seconds,
+        };
+        let verdict = match Verdict::parse(&call.assessment, &parts, now) {
+            Ok(verdict) => verdict,
+            Err(reason) => return Ok(refused::<Assessed>(reason).to_string()),
+        };
+        let judgement =
+            match Judgement::parse(call.likelihood.as_deref(), call.confidence.as_deref()) {
+                Ok(judgement) => judgement,
+                Err(reason) => return Ok(refused::<Assessed>(reason).to_string()),
+            };
+        let assessment = Assessment::new(&report.id, verdict, &call.reason, by, now)
+            .believed(call.credibility)
+            .prioritised(call.priority.as_deref())
+            .judged(judgement);
+        let context = Context {
+            settings: &settings,
+            reads: covers,
+            request_ttl,
+            agent,
+        };
+        Ok(
+            match assessments::assess(state.intake.as_ref(), &assessment, &context) {
+                Ok(assessed) => Reply::Done(Assessed {
+                    assessed: assessed
+                        .assessment
+                        .as_ref()
+                        .map(|each| each.verdict.as_str().to_owned()),
+                    report: assessed.id.clone(),
+                    state: assessed.state,
+                    judgement: assessed
+                        .assessment
+                        .as_ref()
+                        .and_then(|each| each.judgement)
+                        .map(|each| each.statement()),
+                    note: assessed_note(&assessed),
+                }),
+                Err(error) => refused(store_refusal(&error)),
+            }
+            .to_string(),
+        )
+    }
+
     /// Searches what the Run may read for `words`, `topics`, a `title` and a `kind`, in `scope`
     /// (every scope it reads when left out): its ID, kind, title and one-line summary, best first,
     /// fenced. What it may not read is neither listed nor counted.

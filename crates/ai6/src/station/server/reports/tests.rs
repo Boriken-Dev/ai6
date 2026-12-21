@@ -474,12 +474,9 @@ fn m_charge_decides_what_is_proposed_to_the_global_scope_and_nobody_else_but_its
         1,
         "now current for everyone"
     );
-    // It decides only what is proposed to the global scope.
-    let observed = filed(
-        &state,
-        &reader("007", "G", "mission-3"),
-        json!({"title": "A flaky test", "text": "x"}),
-    );
+    // A Report it does not know answers as unknown; the scopes it assesses beside the global
+    // scope's proposals are those of `charges::settle`.
+    let observed = "report-that-was-never-filed".to_owned();
     let refused = m
         .assess(AssessCall {
             report: observed,

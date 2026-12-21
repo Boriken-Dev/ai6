@@ -2315,15 +2315,12 @@ class MissionBoard extends ChangeNotifier
   Future<ReportsListing> loadReports() async {
     if (demo) return _demoReports;
     final epoch = _searchEpoch;
-    final sweep = await _sweep<ReportsRead>(
-      [
-        ...reportScopes,
-        // What everyone knows, and what is known of this person: read by whoever signs in.
-        'global',
-        if (userSession?.personId case final person?) 'person:$person',
-      ],
-      (scope) async => [await _readScopeReports(scope)],
-    );
+    final sweep = await _sweep<ReportsRead>([
+      ...reportScopes,
+      // What everyone knows, and what is known of this person: read by whoever signs in.
+      'global',
+      if (userSession?.personId case final person?) 'person:$person',
+    ], (scope) async => [await _readScopeReports(scope)]);
     // What is known in the Operations read through a compartment, and the guides shipped with
     // the build, are found by a search of every scope; a Report the scopes gave is kept as it is.
     final found = await _sweep<ReportsRead>(

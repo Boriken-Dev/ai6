@@ -13,7 +13,9 @@ use serde::Serialize;
 
 use super::super::DaemonState;
 use crate::directorates::m::charges::{Charge, ChargeScope, EVERY_STATION_SCOPE};
-use crate::directorates::registry::reports::{ReportFilter, ReportScope, ReportState};
+use crate::directorates::registry::reports::{
+    Report, ReportFiler, ReportFilter, ReportScope, ReportState,
+};
 use crate::directorates::registry::runs::{RunRecord, RunStatus, heal_superseded};
 use crate::directorates::registry::store::Brief;
 use crate::wire::CoverageState;
@@ -120,6 +122,51 @@ struct OldestOpen {
     handle: Option<String>,
     state: String,
     since: Option<f64>,
+}
+
+/// Whether the charge `charge` assesses Reports of `scope`: M's charge the `m` scope and any scope
+/// whose own charge the roster does not hold, a Station's charge its own Station's. (An Operation's
+/// charge assesses its Operation's with its decision tools, and M's the global scope's proposals.)
+pub(in crate::station::server) fn covers(
+    state: &DaemonState,
+    charge: &ChargeScope,
+    scope: &ReportScope,
+) -> bool {
+    let current = state.current();
+    match (charge, scope) {
+        (ChargeScope::M, ReportScope::M) => true,
+        (ChargeScope::M, ReportScope::Operation(operation)) => !current
+            .roster
+            .charges()
+            .contains_key(&ChargeScope::Operation(operation.clone()).to_string()),
+        (ChargeScope::M, ReportScope::Station(station)) => {
+            current.roster.station_charge(station).is_none()
+        }
+        (ChargeScope::Station(own), ReportScope::Station(station)) => own == station,
+        _ => false,
+    }
+}
+
+/// The open Reports of the scopes `charge` covers, oldest first. Blocks.
+pub(in crate::station::server) fn open_covered(
+    state: &DaemonState,
+    charge: &ChargeScope,
+) -> Vec<Report> {
+    let filter = ReportFilter::all().in_state(ReportState::Open);
+    let filter = match charge {
+        ChargeScope::Station(station) => filter.in_scope(ReportScope::Station(station.clone())),
+        ChargeScope::M => filter,
+        ChargeScope::Operation(_) | ChargeScope::EveryStation => return Vec::new(),
+    };
+    let mut open: Vec<Report> = state
+        .intake
+        .reports(&filter)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|report| covers(state, charge, &report.scope))
+        .collect();
+    open.sort_by(|a, b| a.created.total_cmp(&b.created));
+    open
 }
 
 /// Whether `view` belongs to the area of `scope`.
@@ -751,25 +798,38 @@ pub(in crate::station::server) fn survey(
     if charge.scope == ChargeScope::M {
         stuck.extend(charges_stuck(state, charge, now, first_seen));
     }
-    let scope = match &charge.scope {
-        ChargeScope::M => None,
+    Survey {
+        missions,
+        stuck,
+        open_reports: unassessed(state, &charge.scope),
+    }
+}
+
+/// How many Reports wait for the charge `charge` to assess: the open ones of its scope, and for
+/// M's charge of the scopes it assesses. A Report a charge filed is a notice that charge settles
+/// when it is handled, never a backlog, so it is not counted: the notices of charges cannot
+/// grow the count they are reported against.
+pub(in crate::station::server) fn unassessed(state: &DaemonState, charge: &ChargeScope) -> usize {
+    let scope = match charge {
+        ChargeScope::M | ChargeScope::EveryStation => None,
         ChargeScope::Operation(operation) => Some(ReportScope::Operation(operation.clone())),
         ChargeScope::Station(station) => Some(ReportScope::Station(station.clone())),
-        ChargeScope::EveryStation => None,
     };
     let mut filter = ReportFilter::all().in_state(ReportState::Open);
     if let Some(scope) = scope {
         filter = filter.in_scope(scope);
     }
-    let open_reports = state
-        .intake
-        .reports(&filter)
-        .map_or(0, |reports| reports.len());
-    Survey {
-        missions,
-        stuck,
-        open_reports,
-    }
+    state.intake.reports(&filter).map_or(0, |reports| {
+        reports
+            .iter()
+            .filter(|report| !matches!(report.filer, ReportFiler::Charge { .. }))
+            .filter(|report| {
+                *charge != ChargeScope::M
+                    || report.scope == ReportScope::Global
+                    || covers(state, charge, &report.scope)
+            })
+            .count()
+    })
 }
 
 /// A stuck Mission or charge as the event's detail: the Mission's members only when it is one.
@@ -818,22 +878,34 @@ pub(in crate::station::server) fn stuck_detail(stuck: &Stuck, now: f64) -> Stuck
 }
 
 /// The open Reports a turn of `charge` is to assess, oldest first and at most
-/// `max_reports_per_turn`: M's charge assesses the global scope's, an Operation's its Operation's.
-/// A Station's charge has no Report tools, so none. Only labels are given; the text is read with
-/// `read_report`. Blocks.
+/// `max_reports_per_turn`: M's charge assesses the global scope's, the `m` scope's and those of
+/// scopes with no charge, an Operation's its Operation's, a Station's its Station's. Only labels
+/// are given; the text is read with `read_report` (a Station's charge reads none: its open
+/// Reports are listed by `open_reports`). Blocks.
 pub(in crate::station::server) fn report_duty(
     state: &DaemonState,
     charge: &Charge,
 ) -> Option<ReportDuty> {
-    let scope = match &charge.scope {
-        ChargeScope::M => ReportScope::Global,
-        ChargeScope::Operation(operation) => ReportScope::Operation(operation.clone()),
-        ChargeScope::Station(_) | ChargeScope::EveryStation => return None,
+    let mut open = match &charge.scope {
+        ChargeScope::M => {
+            let mut open = open_covered(state, &charge.scope);
+            let proposals = ReportFilter::all()
+                .in_state(ReportState::Open)
+                .in_scope(ReportScope::Global);
+            open.extend(state.intake.reports(&proposals).ok()?);
+            open
+        }
+        ChargeScope::Operation(operation) => state
+            .intake
+            .reports(
+                &ReportFilter::all()
+                    .in_state(ReportState::Open)
+                    .in_scope(ReportScope::Operation(operation.clone())),
+            )
+            .ok()?,
+        ChargeScope::Station(_) => open_covered(state, &charge.scope),
+        ChargeScope::EveryStation => return None,
     };
-    let filter = ReportFilter::all()
-        .in_state(ReportState::Open)
-        .in_scope(scope);
-    let mut open = state.intake.reports(&filter).ok()?;
     if open.is_empty() {
         return None;
     }
@@ -854,8 +926,9 @@ pub(in crate::station::server) fn report_duty(
         duty: "assess_reports",
         open: total,
         assess_now: oldest,
-        how: "Read each with read_report and decide it with assess_report. A routine entry \
-              (a log line, a status that needs no one) is closed with no_action.",
+        how: "Read each with read_report (open_reports for a Station's or M's) and decide it \
+              with assess_report. A routine entry (a log line, a status that needs no one) is \
+              closed with no_action; so is a notice you filed once what it told is handled.",
     })
 }
 
