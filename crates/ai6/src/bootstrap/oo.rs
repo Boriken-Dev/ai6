@@ -466,6 +466,17 @@ pub struct OoAgents {
     pub ai6ctl_from_path: bool,
 }
 
+/// Deployment roots for the device's secret-prompt trust store.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub struct OoSecretPrompts {
+    /// Ed25519 public keys this deployment trusts to certify secret-prompt identities.
+    #[schema(title = "Secret prompt trust roots")]
+    #[map(default)]
+    pub roots: Vec<String>,
+}
+
 /// `[oo]`: everything in `ai6.cfg` Outer Office reads besides `[unex] url` and `ca_file`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema, Form)]
@@ -527,6 +538,11 @@ pub struct OoSettings {
     #[map(default)]
     #[form(form = OoAgents)]
     pub agents: OoAgents,
+    /// `[oo.secret_prompts]`: deployment roots, kept on each frontend.
+    #[schema(title = "Secret prompts")]
+    #[map(default)]
+    #[form(form = OoSecretPrompts)]
+    pub secret_prompts: OoSecretPrompts,
 }
 
 impl OoSettings {

@@ -518,6 +518,7 @@ class OoLimits {
     this.terminal = const TerminalSettings(),
     this.inputs = const InputSettings(),
     this.agents = const AgentSettings(),
+    this.secretPromptRoots = const [],
   });
 
   final RefreshSettings refresh;
@@ -529,6 +530,10 @@ class OoLimits {
   /// `[oo.agents]`: the origins a web page may reach agents at and whether an agent that cannot
   /// prove who it is may connect.
   final AgentSettings agents;
+
+  /// `[oo.secret_prompts] roots`: Ed25519 keys (`ed25519:` and 64 hex digits) a deployment trusts to
+  /// certify secret-prompt identities; they are in this device's trust store from the start.
+  final List<String> secretPromptRoots;
 
   /// The tables of `[oo]`, [table] being its table reader.
   factory OoLimits._read(Map<String, Object?> Function(String name) table) {
@@ -622,7 +627,21 @@ class OoLimits {
         noteBytes: whole(inputsTable, 'note_bytes') ?? inputDefaults.noteBytes,
       ),
       agents: AgentSettings.read(agentsTable),
+      secretPromptRoots: _promptRoots(table('secret_prompts')['roots']),
     );
+  }
+
+  static final _ed25519Key = RegExp(r'^ed25519:[0-9a-f]{64}$');
+
+  static List<String> _promptRoots(Object? listed) {
+    if (listed == null) return const [];
+    if (listed is! List ||
+        !listed.every((root) => root is String && _ed25519Key.hasMatch(root))) {
+      throw const FormatException(
+        'ai6.cfg: oo.secret_prompts.roots must list Ed25519 public keys',
+      );
+    }
+    return List.unmodifiable(listed.cast<String>());
   }
 }
 

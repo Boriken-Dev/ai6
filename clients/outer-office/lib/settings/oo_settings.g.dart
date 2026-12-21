@@ -554,6 +554,26 @@ const ooSettingsJson = r'''
           "unverified": false,
           "ai6ctl_from_path": false
         }
+      },
+      "secret_prompts": {
+        "type": "object",
+        "properties": {
+          "roots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "Secret prompt trust roots",
+            "description": "Ed25519 public keys this deployment trusts to certify secret-prompt identities.",
+            "default": []
+          }
+        },
+        "additionalProperties": false,
+        "title": "Secret prompts",
+        "description": "`[oo.secret_prompts]`: deployment roots, kept on each frontend.",
+        "default": {
+          "roots": []
+        }
       }
     },
     "additionalProperties": false
@@ -591,6 +611,9 @@ const ooSettingsJson = r'''
         "form": {}
       },
       "agents": {
+        "form": {}
+      },
+      "secret_prompts": {
         "form": {}
       }
     }
