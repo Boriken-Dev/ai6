@@ -1193,7 +1193,7 @@ impl PeerService {
             if retiring.contains(&peer) || self.is_ready(&peer) {
                 continue;
             }
-            let Some(address) = addresses.get(&peer) else {
+            let Some(address) = addresses.get(&peer).map_err(|error| error.to_string())? else {
                 unaddressed += 1;
                 continue;
             };

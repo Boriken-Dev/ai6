@@ -23,6 +23,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use guatiao::{FromValue, ToValue};
 use serde::{Deserialize, Serialize};
 
 use super::VaultError;
@@ -34,9 +35,11 @@ pub const MARKS_FILE: &str = "sealing.marks";
 /// Where a served request's mark is kept.
 const SERVED_PREFIX: &str = "served/";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// What a Station accepted of one record or request; a file of them is a guatiao value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToValue, FromValue)]
 #[serde(deny_unknown_fields)]
-struct Mark {
+#[map(deny_unknown_fields)]
+pub(crate) struct Mark {
     term: u64,
     revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -44,6 +47,7 @@ struct Mark {
     /// Key IDs this record has had before the current one. The Registry hands a record's revision
     /// out itself, so an old record put back gets a newer revision; its key ID gives it away.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    #[map(default, skip_serializing_if = BTreeSet::is_empty)]
     retired: BTreeSet<String>,
     /// For a served request: the moment, Unix seconds, after which its signature no longer holds
     /// and the mark is dropped.
@@ -88,12 +92,16 @@ pub struct Marks {
 
 fn read_marks(path: &Path) -> io::Result<BTreeMap<String, Mark>> {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("{} holds no sealing marks", path.display()),
-            )
-        }),
+        Ok(bytes) => {
+            let read = crate::station::state_encoding::decode(&bytes).ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} holds no sealing marks", path.display()),
+                )
+            })?;
+            crate::station::state_encoding::settled(path);
+            Ok(read)
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeMap::new()),
         Err(error) => Err(error),
     }
@@ -317,7 +325,7 @@ impl Marks {
             }
         }
         prune(held);
-        let bytes = serde_json::to_vec(&*held).map_err(io::Error::other)?;
+        let bytes = crate::station::state_encoding::encode(&*held)?;
         replace_file(path, &bytes).map_err(|error| file_err(path, error))?;
         drop(lock);
         Ok(())

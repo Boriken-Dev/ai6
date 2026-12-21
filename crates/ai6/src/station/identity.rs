@@ -19,9 +19,11 @@ pub use coqui_peer_tls::{
     Built, CaPolicy, Clock, Identity, InvitationOptions, NonDefault, PeerId, PeerIdentity, Pins,
     Policy, RotationEvent, RotationOptions, Trust, TrustStore, TrustStoreExt, random,
 };
+use guatiao::{FromValue, ToValue};
 use rustls::{ClientConfig, ServerConfig};
 use serde::{Deserialize, Serialize};
 
+use super::state_encoding;
 use crate::directorates::registry::sealed::{SealingSuccession, StationSealingKey};
 
 /// The ALPN protocol Stations speak to each other.
@@ -300,9 +302,17 @@ pub struct PeerAddresses {
     path: PathBuf,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+/// The addresses file an earlier release wrote as JSON, beside [`ADDRESSES_FILE`].
+pub(crate) const LEGACY_ADDRESSES_FILE: &str = "addresses.json";
+
+/// Where the addresses are kept, under the identity directory.
+pub(crate) const ADDRESSES_FILE: &str = "peers/addresses";
+
+/// The addresses file: a guatiao value, as every state file of a Station is.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize, ToValue, FromValue)]
 #[serde(deny_unknown_fields)]
-struct AddressBook {
+#[map(deny_unknown_fields)]
+pub(crate) struct AddressBook {
     peers: BTreeMap<String, String>,
 }
 
@@ -312,21 +322,23 @@ impl PeerAddresses {
     #[must_use]
     pub fn at(state_dir: &Path) -> Self {
         Self {
-            path: state_dir.join("peers").join("addresses.json"),
+            path: state_dir.join(ADDRESSES_FILE),
         }
     }
 
-    fn read(&self) -> AddressBook {
-        std::fs::read(&self.path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default()
+    fn read(&self) -> std::io::Result<AddressBook> {
+        let legacy = self.path.with_file_name(LEGACY_ADDRESSES_FILE);
+        Ok(state_encoding::read_file(&self.path, Some(&legacy))?.unwrap_or_default())
     }
 
     /// Where `peer` listens, when this Station knows.
-    #[must_use]
-    pub fn get(&self, peer: &PeerId) -> Option<String> {
-        self.read().peers.get(&peer.to_string()).cloned()
+    ///
+    /// # Errors
+    ///
+    /// The book is in the encoding of an earlier release or cannot be read; `ai6 identity rewrite`
+    /// converts it.
+    pub fn get(&self, peer: &PeerId) -> std::io::Result<Option<String>> {
+        Ok(self.read()?.peers.get(&peer.to_string()).cloned())
     }
 
     /// Keeps `address` for `peer`.
@@ -335,7 +347,7 @@ impl PeerAddresses {
     ///
     /// The book cannot be written.
     pub fn remember(&self, peer: &PeerId, address: &str) -> std::io::Result<()> {
-        let mut book = self.read();
+        let mut book = self.read()?;
         book.peers.insert(peer.to_string(), address.to_owned());
         self.write(&book)
     }
@@ -346,7 +358,7 @@ impl PeerAddresses {
     ///
     /// The book cannot be written.
     pub fn follow(&self, old: &PeerId, new: &PeerId) -> std::io::Result<()> {
-        let mut book = self.read();
+        let mut book = self.read()?;
         if let Some(address) = book.peers.remove(&old.to_string()) {
             book.peers.insert(new.to_string(), address);
             self.write(&book)?;
@@ -355,11 +367,11 @@ impl PeerAddresses {
     }
 
     fn write(&self, book: &AddressBook) -> std::io::Result<()> {
-        let text = serde_json::to_vec_pretty(book).map_err(std::io::Error::other)?;
+        let text = state_encoding::encode(book)?;
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let staged = self.path.with_extension("json.new");
+        let staged = self.path.with_extension("new");
         std::fs::write(&staged, text)?;
         std::fs::rename(staged, &self.path)
     }
@@ -508,24 +520,33 @@ pub fn sign_sealing_key(
         scheme,
         text.encode(signature),
     );
-    record.succession = sealing_succession(state_dir);
+    record.succession = sealing_succession(state_dir).map_err(|error| error.to_string())?;
     Ok(record)
 }
 
 /// The file beside [`IDENTITY_FILE`] that keeps each identity's vouching for the next.
-pub const SUCCESSION_FILE: &str = "identity.succession.json";
+pub const SUCCESSION_FILE: &str = "identity.succession";
+
+/// What an earlier release called [`SUCCESSION_FILE`]; it held JSON.
+pub(crate) const LEGACY_SUCCESSION_FILE: &str = "identity.succession.json";
 
 /// The most links kept: a pin more rotations back than this is no longer followed.
 const MAX_SUCCESSION: usize = 16;
 
 /// The links, oldest first, from the identities this Station had to the one it has. Empty when
-/// there are none or the file cannot be read.
-#[must_use]
-pub fn sealing_succession(state_dir: &Path) -> Vec<SealingSuccession> {
-    std::fs::read(state_dir.join(SUCCESSION_FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+/// there are none.
+///
+/// # Errors
+///
+/// The file is in the encoding of an earlier release (or still under its old name) or cannot be
+/// read; the message names it and says to run `ai6 identity rewrite`. It is never read as empty:
+/// the next link would replace it.
+pub fn sealing_succession(state_dir: &Path) -> std::io::Result<Vec<SealingSuccession>> {
+    let legacy = state_dir.join(LEGACY_SUCCESSION_FILE);
+    Ok(
+        state_encoding::read_file(&state_dir.join(SUCCESSION_FILE), Some(&legacy))?
+            .unwrap_or_default(),
+    )
 }
 
 /// Has `old` vouch for `new` and keeps the link, before this Station switches to `new`, so the
@@ -537,7 +558,7 @@ pub fn sealing_succession(state_dir: &Path) -> Vec<SealingSuccession> {
 pub fn record_succession(state_dir: &Path, old: &Identity, new: &Identity) -> Result<(), String> {
     use base64::Engine as _;
 
-    let mut links = sealing_succession(state_dir);
+    let mut links = sealing_succession(state_dir).map_err(|error| error.to_string())?;
     let text = base64::engine::general_purpose::STANDARD;
     let vouching = text.encode(old.certificate_der());
     let message = succession_message(&old.fingerprint(), &new.fingerprint());
@@ -561,8 +582,8 @@ pub fn record_succession(state_dir: &Path, old: &Identity, new: &Identity) -> Re
     ));
     let excess = links.len().saturating_sub(MAX_SUCCESSION);
     links.drain(..excess);
-    let bytes = serde_json::to_vec(&links).map_err(|error| error.to_string())?;
-    let staged = state_dir.join("identity.succession.json.new");
+    let bytes = state_encoding::encode(&links).map_err(|error| error.to_string())?;
+    let staged = state_dir.join("identity.succession.new");
     std::fs::write(&staged, bytes).map_err(|error| error.to_string())?;
     std::fs::rename(&staged, state_dir.join(SUCCESSION_FILE)).map_err(|error| error.to_string())
 }
@@ -904,7 +925,7 @@ mod tests {
         assert!(check_sealing_key(&signed, Some(&pin(&second))).is_ok());
         // Recording the same step again changes nothing.
         record_succession(directory.path(), &second, &third).unwrap();
-        assert_eq!(sealing_succession(directory.path()).len(), 2);
+        assert_eq!(sealing_succession(directory.path()).unwrap().len(), 2);
 
         // An identity nobody vouched for is refused, with or without the real links.
         let attacker = Identity::generate().unwrap();
@@ -920,8 +941,8 @@ mod tests {
         // A link the attacker made in the first identity's name does not verify.
         let forged = tempfile::tempdir().unwrap();
         record_succession(forged.path(), &attacker, &attacker).unwrap();
-        let mut forged_link = sealing_succession(forged.path());
-        let real = sealing_succession(directory.path());
+        let mut forged_link = sealing_succession(forged.path()).unwrap();
+        let real = sealing_succession(directory.path()).unwrap();
         forged_link[0].certificate = real[0].certificate.clone();
         let mut claim = bare;
         claim.succession = forged_link;
@@ -942,12 +963,12 @@ mod tests {
         record_succession(directory.path(), &old, &first).unwrap();
         // The switch to `first` did not happen and `second` replaced it.
         record_succession(directory.path(), &old, &second).unwrap();
-        assert_eq!(sealing_succession(directory.path()).len(), 1);
+        assert_eq!(sealing_succession(directory.path()).unwrap().len(), 1);
         let signed = sign_sealing_key(&second, "a", "AAAA", directory.path()).unwrap();
         assert!(check_sealing_key(&signed, Some(&pin)).is_ok());
         // Recording the same step again keeps the one link.
         record_succession(directory.path(), &old, &second).unwrap();
-        assert_eq!(sealing_succession(directory.path()).len(), 1);
+        assert_eq!(sealing_succession(directory.path()).unwrap().len(), 1);
     }
 
     #[test]
@@ -1018,5 +1039,57 @@ mod tests {
             .push(DnType::CommonName, common_name);
         let certificate = parameters.signed_by(&key, issuer).unwrap();
         Identity::from_pem(&format!("{}{}", certificate.pem(), key.serialize_pem())).unwrap()
+    }
+
+    #[test]
+    fn a_succession_file_in_the_old_encoding_stops_the_read_and_is_left_as_it_was() {
+        let directory = tempfile::tempdir().unwrap();
+        let (first, second) = (Identity::generate().unwrap(), Identity::generate().unwrap());
+        // The old name holds JSON; the new name holds nothing yet.
+        let old = directory.path().join(LEGACY_SUCCESSION_FILE);
+        std::fs::write(&old, b"[]").unwrap();
+        let error = sealing_succession(directory.path())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(LEGACY_SUCCESSION_FILE), "{error}");
+        assert!(error.contains("ai6 identity rewrite"), "{error}");
+        let error = record_succession(directory.path(), &first, &second).unwrap_err();
+        assert!(error.contains("ai6 identity rewrite"), "{error}");
+        assert_eq!(std::fs::read(&old).unwrap(), b"[]");
+        assert!(!directory.path().join(SUCCESSION_FILE).exists());
+
+        // JSON under the new name is the same refusal, and the bytes stay.
+        let new = directory.path().join(SUCCESSION_FILE);
+        std::fs::write(&new, b"[]").unwrap();
+        let error = sealing_succession(directory.path())
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(SUCCESSION_FILE), "{error}");
+        assert!(error.contains("ai6 identity rewrite"), "{error}");
+        assert!(record_succession(directory.path(), &first, &second).is_err());
+        assert_eq!(std::fs::read(&new).unwrap(), b"[]");
+    }
+
+    #[test]
+    fn an_addresses_file_in_the_old_encoding_stops_the_read_and_is_left_as_it_was() {
+        let directory = tempfile::tempdir().unwrap();
+        let peer = Identity::generate().unwrap().fingerprint();
+        let book = PeerAddresses::at(directory.path());
+        let old = directory.path().join("peers").join(LEGACY_ADDRESSES_FILE);
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        let json = br#"{"peers":{}}"#;
+        std::fs::write(&old, json).unwrap();
+        let error = book.get(&peer).unwrap_err().to_string();
+        assert!(error.contains(LEGACY_ADDRESSES_FILE), "{error}");
+        assert!(error.contains("ai6 identity rewrite"), "{error}");
+        assert!(book.remember(&peer, "host:1").is_err());
+        assert_eq!(std::fs::read(&old).unwrap(), json);
+
+        let new = directory.path().join(ADDRESSES_FILE);
+        std::fs::write(&new, json).unwrap();
+        let error = book.get(&peer).unwrap_err().to_string();
+        assert!(error.contains("ai6 identity rewrite"), "{error}");
+        assert!(book.remember(&peer, "host:1").is_err());
+        assert_eq!(std::fs::read(&new).unwrap(), json);
     }
 }

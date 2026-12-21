@@ -11,6 +11,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
+use guatiao::{FromValue, ToValue};
 use serde::{Deserialize, Serialize};
 
 use super::limits::AccountLimits;
@@ -78,8 +79,9 @@ pub struct StationSealingKey {
 
 /// One identity vouching for the identity that replaces it.
 #[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct SealingSuccession {
     /// The vouching (earlier) identity's certificate, DER, base64.
     pub certificate: String,

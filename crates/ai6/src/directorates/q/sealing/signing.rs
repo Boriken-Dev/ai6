@@ -26,6 +26,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use guatiao::{FromValue, ToValue};
 use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _, UnparsedPublicKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -836,9 +837,12 @@ impl Trust {
     }
 }
 
-/// A Station's trust as it is kept in [`TRUST_FILE`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// A Station's trust as it is kept in [`TRUST_FILE`]: a guatiao value in guatiao's wire form,
+/// which is the file's bytes. The file stays beside the Registry and never in it: a Registry
+/// writer must not be able to change which roots this Station trusts.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ToValue, FromValue)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields, default)]
 pub struct TrustFile {
     /// The roots, `ed25519:` and hex.
     #[serde(default)]
@@ -848,6 +852,7 @@ pub struct TrustFile {
     pub unsigned: bool,
     /// Takes a Station's published sealing key with no certificate.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[map(default, skip_serializing_if = std::ops::Not::not)]
     pub uncertified_stations: bool,
     /// How far apart two clocks may be, in seconds; [`DEFAULT_CLOCK_SKEW`] when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -863,6 +868,7 @@ pub struct TrustFile {
     pub signer_file: Option<String>,
     /// Does not refuse a certificate a root revoked.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[map(default, skip_serializing_if = std::ops::Not::not)]
     pub ignore_revocations: bool,
     /// How often the Registry's revocations are read again, in seconds;
     /// [`DEFAULT_REVOCATION_REFRESH`] when none.
@@ -915,12 +921,16 @@ impl TrustFile {
     /// When the file cannot be read or holds no trust; the message names the path.
     pub fn open(path: &Path) -> io::Result<Self> {
         match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
-                io::Error::new(
+            Ok(bytes) => match crate::station::state_encoding::decode::<Self>(&bytes) {
+                Some(file) => {
+                    crate::station::state_encoding::settled(path);
+                    Ok(file)
+                }
+                None => Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("{} holds no sealing trust", path.display()),
-                )
-            }),
+                )),
+            },
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(sealing_file_error(path, "read", error)),
         }
@@ -932,7 +942,7 @@ impl TrustFile {
     ///
     /// When it cannot be written.
     pub fn save(&self, path: &Path) -> io::Result<()> {
-        let bytes = serde_json::to_vec_pretty(self).map_err(io::Error::other)?;
+        let bytes = crate::station::state_encoding::encode(self)?;
         replace_file(path, &bytes).map_err(|error| sealing_file_error(path, "write", error))
     }
 

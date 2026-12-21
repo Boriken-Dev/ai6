@@ -59,6 +59,9 @@ pub mod sign_in;
 pub(crate) mod source_reads;
 #[cfg(feature = "daemon")]
 pub(crate) mod sources;
+pub mod state_encoding;
+#[cfg(feature = "station-tls")]
+pub mod state_rewrite;
 #[cfg(feature = "daemon")]
 pub(crate) mod tracker_decisions;
 #[cfg(all(test, feature = "daemon"))]

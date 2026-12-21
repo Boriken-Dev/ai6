@@ -925,10 +925,15 @@ fn what_a_station_read_of_revocations_outlives_the_record_and_a_restart() {
         .refresh_revocations(nothing.as_ref(), NOW)
         .unwrap();
     assert!(restarted.is_revoked("m", 1));
-    let text = std::fs::read_to_string(&kept)
-        .unwrap()
-        .replace("\"serial\": 1", "\"serial\": 7");
-    std::fs::write(&kept, text).unwrap();
+    let mut held: Vec<Revocation> =
+        crate::station::state_encoding::decode(&std::fs::read(&kept).unwrap()).unwrap();
+    assert_eq!(held.len(), 1);
+    held[0].serial = 7;
+    std::fs::write(
+        &kept,
+        crate::station::state_encoding::encode(&held).unwrap(),
+    )
+    .unwrap();
     let edited = authority
         .trust()
         .into_builder()
@@ -989,7 +994,10 @@ fn ignoring_revocations_is_the_weakening_an_operator_chooses_and_is_reported() {
         revocation_refresh: Some(30.0),
         ..TrustFile::default()
     };
-    let round: TrustFile = serde_json::from_str(&serde_json::to_string(&file).unwrap()).unwrap();
+    let round: TrustFile = crate::station::state_encoding::decode(
+        &crate::station::state_encoding::encode(&file).unwrap(),
+    )
+    .unwrap();
     assert_eq!(round, file);
     assert!(round.trust().unwrap().ignores_revocations());
     for bad in [-1.0, f64::NAN] {
@@ -2321,17 +2329,20 @@ fn the_device_lifetime_maximum_is_read_from_the_trust_file_and_zero_is_refused()
             "{bad}: {refused}"
         );
     }
-    let json = serde_json::to_string(&TrustFile {
+    // The setting is a field of the file's value, and absent from one that sets none.
+    let set = crate::station::state_encoding::encode(&TrustFile {
         device_lifetime_max: Some(900.0),
         ..TrustFile::default()
     })
     .unwrap();
-    assert!(json.contains("\"device_lifetime_max\":900"), "{json}");
-    assert!(
-        !serde_json::to_string(&TrustFile::default())
-            .unwrap()
-            .contains("device_lifetime_max")
-    );
+    let plain = crate::station::state_encoding::encode(&TrustFile::default()).unwrap();
+    let named = |bytes: &[u8]| {
+        bytes
+            .windows(b"device_lifetime_max".len())
+            .any(|window| window == b"device_lifetime_max")
+    };
+    assert!(named(&set));
+    assert!(!named(&plain));
 }
 
 #[test]
@@ -2546,4 +2557,113 @@ fn a_certificate_outside_its_dates_is_judged_by_the_policy_in_force() {
     handle.set(Arc::new(open));
     trust.current(&expired, NOW).unwrap();
     trust.current(&fresh, NOW).unwrap();
+}
+
+/// The trust file is its value in guatiao's wire form and nothing else: no header, no framing, no
+/// second copy of anything.
+#[test]
+fn a_trust_file_written_and_read_back_is_the_wire_bytes_of_its_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(TRUST_FILE);
+    let file = TrustFile {
+        roots: vec![SigningKey::generate().public_key().to_text()],
+        unsigned: false,
+        uncertified_stations: true,
+        clock_skew: Some(45.0),
+        request_lifetime_max: Some(120.0),
+        signer_file: Some("signer.key".to_owned()),
+        ignore_revocations: false,
+        revocation_refresh: Some(30.0),
+        device_lifetime_max: Some(900.0),
+    };
+    file.save(&path).unwrap();
+    let written = std::fs::read(&path).unwrap();
+    assert_eq!(
+        written,
+        guatiao::value::wire::to_bytes_of(&file).unwrap(),
+        "the file holds the wire bytes of the value"
+    );
+    let read = TrustFile::open(&path).unwrap();
+    assert_eq!(read, file);
+    assert_eq!(
+        guatiao::value::wire::to_bytes_of(&read).unwrap(),
+        written,
+        "and reading it back changes nothing"
+    );
+    // The plain default is the empty trust: no setting is named in it.
+    TrustFile::default().save(&path).unwrap();
+    assert_eq!(TrustFile::open(&path).unwrap(), TrustFile::default());
+}
+
+/// Nothing a Registry writer stores reaches the file that says which roots a Station trusts, or
+/// the roots its Trust holds: a record it signs with a root of its own counts for nothing.
+#[test]
+fn a_registry_write_cannot_change_the_roots_a_station_trusts() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(TRUST_FILE);
+    let authority = Authority::new();
+    TrustFile {
+        roots: vec![authority.root.public_key().to_text()],
+        ..TrustFile::default()
+    }
+    .save(&path)
+    .unwrap();
+    let kept = std::fs::read(&path).unwrap();
+    let revoked = dir.path().join(REVOKED_FILE);
+    let trust = TrustFile::open(&path)
+        .unwrap()
+        .trust()
+        .unwrap()
+        .into_builder()
+        .revocation_refresh(0.0)
+        .revocations_kept(&revoked)
+        .unwrap()
+        .build();
+    let roots =
+        |trust: &Trust| -> Vec<String> { trust.roots.iter().map(PublicKey::to_text).collect() };
+    let before = roots(&trust);
+    assert_eq!(before, [authority.root.public_key().to_text()]);
+
+    // A writer of the Registry with a root of its own: a revocation of M, a certificate, and
+    // records named after the trust file and its settings.
+    let registry_dir = tempfile::tempdir().unwrap();
+    let registry = registry(registry_dir.path());
+    let attacker = Authority::new();
+    revoke(&registry, &attacker, "m", 1);
+    let planted = BTreeMap::from([(
+        "cert".to_owned(),
+        SealedCopy {
+            key: String::new(),
+            sealed: base64_text(
+                &guatiao::value::wire::to_bytes_of(&TrustFile {
+                    roots: vec![attacker.root.public_key().to_text()],
+                    unsigned: true,
+                    ..TrustFile::default()
+                })
+                .unwrap(),
+            ),
+        },
+    )]);
+    for name in [TRUST_FILE, "trust", "secret-trust/roots", "secret-roots"] {
+        registry
+            .store_sealed(name, &planted, "attacker", SealedExpect::Any, NOW)
+            .unwrap();
+    }
+    assert_eq!(
+        trust.refresh_revocations(registry.as_ref(), NOW).unwrap(),
+        0
+    );
+    assert!(
+        !trust.is_revoked("m", 1),
+        "a revocation by a root nobody pinned"
+    );
+    assert!(!revoked.exists(), "nothing was kept from it");
+
+    assert_eq!(roots(&trust), before);
+    assert!(!trust.accepts_unsigned());
+    assert_eq!(std::fs::read(&path).unwrap(), kept, "the file is as it was");
+    assert_eq!(
+        TrustFile::open(&path).unwrap().roots,
+        [authority.root.public_key().to_text()]
+    );
 }

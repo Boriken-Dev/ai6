@@ -1645,6 +1645,72 @@ fn config_check_counts_a_green_ink_record_in_an_earlier_shape_and_leaves_its_byt
 }
 
 #[test]
+fn identity_rewrite_converts_a_stations_state_files_once_and_config_check_names_the_ones_not_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "");
+    write_charges(dir.path(), M_AND_TEMPLATE);
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    // The files as the release before this one wrote them.
+    let trust = state.join("sealing.trust");
+    std::fs::write(&trust, "{\n  \"roots\": [],\n  \"unsigned\": true\n}").unwrap();
+    let marks = state.join("sealing.marks");
+    std::fs::write(&marks, r#"{"scope/a":{"term":1,"revision":2}}"#).unwrap();
+    let run = |args: &[&str]| {
+        let output = ai6()
+            .args(args)
+            .arg("--config")
+            .arg(&file)
+            .output()
+            .expect("the AI6 command should start");
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stdout).into_owned(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+
+    let (ok, said, _) = run(&["config", "check"]);
+    assert!(!ok, "{said}");
+    for path in [&trust, &marks] {
+        assert!(
+            said.contains(&format!(
+                "{} is in the encoding of an earlier release",
+                path.display()
+            )),
+            "{said}"
+        );
+    }
+    assert_eq!(
+        std::fs::read(&marks).unwrap()[0],
+        b'{',
+        "check writes nothing"
+    );
+
+    let (ok, said, error) = run(&["identity", "rewrite"]);
+    assert!(ok, "{said}{error}");
+    assert!(said.contains("sealing.trust: converted"), "{said}");
+    assert!(said.contains("sealing.marks: converted"), "{said}");
+    assert!(said.contains("identity.succession: absent"), "{said}");
+    for path in [&trust, &marks] {
+        let mut before = path.as_os_str().to_owned();
+        before.push(".before-guatiao");
+        assert!(std::path::Path::new(&before).exists(), "{}", path.display());
+    }
+    let converted = std::fs::read(&trust).unwrap();
+
+    let (ok, said, _) = run(&["config", "check"]);
+    assert!(ok, "{said}");
+    assert!(!said.contains("earlier release"), "{said}");
+
+    // A second run finds nothing to do.
+    let (ok, said, _) = run(&["identity", "rewrite"]);
+    assert!(ok, "{said}");
+    assert!(!said.contains("converted"), "{said}");
+    assert_eq!(std::fs::read(&trust).unwrap(), converted);
+}
+
+#[test]
 fn config_check_judges_the_policy_and_fails_only_on_a_refusal() {
     let dir = tempfile::tempdir().unwrap();
     let file = bootstrap(dir.path(), "");

@@ -33,6 +33,8 @@ enum Command {
     Identity {
         #[command(flatten)]
         bootstrap: BootstrapArg,
+        #[command(subcommand)]
+        command: Option<IdentityCommand>,
     },
     /// Manage pinned station certificates.
     Peer {
@@ -937,6 +939,21 @@ enum ApiTokenCommand {
 }
 
 #[derive(Debug, Subcommand)]
+enum IdentityCommand {
+    /// Convert the state files an earlier release wrote as JSON (the sealing trust, marks and
+    /// revocations, the identity succession and the peers' addresses) to the encoding this release
+    /// reads. Run it with the Station stopped, before the new binary starts. Each old file is
+    /// kept as `<name>.before-guatiao` until the next start reads the new one; a second run
+    /// changes nothing.
+    Rewrite {
+        /// A gateway's pinned trust file (`AI6_EXPORTS_SECRET_TRUST`): rewrite it and the
+        /// revocations kept beside it instead of this Station's files.
+        #[arg(long, value_name = "PATH")]
+        trust_file: Option<PathBuf>,
+    },
+}
+
+#[derive(Debug, Subcommand)]
 enum PeerCommand {
     /// Accept a certificate shown in the waiting peer list.
     Accept {
@@ -1074,7 +1091,23 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Command::Identity { bootstrap } => match station_identity(&bootstrap) {
+        Command::Identity {
+            bootstrap,
+            command: Some(IdentityCommand::Rewrite { trust_file }),
+        } => match rewrite_state_files(&bootstrap, trust_file.as_deref()) {
+            Ok(output) => {
+                print!("{output}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("ai6: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Identity {
+            bootstrap,
+            command: None,
+        } => match station_identity(&bootstrap) {
             Ok(identity) => {
                 println!("{}", identity.fingerprint());
                 ExitCode::SUCCESS
@@ -1554,6 +1587,33 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     if let Some(notice) = &unreadable {
         println!("{notice}: this build would leave them out");
     }
+    // A state file in the encoding of an earlier release is named by its path; this reads and
+    // writes nothing.
+    let mut state_files_stale = false;
+    if let Ok(dir) = located.identity_dir() {
+        let found =
+            ai6::station::state_rewrite::inspect(&ai6::station::state_rewrite::station_files(&dir));
+        for entry in found {
+            use ai6::station::state_rewrite::Outcome;
+            match entry.outcome {
+                Outcome::Old => {
+                    state_files_stale = true;
+                    println!(
+                        "{} is in the encoding of an earlier release: stop the Station and run `ai6 identity rewrite`",
+                        entry.path.display()
+                    );
+                }
+                Outcome::Unreadable => {
+                    state_files_stale = true;
+                    println!(
+                        "{} reads in no encoding this build knows",
+                        entry.path.display()
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
     let mut check = ai6::station::config_check::check_station(&located, &snapshot, station);
     // The Registry holds the nodes' records; one that cannot be read leaves the note out.
     if let Ok(registry) = open_registry_reading(&located)
@@ -1585,7 +1645,7 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     for line in check.lines() {
         println!("{line}");
     }
-    if unreadable.is_none() && !check.refused() {
+    if unreadable.is_none() && !check.refused() && !state_files_stale {
         println!("every record reads and the policy refuses nothing");
         Ok(ExitCode::SUCCESS)
     } else {
@@ -2828,6 +2888,50 @@ async fn termination_signal() {
     shutdown_signal().await;
 }
 
+/// Runs `ai6 identity rewrite`: one line per state file, and what happened to it.
+fn rewrite_state_files(
+    bootstrap: &BootstrapArg,
+    trust_file: Option<&Path>,
+) -> Result<String, String> {
+    use ai6::station::state_rewrite::{gateway_files, rewrite, station_files};
+    let files = match trust_file {
+        Some(trust) => gateway_files(trust),
+        None => {
+            let located = load_bootstrap(bootstrap)?;
+            station_files(&located.identity_dir().map_err(|error| error.to_string())?)
+        }
+    };
+    let entries = rewrite(&files).map_err(|error| error.to_string())?;
+    let mut said = String::new();
+    for entry in &entries {
+        said.push_str(&format!("{}\n", describe_state_file(entry)));
+    }
+    if entries
+        .iter()
+        .any(|entry| entry.outcome == ai6::station::state_rewrite::Outcome::Unreadable)
+    {
+        return Err(format!(
+            "{said}a file above reads in neither encoding; it was left as it is"
+        ));
+    }
+    Ok(said)
+}
+
+fn describe_state_file(entry: &ai6::station::state_rewrite::Entry) -> String {
+    use ai6::station::state_rewrite::Outcome;
+    let what = match entry.outcome {
+        Outcome::Absent => "absent",
+        Outcome::Current => "current",
+        Outcome::Old => "in the earlier encoding",
+        Outcome::Converted => {
+            "converted (the earlier file is kept as .before-guatiao until the next start reads this one)"
+        }
+        Outcome::Unreadable => "reads in neither encoding",
+        _ => "unknown",
+    };
+    format!("{}: {what}", entry.path.display())
+}
+
 fn station_identity(bootstrap: &BootstrapArg) -> Result<identity::Identity, String> {
     let located = load_bootstrap(bootstrap)?;
     let dir = located.identity_dir().map_err(|error| error.to_string())?;
@@ -4041,7 +4145,9 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             };
             let joined = joined.map_err(|error| error.to_string())?;
             // Where the Station answered, so this one can later hand it a successor certificate.
-            let _ = identity::PeerAddresses::at(&dir).remember(&joined.peer, &dialed);
+            identity::PeerAddresses::at(&dir)
+                .remember(&joined.peer, &dialed)
+                .map_err(|error| error.to_string())?;
             Ok(format!(
                 "Paired by {}: this Station now pins Station {}.\n",
                 joined.mode, joined.peer
@@ -4055,7 +4161,9 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             let said = ai6::station::pairing::greet(&identity, &id, &policy, &address, &effective)
                 .await
                 .map_err(|error| error.to_string())?;
-            let _ = identity::PeerAddresses::at(&dir).remember(&id, &address);
+            identity::PeerAddresses::at(&dir)
+                .remember(&id, &address)
+                .map_err(|error| error.to_string())?;
             Ok(format!("{said}\n"))
         }
         PeerCommand::Pin { clear } => {

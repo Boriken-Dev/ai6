@@ -29,6 +29,7 @@ use ownership::sealing_file_error;
 pub use envelope::{
     OpenedValue, Scope, ScopeKeyInfo, ValueDigest, ValueInfo, list_scopes, list_values,
 };
+pub(crate) use marks::Mark;
 pub use marks::{MARKS_FILE, Marks};
 pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status, withdraw};
 pub use signing::{

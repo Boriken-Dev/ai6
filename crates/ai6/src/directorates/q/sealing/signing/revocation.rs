@@ -17,6 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use guatiao::{FromValue, ToValue};
 use serde::{Deserialize, Serialize};
 
 use super::super::ownership::sealing_file_error;
@@ -35,8 +36,9 @@ const REVOKED_PREFIX: &str = "secret-revoked/";
 const COPY: &str = "revocation";
 
 /// A root's statement that certificate `serial` of `subject` no longer holds.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToValue, FromValue)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct Revocation {
     /// Whose certificate (`m`, `gateway`, `station:<id>`, `person:<id>` for a device certificate).
     pub subject: String,
@@ -157,8 +159,8 @@ impl Trust {
         let Some(path) = &known.path else {
             return Ok(());
         };
-        let all: Vec<&Revocation> = known.held.values().collect();
-        let bytes = serde_json::to_vec_pretty(&all).map_err(io::Error::other)?;
+        let all: Vec<Revocation> = known.held.values().cloned().collect();
+        let bytes = crate::station::state_encoding::encode(&all)?;
         replace_file(path, &bytes).map_err(|error| sealing_file_error(path, "write", error))
     }
 
@@ -237,12 +239,16 @@ impl TrustBuilder {
     /// When the file cannot be read or holds no revocations; the message names the path.
     pub fn revocations_kept(self, path: &Path) -> io::Result<Self> {
         let loaded: Vec<Revocation> = match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{} holds no revocations", path.display()),
-                )
-            })?,
+            Ok(bytes) => {
+                let read = crate::station::state_encoding::decode(&bytes).ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("{} holds no revocations", path.display()),
+                    )
+                })?;
+                crate::station::state_encoding::settled(path);
+                read
+            }
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(sealing_file_error(path, "read", error)),
         };
