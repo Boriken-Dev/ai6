@@ -244,10 +244,11 @@ pub use directorates::registry::agent_records::{
 };
 pub use directorates::registry::api_keys::{ApiKeyRecord, ApiKeyStore};
 pub use directorates::registry::approvals::{
-    Amendment, Approval, ApprovalAnswers, ApprovalForm, ApprovalLink, ApprovalOption,
-    ApprovalRequest, ApprovalStatus, Awaiting, ClassAuthorization, Decision, EXPIRY_SIGNER,
-    OnExpiry, QUESTION_KIND, Reading, Rearming, Revising, Revision, Revocation, Ruling,
-    ThreadEntry, ThreadKind, unreadable_notice, validate_form_answers, validate_form_schema,
+    Amendment, Approval, ApprovalAnswers, ApprovalForm, ApprovalLink, ApprovalMigration,
+    ApprovalOption, ApprovalRequest, ApprovalStatus, Awaiting, ClassAuthorization, Decision,
+    EXPIRY_SIGNER, OnExpiry, QUESTION_KIND, Reading, Rearming, Revising, Revision, Revocation,
+    Ruling, ThreadEntry, ThreadKind, unreadable_notice, validate_form_answers,
+    validate_form_schema,
 };
 pub use directorates::registry::assistant_log::{
     AssistantConversation, AssistantLogEntry, AssistantLogEvent, AssistantTurn,

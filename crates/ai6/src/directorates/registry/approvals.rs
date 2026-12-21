@@ -31,6 +31,9 @@ use crate::bounds::Limit;
 use crate::directorates::m::approvals::{ActionScope, clearance_at_least, valid_kind};
 use crate::directorates::m::identity::{MissionId, RunId};
 
+pub(crate) mod earlier;
+use earlier::Earlier;
+
 /// The signer of a request that expired without a decision.
 pub const EXPIRY_SIGNER: &str = "expiry";
 
@@ -1032,6 +1035,18 @@ impl<T> Reading<T> {
     }
 }
 
+/// What [`ApprovalStore::migrate_approvals`] did to the stored requests and decisions, or what
+/// it would do ([`ApprovalStore::check_approvals`]).
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApprovalMigration {
+    /// How many records an earlier build wrote in a shape this one does not read, now rewritten
+    /// in the current shape (from `check_approvals`: that a migration would rewrite).
+    pub rewritten: usize,
+    /// The IDs of the records that still do not decode, in the order they were met.
+    pub unreadable: Vec<String>,
+}
+
 /// `N records unreadable: key, key` for `keys`, or `None` for no keys.
 pub fn unreadable_notice(keys: &[String]) -> Option<String> {
     match keys {
@@ -1042,6 +1057,27 @@ pub fn unreadable_notice(keys: &[String]) -> Option<String> {
             many.len(),
             many.join(", ")
         )),
+    }
+}
+
+/// Runs [`ApprovalStore::migrate_approvals`] as a Registry opens and says what it found. A
+/// store it cannot write does not stop the Registry from opening: the records stay as they were.
+pub(crate) fn migrate_at_open(registry: &(impl ApprovalStore + ?Sized)) {
+    match registry.migrate_approvals() {
+        Ok(migration) => {
+            if migration.rewritten > 0 {
+                tracing::info!(
+                    rewritten = migration.rewritten,
+                    "green ink records an earlier build wrote were rewritten in the current shape"
+                );
+            }
+            if let Some(notice) = unreadable_notice(&migration.unreadable) {
+                tracing::warn!("green ink: {notice}");
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "green ink records were not checked for an earlier shape");
+        }
     }
 }
 
@@ -1298,6 +1334,47 @@ impl ClassAuthorization {
 }
 
 impl FileRegistry {
+    /// Every stored request (`false`) and decision (`true`) file, in every Operation.
+    fn approval_files(&self) -> io::Result<Vec<(bool, PathBuf)>> {
+        let mut files = Vec::new();
+        for (state, decided) in [("pending", false), ("decided", true)] {
+            let directory = self.root.join("approvals").join(state);
+            let entries = match fs::read_dir(&directory) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            for entry in entries {
+                let entry = entry?;
+                if entry.file_type()?.is_dir() {
+                    files.extend(json_files(&entry.path())?.into_iter().map(|p| (decided, p)));
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    /// What the stored record at `path` comes to: as it is, rewritten, or not a record.
+    fn earlier_in(&self, decided: bool, path: &Path) -> io::Result<Earlier<String>> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Earlier::Current),
+            Err(error) => return Err(error),
+        };
+        let limit = self.current_limits().approvals.record_bytes;
+        let Some(text) = limit
+            .allows(bytes.len())
+            .then(|| String::from_utf8(bytes).ok())
+            .flatten()
+        else {
+            return Ok(Earlier::Unreadable);
+        };
+        Ok(match earlier::current_text(decided, &text) {
+            Earlier::Rewritten(now) if !limit.allows(now.len()) => Earlier::Unreadable,
+            read => read,
+        })
+    }
+
     fn read_json<T: for<'de> Deserialize<'de>>(&self, path: &Path) -> io::Result<Option<T>> {
         let bytes = match fs::read(path) {
             Ok(bytes) => bytes,
@@ -1667,6 +1744,28 @@ pub trait ApprovalStore {
         since: f64,
     ) -> io::Result<Reading<Approval>>;
 
+    /// Rewrites, in place and in the Registry's own transaction or under its lock, every stored
+    /// request and decision an earlier build wrote in a shape this one does not read, with no
+    /// change to a record that already reads. The Registry runs it when it opens; running it
+    /// again changes nothing.
+    ///
+    /// A record that still does not decode is left as it is, and its ID is in
+    /// [`ApprovalMigration::unreadable`].
+    ///
+    /// # Errors
+    ///
+    /// The store's own error when it cannot be read or written.
+    fn migrate_approvals(&self) -> io::Result<ApprovalMigration>;
+
+    /// What [`migrate_approvals`](Self::migrate_approvals) would do, writing nothing: how many
+    /// stored requests and decisions it would rewrite from an earlier shape, and the IDs of the
+    /// ones that would still not decode, in every Operation.
+    ///
+    /// # Errors
+    ///
+    /// The store's own error when it cannot be read.
+    fn check_approvals(&self) -> io::Result<ApprovalMigration>;
+
     /// The live approval that covers `scope` for a Mission, if one exists
     /// ([`ActionScope::covers`]).
     ///
@@ -1882,6 +1981,45 @@ pub trait ApprovalStore {
 }
 
 impl ApprovalStore for FileRegistry {
+    fn migrate_approvals(&self) -> io::Result<ApprovalMigration> {
+        let mut migration = ApprovalMigration::default();
+        let mut stale = Vec::new();
+        for (decided, path) in self.approval_files()? {
+            match self.earlier_in(decided, &path)? {
+                Earlier::Current => {}
+                Earlier::Rewritten(_) => stale.push((decided, path)),
+                Earlier::Unreadable => migration.unreadable.push(file_key(&path)),
+            }
+        }
+        if stale.is_empty() {
+            return Ok(migration);
+        }
+        let _lock = self.lock()?;
+        for (decided, path) in stale {
+            match self.earlier_in(decided, &path)? {
+                Earlier::Current => {}
+                Earlier::Rewritten(text) => {
+                    self.write_atomic(&path, text.as_bytes())?;
+                    migration.rewritten += 1;
+                }
+                Earlier::Unreadable => migration.unreadable.push(file_key(&path)),
+            }
+        }
+        Ok(migration)
+    }
+
+    fn check_approvals(&self) -> io::Result<ApprovalMigration> {
+        let mut migration = ApprovalMigration::default();
+        for (decided, path) in self.approval_files()? {
+            match self.earlier_in(decided, &path)? {
+                Earlier::Current => {}
+                Earlier::Rewritten(_) => migration.rewritten += 1,
+                Earlier::Unreadable => migration.unreadable.push(file_key(&path)),
+            }
+        }
+        Ok(migration)
+    }
+
     fn file_approval(
         &self,
         request: &ApprovalRequest,
@@ -3114,6 +3252,8 @@ mod tests {
         a_request_with_options_picks_one_and_covers_only_it,
         a_request_form_validates_schema_answers_and_refuses_secrets,
         an_unreadable_approval_is_named_and_the_rest_are_read,
+        a_record_in_an_earlier_shape_reads_after_migration,
+        a_history_with_one_unreadable_record_lists_the_rest_and_names_it,
     );
 
     const NOW: f64 = 1_800_000_000.0;
@@ -3557,6 +3697,163 @@ mod tests {
         assert_eq!(lapsed.unreadable, vec![id["bad-decided"].clone()]);
         assert_eq!(lapsed.rows.len(), 1);
         assert_eq!(lapsed.rows[0].request.id, id["good"]);
+    }
+
+    /// The stored text of `value` as a build before 2026-11-13 wrote it: the Run that asked was a
+    /// `session`.
+    fn as_first_written(value: &impl Serialize) -> String {
+        let text = serde_json::to_string(value).unwrap();
+        let earlier = text.replacen("\"run\":", "\"session\":", 1);
+        assert_ne!(earlier, text, "the record names its Run: {text}");
+        earlier
+    }
+
+    fn ids(statuses: &[ApprovalStatus]) -> Vec<String> {
+        let mut ids: Vec<String> = statuses
+            .iter()
+            .map(|status| status.request().id.clone())
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    fn a_record_in_an_earlier_shape_reads_after_migration(store: &dyn Store) {
+        let registry = store.handle();
+        let waiting = request("early-pending", "release", "tag v1");
+        let decided = request("early-decided", "release", "tag v2");
+        let current = request("current", "release", "tag v3");
+        for asked in [&waiting, &decided, &current] {
+            registry.request_approval(asked).unwrap();
+        }
+        let rejected = registry
+            .decide_approval("G", &decided.id, &Ruling::reject("p", NOW + 1.0, None))
+            .unwrap();
+        // The records as the first builds wrote them, put in as raw stored text.
+        registry.corrupt_approval("pending", "G", &waiting.id, &as_first_written(&waiting));
+        registry.corrupt_approval("decided", "G", &decided.id, &as_first_written(&rejected));
+        let before = registry
+            .mission_approvals_reading("G", "mission-1", NOW)
+            .unwrap();
+        let mut named = before.unreadable.clone();
+        named.sort();
+        let mut both = vec![waiting.id.clone(), decided.id.clone()];
+        both.sort();
+        assert_eq!(named, both, "the earlier shape does not read as it is");
+
+        let migration = registry.migrate_approvals().unwrap();
+        assert_eq!(migration.rewritten, 2, "{migration:?}");
+        assert!(migration.unreadable.is_empty(), "{migration:?}");
+
+        let after = registry
+            .mission_approvals_reading("G", "mission-1", NOW)
+            .unwrap();
+        assert_eq!(after.notice(), None);
+        let mut all = vec![waiting.id.clone(), decided.id.clone(), current.id.clone()];
+        all.sort();
+        assert_eq!(ids(&after.rows), all);
+        assert_eq!(
+            registry.approval("G", &waiting.id, NOW).unwrap(),
+            Some(ApprovalStatus::Pending(waiting.clone())),
+            "the request is as it was asked"
+        );
+        assert_eq!(
+            registry.approval("G", &decided.id, NOW).unwrap(),
+            Some(ApprovalStatus::Decided(rejected)),
+            "the decision is as it was made"
+        );
+        assert_eq!(
+            registry.check_approvals().unwrap(),
+            ApprovalMigration::default()
+        );
+
+        // Run again: every record reads, so none is touched.
+        assert_eq!(
+            registry.migrate_approvals().unwrap(),
+            ApprovalMigration::default()
+        );
+    }
+
+    fn a_history_with_one_unreadable_record_lists_the_rest_and_names_it(store: &dyn Store) {
+        let registry = store.handle();
+        let good = request("good", "release", "tag v1");
+        let early = request("early", "release", "tag v2");
+        let hopeless = request("hopeless", "release", "tag v3");
+        for asked in [&good, &early, &hopeless] {
+            registry.request_approval(asked).unwrap();
+        }
+        registry.corrupt_approval("pending", "G", &early.id, &as_first_written(&early));
+        // An earlier shape that also holds a field no build wrote, with a value no notice may
+        // repeat: renaming its Run does not make it a record.
+        let planted = as_first_written(&hopeless).replacen('{', "{\"secret\":\"hunter2\",", 1);
+        registry.corrupt_approval("pending", "G", &hopeless.id, &planted);
+
+        let migration = registry.migrate_approvals().unwrap();
+        assert_eq!(migration.rewritten, 1, "{migration:?}");
+        assert_eq!(migration.unreadable, vec![hopeless.id.clone()]);
+
+        let history = registry
+            .mission_approvals_reading("G", "mission-1", NOW)
+            .unwrap();
+        let mut rest = vec![good.id.clone(), early.id.clone()];
+        rest.sort();
+        assert_eq!(ids(&history.rows), rest, "the history lists the rest");
+        assert_eq!(history.unreadable, vec![hopeless.id.clone()]);
+        let notice = history.notice().unwrap();
+        assert_eq!(notice, format!("1 record unreadable: {}", hopeless.id));
+        assert!(!notice.contains("hunter2"), "{notice}");
+        assert_eq!(
+            registry.check_approvals().unwrap().unreadable,
+            vec![hopeless.id.clone()]
+        );
+        let pending = registry.pending_approvals_reading("G", NOW).unwrap();
+        assert_eq!(pending.rows.len(), 2);
+        assert_eq!(pending.unreadable, vec![hopeless.id.clone()]);
+        // The record stays as it was written, so a person can still find what it said.
+        assert_eq!(
+            registry.migrate_approvals().unwrap().unreadable,
+            vec![hopeless.id]
+        );
+    }
+
+    #[test]
+    fn a_registry_opened_by_location_migrates_the_approvals_an_earlier_build_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let asked = request("by-location", "release", "tag v1");
+        let file = FileRegistry::open(dir.path());
+        file.request_approval(&asked).unwrap();
+        file.corrupt_approval("pending", "G", &asked.id, &as_first_written(&asked));
+        assert_eq!(file.check_approvals().unwrap().rewritten, 1);
+        let opened =
+            crate::directorates::registry::backend::open(dir.path().to_str().unwrap()).unwrap();
+        assert_eq!(
+            opened.check_approvals().unwrap(),
+            ApprovalMigration::default()
+        );
+        assert_eq!(
+            opened.approval("G", &asked.id, NOW).unwrap(),
+            Some(ApprovalStatus::Pending(asked))
+        );
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_sql_registry_migrates_the_approvals_an_earlier_build_wrote_when_it_opens() {
+        use crate::directorates::registry::suite::SqliteStore;
+        let store = SqliteStore::new();
+        let asked = request("on-open", "release", "tag v1");
+        let first = store.handle();
+        first.request_approval(&asked).unwrap();
+        first.corrupt_approval("pending", "G", &asked.id, &as_first_written(&asked));
+        assert_eq!(first.check_approvals().unwrap().rewritten, 1);
+        let reopened = store.handle();
+        assert_eq!(
+            reopened.check_approvals().unwrap(),
+            ApprovalMigration::default()
+        );
+        assert_eq!(
+            reopened.approval("G", &asked.id, NOW).unwrap(),
+            Some(ApprovalStatus::Pending(asked))
+        );
     }
 
     fn requests_are_listed_by_the_kind_of_step(store: &dyn Store) {

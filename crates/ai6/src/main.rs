@@ -1502,7 +1502,9 @@ fn config_command(command: ConfigCommand) -> Result<String, String> {
 }
 
 /// Runs `ai6 config check`: loads the stored configuration the way a Station starting here does
-/// (`load_degraded`), prints each record left out and why, never its values, then judges what it
+/// (`load_degraded`), prints each record left out and why, never its values, the ID of each green ink
+/// record the Registry holds that does not read and how many are in an earlier shape (it writes
+/// nothing: a Station's open rewrites those), then judges what it
 /// loaded against the policy in force (the install's, the system file's and the stored `policies`
 /// record), as a Station starting on it would. Fails when a record is left out, when the
 /// configuration cannot be loaded at all, or when the policy refuses anything.
@@ -1525,18 +1527,36 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     for record in &snapshot.refused {
         println!("unreadable {record}");
     }
-    let keys: Vec<String> = snapshot
+    let mut keys: Vec<String> = snapshot
         .refused
         .iter()
         .map(|record| format!("{} {}", record.family, record.key))
         .collect();
+    // A green ink record this build cannot read is left out of a Mission's history, and named here
+    // by its ID only; one in an earlier shape is counted, and left for a Station's open to rewrite.
+    // A Registry that does not open is reported below, where it is used.
+    if let Ok(registry) = open_registry_reading(&located)
+        && let Ok(found) = registry.check_approvals()
+    {
+        if found.rewritten > 0 {
+            println!(
+                "green ink records in an earlier shape: {} (a Station or the gateway rewrites \
+                 them as it opens the Registry)",
+                found.rewritten
+            );
+        }
+        for id in found.unreadable {
+            println!("unreadable green ink record {id}");
+            keys.push(format!("green ink {id}"));
+        }
+    }
     let unreadable = ai6::unreadable_notice(&keys);
     if let Some(notice) = &unreadable {
         println!("{notice}: this build would leave them out");
     }
     let mut check = ai6::station::config_check::check_station(&located, &snapshot, station);
     // The Registry holds the nodes' records; one that cannot be read leaves the note out.
-    if let Ok(registry) = open_registry(&located)
+    if let Ok(registry) = open_registry_reading(&located)
         && let Ok(docs) =
             ai6::directorates::registry::node_grants::NodeGrantStore::host_documents(&*registry)
     {
@@ -1671,6 +1691,21 @@ impl From<OpenFailure> for String {
 fn open_registry(
     located: &Located<Bootstrap>,
 ) -> Result<Arc<dyn ai6::RegistryBackend>, OpenFailure> {
+    open_registry_with(located, true)
+}
+
+/// The Registry `located` names, for a command that only reads it: records an earlier build
+/// wrote are left as they are, where a Station's open rewrites them.
+fn open_registry_reading(
+    located: &Located<Bootstrap>,
+) -> Result<Arc<dyn ai6::RegistryBackend>, OpenFailure> {
+    open_registry_with(located, false)
+}
+
+fn open_registry_with(
+    located: &Located<Bootstrap>,
+    migrate: bool,
+) -> Result<Arc<dyn ai6::RegistryBackend>, OpenFailure> {
     let location = located
         .registry_location()
         .map_err(|error| error.to_string())?;
@@ -1678,7 +1713,10 @@ fn open_registry(
         &located.value.registry,
         located.registry_password(),
         "Registry",
-    )?;
+    )?
+    .into_builder()
+    .migrate(migrate)
+    .build();
     let registry = options.open_registry(&location).map_err(|error| {
         let location = coqui_db::location::redact(&location);
         OpenFailure::of(
@@ -2421,7 +2459,7 @@ fn theater_grants(bootstrap: &BootstrapArg) -> ExitCode {
         );
     }
     let station = station_in(&located, &state_dir);
-    match open_registry(&located) {
+    match open_registry_reading(&located) {
         Ok(registry) => match registry.node_grants() {
             Ok(grants) => {
                 for held in grants

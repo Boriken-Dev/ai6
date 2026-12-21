@@ -92,6 +92,7 @@ pub struct SqlOptions {
     password: Option<Zeroizing<String>>,
     busy_timeout: Duration,
     limits: RegistryLimits,
+    migrate: bool,
 }
 
 impl fmt::Debug for SqlOptions {
@@ -102,6 +103,7 @@ impl fmt::Debug for SqlOptions {
             .field("password", &self.password.as_ref().map(|_| "***"))
             .field("busy_timeout", &self.busy_timeout)
             .field("limits", &self.limits)
+            .field("migrate", &self.migrate)
             .finish()
     }
 }
@@ -121,12 +123,19 @@ impl SqlOptions {
             password: None,
             busy_timeout: crate::bootstrap::DEFAULT_SQLITE_BUSY_TIMEOUT,
             limits: RegistryLimits::default(),
+            migrate: true,
         }
     }
 
     /// The limits the opened Registry applies.
     pub fn limits(&self) -> &RegistryLimits {
         &self.limits
+    }
+
+    /// Whether opening a Registry rewrites the records an earlier build wrote in a shape this one
+    /// does not read ([`ApprovalStore::migrate_approvals`](super::approvals::ApprovalStore::migrate_approvals)).
+    pub fn migrates(&self) -> bool {
+        self.migrate
     }
 
     pub(crate) fn password(&self) -> Option<&str> {
@@ -201,6 +210,14 @@ impl SqlOptionsBuilder {
         self
     }
 
+    /// Whether opening a Registry rewrites, in place, the records an earlier build wrote in a
+    /// shape this one does not read. Default `true`, what a Station and the gateway open with; a
+    /// reader that must change nothing, such as `ai6 config check`, opens with `false`.
+    pub fn migrate(mut self, migrate: bool) -> Self {
+        self.0.migrate = migrate;
+        self
+    }
+
     /// The password to connect with when the location gives none.
     pub fn password(mut self, password: impl Into<String>) -> Self {
         self.0.password = Some(Zeroizing::new(password.into()));
@@ -230,7 +247,9 @@ impl SqlRegistry {
 }
 
 impl SqlOptions {
-    /// Opens the Registry at `location` with these options, creating or upgrading its tables.
+    /// Opens the Registry at `location` with these options, creating or upgrading its tables
+    /// and, unless [`SqlOptionsBuilder::migrate`] said `false`, rewriting the records an earlier
+    /// build wrote in a shape this one does not read.
     ///
     /// `location` is `sqlite:PATH` (or `sqlite://PATH`) for a SQLite file, or a PostgreSQL
     /// connection URL (`postgres://` or `postgresql://`), whose parameters (such as
@@ -244,10 +263,14 @@ impl SqlOptions {
     /// `postgres`) or the schema is newer than this build, and the database's own error when
     /// it cannot be reached or its certificate is not trusted.
     pub fn open_sql_registry(&self, location: &str) -> io::Result<SqlRegistry> {
-        Ok(SqlRegistry {
+        let registry = SqlRegistry {
             db: Database::open(location, self)?,
             limits: LiveLimits::new(self.limits.clone()),
-        })
+        };
+        if self.migrate {
+            super::approvals::migrate_at_open(&registry);
+        }
+        Ok(registry)
     }
 }
 

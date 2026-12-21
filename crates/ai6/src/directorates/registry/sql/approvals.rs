@@ -6,18 +6,40 @@ use std::io;
 use super::db::Tx;
 use super::{SqlRegistry, bounded_json, from_json};
 use crate::directorates::m::approvals::ActionScope;
+use crate::directorates::registry::approvals::earlier::{Earlier, current_text};
 use crate::directorates::registry::approvals::{
-    Amendment, Approval, ApprovalRequest, ApprovalStatus, ApprovalStore, ClassAuthorization,
-    Decision, Reading, Rearming, Revocation, Ruling, amended, enacted, expired, expired_undecided,
-    first_open_decision, match_class_approval, never_used, newest_expired, newest_rejected,
-    pending_for_amendment, rearmed, ruled, still_unused, validate_note, validate_rearming,
-    validate_ruling,
+    Amendment, Approval, ApprovalMigration, ApprovalRequest, ApprovalStatus, ApprovalStore,
+    ClassAuthorization, Decision, Reading, Rearming, Revocation, Ruling, amended, enacted, expired,
+    expired_undecided, first_open_decision, match_class_approval, never_used, newest_expired,
+    newest_rejected, pending_for_amendment, rearmed, ruled, still_unused, validate_note,
+    validate_rearming, validate_ruling,
 };
 use crate::directorates::registry::limits::ApprovalLimits;
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
 
 fn record_json(value: &impl serde::Serialize, limits: &ApprovalLimits) -> io::Result<String> {
     bounded_json(value, limits.record_bytes, "green ink record")
+}
+
+/// What [`earlier_rows`] found: the rows to rewrite, as Operation and ID, and the IDs of the rows
+/// that do not read even so.
+type EarlierRows = (Vec<(String, String)>, Vec<String>);
+
+/// The rows an earlier build wrote in a shape this one does not read, and the rows that do not
+/// decode and are not one of those.
+fn earlier_rows(tx: &mut Tx<'_>) -> io::Result<EarlierRows> {
+    let (mut stale, mut unreadable) = (Vec::new(), Vec::new());
+    for row in tx.query(
+        "SELECT operation, id, state, record FROM ai6_approvals ORDER BY operation, id",
+        &[],
+    )? {
+        match current_text(row.text(2)? == "decided", &row.text(3)?) {
+            Earlier::Current => {}
+            Earlier::Rewritten(_) => stale.push((row.text(0)?, row.text(1)?)),
+            Earlier::Unreadable => unreadable.push(row.text(1)?),
+        }
+    }
+    Ok((stale, unreadable))
 }
 
 /// The request and its decision, expiring a pending request at `now`; `now` of zero never
@@ -271,6 +293,62 @@ impl SqlRegistry {
 }
 
 impl ApprovalStore for SqlRegistry {
+    fn migrate_approvals(&self) -> io::Result<ApprovalMigration> {
+        // Read first: a write bumps the Registry's clock, which an open that finds nothing to
+        // rewrite must not do.
+        let (stale, mut unreadable) = self.read(earlier_rows)?;
+        if stale.is_empty() {
+            return Ok(ApprovalMigration {
+                rewritten: 0,
+                unreadable,
+            });
+        }
+        // Each row is read again where it is written: another Station may have rewritten it.
+        let (rewritten, still) = self.write(|tx, revision| {
+            let (mut rewritten, mut still) = (0, Vec::new());
+            for (operation, id) in &stale {
+                let Some(row) = tx.query_opt(
+                    "SELECT state, record FROM ai6_approvals WHERE operation = $1 AND id = $2",
+                    &[operation.as_str().into(), id.as_str().into()],
+                )?
+                else {
+                    continue;
+                };
+                match current_text(row.text(0)? == "decided", &row.text(1)?) {
+                    Earlier::Current => {}
+                    Earlier::Rewritten(text) => {
+                        tx.execute(
+                            "UPDATE ai6_approvals SET record = $3, revision = $4 \
+                             WHERE operation = $1 AND id = $2",
+                            &[
+                                operation.as_str().into(),
+                                id.as_str().into(),
+                                text.into(),
+                                revision.into(),
+                            ],
+                        )?;
+                        rewritten += 1;
+                    }
+                    Earlier::Unreadable => still.push(id.clone()),
+                }
+            }
+            Ok::<_, io::Error>((rewritten, still))
+        })?;
+        unreadable.extend(still);
+        Ok(ApprovalMigration {
+            rewritten,
+            unreadable,
+        })
+    }
+
+    fn check_approvals(&self) -> io::Result<ApprovalMigration> {
+        let (stale, unreadable) = self.read(earlier_rows)?;
+        Ok(ApprovalMigration {
+            rewritten: stale.len(),
+            unreadable,
+        })
+    }
+
     fn file_approval(
         &self,
         request: &ApprovalRequest,

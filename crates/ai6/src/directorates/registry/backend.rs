@@ -130,7 +130,9 @@ pub trait RegistryBackend:
 ///
 /// `Unsupported` for a SQL location when this build lacks its cargo feature (`sqlite`,
 /// `postgres`); the SQL Registry's errors when its database cannot be opened. A directory
-/// is not touched until the Registry is used.
+/// is not changed until the Registry is used, except to rewrite the green ink records an earlier
+/// build wrote in a shape this one does not read ([`ApprovalStore::migrate_approvals`]); the SQL
+/// Registry does the same as it opens.
 pub fn open(location: &str) -> io::Result<Arc<dyn RegistryBackend>> {
     #[cfg(any(feature = "sqlite", feature = "postgres"))]
     return super::sql::SqlOptions::default().open_registry(location);
@@ -141,7 +143,9 @@ pub fn open(location: &str) -> io::Result<Arc<dyn RegistryBackend>> {
             "this build of ai6 has no SQL Registry support (cargo features `sqlite`, `postgres`)",
         ))
     } else {
-        Ok(Arc::new(FileRegistry::open(location)))
+        let registry = FileRegistry::open(location);
+        super::approvals::migrate_at_open(&registry);
+        Ok(Arc::new(registry))
     }
 }
 
@@ -158,11 +162,13 @@ impl super::sql::SqlOptions {
         if is_sql(location) {
             Ok(Arc::new(self.open_sql_registry(location)?))
         } else {
-            Ok(Arc::new(
-                FileRegistry::builder(location)
-                    .limits(self.limits().clone())
-                    .build(),
-            ))
+            let registry = FileRegistry::builder(location)
+                .limits(self.limits().clone())
+                .build();
+            if self.migrates() {
+                super::approvals::migrate_at_open(&registry);
+            }
+            Ok(Arc::new(registry))
         }
     }
 }

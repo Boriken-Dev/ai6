@@ -1561,6 +1561,90 @@ mystery = \"hunter2\"
 }
 
 #[test]
+fn config_check_names_a_green_ink_record_that_does_not_read_by_its_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "");
+    write_charges(dir.path(), M_AND_TEMPLATE);
+    let pending = dir.path().join("state/registry/approvals/pending/G");
+    std::fs::create_dir_all(&pending).unwrap();
+    std::fs::write(
+        pending.join("green-ink-unreadable.json"),
+        r#"{"secret":"hunter2"}"#,
+    )
+    .unwrap();
+    let output = ai6()
+        .args(["config", "check", "--config"])
+        .arg(&file)
+        .output()
+        .expect("the AI6 command should start");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("unreadable green ink record green-ink-unreadable"),
+        "{said}"
+    );
+    assert!(
+        said.contains("1 record unreadable: green ink green-ink-unreadable"),
+        "{said}"
+    );
+    assert!(!said.contains("hunter2"), "no value is printed: {said}");
+}
+
+#[test]
+fn config_check_counts_a_green_ink_record_in_an_earlier_shape_and_leaves_its_bytes() {
+    use ai6::ApprovalStore as _;
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "");
+    write_charges(dir.path(), M_AND_TEMPLATE);
+    let registry = ai6::FileRegistry::open(dir.path().join("state/registry"));
+    let asked = ai6::ApprovalRequest::try_new(
+        "G",
+        ai6::MissionId::try_new("mission-1").unwrap(),
+        ai6::RunId::try_new("run-1").unwrap(),
+        "007",
+        ai6::ActionScope::try_new("release", "tag v1").unwrap(),
+        "the release is ready",
+        "earlier-shape",
+        &ai6::ApprovalLimits::default(),
+    )
+    .unwrap()
+    .expiring(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64(),
+        std::time::Duration::from_secs(3600),
+    );
+    registry.request_approval(&asked).unwrap();
+    // The record as a build that kept the Run under `session` wrote it.
+    let stored = dir
+        .path()
+        .join("state/registry/approvals/pending/G")
+        .join(format!("{}.json", asked.id));
+    let current = std::fs::read_to_string(&stored).unwrap();
+    let earlier = current.replacen("\"run\":", "\"session\":", 1);
+    assert_ne!(earlier, current, "the record names its Run: {current}");
+    std::fs::write(&stored, &earlier).unwrap();
+
+    let output = ai6()
+        .args(["config", "check", "--config"])
+        .arg(&file)
+        .output()
+        .expect("the AI6 command should start");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        said.contains("green ink records in an earlier shape: 1"),
+        "{said}"
+    );
+    assert!(!said.contains("unreadable green ink record"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(&stored).unwrap(),
+        earlier,
+        "config check writes nothing: {said}"
+    );
+}
+
+#[test]
 fn config_check_judges_the_policy_and_fails_only_on_a_refusal() {
     let dir = tempfile::tempdir().unwrap();
     let file = bootstrap(dir.path(), "");
