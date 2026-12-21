@@ -1312,6 +1312,29 @@ holds. Only a person's own sign-in is answered, never an API key.
   pace: a claimant's reads are written that often at most, so keep it near a quarter of the Stations' `presence`).
   A longer `presence` or `longest_wait`, and a larger or unbounded `message_bytes` or `pending_per_run`, are reported as
   looser; 0 is refused.
+- **A Run's secret tools.** A `field` or `00` Run (not a `desk` Run, and not one held to reading) lists `secret_request`,
+  `secret_use` and `secret_show` from `coqui-acp-secrets`; the Station builds one `Secrets` per claim. It opens the session
+  `RUN/0` when the Run is bound, ends it and opens `RUN/GENERATION` at every change of claimant (a takeover, a release, a
+  certificate that ran out), and ends it when the Run ends however it ends, so a handle belongs to one claim and dies with
+  it. Each call looks the Run's session up when it is made. Prompts go to the claimant's device through the relay and come
+  back sealed to a key only the Station holds for that request; the Agent holds a handle, never the value. A request made
+  while no one holds the Run is answered `no_one_present` and lists the Run for a person to claim (the record names the
+  method only: what the Agent asked is asked again once someone holds the Run). The tools offered follow what the claimant
+  holds: `secret_show` exists only for a claimant with `secret.reveal`.
+- **A use is green ink.** Writing a secret to a file, putting it in a command's environment and showing the output of a
+  command each raise green ink of kind `secret-use` with the whole action (the file, the command in full, the program by
+  full path, the folder and the notice about it) and wait for the person: allow once, allow for this Run (the same action on
+  the same secret is not asked again), or refuse. The step's target is the action's summary and a digest of its whole
+  text, compared as exact text; no class authorisation and no `unattended` list approves it, so `licensed` asks as `strict`
+  does. A Mission is not held while it waits: the Run is inside the tool call.
+- **Audit.** `secret.stored`, `secret.asked`, `secret.bypassed`, `secret.decided`, `secret.wrote`, `secret.ran`,
+  `secret.shown`, `secret.recalled` and `secret.ended` name handles, fields, paths and commands, never a value. A setting of
+  the crate that differs from its default is reported as a non-default value at the Station's check-in.
+- **`ai6ctl run secret-prompts answer RUN`** makes this machine the person's device: it keeps a P-256 key (`--device-key`,
+  default `ai6ctl/device.key` in the configuration directory, readable by its owner only), gets the gateway's certificate
+  for it (`--person`, `--gateway-key`), claims the Run and answers each prompt. A prompt is answered only when its Station's
+  prompt key is one named with `--station-key p256:...` (what `ai6 secret-trust station-keys` prints); a requested value is
+  typed at the terminal with no echo, sealed to the Station's key and signed, never an argument or an environment variable.
 - **Floors.** The gateway checks a device chain with no serial floor, because a floor in one process would not be shared by
   another gateway, and the Station keeps none for a claim it holds. The frontend keeps its own.
 
