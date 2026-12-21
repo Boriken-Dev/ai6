@@ -2,6 +2,7 @@
 //! restart, starts fresh with its logbook when it cannot, moves to another Station when its own
 //! goes dark, stops at its turn quota, and never becomes a Mission.
 
+mod asks;
 #[cfg(feature = "cables-mcp")]
 mod assess;
 mod attach;

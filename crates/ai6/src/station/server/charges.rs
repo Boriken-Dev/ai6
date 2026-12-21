@@ -26,7 +26,10 @@
 //! deliverables, it probes and reads the work, then decides through [`decide::DecisionDesk`].
 
 pub(super) mod area;
+mod asks;
 pub(super) mod conditions;
+#[cfg(test)]
+pub(super) use asks::decider;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod decide;
 mod detail;

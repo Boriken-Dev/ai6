@@ -17,7 +17,7 @@ fn target(tag: &str) -> RunTarget {
 }
 
 /// Reads `live` until `done` says a frame is the last wanted, and answers everything read.
-fn read_until(
+pub(super) fn read_until(
     live: &FrameStream,
     what: &str,
     mut done: impl FnMut(&HubFrame) -> bool,
@@ -42,11 +42,11 @@ fn read_until(
     })
 }
 
-fn is(frame: &HubFrame, kind: &str) -> bool {
+pub(super) fn is(frame: &HubFrame, kind: &str) -> bool {
     frame.kind() == kind
 }
 
-fn frame_data(frame: &HubFrame) -> serde_json::Value {
+pub(super) fn frame_data(frame: &HubFrame) -> serde_json::Value {
     serde_json::to_value(frame).unwrap()["data"].take()
 }
 
@@ -400,7 +400,7 @@ async fn a_closed_run_tells_its_people_and_refuses_new_ones() {
 }
 
 /// A port that takes what it is given.
-struct Quiet;
+pub(super) struct Quiet;
 
 impl RunPort for Quiet {
     fn prompt(&self, _: &str, _: &str, accepted: &dyn Fn()) -> Result<(), HubError> {

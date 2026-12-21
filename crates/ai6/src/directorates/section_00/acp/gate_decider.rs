@@ -77,6 +77,13 @@ impl ExecuteInput {
     }
 }
 
+/// The shell command the input of an `execute` request names, whichever key the harness uses.
+pub(crate) fn command_of(input: &serde_json::Value) -> Option<String> {
+    ExecuteInput::deserialize(input)
+        .ok()
+        .and_then(ExecuteInput::command)
+}
+
 impl PermissionDecider for GateDecider {
     fn decide(&self, request: &PermissionRequest) -> PermissionDecision {
         if request.kind.as_deref() != Some("execute") {

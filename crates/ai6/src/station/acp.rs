@@ -243,6 +243,19 @@ pub(crate) mod testing {
         command: &'static str,
         outcome: Arc<Mutex<Option<Value>>>,
     ) -> Channel {
+        tool_agent(
+            ("Run a command", "execute"),
+            json!({"command": command}),
+            outcome,
+        )
+    }
+
+    /// [`command_agent`] for a tool of `kind` titled `title` with `input`.
+    pub(crate) fn tool_agent(
+        (title, kind): (&'static str, &'static str),
+        input: Value,
+        outcome: Arc<Mutex<Option<Value>>>,
+    ) -> Channel {
         let (agent_end, client_end) = crate::directorates::section_00::acp::duplex();
         std::thread::spawn(move || {
             let _ = futures::executor::block_on(
@@ -252,7 +265,7 @@ pub(crate) mod testing {
                         async move |message: UntypedMessage,
                                     responder: Responder<Value>,
                                     cx: ConnectionTo<Client>| {
-                            let outcome = outcome.clone();
+                            let (outcome, input) = (outcome.clone(), input.clone());
                             match message.method() {
                                 "initialize" => responder.respond(
                                     json!({"protocolVersion": 1, "agentCapabilities": {}}),
@@ -266,10 +279,10 @@ pub(crate) mod testing {
                                                 "sessionId": "ext-1",
                                                 "toolCall": {
                                                     "toolCallId": "t1",
-                                                    "title": "Run a command",
-                                                    "kind": "execute",
+                                                    "title": title,
+                                                    "kind": kind,
                                                     "status": "pending",
-                                                    "rawInput": {"command": command},
+                                                    "rawInput": input,
                                                 },
                                                 "options": [
                                                     {"optionId": "yes", "name": "Allow", "kind": "allow_once"},

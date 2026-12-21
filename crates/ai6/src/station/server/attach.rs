@@ -659,10 +659,19 @@ pub(crate) struct HubDecider {
 impl HubDecider {
     /// A decider for the Run of `target` that refuses what nobody attached answers.
     pub(crate) fn refusing(hub: &Arc<LocalHub>, target: RunTarget) -> Arc<dyn PermissionDecider> {
+        Self::deciding(hub, target, Arc::new(RefuseAll))
+    }
+
+    /// A decider for the Run of `target` that leaves what nobody attached answers to `inner`.
+    pub(crate) fn deciding(
+        hub: &Arc<LocalHub>,
+        target: RunTarget,
+        inner: Arc<dyn PermissionDecider>,
+    ) -> Arc<dyn PermissionDecider> {
         Arc::new(Self {
             hub: hub.clone(),
             target,
-            inner: Arc::new(RefuseAll),
+            inner,
         })
     }
 }
