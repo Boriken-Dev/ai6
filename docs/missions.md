@@ -561,6 +561,7 @@ A Run saying it is done does not make its Mission done. A Mission of an Operatio
 done is `verifying`: its work is kept, no harness runs, its brief stays claimed, and it holds no place in
 the Station's capacity. It leaves `verifying` only by a decision, and never by itself: not when it is
 old, and not when it declares nothing to check. Review and panel Missions and Missions with no Operation settle done as before.
+A claim is renewed while its Run is `verifying`; once the Registry's Run for the claim's window has ended the Mission (done, failed, blown or abandoned) and no harness runs for it, the Station files the claim from that Run at its next check-in and drops the Mission from its book.
 
 **Deliverables.** What a Mission is to deliver is declared before the work, as text, `kind` or
 `kind:target`, by its role and by its brief:
