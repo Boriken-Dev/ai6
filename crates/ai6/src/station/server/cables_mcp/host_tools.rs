@@ -100,25 +100,7 @@ struct TerminalArgs {
 
 impl TerminalArgs {
     fn act(self) -> Result<(String, HostAct, Option<String>, Option<String>), String> {
-        let ask = match self.action.as_str() {
-            "open" => TerminalAsk::Open {
-                argv: self
-                    .argv
-                    .filter(|argv| !argv.is_empty())
-                    .ok_or("open needs argv")?,
-                cwd: self.cwd,
-            },
-            "send" => TerminalAsk::Send {
-                input: self.input.ok_or("send needs input")?,
-            },
-            "read" => TerminalAsk::Read,
-            "close" => TerminalAsk::Close,
-            other => {
-                return Err(format!(
-                    "{other:?} is not a terminal action: open, send, read or close"
-                ));
-            }
-        };
+        let ask = TerminalAsk::parse(&self.action, self.argv, self.cwd, self.input)?;
         Ok((
             self.target,
             HostAct::Terminal {

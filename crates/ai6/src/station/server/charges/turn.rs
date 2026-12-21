@@ -279,7 +279,10 @@ fn keeping(scope: &ChargeScope) -> String {
              the Operation has no charge, or its charge has not. You alone may repair another \
              Station's host through its node, when its service is dark or wrong: \
              `station_host_status` and `station_host_logs` read it, `station_host_exec` runs one \
-             command, `station_repair` restarts, config-checks, rolls back or installs. The \
+             command, `station_host_read`, `station_host_write` and `station_host_list` work on \
+             its files and `station_host_terminal` drives a terminal (each takes `theater` to act \
+             on a Theater that Station manages instead), `station_repair` restarts, \
+             config-checks, rolls back or installs. The \
              repair profile in force says per verb whether it runs, waits for a person's \
              decision or is refused; a verb that waits files a request, and you do nothing \
              about it until you are woken `repair_decided:<id>`, then ask again with that \

@@ -115,6 +115,24 @@ struct Live {
 }
 
 impl LiveConfig {
+    /// Theater `id` as the configuration of Station `station` declares it (the records scoped to
+    /// that Station and the global ones); none when it declares no such Theater.
+    ///
+    /// # Errors
+    ///
+    /// Why the configuration cannot be read.
+    #[cfg(feature = "cables-mcp")]
+    pub(super) fn theater_of(&self, station: &str, id: &str) -> Result<Option<Theater>, String> {
+        let source = self
+            .source
+            .as_ref()
+            .ok_or("this Station reads no configuration source")?;
+        let snapshot = source
+            .load_degraded(station)
+            .map_err(|error| error.to_string())?;
+        Ok(snapshot.settings.theaters.find(id))
+    }
+
     /// The rules of the `policies` record that the system file's limits hold, set aside.
     pub(super) fn policy_dropped(&self) -> Vec<crate::station::settings_status::SettingsNotice> {
         self.lock().policy_dropped.clone()

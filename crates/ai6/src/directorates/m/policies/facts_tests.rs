@@ -550,6 +550,7 @@ pub(super) fn a_repair_of_a_stations_host_runs_waits_or_is_refused_as_the_profil
         "read",
         "write",
         "list",
+        "terminal",
         "install",
         "rollback",
     ] {

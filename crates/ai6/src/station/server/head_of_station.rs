@@ -38,7 +38,7 @@ use crate::directorates::registry::timeline::TimelineEvent;
 use super::DaemonState;
 
 #[cfg(feature = "cables-mcp")]
-pub(super) use host::{HostAct, TerminalAsk};
+pub(super) use host::{HostAct, Judged, Place, TerminalAsk, Terminals, perform};
 #[cfg(feature = "cables-mcp")]
 pub(super) use report::StationState;
 
@@ -301,6 +301,9 @@ fn station_scope(state: &DaemonState) -> String {
 
 #[cfg(all(test, feature = "cables-mcp"))]
 mod host_tests;
+
+#[cfg(all(test, feature = "cables-mcp"))]
+mod reach_tests;
 
 #[cfg(all(test, feature = "cables-mcp"))]
 pub(super) mod tests {

@@ -345,6 +345,10 @@ async fn a_station_charge_has_no_host_tools() {
         "station_host_status",
         "station_host_logs",
         "station_host_exec",
+        "station_host_read",
+        "station_host_write",
+        "station_host_list",
+        "station_host_terminal",
         "station_repair",
     ] {
         assert!(names(&m_key).contains(&tool.to_owned()), "M has {tool}");

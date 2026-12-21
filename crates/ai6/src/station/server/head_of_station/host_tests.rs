@@ -23,10 +23,10 @@ use crate::station::transports::Transports;
 use host::{HostAct, TerminalAsk};
 
 /// One host: what ran on it, and the files on it.
-struct Host {
-    name: &'static str,
-    ran: Arc<Mutex<Vec<String>>>,
-    files: Mutex<BTreeMap<String, Vec<u8>>>,
+pub(super) struct Host {
+    pub(super) name: String,
+    pub(super) ran: Arc<Mutex<Vec<String>>>,
+    pub(super) files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
 }
 
 fn failed(what: &str) -> ProviderError {
@@ -145,17 +145,17 @@ impl TerminalRun for Shell {
     }
 }
 
-type Ran = Arc<Mutex<Vec<String>>>;
+pub(super) type Ran = Arc<Mutex<Vec<String>>>;
 
 /// The Station of the tests with its own host (`local`) and a Theater `lab`, whose charge runs.
 async fn kit(root: &std::path::Path) -> (DaemonState, Ran) {
     let mut state = live_station(root).await;
     let ran = Ran::default();
-    let host = |name| {
+    let host = |name: &str| {
         Box::new(Host {
-            name,
+            name: name.to_owned(),
             ran: Arc::clone(&ran),
-            files: Mutex::default(),
+            files: Arc::default(),
         })
     };
     state.transports = Arc::new(
@@ -167,12 +167,12 @@ async fn kit(root: &std::path::Path) -> (DaemonState, Ran) {
 }
 
 /// The JSON a fenced answer holds.
-fn data(answer: &str) -> Value {
+pub(super) fn data(answer: &str) -> Value {
     let (start, end) = (answer.find('{').unwrap(), answer.rfind('}').unwrap());
     serde_json::from_str(&answer[start..=end]).unwrap_or_else(|error| panic!("{error}: {answer}"))
 }
 
-fn exec(argv: &[&str]) -> HostAct {
+pub(super) fn exec(argv: &[&str]) -> HostAct {
     HostAct::Exec {
         argv: argv.iter().map(|word| (*word).to_owned()).collect(),
         cwd: None,

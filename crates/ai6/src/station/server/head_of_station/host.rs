@@ -53,6 +53,39 @@ pub(in crate::station::server) enum TerminalAsk {
     Close,
 }
 
+impl TerminalAsk {
+    /// What a tool call's `action` and arguments ask of a terminal.
+    ///
+    /// # Errors
+    ///
+    /// An action that is not `open`, `send`, `read` or `close`, or one missing its argument.
+    pub(in crate::station::server) fn parse(
+        action: &str,
+        argv: Option<Vec<String>>,
+        cwd: Option<String>,
+        input: Option<String>,
+    ) -> Result<Self, String> {
+        Ok(match action {
+            "open" => Self::Open {
+                argv: argv
+                    .filter(|argv| !argv.is_empty())
+                    .ok_or("open needs argv")?,
+                cwd,
+            },
+            "send" => Self::Send {
+                input: input.ok_or("send needs input")?,
+            },
+            "read" => Self::Read,
+            "close" => Self::Close,
+            other => {
+                return Err(format!(
+                    "{other:?} is not a terminal action: open, send, read or close"
+                ));
+            }
+        })
+    }
+}
+
 /// What the charge asks to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::station::server) enum HostAct {
@@ -295,6 +328,26 @@ impl Terminals {
     }
 }
 
+/// Which profile facts judge an act: the Station charge's on its own host and Theaters
+/// (`facts.host`), or M's on any Station's host or Theater (`facts.repair`).
+#[derive(Debug, Clone, Copy)]
+pub(in crate::station::server) enum Judged {
+    /// `facts.host.unattended` and `facts.host.permitted`.
+    Host,
+    /// `facts.repair.unattended` and `facts.repair.permitted`.
+    Repair,
+}
+
+/// Where an act lands: a Station's host or one of its Theaters, and the way there.
+pub(in crate::station::server) struct Place<'a> {
+    /// The Station whose host it is, or that manages the Theater: the audit record's `station=`.
+    pub station: &'a str,
+    /// The Theater, when the act is not on the Station's own host: the record's `theater=`.
+    pub theater: Option<&'a str>,
+    /// The transport to it.
+    pub client: Arc<TransportClient>,
+}
+
 /// Acts for `actor` (the charge, as `charge:station:<id>`) on `target` of `state`'s Station. Blocks.
 ///
 /// # Errors
@@ -318,10 +371,40 @@ pub(super) fn act_on(
             "unknown target {target:?}: use `local` or a Theater of this Station that station_report lists"
         ));
     }
-    let client = state.transports.client(target)?;
+    let place = Place {
+        station: &state.station_id,
+        theater: (target != crate::directorates::m::theaters::LOCAL_THEATER).then_some(target),
+        client: state.transports.client(target)?,
+    };
+    perform(
+        state,
+        terminals,
+        (actor, &place),
+        Judged::Host,
+        (act, reason, approved),
+    )
+}
+
+/// Judges `act` by the profile in force, writes its record, then does it at `place`, as `actor`.
+///
+/// # Errors
+///
+/// A request that cannot be filed, an audit record that cannot be written (nothing runs then), or
+/// why the act failed.
+pub(in crate::station::server) fn perform(
+    state: &DaemonState,
+    terminals: &Terminals,
+    (actor, place): (&str, &Place<'_>),
+    judged: Judged,
+    (act, reason, approved): (&HostAct, &str, Option<&str>),
+) -> Result<Acted, String> {
+    act.check()?;
     let verb = act.verb();
     let policy = state.config.effective_policy();
-    let way = policy.judge_station_host(verb)?;
+    let way = match judged {
+        Judged::Host => policy.judge_station_host(verb)?,
+        Judged::Repair => policy.judge_station_repair(verb)?,
+    };
     let limits = state.station.limits().node.clone();
     let service = HostService::new(
         state.plugins.host_run(),
@@ -330,11 +413,12 @@ pub(super) fn act_on(
         limits.repair_request_life.0,
     )
     .limited(&limits);
-    let mut args = vec![format!("target={target}")];
+    let local = crate::directorates::m::theaters::LOCAL_THEATER;
+    let mut args = vec![format!("target={}", place.theater.unwrap_or(local))];
     args.extend(act.words());
     if let Some(held) = service.gate(
         way,
-        (actor, &state.station_id),
+        (actor, place.station),
         (verb, &args),
         reason,
         approved,
@@ -344,14 +428,15 @@ pub(super) fn act_on(
     }
     let words = act.words();
     let sink = RegistrySink(Arc::clone(&state.intake));
-    let record = Act::new(actor, &state.station_id, verb, &words)
+    let record = Act::new(actor, place.station, verb, &words)
         .cwd(act.cwd())
-        .target((target != crate::directorates::m::theaters::LOCAL_THEATER).then_some(target))
+        .target(place.theater)
         .limit(limits.command_audit_bytes as usize);
     let wait = limits.host_wait.0;
     let output = limits.host_output.get().unwrap_or(u64::MAX);
+    let key = format!("{}/{}", place.station, place.theater.unwrap_or(local));
     act::audited(&sink, &record, || {
-        run(&client, terminals, target, act, (wait, output))
+        run(&place.client, terminals, &key, act, (wait, output))
     })
     .map(Acted::Done)
     .map_err(|error| error.to_string())

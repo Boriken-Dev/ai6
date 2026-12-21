@@ -16,7 +16,8 @@ use super::act::{self, Act};
 use super::audit::{AuditSink, record};
 use super::local::unix_now;
 use crate::directorates::m::policies::{EffectivePolicy, RepairWay};
-use crate::directorates::q::transport::{Output, RunSpec};
+use crate::directorates::m::theaters::{Theater, TheaterAccess};
+use crate::directorates::q::transport::{Output, RunSpec, TransportClient};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::repair_requests::{
     RepairRequest, RepairRequestStore as _, Taken,
@@ -61,6 +62,17 @@ pub trait HostRun: Send + Sync {
         let _ = station;
         Ok((None, None))
     }
+
+    /// The way to files, commands and terminals on `station`'s host, or on `theater`, a Theater
+    /// that Station manages (its record, read from the Registry).
+    ///
+    /// # Errors
+    ///
+    /// Why the host or the Theater cannot be reached, or that this service reaches commands only.
+    fn client(&self, station: &str, theater: Option<&Theater>) -> Result<TransportClient, String> {
+        let _ = (station, theater);
+        Err("this host service runs commands only".to_owned())
+    }
 }
 
 /// [`HostRun`] over the Theater of the other Station's host.
@@ -87,6 +99,21 @@ impl HostRun for NodeRun {
             .plugins
             .repair_transport(&format!("host-{station}"), station)?;
         client.run(spec).map_err(|error| error.message().to_owned())
+    }
+
+    /// A Theater is reached by the way its record names, from this Station: a Station's host
+    /// (`access = { station }`) through that Station's node, the managing Station's own machine
+    /// (`access = local`, which the managing Station's node stands for) through its node, and any
+    /// other access (ssh, a container, a guest) as the managing Station would build it. Always
+    /// dialed with this Station's repair key, which is Headquarters while it holds the lease.
+    fn client(&self, station: &str, theater: Option<&Theater>) -> Result<TransportClient, String> {
+        let node = |id: &str, host: &str| self.plugins.repair_transport(id, host);
+        match theater.map(|theater| (&theater.id, &theater.access)) {
+            None => node(&format!("host-{station}"), station),
+            Some((id, TheaterAccess::Station(host))) => node(&format!("theater-{id}"), host),
+            Some((id, TheaterAccess::Local)) => node(&format!("theater-{id}"), station),
+            Some((id, access)) => self.plugins.theater_transport(id, access),
+        }
     }
 }
 

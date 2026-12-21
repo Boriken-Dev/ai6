@@ -37,6 +37,8 @@ pub(in crate::station::server) struct AreaDesk {
     state: DaemonState,
     scope: ChargeScope,
     agent: String,
+    /// The terminals M has open on other Stations' hosts and their Theaters.
+    terminals: crate::station::server::head_of_station::Terminals,
 }
 
 /// The reason a refused Mission answers with, whether it exists or not.
@@ -60,6 +62,7 @@ impl AreaDesk {
             state,
             scope,
             agent: agent.into(),
+            terminals: Default::default(),
         }
     }
 
