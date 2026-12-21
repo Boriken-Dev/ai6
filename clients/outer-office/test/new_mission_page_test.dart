@@ -237,65 +237,73 @@ void main() {
 /// First run: a person with no Operation is told where to start, not only that they cannot.
 void firstRun() {
   group('first run', () {
-    testWidgets('new Mission with no Operation says to register a folder first', (
-      tester,
-    ) async {
-      final board = boardWith([], []);
-      board.userSession = UserSessionSummary(
-        personId: 'ana',
-        name: 'ana',
-        displayName: null,
-        groups: const [],
-        expiresAt: 1_900_000_000,
-        operations: const [],
-      );
-      addTearDown(board.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
-          home: Scaffold(
-            body: NewMissionPage(
-              board: board,
-              route: const OoRoute(OoPage.newMission),
-              onRoute: (_) {},
+    testWidgets(
+      'new Mission with no Operation says to register a folder first',
+      (tester) async {
+        final board = boardWith([], []);
+        board.userSession = UserSessionSummary(
+          personId: 'ana',
+          name: 'ana',
+          displayName: null,
+          groups: const [],
+          expiresAt: 1_900_000_000,
+          operations: const [],
+        );
+        addTearDown(board.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: const [flutterMaterialLocalizations],
+            home: Scaffold(
+              body: NewMissionPage(
+                board: board,
+                route: const OoRoute(OoPage.newMission),
+                onRoute: (_) {},
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Register the folder your project is in'), findsOneWidget);
-      expect(find.textContaining('the first task here'), findsOneWidget);
-    });
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Register the folder your project is in'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('the first task here'), findsOneWidget);
+      },
+    );
 
-    testWidgets('Operations with none open say to register a folder, then give the first task', (
-      tester,
-    ) async {
-      final board = boardWith([], []);
-      board.userSession = UserSessionSummary(
-        personId: 'ana',
-        name: 'ana',
-        displayName: null,
-        groups: const [],
-        expiresAt: 1_900_000_000,
-        operations: const [],
-      );
-      addTearDown(board.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
-          home: Scaffold(
-            body: OperationsPage(
-              board: board,
-              route: const OoRoute(OoPage.operations),
-              onRoute: (_) {},
-              pages: const [OoPage.operations, OoPage.newMission],
+    testWidgets(
+      'Operations with none open say to register a folder, then give the first task',
+      (tester) async {
+        final board = boardWith([], []);
+        board.userSession = UserSessionSummary(
+          personId: 'ana',
+          name: 'ana',
+          displayName: null,
+          groups: const [],
+          expiresAt: 1_900_000_000,
+          operations: const [],
+        );
+        addTearDown(board.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            localizationsDelegates: const [flutterMaterialLocalizations],
+            home: Scaffold(
+              body: OperationsPage(
+                board: board,
+                route: const OoRoute(OoPage.operations),
+                onRoute: (_) {},
+                pages: const [OoPage.operations, OoPage.newMission],
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.textContaining('register the folder your project is in'), findsOneWidget);
-      expect(find.textContaining('give it the first task'), findsOneWidget);
-    });
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('register the folder your project is in'),
+          findsOneWidget,
+        );
+        expect(find.textContaining('give it the first task'), findsOneWidget);
+      },
+    );
   });
 }
