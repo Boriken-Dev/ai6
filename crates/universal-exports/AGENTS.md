@@ -1258,6 +1258,7 @@ impl Gateway {
     pub async fn receive_agent_input_within(&self, wait: Duration) -> Option<AgentInput>;
     pub async fn receive_agent_input_for(&self, station: &str, wait: Duration) -> Option<AgentInput>;
     pub fn public_origin(&self) -> &str;
+    pub fn start(&self);
     pub fn router(self) -> Router;
     pub async fn serve_loopback<F>(
         self,
@@ -1358,7 +1359,7 @@ Use `Attachment::next_frame` to recover from lag and replay missed frames. Dropp
 
 ## HTTP routes and transport
 
-`Gateway::router()` returns the Axum router. `Gateway::serve_loopback(port,
+`Gateway::router()` returns the Axum router and starts nothing: `Gateway::start()` starts, once for a gateway and where a runtime runs, the pages' sweeper, the loop that answers who may reach a Station's host and Moneypenny's conversation log, and `serve_loopback` and `serve_tls` call it (a caller that serves the router itself calls it once at start-up). Moneypenny's tools and her confirmed proposals call the handlers of the routes they name in process (`direct`, a table built once for the process of every route a tool or a proposal reaches), as the person whose bearer rides in the `Authorization` header the handler reads, so a handler checks scope and role as for HTTP; no router is built for a call. `Gateway::serve_loopback(port,
 shutdown)` binds to `127.0.0.1` until the caller's graceful-shutdown future resolves, then waits
 up to `[assistant.gateway] log_flush_timeout` (10 s; `none` for all of it) for Moneypenny's
 conversation log to keep what is queued, logging how many entries were left when it gives up.
