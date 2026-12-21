@@ -296,6 +296,14 @@ impl CableTools {
 }
 
 #[derive(Deserialize, JsonSchema)]
+struct HealArgs {
+    /// The dark Station: its ID.
+    station: String,
+    /// Why, as the audit record and the Report say it; "the Station has not checked in" when left out.
+    reason: Option<String>,
+}
+
+#[derive(Deserialize, JsonSchema)]
 struct HostStationArgs {
     /// The Station whose host to ask: its ID.
     station: String,
@@ -582,6 +590,17 @@ impl CableTools {
                 args.reason.as_deref().unwrap_or_default(),
                 args.request.as_deref(),
             )
+        })
+        .await
+    }
+
+    /// Heal a dark Station.
+    #[tool(
+        description = "Heal a Station that has gone dark (health, flag station-dark): read its node's status and log, restart it, wait [node] health_wait for it to check in, and when it does not, roll it back to the release before. Every step is judged by the repair profile in force and audited first as station.host.act with you as the actor; a step the profile holds for a person files a request and ends the heal there (you are woken repair_decided:<id>). The outcome is filed as a Report of yours, which closes itself when the Station checks in again. Blocks until the Station is back or the waits are over. Inside <ai6-data>."
+    )]
+    async fn station_heal(&self, Parameters(args): Parameters<HealArgs>) -> String {
+        self.with_area(move |desk| {
+            desk.heal_station(&args.station, args.reason.as_deref().unwrap_or_default())
         })
         .await
     }

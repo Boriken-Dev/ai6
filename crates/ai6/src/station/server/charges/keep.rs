@@ -29,6 +29,8 @@ use crate::directorates::registry::store::{AuditRecord, LeaseRecovery};
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::server::reports::AssessCall;
 
+mod heal;
+pub(in crate::station::server) use heal::close_healed;
 mod host;
 
 /// The tools a charge fixes its area with.

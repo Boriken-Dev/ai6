@@ -69,7 +69,7 @@ impl HostRun for Recorded {
 }
 
 /// The JSON a fenced tool answer holds.
-fn data(answer: &str) -> Value {
+pub(super) fn data(answer: &str) -> Value {
     let (start, end) = (answer.find('{').unwrap(), answer.rfind('}').unwrap());
     serde_json::from_str(&answer[start..=end]).unwrap_or_else(|error| panic!("{error}: {answer}"))
 }

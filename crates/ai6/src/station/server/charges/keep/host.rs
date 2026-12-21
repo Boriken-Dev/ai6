@@ -18,7 +18,7 @@ use super::AreaDesk;
 
 impl AreaDesk {
     /// The service that asks hosts, judged by the policy in force now.
-    fn hosts(&self) -> HostService {
+    pub(super) fn hosts(&self) -> HostService {
         HostService::new(
             self.state.plugins.host_run(),
             Arc::clone(&self.state.intake),

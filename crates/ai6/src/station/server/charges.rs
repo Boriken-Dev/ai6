@@ -1393,6 +1393,9 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         }
     }
     if live.scope == ChargeScope::M {
+        // A Station M healed, or tried to, that has checked in since closes its own Report.
+        #[cfg(feature = "cables-mcp")]
+        keep::close_healed(state);
         found.extend(frozen_polls(state, live));
         found.extend(unsettled_sleepers(state, live));
         let window = std::time::Duration::from_secs(DARK_WINDOW_SECS);

@@ -278,7 +278,12 @@ fn keeping(scope: &ChargeScope) -> String {
              Mission waiting for its outcome is its Operation's 00's \
              to verify first: with `verify_mission` and `redispatch` you decide one only when \
              the Operation has no charge, or its charge has not. You alone may repair another \
-             Station's host through its node, when its service is dark or wrong: \
+             Station's host through its node, when its service is dark or wrong. When a Station \
+             has gone dark (`health`, flag `station-dark`) call `station_heal`: it reads the \
+             node's status and log, restarts the Station, waits `[node] health_wait` for it to \
+             check in, rolls back to the release before when it does not, and files a Report \
+             that closes itself when the Station checks in again; every step is audited, and \
+             one the profile holds for a person ends it there with a request. \
              `station_host_status` and `station_host_logs` read it, `station_host_exec` runs one \
              command, `station_host_read`, `station_host_write` and `station_host_list` work on \
              its files and `station_host_terminal` drives a terminal (each takes `theater` to act \
