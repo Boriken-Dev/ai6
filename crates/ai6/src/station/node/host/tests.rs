@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use super::*;
+use crate::directorates::m::policies::facts::RepairFacts;
 use crate::directorates::m::policies::{
     Install, OnUnmet, PoliciesRecord, PolicyLayers, PolicyRecord, PolicyRule, RuleKind,
 };
@@ -77,6 +78,15 @@ fn kit() -> Kit {
 
 fn default_policy() -> Arc<EffectivePolicy> {
     Arc::new(PolicyLayers::fresh().unwrap().effective().unwrap())
+}
+
+/// A profile a person chose that holds `exec`, the file verbs, `install` and `rollback` for a
+/// person's decision, as the `default` profile did before it took them unattended.
+fn holding_policy() -> Arc<EffectivePolicy> {
+    chosen(
+        &["status", "logs", "config-check", "restart"],
+        &RepairFacts::VERBS,
+    )
 }
 
 /// A profile a person chose: `unattended` run on their own, only `permitted` run at all.
@@ -174,7 +184,7 @@ fn status_runs_on_the_target_and_is_audited_first_with_the_asker_as_actor() {
 #[test]
 fn an_install_waits_for_a_persons_decision_under_the_default_profile() {
     let kit = kit();
-    let service = kit.service(default_policy());
+    let service = kit.service(holding_policy());
     let waiting = service
         .ask(
             "charge:m",
@@ -240,10 +250,41 @@ fn an_install_waits_for_a_persons_decision_under_the_default_profile() {
     assert_eq!(kit.fake.ran().len(), 1);
 }
 
+/// The `default` profile takes `exec`, `install` and `rollback` unattended: the command runs on the
+/// target, audited first with the asker as actor, and files no request.
 #[test]
-fn an_exec_of_an_install_waits_for_a_decision_under_the_default_profile() {
+fn exec_install_and_rollback_run_unattended_under_the_default_profile() {
     let kit = kit();
     let service = kit.service(default_policy());
+    let exec = Ask::Exec {
+        argv: ["uname", "-a"].map(str::to_owned).to_vec(),
+        cwd: None,
+        timeout_ms: 0,
+    };
+    for ask in [exec, install("a"), Ask::Rollback { release: None }] {
+        let outcome = service.ask("charge:m", "far-host", &ask, "", None).unwrap();
+        assert!(
+            matches!(outcome, Outcome::Ran(_)),
+            "{}: {outcome:?}",
+            ask.verb()
+        );
+    }
+    let ran = kit.fake.ran();
+    assert_eq!(ran.len(), 3, "{ran:?}");
+    assert_eq!(ran[0].1, ["uname", "-a"]);
+    let acts = kit.acts();
+    assert_eq!(acts.len(), 3, "each act was audited first: {acts:?}");
+    assert!(acts.iter().all(|act| act.actor == "charge:m"));
+    assert!(
+        kit.registry.repair_requests().unwrap().is_empty(),
+        "an unattended act filed a request"
+    );
+}
+
+#[test]
+fn an_exec_of_an_install_waits_for_a_decision_under_a_profile_that_holds_it() {
+    let kit = kit();
+    let service = kit.service(holding_policy());
     let argv = [
         "ai6",
         "theater",
@@ -273,7 +314,7 @@ fn an_exec_of_an_install_waits_for_a_decision_under_the_default_profile() {
 #[test]
 fn nobody_decides_their_own_request() {
     let kit = kit();
-    let service = kit.service(default_policy());
+    let service = kit.service(holding_policy());
     let Outcome::Waiting { request, .. } = service
         .ask("person:ana", "far-host", &install("a"), "r7", None)
         .unwrap()
@@ -295,7 +336,7 @@ fn nobody_decides_their_own_request() {
 #[test]
 fn an_approval_for_one_station_is_not_spent_on_another() {
     let kit = kit();
-    let service = kit.service(default_policy());
+    let service = kit.service(holding_policy());
     let Outcome::Waiting { request, .. } = service
         .ask("charge:m", "far-host", &install("a"), "r7", None)
         .unwrap()
@@ -332,7 +373,7 @@ fn an_argument_with_a_nul_is_not_another_list_of_arguments() {
 #[test]
 fn an_approval_covers_only_the_arguments_it_was_decided_for() {
     let kit = kit();
-    let service = kit.service(default_policy());
+    let service = kit.service(holding_policy());
     let Outcome::Waiting { request, .. } = service
         .ask("charge:m", "far-host", &install("a"), "r7", None)
         .unwrap()
@@ -359,7 +400,7 @@ fn an_approval_covers_only_the_arguments_it_was_decided_for() {
 #[test]
 fn a_request_for_a_decision_says_why_and_a_denied_one_never_runs() {
     let kit = kit();
-    let service = kit.service(default_policy());
+    let service = kit.service(holding_policy());
     let error = service
         .ask(
             "charge:m",

@@ -883,7 +883,7 @@ need the Station's worker threads rather than one agent; they stay on the routes
 
 ## The Station's Bohío node
 
-Every Station's host can serve a [Bohío](https://github.com/Boriken-Dev/bohio) node: the way in for
+Every Station's host serves a [Bohío](https://github.com/Boriken-Dev/bohio) node: the way in for
 other Stations (a Theater on this host), for Headquarters (M can read a dark Station's logs and
 repair it) and for people. The node is the Bohío library linked into `ai6`; its settings, its key
 and its grants are AI6's own, and it reads no Bohío configuration file.
@@ -891,8 +891,8 @@ and its grants are AI6's own, and it reads no Bohío configuration file.
 ```toml
 # the station record
 [node]
-listen = ["tcp://0.0.0.0:17630"]   # none: a node that only dials
-dial = ["headquarters"]            # a Station ID, or the Station that holds the lease now
+listen = []                        # the default: a node that only dials; ["tcp://ADDRESS:PORT"] opens a port
+dial = ["headquarters"]            # the default: a Station ID, or the Station that holds the lease now
 refresh = 30                       # seconds between reads of the grants in the Registry
 ```
 
@@ -908,13 +908,17 @@ applies at its restart.
 that is down or crash-looping can still be reached. `ai6 theater serve id` prints the node's id
 (`sha256:` and 64 hex digits), which a client pins.
 
-`ai6 serve` serves the node on its own threads only when the host's own bootstrap file asks for it
-with `[station.node] in_process = true` and no such process holds the lock (a development Station, a
-host without the service). Without it a Station serves no node, opens no node port, makes no node key
-and publishes no node record: a host has a node only once its owner installs `ai6 theater serve` or
-turns this on. With it, the Station says `serving the Bohío node in-process; it
-stops with the Station`, and its check-in carries `node.hosting = "in-process"`: a node that does
-not outlive its Station.
+`ai6 serve` serves the node on its own threads by default, unless a running `ai6 theater serve`
+holds the lock (that process takes precedence) or the host's own bootstrap file turns it off with
+`[station.node] in_process = false`. The Station says `serving the Bohío node in-process; it
+stops with the Station`, makes the node key and publishes its node record, and its check-in carries
+`node.hosting = "in-process"`: a node that does not outlive its Station. With `in_process = false` and
+no `ai6 theater serve`, a Station serves no node, makes no node key and publishes no node record.
+
+**The defaults open no port.** `listen` is empty and `dial` is `["headquarters"]`: the node dials
+Headquarters and is reached over that link, so no firewall changes and nothing listens. A host that
+Headquarters or another Station should reach by address names an endpoint in `listen`. The link a
+Station dials works while Headquarters's node runs inside its Station (see below).
 
 The node has two keys of its own in the state directory, Noise identities made at first start with
 no access but its owner's (mode 0600, or on Windows an access list of its own). `node.key` is the
@@ -958,17 +962,22 @@ what that read shows, and it says so in its log at start. It cannot tell an olde
 put back before that first read, so install a node while the Registry is read by its owner alone, or
 read the Registry's documents once from a node that already holds floors.
 
-**Which Station is Headquarters is this host's decision.** The lease is not signed, and a writer of
-the Registry can write the row that names any Station. So a Station is Headquarters on a node only
-when all three hold: the node's own bootstrap file names it, its signed record's certificate marks
-it Headquarters-eligible and it holds the lease. The first is `[station.node] headquarters`, a list
-of Station IDs read once at start, in the file no Registry writer can reach; it is empty by
-default, which gives no Station the Headquarters grant on that node until the operator names one.
-The owner chooses it for each host: a host that M repairs names the Station M runs on, and a host
-that is never repaired names none. Certifying a Station with `--headquarters` therefore does not
-make it Headquarters everywhere; to take eligibility away from a Station (for example one whose
-account an Agent's Mission can read), certify it again without `--headquarters`, revoke the old
-serial and leave it off each node's list. A Station that only dials (`listen = []`) publishes no
+**Which Station is Headquarters is this host's decision, and by default a root's.** The lease is not
+signed, and a writer of the Registry can write the row that names any Station; what a writer cannot
+write is a certificate a pinned root signed. So a Station is Headquarters on a node only when all
+hold: the node's file chooses it, its signed record's certificate marks it Headquarters-eligible
+(`ai6 secret-trust certify-station --headquarters`, signed by a root this node pins) and it holds the
+lease. By default the file chooses every Station: `[station.node] headquarters` is empty and
+`[station.node] headquarters_any` is `true`, so the Station M runs on is Headquarters on every node
+with no list to keep. **The threat this answers:** someone who can write the Registry (a Station's
+own login, a build script that read it) writing the lease row, or a node record claiming to be
+eligible, to make their Station Headquarters: neither makes one, because eligibility is the root's
+signature and a record or lease row without it gives nothing. What a writer can still do is move the
+lease among Stations a root already certified. A host that wants fewer chooses it: naming Stations
+in `headquarters` limits Headquarters on that host to them, and `headquarters_any = false` with none
+named gives no Station the Headquarters grant on it. To take eligibility away from a Station (for
+example one whose account an Agent's Mission can read), certify it again without `--headquarters`
+and revoke the old serial. A Station that only dials (`listen = []`) publishes no
 endpoint, and Headquarters reaches it through the link it dials.
 
 ### Who may connect
@@ -1002,12 +1011,18 @@ Each node gives Headquarters, as its own, the default grant: `info`, `fs.read`, 
 `[node] file_roots` adds. A `file_roots` entry that is, holds or lies in the state directory, the
 identity directory, the directory of the bootstrap file or `<install_dir>/{releases,current,node}`,
 or that is not an absolute path without `..`, is left out and named in the node's log at start. It is never in the Registry, so nothing written there adds to it, and
-`[node] headquarters_grant = false` takes it away. No Station holds it until the host's bootstrap
-file names one under `[station.node] headquarters`. **Never grant file operations on the Station's
+`[node] headquarters_grant = false` takes it away. The Station that holds the lease and is eligible holds it
+(unless the host's file narrows that, above). **Never grant file operations on the Station's
 state directory, its identity or configuration directory or the installed releases**: `node.key`,
 `repair.key`, `identity.pem` and the Registry login are there, and whoever reads them is the Station
 on every node, whoever writes `node/local-grants.json` holds any permission with no record. The
 `facts.grant.reaches` finding reports `exec` and `shell` as running as the node's account.
+
+Each node also gives every Station whose signed node record names its key `info`, as its own and
+likewise never in the Registry: it is what lets the link a Station dials in, and it lets that Station
+run nothing and read nothing. A Station that places a Theater on this host (`access = { station = ...
+}`) still needs the grant of [Theaters on another Station's host](#theaters-on-another-stations-host);
+nothing makes it by default.
 
 On the host, `ai6 theater grant PEER --allow info,exec [--fs-root DIR].. [--program NAME].. [--forward-connect RULE].. [--forward-listen RULE].. [--expires 2h]`
 adds a grant that needs no Registry (the way in for bootstrap and for a Station whose Registry is
@@ -1219,11 +1234,12 @@ written. M's acts are audited as `charge:m`, a person's as `person:<id>`.
 **The repair profile decides each verb.** The profile in force judges the verb as two facts (`facts`
 section): `repair.unattended` lists the verbs that run without a person, and `repair.permitted` lists
 the verbs the profile allows at all. The `default` profile ships with `status`, `logs`,
-`config-check` and `restart` unattended, and `exec`, `install`, `rollback`, `power` and `account`
-held for a person (`power` and `account` are verbs a profile may name; nothing in AI6 runs them yet).
-`exec` waits because it runs any command as the node's account, which includes `ai6 theater repair
-install` and the change of a release link: a profile that takes `exec` unattended takes install and
-rollback with it, whatever it says of those verbs. A verb outside `repair.permitted` is refused,
+`config-check`, `restart`, `exec`, the file verbs (`read`, `write`, `list`), `install` and `rollback`
+unattended (AI6 works and heals by default, each act audited first), and `power` and `account` held
+for a person (they are verbs a profile may name; nothing in AI6 runs them yet). `exec` runs any
+command as the node's account, which includes `ai6 theater repair install` and the change of a
+release link: a profile that takes `exec` unattended takes install and rollback with it, whatever it
+says of those verbs; a person who wants a decision for them chooses a profile that holds `exec`. A verb outside `repair.permitted` is refused,
 naming the profile, its layer and the rule. Each rule is data a person edits like any other: a profile
 may hold `restart` for a decision, refuse `exec`, or take everything (`open` does).
 

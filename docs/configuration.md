@@ -155,8 +155,9 @@ dir = "/var/lib/ai6"                  # identity.pem, peers/ and sealing.key; de
 listen = "0.0.0.0:7443"               # default: none, and it listens for Stations nowhere (pairing options live in the station record's [peers])
 
 [station.node]                        # this host's Bohío node: what the Registry cannot change
-headquarters = ["hq-1"]               # the Stations this node accepts as Headquarters; default none, so no Station is until you name one for this host
-in_process = true                     # `ai6 serve` serves this node too; default false: no node, node port or node key until set or `ai6 theater serve` runs
+headquarters = ["hq-1"]               # when any is named, the only Stations this node accepts as Headquarters; default none named
+headquarters_any = true               # with none named, every Station a pinned root certified --headquarters that holds the lease is Headquarters here; default true
+in_process = false                    # `ai6 serve` serves this node too unless a running `ai6 theater serve` holds it; default true (the node dials Headquarters and opens no port); false: no node, node key or record
 
 [station.secrets]
 dir = "secrets"                       # where loadout secret files are read; default secrets/ beside this file
@@ -2046,8 +2047,8 @@ dark; a change applies at its restart.
 <!-- schema:record.station.node:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `listen` | `tcp://0.0.0.0:17630` | **Node listeners.** The endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`). Empty listens on none: a node that only dials. |
-| `dial` | none | **Nodes this one dials.** The nodes this one keeps a link to: `headquarters` (the Station that holds the Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists `headquarters` and publishes no endpoint. |
+| `listen` | none | **Node listeners.** The endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`). Empty listens on none: a node that only dials. |
+| `dial` | `headquarters` | **Nodes this one dials.** The nodes this one keeps a link to: `headquarters` (the Station that holds the Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists `headquarters` and publishes no endpoint. |
 | `station_unit` | see meaning | **Station service.** The service unit (Linux) or scheduled task (Windows) that runs the Station. Default: none, which is the platform's usual name, `ai6-station.service` or `AI6 Station`. |
 | `node_unit` | see meaning | **Node service.** The service unit (Linux) or scheduled task (Windows) that runs the node. Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`. |
 | `install_dir` | see meaning | **Release directory.** The directory that holds the Station's releases, `current` and `node`. Default: none, which leaves installing and rolling back a release unsupported on this host. |

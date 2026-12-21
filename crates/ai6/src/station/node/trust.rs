@@ -666,8 +666,12 @@ pub struct TrustConfig {
     pub headquarters_grant: bool,
     /// The Stations this node accepts as Headquarters, named by its own bootstrap file: a Station
     /// whose certificate marks it eligible and that holds the lease is Headquarters here only when
-    /// it is listed. None by default, so no Station is.
+    /// it is listed. Empty by default: then `headquarters_any` decides.
     pub headquarters_stations: Vec<String>,
+    /// With no Station named, whether every Station whose certificate marks it eligible and that
+    /// holds the lease is Headquarters here. On by default: the eligibility is a root's signature,
+    /// which a writer of the Registry cannot make, so a lease row alone still makes no one.
+    pub headquarters_any: bool,
     /// How long the last good snapshot answers, in seconds; none for ever.
     pub cache_life: Option<f64>,
     /// How many keys that proved themselves and were refused the node remembers.
@@ -691,6 +695,7 @@ impl TrustConfig {
             default_roots: Vec::new(),
             headquarters_grant: true,
             headquarters_stations: Vec::new(),
+            headquarters_any: true,
             cache_life: None,
             strangers_kept: 64,
             clock: Arc::new(unix_now),
@@ -715,6 +720,14 @@ impl TrustConfig {
     #[must_use]
     pub fn headquarters_stations(mut self, stations: Vec<String>) -> Self {
         self.headquarters_stations = stations;
+        self
+    }
+
+    /// With no Station named, every eligible Station that holds the lease is Headquarters here
+    /// (`true`), or none is (`false`).
+    #[must_use]
+    pub fn headquarters_any(mut self, any: bool) -> Self {
+        self.headquarters_any = any;
         self
     }
 
@@ -750,6 +763,7 @@ pub struct Trust {
     default_roots: Vec<String>,
     headquarters_grant: bool,
     headquarters_stations: Vec<String>,
+    headquarters_any: bool,
     cache_life: Option<f64>,
     strangers_kept: usize,
     floors_file: PathBuf,
@@ -779,6 +793,7 @@ impl Trust {
             default_roots,
             headquarters_grant,
             headquarters_stations,
+            headquarters_any,
             cache_life,
             strangers_kept,
             clock,
@@ -806,6 +821,7 @@ impl Trust {
             default_roots,
             headquarters_grant,
             headquarters_stations,
+            headquarters_any,
             cache_life,
             strangers_kept,
             floors_file,
@@ -992,6 +1008,21 @@ impl Trust {
         grant
     }
 
+    /// What every Station whose signed node record names a key holds on this node, as its own:
+    /// `info`, so the link it dials is let in. Nothing more: running commands or reading files on
+    /// a host is a grant someone makes (`ai6 theater grant`, the gateway). It is never in the
+    /// Registry, so nothing written there adds to it.
+    fn station_link_grant(&self, subject: NodeSubject) -> NodeGrant {
+        NodeGrant::new(
+            format!("link:{}:{subject}", self.station),
+            NodeScope::Station(self.station.clone()),
+            subject,
+            vec!["info".to_owned()],
+            format!("station:{}", self.station),
+            0.0,
+        )
+    }
+
     fn tell_of_local_grants(&self) {
         let seen = match self.local.seen() {
             Ok(seen) => seen,
@@ -1020,12 +1051,19 @@ impl Trust {
     }
 
     /// Whether `station` is Headquarters on this node at `now`: this node's bootstrap file names
-    /// it, its signed record's certificate marks it eligible, and it holds the lease. The lease row
-    /// alone is a Registry writer's to write, so it never makes a Station Headquarters here.
+    /// it (or, with none named and `headquarters_any`, any Station), its signed record's
+    /// certificate marks it eligible, and it holds the lease. The lease row alone is a Registry
+    /// writer's to write, and so is a record's claim to be eligible: only a root's signature on the
+    /// certificate makes a Station eligible, so a writer of the Registry never makes one Headquarters.
     fn is_headquarters(&self, snapshot: &Snapshot, station: &str, now: f64) -> bool {
-        self.headquarters_stations
-            .iter()
-            .any(|named| named == station)
+        let chosen = if self.headquarters_stations.is_empty() {
+            self.headquarters_any
+        } else {
+            self.headquarters_stations
+                .iter()
+                .any(|named| named == station)
+        };
+        chosen
             && snapshot.eligible.iter().any(|held| held == station)
             && snapshot.headquarters_at(now) == Some(station)
     }
@@ -1076,12 +1114,26 @@ impl Trust {
         let mut grants = Vec::new();
         if let Some(snapshot) = self.fresh(now) {
             let subjects = self.subjects(&snapshot, &text, now);
-            let default = self.headquarters_grant.then(|| self.default_grant());
-            let held = snapshot.grants.iter().chain(default.iter()).filter(|held| {
-                held.node.covers(&self.station)
-                    && held.live(now)
-                    && subjects.contains(&held.subject)
-            });
+            let mut defaults: Vec<NodeGrant> = self
+                .headquarters_grant
+                .then(|| self.default_grant())
+                .into_iter()
+                .collect();
+            defaults.extend(
+                subjects
+                    .iter()
+                    .filter(|subject| matches!(subject, NodeSubject::Station(_)))
+                    .map(|subject| self.station_link_grant(subject.clone())),
+            );
+            let held = snapshot
+                .grants
+                .iter()
+                .chain(defaults.iter())
+                .filter(|held| {
+                    held.node.covers(&self.station)
+                        && held.live(now)
+                        && subjects.contains(&held.subject)
+                });
             for held in held {
                 match grant::build(
                     &held.allow,

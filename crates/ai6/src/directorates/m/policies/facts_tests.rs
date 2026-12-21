@@ -550,14 +550,25 @@ pub(super) fn a_grant_that_reaches_beyond_reading_is_judged_by_the_profile_in_fo
 #[test]
 pub(super) fn a_repair_of_a_stations_host_runs_waits_or_is_refused_as_the_profile_says() {
     let (default, open) = judges();
-    for verb in ["status", "logs", "config-check", "restart"] {
+    for verb in [
+        "status",
+        "logs",
+        "config-check",
+        "restart",
+        "exec",
+        "read",
+        "write",
+        "list",
+        "install",
+        "rollback",
+    ] {
         assert_eq!(
             default.judge_station_repair(verb).unwrap(),
             RepairWay::Take,
             "{verb}"
         );
     }
-    for verb in ["exec", "install", "rollback", "power", "account"] {
+    for verb in ["power", "account"] {
         match default.judge_station_repair(verb).unwrap() {
             RepairWay::Decide(finding) => {
                 assert_eq!(finding.key, "repair.unattended", "{verb}");

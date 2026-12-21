@@ -529,34 +529,35 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// A Station serves a Bohío node only when its own file says so: without `[station.node]
-/// in_process` it makes no node key and says nothing of a node, even with a `[node]` table.
+/// A Station serves a Bohío node unless its own file turns it off: with no `[station.node]` table
+/// it makes a node key and says so, and with `in_process = false` it makes none and says nothing of
+/// a node, even with a `[node]` table. The default listens on no port: it dials Headquarters.
 #[test]
-fn a_station_serves_its_node_only_when_its_own_file_says_so() {
-    for in_process in [false, true] {
+fn a_station_serves_its_node_unless_its_own_file_turns_it_off() {
+    for (table, serves) in [
+        (None, true),
+        (Some("[station.node]\nin_process = true\n"), true),
+        (Some("[station.node]\nin_process = false\n"), false),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let config = one_file(dir.path(), "http://127.0.0.1:9", free_port(), free_port());
         std::fs::write(
             dir.path().join("config").join("station.toml"),
-            "[node]\nlisten = [\"tcp://127.0.0.1:0\"]\n",
+            "[node]\nrefresh = 30\n",
         )
         .unwrap();
-        if in_process {
+        if let Some(table) = table {
             let text = std::fs::read_to_string(&config).unwrap();
-            std::fs::write(
-                &config,
-                format!("{text}\n[station.node]\nin_process = true\n"),
-            )
-            .unwrap();
+            std::fs::write(&config, format!("{text}\n{table}")).unwrap();
         }
         let said = starts(dir.path(), &config, &[]);
         let key = dir.path().join("station-state").join("node.key");
         assert_eq!(
             said.contains("serving the Bohío node in-process"),
-            in_process,
-            "{said}"
+            serves,
+            "{table:?}: {said}"
         );
-        assert_eq!(key.exists(), in_process, "{said}");
+        assert_eq!(key.exists(), serves, "{table:?}: {said}");
     }
 }
 

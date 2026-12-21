@@ -2412,6 +2412,7 @@ fn node_run_config(
     identity_dir: Option<PathBuf>,
     config_path: Option<PathBuf>,
     headquarters_stations: Vec<String>,
+    headquarters_any: bool,
     limits: ai6::station::limits::NodeLimits,
     open: ai6::station::node::run::OpenRegistry,
 ) -> ai6::station::node::run::RunConfig {
@@ -2429,6 +2430,7 @@ fn node_run_config(
         .registry(open)
         .config_path(config_path)
         .headquarters_stations(headquarters_stations)
+        .headquarters_any(headquarters_any)
         .default_roots(roots.roots);
     if let Some(dir) = identity_dir {
         config = config.sealing_dir(dir);
@@ -2712,6 +2714,7 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
         located.identity_dir().ok(),
         located.path.clone(),
         located.value.station.node.headquarters.clone(),
+        located.value.station.node.headquarters_any,
         settings.limits,
         {
             let located = Arc::new(located);
@@ -2772,6 +2775,7 @@ fn host_node_in_process(
         Some(opened.identity_dir.clone()),
         located.path.clone(),
         located.value.station.node.headquarters.clone(),
+        located.value.station.node.headquarters_any,
         settings.limits,
         Arc::new(move || Ok(Arc::clone(&registry))),
     );

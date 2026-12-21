@@ -586,23 +586,41 @@ pub struct StationSettings {
 /// `[station.node]`: what this host's own file decides about its Bohío node. The Registry cannot
 /// change it, which is why it is not in the `station` record's `[node]` table.
 #[non_exhaustive]
-#[derive(Debug, Clone, Default, ToValue, FromValue, Schema)]
+#[derive(Debug, Clone, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 pub struct NodeBootstrap {
-    /// The Stations this node accepts as Headquarters: a Station is Headquarters here only when it
-    /// is named, its certificate marks it Headquarters-eligible and it holds the lease. The owner
-    /// chooses it for each host. Default: none, so no Station is Headquarters on this node and the
-    /// default grant reaches no one until the operator names one.
+    /// The Stations this node accepts as Headquarters: when any is named, a Station is
+    /// Headquarters here only when it is named, its certificate marks it Headquarters-eligible and
+    /// it holds the lease. The owner chooses it for each host. Default: none named, so
+    /// `headquarters_any` decides.
     #[schema(title = "Headquarters Stations")]
     #[map(default)]
     pub headquarters: Vec<String>,
+    /// With no Station named in `headquarters`: whether every Station whose certificate a pinned
+    /// root marked Headquarters-eligible (`ai6 secret-trust certify-station --headquarters`) and
+    /// that holds the lease is Headquarters here. A writer of the Registry cannot make a Station
+    /// eligible, so it cannot make itself Headquarters. Off, no Station is Headquarters here
+    /// unless named. Default: yes.
+    #[schema(title = "Any eligible Station is Headquarters")]
+    #[map(default = NodeBootstrap::default().headquarters_any)]
+    pub headquarters_any: bool,
     /// Whether `ai6 serve` serves this host's node on its own threads when no `ai6 theater serve`
-    /// holds the node lock. Default: no, so a Station serves no node, opens no node port, makes no
-    /// node key and publishes no node record until the owner turns it on here or runs
-    /// `ai6 theater serve` on the host.
+    /// holds the node lock. Default: yes, so a Station has a node: it makes a node key, dials
+    /// Headquarters and publishes its node record (no listening port unless `[node] listen` names
+    /// one). Off, a Station serves no node until `ai6 theater serve` runs on the host.
     #[schema(title = "Serve the node in the Station")]
-    #[map(default)]
+    #[map(default = NodeBootstrap::default().in_process)]
     pub in_process: bool,
+}
+
+impl Default for NodeBootstrap {
+    fn default() -> Self {
+        Self {
+            headquarters: Vec::new(),
+            headquarters_any: true,
+            in_process: true,
+        }
+    }
 }
 
 /// `[station.peers]`: where this Station listens for other Stations. A Station listens for
@@ -2366,6 +2384,10 @@ mod tests {
         (
             ".station.node.headquarters",
             "which Stations this host's node accepts as Headquarters: read once at start, out of reach of anyone who can write the Registry",
+        ),
+        (
+            ".station.node.headquarters_any",
+            "whether an eligible Station is Headquarters without being named is the host's own choice, out of reach of anyone who can write the Registry",
         ),
         (
             ".station.node.in_process",

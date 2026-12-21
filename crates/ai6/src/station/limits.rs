@@ -2397,8 +2397,8 @@ pub struct NodeLimits {
 impl Default for NodeLimits {
     fn default() -> Self {
         Self {
-            listen: vec!["tcp://0.0.0.0:17630".to_owned()],
-            dial: Vec::new(),
+            listen: Vec::new(),
+            dial: vec!["headquarters".to_owned()],
             station_unit: None,
             node_unit: None,
             install_dir: None,

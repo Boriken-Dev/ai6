@@ -658,12 +658,15 @@ pub struct RepairFacts {
 
 impl RepairFacts {
     /// The verbs a repair of a Station's host may name.
-    pub const VERBS: [&'static str; 9] = [
+    pub const VERBS: [&'static str; 12] = [
         "status",
         "logs",
         "config-check",
         "restart",
         "exec",
+        "read",
+        "write",
+        "list",
         "install",
         "rollback",
         "power",

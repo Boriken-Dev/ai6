@@ -1347,7 +1347,7 @@ pub struct PluginSettings { paths: Vec<PathBuf>, profile: Option<PluginProfile> 
 pub struct SecretSettings { dir: Option<PathBuf> }
 pub struct StationSettings { id: Option<String>, state_dir: Option<PathBuf>, listen: Option<SocketAddr>,
     plugins: PluginSettings, identity: IdentitySettings, secrets: SecretSettings, peers: PeerSettings, node: NodeBootstrap }
-pub struct NodeBootstrap { headquarters: Vec<String>, in_process: bool }   // [station.node] headquarters: the Stations this host's node accepts as Headquarters (default none: no Station is); in_process: `ai6 serve` serves the node itself (default false: no node until the owner installs one); both read once at start, out of a Registry writer's reach
+pub struct NodeBootstrap { headquarters: Vec<String>, headquarters_any: bool, in_process: bool }   // [station.node] headquarters: when any is named, the only Stations this host's node accepts as Headquarters (default none named); headquarters_any (default true): with none named, every eligible lease holder is Headquarters; in_process (default true): `ai6 serve` serves the node itself unless `ai6 theater serve` holds the lock; all read once at start, out of a Registry writer's reach
 pub struct AccessSettings { chief: Vec<String> }   // [unex.access] chief: always-chief subjects
 pub struct PagesSettings { dir: Option<PathBuf>, origin: Option<String>, listen: Option<SocketAddr> }
 pub struct UnexTlsSettings { certificate: Option<PathBuf>, key: Option<PathBuf> }   // [unex.tls]: PEM files; both or neither
@@ -2653,7 +2653,7 @@ pub struct HostAnswer { pub person: String, station: String, allowed: bool, at: 
 // q::sealing: Purpose::HostGrants ("host-grants": the gateway's key; never M's); Trust::verify_host_statement / verify_station_statement; Signer::sign_host_statement; Vault::sign_as_station
 ```
 
-`NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (`["tcp://0.0.0.0:17630"]`), `dial` (none), `station_unit`
+`NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (none: the node opens no port), `dial` (`["headquarters"]`), `station_unit`
 and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the platform's usual `ai6-station.service` and
 `ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `install_dir` (none),
 `releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
@@ -2668,8 +2668,8 @@ signer and not older than one already seen (`Snapshot::floors`, kept in `<state>
 with none takes its first read as the baseline and logs that it did): whoever writes the Registry writes documents, not signatures. Two records that name one key are
 neither believed. The default grant is the node's own (`Trust::default_grant`, to the repair key of the lease holder, never in the
 Registry; roots: `<state>/logs`, `<install_dir>/incoming`, `[node] file_roots`). `Headquarters` is the repair key (`StationNode::repair_id`) of the lease holder
-when its certificate is Headquarters-eligible and this host's bootstrap file names it (`[station.node] headquarters`, `NodeBootstrap`, read once at start, default none;
-`TrustConfig::headquarters_stations`, `RunConfig::headquarters_stations`): the lease row is the Registry's and gives nothing alone. `station::node::roots::default_roots(&Layout, file_roots) -> Roots { roots, refused }`
+when its certificate (a pinned root's signature) is Headquarters-eligible and this host's bootstrap file chooses it (`[station.node] headquarters` names the only ones, else `headquarters_any`, default true; `NodeBootstrap`, read once at start;
+`TrustConfig::{headquarters_stations, headquarters_any}`, `RunConfig::{headquarters_stations, headquarters_any}`): the lease row is the Registry's and gives nothing alone. Every Station whose signed node record names a key also holds `info` on the node by default (`Trust::station_link_grant`, never in the Registry). `station::node::roots::default_roots(&Layout, file_roots) -> Roots { roots, refused }`
 leaves out a `[node] file_roots` entry that overlaps the state, identity or configuration directory or `<install_dir>/{releases,current,node}`; the node key is `station:<id>` only, and Theaters dial with it (`StationHost`), while `HostService` dials
 with the repair key (`StationHost::repairing`, `Plugins::repair_transport`). The snapshot answers for `cache_life`, the lease is judged at each question. A person's key reaches this node only when it is proven (a handshake seen after it was enrolled and within
 `[unex.gateway] bohio_key_proof_wait`), a grant names the person, and the gateway's answer in `node_people` for this Station says they hold
@@ -2677,9 +2677,9 @@ with the repair key (`StationHost::repairing`, `Plugins::repair_transport`). The
 link's thread. `EffectivePolicy::judge_node_grant(allow) -> Result<Vec<SettingFinding>, String>` judges `facts.grant.reaches` (the permissions of
 a grant among `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `power`): findings to report, or the refusal line.
 `EffectivePolicy::judge_station_repair(verb) -> Result<RepairWay, String>` judges the facts `repair.unattended` and `repair.permitted`
-(each the verb as a one-item list; `RepairFacts::VERBS` names the nine a profile may hold): `RepairWay::Take` (in both lists), `Decide(SettingFinding)`
+(each the verb as a one-item list; `RepairFacts::VERBS` names the twelve a profile may hold: the nine verbs and the file verbs `read`, `write`, `list`): `RepairWay::Take` (in both lists), `Decide(SettingFinding)`
 (outside `unattended`; a person decides) or `Refuse(line)` (outside `permitted`, naming policy, layer and rule). The default profile takes `status`, `logs`,
-`config-check` and `restart`, and holds `exec` (it runs any command, an install included), `install`, `rollback`, `power` and `account`. Requests for a decision are the factor family `repair_requests`
+`config-check`, `restart`, `exec` (it runs any command, an install included), `read`, `write`, `list`, `install` and `rollback` unattended, and holds `power` and `account`. Requests for a decision are the factor family `repair_requests`
 (`registry::repair_requests`: `RepairRequest`, `RepairState`, trait `RepairRequestStore`: `put_repair_request`, `repair_request(id)`, `repair_requests()`,
 `decide_repair_request(id, by, approve, note, now) -> Decided` (once; not after `expires_at`), `take_repair_approval(id, station, verb, args, now) -> Taken` (once; only for the
 Station and arguments decided on); `decide_repair_request` returns `Decided::OwnRequest` for the asker); a request lasts `[node] repair_request_life` (24 h). M's tools `station_host_status`, `station_host_logs`, `station_host_exec` and

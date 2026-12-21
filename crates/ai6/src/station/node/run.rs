@@ -47,9 +47,11 @@ pub struct RunConfig {
     pub sealing_dir: Option<PathBuf>,
     /// The directories the default grant confines file operations to.
     pub default_roots: Vec<String>,
-    /// The Stations this host's bootstrap file names as Headquarters-eligible: none is Headquarters
-    /// here unless it is listed, whatever the Registry says.
+    /// The Stations this host's bootstrap file names as Headquarters: when any is named, no other
+    /// is, whatever the Registry says.
     pub headquarters_stations: Vec<String>,
+    /// With none named, whether every eligible Station that holds the lease is Headquarters here.
+    pub headquarters_any: bool,
     /// The bootstrap file the node runs with; the repairs asked of its host are given it.
     pub config_path: Option<PathBuf>,
 }
@@ -66,6 +68,7 @@ impl RunConfig {
             sealing_dir: None,
             default_roots: Vec::new(),
             headquarters_stations: Vec::new(),
+            headquarters_any: true,
             config_path: None,
         }
     }
@@ -109,6 +112,14 @@ impl RunConfig {
     #[must_use]
     pub fn headquarters_stations(mut self, stations: Vec<String>) -> Self {
         self.headquarters_stations = stations;
+        self
+    }
+
+    /// With no Station named, every eligible Station that holds the lease is Headquarters
+    /// (`true`), or none is (`false`).
+    #[must_use]
+    pub fn headquarters_any(mut self, any: bool) -> Self {
+        self.headquarters_any = any;
         self
     }
 }
@@ -308,6 +319,7 @@ pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError> {
             .default_roots(config.default_roots.clone())
             .headquarters_grant(config.limits.headquarters_grant)
             .headquarters_stations(config.headquarters_stations.clone())
+            .headquarters_any(config.headquarters_any)
             .cache_life(Some(config.limits.cache_life.0.as_secs_f64()))
             .strangers_kept(config.limits.strangers_kept as usize),
     );

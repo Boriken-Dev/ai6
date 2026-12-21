@@ -188,10 +188,17 @@ fn grant_to(id: &str, subject: NodeSubject) -> NodeGrant {
         id,
         NodeScope::Every,
         subject,
-        vec!["info".to_owned()],
+        vec!["info".to_owned(), "fs.read".to_owned()],
         "person:test",
         1.0,
     )
+}
+
+/// Whether `peer` holds more than the `info` every Station's own link holds: a read of files.
+fn reads_files(trust: &Trust, peer: &PeerId) -> bool {
+    trust
+        .grant(peer)
+        .is_ok_and(|held| held.allows(bohio::policy::Permission::FsRead))
 }
 
 #[test]
@@ -216,7 +223,9 @@ fn headquarters_follows_the_lease_and_is_the_repair_key() {
         "a Station that does not hold the lease was accepted"
     );
     assert!(
-        !trust.is_accepted(&a.key),
+        !trust
+            .grant(&a.key)
+            .is_ok_and(|held| held.allows(bohio::policy::Permission::Exec)),
         "the lease holder's node key, which a Theater's work dials with, was Headquarters"
     );
 
@@ -254,7 +263,12 @@ fn a_theater_station_key_holds_what_is_granted_to_the_station_and_no_more() {
     world.registry.elect("a", Duration::from_secs(60)).unwrap();
     let trust = world.trust_of(state.path(), world.source());
     trust.refresh().unwrap();
-    assert!(!trust.is_accepted(&a.key), "no grant names the Station");
+    // With no grant, a Station whose signed record names the key holds `info` and nothing else:
+    // the link it dials is let in, and it runs nothing.
+    let link = trust.grant(&a.key).unwrap();
+    assert!(link.allows(bohio::policy::Permission::Info));
+    assert!(!link.allows(bohio::policy::Permission::Exec));
+    assert!(!link.allows(bohio::policy::Permission::FsRead));
     world.grant(grant_to("g", NodeSubject::Station("a".to_owned())));
     trust.refresh().unwrap();
     let held = trust.grant(&a.key).unwrap();
@@ -464,7 +478,10 @@ fn a_grant_written_straight_to_the_registry_gives_nothing() {
     world.registry.put_node_grant_once(&by_station).unwrap();
     let trust = world.trust_of(state.path(), world.source());
     trust.refresh().unwrap();
-    assert!(!trust.is_accepted(&a.key), "an unsigned grant was believed");
+    assert!(
+        !reads_files(&trust, &a.key),
+        "an unsigned grant was believed"
+    );
     assert_eq!(trust.current().unwrap().grants.len(), 0);
 }
 
@@ -483,19 +500,19 @@ fn an_older_copy_of_a_grant_cannot_bring_back_one_taken_away() {
     world.registry.put_node_grant_once(&live).unwrap();
     let trust = world.trust_of(state.path(), world.source());
     trust.refresh().unwrap();
-    assert!(trust.is_accepted(&a.key));
+    assert!(reads_files(&trust, &a.key));
     std::thread::sleep(Duration::from_millis(5));
     world
         .registry
         .revoke_node_grant("g", "person:test", unix_now(), Some(&world.gateway))
         .unwrap();
     trust.refresh().unwrap();
-    assert!(!trust.is_accepted(&a.key));
+    assert!(!reads_files(&trust, &a.key));
     // The old signed grant is written back over the tombstone.
     world.registry.put_node_grant_over("g", &live);
     trust.refresh().unwrap();
     assert!(
-        !trust.is_accepted(&a.key),
+        !reads_files(&trust, &a.key),
         "a replayed grant came back after it was taken away"
     );
 }
@@ -887,6 +904,7 @@ fn a_lease_row_for_a_station_the_bootstrap_does_not_name_gives_nothing() {
         let state = tempfile::tempdir().unwrap();
         let trust = Trust::new(
             TrustConfig::new(state.path(), "me", world.source())
+                .headquarters_any(false)
                 .headquarters_stations(named.iter().map(|name| (*name).to_owned()).collect()),
         );
         trust.refresh().unwrap();
@@ -899,6 +917,7 @@ fn a_lease_row_for_a_station_the_bootstrap_does_not_name_gives_nothing() {
         "a lease row alone made an eligible Station Headquarters"
     );
     assert_eq!(unnamed.actor_of(&a.repair.to_string()), "station:a");
+    // A host that chose to name none, and takes no eligible Station unnamed.
     let (other, _state) = trust_with(&["b"]);
     assert!(
         !other.is_accepted(&a.repair),
@@ -910,6 +929,56 @@ fn a_lease_row_for_a_station_the_bootstrap_does_not_name_gives_nothing() {
         "the named Station was refused"
     );
     assert_eq!(named.actor_of(&a.repair.to_string()), "headquarters:a");
+}
+
+/// By default no Station needs naming in the host's file: a Station whose certificate a pinned root
+/// marked eligible and that holds the lease is Headquarters. A Station nobody certified is never
+/// Headquarters, whoever wrote the lease row, and naming Stations still narrows it to them.
+#[test]
+fn by_default_an_eligible_lease_holder_is_headquarters_and_a_writer_alone_is_not() {
+    let world = World::new();
+    let state = tempfile::tempdir().unwrap();
+    let default = Trust::new(TrustConfig::new(state.path(), "me", world.source()));
+    let a = Peer::new(&world, "a", true);
+    let intruder = Peer::new(&world, "c", false);
+    world.registry.publish_station_node(&a.signed()).unwrap();
+    world
+        .registry
+        .publish_station_node(&intruder.signed())
+        .unwrap();
+
+    world.registry.elect("a", Duration::from_secs(60)).unwrap();
+    default.refresh().unwrap();
+    assert!(default.is_accepted(&a.repair), "the eligible lease holder");
+    assert_eq!(default.actor_of(&a.repair.to_string()), "headquarters:a");
+    let held = default.grant(&a.repair).unwrap();
+    assert!(held.allows(bohio::policy::Permission::Exec));
+    assert!(held.allows(bohio::policy::Permission::FsWrite));
+
+    // A writer of the Registry takes the lease for a Station no root certified.
+    world.registry.elect("c", Duration::from_secs(60)).unwrap();
+    default.refresh().unwrap();
+    assert_eq!(
+        default.actor_of(&intruder.repair.to_string()),
+        "station:c",
+        "a lease row alone made a Station nobody certified Headquarters"
+    );
+    assert!(
+        !default
+            .grant(&intruder.repair)
+            .map(|grant| grant.allows(bohio::policy::Permission::Exec))
+            .unwrap_or(false)
+    );
+
+    // Naming a Station narrows it to that one.
+    let narrowed_state = tempfile::tempdir().unwrap();
+    world.registry.elect("a", Duration::from_secs(60)).unwrap();
+    let narrowed = Trust::new(
+        TrustConfig::new(narrowed_state.path(), "me", world.source())
+            .headquarters_stations(vec!["b".to_owned()]),
+    );
+    narrowed.refresh().unwrap();
+    assert!(!narrowed.is_accepted(&a.repair));
 }
 
 #[test]
