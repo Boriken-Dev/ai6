@@ -7,6 +7,8 @@ import '../factors/second_factor_section.dart';
 import '../factors/passkeys_section.dart';
 import '../keys/keys_section.dart';
 import '../main.dart';
+import '../secret_prompts/board_service.dart' show promptServiceFor;
+import '../secret_prompts/trust_section.dart' show TrustStoreSection;
 import '../reports/reports_page.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_freshness.dart' show ooRelativeTime;
@@ -157,6 +159,11 @@ class PersonHub extends StatelessWidget {
                               SecondFactorSection(board: board),
                               const SizedBox(height: 18),
                               PasskeysSection(board: board),
+                              const SizedBox(height: 18),
+                              if (!board.demo)
+                                TrustStoreSection(
+                                  store: promptServiceFor(board).store,
+                                ),
                             ],
                           )
                         : PersonKeys(board: board, person: id),

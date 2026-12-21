@@ -3303,6 +3303,24 @@ class MissionBoard extends ChangeNotifier
     headers: {if (revision != null) 'if-match': '"$revision"'},
   );
 
+  /// A request of the secret-prompt routes, whose body is JSON text the caller wrote: it is sent
+  /// as it is, so the numbers a signature covers are not rewritten on the way.
+  Future<http.Response> secretPromptRequest(
+    String method,
+    String path, {
+    String? body,
+  }) async {
+    final token = accessToken;
+    if (token == null) throw StateError('Sign in first.');
+    final request = http.Request(method, apiOrigin.resolve(path))
+      ..headers['authorization'] = 'Bearer $token';
+    if (body != null) {
+      request.headers['content-type'] = 'application/json';
+      request.body = body;
+    }
+    return http.Response.fromStream(await _client.send(request));
+  }
+
   /// The path of a roster record or kind, with the Station whose own records are meant
   /// (`station`; the global ones when null) and a confirmation of a loosening.
   static String _rosterPath(

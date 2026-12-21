@@ -19,6 +19,8 @@ import 'oo_empty.dart';
 import 'oo_freshness.dart';
 import 'oo_document_view.dart';
 import 'oo_link.dart';
+import '../secret_prompts/board_service.dart' show promptServiceFor;
+import '../secret_prompts/prompt_panel.dart' show RunPromptsPanel;
 
 /// The Missions a Missions [route] selects from the board, in its order. A state filter looks at
 /// each Mission's state, that of its latest Run, as Overview and an Operation's counts do; a
@@ -932,6 +934,19 @@ class _RunDetailContent extends StatelessWidget {
               '${current.state ?? 'awaiting lifecycle'}',
             ),
             const SizedBox(height: 12),
+            if (!board.demo &&
+                board.accessToken != null &&
+                current.runId.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 360),
+                child: SingleChildScrollView(
+                  child: RunPromptsPanel(
+                    key: ValueKey(('run-prompts', current.runId)),
+                    service: promptServiceFor(board),
+                    run: current.runId,
+                  ),
+                ),
+              ),
             Expanded(
               child: DefaultTabController(
                 length: 2,
