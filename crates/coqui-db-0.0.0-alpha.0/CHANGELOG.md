@@ -9,6 +9,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Records (`records`): a `Table` of a Rust type deriving guatiao's `ToValue`, `FromValue` and
+  `Schema`, or of a schema known at run time with rows as `guatiao::Value`, whose columns come
+  from the schema (a nested field is one bytes column in guatiao's wire encoding), with key columns
+  outside the record; a `Store` over SQLite or PostgreSQL
+  with `insert`, `put`, `get`, `update_if` on a revision, `delete`, `find` and `count` through
+  `Filter` and `Order`; a `RecordSchema` whose steps add tables, columns and indexes and copy rows
+  through a converter, refusing a row it cannot convert. Several named schemas share a database,
+  each with its own version; `existing` says where a database made without this crate starts, so
+  its tables are adopted and stepped on; adopted tables are checked for type, nullability and
+  collation. The revision the store keeps is the column `coqui_db_revision` (`REVISION`), so a
+  record may have a field `revision`. `Store::write` runs its work again when the database fails
+  it for contention. `Location` reads `files:PATH` (`Dialect::Files`), which a `Database` refuses.
+- Record instants come in two column kinds, both reading and writing a guatiao `Timestamp` from
+  0000 to 9999. `ColumnKind::TimeSpec`, the default, is POSIX's `timespec` on both stores: whole
+  Unix seconds in the field's column and nanoseconds in `<column>_nsec` beside it (a CHECK holds
+  them to one second), exact to the nanosecond, compared, ordered and indexed as the row of the
+  two. `ColumnKind::Timestamp`, which `Table::native_timestamp` declares, is the store's own type
+  to the microsecond: `timestamptz` on PostgreSQL, an `INTEGER` of microseconds with a range CHECK
+  on SQLite; a finer instant is floored when written (`records::floor_microseconds`), and a finer
+  filter value keeps its meaning against the floored values (`eq` matches none, `lt` is `<=` the
+  floor, `gt` is `>` it). A filter or key takes an instant as a `Timestamp` (`Value` has
+  `From<guatiao::Timestamp>`, its RFC 3339 text) or RFC 3339 text, and refuses a number; a key
+  reads back as that text. `<column>_nsec` is reserved beside each instant column. A `TimeSpec`
+  with one of its two columns empty is `InvalidData` naming the row. Inside a nested field an
+  instant is kept whole. `RecordTx::now` answers the database's clock as a `Timestamp`, one
+  instant per transaction.
+- **Breaking** for a table made by commit ef9e4e5, which kept an instant as one 64-bit integer of
+  nanoseconds since 1970, and by commit 9037993 and earlier, which kept Unix seconds as a double:
+  opening it is `SchemaLacking`, naming each column, until a copy step from the table as now
+  declared (`Step::copy(&table, "name", Ok)`) converts every row, nanoseconds exactly into a
+  `TimeSpec` and floored into a `Timestamp`, seconds to their nearest microsecond into either. A
+  copy also converts between the two kinds. On SQLite an `INTEGER` is adopted as a `Timestamp`
+  only with the range CHECK the store gives one, so a table of nanoseconds is never read as
+  microseconds.
+- Records across schemas: `Store::attach` brings another named schema up to date on the store's
+  database and lets one `Store::write` change its tables and the store's own atomically, each table
+  kept with the one schema that owns it; `RecordTx::sql` runs SQL in the records' transaction, and
+  `RecordTx::within` runs records in a `Database` transaction of the caller's; `Store::retire` drops
+  a schema's tables, version and counters in one transaction, refusing tables that hold rows unless
+  given `Retire::EvenWithRows`, and answers each table dropped with its rows (`Retired`);
+  `RecordTx::delete_where` removes the rows a `Filter` answers, moving the table's revision once,
+  and refuses a filter of no criteria, which `RecordTx::delete_all` is for; `Step::dropping` names
+  what a copy may drop of the old table.
+- Records with keys the database assigns: `Table::assigned_key` declares the whole key an integer
+  the database assigns (an identity on PostgreSQL, AUTOINCREMENT on SQLite), and
+  `RecordTx::insert_assigned` adds a row and answers its key (`Assigned`). Keys follow the order
+  rows are added and are never reused, after a deleted row or a key given with `insert_at` or
+  `put_at`, and a copy keeps them; `Column::is_assigned` says which column it is.
+  `Table::assigned_key_field` makes an integer field of the record the assigned key, the field
+  being the key column: `insert_assigned` takes the record with the field 0, `get` and `find` read
+  the key back into it, and `insert`, `put`, `insert_at` and `put_at` keep a key the field gives. A
+  copy step takes an assigned key across by position, between the record and beside it.
+- `Table::flatten` keeps a nested struct field as a column per field (`<column>_<field>`), so
+  filters, orders and indexes reach inside it; flattening one a store holds is a copy step.
+- `Filter::in_select` answers the rows whose column is among the values an SQL query selects, its
+  parameters numbered after the filter's own, so a set of any size never crosses as parameters.
+  The text sits inside the store's own `IN (…)`, so it must read there as the store reads it: it
+  is held to a plain subset of SQL that the store it runs on reads one way only (ASCII; `'…'`
+  strings and `"…"` names, a doubled quote their only escape; `$n` parameters; no comments,
+  backslash, dollar quotes, `;` or unbalanced parentheses; on SQLite no `?`, `:`, `@`, `#` or
+  `[ ]`; on PostgreSQL `::`, `@@`, `@>` and `<@`), and anything else is `Usage`. `E'\''`, `U&'…'`
+  and the like are refused by design: write `''`.
+- Partial indexes, `Table::index_where(columns, &filter)`, and indexes and views declared in SQL
+  beside a record schema's tables, `RecordSchemaBuilder::objects(Text)`: made where missing at each
+  open, dropped by a copy that remakes a table under them and made again after it. A copy refuses
+  a view over the old table the schema does not declare unless the step's `dropping` names it. The
+  store keeps a digest of each (`coqui_db_objects`): an open that moves the version makes a changed
+  one again, and a changed one at the same version, or a name the database holds that the schema did
+  not make, is `SchemaLacking`; a view form a dialect lacks is `Usage` at `build`.
+- `ErrorKind::Contended`: a transaction PostgreSQL rolled back after a deadlock or a serialization
+  failure, which was `Other`.
 - One synchronous API over SQLite (`sqlite`) and PostgreSQL (`postgres`): `Database::builder`,
   `read`, `read_lone`, `read_one`, `write` and `transaction(Access).isolation(Isolation).run`, with
   `$n` parameters on both and `Value` and `Row` for what crosses. PostgreSQL writes run `READ
@@ -41,8 +112,196 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`session_setting` is PostgreSQL's).
 - The PostgreSQL parameter types are documented, with the cast that reaches `box`, `jsonb`,
   `timestamptz` and `float4`.
+- `Error::row_key` gives the whole key of the stored row a refusal names (a row that does not
+  read, a row a copy refuses), whose message shows a text or bytes key only by its length;
+  neither `Display` nor `Debug` shows it.
+- Records: `RecordTx::hold` takes, in one statement, the counter of every table a transaction will
+  write, in name order, before it reads what it decides on, so check-then-write is safe across
+  connections and writers that hold what they write never deadlock. `RecordSchemaBuilder::require_hold`
+  makes a record write to the schema's tables without a prior `hold` `Usage`, as is a write to a
+  table not held, a second `hold` and a `hold` after a write; `RecordTx::sql` is never refused.
+  `AnyTable` names tables of several record types in one slice.
+- Records: every counter carries its schema's version (`coqui_db_revisions.version`), which a
+  migration sets before its first step with the counters locked, and every counter read checks in
+  the same statement, with the schema's kept version when that is higher (a migration by an
+  earlier build), so a store a newer build has migrated under is `SchemaNewer` at its next
+  write, nothing written, including a writer that waited on the migration. A database kept by an
+  earlier build gains the column at its next open, filled from each schema's kept version.
+- Records: `RecordTx::update_where` sets columns from expressions on every row a filter answers;
+  `increment` adds to an integer field, inserting the row when it is missing, and answers the value
+  after; `take` removes rows and answers them in the order given; `counter` and `counter_of`
+  answer a table's counter
+  and the sum of several in one statement.
+- Records: `Expr`, a value the database works out per row (a column, a value, a span, `Expr::now()`
+  for the transaction's clock, `add`, `sub`, `coalesce`), sets columns in `update_where` and compares
+  in a `Filter` (`Expr::eq` and the others). `Expr::now()` is the instant `RecordTx::now` answers,
+  sent as parameters, so a column compared with it uses its index; a `TimeSpec` stays exact to the
+  nanosecond.
+- Records: `Table::unique` declares a UNIQUE constraint outside the key, and `Step::add_unique` makes
+  it on an existing table, refusing rows that already collide (`InvalidData`, no value quoted). A
+  write that breaks one is `Conflict` naming it (`Error::constraint`) and the transaction goes on (a
+  savepoint on PostgreSQL, only for writes to a table that declares a unique). A unique of the same
+  columns in the database is adopted, renamed when its name differs; a copy carries one.
+- Records: `Query`, a typed read of one table (`columns`, `filter`, `order`, `limit`, `offset`,
+  `distinct`) or a set operation of reads (`union`, `intersect`, `except`) whose method chain is
+  its precedence on both stores; `RecordTx::select` reads each row into a tuple of `Cell`s (`i64`,
+  `f64`, `bool`, `String`, `Vec<u8>`, `Timestamp`, `Value`, `Option` of one), `rows` reads whole
+  rows, and `count_of` and `exists` answer how many and whether. Checked before anything is sent.
+- Records: `Query::select` answers typed expressions in place of columns, each under its
+  `Expr::named` name, which is refused when a store would take it for a column of the table or
+  for another name, letter case aside; `Expr::mul`, `div` (`/ 0` is empty on both stores, and a quotient or a floor past 64 bits an error on both),
+  `floor`, `least` and
+  `byte_length` answer alike on SQLite and PostgreSQL.
+- Records: `Query::group_by` and `having`, with the aggregates `Expr::count`, `count_distinct`,
+  `min`, `max`, `avg` and `sum`, read in one statement on both stores; a group key may be an
+  expression holding values. The minimum or maximum of an instant compares it to the nanosecond, an
+  integer sum past 64 bits is an error on both stores (on SQLite also a partial sum past them), and a grouped order is tie-broken by the
+  grouping. A grouped query is a side of a set operation, the query of `in_query` and paged by a
+  cursor in `having`.
+- Records: `Expr::running_sum`, the sum of a column over the rows before each one in an order
+  tie-broken by the key, answered by `select` and filtered by `having`, so the newest rows within a
+  budget are read, or the rest deleted through `in_query`, in one statement.
+- Records: `Filter::in_query` and `tuple_in_query` compare columns with what a `Query` answers, in
+  the same statement; negated, a plain query of one table is sent as `NOT EXISTS`. `Filter::not`
+  answers every row its filter does not, rows with empty columns included; `Filter::not_null`.
+- Records: keyset cursors, `Filter::past` and `at_or_past`, over an order of any directions: one
+  row comparison an index serves when every column runs one way, an instant's two columns
+  included, and exact for a `Timestamp` value finer than a microsecond.
+- Records: `Order` sorts by expressions (`asc_by`, `desc_by`, `then_asc_by`, `then_desc_by`), places
+  empty values (`empty_first`, `empty_last`), and turns around (`reversed`). `NULLS FIRST`/`LAST` is
+  written only for a key that may be empty, so PostgreSQL reads an order of columns that may not be
+  from a plain index.
+
+- Records: text, bounds and hash indexes declared on a `Table` (`text_index`, `text_index_where`,
+  `bounds_index`, `hash_index`), kept by the store with no SQL: made with the table, by
+  `Step::add_text_index`, `add_bounds_index` and `add_hash_index`, at adoption, and after a copy;
+  dropped by `retire`. `Filter::matches` finds `Words` (`any`, `all`, `phrase`, split by the one
+  rule `Words::split`) through a text index; `Filter::within` and `intersects` compare an `Area`
+  with a bounds index's box, edges included. SQLite keeps FTS5 and R*Tree tables beside the table
+  (through a mapping table when the key is not one integer) in step by triggers, a key changed by
+  SQL included; PostgreSQL keeps a
+  GIN, GiST or hash index. `TextSearch::Words` answers alike on both stores. `replacing` lets such a
+  step take over an identical PostgreSQL index (renamed, its OID kept) or drop what it replaces:
+  an index, an FTS5 or R*Tree table, a view, a trigger, a generated column.
+- `Database::listens` says whether `listen` and `notify` work on the database (PostgreSQL), without
+  naming its dialect; `records::Store::listens` and `Store::listen` say and do the same for a
+  store, and `RecordTx::notify` sends a notification from a record transaction: delivered once at
+  commit, never after a rollback, and only by the run that commits when `Store::write` runs its
+  work again after `Contended`. It is no record write: `require_hold` never refuses it.
+- Locations without a scheme: `Location::file(path)` is this build's one-file database (SQLite),
+  `Location::memory()` a database in memory of its own, shared by the handles open at it at once
+  and gone with the last, `Location::file_path` the file or `files:` directory a location names,
+  and `Location::relative_to(base)` a relative file joined to a folder. Each reads back through
+  `parse` from its text. The `databases` feature enables every database this release supports
+  (`sqlite` and `postgres`), so a program picks one by its location at run time.
+- Records: `RecordSchemaBuilder::oldest(v)`, the oldest version a schema brings a store up from: a
+  store kept below `v` is refused (`Unsupported`, naming both versions) before any step runs.
+- Test support (`testing`) with no backend named: `Scratch::new(variable, alone)` is a schema of its
+  own on the server an environment variable names, else a database in memory or a file in a
+  temporary folder (`Alone`), removed when dropped; `rows(db, table, columns)` answers a table's
+  rows in key order; and with `records`, `layout(db)` answers each table's columns (name, kind,
+  nullable), key and indexes (kind and columns), its own tables left out, equal for a store
+  brought up by steps and one made fresh.
+
+### Changed
+
+- Records: a `copy` drops, with its old table, everything the old table's declaration makes (every
+  index and partial index, unique, text, bounds and hash index), found under the name the store
+  gives it, never read from the database, so a copy that changes a table's indexes needs no
+  `dropping`. An index the old table declared that the new one lacks refused the copy unless the
+  step named it, which meant reading the catalog for its name. What was made outside the store is
+  still refused unless `dropping` names it.
+- Records (performance): a typed query whose filter keeps every row is sent with no `WHERE`, in a
+  read of its own and inside `in_query` alike, and a grouped query or one with running sums and no
+  `having` has no `WHERE` around its groups or sums. Each was sent `WHERE 1 = 1`, which kept
+  SQLite from reading `c IN (SELECT k FROM t)` from t's index on `k`: it read the whole subquery
+  into a list first, every time the statement ran.
+- Records (performance): a compound query on the left of another set operation is written in
+  place, with no derived table, on SQLite always and on PostgreSQL unless it is a `UNION` or
+  `EXCEPT` under an `INTERSECT`, so `a.intersect(b).except(c)` is `a INTERSECT b EXCEPT c` on both.
+  It was a derived table whenever the two operations differed, which SQLite sorted again before
+  merging it. A side that is ordered, limited or offset, and a compound right side, are still
+  derived tables, and the method chain is still the precedence on both stores.
+- Records (performance): a grouped query ordered by its grouping names alone, as one with no order
+  is, sorts its groups by that order where it makes them, as well as its answer, so SQLite sorts
+  the rows once, for the `GROUP BY`, and reads the groups in order; it sorted the groups a second
+  time.
+- Records (performance): on PostgreSQL `Filter::within` narrows by `&&` as `intersects` does, and
+  both check that a box is upright as `LEAST(x0, x1) <> x1 OR x0 = x1`. PostgreSQL prices `<@` at
+  0.1% of the rows and `x0 <= x1` at a third, whatever the area, so an area holding all 10,000 rows
+  was estimated at one and a query joining it planned a nested loop; it is now estimated as the
+  narrowing alone is (0.5%). The answers are the same.
+
+### Deprecated
+
+- `Filter::in_select`: `Filter::in_query` takes a typed `Query` and needs no SQL.
+- `RecordSchemaBuilder::objects`: declare `Table::text_index`, `bounds_index` or `hash_index`, and
+  take an object made by it over with `Step::replacing`.
 
 ### Fixed
+
+- Records: an index (`index`, `index_where`) or a unique constraint may name `REVISION`, alone or
+  with other columns, so a page ordered by revision past a cursor reads the index on both stores
+  instead of scanning and sorting the table. It is made with the table, by `Step::add_index`, at
+  adoption once the revision column is added, and carried by a `copy`. Naming it was refused as a
+  column the table lacks.
+
+- Records: a negated `in_query` of a compound query whose side may answer an empty value is refused
+  naming that side's column; it named the first side's. `Order::reversed` twice is equal to the
+  order (`==`), as an explicit placement that is the default for its direction is none.
+
+- Records: a copy reads a double of Unix seconds to its nearest microsecond exactly, from the
+  double's mantissa and exponent, a tie going to the even microsecond as PostgreSQL's
+  `to_timestamp` rounds one. Within about 8192 s of 1970 a double a hair from half a microsecond
+  could land a microsecond off, and a tie went up.
+
+- Records: a real number in a timestamp column is read as Unix seconds only by a copy converting a
+  table of an older layout; on any other read it is `InvalidData`, naming the table, the row's key,
+  the column and the number. It read as seconds everywhere, so a SQLite table that is not STRICT,
+  where SQL can write a real into an INTEGER column and keeps a whole one as an integer, mixed
+  seconds with nanoseconds. On SQLite a table holding a timestamp column must be STRICT: an
+  adopted one that is not is `SchemaLacking` until a copy into its own name remakes it.
+
+- Records: a copy that refuses a row names the row's key, and a timestamp it cannot convert names
+  the value; a stored row that does not read names its key. An integer key is shown; a text or
+  bytes key, which may be a secret, is shown only by its length.
+
+- `Transaction::now` and `records::RecordTx::now` are one instant per transaction: the clock as
+  the first call in the transaction reads it, on both databases (`clock_timestamp()` on
+  PostgreSQL, `unixepoch` on SQLite), so a call after a wait for a lock reads the time after the
+  wait, never the transaction's start. Each call read the clock again, so two calls 20 ms apart
+  differed. Leases and claims are judged and written at that instant, and a `ttl` counts from it.
+  `Dialect::now_expr` is the instant of the statement holding it on both databases
+  (`statement_timestamp()` on PostgreSQL).
+
+- Records: a copy into a table whose assigned key is a field of the record refuses a row keyed 0
+  (`InvalidData`, every row kept), which marks a record the database has not given its key; it
+  wrote the row with its field 0, which `put` and `insert_at` then refused.
+
+- Records: `retire` refuses while a table outside the schema has a foreign key to one of its
+  tables, on SQLite as on PostgreSQL; SQLite with foreign keys on deleted the rows that referred to
+  it.
+
+- Records: `delete` and `delete_where` take the table's counter before its rows, as every write
+  does, so a removal and a write of one table no longer deadlock on PostgreSQL.
+
+- A write in which a statement failed answers that failure, rolled back, even when its work let the
+  failure go and returned `Ok`: PostgreSQL answered `Ok` and committed nothing, and SQLite committed
+  the rest. `records::Store::write` runs its work again for a `Contended` statement the work let go.
+
+- Records: table names compare without letter case in every check of ownership, step, copy and
+  `retire`, on both databases, and a declared name or a copy's source that differs only by case
+  from a table in the database is refused; on SQLite a schema could take another's table by
+  spelling it in other case, then `retire` or a copy dropped it.
+
+- A record table's `coqui_db_revision` defaults to 0 whether the table was made, copied or adopted
+  (a made or copied one had no default), and a table a copy remade on PostgreSQL has its primary key
+  named `<table>_pkey`, as a table made fresh, where it kept the name of the table it was made as.
+- A copy step refuses to drop an index, UNIQUE constraint or generated column of the old table that
+  the new table does not declare, naming each, where it dropped them; an index the new table
+  declares on the same columns is made again.
+- A step that changes a table another record schema owns, a copy from it included, is refused; a
+  copy could drop another schema's table. A copy into another name removes the old table's counter.
 
 - A schema check read the options of an FTS5 table written with spaces (`tokenize = '...'`) as
   columns and refused the database as lacking them. A quoted column name with spaces and a constraint

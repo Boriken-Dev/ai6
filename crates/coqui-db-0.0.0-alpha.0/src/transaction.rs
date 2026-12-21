@@ -7,7 +7,7 @@
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use crate::dialect::Dialect;
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 use crate::value::{Row, Value};
 
 /// What a transaction may do.
@@ -84,6 +84,10 @@ pub struct Transaction<'a> {
     /// For a lone read: the statements it has run. It may run one.
     pub(crate) lone: Option<u32>,
     pub(crate) access: Access,
+    /// The first statement the database failed: its kind and message.
+    pub(crate) failed: Option<(ErrorKind, String)>,
+    /// The database's clock as this transaction read it, in nanoseconds since 1970.
+    pub(crate) clock: Option<i64>,
 }
 
 impl core::fmt::Debug for Transaction<'_> {
@@ -125,19 +129,43 @@ impl Transaction<'_> {
     /// The database's clock, in Unix seconds: one clock for everyone using the database,
     /// whatever their own clocks say.
     ///
+    /// One instant per transaction, the same on both databases: the clock as the first call in
+    /// the transaction reads it (PostgreSQL's `clock_timestamp()`, SQLite's `unixepoch`). Every
+    /// later call answers the same, so a lease or claim is judged and written at one instant, and
+    /// a `ttl` counts from it. A transaction that waits on a lock before its first call reads the
+    /// clock after the wait: call it once the transaction holds what it decides on. SQLite's clock
+    /// counts milliseconds and PostgreSQL's microseconds.
+    ///
     /// # Errors
     ///
     /// When the database cannot be asked.
     pub fn now(&mut self) -> Result<f64> {
-        let sql = format!("SELECT {}", self.dialect().now_expr());
-        let now = self
-            .query_opt(&sql, &[])?
-            .ok_or_else(|| Error::invalid_data("the database returned no time"))?
-            .real(0)?;
-        if !now.is_finite() {
-            return Err(Error::invalid_data("the database returned an invalid time"));
+        let clock = self.clock()?;
+        let below = clock.rem_euclid(1_000_000_000);
+        Ok((clock - below) as f64 / 1e9 + below as f64 / 1e9)
+    }
+
+    /// The database's clock in nanoseconds since 1970-01-01T00:00:00Z, read once per
+    /// transaction; see [`now`](Self::now).
+    pub(crate) fn clock(&mut self) -> Result<i64> {
+        if let Some(clock) = self.clock {
+            return Ok(clock);
         }
-        Ok(now)
+        // Scaled to nanoseconds by the database, with no double in between. PostgreSQL's
+        // `transaction_timestamp()` is the transaction's start, which a wait for a lock leaves
+        // behind; `clock_timestamp()` is the clock when this statement reads it.
+        let sql = match self.dialect() {
+            Dialect::Postgres => {
+                "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::int8 * 1000"
+            }
+            _ => "SELECT CAST(round(unixepoch('subsec') * 1000) AS INTEGER) * 1000000",
+        };
+        let clock = self
+            .query_opt(sql, &[])?
+            .ok_or_else(|| Error::invalid_data("the database returned no time"))?
+            .int(0)?;
+        self.clock = Some(clock);
+        Ok(clock)
     }
 
     /// Runs one statement and returns how many rows it changed.
@@ -149,12 +177,13 @@ impl Transaction<'_> {
     /// lone read.
     pub fn execute(&mut self, sql: &str, params: &[Value]) -> Result<u64> {
         self.counted()?;
-        match &mut self.inner {
+        let result = match &mut self.inner {
             #[cfg(feature = "sqlite")]
             Inner::Sqlite(transaction) => crate::sqlite::execute(transaction, sql, params),
             #[cfg(feature = "postgres")]
             Inner::Postgres(transaction) => transaction.execute(sql, params),
-        }
+        };
+        self.noted(result)
     }
 
     /// Runs one query and returns every row.
@@ -165,12 +194,13 @@ impl Transaction<'_> {
     /// form for.
     pub fn query(&mut self, sql: &str, params: &[Value]) -> Result<Vec<Row>> {
         self.counted()?;
-        match &mut self.inner {
+        let result = match &mut self.inner {
             #[cfg(feature = "sqlite")]
             Inner::Sqlite(transaction) => crate::sqlite::query(transaction, sql, params),
             #[cfg(feature = "postgres")]
             Inner::Postgres(transaction) => transaction.query(sql, params),
-        }
+        };
+        self.noted(result)
     }
 
     /// Runs one query and returns its first row, if it has one.
@@ -189,12 +219,59 @@ impl Transaction<'_> {
     /// As [`execute`](Self::execute).
     pub fn batch(&mut self, sql: &str) -> Result<()> {
         self.counted()?;
-        match &mut self.inner {
+        let result = match &mut self.inner {
             #[cfg(feature = "sqlite")]
             Inner::Sqlite(transaction) => crate::sqlite::batch(transaction, sql),
             #[cfg(feature = "postgres")]
             Inner::Postgres(transaction) => transaction.batch(sql),
+        };
+        self.noted(result)
+    }
+
+    /// Keeps the first failure the database answered, so the transaction ends in it.
+    fn noted<V>(&mut self, result: Result<V>) -> Result<V> {
+        if let Err(error) = &result
+            && self.failed.is_none()
+        {
+            self.failed = Some((error.kind(), error.to_string()));
         }
+        result
+    }
+
+    /// The kind of the first statement the database failed, if one did.
+    #[cfg_attr(
+        not(feature = "records"),
+        allow(dead_code, reason = "only a record write asks which kind failed")
+    )]
+    pub(crate) fn failed_kind(&self) -> Option<ErrorKind> {
+        self.failed.as_ref().map(|(kind, _)| *kind)
+    }
+
+    /// Forgets the failed statement noted since `clean` (whether none was noted before it):
+    /// for a statement the database undid alone, a SQLite constraint failure or a PostgreSQL
+    /// one rolled back to a savepoint, after which the transaction goes on as it was.
+    #[cfg_attr(
+        not(feature = "records"),
+        allow(dead_code, reason = "only a record write undoes one statement")
+    )]
+    pub(crate) fn undone(&mut self, clean: bool) {
+        if clean {
+            self.failed = None;
+        }
+    }
+
+    /// The error a transaction ends in when its work went on after a failed statement and
+    /// returned `Ok`: PostgreSQL has rolled it back, and SQLite is made to do the same.
+    pub(crate) fn went_on(&self) -> Option<Error> {
+        self.failed.as_ref().map(|(kind, message)| {
+            Error::new(
+                *kind,
+                format!(
+                    "the transaction was rolled back: a statement of it failed and its work went \
+                     on: {message}"
+                ),
+            )
+        })
     }
 
     /// Refuses a transaction that cannot write: `Usage`, with `reason`.

@@ -2,10 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Where a database is: a SQLite file or a PostgreSQL connection URL.
+//! Where a database is: a SQLite file, a PostgreSQL connection URL or a directory of records.
 
 use core::fmt;
+use core::hash::{BuildHasher, Hasher};
 use core::str::FromStr;
+use std::collections::hash_map::RandomState;
+use std::path::Path;
 
 use crate::dialect::Dialect;
 use crate::error::{Error, Result};
@@ -49,7 +52,7 @@ pub(crate) struct Parameter<'a> {
 }
 
 impl Location {
-    /// Reads `sqlite:PATH`, `sqlite://PATH`, `postgres://…` and `postgresql://…`.
+    /// Reads `sqlite:PATH`, `sqlite://PATH`, `postgres://…`, `postgresql://…` and `files:PATH`.
     ///
     /// A PostgreSQL URL's parameters pass to the server (`options=-c search_path=…` for a
     /// schema), besides `sslmode` (`verify-full`, the default, `require` or `disable`) and
@@ -57,9 +60,21 @@ impl Location {
     ///
     /// # Errors
     ///
-    /// `InvalidLocation` for any other scheme, an empty SQLite path, an `sslmode` other than
-    /// the three, or a malformed `%` escape in a parameter.
+    /// `InvalidLocation` for any other scheme, an empty SQLite or files path, an `sslmode` other
+    /// than the three, or a malformed `%` escape in a parameter.
     pub fn parse(text: &str) -> Result<Self> {
+        if let Some(path) = text.strip_prefix("files:") {
+            if path.is_empty() {
+                return Err(Error::invalid_location(
+                    "a files: location needs a directory path",
+                ));
+            }
+            return Ok(Self {
+                text: text.to_owned(),
+                dialect: Dialect::Files,
+                tls: TlsMode::Disable,
+            });
+        }
         if let Some(path) = sqlite_path(text) {
             if path.is_empty() {
                 return Err(Error::invalid_location(
@@ -80,8 +95,98 @@ impl Location {
             });
         }
         Err(Error::invalid_location(
-            "a location starts with sqlite: or postgres://",
+            "a location starts with sqlite:, postgres:// or files:",
         ))
+    }
+
+    /// The one-file database at `path`, of the kind this release keeps in one file (SQLite), so
+    /// a caller names a file without naming the database.
+    ///
+    /// The text is `sqlite:` and the path (`sqlite://` and the path when it starts with `//`), so
+    /// [`parse`](Self::parse) of [`as_str`](Self::as_str) gives it back. A relative path whose
+    /// text SQLite would take for something else (empty, `:memory:`, or starting `file:`) is
+    /// written with `./` before it. A path that is not Unicode keeps its Unicode parts, each
+    /// other part becoming U+FFFD.
+    #[must_use]
+    pub fn file(path: &Path) -> Self {
+        let path = path.to_string_lossy();
+        let path = if path.is_empty() || path == MEMORY || path.starts_with("file:") {
+            format!("./{path}")
+        } else {
+            path.into_owned()
+        };
+        let scheme = if path.starts_with("//") {
+            "sqlite://"
+        } else {
+            "sqlite:"
+        };
+        Self {
+            text: format!("{scheme}{path}"),
+            dialect: Dialect::Sqlite,
+            tls: TlsMode::Disable,
+        }
+    }
+
+    /// A database of its own in memory, private to whoever holds this location and gone when
+    /// the last handle opened at it is dropped: every call names another.
+    ///
+    /// Handles opened at one such location while another is open share its tables, so a pool
+    /// of several connections, or a second handle, sees one database. The text is a SQLite URI
+    /// filename of the in-memory file system (`sqlite:file:/coqui-db-memory-…?vfs=memdb`), so
+    /// [`parse`](Self::parse) of [`as_str`](Self::as_str) gives it back.
+    #[must_use]
+    pub fn memory() -> Self {
+        // A random 64 bits per call, with no global state: each `RandomState` is seeded apart.
+        let mut hasher = RandomState::new().build_hasher();
+        hasher.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_nanos()),
+        );
+        Self {
+            text: format!(
+                "sqlite:file:/coqui-db-memory-{:016x}?vfs=memdb",
+                hasher.finish()
+            ),
+            dialect: Dialect::Sqlite,
+            tls: TlsMode::Disable,
+        }
+    }
+
+    /// The file the location names (SQLite's), or the directory of a `files:` location; `None`
+    /// for a server, a database in memory (`:memory:`, [`memory`](Self::memory)) or any other
+    /// SQLite URI filename (`file:…`), which is not a path.
+    #[must_use]
+    pub fn file_path(&self) -> Option<&Path> {
+        if let Some(path) = self.files_path() {
+            return Some(Path::new(path));
+        }
+        let path = self.sqlite_path()?;
+        if path == MEMORY || path.starts_with("file:") {
+            return None;
+        }
+        Some(Path::new(path))
+    }
+
+    /// The location with a relative [`file_path`](Self::file_path) joined to `base`, so a path a
+    /// configuration file gives is read from the file's folder; any other location as it is.
+    #[must_use]
+    pub fn relative_to(&self, base: &Path) -> Self {
+        match self.file_path() {
+            Some(path) if path.is_relative() && !path.has_root() => {
+                let joined = base.join(path);
+                if self.dialect == Dialect::Files {
+                    Self {
+                        text: format!("files:{}", joined.to_string_lossy()),
+                        dialect: Dialect::Files,
+                        tls: TlsMode::Disable,
+                    }
+                } else {
+                    Self::file(&joined)
+                }
+            }
+            _ => self.clone(),
+        }
     }
 
     /// The dialect of the database the location names.
@@ -90,17 +195,23 @@ impl Location {
         self.dialect
     }
 
-    /// The TLS the location asks for. A SQLite location has none and answers
+    /// The TLS the location asks for. A SQLite or files location has none and answers
     /// [`TlsMode::Disable`].
     #[must_use]
     pub fn tls_mode(&self) -> TlsMode {
         self.tls
     }
 
-    /// The SQLite file's path, `None` for a PostgreSQL location.
+    /// The SQLite file's path, `None` for any other location.
     #[must_use]
     pub fn sqlite_path(&self) -> Option<&str> {
         sqlite_path(&self.text)
+    }
+
+    /// The directory of a `files:` location, `None` for any other location.
+    #[must_use]
+    pub fn files_path(&self) -> Option<&str> {
+        self.text.strip_prefix("files:")
     }
 
     /// The location with any password hidden, for a message or a log.
@@ -138,6 +249,9 @@ impl FromStr for Location {
         Self::parse(text)
     }
 }
+
+/// SQLite's name for a database of a connection's own, in memory.
+const MEMORY: &str = ":memory:";
 
 fn sqlite_path(text: &str) -> Option<&str> {
     text.strip_prefix("sqlite://")

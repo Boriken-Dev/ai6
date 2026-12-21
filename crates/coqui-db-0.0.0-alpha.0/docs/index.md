@@ -16,8 +16,10 @@ cargo add coqui-db --features sqlite,postgres
 | (none) | `Location`, `Value`, `Row`, `Dialect`, `Error`, `Settings`, `Schema`, `Lease::next` | reading a location or a schema with no driver |
 | `sqlite` | `Database`, `Leases` and `Claims` on SQLite (bundled; needs a C compiler) | SQLite databases |
 | `postgres` | `Database` on PostgreSQL, `Listener`, TLS through rustls | PostgreSQL databases |
-| `testing` | `testing::TestSchema`, `testing::admin` | tests on a PostgreSQL server |
+| `databases` | `sqlite` and `postgres` | a program that picks its database by location |
+| `testing` | `testing::TestSchema`, `testing::admin`, `testing::Scratch`, `testing::layout`, `testing::rows` | tests on a PostgreSQL server or none |
 | `guatiao` | guatiao's derives on `Settings` | settings read from a document |
+| `records` | `records`: tables of typed records on a store over SQLite or PostgreSQL | records without SQL text |
 
 ## How it works
 
@@ -43,6 +45,32 @@ cargo add coqui-db --features sqlite,postgres
   `Event::Reconnected`; `Transaction::notify` sends at commit. At most `listen_queue` events wait: past
   that the queue is dropped for one `Event::Lagged`, which, like `Reconnected`, means read your state
   again. SQLite answers `Unsupported`.
+- **Records.** A `records::Table` takes its columns from a guatiao schema: a Rust type's own, or
+  one known only at run time with rows as `guatiao::Value`. A scalar field is a column of its type,
+  an instant is exact to the nanosecond as whole seconds and nanoseconds in two columns
+  (`TimeSpec`), or the store's own `timestamptz` or microseconds (`Timestamp`), and a struct,
+  list or map is one bytes column in guatiao's wire encoding, unless `flatten` makes a struct's
+  fields columns of their own. A key may be an integer the database assigns in order, beside the record
+  (`assigned_key`) or as its own field (`assigned_key_field`). A `Store` checks filters against
+  the table before sending them, reads through typed queries (`Query`: set operations whose
+  method chain is the precedence, `in_query` against a query the database reads, keyset cursors
+  an index serves, `select` into tuples of Rust values, typed expressions, `group_by` with
+  aggregates, and running sums over an order),
+  stamps each write with a revision for `update_if`, sets columns from expressions over the row
+  (`update_where`, `Expr::now()` the transaction's clock), counts (`increment`) and takes rows,
+  holds every table a transaction writes in one statement first (`hold`, which a schema may
+  require) so check-then-write is safe across connections, refuses a write once a newer build has
+  migrated the database, enforces named unique constraints outside the key (a broken one is
+  `Conflict` naming it, the transaction going on), keeps partial indexes, text indexes whose
+  words answer alike on both stores (`matches`), bounds indexes of a box (`within`, `intersects`)
+  and hash indexes, each declared on the table with no SQL and kept in step with every write, and
+  runs a `RecordSchema`'s steps, which can take over or replace indexes made by hand; a `copy`
+  step that cannot convert a row refuses the upgrade, naming the table and the field, and keeps
+  every row. Several named schemas share one database, each with its own version, and
+  `existing` adopts the tables of a database made without the store, so its steps can convert them.
+  A store attaches further schemas
+  and writes their tables and its own in one transaction, beside SQL of its own (`RecordTx::sql`);
+  `retire` drops a schema's tables on purpose, refusing any that hold rows unless told.
 - **Testing.** `tools/test-postgres.sh` starts a plaintext and a TLS-only PostgreSQL in containers;
   the tests that need one are ignored unless `COQUI_SQL_TEST_POSTGRES_URL` and
   `COQUI_SQL_TEST_POSTGRES_TLS_URL` name them, and fail when run without.

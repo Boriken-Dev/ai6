@@ -2,12 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! The two SQL dialects, and what differs between them.
+//! The kinds of database, and what differs between them.
 
 use core::fmt;
 
-/// The dialect of a database. Both variants exist in every build, so a feature never changes an
-/// exhaustive `match`; a dialect whose feature is off is refused when a database is opened.
+/// The kind of a database. Every variant exists in every build, so a feature never changes an
+/// exhaustive `match`; a kind whose feature is off is refused when a database is opened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Dialect {
@@ -15,16 +15,24 @@ pub enum Dialect {
     Sqlite,
     /// PostgreSQL.
     Postgres,
+    /// A directory of files holding records: it runs no SQL, so it is never a
+    /// [`Database`](crate::Database).
+    Files,
 }
 
 impl Dialect {
     /// The SQL expression for the database's own clock, in Unix seconds as a floating-point
-    /// number: what [`Transaction::now`](crate::Transaction::now) reads.
+    /// number: the instant the statement holding it runs at, on both databases (PostgreSQL's
+    /// `statement_timestamp()`, one value for the whole statement). It is not the instant
+    /// [`Transaction::now`](crate::Transaction::now) answers, which is the clock at the
+    /// transaction's first call of it: bind that as a parameter where the two must agree. Empty
+    /// for [`Files`](Self::Files), which runs no SQL.
     #[must_use]
     pub fn now_expr(self) -> &'static str {
         match self {
             Self::Sqlite => "unixepoch('subsec')",
-            Self::Postgres => "extract(epoch FROM clock_timestamp())::float8",
+            Self::Postgres => "extract(epoch FROM statement_timestamp())::float8",
+            Self::Files => "",
         }
     }
 
@@ -33,7 +41,7 @@ impl Dialect {
     #[must_use]
     pub fn supports_listen(self) -> bool {
         match self {
-            Self::Sqlite => false,
+            Self::Sqlite | Self::Files => false,
             Self::Postgres => true,
         }
     }
@@ -44,6 +52,7 @@ impl Dialect {
         match self {
             Self::Sqlite => "SQLite",
             Self::Postgres => "PostgreSQL",
+            Self::Files => "files",
         }
     }
 }

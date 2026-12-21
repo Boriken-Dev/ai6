@@ -5,7 +5,10 @@
 //! The one error type of the crate, and what it says about a failure.
 
 use core::error::Error as StdError;
+use core::fmt;
 use std::io;
+
+use crate::value::Value;
 
 /// What a caller can act on when a call fails.
 ///
@@ -38,6 +41,9 @@ pub enum ErrorKind {
     /// A value or an answer is not what was expected: a column of another type, a NULL where
     /// there must be none, text that is not UTF-8.
     InvalidData,
+    /// The database rolled the transaction back because it lost to another that holds what it
+    /// needs (a deadlock or a serialization failure). Running it again may work.
+    Contended,
     /// The caller used the API wrongly: a second statement in a lone read, a write in a read
     /// transaction, a name that is not an identifier.
     Usage,
@@ -50,13 +56,44 @@ pub enum ErrorKind {
 /// `Display` gives the failure and its cause chain in one sentence, and never a parameter's
 /// value, a password, or the `DETAIL` and `HINT` a server may attach to an error, which can
 /// quote row values.
-#[derive(Debug, thiserror::Error)]
+///
+/// A refusal that names a stored row shows an integer key and only the length of a text or
+/// bytes key, which may be a secret; [`Error::row_key`] gives the whole key to the caller, and
+/// neither `Display` nor `Debug` shows it.
+#[derive(thiserror::Error)]
 #[error("{message}")]
 pub struct Error {
     kind: ErrorKind,
     message: String,
+    row_key: Option<Vec<Value>>,
+    /// A record table's unique constraint a write broke, by its declared name.
+    constraint: Option<String>,
+    /// What the database said was broken: PostgreSQL's constraint name, or the columns SQLite
+    /// names (`t.a, t.b`).
+    reported: Option<String>,
     #[source]
     source: Option<Box<dyn StdError + Send + Sync>>,
+}
+
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Error")
+            .field("kind", &self.kind)
+            .field("message", &self.message)
+            .field("row_key", &self.row_key.as_deref().map(Withheld))
+            .field("constraint", &self.constraint)
+            .field("source", &self.source)
+            .finish()
+    }
+}
+
+/// A row's key in `Debug`: how many parts it has, never their values.
+struct Withheld<'a>(&'a [Value]);
+
+impl fmt::Debug for Withheld<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "<{} part(s), see Error::row_key>", self.0.len())
+    }
 }
 
 /// The result of a call of this crate.
@@ -67,8 +104,21 @@ impl Error {
         Self {
             kind,
             message: message.into(),
+            row_key: None,
+            constraint: None,
+            reported: None,
             source: None,
         }
+    }
+
+    /// This error, carrying the key of the stored row its message names.
+    #[cfg_attr(
+        not(all(feature = "records", any(feature = "sqlite", feature = "postgres"))),
+        allow(dead_code, reason = "only a store names a row")
+    )]
+    pub(crate) fn with_row_key(mut self, key: Vec<Value>) -> Self {
+        self.row_key = Some(key);
+        self
     }
 
     #[cfg(feature = "postgres")]
@@ -90,6 +140,9 @@ impl Error {
         Self {
             kind,
             message,
+            row_key: None,
+            constraint: None,
+            reported: None,
             source: Some(Box::new(source)),
         }
     }
@@ -116,14 +169,56 @@ impl Error {
     pub fn kind(&self) -> ErrorKind {
         self.kind
     }
+
+    /// The unique constraint a record write broke, by the name its table declares it with
+    /// ([`Table::unique`](crate::records::Table::unique)), for a `Conflict` a record operation
+    /// answers; `None` for a row of the same key, and for any other failure, a statement of the
+    /// caller's own SQL included.
+    #[must_use]
+    pub fn constraint(&self) -> Option<&str> {
+        self.constraint.as_deref()
+    }
+
+    #[cfg_attr(
+        not(all(feature = "records", any(feature = "sqlite", feature = "postgres"))),
+        allow(dead_code, reason = "only a store names a constraint")
+    )]
+    pub(crate) fn with_constraint(mut self, name: &str) -> Self {
+        self.constraint = Some(name.to_owned());
+        self
+    }
+
+    #[cfg_attr(
+        not(all(feature = "records", any(feature = "sqlite", feature = "postgres"))),
+        allow(dead_code, reason = "only a store names a constraint")
+    )]
+    pub(crate) fn reported(&self) -> Option<&str> {
+        self.reported.as_deref()
+    }
+
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(crate) fn with_reported(mut self, reported: Option<String>) -> Self {
+        self.reported = reported;
+        self
+    }
+
+    /// The key of the stored row the failure names, its parts in key order as
+    /// `records::Stored::key` gives them, when it names one: a stored
+    /// row that does not read, and a row a copy refuses. The message shows a text or bytes key
+    /// only by its length, since it may be a secret; this gives it whole, for the caller who
+    /// owns the data, and neither `Display` nor `Debug` shows it.
+    #[must_use]
+    pub fn row_key(&self) -> Option<&[Value]> {
+        self.row_key.as_deref()
+    }
 }
 
 impl From<Error> for io::Error {
     /// The `std::io::ErrorKind` each kind has always been reported as: `Conflict` is
     /// `AlreadyExists`, `Unreachable` is `ConnectionRefused`, `ConnectionLost` is
     /// `ConnectionAborted`, `InvalidLocation` is `InvalidInput`, `Unsupported` and
-    /// `SchemaNewer` are `Unsupported`, `SchemaLacking` and `InvalidData` are `InvalidData`, and
-    /// `Usage` and `Other` are `Other`.
+    /// `SchemaNewer` are `Unsupported`, `SchemaLacking` and `InvalidData` are `InvalidData`,
+    /// `Contended` is `ResourceBusy`, and `Usage` and `Other` are `Other`.
     fn from(error: Error) -> Self {
         let kind = match error.kind {
             ErrorKind::Conflict => io::ErrorKind::AlreadyExists,
@@ -134,6 +229,7 @@ impl From<Error> for io::Error {
             ErrorKind::InvalidLocation => io::ErrorKind::InvalidInput,
             ErrorKind::Unsupported | ErrorKind::SchemaNewer => io::ErrorKind::Unsupported,
             ErrorKind::SchemaLacking | ErrorKind::InvalidData => io::ErrorKind::InvalidData,
+            ErrorKind::Contended => io::ErrorKind::ResourceBusy,
             ErrorKind::Usage | ErrorKind::Other => io::ErrorKind::Other,
         };
         io::Error::new(kind, error)
@@ -158,6 +254,7 @@ mod tests {
             (ErrorKind::SchemaNewer, Io::Unsupported),
             (ErrorKind::SchemaLacking, Io::InvalidData),
             (ErrorKind::InvalidData, Io::InvalidData),
+            (ErrorKind::Contended, Io::ResourceBusy),
             (ErrorKind::Usage, Io::Other),
             (ErrorKind::Other, Io::Other),
         ] {
@@ -165,6 +262,20 @@ mod tests {
             assert_eq!(converted.kind(), io_kind, "{kind:?}");
             assert_eq!(converted.to_string(), "x");
         }
+    }
+
+    #[test]
+    fn a_row_key_is_given_whole_and_shown_by_neither_display_nor_debug() {
+        let key = vec![Value::from("tok-secret"), Value::Int(7)];
+        let error = Error::invalid_data("table t, row keyed (<text of 10 bytes>, 7): refused")
+            .with_row_key(key.clone());
+        assert_eq!(error.row_key(), Some(&key[..]));
+        let debug = format!("{error:?}");
+        for shown in [error.to_string(), debug.clone(), format!("{error:#?}")] {
+            assert!(!shown.contains("tok-secret"), "{shown}");
+        }
+        assert!(debug.contains("<2 part(s), see Error::row_key>"), "{debug}");
+        assert_eq!(Error::usage("x").row_key(), None);
     }
 
     #[cfg(feature = "postgres")]
