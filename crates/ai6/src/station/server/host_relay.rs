@@ -173,6 +173,10 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let state = super::super::tests::test_state(root.path(), "", "");
         state.plugins.set_host_run(Arc::new(Down));
+        // A profile a person chose that holds a rollback for a decision: the `default` takes it.
+        state
+            .config
+            .set_effective_policy(crate::station::node::host::tests::holding_policy());
         let down = answer(&state, &request(Ask::Status));
         assert_eq!(down.status, 502);
         assert!(down.error.unwrap().contains("published no node"));

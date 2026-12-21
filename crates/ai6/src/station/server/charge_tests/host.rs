@@ -17,7 +17,7 @@ use crate::directorates::m::policies::EffectivePolicy;
 use crate::directorates::q::transport::{Output, RunSpec};
 use crate::directorates::registry::repair_requests::RepairRequestStore as _;
 use crate::station::node::host::HostRun;
-use crate::station::node::host::tests::chosen;
+use crate::station::node::host::tests::{chosen, holding_policy};
 
 /// A host that runs nothing: it records the commands it was asked and answers with `stdout`.
 struct Recorded {
@@ -183,7 +183,7 @@ async fn m_restarts_a_dark_station_audited_as_charge_m() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_install_waits_for_a_persons_decision_under_the_default_profile() {
+async fn an_install_waits_for_a_persons_decision_under_a_profile_that_holds_it() {
     let _only = M_CHARGE.lock().await;
     let host = Recorded::new("{\"ok\":true}");
     let install = |extra: Value| {
@@ -201,7 +201,7 @@ async fn an_install_waits_for_a_persons_decision_under_the_default_profile() {
         "h3",
         "stn-h3",
         host.clone(),
-        None,
+        Some(holding_policy()),
         move |tools, key, state| {
             let waiting = call(tools, key, "station_repair", install(json!({})));
             let id = data(&waiting)["request"]["id"].as_str().unwrap().to_owned();
@@ -244,6 +244,50 @@ async fn an_install_waits_for_a_persons_decision_under_the_default_profile() {
     let ran = host.ran();
     assert_eq!(ran.len(), 1, "only the approved ask ran: {ran:?}");
     assert_eq!(ran[0].1[3], "install");
+    charges::close_all(&state).await;
+}
+
+/// M's `station_host_exec` on another Station runs unattended under the `default` profile, audited
+/// first as `charge:m`; `power` stays a verb the profile holds for a person.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_runs_a_command_on_another_stations_host_unattended_under_the_default_profile() {
+    let _only = M_CHARGE.lock().await;
+    let host = Recorded::new("Linux");
+    let (state, m_key, _root) = m_acts("h6", "stn-h6", host.clone(), None, |tools, key, _| {
+        call(
+            tools,
+            key,
+            "station_host_exec",
+            json!({"station": "dark-one", "argv": ["uname", "-a"]}),
+        );
+    })
+    .await;
+    headquarters_until(&state, "M runs the command", || {
+        !answered(&m_key, "station_host_exec").is_empty()
+    })
+    .await;
+    let answer = &answered(&m_key, "station_host_exec")[0];
+    assert_eq!(data(answer)["outcome"], "ran", "{answer}");
+    assert_eq!(host.ran()[0].1, ["uname", "-a"].map(str::to_owned));
+    let acts = state
+        .intake
+        .list_audit_by_action(crate::station::node::audit::ACT_ACTION, 20)
+        .unwrap();
+    assert!(
+        acts.iter().any(|record| record.actor == "charge:m"
+            && record.resource.as_deref() == Some("station:dark-one")
+            && record.target.contains("verb=exec")),
+        "the act was audited first: {acts:?}"
+    );
+    assert!(state.intake.repair_requests().unwrap().is_empty());
+    let policy = crate::directorates::m::policies::PolicyLayers::fresh()
+        .unwrap()
+        .effective()
+        .unwrap();
+    assert!(matches!(
+        policy.judge_station_repair("power").unwrap(),
+        crate::directorates::m::policies::RepairWay::Decide(_)
+    ));
     charges::close_all(&state).await;
 }
 

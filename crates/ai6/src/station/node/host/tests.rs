@@ -82,7 +82,7 @@ fn default_policy() -> Arc<EffectivePolicy> {
 
 /// A profile a person chose that holds `exec`, the file verbs, `install` and `rollback` for a
 /// person's decision, as the `default` profile did before it took them unattended.
-fn holding_policy() -> Arc<EffectivePolicy> {
+pub(crate) fn holding_policy() -> Arc<EffectivePolicy> {
     chosen(
         &["status", "logs", "config-check", "restart"],
         &RepairFacts::VERBS,
