@@ -3562,6 +3562,7 @@ pub fn ai6::directorates::m::roster::Agent::occupant_model(&self) -> core::optio
 pub fn ai6::directorates::m::roster::Agent::on_route(&self, &ai6::directorates::m::roster::AgentRoute) -> Self
 pub fn ai6::directorates::m::roster::Agent::retirement(&self, i64) -> ai6::directorates::m::roster::Retirement
 pub fn ai6::directorates::m::roster::Agent::route_list(&self) -> alloc::vec::Vec<ai6::directorates::m::roster::AgentRoute>
+pub fn ai6::directorates::m::roster::Agent::route_models(&self) -> alloc::vec::Vec<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::m::roster::Agent::route_named(&self, &ai6::directorates::m::roster::RouteRef) -> core::option::Option<ai6::directorates::m::roster::AgentRoute>
 pub fn ai6::directorates::m::roster::Agent::runs_on(&self, &[alloc::string::String]) -> bool
 impl ai6::directorates::m::roster::Agent
@@ -6899,6 +6900,7 @@ pub ai6::directorates::registry::agent_records::OperationRecord::model_history: 
 pub ai6::directorates::registry::agent_records::OperationRecord::tally: ai6::directorates::registry::agent_records::AgentTally
 impl ai6::directorates::registry::agent_records::OperationRecord
 pub fn ai6::directorates::registry::agent_records::OperationRecord::tally_of_model(&self, core::option::Option<&str>) -> ai6::directorates::registry::agent_records::AgentTally
+pub fn ai6::directorates::registry::agent_records::OperationRecord::tenure_of(&self, core::option::Option<&str>) -> core::option::Option<&ai6::directorates::registry::agent_records::ModelTenure>
 pub const ai6::directorates::registry::agent_records::NO_OPERATION: &str
 pub trait ai6::directorates::registry::agent_records::AgentRecordStore
 pub fn ai6::directorates::registry::agent_records::AgentRecordStore::agent_record(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::agent_records::AgentRecord>>
@@ -19234,6 +19236,7 @@ pub fn ai6::directorates::m::roster::Agent::occupant_model(&self) -> core::optio
 pub fn ai6::directorates::m::roster::Agent::on_route(&self, &ai6::directorates::m::roster::AgentRoute) -> Self
 pub fn ai6::directorates::m::roster::Agent::retirement(&self, i64) -> ai6::directorates::m::roster::Retirement
 pub fn ai6::directorates::m::roster::Agent::route_list(&self) -> alloc::vec::Vec<ai6::directorates::m::roster::AgentRoute>
+pub fn ai6::directorates::m::roster::Agent::route_models(&self) -> alloc::vec::Vec<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::m::roster::Agent::route_named(&self, &ai6::directorates::m::roster::RouteRef) -> core::option::Option<ai6::directorates::m::roster::AgentRoute>
 pub fn ai6::directorates::m::roster::Agent::runs_on(&self, &[alloc::string::String]) -> bool
 impl ai6::directorates::m::roster::Agent
@@ -21896,6 +21899,7 @@ pub ai6::OperationRecord::model_history: alloc::vec::Vec<ai6::directorates::regi
 pub ai6::OperationRecord::tally: ai6::directorates::registry::agent_records::AgentTally
 impl ai6::directorates::registry::agent_records::OperationRecord
 pub fn ai6::directorates::registry::agent_records::OperationRecord::tally_of_model(&self, core::option::Option<&str>) -> ai6::directorates::registry::agent_records::AgentTally
+pub fn ai6::directorates::registry::agent_records::OperationRecord::tenure_of(&self, core::option::Option<&str>) -> core::option::Option<&ai6::directorates::registry::agent_records::ModelTenure>
 pub struct ai6::OriginEvent
 pub ai6::OriginEvent::event: alloc::string::String
 pub ai6::OriginEvent::item: alloc::string::String
