@@ -1144,7 +1144,9 @@ where
     // An Agent has no loadout of its own now: the entry named for its codename is written into
     // the open work of that Agent, so what is running keeps its tools. Records only, and once:
     // the Registry keeps that it ran.
-    if let Some(catalog) = config.station.credentials.catalog() {
+    {
+        let empty = crate::directorates::q::LoadoutCatalog::default();
+        let catalog = config.station.credentials.catalog().unwrap_or(&empty);
         let done = crate::directorates::q::loadout_migration::migrate(
             catalog,
             intake.as_ref(),

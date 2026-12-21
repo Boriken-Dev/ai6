@@ -12,6 +12,7 @@
 //! and charges the Stations share are marked once for the Registry, and the Missions a Station
 //! holds once for that Station.
 
+use std::collections::BTreeSet;
 use std::io;
 
 use crate::directorates::m::assistant::AssistantSettings;
@@ -53,6 +54,20 @@ pub(crate) fn agent_keyed(catalog: &LoadoutCatalog) -> Vec<String> {
         .collect()
 }
 
+/// The shared work may have been equipped by any Station of this Registry. Read every
+/// stored catalog before marking the shared part, even when this Station has no entries.
+fn shared_keyed(config: &dyn ConfigProvider, local: &[String]) -> Result<Vec<String>, RosterError> {
+    let mut keyed: BTreeSet<String> = local.iter().cloned().collect();
+    for scope in config.scopes()? {
+        let station = match &scope {
+            ConfigScope::Global => "",
+            ConfigScope::Station(id) => id,
+        };
+        keyed.extend(agent_keyed(&config.load(station)?.settings.loadouts));
+    }
+    Ok(keyed.into_iter().collect())
+}
+
 /// Writes each loadout named for an Agent into the briefs of the Registry that are open and name
 /// that Agent. A brief whose loadouts a charge assigned keeps what the charge chose.
 ///
@@ -78,6 +93,9 @@ pub(crate) fn migrate_missions(
     missions: &mut MissionStore,
     keyed: &[String],
 ) -> io::Result<u64> {
+    if keyed.is_empty() {
+        return Ok(0);
+    }
     let mut changed = 0;
     for mission in missions.list() {
         let open = !matches!(
@@ -255,32 +273,11 @@ pub(crate) fn migrate(
     let keyed = agent_keyed(catalog);
     let mut done = Migrated::default();
     if !is_done(registry, SHARED_PART) {
-        let mut whole = true;
-        match migrate_briefs(registry, &keyed) {
-            Ok(count) => done.briefs = count,
+        match shared_keyed(config, &keyed) {
+            Ok(shared) => migrate_shared(registry, config, &shared, &mut done),
             Err(error) => {
-                whole = false;
-                tracing::warn!("loadouts named for an Agent could not reach its briefs: {error}");
+                tracing::warn!("the shared loadout step could not read every catalog: {error}")
             }
-        }
-        match migrate_charges(config, &keyed) {
-            Ok(count) => done.charges = count,
-            Err(error) => {
-                whole = false;
-                tracing::warn!("loadouts named for an Agent could not reach its charges: {error}");
-            }
-        }
-        match migrate_assistant(config, &keyed) {
-            Ok(changed) => done.assistant = changed,
-            Err(error) => {
-                whole = false;
-                tracing::warn!(
-                    "the loadout named for Moneypenny could not reach her settings: {error}"
-                );
-            }
-        }
-        if whole {
-            mark_done(registry, SHARED_PART);
         }
     }
     let part = station_part(station);
@@ -296,6 +293,45 @@ pub(crate) fn migrate(
         }
     }
     done
+}
+
+fn migrate_shared(
+    registry: &dyn RegistryBackend,
+    config: &dyn ConfigProvider,
+    keyed: &[String],
+    done: &mut Migrated,
+) {
+    if keyed.is_empty() {
+        mark_done(registry, SHARED_PART);
+        return;
+    }
+    let mut whole = true;
+    match migrate_briefs(registry, keyed) {
+        Ok(count) => done.briefs = count,
+        Err(error) => {
+            whole = false;
+            tracing::warn!("loadouts named for an Agent could not reach its briefs: {error}");
+        }
+    }
+    match migrate_charges(config, keyed) {
+        Ok(count) => done.charges = count,
+        Err(error) => {
+            whole = false;
+            tracing::warn!("loadouts named for an Agent could not reach its charges: {error}");
+        }
+    }
+    match migrate_assistant(config, keyed) {
+        Ok(changed) => done.assistant = changed,
+        Err(error) => {
+            whole = false;
+            tracing::warn!(
+                "the loadout named for Moneypenny could not reach her settings: {error}"
+            );
+        }
+    }
+    if whole {
+        mark_done(registry, SHARED_PART);
+    }
 }
 
 #[cfg(test)]

@@ -1392,6 +1392,75 @@ mod tests {
     }
 
     #[test]
+    fn the_first_station_migrates_charges_with_loadouts_stored_at_another_station() {
+        run(|location| {
+            use crate::directorates::m::mission::MissionStore;
+            use crate::directorates::q::loadout_migration::migrate;
+            let provider = SqlProvider::open(location).unwrap();
+            seed(&provider);
+            provider
+                .put(
+                    ConfigRecord::Agent,
+                    &GLOBAL,
+                    "007",
+                    &json!({
+                        "handler": "mock-agent", "roles": ["case-officer"], "clearance": "00"
+                    }),
+                )
+                .unwrap();
+            provider
+                .put(
+                    ConfigRecord::Charge,
+                    &GLOBAL,
+                    "station:south",
+                    &json!({"agent": "007"}),
+                )
+                .unwrap();
+            provider
+                .put(
+                    ConfigRecord::Loadout,
+                    &ConfigScope::of_station("south"),
+                    "007",
+                    &json!({}),
+                )
+                .unwrap();
+            provider
+                .put(
+                    ConfigRecord::Loadout,
+                    &ConfigScope::of_station("north"),
+                    "general-tools",
+                    &json!({}),
+                )
+                .unwrap();
+            let registry = SqlOptions::default().open_sql_registry(location).unwrap();
+            let north = provider.load("north").unwrap().settings.loadouts;
+            let south = provider.load("south").unwrap().settings.loadouts;
+            assert!(north.entry("007").is_err());
+            assert!(north.entry("general-tools").is_ok());
+            migrate(
+                &north,
+                &registry,
+                &mut MissionStore::default(),
+                &provider,
+                "north",
+            );
+            migrate(
+                &south,
+                &registry,
+                &mut MissionStore::default(),
+                &provider,
+                "south",
+            );
+            let charges = provider.definitions(ConfigRecord::Charge, &GLOBAL).unwrap();
+            let charge = charges.records[0]
+                .1
+                .read::<crate::ChargeDefinition>()
+                .unwrap();
+            assert_eq!(charge.loadouts, ["007"]);
+        });
+    }
+
+    #[test]
     fn a_stored_moneypenny_gets_the_loadout_named_for_her_once() {
         run(moneypenny_gets_the_loadout_named_for_her_once);
     }
