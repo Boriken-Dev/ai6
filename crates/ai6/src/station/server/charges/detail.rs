@@ -31,6 +31,10 @@ pub(in crate::station::server) enum Detail {
     Verifying(RunDetail),
     /// A person's approval of a Mission's step that nothing has taken up.
     ApprovalDecided(ApprovalDecided),
+    /// A green ink request of the Operation's Missions that its charge decides.
+    GreenInk(GreenInkAsked),
+    /// A brief vetting holds that the Operation's charge settles.
+    HeldBrief(HeldBriefAsked),
     /// A Mission, or a charge, judged stuck.
     Stuck(StuckDetail),
     /// A condition of the Station, the Sources or an Agent.
@@ -89,6 +93,42 @@ pub(in crate::station::server) struct ApprovalDecided {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) note: Option<String>,
     pub(super) tool: &'static str,
+}
+
+/// A green ink request the Operation's charge decides: it reads the Agent's reason (text the Agent
+/// wrote) and the step, and decides with `decide_green_ink`. The kinds the Operation asks a person
+/// for never reach the charge.
+#[derive(Debug, Serialize)]
+pub(in crate::station::server) struct GreenInkAsked {
+    pub(super) request: String,
+    pub(super) mission: String,
+    pub(super) agent: String,
+    pub(super) kind: String,
+    pub(super) target: String,
+    pub(super) reason: String,
+    pub(super) options: Vec<GreenInkOption>,
+    pub(super) recommended: Option<String>,
+    pub(super) asked_at: f64,
+    pub(super) expires_at: f64,
+    pub(super) tool: &'static str,
+}
+
+/// A held brief the Operation's charge reads and settles with `release_held_brief` or
+/// `settle_held_brief`. The title and the findings quote text written outside AI6.
+#[derive(Debug, Serialize)]
+pub(in crate::station::server) struct HeldBriefAsked {
+    pub(super) brief: String,
+    pub(super) title: String,
+    pub(super) held_at: f64,
+    pub(super) findings: Vec<crate::directorates::m::vetting::Finding>,
+    pub(super) tools: [&'static str; 2],
+}
+
+/// An option a green ink request offers.
+#[derive(Debug, Serialize)]
+pub(super) struct GreenInkOption {
+    pub(super) id: String,
+    pub(super) target: String,
 }
 
 /// A Run as a charge reads it to verify: its brief and final report (untrusted text), what it was
@@ -159,6 +199,19 @@ pub(in crate::station::server) enum Health {
         operation: String,
         wakes: u32,
         expires_at: Option<f64>,
+        tool: &'static str,
+    },
+    /// A green ink request that expired undecided after its re-asks and stays parked: it is not
+    /// left to wait silently.
+    GreenInkUnanswered {
+        request: String,
+        mission: String,
+        operation: String,
+        kind: String,
+        target: String,
+        by_charge: bool,
+        re_asks: u32,
+        expired_at: f64,
         tool: &'static str,
     },
     /// An Agent held back.

@@ -155,6 +155,7 @@ facts secrets.outside_secrets_dir
 facts secrets.providers_outside_secrets_dir
 facts secrets.served_to_every_operation
 facts unex.inline_credentials
+operation green_ink.charge_decides
 operation green_ink.check_issue_links
 operation green_ink.coalesce
 operation green_ink.pause_lane

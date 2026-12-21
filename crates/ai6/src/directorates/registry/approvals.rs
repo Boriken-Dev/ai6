@@ -219,6 +219,11 @@ pub struct ApprovalRequest {
     /// How many times the expiry asked the request again; at `[approvals] re_asks` it parks.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub re_asks: u32,
+    /// Whether the Operation's charge decides the request first, audited as the charge's. A person
+    /// may still decide it, and a person's decision replaces the charge's. The Mission waits
+    /// either way.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub charge: bool,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -653,6 +658,13 @@ impl ApprovalRequest {
         self
     }
 
+    /// Has the Operation's charge decide the request first.
+    #[must_use]
+    pub fn decided_by_charge(mut self) -> Self {
+        self.charge = true;
+        self
+    }
+
     /// Notes the step targets the tracker could not be asked about.
     #[must_use]
     pub fn unchecked(mut self, unchecked: Vec<String>) -> Self {
@@ -729,6 +741,7 @@ impl ApprovalRequest {
             on_expiry: OnExpiry::Park,
             unchecked: Vec::new(),
             re_asks: 0,
+            charge: false,
         };
         request.validate_fields(limits)?;
         Ok(request)

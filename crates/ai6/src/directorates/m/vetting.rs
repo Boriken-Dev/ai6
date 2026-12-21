@@ -30,6 +30,8 @@ pub const DEFAULT_MAX_PER_HOUR: u32 = 20;
 pub const DEFAULT_MAX_PER_SOURCE_PER_HOUR: u32 = 10;
 /// Hours after which a brief held only for the rate is vetted again, unless configured.
 pub const DEFAULT_RATE_HOLD_HOURS: u64 = 24;
+/// How many days the class authorisations a Station ships for an Operation last.
+pub const DEFAULT_SHIPPED_CLASS_DAYS: u64 = 30;
 /// Proposal reviews queued per Operation in a rolling hour unless configured.
 pub const DEFAULT_MAX_PROPOSAL_REVIEWS_PER_HOUR: u32 = 20;
 /// Proposal reviews queued per proposing Run in a rolling hour unless configured.
@@ -272,6 +274,12 @@ pub struct VettingPolicy {
     pub max_proposal_reviews_per_hour: Option<u32>,
     /// The same, per proposing Run.
     pub max_proposal_reviews_per_run_per_hour: Option<u32>,
+    /// Whether the Operation's charge settles the briefs held for a duplicate, the rate or work its
+    /// tracker proves landed. Off leaves every held brief for a person.
+    pub charge_settles_held: bool,
+    /// Days the class authorisations of kinds `proposal` and `issue-create` the Station ships for
+    /// the Operation last; `0` ships none, so a person promotes every proposal.
+    pub shipped_class_days: u64,
 }
 
 impl Default for VettingPolicy {
@@ -292,6 +300,8 @@ impl Default for VettingPolicy {
             max_proposal_reviews_per_run_per_hour: Some(
                 DEFAULT_MAX_PROPOSAL_REVIEWS_PER_RUN_PER_HOUR,
             ),
+            charge_settles_held: true,
+            shipped_class_days: DEFAULT_SHIPPED_CLASS_DAYS,
         }
     }
 }
@@ -360,6 +370,15 @@ pub struct VettingDefinition {
     /// Reviews of one Run's proposals in an hour; 0 is no limit.
     #[schema(title = "Proposal reviews an hour for one Run", default = VettingPolicy::default().max_proposal_reviews_per_run_per_hour)]
     max_proposal_reviews_per_run_per_hour: Option<u32>,
+    /// Let the Operation's charge settle the briefs held for a duplicate, the rate or work its
+    /// tracker proves landed; off leaves them for a person. Screening holds stay with a person.
+    #[schema(title = "Its charge settles held briefs", default = Some(VettingPolicy::default().charge_settles_held))]
+    charge_settles_held: Option<bool>,
+    /// How many days the class authorisations for proposals and issue creation that the Station
+    /// ships last; 0 ships none.
+    #[schema(title = "Shipped authorisations last", default = Some(VettingPolicy::default().shipped_class_days))]
+    #[form(unit = "days")]
+    shipped_class_days: Option<u64>,
 }
 
 /// An Operation's `vetting` as written: a switch, or the settings themselves.
@@ -430,6 +449,12 @@ impl VettingDefinition {
                 self.max_proposal_reviews_per_run_per_hour,
                 defaults.max_proposal_reviews_per_run_per_hour,
             ),
+            charge_settles_held: self
+                .charge_settles_held
+                .unwrap_or(defaults.charge_settles_held),
+            shipped_class_days: self
+                .shipped_class_days
+                .unwrap_or(defaults.shipped_class_days),
         })
     }
 }

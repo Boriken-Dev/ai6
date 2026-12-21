@@ -1565,13 +1565,20 @@ impl EffectivePolicy {
         }
         for operation in snapshot.roster.operations() {
             let label = format!("operation:{}", operation.id);
-            extend(self.judge_keyed(
-                "operation",
-                Some(&operation.id),
-                station,
-                &label,
-                &views::OperationKeys::of(operation),
-            )?);
+            extend(
+                self.judge_keyed(
+                    "operation",
+                    Some(&operation.id),
+                    station,
+                    &label,
+                    &views::OperationKeys::of(operation).with_charge(
+                        snapshot
+                            .roster
+                            .charges()
+                            .get(&format!("operation:{}", operation.id)),
+                    ),
+                )?,
+            );
         }
         // The Agent keeping an Operation's charge, judged against this policy with the system
         // file's limits, which the roster's own check, made as it is read, does not have.
@@ -2018,9 +2025,16 @@ impl EffectivePolicy {
         self.judge_section("unex", &record)
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn judge_operation(&self, keys: &views::OperationKeys) -> Result<Findings, String> {
         self.judge_section("operation", keys)
+    }
+
+    /// Whether this policy accepts the Operation's setting `key` as `keys` has it. A setting that
+    /// cannot be judged is not accepted: the Station does not act on a choice it cannot compare
+    /// with the profile the person chose.
+    pub(crate) fn accepts_operation(&self, keys: &views::OperationKeys, key: &str) -> bool {
+        self.judge_operation(keys)
+            .is_ok_and(|findings| findings.found.iter().all(|found| found.key != key))
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -2532,11 +2546,12 @@ mod tests;
 mod producers;
 
 pub use facts::{SealingFacts, StationFacts};
+pub(crate) use views::OperationKeys;
+#[cfg(test)]
+pub(crate) use views::ReviewKeys;
 pub use views::{
     BootstrapKeys, PluginScanBundleLimits, PluginScanKeys, SecretRefKind, SqlTls, UnexBootstrapKeys,
 };
-#[cfg(test)]
-pub(crate) use views::{OperationKeys, ReviewKeys};
 
 pub(crate) mod views;
 

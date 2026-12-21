@@ -25,13 +25,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::roster::ClearanceLevel;
 
+/// The kind of step that changes an Agent's clearance: an account change, which a person decides.
+pub const CLEARANCE: &str = "clearance";
 /// The kinds of step every Operation governs.
 pub const BUILTIN_KINDS: [&str; 10] = [
     "push",
     "merge",
     "release",
     "delete",
-    "clearance",
+    CLEARANCE,
     SAFE_HOUSE_DELETE,
     ISSUE_CLOSE,
     ISSUE_ASSIGN,
@@ -499,6 +501,8 @@ pub struct GreenInkPolicy {
     deny: Vec<String>,
     park: Vec<String>,
     rules: Vec<StepEntry>,
+    charge_decides: BTreeSet<String>,
+    person: BTreeSet<String>,
 }
 
 /// One entry of a policy's `deny` or `park` list, compiled.
@@ -547,7 +551,7 @@ impl PartialEq for GreenInkPolicy {
             other.check_issue_links,
             &other.deny,
             &other.park,
-        )
+        ) && (&self.charge_decides, &self.person) == (&other.charge_decides, &other.person)
     }
 }
 
@@ -582,7 +586,33 @@ impl GreenInkPolicy {
             deny: Vec::new(),
             park: Vec::new(),
             rules: Vec::new(),
+            charge_decides: BUILTIN_KINDS
+                .into_iter()
+                .filter(|kind| *kind != CLEARANCE)
+                .map(str::to_owned)
+                .collect(),
+            person: BTreeSet::new(),
         }
+    }
+
+    /// The kinds the Operation's charge decides: those it may decide, less the ones the
+    /// Operation asks a person for.
+    pub fn charge_kinds(&self) -> impl Iterator<Item = &str> {
+        self.charge_decides
+            .iter()
+            .filter(|kind| !self.person.contains(*kind))
+            .map(String::as_str)
+    }
+
+    /// The kinds the Operation asks a person for, in its own rules.
+    pub fn person_kinds(&self) -> impl Iterator<Item = &str> {
+        self.person.iter().map(String::as_str)
+    }
+
+    /// Whether a request of `kind` goes to the Operation's charge, as the Operation's own
+    /// settings have it. The effective policy may still not accept it.
+    pub fn charge_decides(&self, kind: &str) -> bool {
+        self.charge_decides.contains(kind) && !self.person.contains(kind)
     }
 
     /// What an Agent of `clearance` must do before the step in `scope`.
@@ -734,6 +764,14 @@ pub struct GreenInkDefinition {
     /// list or class authorisation lets one through.
     #[schema(title = "Steps that always wait for a person")]
     park: Option<Vec<String>>,
+    /// The kinds of step the Operation's charge decides, audited, without a person. Default: every
+    /// built-in kind but `clearance`. `[]` leaves every request for a person.
+    #[schema(title = "Kinds its charge decides")]
+    charge_decides: Option<Vec<String>>,
+    /// The kinds of step this Operation asks a person for although its charge could decide them,
+    /// such as `release`. The Operation's rules say so, AI6 enforces it and the charge reads it.
+    #[schema(title = "Kinds a person decides")]
+    person: Option<Vec<String>>,
 }
 
 impl GreenInkDefinition {
@@ -782,6 +820,24 @@ impl GreenInkDefinition {
                     .insert(clearance.clone(), kinds.iter().cloned().collect());
             }
             policy.unattended.retain(|_, kinds| !kinds.is_empty());
+        }
+        for (key, listed) in [
+            ("charge_decides", &self.charge_decides),
+            ("person", &self.person),
+        ] {
+            if let Some(kinds) = listed
+                && let Some(kind) = kinds.iter().find(|kind| !policy.kinds.contains(*kind))
+            {
+                return Err(format!(
+                    "green_ink {key} names kind {kind:?}, which the Operation does not govern"
+                ));
+            }
+        }
+        if let Some(kinds) = &self.charge_decides {
+            policy.charge_decides = kinds.iter().cloned().collect();
+        }
+        if let Some(kinds) = &self.person {
+            policy.person = kinds.iter().cloned().collect();
         }
         if let Some(protected) = &self.protected {
             policy.matchers = compile(protected)?;

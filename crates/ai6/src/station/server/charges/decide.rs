@@ -20,9 +20,11 @@ use crate::directorates::m::deliverables::Deliverable;
 use crate::directorates::m::knowledge::fenced;
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::reports::ReportFiling;
+use crate::directorates::m::vetting::FindingKind;
 use crate::directorates::medical::exposure::ExposureGate;
 use crate::directorates::registry::approvals::ApprovalStatus;
 use crate::directorates::registry::decisions::{self, VerifyingDecision};
+use crate::directorates::registry::outcome::{AlreadyImplemented, MissionOutcome, SettledBy};
 use crate::directorates::registry::reports::{
     Report, ReportAssessment, ReportFiler, ReportFilter, ReportLink, ReportLinkKind, ReportScope,
     ReportState,
@@ -30,6 +32,8 @@ use crate::directorates::registry::reports::{
 use crate::directorates::registry::runs::{Evidence, OutcomeVerdict, ProbeResult, RunRecord};
 use crate::directorates::registry::source_items::{self, ITEM_KIND};
 use crate::directorates::registry::store::AuditRecord;
+use crate::directorates::registry::timeline::{TimelineDetailKey, TimelineEvent};
+use crate::directorates::registry::vetting::HeldBrief;
 
 /// The prefix of the name a charge's decisions are recorded under.
 const BY_PREFIX: &str = "charge:operation:";
@@ -410,7 +414,261 @@ impl DecisionDesk {
     }
 }
 
+/// The findings a charge may settle a held brief for: a duplicate, the rate, work its tracker
+/// proves landed. A brief held for anything else (screening, a malformed brief, the day's budget,
+/// a review) waits for a person.
+pub(in crate::station::server) const CHARGE_HELD: [FindingKind; 3] = [
+    FindingKind::Duplicate,
+    FindingKind::Rate,
+    FindingKind::Landed,
+];
+
 impl DecisionDesk {
+    /// Whether the Operation's charge may settle held briefs: its settings give them to it, the
+    /// effective policy accepts that, and its clearance is above `desk`.
+    pub(in crate::station::server) fn may_settle_held(&self) -> Result<(), String> {
+        self.operation_only()?;
+        let operation = self
+            .state
+            .roster
+            .operation(&self.operation)
+            .map_err(|error| error.to_string())?;
+        if !operation.vetting.charge_settles_held
+            || !self.state.config.effective_policy().accepts_operation(
+                &crate::directorates::m::policies::OperationKeys::of(operation),
+                "vetting.charge_settles_held",
+            )
+        {
+            return Err(
+                "the Operation's rules, or the profile in use, leave held briefs to a person"
+                    .to_owned(),
+            );
+        }
+        let clearance = agents::effective(&self.state, Some(&self.operation), &self.agent)
+            .map_err(|error| error.to_string())?
+            .clearance;
+        if clearance == "desk" {
+            return Err("your clearance is desk, so a person settles held briefs".to_owned());
+        }
+        Ok(())
+    }
+
+    /// The held brief `key` of the Operation, when its charge may settle what it is held for.
+    fn held_of_charge(&self, key: &str) -> Result<HeldBrief, String> {
+        self.may_settle_held()?;
+        let held = self
+            .state
+            .intake
+            .held_briefs(
+                &self.operation,
+                self.state.intake.limits().held.results.or_max(),
+            )
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|held| held.brief.key() == key)
+            .ok_or("your Operation holds no such brief")?;
+        if let Some(kind) = held
+            .vetting
+            .kinds()
+            .into_iter()
+            .find(|kind| !CHARGE_HELD.contains(kind))
+        {
+            return Err(format!(
+                "that brief is held for {}: a person decides it",
+                ai6_diptel::word_of(&kind)
+            ));
+        }
+        Ok(held)
+    }
+
+    /// Audits and puts on the timeline what the charge did to a held brief.
+    fn record_held(&self, key: &str, action: &str, reason: &str, at: f64) -> Result<(), String> {
+        let audit = AuditRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            actor: self.by(),
+            action: format!("mission.brief.{action}"),
+            operation: self.operation.clone(),
+            resource: None,
+            target: key.to_owned(),
+            at,
+        };
+        self.state
+            .intake
+            .record_audit(&audit)
+            .map_err(|error| error.to_string())?;
+        let event = TimelineEvent::new("intake", action, self.operation.clone(), at)
+            .mission(key)
+            .actor(self.by())
+            .detail(TimelineDetailKey::Reason, reason.to_owned());
+        let _ = self.state.intake.record_event(&event);
+        Ok(())
+    }
+
+    /// Releases a brief held for a duplicate, the rate or landed work back to the queue, cleared of
+    /// what it was held for, after the charge read the findings. Audited with the reason.
+    pub(in crate::station::server) fn release_held_brief(
+        &self,
+        key: &str,
+        reason: &str,
+    ) -> Result<String, String> {
+        if reason.trim().is_empty() {
+            return Err("a release needs its reason".to_owned());
+        }
+        self.held_of_charge(key)?;
+        let at = unix_seconds();
+        self.state
+            .intake
+            .release_held(&self.operation, key, &self.by(), at)
+            .map_err(|error| error.to_string())?;
+        self.record_held(key, "released", reason, at)?;
+        reply(&HeldDecided {
+            brief: key,
+            state: "queued",
+        })
+    }
+
+    /// Settles a brief held because its tracker proves the work landed as already implemented,
+    /// after the charge read the proof. Audited with the reason. A brief held for another kind
+    /// that a charge may settle is released instead.
+    pub(in crate::station::server) fn settle_held_brief(
+        &self,
+        key: &str,
+        reason: &str,
+    ) -> Result<String, String> {
+        if reason.trim().is_empty() {
+            return Err("a settlement needs its reason".to_owned());
+        }
+        let held = self.held_of_charge(key)?;
+        let Some(finding) = held
+            .vetting
+            .findings
+            .iter()
+            .find(|finding| finding.kind == FindingKind::Landed)
+        else {
+            return Err("the brief is not held for work its tracker proves done".to_owned());
+        };
+        let by = self.by();
+        let outcome = MissionOutcome::AlreadyImplemented(AlreadyImplemented {
+            mission_id: key.to_owned(),
+            branch: finding.related.clone().unwrap_or_default(),
+            by: SettledBy::Tracker,
+            reason: format!("{}; confirmed by {by}: {}", finding.detail, reason.trim()),
+            proofs: Vec::new(),
+            evidence: None,
+            agent: None,
+            run_ids: Vec::new(),
+            station: None,
+        });
+        let at = unix_seconds();
+        self.state
+            .intake
+            .settle_held(&self.operation, key, &by, &outcome)
+            .map_err(|error| error.to_string())?;
+        self.record_held(key, "confirmed", reason, at)?;
+        reply(&HeldDecided {
+            brief: key,
+            state: "already_implemented",
+        })
+    }
+
+    /// Decides a green ink request the Operation's settings gave to its charge: approves it or
+    /// refuses it with the reason, audited as the charge's. The Agent hears the decision as it
+    /// hears a person's, and a person may still decide a request the charge has not.
+    pub(in crate::station::server) fn decide_green_ink(
+        &self,
+        request: &str,
+        decision: &str,
+        reason: &str,
+        option: Option<&str>,
+    ) -> Result<String, String> {
+        self.operation_only()?;
+        let approve = match decision {
+            "approve" => true,
+            "reject" => false,
+            _ => return Err("a decision is approve or reject".to_owned()),
+        };
+        let clearance = agents::effective(&self.state, Some(&self.operation), &self.agent)
+            .map_err(|error| error.to_string())?
+            .clearance;
+        if clearance == "desk" {
+            return Err("your clearance is desk, so a person decides green ink".to_owned());
+        }
+        let by = self.by();
+        let decided = super::super::green_ink::decide_by_charge(
+            &self.state,
+            &self.operation,
+            request,
+            &super::super::green_ink::ChargeRuling {
+                by: &by,
+                approve,
+                reason,
+                option,
+            },
+        )?;
+        reply(&GreenInkDecided {
+            decided: &decided,
+            request,
+            note: "the Agent is told as it is of a person's decision",
+        })
+    }
+
+    /// Releases the quarantine of `agent` in `operation` (every Operation when `None`) before its
+    /// window passes, as M's charge. Only a quarantine a Station raised by itself is M's to
+    /// release: one an operator put in place stays until an operator lifts it. The release is
+    /// audited with the reason, and leaves the usual mark in the Agent's history.
+    pub(in crate::station::server) fn release_quarantine(
+        &self,
+        agent: &str,
+        operation: Option<&str>,
+        reason: &str,
+    ) -> Result<String, String> {
+        if !self.any {
+            return Err("an Operation's charge releases no quarantine; M's charge does".to_owned());
+        }
+        if reason.trim().is_empty() {
+            return Err("a release needs its reason".to_owned());
+        }
+        let store = self.state.intake.as_ref();
+        let record = store
+            .quarantines()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .find(|record| record.agent == agent && record.operation.as_deref() == operation)
+            .ok_or("that Agent has no such quarantine")?;
+        if !record.by.starts_with("station:") {
+            return Err(format!(
+                "{} quarantined that Agent; only an operator lifts it",
+                record.by
+            ));
+        }
+        let at = unix_seconds();
+        let audit = AuditRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            actor: self.by(),
+            action: "agent.quarantine.release".to_owned(),
+            operation: operation.unwrap_or_default().to_owned(),
+            resource: operation
+                .is_none()
+                .then(|| format!("station:{}", self.state.station_id)),
+            target: agent.to_owned(),
+            at,
+        };
+        store
+            .record_audit(&audit)
+            .map_err(|error| error.to_string())?;
+        let released = store
+            .lift_quarantine(agent, operation, None, at)
+            .map_err(|error| error.to_string())?;
+        if !released {
+            return Err("that quarantine was already lifted".to_owned());
+        }
+        tracing::info!("charge:m released the quarantine of Agent {agent:?}: {reason}");
+        reply(&Released {
+            released: agent,
+            note: "its stopped Missions go back to the queue on the Station's next pass",
+        })
+    }
+
     /// The Operation's Source items that wait for a decision, the longest waiting first.
     pub(in crate::station::server) fn items(&self) -> Result<String, String> {
         self.operation_only()?;
@@ -654,6 +912,28 @@ struct Recommended<'a> {
     note: &'static str,
 }
 
+/// What became of a held brief.
+#[derive(Serialize)]
+struct HeldDecided<'a> {
+    brief: &'a str,
+    state: &'static str,
+}
+
+/// A green ink decision taken.
+#[derive(Serialize)]
+struct GreenInkDecided<'a> {
+    decided: &'a str,
+    request: &'a str,
+    note: &'static str,
+}
+
+/// A quarantine released.
+#[derive(Serialize)]
+struct Released<'a> {
+    released: &'a str,
+    note: &'static str,
+}
+
 /// A Report filed for an approval the charge did not enact.
 #[derive(Serialize)]
 struct Filed {
@@ -703,3 +983,7 @@ fn unix_seconds() -> f64 {
 #[cfg(all(test, feature = "cables-mcp"))]
 #[path = "decide_tests.rs"]
 mod tests;
+
+#[cfg(all(test, feature = "cables-mcp"))]
+#[path = "green_ink_tests.rs"]
+mod green_ink_tests;

@@ -587,6 +587,75 @@ pub(super) fn quarantine_agent(
     enforce_quarantines(state);
 }
 
+/// Lifts each quarantine whose window has passed with no new incident, where the Operation's
+/// quarantine settings lift it by itself and the effective policy accepts that
+/// (`quarantine.lifts_itself`). The lift is audited as the Station's and leaves the usual mark
+/// in the Agent's history; a quarantine of every Operation follows the default settings.
+pub(super) fn lift_expired_quarantines(state: &DaemonState) {
+    let Ok(records) = state.intake.quarantines() else {
+        return;
+    };
+    if records.is_empty() {
+        return;
+    }
+    let now = state.clock.now() as f64;
+    let policy = state.config.effective_policy();
+    for record in records {
+        let scope = record.operation.as_deref();
+        let operation = scope.and_then(|id| state.roster.operation(id).ok());
+        let quarantine = operation
+            .as_ref()
+            .map_or_else(Default::default, |operation| operation.quarantine);
+        let keys = operation.as_ref().map_or_else(
+            crate::directorates::m::policies::OperationKeys::default,
+            |operation| crate::directorates::m::policies::OperationKeys::of(operation),
+        );
+        if scope.is_some() && operation.is_none()
+            || !policy.accepts_operation(&keys, "quarantine.lifts_itself")
+        {
+            continue;
+        }
+        let Ok(incidents) = state.intake.incidents(&record.agent) else {
+            continue;
+        };
+        let incidents: Vec<Incident> = incidents
+            .into_iter()
+            .filter(|incident| scope.is_none() || incident.operation.as_deref() == scope)
+            .collect();
+        if !quarantine.lifts(record.at, &incidents, now) {
+            continue;
+        }
+        match state
+            .intake
+            .lift_quarantine(&record.agent, scope, None, now)
+        {
+            Ok(true) => {
+                tracing::info!(
+                    "the quarantine of Agent {:?} lifted by itself: {} seconds with no new incident",
+                    record.agent,
+                    quarantine.lift_after_secs
+                );
+                let audit = AuditRecord {
+                    id: format!("agent.quarantine-{}", uuid::Uuid::new_v4().simple()),
+                    actor: format!("station:{}", state.station_id),
+                    action: "agent.quarantine.lift".to_owned(),
+                    operation: scope.unwrap_or_default().to_owned(),
+                    resource: scope
+                        .is_none()
+                        .then(|| format!("station:{}", state.station_id)),
+                    target: record.agent.clone(),
+                    at: now,
+                };
+                if let Err(error) = state.intake.record_audit(&audit) {
+                    tracing::error!(%error, "quarantine lift audit record was not written");
+                }
+            }
+            Ok(false) => {}
+            Err(error) => tracing::warn!(%error, "quarantine of {:?} was not lifted", record.agent),
+        }
+    }
+}
+
 /// Brings this Station's Missions in line with the Registry's quarantine list: the work of
 /// a quarantined Agent stops, and a Mission whose Agent was released goes back to the queue,
 /// with the next qualified Agent when there is one.

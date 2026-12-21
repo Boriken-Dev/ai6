@@ -763,6 +763,17 @@ pub(super) fn operation_cases(policy: &Judges) {
         &["green_ink.unattended"],
     );
     check_op(
+        "green_ink = { charge_decides = [\"merge\", \"clearance\"] }",
+        &["green_ink.charge_decides"],
+    );
+    // What an Operation chooses for a person, and for its charge to settle, is no report.
+    check_op("green_ink = { person = [\"release\"] }", &[]);
+    check_op(
+        "vetting = { charge_settles_held = false, shipped_class_days = 0 }",
+        &[],
+    );
+    check_op("quarantine = { lift_after_hours = 0 }", &[]);
+    check_op(
         "harness = { project_settings = \"load\" }",
         &["harness.project_settings"],
     );

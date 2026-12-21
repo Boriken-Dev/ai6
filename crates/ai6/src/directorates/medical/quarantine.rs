@@ -3,7 +3,9 @@
 //! The Registry keeps the quarantine records and the incidents that lead to them (see
 //! [`crate::QuarantineStore::quarantine_agent`]). An Operation's [`QuarantinePolicy`] says how
 //! many incidents within what window quarantine an Agent. Every threshold is a setting and
-//! `0` turns the matching trigger off; only an operator releases a quarantine.
+//! `0` turns the matching trigger off. A quarantine lifts by itself once `lift_after` has passed
+//! with no new incident (`0` keeps it for an operator or M to release), and an operator or M may
+//! release it earlier.
 
 use serde::{Deserialize, Serialize};
 
@@ -133,6 +135,9 @@ pub struct QuarantinePolicy {
     /// (the default) keeps them, so an Agent lifted with a full count trips again at the next
     /// incident; a lift may still choose either way.
     pub reset_on_lift: bool,
+    /// How long after its last incident (or the quarantine, if later) an Agent is lifted by the
+    /// Station with no one releasing it, in seconds; `0` never lifts by itself.
+    pub lift_after_secs: u64,
 }
 
 impl Default for QuarantinePolicy {
@@ -144,11 +149,24 @@ impl Default for QuarantinePolicy {
             blown: true,
             reroute: true,
             reset_on_lift: false,
+            lift_after_secs: DEFAULT_WINDOW_SECS,
         }
     }
 }
 
 impl QuarantinePolicy {
+    /// Whether a quarantine begun at `at` lifts by itself at `now`: the policy lifts, and
+    /// `lift_after_secs` has passed since the later of `at` and the Agent's latest incident of
+    /// the Operation (lift marks are not incidents).
+    pub fn lifts(&self, at: f64, incidents: &[Incident], now: f64) -> bool {
+        let last = incidents
+            .iter()
+            .filter(|incident| !incident.kind.is_lift())
+            .map(|incident| incident.at)
+            .fold(at, f64::max);
+        self.lift_after_secs > 0 && now - last >= self.lift_after_secs as f64
+    }
+
     /// Why the Agent should be quarantined given its incidents, or `None`.
     ///
     /// `incidents` may include old ones; only those within the window before `now` count, and
@@ -226,6 +244,11 @@ pub struct QuarantineDefinition {
     /// them, so a lifted Agent with a full count trips again at its next incident.
     #[schema(title = "Reset the count on lift", default = Some(QuarantinePolicy::default().reset_on_lift))]
     reset_on_lift: Option<bool>,
+    /// Lift the quarantine by itself once this long has passed with no new incident; 0 leaves it
+    /// to an operator or M. Default: the counting window.
+    #[schema(title = "Lift by itself after", default = Some(DEFAULT_WINDOW_SECS as f64 / 3600.0))]
+    #[form(unit = "hours")]
+    lift_after_hours: Option<f64>,
 }
 
 impl QuarantineDefinition {
@@ -247,6 +270,14 @@ impl QuarantineDefinition {
         policy.blown = self.blown.unwrap_or(policy.blown);
         policy.reroute = self.reroute.unwrap_or(policy.reroute);
         policy.reset_on_lift = self.reset_on_lift.unwrap_or(policy.reset_on_lift);
+        // Unwritten, the quarantine lifts when the counting window has passed.
+        policy.lift_after_secs = match self.lift_after_hours {
+            Some(hours) if !hours.is_finite() || hours < 0.0 => {
+                return Err("quarantine lift_after_hours must be zero or more".to_owned());
+            }
+            Some(hours) => (hours * 3600.0).round() as u64,
+            None => policy.window_secs,
+        };
         Ok(policy)
     }
 }
@@ -262,6 +293,28 @@ mod tests {
             operation: Some("G".to_owned()),
             mission: "m".to_owned(),
         }
+    }
+
+    #[test]
+    fn a_quarantine_lifts_once_the_window_passes_with_no_new_incident() {
+        let policy = QuarantinePolicy::default();
+        let day = DEFAULT_WINDOW_SECS as f64;
+        let began = 1_000.0;
+        assert!(!policy.lifts(began, &[], began + day - 1.0));
+        assert!(policy.lifts(began, &[], began + day));
+        // An incident after the quarantine began restarts the wait.
+        let late = [incident(IncidentKind::Stall, began + 100.0)];
+        assert!(!policy.lifts(began, &late, began + day));
+        assert!(policy.lifts(began, &late, began + 100.0 + day));
+        // A lift mark is not an incident.
+        let mark = [Incident::lift(Some("G".to_owned()), None, began + 100.0)];
+        assert!(policy.lifts(began, &mark, began + day));
+        // 0 never lifts by itself.
+        let manual = QuarantinePolicy {
+            lift_after_secs: 0,
+            ..policy
+        };
+        assert!(!manual.lifts(began, &[], began + 100.0 * day));
     }
 
     #[test]

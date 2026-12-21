@@ -50,8 +50,8 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 
 use self::detail::{
-    ApprovalDecided, BriefText, Control, Delivered, Detail, Health, Lane, Retry, RunDetail, Timer,
-    Triage,
+    ApprovalDecided, BriefText, Control, Delivered, Detail, GreenInkAsked, GreenInkOption, Health,
+    HeldBriefAsked, Lane, Retry, RunDetail, Timer, Triage,
 };
 use super::attach::{self, RunPort};
 use super::{DaemonState, StationRole, unix_now};
@@ -61,6 +61,7 @@ use crate::directorates::m::charges::{
 use crate::directorates::m::placement::unmet_labels;
 use crate::directorates::m::roster::Operation;
 use crate::directorates::medical::exposure::ExposureGate;
+use crate::directorates::registry::approvals::Decision;
 use crate::directorates::registry::cables::CablePrincipal;
 use crate::directorates::registry::charges::{
     ChargeError, ChargeFailing, ChargeLogEntry, ChargeRecord, ChargeUpdate, TURN_WINDOW_SECS,
@@ -1225,6 +1226,174 @@ fn decided_approvals(state: &DaemonState, live: &Live, operation: &str) -> Vec<C
     found
 }
 
+/// The green ink requests of the Operation's Missions that its charge decides, each told once per
+/// asking (a request asked again is told afresh). Blocks on the Registry.
+fn green_ink_requests(state: &DaemonState, live: &Live, operation: &str) -> Vec<ChargeEvent> {
+    let now = state.clock.now() as f64;
+    let pending = match state.intake.pending_approvals(operation, now) {
+        Ok(pending) => pending,
+        Err(error) => {
+            tracing::warn!(
+                "charge {}: green ink requests unreadable: {error}",
+                live.scope
+            );
+            return Vec::new();
+        }
+    };
+    pending
+        .into_iter()
+        .filter(|request| request.charge && !request.question)
+        .map(|request| {
+            // The reason is the Agent's own words, and the target names what it acts on.
+            ChargeEvent::new(
+                "green_ink",
+                true,
+                Detail::GreenInk(GreenInkAsked {
+                    request: request.id.clone(),
+                    mission: request.mission.to_string(),
+                    agent: request.agent.clone(),
+                    kind: request.scope.kind.clone(),
+                    target: request.scope.target.clone(),
+                    reason: request.reason.clone(),
+                    options: request
+                        .options
+                        .iter()
+                        .map(|option| GreenInkOption {
+                            id: option.id.clone(),
+                            target: option.target.clone(),
+                        })
+                        .collect(),
+                    recommended: request.recommended.clone(),
+                    asked_at: request.requested_at,
+                    expires_at: request.expires_at,
+                    tool: "decide_green_ink",
+                }),
+            )
+            .keyed(format!("green-ink:{}:{}", request.id, request.re_asks))
+        })
+        .collect()
+}
+
+/// The briefs vetting holds for a duplicate, the rate or work its tracker proves landed, which the
+/// Operation's charge settles where its settings and the profile in use give them to it; each is
+/// told once. Screening and review holds stay with a person and never reach it. Blocks on the
+/// Registry.
+#[cfg(feature = "cables-mcp")]
+fn held_briefs(state: &DaemonState, operation: &str) -> Vec<ChargeEvent> {
+    let Ok(record) = state.roster.operation(operation) else {
+        return Vec::new();
+    };
+    if !record.vetting.charge_settles_held
+        || !state.config.effective_policy().accepts_operation(
+            &crate::directorates::m::policies::OperationKeys::of(record),
+            "vetting.charge_settles_held",
+        )
+    {
+        return Vec::new();
+    }
+    let Ok(held) = state
+        .intake
+        .held_briefs(operation, state.intake.limits().held.results.or_max())
+    else {
+        return Vec::new();
+    };
+    held.into_iter()
+        .filter(|held| {
+            held.vetting
+                .kinds()
+                .iter()
+                .all(|kind| decide::CHARGE_HELD.contains(kind))
+        })
+        .map(|held| {
+            ChargeEvent::new(
+                "held_brief",
+                true,
+                Detail::HeldBrief(HeldBriefAsked {
+                    brief: held.brief.key(),
+                    title: held.brief.title.clone(),
+                    held_at: held.held_at,
+                    findings: held.vetting.findings.clone(),
+                    tools: ["release_held_brief", "settle_held_brief"],
+                }),
+            )
+            .keyed(format!("held:{}:{}", held.brief.key(), held.held_at))
+        })
+        .collect()
+}
+
+/// The green ink requests that expired undecided after their re-asks and stay parked. The
+/// Operation's charge is told at once; M's charge, when the Operation has none, or when the
+/// request has stood parked for M's `stuck_blocked_after`. Nothing parks unseen. Blocks on the
+/// Registry.
+fn unanswered_green_ink(state: &DaemonState, scope: &ChargeScope, waited: f64) -> Vec<ChargeEvent> {
+    let now = state.clock.now() as f64;
+    let asks = state.station.limits().approvals.re_asks;
+    let operations: Vec<String> = match scope {
+        ChargeScope::Operation(operation) => vec![operation.clone()],
+        ChargeScope::M => state
+            .roster
+            .operations()
+            .map(|operation| operation.id.clone())
+            .collect(),
+        _ => return Vec::new(),
+    };
+    let mut found = Vec::new();
+    for operation in operations {
+        let has_charge = state
+            .roster
+            .charges()
+            .contains_key(&ChargeScope::Operation(operation.clone()).to_string());
+        let Ok(expired) =
+            state
+                .intake
+                .expired_approvals(&operation, now - GREEN_INK_UNANSWERED_WINDOW_SECS, now)
+        else {
+            continue;
+        };
+        for approval in expired {
+            let request = &approval.request;
+            if request.question
+                || approval.decision != Decision::Expired
+                || asks.allows(u64::from(request.re_asks) + 1)
+            {
+                continue;
+            }
+            let told = match scope {
+                ChargeScope::M => !has_charge || now - approval.at >= waited,
+                _ => true,
+            };
+            if !told {
+                continue;
+            }
+            found.push(
+                ChargeEvent::new(
+                    "health",
+                    true,
+                    Detail::Health(Health::GreenInkUnanswered {
+                        request: request.id.clone(),
+                        mission: request.mission.to_string(),
+                        operation: operation.clone(),
+                        kind: request.scope.kind.clone(),
+                        target: request.scope.target.clone(),
+                        by_charge: request.charge,
+                        re_asks: request.re_asks,
+                        expired_at: approval.at,
+                        tool: "notify_person",
+                    }),
+                )
+                .keyed(format!(
+                    "green-ink-unanswered:{}:{}",
+                    request.id, approval.at
+                )),
+            );
+        }
+    }
+    found
+}
+
+/// How far back an expired green ink request is looked for: a week.
+const GREEN_INK_UNANSWERED_WINDOW_SECS: f64 = 7.0 * 24.0 * 3600.0;
+
 /// The tracker instances that do not take writes, told once each from when the failure began; a
 /// check that passes again clears it, and a later failure is told afresh.
 fn failing_writes(state: &DaemonState) -> Vec<ChargeEvent> {
@@ -1357,7 +1526,19 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
     found.extend(look_at_area(state, live));
     if let ChargeScope::Operation(operation) = &live.scope {
         found.extend(decided_approvals(state, live, operation));
+        found.extend(green_ink_requests(state, live, operation));
+        #[cfg(feature = "cables-mcp")]
+        found.extend(held_briefs(state, operation));
     }
+    found.extend(unanswered_green_ink(
+        state,
+        &live.scope,
+        live.settings()
+            .settings
+            .stuck_blocked_after
+            .get()
+            .map_or(0.0, |after| after.as_secs_f64()),
+    ));
     if let Ok(quarantines) = state.intake.quarantines() {
         for quarantine in quarantines {
             let ours = match &live.scope {

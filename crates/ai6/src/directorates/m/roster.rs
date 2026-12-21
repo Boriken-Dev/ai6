@@ -2840,6 +2840,9 @@ pub(crate) fn operation_policy_keys(
         green_ink: crate::directorates::m::policies::views::GreenInkKeys::of(&green_ink),
         harness: crate::directorates::m::policies::views::HarnessKeys::of(&def.harness),
         vetting: crate::directorates::m::policies::views::VettingKeys::of(&vetting),
+        quarantine: crate::directorates::m::policies::views::QuarantineKeys::of(
+            &def.quarantine.resolve()?,
+        ),
     })
 }
 

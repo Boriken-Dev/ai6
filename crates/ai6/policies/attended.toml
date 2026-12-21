@@ -1,4 +1,12 @@
+from = "default"
 description = "Today's stricter choices, for a person who wants to be asked: the default profile, and Moneypenny refused beside Missions that run on her own host"
 
 [rules.facts]
 "assistant.beside_local_missions" = { expect = "equal", value = "false", on_unmet = "refuse", note = "Missions' Agents run on this Station's own host as the same OS user and can read her tokens and act as the person she serves" }
+
+[rules.operation]
+"green_ink.charge_decides" = { expect = "items_equal", values = [], note = "an Operation's charge decides these kinds of green ink step without a person, where this profile has every request wait for one" }
+"green_ink.re_asks_on_expiry" = { expect = "equal", value = "false", note = "a green ink request that expires undecided is asked again before it parks, where this profile parks it for a person to re-arm" }
+"vetting.charge_settles_held" = { expect = "equal", value = "false", note = "an Operation's charge settles briefs held for a duplicate, the rate or work its tracker proves landed, where this profile has a person decide every held brief" }
+"vetting.shipped_class_days" = { expect = "equal", value = "0", note = "the Station ships class authorisations for proposals and issue creation, where this profile ships none and a person promotes each" }
+"quarantine.lifts_itself" = { expect = "equal", value = "false", note = "a quarantine lifts by itself when its window passes with no new incident, where this profile has an operator or M release it" }

@@ -76,7 +76,14 @@
       "held_at": 5.0,
       "kinds": [
         "Duplicate"
-      ]
+      ],
+      "findings": [
+        {
+          "kind": "duplicate",
+          "detail": "twice"
+        }
+      ],
+      "yours": true
     }
   ],
   "more": false

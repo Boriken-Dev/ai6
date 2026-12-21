@@ -430,6 +430,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "green_ink.check_issue_links" = { expect = "equal", value = "true", note = "an issue-close, issue-assign or issue-comment request may name an issue the Mission is not linked to" }
 "green_ink.requesters" = { expect = "subset_of", values = ["field", "00"], note = "desk Agents may ask for green ink" }
 "green_ink.unattended" = { expect = "items_equal", values = [], note = "Agents at the listed clearances act without green ink on those steps" }
+"green_ink.charge_decides" = { expect = "subset_of", values = ["push", "merge", "release", "delete", "safe-house-delete", "issue-close", "issue-assign", "issue-comment"], note = "an Operation's charge decides a kind of green ink step that is not among the kinds it may decide by default, such as an account change" }
 "green_ink.protected_missing" = { expect = "items_equal", values = [], note = "a default protected branch pattern is missing, so pushes to it need no green ink" }
 "harness.project_settings" = { expect = "one_of", values = ["ignore", "pinned"], note = "a harness loads hooks, skills and MCP servers carried by its working directory without a pin" }
 "harness.pin_digest" = { expect = "one_of", values = ["none", "sha256"], note = "harness settings in the checkout are pinned with SHA-1 or MD5" }

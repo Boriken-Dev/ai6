@@ -1442,3 +1442,40 @@ fn conversations_private_false_is_reported_outside_the_default_profile() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_quarantine_that_lifts_itself_is_accepted_by_default_and_open_and_reported_by_attended() {
+    use crate::directorates::medical::quarantine::QuarantinePolicy;
+    let lifting = views::OperationKeys::default();
+    let manual = views::OperationKeys {
+        quarantine: views::QuarantineKeys::of(&QuarantinePolicy {
+            lift_after_secs: 0,
+            ..QuarantinePolicy::default()
+        }),
+        ..Default::default()
+    };
+    for (profile, lifting_accepted, manual_accepted) in [
+        ("default", true, true),
+        ("open", true, true),
+        ("attended", false, true),
+    ] {
+        let effective = layers(using(profile)).effective().unwrap();
+        assert_eq!(
+            effective.accepts_operation(&lifting, "quarantine.lifts_itself"),
+            lifting_accepted,
+            "{profile}: lifts itself"
+        );
+        assert_eq!(
+            effective.accepts_operation(&manual, "quarantine.lifts_itself"),
+            manual_accepted,
+            "{profile}: manual release"
+        );
+    }
+    let attended = layers(using("attended")).effective().unwrap();
+    let found = attended.judge_operation(&lifting).unwrap();
+    assert!(
+        found.found.iter().any(|finding| finding.key == "quarantine.lifts_itself"
+            && finding.policy == "attended"),
+        "{found:?}"
+    );
+}

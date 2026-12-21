@@ -96,7 +96,7 @@ impl CableTools {
 
     /// Briefs held back.
     #[tool(
-        description = "List the briefs vetting holds back in your Operation for a person to release or refuse: each one's handle, name, source, when it was held and the kinds of finding. Inside <ai6-data>."
+        description = "List the briefs vetting holds back in your Operation: each one's handle, name, source, when it was held, the kinds of finding with the proof each found, and whether the brief is yours to settle with release_held_brief or settle_held_brief (a duplicate, the rate or work its tracker proves landed) or a person's (screening, review). Inside <ai6-data>."
     )]
     async fn held_briefs(&self, Parameters(args): Parameters<HeldArgs>) -> String {
         self.with_decisions(move |desk| desk.held(args.limit)).await
@@ -113,7 +113,7 @@ impl CableTools {
 
     /// Green ink.
     #[tool(
-        description = "List the green ink requests waiting for a decision in your Operation, or, for one Mission, every request its Agents made and how it was decided. Read-only: you cannot decide one here."
+        description = "List the green ink requests waiting for a decision in your Operation, or, for one Mission, every request its Agents made and how it was decided. Read-only: you decide one with decide_green_ink when it is yours, and a person decides the rest."
     )]
     async fn operation_approvals(&self, Parameters(args): Parameters<ApprovalsArgs>) -> String {
         self.with_decisions(move |desk| desk.approvals(args.mission.as_deref()))

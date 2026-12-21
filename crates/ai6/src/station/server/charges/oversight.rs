@@ -114,6 +114,12 @@ struct Held<'a> {
     source: &'a str,
     held_at: f64,
     kinds: Vec<String>,
+    /// What each finding found, the proof of a landed hold among them: text from vetting and the
+    /// tracker.
+    findings: &'a [crate::directorates::m::vetting::Finding],
+    /// Whether the Operation's charge may settle it: false for a screening hold, and wherever the
+    /// Operation's rules or the profile in use leave held briefs to a person.
+    yours: bool,
 }
 
 #[derive(Serialize)]
@@ -308,6 +314,7 @@ impl DecisionDesk {
             .held_briefs(&self.operation, page.saturating_add(1))
             .map_err(|error| error.to_string())?;
         let more = held.len() > page;
+        let may = self.may_settle_held().is_ok();
         let held: Vec<Held<'_>> = held
             .iter()
             .take(page)
@@ -323,6 +330,13 @@ impl DecisionDesk {
                     .iter()
                     .map(|kind| format!("{kind:?}"))
                     .collect(),
+                findings: &held.vetting.findings,
+                yours: may
+                    && held
+                        .vetting
+                        .kinds()
+                        .iter()
+                        .all(|kind| super::decide::CHARGE_HELD.contains(kind)),
             })
             .collect();
         Ok(fenced("held_briefs", &HeldBriefs { held, more }))

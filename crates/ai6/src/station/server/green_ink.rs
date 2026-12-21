@@ -455,10 +455,43 @@ impl Desk {
     /// charge's `default_on_expiry`.
     fn default_on_expiry(&self, operation: &str) -> OnExpiry {
         let scope = crate::directorates::m::charges::ChargeScope::Operation(operation.to_owned());
-        self.state.roster.charges().get(&scope.to_string()).map_or(
+        let charge = self.state.roster.charges().get(&scope.to_string());
+        let mode = charge.map_or(
             crate::directorates::m::charges::ChargeDefinition::DEFAULTS.default_on_expiry,
             |charge| charge.settings.default_on_expiry,
-        )
+        );
+        // Asking again is the charge's choice only where the effective policy accepts it.
+        match (mode, self.state.roster.operation(operation)) {
+            (OnExpiry::ReAsk, Ok(record))
+                if !self.state.config.effective_policy().accepts_operation(
+                    &crate::directorates::m::policies::OperationKeys::of(record)
+                        .with_charge(charge),
+                    "green_ink.re_asks_on_expiry",
+                ) =>
+            {
+                OnExpiry::Park
+            }
+            (mode, _) => mode,
+        }
+    }
+
+    /// Whether the Operation's charge decides a request of `kind` first: the Operation keeps a
+    /// charge, its settings give the kind to it (and not to a person), and the effective policy
+    /// accepts that choice.
+    fn charge_decides(
+        &self,
+        operation: &crate::directorates::m::roster::Operation,
+        kind: &str,
+    ) -> bool {
+        operation.green_ink.charge_decides(kind)
+            && self.state.roster.charges().contains_key(
+                &crate::directorates::m::charges::ChargeScope::Operation(operation.id.clone())
+                    .to_string(),
+            )
+            && self.state.config.effective_policy().accepts_operation(
+                &crate::directorates::m::policies::OperationKeys::of(operation),
+                "green_ink.charge_decides",
+            )
     }
 
     fn ask(
@@ -591,6 +624,12 @@ impl Desk {
         .expiring(now, policy.request_ttl());
         if let Some(form) = asked.form {
             request = request.form(form);
+        }
+        // The Operation's charge decides the kinds its settings give it, where the effective
+        // policy accepts that; what a person must decide (a parked step, a request the Station
+        // asks always, a publication) never goes to it.
+        if needs_ink && !always && !publication && self.charge_decides(operation, &asked.kind) {
+            request = request.decided_by_charge();
         }
         let registry = &state.intake;
         let unavailable = |error: std::io::Error| format!("the request was not recorded: {error}");
@@ -2059,6 +2098,171 @@ fn record_class_use(state: &DaemonState, approval: &Approval) {
         approval.at,
     );
     record_event(state, request, "approved", &approval.signer);
+}
+
+/// Who the class authorisations the Station ships are signed by.
+pub(super) const SHIPPED_SIGNER: &str = "ai6:shipped";
+
+/// Gives each Operation the class authorisations of kinds `proposal` and `issue-create` that cover
+/// every Agent, for as many days as its vetting settings say, where the effective policy accepts
+/// shipping them (`vetting.shipped_class_days`): a proposal vetting passes with no findings is
+/// promoted, and a proposal to create issues is approved, without a person. One that lapsed is
+/// given again; one a person revoked is not, since revoking it is the choice. Each is audited.
+pub(super) fn ensure_shipped_classes(state: &DaemonState) {
+    let now = state.clock.now() as f64;
+    let policy = state.config.effective_policy();
+    for operation in state.roster.operations() {
+        let days = operation.vetting.shipped_class_days;
+        if days == 0
+            || !policy.accepts_operation(
+                &crate::directorates::m::policies::OperationKeys::of(operation),
+                "vetting.shipped_class_days",
+            )
+        {
+            continue;
+        }
+        let Ok(classes) = state.intake.class_authorizations(&operation.id) else {
+            continue;
+        };
+        for kind in ["proposal", crate::directorates::m::approvals::ISSUE_CREATE] {
+            if classes.iter().any(|class| {
+                class.signer == SHIPPED_SIGNER
+                    && class.kinds.iter().any(|named| named == kind)
+                    && (class.revoked.is_some() || class.is_live(now))
+            }) {
+                continue;
+            }
+            let class = crate::directorates::registry::approvals::ClassAuthorization::new(
+                operation.id.clone(),
+                vec![kind.to_owned()],
+                "*",
+                SHIPPED_SIGNER,
+                now,
+                now + days as f64 * 86_400.0,
+            )
+            .for_agents(vec!["*".to_owned()]);
+            match state.intake.put_class_authorization(&class) {
+                Ok(()) => {
+                    let record = AuditRecord {
+                        id: format!("class-shipped-{}", uuid::Uuid::new_v4().simple()),
+                        actor: SHIPPED_SIGNER.to_owned(),
+                        action: "class_authorization.shipped".to_owned(),
+                        operation: operation.id.clone(),
+                        resource: None,
+                        target: format!("{} {}", class.id, kind),
+                        at: now,
+                    };
+                    if let Err(error) = state.intake.record_audit(&record) {
+                        tracing::error!(%error, "shipped class authorisation audit was not written");
+                    }
+                }
+                Err(error) => tracing::warn!(
+                    "Operation {:?} was not given its shipped {kind} authorisation: {error}",
+                    operation.id
+                ),
+            }
+        }
+    }
+}
+
+/// What the Operation's charge says of a request it decides.
+pub(super) struct ChargeRuling<'a> {
+    /// `charge:operation:CODE`, the name the decision is audited under.
+    pub(super) by: &'a str,
+    /// Whether it approves; a refusal gives the Agent the reason.
+    pub(super) approve: bool,
+    /// Why, from what the charge read.
+    pub(super) reason: &'a str,
+    /// The option approved, for a request that offers options.
+    pub(super) option: Option<&'a str>,
+}
+
+/// The Operation's charge decides the green ink request `id` that its settings gave it. The
+/// decision is audited as the charge's, with its reason, and reaches the Agent as any decision
+/// does. A request a person must decide, or one decided already, is refused.
+///
+/// # Errors
+///
+/// A message the charge may read.
+pub(super) fn decide_by_charge(
+    state: &DaemonState,
+    operation: &str,
+    id: &str,
+    ruling: &ChargeRuling<'_>,
+) -> Result<String, String> {
+    use crate::directorates::registry::approvals::Ruling;
+    if ruling.reason.trim().is_empty() {
+        return Err("a decision needs its reason".to_owned());
+    }
+    let now = state.clock.now() as f64;
+    let request = match state
+        .intake
+        .approval(operation, id, now)
+        .map_err(|error| error.to_string())?
+    {
+        Some(ApprovalStatus::Pending(request)) => request,
+        Some(ApprovalStatus::Decided(approval)) => {
+            return Err(format!(
+                "that request was already {}",
+                ai6_diptel::word_of(&approval.decision)
+            ));
+        }
+        None => return Err("your Operation has no such request".to_owned()),
+    };
+    if !request.charge || request.question {
+        return Err(
+            "that request waits for a person; the Operation's rules do not give it to you"
+                .to_owned(),
+        );
+    }
+    let operation_record = state
+        .roster
+        .operation(operation)
+        .map_err(|_| "the Operation is not configured on this Station".to_owned())?;
+    let signed = if ruling.approve {
+        let option = match (ruling.option, request.options.as_slice()) {
+            (None, []) => None,
+            (Some(chosen), options) if options.iter().any(|option| option.id == chosen) => {
+                Some(chosen.to_owned())
+            }
+            (None, _) => request.recommended.clone(),
+            (Some(_), _) => return Err("that is not one of the options offered".to_owned()),
+        };
+        if option.is_none() && !request.options.is_empty() {
+            return Err("name the option you approve: this request offers options".to_owned());
+        }
+        let mut signed = Ruling::approve(
+            ruling.by,
+            now,
+            now + operation_record.green_ink.approval_ttl().as_secs_f64(),
+        )
+        .note(ruling.reason);
+        signed.option = option;
+        signed
+    } else {
+        Ruling::reject(ruling.by, now, Some(ruling.reason.to_owned()))
+    };
+    let approval = state
+        .intake
+        .decide_approval(operation, id, &signed)
+        .map_err(|error| format!("the decision was not recorded: {error}"))?;
+    let action = if ruling.approve {
+        "green_ink.charge_approved"
+    } else {
+        "green_ink.charge_rejected"
+    };
+    audit(state, action, ruling.by, &approval.request, now);
+    record_event(
+        state,
+        &approval.request,
+        if ruling.approve {
+            "approved"
+        } else {
+            "rejected"
+        },
+        ruling.by,
+    );
+    Ok(ai6_diptel::word_of(&approval.decision))
 }
 
 /// Audits `action` on a request: the target names the request and its step, never the

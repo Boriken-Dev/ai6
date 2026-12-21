@@ -648,6 +648,24 @@ pub struct GreenInkKeys {
     /// Default protected branch/tag patterns omitted from `protected`.
     #[map(default)]
     pub protected_missing: Vec<String>,
+    /// Kinds of step the Operation's charge decides (`charge_decides`), less the kinds it asks a
+    /// person for (`person`).
+    #[map(default = default_charge_decides())]
+    pub charge_decides: Vec<String>,
+    /// Whether a request that expires undecided is asked again (`re_ask`) before it parks, as the
+    /// Operation's charge has it. Set from the charge, which the Operation's own record does not
+    /// hold.
+    #[map(default = true)]
+    pub re_asks_on_expiry: bool,
+}
+
+fn default_charge_decides() -> Vec<String> {
+    let mut kinds = GreenInkPolicy::default()
+        .charge_kinds()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    kinds.sort();
+    kinds
 }
 
 fn default_requesters() -> Vec<String> {
@@ -684,6 +702,38 @@ impl GreenInkKeys {
             requesters,
             unattended,
             protected_missing,
+            charge_decides: {
+                let mut kinds: Vec<String> = policy.charge_kinds().map(str::to_owned).collect();
+                kinds.sort();
+                kinds
+            },
+            re_asks_on_expiry: true,
+        }
+    }
+}
+
+/// `[operation.<id>.quarantine]` keys a policy judges.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+pub struct QuarantineKeys {
+    /// Whether a quarantine of an Agent here lifts by itself once its window passes with no
+    /// new incident.
+    #[map(default = true)]
+    pub lifts_itself: bool,
+}
+
+impl Default for QuarantineKeys {
+    fn default() -> Self {
+        Self::of(&crate::directorates::medical::quarantine::QuarantinePolicy::default())
+    }
+}
+
+impl QuarantineKeys {
+    /// Normalizes a resolved quarantine policy for policy judgement.
+    #[must_use]
+    pub fn of(policy: &crate::directorates::medical::quarantine::QuarantinePolicy) -> Self {
+        Self {
+            lifts_itself: policy.lift_after_secs > 0,
         }
     }
 }
@@ -725,6 +775,12 @@ pub struct VettingKeys {
     /// Proposal reviews per Run per rolling hour.
     #[builder(rank = "descending")]
     pub max_proposal_reviews_per_run_per_hour: Limit,
+    /// Whether the Operation's charge settles briefs held for a duplicate, the rate or landed work.
+    #[map(default = true)]
+    pub charge_settles_held: bool,
+    /// Days the class authorisations the Station ships last; 0 ships none.
+    #[map(default = crate::directorates::m::vetting::DEFAULT_SHIPPED_CLASS_DAYS)]
+    pub shipped_class_days: u64,
 }
 
 impl Default for VettingKeys {
@@ -755,6 +811,8 @@ impl VettingKeys {
                 max_proposal_reviews_per_run_per_hour: opt_limit(
                     d.max_proposal_reviews_per_run_per_hour,
                 ),
+                charge_settles_held: policy.charge_settles_held,
+                shipped_class_days: policy.shipped_class_days,
             };
         }
         Self {
@@ -771,6 +829,8 @@ impl VettingKeys {
             max_proposal_reviews_per_run_per_hour: opt_limit(
                 policy.max_proposal_reviews_per_run_per_hour,
             ),
+            charge_settles_held: policy.charge_settles_held,
+            shipped_class_days: policy.shipped_class_days,
         }
     }
 }
@@ -942,9 +1002,23 @@ pub struct OperationKeys {
     #[schema(title = "Vetting")]
     #[map(default)]
     pub vetting: VettingKeys,
+    /// `[operation.<id>.quarantine]`: when a quarantine lifts.
+    #[schema(title = "Quarantine")]
+    #[map(default)]
+    pub quarantine: QuarantineKeys,
 }
 
 impl OperationKeys {
+    /// These keys with what the Operation's charge says of a request that expires undecided.
+    #[must_use]
+    pub fn with_charge(mut self, charge: Option<&crate::directorates::m::charges::Charge>) -> Self {
+        if let Some(charge) = charge {
+            self.green_ink.re_asks_on_expiry = charge.settings.default_on_expiry
+                == crate::directorates::registry::approvals::OnExpiry::ReAsk;
+        }
+        self
+    }
+
     /// Normalizes `operation` for policy judgement.
     #[must_use]
     pub fn of(operation: &crate::directorates::m::roster::Operation) -> Self {
@@ -953,6 +1027,7 @@ impl OperationKeys {
             green_ink: GreenInkKeys::of(&operation.green_ink),
             harness: HarnessKeys::of(&operation.harness),
             vetting: VettingKeys::of(&operation.vetting),
+            quarantine: QuarantineKeys::of(&operation.quarantine),
         }
     }
 }

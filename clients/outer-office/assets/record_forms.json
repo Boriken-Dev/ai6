@@ -583,6 +583,15 @@
               "title": "Reset the count on lift",
               "description": "A lift that does not choose drops the incidents before it from the count; off keeps them, so a lifted Agent with a full count trips again at its next incident.",
               "default": false
+            },
+            "lift_after_hours": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "title": "Lift by itself after",
+              "description": "Lift the quarantine by itself once this long has passed with no new incident; 0 leaves it to an operator or M. Default: the counting window.",
+              "default": 24
             }
           },
           "additionalProperties": false,
@@ -755,6 +764,28 @@
               },
               "title": "Steps that always wait for a person",
               "description": "Steps that always wait for a person, each as `KIND PATTERN`: no clearance, unattended list or class authorisation lets one through."
+            },
+            "charge_decides": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "title": "Kinds its charge decides",
+              "description": "The kinds of step the Operation's charge decides, audited, without a person. Default: every built-in kind but `clearance`. `[]` leaves every request for a person."
+            },
+            "person": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "title": "Kinds a person decides",
+              "description": "The kinds of step this Operation asks a person for although its charge could decide them, such as `release`. The Operation's rules say so, AI6 enforces it and the charge reads it."
             }
           },
           "additionalProperties": false,
@@ -1368,6 +1399,26 @@
                       "title": "Proposal reviews an hour for one Run",
                       "description": "Reviews of one Run's proposals in an hour; 0 is no limit.",
                       "default": 5
+                    },
+                    "charge_settles_held": {
+                      "type": [
+                        "boolean",
+                        "null"
+                      ],
+                      "title": "Its charge settles held briefs",
+                      "description": "Let the Operation's charge settle the briefs held for a duplicate, the rate or work its tracker proves landed; off leaves them for a person. Screening holds stay with a person.",
+                      "default": true
+                    },
+                    "shipped_class_days": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "minimum": 0,
+                      "maximum": 18446744073709551615,
+                      "title": "Shipped authorisations last",
+                      "description": "How many days the class authorisations for proposals and issue creation that the Station ships last; 0 ships none.",
+                      "default": 30
                     }
                   },
                   "additionalProperties": false,
@@ -2191,6 +2242,9 @@
           "form": {
             "fields": {
               "window_hours": {
+                "unit": "hours"
+              },
+              "lift_after_hours": {
                 "unit": "hours"
               }
             }
@@ -7046,7 +7100,7 @@
           "format": "seconds",
           "title": "Run stalled after",
           "description": "For a Station's charge: seconds a Run of that Station may make no progress before the charge is told it is stalled and may surrender its claim; `none` leaves it to the Run's own stall judgement.",
-          "default": 1800.0
+          "default": 600.0
         },
         "poll_frozen_after": {
           "anyOf": [
@@ -7134,7 +7188,7 @@
           "format": "seconds",
           "title": "Verifying stuck after",
           "description": "Seconds a Mission may stand `verifying`, counted from when the Station first saw it so, before the charge is told it is stuck; `none` never flags one.",
-          "default": 3600.0
+          "default": 600.0
         },
         "stuck_queued_after": {
           "anyOf": [
@@ -7178,7 +7232,7 @@
           "format": "seconds",
           "title": "Blocked or held stuck after",
           "description": "Seconds a Mission may stand `blocked` or `held`, counted from when the Station first saw it (a held Mission, from when its Run ended), before the charge is told it is stuck; `none` never flags one.",
-          "default": 3600.0
+          "default": 600.0
         },
         "stuck_charge_after": {
           "anyOf": [
@@ -7236,7 +7290,7 @@
           },
           "title": "Default on expiry of a request",
           "description": "For an Operation's charge: what becomes of a request its Agents file for a person when it names no `on_expiry` and expires undecided. `park` leaves it expired for a person to re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its recommended option, which for a step that needs green ink the effective policy must accept (`approvals.enact_on_expiry_for_green_ink`).",
-          "default": "park"
+          "default": "re_ask"
         },
         "max_reports_per_turn": {
           "anyOf": [

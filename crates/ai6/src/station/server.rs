@@ -2408,6 +2408,8 @@ async fn scheduler_loop(base: DaemonState) {
             if check_in {
                 check_in_round(&tick);
             }
+            green_ink::ensure_shipped_classes(&tick);
+            medical::lift_expired_quarantines(&tick);
             medical::enforce_quarantines(&tick);
             agents::repost_unqualified_all(&tick);
             verdicts::settle_held(&tick);
@@ -17277,6 +17279,52 @@ handler = \"mock-agent\"
         assert!(!quarantined());
         incident();
         assert!(quarantined());
+    }
+
+    #[tokio::test]
+    async fn a_quarantine_lifts_by_itself_after_its_window_but_not_under_the_attended_profile() {
+        use crate::directorates::m::policies::{PoliciesRecord, PolicyLayers};
+        let day = crate::directorates::medical::quarantine::DEFAULT_WINDOW_SECS as i64;
+        for (profile, lifts) in [("default", true), ("open", true), ("attended", false)] {
+            let root = tempfile::tempdir().unwrap();
+            let (state, clock) = limited_state(root.path(), "", QUARANTINE_AGENTS, 1_000_000);
+            state.config.use_policy(
+                PolicyLayers::fresh()
+                    .unwrap()
+                    .with_record(PoliciesRecord {
+                        using: profile.to_owned(),
+                        ..PoliciesRecord::default()
+                    })
+                    .unwrap()
+                    .effective()
+                    .unwrap(),
+            );
+            start_mission_one(&state).await;
+            for _ in 0..3 {
+                clock.fetch_add(10, Ordering::SeqCst);
+                medical::report_incident(&state, "mission-1", IncidentKind::Stall);
+            }
+            let quarantined = || state.intake.is_quarantined("007", Some("G")).unwrap();
+            assert!(quarantined(), "{profile}");
+
+            // Within the window nothing lifts it.
+            clock.fetch_add(day - 100, Ordering::SeqCst);
+            medical::lift_expired_quarantines(&state);
+            assert!(quarantined(), "{profile}: the window has not passed");
+
+            // After it, with no new incident, the Station lifts it, audited as its own.
+            clock.fetch_add(200, Ordering::SeqCst);
+            medical::lift_expired_quarantines(&state);
+            assert_eq!(!quarantined(), lifts, "{profile}");
+            let lifted = state
+                .intake
+                .audit_records()
+                .unwrap()
+                .into_iter()
+                .filter(|entry| entry.action == "agent.quarantine.lift")
+                .count();
+            assert_eq!(lifted, usize::from(lifts), "{profile}");
+        }
     }
 
     /// A Mission of `case-officer` pinned to 007 and working, as a claimed standing lane is.
