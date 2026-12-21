@@ -6,20 +6,17 @@ use std::sync::{Arc, Mutex};
 
 use super::{DaemonState, queue_event, run_hold, sync_run_record};
 use crate::directorates::m::mission::{Mission, MissionState};
-use crate::directorates::medical::exposure::{
-    BRIEF_SOURCE, Exposure, ExposureGate, Restriction, tool_source,
-};
+pub(super) use crate::directorates::medical::exposure::brief_exposure;
+use crate::directorates::medical::exposure::{Exposure, ExposureGate, Restriction, tool_source};
 use crate::directorates::medical::quarantine::{Incident, IncidentKind};
 use crate::directorates::medical::usage::{
     Budget, BudgetBreach, BudgetLevel, BudgetScope, CacheAsk, MissionUsage, UsageTotals,
     UsageTracker,
 };
 use crate::directorates::registry::agent_records::AgentOutcome;
-use crate::directorates::registry::limits::RunLimits;
 use crate::directorates::registry::quarantine::Quarantine;
 use crate::directorates::registry::runs::RunUpdate;
-use crate::directorates::registry::sources::SOURCE_BRIEF_PREFIX;
-use crate::directorates::registry::store::{AuditRecord, Brief};
+use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
 use coqui_acp_api::Spend;
 use coqui_acp_provider::{AgentEvent, AgentSession};
@@ -356,30 +353,6 @@ fn launch_exposure(state: &DaemonState, mission: &Mission) -> Vec<String> {
         Ok(Some(filed)) => brief_exposure(&filed.brief, &state.intake.limits().runs),
         _ => mission.minted_exposure.clone(),
     }
-}
-
-/// What a Mission made from `brief` has already read: the Source item's text, or the
-/// exposure the proposing Run carried into the proposal.
-pub(super) fn brief_exposure(brief: &Brief, limits: &RunLimits) -> Vec<String> {
-    let mut sources = Vec::new();
-    if brief.source.starts_with(SOURCE_BRIEF_PREFIX)
-        || crate::directorates::registry::trials::Trial::of(brief)
-            .is_ok_and(|trial| trial.is_some_and(|trial| trial.suite.is_none()))
-    {
-        sources.push(BRIEF_SOURCE.to_owned());
-    }
-    if let Some(inherited) = &brief.data.exposure {
-        sources.extend(
-            inherited
-                .iter()
-                .filter(|source| {
-                    !source.is_empty() && limits.exposure_source_bytes.allows(source.len())
-                })
-                .cloned(),
-        );
-    }
-    sources.truncate(limits.exposure_sources.or_max());
-    sources
 }
 
 /// Marks the Run exposed by any tool in `event` the Operation lists.

@@ -76,7 +76,7 @@ pub enum ConfigRecord {
     Cover,
     /// A Theater: the keys of a `[theater.<id>]` table.
     Theater,
-    /// An Agent's loadout: the keys of a `[loadout.<agent>]` table.
+    /// A catalog loadout: the keys of a `[loadout.<id>]` table.
     Loadout,
     /// A sandbox profile loadouts name: the keys of a `[sandbox.<name>]` table.
     Sandbox,

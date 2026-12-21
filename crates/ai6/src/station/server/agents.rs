@@ -5,14 +5,12 @@
 use crate::TimelineDetailKey;
 use std::collections::BTreeMap;
 
-use super::promotion::{PROMOTION_RUN, promotion_mission, promotion_target};
 use super::{DaemonState, medical};
 use crate::directorates::m::mission::{Mission, MissionState};
-use crate::directorates::m::promotion::CLEARANCE_KIND;
+use crate::directorates::m::promotion::grant_is_backed;
 use crate::directorates::m::roster::clearance_rank;
 use crate::directorates::m::roster::{Agent, AgentQuery, Retirement, Roster, RosterError};
 use crate::directorates::registry::agent_records::{AgentOutcome, AgentOutcomeReport};
-use crate::directorates::registry::approvals::{ApprovalStatus, Decision, EXPIRY_SIGNER};
 use crate::directorates::registry::clearance::ClearanceGrant;
 use crate::directorates::registry::timeline::TimelineEvent;
 
@@ -92,29 +90,7 @@ pub(super) fn is_backed(state: &DaemonState, grant: &ClearanceGrant) -> bool {
 /// [`is_backed`], with a failed read of the approval told apart from an approval that does not back
 /// the grant.
 fn backing(state: &DaemonState, grant: &ClearanceGrant) -> std::io::Result<bool> {
-    let Some(id) = &grant.approval else {
-        return Ok(true);
-    };
-    let now = state.clock.now() as f64;
-    let Some(ApprovalStatus::Decided(approval)) =
-        state.intake.approval(&grant.operation, id, now)?
-    else {
-        return Ok(false);
-    };
-    let request = &approval.request;
-    Ok(approval.decision == Decision::Approved
-        && approval.revoked.is_none()
-        && approval.spent_at.is_some()
-        && approval.signer != EXPIRY_SIGNER
-        && !approval.signer.starts_with("class:")
-        && request.id == *id
-        && request.agent == grant.agent
-        && request.operation == grant.operation
-        && request.run.as_str() == PROMOTION_RUN
-        && request.mission.as_str() == promotion_mission(&grant.agent)
-        && request.scope.kind == CLEARANCE_KIND
-        && request.scope.target
-            == promotion_target(&grant.agent, &grant.clearance, &grant.operation))
+    grant_is_backed(state.intake.as_ref(), grant, state.clock.now() as f64)
 }
 
 /// The Agent's grant in `operation`; `None` (logged) when it cannot be read. A codename that

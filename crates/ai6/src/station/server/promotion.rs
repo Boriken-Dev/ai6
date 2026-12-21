@@ -15,7 +15,9 @@
 use super::{DaemonState, agents, medical};
 use crate::TimelineDetailKey;
 use crate::directorates::m::approvals::ActionScope;
-use crate::directorates::m::promotion::{CLEARANCE_KIND, PromotionSubject};
+use crate::directorates::m::promotion::{
+    CLEARANCE_KIND, PROMOTION_RUN, PromotionSubject, promotion_mission, promotion_target,
+};
 use crate::directorates::m::roster::{Operation, Retirement};
 use crate::directorates::m::scorecard::{self, Judgment};
 use crate::directorates::registry::agent_records::{AgentTally, NO_OPERATION};
@@ -28,19 +30,7 @@ use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::{MissionId, RunId};
 
-/// The Run M files promotion requests under.
-pub(super) const PROMOTION_RUN: &str = "m";
 const TIMELINE_KIND: &str = "clearance";
-
-/// The Mission a promotion request for `agent` is filed under.
-pub(super) fn promotion_mission(agent: &str) -> String {
-    format!("promotion-{agent}")
-}
-
-/// The green ink target of a request to raise `agent` to `clearance` in `operation`.
-pub(super) fn promotion_target(agent: &str, clearance: &str, operation: &str) -> String {
-    format!("{agent}:{clearance}@{operation}")
-}
 
 /// One promotion round over every Operation of the roster. Runs on the Headquarters Station.
 pub(super) fn round(state: &DaemonState) {

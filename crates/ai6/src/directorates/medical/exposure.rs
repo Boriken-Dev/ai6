@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::bounds::Limit;
 use crate::directorates::registry::limits::RunLimits;
+use crate::directorates::registry::sources::SOURCE_BRIEF_PREFIX;
+use crate::directorates::registry::store::Brief;
 
 /// The source of a Run whose Mission came from a Source item.
 pub const BRIEF_SOURCE: &str = "brief:source";
@@ -31,6 +33,30 @@ pub const PRODUCT_PREFIX: &str = "product:";
 
 /// Tools whose results are untrusted unless the Operation lists others.
 pub const DEFAULT_EXPOSING_TOOLS: [&str; 2] = ["WebFetch", "WebSearch"];
+
+/// What a Mission made from `brief` has already read: the Source item's text, or the
+/// exposure the proposing Run carried into the proposal.
+pub fn brief_exposure(brief: &Brief, limits: &RunLimits) -> Vec<String> {
+    let mut sources = Vec::new();
+    if brief.source.starts_with(SOURCE_BRIEF_PREFIX)
+        || crate::directorates::registry::trials::Trial::of(brief)
+            .is_ok_and(|trial| trial.is_some_and(|trial| trial.suite.is_none()))
+    {
+        sources.push(BRIEF_SOURCE.to_owned());
+    }
+    if let Some(inherited) = &brief.data.exposure {
+        sources.extend(
+            inherited
+                .iter()
+                .filter(|source| {
+                    !source.is_empty() && limits.exposure_source_bytes.allows(source.len())
+                })
+                .cloned(),
+        );
+    }
+    sources.truncate(limits.exposure_sources.or_max());
+    sources
+}
 
 /// The source for a Run that read a Cable from `sender`, cut to `limit` bytes
 /// (`[registry.limits.runs] exposure_source_bytes`).

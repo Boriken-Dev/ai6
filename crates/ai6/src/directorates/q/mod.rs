@@ -772,7 +772,7 @@ impl LoadoutCatalog {
                     return Err(refused(
                         env_by.get(name.as_str()).copied().unwrap_or_default(),
                         entry,
-                        format!("env {name} is {held:?} in one and {value:?} in the other"),
+                        format!("env {name} has different values"),
                     ));
                 }
                 env_by.entry(name).or_insert(entry.id.as_str());
@@ -790,10 +790,7 @@ impl LoadoutCatalog {
                                 .copied()
                                 .unwrap_or_default(),
                             entry,
-                            format!(
-                                "env {name} in Operation {operation:?} is {held:?} in one and \
-                                 {value:?} in the other"
-                            ),
+                            format!("env {name} in Operation {operation:?} has different values"),
                         ));
                     }
                     operation_env_by
@@ -2341,6 +2338,10 @@ command = ["mcp-docs"]
         let env = refused(&["review-tools", "docs", "env-b"]);
         assert!(env.contains("docs") && env.contains("env-b"), "{env}");
         assert!(env.contains("TOOL_MODE"), "names the variable: {env}");
+        assert!(
+            !env.contains("\"other\""),
+            "environment value echoed: {env}"
+        );
         let operation = refused(&["operation-a", "operation-b"]);
         assert!(
             operation.contains("operation-a") && operation.contains("operation-b"),
@@ -2350,6 +2351,7 @@ command = ["mcp-docs"]
             operation.contains("ROUTE") && operation.contains("\"G\""),
             "{operation}"
         );
+        assert!(!operation.contains("\"north\"") && !operation.contains("\"south\""));
     }
 
     #[test]

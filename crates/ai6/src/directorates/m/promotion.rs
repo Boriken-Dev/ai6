@@ -12,9 +12,55 @@ use ai6_diptel::{from_word, word_of};
 
 use crate::directorates::m::roster::ClearanceLevel;
 use crate::directorates::registry::agent_records::{AgentOutcome, AgentTally};
+use crate::directorates::registry::approvals::{
+    ApprovalStatus, ApprovalStore, Decision, EXPIRY_SIGNER,
+};
+use crate::directorates::registry::clearance::ClearanceGrant;
 
 /// The green ink kind of a promotion request.
 pub const CLEARANCE_KIND: &str = "clearance";
+pub(crate) const PROMOTION_RUN: &str = "m";
+
+pub(crate) fn promotion_mission(agent: &str) -> String {
+    format!("promotion-{agent}")
+}
+
+pub(crate) fn promotion_target(agent: &str, clearance: &str, operation: &str) -> String {
+    format!("{agent}:{clearance}@{operation}")
+}
+
+/// Whether a clearance grant is backed by a person's spent, live promotion approval.
+/// A lower needs no approval.
+///
+/// # Errors
+/// The Registry could not read the approval.
+pub fn grant_is_backed(
+    registry: &dyn ApprovalStore,
+    grant: &ClearanceGrant,
+    now: f64,
+) -> std::io::Result<bool> {
+    let Some(id) = &grant.approval else {
+        return Ok(true);
+    };
+    let Some(ApprovalStatus::Decided(approval)) = registry.approval(&grant.operation, id, now)?
+    else {
+        return Ok(false);
+    };
+    let request = &approval.request;
+    Ok(approval.decision == Decision::Approved
+        && approval.revoked.is_none()
+        && approval.spent_at.is_some()
+        && approval.signer != EXPIRY_SIGNER
+        && !approval.signer.starts_with("class:")
+        && request.id == *id
+        && request.agent == grant.agent
+        && request.operation == grant.operation
+        && request.run.as_str() == PROMOTION_RUN
+        && request.mission.as_str() == promotion_mission(&grant.agent)
+        && request.scope.kind == CLEARANCE_KIND
+        && request.scope.target
+            == promotion_target(&grant.agent, &grant.clearance, &grant.operation))
+}
 /// Missions done before a `desk` Agent is put up for `field`, by default.
 pub const DEFAULT_FIELD_MISSIONS: u64 = 10;
 /// Days without a blown cover or quarantine before a `desk` Agent is put up for `field`.

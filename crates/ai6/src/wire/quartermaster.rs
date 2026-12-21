@@ -1,9 +1,186 @@
 //! The overlay and MCP server records a loadout issues, and what each Station holds of the
 //! overlays, as Universal Exports lists them.
 
+use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
 use crate::OverlayReport;
+use crate::directorates::medical::exposure::Restriction;
+use crate::directorates::q::{Loadout, LoadoutCatalog, QError};
+
+/// An MCP grant, with the tools it excludes. The program and its environment are not needed
+/// to inspect a grant.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
+pub struct McpGrant {
+    /// Configured server name.
+    pub name: String,
+    /// Tools excluded by its configuration.
+    pub deny: Vec<String>,
+}
+
+/// A secret reference and the scope in which it may be leased.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
+pub struct SecretReference {
+    /// Catalog name.
+    pub name: String,
+    /// Operations and their descendants; empty means every Operation.
+    pub operations: Vec<String>,
+    /// Requires a live approval.
+    pub green_ink: bool,
+    /// Approval kinds, or every kind when empty.
+    pub kinds: Vec<String>,
+    /// Approval target patterns, or every target when empty.
+    pub targets: Vec<String>,
+}
+
+/// The equipment a loadout grants, without any credential material.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize,
+)]
+pub struct LoadoutEquipment {
+    /// MCP servers and their exclusions.
+    pub mcp: Vec<McpGrant>,
+    /// Sandbox profile.
+    pub sandbox: Option<String>,
+    /// Overlays, in composition order.
+    pub overlays: Vec<String>,
+    /// Secret references and scopes.
+    pub secrets: Vec<SecretReference>,
+}
+
+impl LoadoutEquipment {
+    /// Describe the declared equipment without resolving or leasing any secret.
+    ///
+    /// # Errors
+    /// A referenced MCP server is missing.
+    pub fn describe(catalog: &LoadoutCatalog, loadout: &Loadout) -> Result<Self, QError> {
+        Ok(Self {
+            mcp: catalog
+                .servers_for(loadout)?
+                .into_iter()
+                .map(|server| McpGrant {
+                    name: server.name().to_owned(),
+                    deny: server.deny().to_vec(),
+                })
+                .collect(),
+            sandbox: loadout.sandbox_name().map(str::to_owned),
+            overlays: loadout.overlay_names().to_vec(),
+            secrets: loadout
+                .secret_names()
+                .iter()
+                .map(|name| {
+                    let secret = catalog.secret(name);
+                    SecretReference {
+                        name: name.clone(),
+                        operations: secret.operations().to_vec(),
+                        green_ink: secret.green_ink(),
+                        kinds: secret.kinds().to_vec(),
+                        targets: secret.targets().to_vec(),
+                    }
+                })
+                .collect(),
+        })
+    }
+}
+
+/// A catalog entry at the scope where it is stored.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
+pub struct LoadoutEntry {
+    /// Purpose-named catalog ID.
+    pub id: String,
+    /// Station scope, or global when absent.
+    pub station: Option<String>,
+    /// Configuration revision for the record editor.
+    pub revision: String,
+    /// What the entry carries.
+    pub equipment: LoadoutEquipment,
+}
+
+/// A use of one or more catalog entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
+#[map(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case")]
+pub enum LoadoutUseKind {
+    /// A charge's chosen equipment.
+    Charge,
+    /// An open Mission's equipment.
+    Mission,
+    /// Equipment a role accepts.
+    Role,
+    /// Moneypenny's conversation equipment.
+    Assistant,
+}
+
+/// What the effective clearance and exposure policy allow for an assignment. The preview
+/// inspects grants without launching a harness or leasing secrets.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
+pub struct LoadoutPreview {
+    /// Station catalog used, or global when absent.
+    pub station: Option<String>,
+    /// Effective clearance at the Operation.
+    pub clearance: String,
+    /// Exposure already present or specified for the preview.
+    pub exposed: bool,
+    /// Restrictions the Operation applies to exposed work.
+    pub restrictions: Vec<Restriction>,
+    /// Equipment remaining after clearance and exposure.
+    pub equipment: LoadoutEquipment,
+}
+
+/// Where the catalog entries are chosen or accepted.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
+pub struct LoadoutUse {
+    /// Kind of record using the entries.
+    pub kind: LoadoutUseKind,
+    /// Charge scope, Mission ID, role ID or assistant settings key.
+    pub id: String,
+    /// Display name of the work, when different from its ID.
+    pub label: String,
+    /// Operation of the work, if any.
+    pub operation: Option<String>,
+    /// Station of the work, when pinned.
+    pub station: Option<String>,
+    /// The persona assigned to the work, if any.
+    pub agent: Option<String>,
+    /// Catalog entries chosen or accepted, in order.
+    pub loadouts: Vec<String>,
+    /// Effective equipment for assigned work, when it can be computed.
+    pub preview: Option<LoadoutPreview>,
+    /// Why an assignment cannot be previewed.
+    pub preview_error: Option<String>,
+}
+
+/// The catalog and its visible uses.
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize,
+)]
+pub struct LoadoutsListing {
+    /// Catalog entries.
+    pub loadouts: Vec<LoadoutEntry>,
+    /// Work and policy that name entries.
+    pub uses: Vec<LoadoutUse>,
+}
+
+/// A read-only preview of equipment for a proposed assignment.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
+#[map(deny_unknown_fields)]
+#[serde(deny_unknown_fields)]
+pub struct LoadoutPreviewAsk {
+    /// Agent chosen for the work.
+    pub agent: String,
+    /// Operation of the Mission.
+    pub operation: String,
+    /// Catalog entries chosen, in order.
+    #[map(default)]
+    #[serde(default)]
+    pub loadouts: Vec<String>,
+    /// Station whose catalog applies, or the global catalog when absent.
+    pub station: Option<String>,
+    /// Whether the proposed work already carries exposure.
+    #[map(default)]
+    #[serde(default)]
+    pub exposed: bool,
+}
 
 /// `GET /v1/user/roster/{kind}`: the records of one kind, each with its definition as `D`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
