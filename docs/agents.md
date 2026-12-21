@@ -1491,12 +1491,28 @@ loadouts = ["read-only", "review-tools"]    # the entries its Agents may be assi
   only, so a Run in progress and its leases are untouched. The step runs once: the Registry keeps
   that it ran (the briefs and charges the Stations share once, and each Station's Missions once),
   so work a person creates afterwards with an Agent and no loadouts is never given the entry. A
-  charge kept in files by hand is not rewritten.
+  charge kept in files by hand is not rewritten. The shared pass reads the catalogs of every
+  Station scope before marking that part done, regardless of which Station starts first.
 - **A Run records what it was handed.** `loadouts` on a Run record is each entry's `id` and its
   `revision`, a digest of the servers, sandbox profile, accepted parts, overlays, secret names (never
   values) and `env` the Run was given. `ai6ctl missions show` prints a `LOADOUT` line for each beside
   the roster revision, and a later change to an entry does not rewrite it. A harness started again
   records the entries it was handed then.
+
+`ai6ctl loadouts list` reads the catalog, including entries in a Station scope. Use
+`ai6ctl loadouts show ID` to see its MCP grants, sandbox profile, overlays, secret reference names
+and scopes, and where it is used. Open Mission uses are visible to people who may read their
+Operation. Quartermaster's **Loadouts** page shows the same information. The Agent hub's
+**Loadout and MCP** tab lists the entries chosen for that persona's open charges and Missions,
+with links to their catalog pages.
+
+For a proposed Mission assignment, use `ai6ctl loadouts preview --agent A --operation O
+--loadout L` (repeat `--loadout` to combine several entries, add `--station S` to use that
+Station's catalog and `--exposed` when the work has already read untrusted input). The read-only
+preview applies the current clearance and Operation exposure policy to the catalog grants.
+It shows server names and tool exclusions, sandbox and overlays, and allowed secret references.
+It makes no tool call, leases no secret and does not start a harness. The preview of a charge
+reflects its harness and Station tools, which are supplied separately from Mission loadout tools.
 
 ### MCP servers and a sandbox profile
 

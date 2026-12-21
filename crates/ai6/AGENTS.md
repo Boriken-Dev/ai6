@@ -626,6 +626,7 @@ pub struct ExposureGate;     // clone-shared per Run: new(policy, inherited, &Ru
                              // take_changes()
 pub fn cable_source(sender: &str, limit: Limit) -> String;   // "cable:SENDER" cut to limit bytes
 pub fn tool_source(tool: &str, limit: Limit) -> String;      // "tool:NAME" cut to limit bytes
+pub fn brief_exposure(brief: &Brief, limits: &RunLimits) -> Vec<String>;  // sources the brief carries into its next Run
 
 // quarantine — when an Agent is stopped everywhere
 pub enum IncidentKind { Stall, Loop, Blown, Budget }
@@ -3875,6 +3876,7 @@ impl PromotionPolicy { pub fn due(&self, current: &str, ceiling: &str, counted: 
     pub round: u64 /* done / missions: a refused step is asked again when it grows */, pub reason: String }
 pub struct PromotionDefinition;   // [operation.ID.promotion.field] / ["00"]: missions,
                                   // max_failure_rate (0..=1), quiet_days, quiet_on = ["blown", ...]
+pub fn grant_is_backed(registry: &dyn ApprovalStore, grant: &ClearanceGrant, now: f64) -> std::io::Result<bool>; // the spent promotion approval backs a raise
 
 #[non_exhaustive] pub struct ClearanceGrant { pub agent: String, pub operation: String,
     pub clearance: String, pub signer: String, pub at: f64, pub expires_at: Option<f64>,
@@ -5465,6 +5467,15 @@ Browser keys are paired to an active sign-in by `AccessTokenStore::pair_browser_
 renewal and revocation.
 
 ## Q Branch loadouts (`ai6::directorates::q`)
+
+The public catalog projections in `ai6::wire::quartermaster` derive Guatiao and serde. `LoadoutsListing`
+contains `loadouts: Vec<LoadoutEntry>` and `uses: Vec<LoadoutUse>`; an entry has its `id`, optional
+`station`, record `revision` and `equipment: LoadoutEquipment` (MCP grants and denied tools, sandbox,
+overlays and secret reference scopes). `LoadoutEquipment::describe(&LoadoutCatalog, &Loadout)`
+projects the declaration without reading secret values. A use names its charge, Mission, role or
+assistant settings and chosen entries, with an optional `LoadoutPreview` of the assignment's
+catalog scope, effective clearance, exposure and equipment. `LoadoutPreviewAsk` names the Agent,
+Operation, entries, optional Station and exposure for a proposed assignment.
 
 ```rust
 #[non_exhaustive]
