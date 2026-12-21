@@ -483,11 +483,11 @@ A charge's tools are its scope's, and their rules are Station code:
   ([Reports](reports.md#what-files-them)): one Report per subject, and a notice about a condition
   AI6 tracks closes itself when it clears.
 - **The Station charge's tools**, on a Station's charge: `station_report`, `file_report`,
-  `tidy_safe_house`, `provision_theater`, `surrender_claim` and `answer_request`, each call checking
+  `tidy_safe_house`, `provision_theater`, `restart_source`, `surrender_claim` and `answer_request`, each call checking
   that this Station still runs the charge ([Stations](stations.md#chief-of-station)), and
   `host_exec`, `host_read`, `host_write`, `host_list` and `host_terminal`, with which it acts on its
-  own host and on the Theaters it manages to keep them working
-  ([Stations](stations.md#the-station-charge-acts-on-its-host-and-its-theaters)).
+  own host and on the Theaters it manages to keep them working, and heals its Station with them
+  ([Stations](stations.md#the-station-charge-acts-on-its-host-and-its-theaters), [healing](stations.md#healing)).
 - **The Operation charge's tools**, on an Operation's charge: `operation_missions`, `mission_detail`,
   `deliverables`, `deliverable_probe`, `verify_mission`, `redispatch` and `propose_mission`
   ([below](#deciding-missions)), the read-only tools of [Reading the Operation](#reading-the-operation),
@@ -557,7 +557,7 @@ the charge's lease. A Mission outside the charge's scope answers as one that doe
 | `wake_charge` | Wakes another charge, with an optional note | any | Operations whose Missions it holds | Stations that hold its Missions, with no note or an AI6 code only |
 | `notify_person` | Files a Report in the charge's scope for a person, saying what it found, did and could not do | yes | yes | yes |
 | `verify_mission`, `redispatch` | Decide a Mission waiting for its outcome | any Operation | never | its Operation |
-| `station_host_status`, `station_host_logs`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal`, `station_repair` | Read, run a command on, read, write and list files on, drive a terminal on, or repair another Station's host through its node, or (`station_host_*` with `theater`) do the same on a Theater that Station manages, each audited first as `charge:m` with the Station and the Theater named and judged by the repair profile in force ([M on every Station and Theater](stations.md#m-on-every-station-and-theater)); a verb the profile holds files a request, and M is woken `repair_decided:<request>` | yes | never | never |
+| `station_heal`, `station_host_status`, `station_host_logs`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal`, `station_repair` | Heal a dark Station (status, log, restart, then a rollback to the release before when it does not check in within `[node] health_wait`, each step audited and one Report that closes itself when the Station checks in, see [Healing](stations.md#healing)); read, run a command on, read, write and list files on, drive a terminal on, or repair another Station's host through its node, or (`station_host_*` with `theater`) do the same on a Theater that Station manages, each audited first as `charge:m` with the Station and the Theater named and judged by the repair profile in force ([M on every Station and Theater](stations.md#m-on-every-station-and-theater)); a verb the profile holds files a request, and M is woken `repair_decided:<request>` | yes | never | never |
 
 Outcomes are an Operation's: its 00 is the first to verify its own Missions. A Station's charge
 decides none, and a `settle_mission` on a Mission waiting for its outcome is refused; with no

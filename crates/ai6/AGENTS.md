@@ -2689,6 +2689,15 @@ a grant among `exec`, `shell`, `session`, `forward.connect`, `forward.listen`, `
 Station and arguments decided on); `decide_repair_request` returns `Decided::OwnRequest` for the asker); a request lasts `[node] repair_request_life` (24 h). M's tools `station_host_status`, `station_host_logs`, `station_host_exec` and
 `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal` (each, and `station_host_exec`, takes `theater` for a Theater the Station manages) and `station_repair` are in M's charge only (`AreaDesk::host` for the node's verbs; `AreaDesk::host_act((station, theater), &HostAct, reason, request)` for the file, terminal and Theater acts: the Station must be in the Registry's check-ins and the Theater declared by that Station's configuration (`LiveConfig::theater_of`), else `unknown Station` / `unknown Theater`; the way there is `HostRun::client`; the verb is judged by `judge_station_repair` (`RepairFacts::VERBS` now has 13: `terminal`) through `head_of_station::perform`, the one function the Station's charge uses too, and audited as `charge:m` with `station=` and `theater=`); the Headquarters Station's worker answers people's relayed `HostRequest`s
 (`GET /v1/station/host/next`, `POST /v1/station/host/{id}/result`) with `HostService`.
+`station_heal {station, reason?}` (M's charge only; `AreaDesk::heal_station`, blocks up to `[node] health_wait` twice) heals a
+dark Station: `status` (a Station running and checking in is left alone), `logs`, `restart`, then a wait for a Registry check-in
+later than the one it began from, `rollback` (to the release before) and the same wait again. Each ask is `HostService::ask` as
+`charge:m` (audited `station.host.act`, judged by the repair profile; a held or refused step ends the heal with its request or
+rule), the heal adds `station.heal.begin` / `station.heal.end`, and the outcome is a Report of `ReportScope::M`, kind
+`station-dark` (`heal::KIND`), with an `evidence` link `dark:<station>:<seen>`. `charges::keep::close_healed(state)` closes each
+open one whose Station has a check-in newer than that `<seen>` as `no_action` by `charge:m` (`assessments::assess`); the heal
+calls it and the Headquarters scan of M's charge calls it every pass. Answers `{station, result: healthy|restarted|
+rolled_back{release}|dark{why}, steps, report}`.
 With every feature on, a build that links `ai6` into a `cdylib` (the provider crates, which unify with `ai6`'s features in a
 workspace build and as dev-dependencies of `ai6`) carries bohio's `guatiao-source-remote`, which exports `guatiao_declares`
 beside the provider's own, and fails to link with `multiple definition of guatiao_declares`; the `ai6` binary and the
@@ -7287,6 +7296,11 @@ Station reaches with `check = !apply`, only the steps its `requires`, `provision
 failed step's `detail` never carries what the command printed. An ephemeral template, a
 Theater made for a Mission and one without a transport are refused, and `apply` is refused
 while a Mission of this Station that is not over has the Theater in its launch record.
+`restart_source {source: "<operation>/<name>"}` (`head_of_station::Desk::restart_source`) asks the Source desk to poll a Source
+this Station polls at its next beat, whatever its interval, with its provider built afresh (`PollBoard::ask_restart`, spent by
+`take_restart` in `SourceDesk::run_with`), and waits `[scheduler] interval` plus `[sources] poll_deadline` for that poll. Audited
+first as `station.source.restart` by `charge:station:<id>`. Answers `{source, polled, failed?, last_ok?}` (`failed` is the
+provider's own text: data); a Source the board does not follow is refused naming the ones it does.
 `surrender_claim {mission, reason?}` gives up this Station's claim on a Mission of this Station
 whose Run is stalled (`quiet_secs` past the charge's `stall_after`, or Mission state `stalled`; a
 Mission that is `working` and quiet less long, one waiting on someone and one over are refused),

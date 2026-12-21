@@ -466,6 +466,46 @@ asked), a person decides it as they decide a repair, and the charge asks again w
 and the same arguments, which runs it once. A verb outside `host.permitted` is refused, naming the
 profile, its layer and the rule.
 
+
+### Healing
+
+A Station is kept working by two charges, each healing what it answers for. Each act is audited
+first, judged by the profile in force, and told to a person in a [Report](reports.md) that says what
+was done and what came of it.
+
+**A Station's charge heals its own Station.** It restarts a failing Source (`restart_source`), clears
+space (`tidy_safe_house`, and `host_exec` on `local`) and re-provisions a Theater (`provision_theater`
+with `apply`), looks again, and says what it did with `file_report`. A Source's or Tracker's provider is
+built afresh for each poll, so a restart has no process to stop: `restart_source { source:
+"<operation>/<name>" }` drops the wait to the Source's next poll (its interval, or a rate limit's
+delay) and answers whether that poll finished, what it failed with (the provider's words, as data)
+and when a poll last succeeded, waiting `[scheduler] interval` plus `[sources] poll_deadline` at most.
+It is audited first as `station.source.restart` by `charge:station:<id>`, and only a Source this
+Station polls (Headquarters polls them) is accepted; any other is refused with the Sources it
+polls. A Theater provider is built for each use too, so re-provisioning is its restart.
+
+**M heals a Station that went dark.** When a Station that checked in stops (`health`, flag
+`station-dark`), M calls `station_heal { station }`: it asks the Station's node for `status`, then
+`logs`, then `restart`, and looks at the Registry for a check-in later than the one the heal began
+from. A Station that does not check in within `[node] health_wait` is rolled back to the release
+before (`rollback`), and given the same wait again. Every ask is `station.host.act` by `charge:m`,
+judged by the repair profile (`status`, `logs`, `restart` and `rollback` run unattended under
+`default`), and the heal is bracketed by `station.heal.begin` and `station.heal.end`. A step the
+profile holds for a person files a request and ends the heal there; M is woken `repair_decided:<id>`
+and goes on with `station_repair`. A Station found running and checking in is left alone.
+
+Each outcome is a Report of M's scope, kind `station-dark`, tied to the check-in the heal began from
+(`evidence` link `dark:<station>:<seen>`): *restarted, and it checks in again*, *rolled back to
+`<release>`, and it checks in again*, or *is dark and is not healed* (critical), with the steps in
+order and the last lines of the Station's log as data. The Report closes itself, as `no_action` by
+`charge:m`, when the Station has checked in after that point: at once when the heal brought it back,
+and at M's next pass when it came back by itself later.
+
+**M's charge moves with Headquarters.** M's charge runs on the Headquarters Station only. When that
+Station dies, its lease runs out, another certified Station takes the Headquarters lease, and once
+M's own charge lease has lapsed that Station claims M's charge and resumes its Run, so the healing
+goes on from the new Headquarters.
+
 ### Safe-house hygiene: fixed limits
 
 Kept safe houses (the working directories of Missions that held work when they ended) grow
@@ -1271,7 +1311,7 @@ record names, with `--config` and the bootstrap file it runs with), not whicheve
 
 | Who | How |
 | --- | --- |
-| M | `station_host_status`, `station_host_logs`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal` and `station_repair` (restart, config-check, rollback, install), in M's charge only; a Station's or an Operation's charge has none of them ([M on every Station and Theater](#m-on-every-station-and-theater)) |
+| M | `station_heal` (status, log, restart and, failing that, rollback, with a Report), `station_host_status`, `station_host_logs`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal` and `station_repair` (restart, config-check, rollback, install), in M's charge only; a Station's or an Operation's charge has none of them ([M on every Station and Theater](#m-on-every-station-and-theater)) |
 | A person | `POST /v1/user/stations/{id}/host/status`, `/logs` and `/repair`, relayed to the active Headquarters Station as pairing is; `ai6ctl stations host ID status\|logs\|repair VERB\|requests\|decide REQUEST`; the Host tab of the Station's page in Outer Office |
 | Moneypenny | Nothing: she has no host tool, and none of these routes is offered to her; nothing runs in the background |
 
