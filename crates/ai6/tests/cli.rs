@@ -793,6 +793,137 @@ fn holding_text(directory: &std::path::Path, needle: &str) -> bool {
     })
 }
 
+/// A tree laid out as a package puts it: the program in `bin/`, the handler library in `lib/ai6/`,
+/// and a harness double, a program named `claude`, on a `PATH` of its own.
+struct Package {
+    root: tempfile::TempDir,
+    program: std::path::PathBuf,
+    path: std::ffi::OsString,
+}
+
+impl Package {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let (bin, library, harness) = (
+            root.path().join("bin"),
+            root.path().join("lib").join("ai6"),
+            root.path().join("harness"),
+        );
+        for directory in [&bin, &library, &harness] {
+            std::fs::create_dir_all(directory).unwrap();
+        }
+        let program = bin.join(format!("ai6{}", std::env::consts::EXE_SUFFIX));
+        std::fs::copy(env!("CARGO_BIN_EXE_ai6"), &program).unwrap();
+        let handler = built_plugin("ai6_agent_claude");
+        std::fs::copy(&handler, library.join(handler.file_name().unwrap())).unwrap();
+        // Any program file of the name is a harness found on the host.
+        let double = harness.join(format!("claude{}", std::env::consts::EXE_SUFFIX));
+        let current = std::env::current_exe().unwrap();
+        if std::fs::hard_link(&current, &double).is_err() {
+            std::fs::copy(&current, &double).unwrap();
+        }
+        let inherited = std::env::var_os("PATH").unwrap_or_default();
+        let path =
+            std::env::join_paths(std::iter::once(harness).chain(std::env::split_paths(&inherited)))
+                .unwrap();
+        Self {
+            root,
+            program,
+            path,
+        }
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(&self.program);
+        command.env_remove("AI6_CONFIG").env("PATH", &self.path);
+        command
+    }
+
+    /// Starts `ai6 serve` on a port of its own with no flag but the bootstrap file, and returns it
+    /// once the Station answers: it seeds before it listens.
+    fn serve(&self, file: &std::path::Path) -> (Running, serde_json::Value) {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let log = std::fs::File::create(self.root.path().join("serve.log")).unwrap();
+        let station = Running(
+            self.command()
+                .args(["serve", "--listen"])
+                .arg(format!("127.0.0.1:{port}"))
+                .arg("--config")
+                .arg(file)
+                .stdin(std::process::Stdio::null())
+                .stdout(log.try_clone().unwrap())
+                .stderr(log)
+                .spawn()
+                .expect("the AI6 command should start"),
+        );
+        let state = file.parent().unwrap().join("state");
+        let handlers = until("the Station to answer", || {
+            let token = std::fs::read_to_string(state.join("api-token")).ok()?;
+            ureq::get(format!("http://127.0.0.1:{port}/internal/agent-handlers"))
+                .header("Authorization", format!("Bearer {}", token.trim()))
+                .call()
+                .ok()?
+                .body_mut()
+                .read_json::<serde_json::Value>()
+                .ok()
+        });
+        (station, handlers)
+    }
+}
+
+/// The Agents and charges a provider holds, by key.
+fn seeded_records(location: &str) -> (Vec<String>, Vec<String>) {
+    use ai6::{ConfigProvider as _, ConfigRecord, ConfigScope};
+    let provider = ai6::SqlProvider::open(location).unwrap();
+    let keys = |record| {
+        provider
+            .definitions(record, &ConfigScope::Global)
+            .unwrap()
+            .records
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect::<Vec<_>>()
+    };
+    (keys(ConfigRecord::Agent), keys(ConfigRecord::Charge))
+}
+
+#[test]
+fn a_fresh_install_with_one_harness_loads_its_libraries_seeds_its_records_once_and_checks_clean() {
+    let package = Package::new();
+    let config = package.root.path().join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    let location = format!("sqlite:{}", config.join("ai6.db").display());
+    let file = bootstrap(&config, &format!("[provider]\nlocation = '{location}'\n"));
+
+    let (station, handlers) = package.serve(&file);
+    assert!(
+        text(&serde_json::to_vec(&handlers).unwrap()).contains("claude"),
+        "the library beside the program loaded with no path configured: {handlers}"
+    );
+    drop(station);
+    let (agents, charges) = seeded_records(&location);
+    assert_eq!(agents, ["007"]);
+    assert_eq!(charges, ["m", "station:*"]);
+    let log = std::fs::read_to_string(package.root.path().join("serve.log")).unwrap();
+    assert!(!log.contains("charge-missing"), "{log}");
+    let check = package
+        .command()
+        .args(["config", "check", "--config"])
+        .arg(&file)
+        .output()
+        .expect("the AI6 command should start");
+    assert!(check.status.success(), "{check:?}");
+
+    // A second start seeds nothing.
+    let (second, _) = package.serve(&file);
+    drop(second);
+    assert_eq!(seeded_records(&location), (agents, charges));
+}
+
 #[test]
 fn plugins_a_station_under_strict_loads_a_rebuilt_library_with_no_record_change() {
     let signed = Signed::new();

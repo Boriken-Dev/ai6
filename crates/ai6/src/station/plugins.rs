@@ -419,7 +419,10 @@ impl Plugins {
         register_builtins(&mut registry);
         let mut summary = PluginScanSummary {
             profile: ai6_diptel::word_of(&policy.profile),
-            scanned: paths.iter().map(|path| path.display().to_string()).collect(),
+            scanned: paths
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect(),
             policy_keys: plugin_scan_keys(policy),
             ..PluginScanSummary::default()
         };
@@ -703,6 +706,35 @@ impl Plugins {
     /// Returns the AgentHandler providers and their reported availability.
     pub fn handlers(&self) -> Vec<ProviderInfo> {
         providers(&self.registry, <dyn AgentHandler>::NAME)
+    }
+
+    /// The handler providers whose harness is found on this host, by provider ID: each one
+    /// available here that names the program it starts (`AgentHandler::program`) and whose
+    /// program is a file this process's `PATH` (or its own path) reaches. A handler that needs
+    /// configuration before it can be built, or names no program, is not one.
+    pub fn harnesses_found(&self) -> Vec<String> {
+        let environment = BTreeMap::new();
+        let mut found: Vec<String> = self
+            .handlers()
+            .into_iter()
+            .filter(|handler| handler.unavailable.is_none())
+            .filter(|handler| {
+                self.handler(&handler.id, None)
+                    .ok()
+                    .and_then(|built| built.program().ok().flatten())
+                    .is_some_and(|program| {
+                        crate::directorates::section_00::programs::find_program(
+                            &program,
+                            &environment,
+                        )
+                        .is_some()
+                    })
+            })
+            .map(|handler| handler.id)
+            .collect();
+        found.sort();
+        found.dedup();
+        found
     }
 
     /// Returns the terminal providers and their reported availability.

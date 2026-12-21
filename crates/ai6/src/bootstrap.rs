@@ -1078,8 +1078,32 @@ fn provider_location(
     }
     match dir {
         Some(dir) => Ok(dir.display().to_string()),
-        None => platform_config_dir().map(|dir| dir.display().to_string()),
+        None => platform_config_dir().map(|dir| fresh_location(&dir)),
     }
+}
+
+/// The file of a SQLite provider in the configuration directory of an install that has no
+/// bootstrap file.
+#[cfg(feature = "sqlite")]
+const FRESH_DATABASE: &str = "ai6.db";
+
+/// Where the provider is for an install with no bootstrap file: the configuration directory when it
+/// holds files of its own (a person keeps those by hand, and a directory takes no change), else a
+/// SQLite database in it, which a first start can write its seeded records to.
+#[cfg(feature = "sqlite")]
+fn fresh_location(dir: &Path) -> String {
+    let empty =
+        std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none()) || !dir.exists();
+    if empty || dir.join(FRESH_DATABASE).is_file() {
+        format!("sqlite:{}", dir.join(FRESH_DATABASE).display())
+    } else {
+        dir.display().to_string()
+    }
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn fresh_location(dir: &Path) -> String {
+    dir.display().to_string()
 }
 
 fn registry_location(
@@ -1856,6 +1880,34 @@ mod tests {
         format::read(Path::new("a.toml"), text).map_err(|error| error.to_string())
     }
 
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn an_install_with_no_bootstrap_file_keeps_its_records_in_a_database_unless_a_directory_has_files()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let fresh = root.path().join("fresh");
+        assert_eq!(
+            fresh_location(&fresh),
+            format!("sqlite:{}", fresh.join(FRESH_DATABASE).display()),
+            "a directory that is not there yet"
+        );
+        std::fs::create_dir_all(&fresh).unwrap();
+        assert!(
+            fresh_location(&fresh).starts_with("sqlite:"),
+            "an empty one"
+        );
+        std::fs::write(fresh.join(FRESH_DATABASE), b"").unwrap();
+        std::fs::write(fresh.join("agents.toml"), "[agent.007]\n").unwrap();
+        assert!(
+            fresh_location(&fresh).starts_with("sqlite:"),
+            "once the database is there it is the provider"
+        );
+        let kept = root.path().join("kept");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("agents.toml"), "[agent.007]\n").unwrap();
+        assert_eq!(fresh_location(&kept), kept.display().to_string());
+    }
+
     #[test]
     fn with_no_paths_the_programs_own_directories_are_scanned_and_a_set_path_replaces_them() {
         let root = tempfile::tempdir().unwrap();
@@ -1871,7 +1923,10 @@ mod tests {
         std::fs::create_dir_all(&library).unwrap();
         assert_eq!(
             PluginSettings::default_paths(Some(&program)),
-            [bin.clone(), bin.parent().unwrap().join(PluginSettings::LIBRARY_DIR)]
+            [
+                bin.clone(),
+                bin.parent().unwrap().join(PluginSettings::LIBRARY_DIR)
+            ]
         );
         assert!(PluginSettings::default_paths(None).is_empty());
         let set = PluginSettings {

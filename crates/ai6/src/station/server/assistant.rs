@@ -5957,7 +5957,11 @@ auth_token = { secret = "gateway-key" }
         use crate::directorates::m::config::ConfigProvider as _;
         let directory = tempfile::tempdir().unwrap();
         let mut state = crate::station::server::tests::test_state(directory.path(), "", AGENTS);
-        std::fs::write(directory.path().join("policies.toml"), "use = \"attended\"\n").unwrap();
+        std::fs::write(
+            directory.path().join("policies.toml"),
+            "use = \"attended\"\n",
+        )
+        .unwrap();
         let provider = crate::directorates::m::config::FileProvider::new(directory.path());
         let snapshot = provider.load("").unwrap();
         state.config = Arc::new(crate::station::server::reload::LiveConfig::new(

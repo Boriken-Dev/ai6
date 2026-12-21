@@ -33,6 +33,7 @@ pub mod retention;
 pub mod review;
 pub mod roster;
 pub mod scorecard;
+pub mod seeding;
 pub mod source_instance;
 pub mod stewardship;
 pub mod subtree;

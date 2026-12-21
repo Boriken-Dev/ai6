@@ -1262,7 +1262,51 @@ pub(crate) async fn put_record(
     require(&gateway, &person, &family, family.manage).await?;
     let source = source(&gateway)?;
     let target = target_of(record, &scope, &key);
-    let definition = restore_redacted(&source, record, &scope, &key, definition).await?;
+    let mut definition = restore_redacted(&source, record, &scope, &key, definition).await?;
+    // A new Operation that names no charge is given one, kept by an Agent that holds 00 on it; that
+    // needs the Operation's clearance ceiling to allow 00, which an Operation that says nothing of it
+    // is given. One that sets a lower ceiling keeps it, and is told it has no charge.
+    let mut seeding_notes = Vec::new();
+    let mut seeds_charge = false;
+    if record == ConfigRecord::Operation && matches!(scope, ai6::ConfigScope::Global) {
+        let (probe, probe_key) = (source.clone(), key.clone());
+        seeds_charge = tokio::task::spawn_blocking(move || {
+            let new = stored_record(
+                probe.as_ref(),
+                ConfigRecord::Operation,
+                &ai6::ConfigScope::Global,
+                &probe_key,
+            )?
+            .is_none();
+            Ok::<_, ai6::RosterError>(
+                new && ai6::directorates::m::seeding::operation_charge_wanted(
+                    probe.as_ref(),
+                    &probe_key,
+                )?,
+            )
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+        .unwrap_or(false);
+        if seeds_charge {
+            match definition.get_str("clearance") {
+                None => {
+                    definition.insert("clearance", "00");
+                    seeding_notes.push(
+                        "the Operation's clearance ceiling is 00, so the keeper of its charge can hold it"
+                            .to_owned(),
+                    );
+                }
+                Some("00") => {}
+                Some(ceiling) => {
+                    seeds_charge = false;
+                    seeding_notes.push(format!(
+                        "no charge was seeded: the Operation's clearance ceiling is {ceiling}, and the keeper of its charge must hold 00"
+                    ));
+                }
+            }
+        }
+    }
     if let Some(refused) = provider_refusal(&gateway, record, &definition).await? {
         audit(
             &gateway,
@@ -1421,16 +1465,33 @@ pub(crate) async fn put_record(
             .zip(definition.read::<AssistantSettings>().ok())
             .map(|(current, settings)| settings.redirects_from(&current))
             .unwrap_or_default();
+        // The Operation is stored; a charge that cannot be seeded fails nothing.
+        let seeded = if seeds_charge {
+            ai6::directorates::m::seeding::seed_operation_charge(source.as_ref(), &key)
+                .map_err(|error| {
+                    eprintln!(
+                        "universal-exports: the charge of Operation {key:?} was not seeded: {error}"
+                    );
+                })
+                .unwrap_or_default()
+        } else {
+            ai6::directorates::m::seeding::Seeded::default()
+        };
+        if !seeded.is_empty() {
+            changes.push(format!("seeded {}", seeded.target()));
+        }
         let ceilings = before
             .map(|before| ceiling_changes(before, roster_of(source.as_ref())))
             .unwrap_or_default();
         changes.extend(ceilings.iter().cloned());
-        Ok(Ok((revision, changes, ceilings)))
+        Ok(Ok((revision, changes, ceilings, seeded)))
     })
     .await
     .map_err(|_| ApiError::internal())?;
-    let (outcome, changes, ceilings) = match outcome {
-        Ok(Ok((revision, changes, ceilings))) => (Ok(Some(revision)), changes, ceilings),
+    let (outcome, changes, ceilings, seeded) = match outcome {
+        Ok(Ok((revision, changes, ceilings, seeded))) => {
+            (Ok(Some(revision)), changes, ceilings, seeded)
+        }
         Ok(Err(changed)) => {
             crate::inline_seal::revert(
                 &gateway,
@@ -1451,7 +1512,12 @@ pub(crate) async fn put_record(
                 &reverting_scope,
             )
             .await?;
-            (Err(error), Vec::new(), Vec::new())
+            (
+                Err(error),
+                Vec::new(),
+                Vec::new(),
+                ai6::directorates::m::seeding::Seeded::default(),
+            )
         }
     };
     let changes = if outcome.is_ok() {
@@ -1480,6 +1546,7 @@ pub(crate) async fn put_record(
         }
         let mut changes = changes;
         changes.extend(notes);
+        changes.extend(seeding_notes);
         changes
     } else {
         changes
@@ -1519,6 +1586,16 @@ pub(crate) async fn put_record(
         &ceilings,
     )
     .await?;
+    if !seeded.is_empty() {
+        audit(
+            &gateway,
+            &person,
+            ai6::directorates::m::seeding::SEEDED_RESOURCE,
+            ai6::directorates::m::seeding::SEEDED_ACTION,
+            &seeded.target(),
+        )
+        .await?;
+    }
     Ok(response)
 }
 
@@ -2630,6 +2707,108 @@ mod tests {
         .await;
         assert_eq!(refused.status(), StatusCode::CONFLICT);
         assert!(audits(&served, "roster.update").is_empty());
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn registering_an_operation_seeds_its_charge_with_a_keeper_that_holds_00_on_it_alone() {
+        use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        // A first start has seeded the Agent that keeps M and the Stations.
+        let seeded = ai6::directorates::m::seeding::seed_first_start(
+            source.as_ref(),
+            &["mock-agent".to_owned()],
+        )
+        .unwrap();
+        assert_eq!(seeded.agents, ["007"]);
+        let served = served_with_roster(ROLES, Some(source.clone())).await;
+
+        let register = |key: &'static str, body: serde_json::Value| {
+            let path = format!("roster/operations/{key}");
+            let served = &served;
+            async move {
+                call(
+                    served,
+                    &served.operator,
+                    reqwest::Method::PUT,
+                    &path,
+                    Some(body),
+                )
+                .await
+            }
+        };
+        let created = register("G", json!({})).await;
+        assert_eq!(created.status(), StatusCode::OK);
+        let created: serde_json::Value = created.json().await.unwrap();
+        assert!(
+            created["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|change| change.as_str().unwrap().starts_with("seeded agents 007-G")),
+            "{created}"
+        );
+        let roster = source.load("").unwrap().roster;
+        assert_eq!(roster.charges()["operation:G"].settings.agent, "007-G");
+        assert_eq!(roster.agent(Some("G"), "007-G").unwrap().clearance, "00");
+        assert!(roster.agent(None, "007").unwrap().clearance != "00");
+        assert_eq!(
+            source
+                .definitions(ConfigRecord::Operation, &ai6::ConfigScope::Global)
+                .unwrap()
+                .records[0]
+                .1
+                .get_str("clearance"),
+            Some("00"),
+            "an Operation that says nothing of its ceiling is given 00, which its keeper needs"
+        );
+        let seeded_rows = audits(&served, "config.seeded");
+        assert_eq!(seeded_rows.len(), 1, "{seeded_rows:?}");
+        assert_eq!(seeded_rows[0].target, "agents 007-G; charges operation:G");
+
+        // An Operation that names a lower ceiling keeps it and is told it has no charge.
+        let capped = register("H", json!({"clearance": "field"})).await;
+        assert_eq!(capped.status(), StatusCode::OK);
+        let capped: serde_json::Value = capped.json().await.unwrap();
+        assert!(
+            capped["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|change| change.as_str().unwrap().contains("no charge was seeded")),
+            "{capped}"
+        );
+        let roster = source.load("").unwrap().roster;
+        assert!(!roster.charges().contains_key("operation:H"));
+        assert!(roster.agent(Some("H"), "007-G").is_err());
+
+        // Editing the Operation again seeds nothing: only a registration does.
+        let edited = register("G", json!({"description": "again"})).await;
+        assert_eq!(edited.status(), StatusCode::OK);
+        assert_eq!(audits(&served, "config.seeded").len(), 1);
+
+        // Deleting the charge is the way to go without one: it is not seeded back.
+        source
+            .remove(
+                ConfigRecord::Charge,
+                &ai6::ConfigScope::Global,
+                "operation:G",
+            )
+            .unwrap();
+        let again = register("G", json!({"description": "once more"})).await;
+        assert_eq!(again.status(), StatusCode::OK);
+        assert_eq!(audits(&served, "config.seeded").len(), 1);
+        assert!(
+            !source
+                .load("")
+                .unwrap()
+                .roster
+                .charges()
+                .contains_key("operation:G")
+        );
     }
 
     #[cfg(feature = "cli")]

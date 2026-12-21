@@ -239,6 +239,7 @@ dependencies = [
  "agentic-host-qemu",
  "agentic-host-wsl",
  "agentic-peer",
+ "ai6-agent-claude",
  "ai6-api",
  "ai6-diptel",
  "ai6-safehouse-git",

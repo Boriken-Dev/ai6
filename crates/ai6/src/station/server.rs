@@ -1022,7 +1022,7 @@ where
         )
     })?;
     reload::log_record_notes(&snapshot);
-    let started = snapshot.clone();
+    let mut started = snapshot.clone();
     let runtime_base = reload::RuntimeParts {
         station: config.station.clone(),
         watchdog: config.watchdog.clone(),
@@ -1095,7 +1095,7 @@ where
     }
     let cable_config = snapshot.settings.cables.clone();
     let provider_loadouts = snapshot.settings.loadouts.clone();
-    let roster = snapshot.roster;
+    let mut roster = snapshot.roster;
     let extra_theaters = config.station.extra_theaters.clone();
     let mut theaters = snapshot.settings.theaters;
     for theater in std::mem::take(&mut config.station.extra_theaters) {
@@ -1203,6 +1203,38 @@ where
             .station_nodes(Arc::new(nodes)),
     );
     plugins::log_scan_details(plugins.scan_summary());
+    // A fresh install is given an Agent for each harness found and the charges M and every
+    // Station need, once, so one logged-in harness is all it takes.
+    match crate::directorates::m::seeding::seed_first_start(
+        config_source.as_ref(),
+        &plugins.harnesses_found(),
+    ) {
+        Ok(seeded) if !seeded.is_empty() => {
+            tracing::info!("first start: seeded {}", seeded.target());
+            if let Err(error) = seeded.audit(intake.as_ref(), &station_id) {
+                tracing::error!(%error, "the audit row of the first-start seeding was not written");
+            }
+            match config_source.load_degraded(&station_id) {
+                Ok(reloaded) => {
+                    started = reloaded.clone();
+                    roster = reloaded.roster;
+                }
+                Err(error) => {
+                    tracing::error!(%error, "the seeded configuration could not be read");
+                }
+            }
+        }
+        Ok(_) => {
+            if roster.agent_ids().next().is_none() && !plugins.harnesses_found().is_empty() {
+                tracing::info!(
+                    "first start: a harness was found and no Agent is configured, and the configuration \
+                     provider takes no changes (a directory), so none was seeded: add an Agent, or point \
+                     `[provider] location` at a `sqlite:` file to have one written"
+                );
+            }
+        }
+        Err(error) => tracing::warn!(%error, "first-start seeding wrote nothing"),
+    }
     for refused in config.station.credentials.check_providers(&plugins) {
         tracing::info!("{refused}");
     }
