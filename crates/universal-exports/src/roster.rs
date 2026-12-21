@@ -4956,6 +4956,7 @@ mod tests {
         let install = Install::read(
             DEFAULT_REFUSING_A_PIN,
             "description = \"no rules\"\n",
+            "description = \"no rules\"\n",
             "# no limits\n",
         )
         .unwrap();

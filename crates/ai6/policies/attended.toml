@@ -1,0 +1,4 @@
+description = "Today's stricter choices, for a person who wants to be asked: the default profile, and Moneypenny refused beside Missions that run on her own host"
+
+[rules.facts]
+"assistant.beside_local_missions" = { expect = "equal", value = "false", on_unmet = "refuse", note = "Missions' Agents run on this Station's own host as the same OS user and can read her tokens and act as the person she serves" }

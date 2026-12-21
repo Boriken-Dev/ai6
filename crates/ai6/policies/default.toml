@@ -573,7 +573,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "assistant.runs_elevated_by_allowance" = { expect = "equal", value = "false", note = "this Station runs elevated, and assistant.allow_elevated lets Moneypenny's harness run on it" }
 "assistant.repositories_written_without_asking" = { expect = "items_equal", values = [], note = "Moneypenny commits a member's change to the repository without asking" }
 "assistant.without_tool_limit" = { expect = "items_equal", values = [], note = "a conversation with Moneypenny runs on an agent whose handler settings declare no limit on its tools, so what the agent offers its model, files and commands among them, is its own" }
-"assistant.beside_local_missions" = { expect = "equal", value = "false", on_unmet = "refuse", note = "Missions' Agents run on this Station's own host as the same OS user and can read her tokens and act as the person she serves" }
+"assistant.beside_local_missions" = { expect = "equal", value = "false", note = "Missions' Agents run on this Station's own host as the same OS user and can read her tokens and act as the person she serves" }
 "charge.keeper_clearance" = { expect = "one_of", values = ["00"], on_unmet = "refuse", note = "an Operation's charge decides whether the Operation's Missions are done and is kept by an Agent that holds 00" }
 "address.has_login" = { expect = "equal", value = "false", on_unmet = "refuse", note = "the URL embeds a login whose credential would be stored and logged unsealed" }
 "peer.pin_digest" = { expect = "one_of", values = ["sha256", "sha384", "sha512", "sha1"], on_unmet = "refuse", note = "an MD5 pin digest does not rule out another key" }

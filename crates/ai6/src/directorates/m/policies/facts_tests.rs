@@ -303,46 +303,37 @@ pub(super) fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
 pub(super) fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
     let (default, open) = judges();
 
-    // beside_local_missions
+    // beside_local_missions: `default` reports it with its reason and places her, `attended`
+    // refuses, `open` says nothing.
     let finding = default.judge_beside_local_missions(true).unwrap();
+    assert_eq!(finding.response, OnUnmet::Report);
+    let reported = finding.line();
+    assert!(
+        reported.contains("\"default\"") && reported.contains("assistant.beside_local_missions"),
+        "{reported}"
+    );
+    assert!(default.judge_beside_local_missions(false).is_none());
+    assert!(open.judge_beside_local_missions(true).is_none());
+    let attended = PolicyLayers::fresh()
+        .unwrap()
+        .with_record(PoliciesRecord {
+            using: "attended".to_owned(),
+            ..PoliciesRecord::default()
+        })
+        .unwrap()
+        .effective()
+        .unwrap();
+    assert_eq!(attended.name(), "attended");
+    let finding = attended.judge_beside_local_missions(true).unwrap();
     assert_eq!(finding.response, OnUnmet::Refuse);
     let refused = finding.refusal_line();
     assert!(
-        refused.contains("\"default\"")
+        refused.contains("\"attended\"")
             && refused.contains("(install)")
             && refused.contains("assistant.beside_local_missions"),
         "{refused}"
     );
-    assert!(open.judge_beside_local_missions(true).is_none());
-
-    // Report override allows placement and reports it.
-    let mut record = PoliciesRecord {
-        using: "report-beside".to_owned(),
-        ..PoliciesRecord::default()
-    };
-    let mut custom = PolicyRecord {
-        base: Some("default".to_owned()),
-        ..PolicyRecord::default()
-    };
-    custom.rules.insert(
-        "facts".to_owned(),
-        BTreeMap::from([(
-            "assistant.beside_local_missions".to_owned(),
-            PolicyRule {
-                value: Some("false".to_owned()),
-                on_unmet: Some(OnUnmet::Report),
-                ..PolicyRule::new(RuleKind::Equal)
-            },
-        )]),
-    );
-    record.policy.insert("report-beside".to_owned(), custom);
-    let report_policy = PolicyLayers::new(Install::shipped().unwrap().clone(), None, record)
-        .unwrap()
-        .effective()
-        .unwrap();
-    let reported = report_policy.judge_beside_local_missions(true).unwrap();
-    assert_eq!(reported.response, OnUnmet::Report);
-    assert_eq!(reported.layer, "record");
+    assert!(attended.judge_beside_local_missions(false).is_none());
 
     // charge.keeper_clearance
     let charge_err = default

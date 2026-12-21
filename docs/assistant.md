@@ -222,14 +222,17 @@ refuses every assistant message unless the roster's `[assistant]` sets `allow_el
 true`. The Station logs the setting at information level and includes it at check-in
 (`assistant_weakened`). A conversation running on an elevated Station shows a risk status badge.
 
-A Station that also runs Missions on its own host refuses her too: it has the `execution` role and an
+A Station that also runs Missions on its own host is the one-host install: it has the `execution` role and an
 Operation whose Theater is reached with local access. Nothing separates them: they run as the same OS
 user as her harness, and its environment holds `AI6_MONEYPENNY_MCP_TOKEN` and, with Cable grants,
 `AI6_ASSISTANT_CABLE_MCP_TOKEN`. A command in such a Mission can read them (`/proc/PID/environ` on
 Linux, the process's memory on Windows; both reproduced with a throwaway process under one user) and
-reach what her tools reach, as the person she serves. So run her on a Station that takes no such
-Mission. The refusal is logged when the Station starts and is the answer to each message. Setting
-`allow_beside_local_missions = true` in `[assistant]` accepts it. The Station reports the setting at
+reach what her tools reach, as the person she serves. The `default` policy places her and reports it,
+with this reason, each time the Station starts, so a one-host install works as it is. The `attended`
+policy (`use = "attended"` in the `policies` record) refuses it instead: the refusal is logged when the
+Station starts and is the answer to each message, and she runs on a Station that takes no such
+Mission. A policy of the person's own chooses either through the rule
+`facts."assistant.beside_local_missions"` (`on_unmet = "refuse"` or `"report"`). The Station reports it at
 information level and at check-in. Conversations that run beside local Missions show a risk status badge. A Mission at `desk` clearance runs no command, but the check
 looks at what the Station can run, not at who runs there now.
 

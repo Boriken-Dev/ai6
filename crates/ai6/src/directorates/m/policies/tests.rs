@@ -323,7 +323,10 @@ fn new_places(findings: &Findings) -> Vec<String> {
 #[test]
 fn shipped_policies_bind_to_every_section() {
     let install = Install::shipped().unwrap();
-    assert_eq!(install.names().collect::<Vec<_>>(), ["default", "open"]);
+    assert_eq!(
+        install.names().collect::<Vec<_>>(),
+        ["attended", "default", "open"]
+    );
     // `new` binds every rule of every shipped policy and of the limits to the type of its section.
     let layers = PolicyLayers::fresh().unwrap();
     let effective = layers.effective().unwrap();
@@ -730,6 +733,7 @@ fn a_shipped_policy_at_a_more_specific_section_does_not_take_a_refused_limit_bac
         );
         let install = Install::read(
             &default,
+            include_str!("../../../../policies/attended.toml"),
             include_str!("../../../../policies/open.toml"),
             include_str!("../../../../policies/limits.toml"),
         )
@@ -804,6 +808,7 @@ fn open_pin_free(layers: &PolicyLayers) -> Findings {
 fn install_limits_hold_over_system_and_record() {
     let install = Install::read(
         include_str!("../../../../policies/default.toml"),
+        include_str!("../../../../policies/attended.toml"),
         include_str!("../../../../policies/open.toml"),
         "[limits.station.\"peers.pin\"]\nexpect = \"equal\"\nvalue = \"true\"\non_unmet = \"refuse\"\n",
     )

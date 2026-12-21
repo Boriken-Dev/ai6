@@ -43,6 +43,7 @@ pub const DEFAULT_POLICY: &str = "default";
 pub const SYSTEM_FILE_NAME: &str = "policies.cfg";
 
 const SHIPPED_DEFAULT: &str = include_str!("../../../policies/default.toml");
+const SHIPPED_ATTENDED: &str = include_str!("../../../policies/attended.toml");
 const SHIPPED_OPEN: &str = include_str!("../../../policies/open.toml");
 const SHIPPED_LIMITS: &str = include_str!("../../../policies/limits.toml");
 
@@ -406,7 +407,14 @@ impl Install {
     pub fn shipped() -> Result<&'static Install, PolicyError> {
         static SHIPPED: OnceLock<Result<Install, PolicyError>> = OnceLock::new();
         SHIPPED
-            .get_or_init(|| Self::read(SHIPPED_DEFAULT, SHIPPED_OPEN, SHIPPED_LIMITS))
+            .get_or_init(|| {
+                Self::read(
+                    SHIPPED_DEFAULT,
+                    SHIPPED_ATTENDED,
+                    SHIPPED_OPEN,
+                    SHIPPED_LIMITS,
+                )
+            })
             .as_ref()
             .map_err(Clone::clone)
     }
@@ -416,11 +424,20 @@ impl Install {
     /// # Errors
     ///
     /// A [`PolicyError::Document`] for a document that does not read.
-    pub fn read(default: &str, open: &str, limits: &str) -> Result<Install, PolicyError> {
+    pub fn read(
+        default: &str,
+        attended: &str,
+        open: &str,
+        limits: &str,
+    ) -> Result<Install, PolicyError> {
         let mut policies = BTreeMap::new();
         policies.insert(
             DEFAULT_POLICY.to_owned(),
             document::<PolicyRecord>("the shipped policy `default`", default)?,
+        );
+        policies.insert(
+            "attended".to_owned(),
+            document::<PolicyRecord>("the shipped policy `attended`", attended)?,
         );
         policies.insert(
             "open".to_owned(),

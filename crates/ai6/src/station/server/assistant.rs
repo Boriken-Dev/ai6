@@ -33,7 +33,7 @@
 //! A Station running elevated (root, or an administrator's elevated token) refuses every job
 //! unless the roster's `assistant.allow_elevated` is set, which is reported each time a
 //! harness starts. A Station that also runs Missions on its own host judges
-//! `facts.assistant.beside_local_missions` against the effective policy (refused by default).
+//! `facts.assistant.beside_local_missions` against the effective policy (reported by `default`, refused by `attended`).
 
 mod relay;
 mod skills;
@@ -5870,10 +5870,51 @@ auth_token = { secret = "gateway-key" }
         until(|| !area.exists()).await;
     }
 
-    #[tokio::test]
-    async fn a_station_running_missions_on_its_own_host_refuses_her_unless_consented() {
-        let fixture = fixture(true, IDLE);
+    /// What `check_beside_missions` answers, and what it logs, for a Station whose Missions run on
+    /// its own host under `policies` (the text of its `policies` file; `None` is the shipped
+    /// `default`).
+    fn placed_beside_under(
+        fixture: &Fixture,
+        policies: Option<&str>,
+    ) -> (Result<(), String>, Vec<String>) {
+        use crate::directorates::m::config::ConfigProvider as _;
+        let directory = tempfile::tempdir().unwrap();
+        let mut state = fixture.desk.state.clone();
+        if let Some(text) = policies {
+            state = crate::station::server::tests::test_state(directory.path(), "", AGENTS);
+            std::fs::write(directory.path().join("policies.toml"), text).unwrap();
+            let provider = crate::directorates::m::config::FileProvider::new(directory.path());
+            let snapshot = provider.load("").unwrap();
+            let live = crate::station::server::reload::LiveConfig::new(
+                Arc::new(provider),
+                "",
+                snapshot,
+                Arc::new(
+                    crate::directorates::m::roster::Roster::read_dir(directory.path()).unwrap(),
+                ),
+                None,
+            );
+            state.config = Arc::new(live);
+        }
+        let logs = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let sink = logs.clone();
         let mut desk = Desk::new(
+            state,
+            fixture.desk.harness.clone(),
+            Arc::new(|_, _| {}),
+            "https://unused.example/mcp".to_owned(),
+        )
+        .with_beside_missions(true);
+        desk.log = Arc::new(move |line| sink.lock().unwrap().push(line.to_owned()));
+        let answer = desk.check_beside_missions();
+        let logged = logs.lock().unwrap().clone();
+        (answer, logged)
+    }
+
+    #[tokio::test]
+    async fn a_station_running_missions_on_its_own_host_reports_it_and_attended_refuses_her() {
+        let fixture = fixture(true, IDLE);
+        let desk = Desk::new(
             fixture.desk.state.clone(),
             fixture.desk.harness.clone(),
             Arc::new(|_, _| {}),
@@ -5883,72 +5924,50 @@ auth_token = { secret = "gateway-key" }
             (desk.beside_missions)(),
             "by default a Station has the execution role and a local Theater"
         );
-        desk = desk.with_beside_missions(true);
-        let refused = desk.check_beside_missions().unwrap_err();
+        let (answer, logged) = placed_beside_under(&fixture, None);
+        assert!(answer.is_ok(), "`default` places her: {answer:?}");
+        assert!(
+            logged.iter().any(|line| line.contains("\"default\"")
+                && line.contains("assistant.beside_local_missions")
+                && line.contains("read her tokens")),
+            "and reports it with the reason: {logged:?}"
+        );
+        let (answer, _) = placed_beside_under(&fixture, Some("use = \"attended\"\n"));
+        let refused = answer.unwrap_err();
         assert!(
             refused.contains("read her tokens")
                 && refused.contains("assistant.beside_local_missions")
+                && refused.contains("\"attended\"")
                 && refused.contains("(install)"),
             "{refused}"
         );
+        let (answer, logged) = placed_beside_under(&fixture, Some("use = \"open\"\n"));
+        assert!(answer.is_ok() && logged.is_empty(), "{answer:?} {logged:?}");
 
         let mut control = fixture.desk.state.clone();
         control.station = crate::station::server::StationConfig::builder()
             .roles([crate::station::server::StationRole::Control])
             .build();
         assert!(!runs_local_missions(&control), "no Mission is placed here");
-
-        use crate::directorates::m::config::ConfigProvider as _;
-        let allowed_dir = tempfile::tempdir().unwrap();
-        let allowed_state =
-            crate::station::server::tests::test_state(allowed_dir.path(), "", AGENTS);
-        std::fs::write(
-            allowed_dir.path().join("policies.toml"),
-            "use = \"report\"\n[policy.report]\nfrom = \"default\"\n[policy.report.rules.facts]\n\"assistant.beside_local_missions\" = { expect = \"equal\", value = \"false\", on_unmet = \"report\" }\n",
-        )
-        .unwrap();
-        let snapshot = crate::directorates::m::config::FileProvider::new(allowed_dir.path())
-            .load("")
-            .unwrap();
-        let mut allowed_live = crate::station::server::reload::LiveConfig::new(
-            std::sync::Arc::new(crate::directorates::m::config::FileProvider::new(
-                allowed_dir.path(),
-            )),
-            "",
-            snapshot,
-            std::sync::Arc::new(
-                crate::directorates::m::roster::Roster::read_dir(allowed_dir.path()).unwrap(),
-            ),
-            None,
-        );
-        let _ = &mut allowed_live;
-        let allowed_logs = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let mut allowed_state_with_policy = allowed_state;
-        allowed_state_with_policy.config = std::sync::Arc::new(allowed_live);
-        let logs_sink = allowed_logs.clone();
-        let mut allowed_desk = Desk::new(
-            allowed_state_with_policy,
-            fixture.desk.harness.clone(),
-            Arc::new(|_, _| {}),
-            "https://unused.example/mcp".to_owned(),
-        )
-        .with_beside_missions(true);
-        allowed_desk.log = Arc::new(move |line| logs_sink.lock().unwrap().push(line.to_owned()));
-        assert!(allowed_desk.check_beside_missions().is_ok());
-        assert!(
-            allowed_logs
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|line| line.contains("assistant.beside_local_missions")),
-            "a report rule allows placement and reports it: {:?}",
-            *allowed_logs.lock().unwrap()
-        );
     }
 
     #[tokio::test]
     async fn a_refused_job_starts_no_harness_and_says_why() {
         let mut fixture = fixture(true, IDLE);
+        use crate::directorates::m::config::ConfigProvider as _;
+        let directory = tempfile::tempdir().unwrap();
+        let mut state = crate::station::server::tests::test_state(directory.path(), "", AGENTS);
+        std::fs::write(directory.path().join("policies.toml"), "use = \"attended\"\n").unwrap();
+        let provider = crate::directorates::m::config::FileProvider::new(directory.path());
+        let snapshot = provider.load("").unwrap();
+        state.config = Arc::new(crate::station::server::reload::LiveConfig::new(
+            Arc::new(provider),
+            "",
+            snapshot,
+            Arc::new(crate::directorates::m::roster::Roster::read_dir(directory.path()).unwrap()),
+            None,
+        ));
+        fixture.desk_mut().state = state;
         fixture.desk_mut().beside_missions = Arc::new(|| true);
         fixture.desk.handle(job("c-beside", "hello")).await;
         let rejected = fixture
@@ -5962,65 +5981,6 @@ auth_token = { secret = "gateway-key" }
             .expect("the person is told");
         assert!(rejected.contains("read her tokens"), "{rejected}");
         assert!(fixture.asked.lock().unwrap().starts.is_empty());
-    }
-
-    #[test]
-    fn moneypenny_beside_local_missions_is_refused_by_default_and_reported_under_a_report_rule() {
-        let fixture = fixture(true, IDLE);
-        let desk = Desk::new(
-            fixture.desk.state.clone(),
-            fixture.desk.harness.clone(),
-            Arc::new(|_, _| {}),
-            "https://unused.example/mcp".to_owned(),
-        )
-        .with_beside_missions(true);
-        let refused = desk.check_beside_missions().unwrap_err();
-        assert!(
-            refused.contains("\"default\"")
-                && refused.contains("(install)")
-                && refused.contains("assistant.beside_local_missions"),
-            "default policy refusal must name policy, layer, and rule: {refused}"
-        );
-
-        use crate::directorates::m::config::ConfigProvider as _;
-        let report_dir = tempfile::tempdir().unwrap();
-        let mut state = crate::station::server::tests::test_state(report_dir.path(), "", AGENTS);
-        std::fs::write(
-            report_dir.path().join("policies.toml"),
-            "use = \"report\"\n\
-             [policy.report]\n\
-             from = \"default\"\n\
-             [policy.report.rules.facts]\n\
-             \"assistant.beside_local_missions\" = { expect = \"equal\", value = \"false\", on_unmet = \"report\" }\n",
-        )
-        .unwrap();
-        let provider = crate::directorates::m::config::FileProvider::new(report_dir.path());
-        let snapshot = provider.load("").unwrap();
-        let live = crate::station::server::reload::LiveConfig::new(
-            Arc::new(provider),
-            "",
-            snapshot,
-            Arc::new(crate::directorates::m::roster::Roster::read_dir(report_dir.path()).unwrap()),
-            None,
-        );
-        state.config = Arc::new(live);
-        let logs = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let logs_sink = logs.clone();
-        let mut report_desk = Desk::new(
-            state,
-            fixture.desk.harness.clone(),
-            Arc::new(|_, _| {}),
-            "https://unused.example/mcp".to_owned(),
-        )
-        .with_beside_missions(true);
-        report_desk.log = Arc::new(move |line| logs_sink.lock().unwrap().push(line.to_owned()));
-        assert!(report_desk.check_beside_missions().is_ok());
-        let recorded = logs.lock().unwrap();
-        assert!(
-            recorded.iter().any(|line| line.contains("\"report\"")
-                && line.contains("assistant.beside_local_missions")),
-            "expected report finding logged: {recorded:?}"
-        );
     }
 
     #[tokio::test]
