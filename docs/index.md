@@ -37,9 +37,10 @@ A fresh install needs one harness logged in on the machine, and nothing else con
   those Agents, so M and the Station are kept and no Mission is refused for want of a
   [charge](charges.md); `ai6 config check` has no `charge-missing` to report.
 - Registering an Operation that has no charge writes `operation:<code>`, kept by an Agent made from the
-  first one that holds `00` on that Operation alone. A new Operation that sets no `clearance` ceiling is
-  given `00`, which its keeper needs; one that sets a lower ceiling keeps it and is told it has no
-  charge. Deleting the charge record is how to go without one.
+  first one that holds `00` on that Operation alone. A new root Operation that sets no `clearance`
+  ceiling is given `00`, which its keeper needs; one that sets a lower ceiling keeps it and is told it
+  has no charge. A child that sets none keeps its parent's ceiling, which may be locked, and is given
+  a charge only when that ceiling is `00`. Deleting the charge record is how to go without one.
 
 With no `ai6.cfg`, and a configuration directory that is empty, the provider is a SQLite file
 (`ai6.db`) in that directory, so there is a writer for the records above; a directory that already

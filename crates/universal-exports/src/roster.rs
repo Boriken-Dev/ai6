@@ -1264,13 +1264,16 @@ pub(crate) async fn put_record(
     let target = target_of(record, &scope, &key);
     let mut definition = restore_redacted(&source, record, &scope, &key, definition).await?;
     // A new Operation that names no charge is given one, kept by an Agent that holds 00 on it; that
-    // needs the Operation's clearance ceiling to allow 00, which an Operation that says nothing of it
-    // is given. One that sets a lower ceiling keeps it, and is told it has no charge.
+    // needs the Operation's clearance ceiling to allow 00, which a root Operation that says nothing
+    // of it is given. A child that says nothing takes its parent's ceiling, which may be locked, so
+    // it is never raised: it is seeded only when that ceiling is 00. One that sets a lower ceiling
+    // keeps it, and is told it has no charge.
     let mut seeding_notes = Vec::new();
     let mut seeds_charge = false;
     if record == ConfigRecord::Operation && matches!(scope, ai6::ConfigScope::Global) {
-        let (probe, probe_key) = (source.clone(), key.clone());
-        seeds_charge = tokio::task::spawn_blocking(move || {
+        let parent = definition.get_str("parent").map(str::to_owned);
+        let (probe, probe_key, probe_parent) = (source.clone(), key.clone(), parent.clone());
+        let (wanted, inherited) = tokio::task::spawn_blocking(move || {
             let new = stored_record(
                 probe.as_ref(),
                 ConfigRecord::Operation,
@@ -1278,27 +1281,51 @@ pub(crate) async fn put_record(
                 &probe_key,
             )?
             .is_none();
-            Ok::<_, ai6::RosterError>(
-                new && ai6::directorates::m::seeding::operation_charge_wanted(
+            let wanted = new
+                && ai6::directorates::m::seeding::operation_charge_wanted(
                     probe.as_ref(),
                     &probe_key,
-                )?,
-            )
+                )?;
+            let inherited = probe_parent.filter(|_| wanted).and_then(|parent| {
+                roster_of(probe.as_ref())?
+                    .operation(&parent)
+                    .ok()
+                    .map(|operation| operation.clearance.clone())
+            });
+            Ok::<_, ai6::RosterError>((wanted, inherited))
         })
         .await
         .map_err(|_| ApiError::internal())?
-        .unwrap_or(false);
+        .unwrap_or((false, None));
+        seeds_charge = wanted;
+        let inherits = definition
+            .get("inherit")
+            .and_then(|inherit| bool::try_from(inherit).ok())
+            != Some(false);
         if seeds_charge {
-            match definition.get_str("clearance") {
-                None => {
+            let taken = inherited.filter(|_| inherits);
+            match (definition.get_str("clearance"), &parent) {
+                (Some("00"), _) => {}
+                (None, None) => {
                     definition.insert("clearance", "00");
                     seeding_notes.push(
                         "the Operation's clearance ceiling is 00, so the keeper of its charge can hold it"
                             .to_owned(),
                     );
                 }
-                Some("00") => {}
-                Some(ceiling) => {
+                (None, Some(_)) if taken.as_deref() == Some("00") => {}
+                (None, Some(parent)) => {
+                    seeds_charge = false;
+                    seeding_notes.push(match taken {
+                        Some(ceiling) => format!(
+                            "no charge was seeded: the Operation takes the clearance ceiling {ceiling} from Operation {parent}, and the keeper of its charge must hold 00"
+                        ),
+                        None => format!(
+                            "no charge was seeded: the Operation takes no clearance ceiling of 00 from Operation {parent}, and the keeper of its charge must hold 00"
+                        ),
+                    });
+                }
+                (Some(ceiling), _) => {
                     seeds_charge = false;
                     seeding_notes.push(format!(
                         "no charge was seeded: the Operation's clearance ceiling is {ceiling}, and the keeper of its charge must hold 00"
@@ -2809,6 +2836,82 @@ mod tests {
                 .charges()
                 .contains_key("operation:G")
         );
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_child_operation_keeps_its_parents_ceiling_and_is_seeded_only_where_that_is_00() {
+        use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        ai6::directorates::m::seeding::seed_first_start(
+            source.as_ref(),
+            &["mock-agent".to_owned()],
+        )
+        .unwrap();
+        let served = served_with_roster(ROLES, Some(source.clone())).await;
+        let register = |key: &'static str, body: serde_json::Value| {
+            let path = format!("roster/operations/{key}");
+            let served = &served;
+            async move {
+                let response = call(
+                    served,
+                    &served.operator,
+                    reqwest::Method::PUT,
+                    &path,
+                    Some(body),
+                )
+                .await;
+                let status = response.status();
+                let body = response.text().await.unwrap();
+                assert_eq!(status, StatusCode::OK, "{key}: {body}");
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()
+            }
+        };
+        let says = |response: &serde_json::Value, words: &str| {
+            response["changes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|change| change.as_str().unwrap().contains(words))
+        };
+        let stored_clearance = |key: &str| {
+            source
+                .definitions(ConfigRecord::Operation, &ai6::ConfigScope::Global)
+                .unwrap()
+                .records
+                .into_iter()
+                .find(|(held, _)| held == key)
+                .unwrap()
+                .1
+                .get_str("clearance")
+                .map(str::to_owned)
+        };
+
+        // A parent that locks its ceiling below 00: its child that names none is registered under
+        // it, keeps it, and is told it has no charge.
+        register("P", json!({"clearance": "field", "locked": ["clearance"]})).await;
+        let child = register("C", json!({"parent": "P"})).await;
+        assert!(
+            says(&child, "takes the clearance ceiling field from Operation P"),
+            "{child}"
+        );
+        assert_eq!(stored_clearance("C"), None);
+        let roster = source.load("").unwrap().roster;
+        assert_eq!(roster.operation("C").unwrap().clearance, "field");
+        assert!(!roster.charges().contains_key("operation:C"));
+
+        // A root registered with no ceiling is given 00; its child takes that and is seeded with
+        // no ceiling of its own written.
+        register("G", json!({})).await;
+        let child = register("G1", json!({"parent": "G"})).await;
+        assert!(says(&child, "seeded agents 007-G1"), "{child}");
+        assert_eq!(stored_clearance("G1"), None);
+        let roster = source.load("").unwrap().roster;
+        assert_eq!(roster.charges()["operation:G1"].settings.agent, "007-G1");
+        assert_eq!(roster.agent(Some("G1"), "007-G1").unwrap().clearance, "00");
     }
 
     #[cfg(feature = "cli")]
