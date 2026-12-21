@@ -376,6 +376,14 @@ async fn m_charge_moves_to_the_station_that_takes_the_headquarters_lease() {
         .unwrap();
     charges::tend(&second, false, true).await;
     assert!(!second.charges.is_live("m"), "b is not Headquarters");
+    // a renews nothing meanwhile, so M's charge lease lapses; b still may not take it, since only
+    // the Headquarters Station keeps M's charge.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    charges::tend(&second, false, true).await;
+    assert!(
+        !second.charges.is_live("m"),
+        "a lapsed lease is not b's to take unless b is Headquarters"
+    );
 
     // a dies: it renews nothing, and its Headquarters lease runs out.
     charges::close_all(&first).await;
