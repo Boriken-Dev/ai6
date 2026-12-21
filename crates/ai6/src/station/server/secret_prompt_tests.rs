@@ -18,31 +18,31 @@ use crate::directorates::registry::runs::{NewRun, RunStatus, RunUpdate};
 use crate::station::limits::SecretPromptLimits;
 use crate::wire::secret_prompts::{AcpMessage, Capability, PromptKind};
 
-const RUN: &str = "run-1";
+pub(super) const RUN: &str = "run-1";
 
-struct Rig {
-    _directory: tempfile::TempDir,
-    registry: Arc<dyn RegistryBackend>,
-    gateway: Signer,
-    relay: Arc<PromptRelay>,
-    station_cert: StationCertificate,
-    trust: Arc<Trust>,
-    fence: u64,
-    clock: Arc<Mutex<f64>>,
+pub(super) struct Rig {
+    pub(super) _directory: tempfile::TempDir,
+    pub(super) registry: Arc<dyn RegistryBackend>,
+    pub(super) gateway: Signer,
+    pub(super) relay: Arc<PromptRelay>,
+    pub(super) station_cert: StationCertificate,
+    pub(super) trust: Arc<Trust>,
+    pub(super) fence: u64,
+    pub(super) clock: Arc<Mutex<f64>>,
 }
 
-fn real_now() -> f64 {
+pub(super) fn real_now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs_f64()
 }
 
-fn url(bytes: &[u8]) -> String {
+pub(super) fn url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-fn rig(limits: SecretPromptLimits) -> Rig {
+pub(super) fn rig(limits: SecretPromptLimits) -> Rig {
     let directory = tempfile::tempdir().unwrap();
     let registry: Arc<dyn RegistryBackend> = Arc::new(crate::FileRegistry::open(directory.path()));
     let opened = registry
@@ -98,7 +98,7 @@ fn rig(limits: SecretPromptLimits) -> Rig {
     }
 }
 
-fn quick() -> SecretPromptLimits {
+pub(super) fn quick() -> SecretPromptLimits {
     SecretPromptLimits {
         poll: crate::bounds::Seconds(Duration::from_millis(10)),
         ..SecretPromptLimits::default()
@@ -106,11 +106,11 @@ fn quick() -> SecretPromptLimits {
 }
 
 impl Rig {
-    fn now(&self) -> f64 {
+    pub(super) fn now(&self) -> f64 {
         *self.clock.lock().unwrap()
     }
 
-    fn chain(&self, person: &str, device: &PromptKey, lifetime: f64) -> DeviceChain {
+    pub(super) fn chain(&self, person: &str, device: &PromptKey, lifetime: f64) -> DeviceChain {
         let now = self.now();
         self.gateway
             .certify_device(person, device.public_key(), 1, (now - 1.0, now + lifetime))
@@ -118,7 +118,7 @@ impl Rig {
     }
 
     /// `person`'s device claims the Run, the way the gateway writes it.
-    fn claim(&self, person: &str, device: &PromptKey, capability: Capability) -> Holder {
+    pub(super) fn claim(&self, person: &str, device: &PromptKey, capability: Capability) -> Holder {
         let holder = Holder {
             person: person.to_owned(),
             chain: self.chain(person, device, 600.0),
@@ -138,7 +138,7 @@ impl Rig {
         holder
     }
 
-    fn end_run(&self) {
+    pub(super) fn end_run(&self) {
         self.registry
             .update_run(
                 RUN,
@@ -150,7 +150,7 @@ impl Rig {
     }
 
     /// The request the Station posted, once it has.
-    fn waiting(&self) -> String {
+    pub(super) fn waiting(&self) -> String {
         for _ in 0..500 {
             let waiting = prompts::list_prompts(self.registry.as_ref(), RUN, self.now()).unwrap();
             if let Some((request, _)) = waiting.into_iter().next() {
@@ -162,12 +162,18 @@ impl Rig {
     }
 
     /// What `device` answers `request` with.
-    fn answer(&self, device: &PromptKey, request: &str, text: &str) -> Answer {
+    pub(super) fn answer(&self, device: &PromptKey, request: &str, text: &str) -> Answer {
         self.answer_at(device, request, 1, text)
     }
 
     /// As [`answer`](Self::answer), made under claim generation `generation`.
-    fn answer_at(&self, device: &PromptKey, request: &str, generation: u64, text: &str) -> Answer {
+    pub(super) fn answer_at(
+        &self,
+        device: &PromptKey,
+        request: &str,
+        generation: u64,
+        text: &str,
+    ) -> Answer {
         let answer = AcpMessage::from_text(text).unwrap();
         let signature = device
             .sign(&prompt_answer_message(
@@ -202,7 +208,7 @@ impl Rig {
     }
 }
 
-fn both() -> Capability {
+pub(super) fn both() -> Capability {
     Capability {
         request: true,
         show: true,

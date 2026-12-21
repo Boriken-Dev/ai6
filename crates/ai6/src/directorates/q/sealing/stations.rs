@@ -306,7 +306,44 @@ impl StationIdentity {
     }
 }
 
+/// What a Station carries a Run's secret prompts with: its prompt key, the certificate that
+/// names it, and what it checks a claimant's device against.
+pub struct PromptParts {
+    /// The root and revocations this Station checks device certificates against.
+    pub trust: Arc<Trust>,
+    /// This Station's certificate, which names its prompt key.
+    pub certificate: StationCertificate,
+    /// The key the Station's prompts are bound with.
+    pub key: Arc<PromptKey>,
+}
+
 impl Vault {
+    /// The parts this Station carries a Run's secret prompts with, as they hold at `now`.
+    ///
+    /// # Errors
+    ///
+    /// Why not, in words to report: no prompt key, no certificate that holds now, or a
+    /// certificate that names no prompt key.
+    pub fn prompt_parts(&self, now: f64) -> Result<PromptParts, String> {
+        let key = self
+            .identity
+            .as_ref()
+            .and_then(|identity| identity.prompt_key())
+            .cloned()
+            .ok_or("this Station holds no prompt key")?;
+        let certificate = self.own_certificate(now)?;
+        if certificate.certificate.prompt.is_none() {
+            return Err("this Station's certificate names no prompt key: run `ai6 \
+                        secret-trust certify-station --prompt-key`"
+                .to_owned());
+        }
+        Ok(PromptParts {
+            trust: Arc::clone(&self.trust),
+            certificate,
+            key,
+        })
+    }
+
     /// Extracts [`SealingFacts`](crate::directorates::m::policies::facts::SealingFacts) from
     /// this vault's trust, own certificate status at `now`, and whether M's signer is in the
     /// Registry.

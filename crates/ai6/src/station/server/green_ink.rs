@@ -18,7 +18,8 @@ use super::{
     DaemonState, ResumeMission, publish_lifecycle, queue_event, resume_mission, sync_run_record,
 };
 use crate::directorates::m::approvals::{
-    ActionScope, GREEN_INK_REASON, GreenInkCoalesce, Requirement, StepRule, enact_on_expiry_refusal,
+    ActionScope, GREEN_INK_REASON, GreenInkCoalesce, Requirement, SECRET_USE, StepRule,
+    enact_on_expiry_refusal,
 };
 use crate::directorates::m::mission::{Mission, MissionState};
 use crate::directorates::registry::agent_records::AgentOutcome;
@@ -71,6 +72,36 @@ pub(super) struct AskPerson {
     pub(super) reason: String,
     pub(super) form: ApprovalForm,
     pub(super) idempotency_key: String,
+}
+
+/// The options of a `secret-use` request, by ID.
+const USE_ONCE: &str = "once";
+const USE_SESSION: &str = "session";
+
+/// What a Run's secret tool asks a person to allow.
+pub(super) struct UseAsked {
+    pub(super) operation: String,
+    pub(super) mission: String,
+    pub(super) run: String,
+    pub(super) agent: String,
+    /// The step as the Operation's policy and the person's list see it: a short description of
+    /// the action with the digest of the whole text.
+    pub(super) target: String,
+    /// The whole [`Approval`] as the person is shown it.
+    pub(super) reason: String,
+    /// How long the person has.
+    pub(super) wait: std::time::Duration,
+}
+
+/// What the person decided on a `secret-use` request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum UseDecision {
+    /// Allowed this once.
+    Once,
+    /// Allowed for the rest of the Run.
+    Session,
+    /// Refused, or not decided in time.
+    Refused,
 }
 
 /// What `request_approval` or `ask_person` answers.
@@ -239,6 +270,107 @@ impl Desk {
         );
         hold(state, &asked.mission);
         Ok(answer(&status))
+    }
+
+    /// Files a `secret-use` request: one use of a secret a person gave, shown to them whole, for
+    /// them to allow once, allow for the Run, or refuse. No class authorisation approves it, and
+    /// the Mission is not held: the Run is inside the tool call that asks, and the answer is read
+    /// back by [`Desk::secret_use_decision`], not sent to the Agent. Returns the request's ID.
+    ///
+    /// # Errors
+    ///
+    /// A message for the log: the Operation or Agent is not configured, the Operation denies or
+    /// does not govern the step, or the Registry could not record it.
+    pub(super) fn ask_secret_use(&self, asked: UseAsked) -> Result<String, String> {
+        let state = &self.state;
+        let now = state.clock.now() as f64;
+        let operation = state
+            .roster
+            .operation(&asked.operation)
+            .map_err(|_| "the Operation is not configured on this Station".to_owned())?;
+        let clearance = super::agents::effective(state, Some(&asked.operation), &asked.agent)
+            .map_err(|_| "the Agent is not configured for this Operation".to_owned())?
+            .clearance;
+        let (scope, _, _) = check_step(
+            &operation.green_ink,
+            &state.station.limits().approvals,
+            &clearance,
+            SECRET_USE,
+            &asked.target,
+        )?;
+        let request = ApprovalRequest::try_new(
+            &asked.operation,
+            MissionId::try_new(&asked.mission).map_err(|e| e.to_string())?,
+            RunId::try_new(&asked.run).map_err(|e| e.to_string())?,
+            &asked.agent,
+            scope,
+            asked.reason,
+            &format!("secret-use-{}", uuid::Uuid::new_v4().simple()),
+            &state.intake.limits().approvals,
+        )
+        .map_err(|e| e.to_string())?
+        .options(vec![
+            ApprovalOption::new(USE_ONCE, "Allow once", "", asked.target.clone()),
+            ApprovalOption::new(
+                USE_SESSION,
+                "Allow for this Run",
+                "The same action on the same secret is not asked again until the Run ends.",
+                asked.target,
+            ),
+        ])
+        // What the person does not decide in time is parked, never enacted: nothing here has a
+        // recommendation to enact.
+        .recommending(None, OnExpiry::Park)
+        .expiring(now, asked.wait);
+        let unavailable = |error: std::io::Error| format!("the request was not recorded: {error}");
+        request
+            .validate(&state.intake.limits().approvals)
+            .map_err(unavailable)?;
+        let (_, filed) = state
+            .intake
+            .file_approval(&request, false)
+            .map_err(unavailable)?;
+        if !filed {
+            return Err("the request was already filed".to_owned());
+        }
+        record_event(state, &request, "requested", &request.agent);
+        audit(
+            state,
+            "green_ink.requested",
+            &format!("agent:{}", request.agent),
+            &request,
+            now,
+        );
+        Ok(request.id)
+    }
+
+    /// What a person decided on `request_id` of `operation`, once they have or it ran out:
+    /// `None` while it waits. A decision read here is marked told, so the Agent is not sent it.
+    ///
+    /// # Errors
+    ///
+    /// The Registry could not be read.
+    pub(super) fn secret_use_decision(
+        &self,
+        operation: &str,
+        request_id: &str,
+    ) -> std::io::Result<Option<UseDecision>> {
+        let now = self.state.clock.now() as f64;
+        let Some(ApprovalStatus::Decided(approval)) =
+            self.state.intake.approval(operation, request_id, now)?
+        else {
+            return Ok(None);
+        };
+        if approval.notified_at.is_none() {
+            told(&self.state, &approval, now);
+        }
+        Ok(Some(
+            match (approval.decision, approval.option.as_deref()) {
+                (Decision::Approved, Some(USE_SESSION)) => UseDecision::Session,
+                (Decision::Approved, _) if approval.is_live(now) => UseDecision::Once,
+                _ => UseDecision::Refused,
+            },
+        ))
     }
 
     /// The Agent's answer to what a person said on a request. The request stays pending and the
@@ -1186,13 +1318,16 @@ pub(super) async fn deliver_decisions(state: &DaemonState) {
         else {
             continue;
         };
+        // A `secret-use` request is answered inside the tool call that asked, never by a message.
+        statuses.retain(|status| status.request().scope.kind != SECRET_USE);
         if settle_expired(state, &statuses, now) {
-            let Ok(settled) = state
+            let Ok(mut settled) = state
                 .intake
                 .mission_approvals(operation_id, mission_id, now)
             else {
                 continue;
             };
+            settled.retain(|status| status.request().scope.kind != SECRET_USE);
             statuses = settled;
         }
         let pending = statuses.iter().any(
@@ -2217,6 +2352,54 @@ mod tests {
 
     fn now(state: &DaemonState) -> f64 {
         state.clock.now() as f64
+    }
+
+    fn secret_use(mission_id: &str, run: &str) -> UseAsked {
+        UseAsked {
+            operation: "G".to_owned(),
+            mission: mission_id.to_owned(),
+            run: run.to_owned(),
+            agent: "007".to_owned(),
+            target: "run make deploy with $PW #0011223344556677".to_owned(),
+            reason: "Run make deploy\nwith the secret in $PW\n".to_owned(),
+            wait: Duration::from_secs(600),
+        }
+    }
+
+    #[test]
+    fn a_secret_use_waits_for_the_person_and_reads_back_only_their_word() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, mission_id) = station(root.path(), "secret-use");
+        let desk = Desk::new(state.clone());
+        let decide = |ruling: Ruling| {
+            let id = desk
+                .ask_secret_use(secret_use(&mission_id, "run-su"))
+                .expect("a secret use is filed");
+            // Filed, and waiting: no class authorisation answered it.
+            assert_eq!(desk.secret_use_decision("G", &id).unwrap(), None);
+            let status = state
+                .intake
+                .approval("G", &id, now(&state))
+                .unwrap()
+                .unwrap();
+            assert!(matches!(status, ApprovalStatus::Pending(_)));
+            assert_eq!(status.request().scope.kind, SECRET_USE);
+            state.intake.decide_approval("G", &id, &ruling).unwrap();
+            desk.secret_use_decision("G", &id).unwrap()
+        };
+        let at = now(&state);
+        assert_eq!(
+            decide(Ruling::approve("operator-m", at, at + 600.0).option(USE_ONCE)),
+            Some(UseDecision::Once)
+        );
+        assert_eq!(
+            decide(Ruling::approve("operator-m", at, at + 600.0).option(USE_SESSION)),
+            Some(UseDecision::Session)
+        );
+        assert_eq!(
+            decide(Ruling::reject("operator-m", at, None)),
+            Some(UseDecision::Refused)
+        );
     }
 
     fn recorded_about(request_id: &str) -> Vec<(String, String)> {

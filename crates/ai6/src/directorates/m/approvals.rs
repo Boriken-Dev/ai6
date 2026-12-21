@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::directorates::m::roster::ClearanceLevel;
 
 /// The kinds of step every Operation governs.
-pub const BUILTIN_KINDS: [&str; 9] = [
+pub const BUILTIN_KINDS: [&str; 10] = [
     "push",
     "merge",
     "release",
@@ -36,7 +36,13 @@ pub const BUILTIN_KINDS: [&str; 9] = [
     ISSUE_CLOSE,
     ISSUE_ASSIGN,
     ISSUE_COMMENT,
+    SECRET_USE,
 ];
+/// The kind of step that lets a secret a person gave an Agent be used: written to a file, put in
+/// a command's environment, or read from a command or the Station's environment to be shown. Its
+/// target is the whole action as the person is shown it, compared as exact text, and no class
+/// authorisation approves it.
+pub const SECRET_USE: &str = "secret-use";
 /// The kind a class authorisation names to approve an Agent's proposal to create issues, from
 /// an unexposed Run whose proposal has no findings; its target is the tracker instance.
 /// A proposal waits for a person otherwise, not for green ink, so it is not a governed step.
@@ -362,7 +368,7 @@ impl ActionScope {
         if self.kind != attempted.kind {
             return false;
         }
-        if self.kind == SAFE_HOUSE_DELETE {
+        if matches!(self.kind.as_str(), SAFE_HOUSE_DELETE | SECRET_USE) {
             return self.target == attempted.target;
         }
         if matches!(self.kind.as_str(), "push" | "delete") {
@@ -1214,6 +1220,25 @@ mod tests {
             GreenInkPolicy::default().requirement("field", &approved),
             Requirement::GreenInk
         );
+    }
+
+    #[test]
+    fn a_secret_use_covers_exactly_its_own_text_and_every_preset_asks() {
+        let approved = scope(SECRET_USE, "write a file #0a1b2c3d4e5f6071");
+        assert!(approved.covers(&scope(SECRET_USE, "write a file #0a1b2c3d4e5f6071")));
+        assert!(!approved.covers(&scope(SECRET_USE, "Write a file #0a1b2c3d4e5f6071")));
+        assert!(!approved.covers(&scope(SECRET_USE, "write a file #0a1b2c3d4e5f6072")));
+        assert!(!approved.covers(&scope("delete", "write a file #0a1b2c3d4e5f6071")));
+        for preset in [GreenInkPreset::Strict, GreenInkPreset::Licensed] {
+            let policy = GreenInkPolicy::preset(preset);
+            for clearance in ["field", "00"] {
+                assert_eq!(
+                    policy.requirement(clearance, &approved),
+                    Requirement::GreenInk,
+                    "{preset:?} {clearance}"
+                );
+            }
+        }
     }
 
     #[test]

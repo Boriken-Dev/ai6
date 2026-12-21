@@ -33,9 +33,11 @@ mod quota_tools;
 mod refusal;
 mod report_tools;
 mod resource_tools;
+mod secret_tools;
 mod triage_tools;
 
 pub(super) use self::quota_tools::QuotaDesk;
+pub(super) use self::secret_tools::SecretDesk;
 use super::charges::decide::DecisionDesk;
 use super::charges::keep::AreaDesk;
 use super::charges::triage::TriageDesk;
@@ -153,6 +155,9 @@ pub(super) struct Endpoint {
     quota_desk: Arc<OnceLock<QuotaDesk>>,
     area_desk: Arc<OnceLock<AreaDesk>>,
     triage_desk: Arc<OnceLock<TriageDesk>>,
+    secret_desk: Arc<OnceLock<SecretDesk>>,
+    /// The Run whose secret session this endpoint opened, ended when the endpoint is dropped.
+    secret_run: Option<String>,
     context_instructions: Arc<OnceLock<()>>,
     /// Tool calls the server has answered since it started, for whoever asks if a turn acted.
     answered: Arc<AtomicU64>,
@@ -199,6 +204,7 @@ impl Endpoint {
         let quota_desk = Arc::new(OnceLock::new());
         let area_desk = Arc::new(OnceLock::new());
         let triage_desk = Arc::new(OnceLock::new());
+        let secret_desk = Arc::new(OnceLock::new());
         let context_instructions = Arc::new(OnceLock::new());
         let answered = Arc::new(AtomicU64::new(0));
         let token = coqui_access_kit::secret::generate("").map_err(std::io::Error::other)?;
@@ -223,6 +229,7 @@ impl Endpoint {
                 let quota_desk = quota_desk.clone();
                 let area_desk = area_desk.clone();
                 let triage_desk = triage_desk.clone();
+                let secret_desk = secret_desk.clone();
                 let context_instructions = context_instructions.clone();
                 let identity = identity.clone();
                 let answered = answered.clone();
@@ -247,6 +254,7 @@ impl Endpoint {
                         quota_desk.clone(),
                         area_desk.clone(),
                         triage_desk.clone(),
+                        secret_desk.clone(),
                         context_instructions.clone(),
                     )
                     .counting(answered.clone()))
@@ -283,6 +291,8 @@ impl Endpoint {
             quota_desk,
             area_desk,
             triage_desk,
+            secret_desk,
+            secret_run: None,
             context_instructions,
             answered,
             exposure,
@@ -328,6 +338,12 @@ impl Endpoint {
     /// every other tool is refused. Open it before the harness connects.
     pub(super) fn open_triage_tools(&self, desk: TriageDesk) {
         let _ = self.triage_desk.set(desk);
+    }
+
+    /// Gives the Run the tools to ask a person for a secret and to use or show it without ever
+    /// holding it; their session opens when the Run is bound. Open it before the harness connects.
+    pub(super) fn open_secret_tools(&self, desk: SecretDesk) {
+        let _ = self.secret_desk.set(desk);
     }
 
     /// Lets the Run read its own account's quota; without it `check_quota` does not exist for
@@ -446,6 +462,14 @@ impl Endpoint {
         )
         .map_err(|_| crate::directorates::registry::cables::CableRelayError::InvalidRequest)?;
         self.relay.register_endpoint(endpoint.clone())?;
+        if let Some(desk) = self.secret_desk.get() {
+            match desk.attach(run_id.as_ref()) {
+                Ok(()) => self.secret_run = Some(run_id.to_string()),
+                Err(error) => {
+                    tracing::warn!(%error, "Run {run_id}: no secret tools");
+                }
+            }
+        }
         *self.principal.write().map_err(|_| {
             crate::directorates::registry::cables::CableRelayError::RegistryUnavailable
         })? = Some(principal);
@@ -469,6 +493,9 @@ impl Endpoint {
 
 impl Drop for Endpoint {
     fn drop(&mut self) {
+        if let (Some(desk), Some(run)) = (self.secret_desk.get(), &self.secret_run) {
+            desk.detach(run);
+        }
         if let Some(endpoint) = &self.registered {
             let _ = self.relay.unregister_endpoint(endpoint);
         }
@@ -2270,6 +2297,7 @@ impl CableTools {
         quota_desk: Arc<OnceLock<QuotaDesk>>,
         area_desk: Arc<OnceLock<AreaDesk>>,
         triage_desk: Arc<OnceLock<TriageDesk>>,
+        secret_desk: Arc<OnceLock<SecretDesk>>,
         context_instructions: Arc<OnceLock<()>>,
     ) -> Self {
         // The Station's own tools exist only for the Station's charge, and the issue tools
@@ -2396,6 +2424,11 @@ impl CableTools {
             } else {
                 Self::ask_router()
             };
+        }
+        if let Some(desk) = secret_desk.get() {
+            for route in desk.routes() {
+                tool_router.add_route(route);
+            }
         }
         Self {
             relay,

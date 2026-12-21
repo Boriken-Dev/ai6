@@ -76,6 +76,8 @@ mod runner_build_tests;
 #[cfg(test)]
 mod secret_prompt_tests;
 mod secret_prompts;
+#[cfg(all(test, feature = "cables-mcp"))]
+mod secret_run_tests;
 mod session_variables;
 mod settings_report;
 mod sign_in;
@@ -268,6 +270,9 @@ pub struct StationConfig {
     runner_pins: Option<(crate::PinSet, crate::PluginProfile)>,
     /// The `station` record's tables: what bounds and paces the Station's work.
     limits: Arc<StationLimits>,
+    /// What a Run's secret tools are set to: the crate's defaults unless a test says otherwise.
+    #[cfg(feature = "cables-mcp")]
+    secret_settings: Arc<coqui_acp_secrets::Settings>,
 }
 
 impl StationConfig {
@@ -279,6 +284,12 @@ impl StationConfig {
     /// The `station` record's tables the Station runs by.
     pub(crate) fn limits(&self) -> &StationLimits {
         &self.limits
+    }
+
+    /// What a Run's secret tools are set to.
+    #[cfg(feature = "cables-mcp")]
+    pub(crate) fn secret_settings(&self) -> &coqui_acp_secrets::Settings {
+        &self.secret_settings
     }
 
     /// The state directory: the one set with [`StationConfig::state_dir`], else the
@@ -318,6 +329,13 @@ impl StationConfigBuilder {
     #[cfg(test)]
     pub(crate) fn limits(mut self, limits: StationLimits) -> Self {
         self.0.limits = Arc::new(limits);
+        self
+    }
+
+    /// Opens a Run's secret tools by `settings` in place of the crate's defaults.
+    #[cfg(all(test, feature = "cables-mcp"))]
+    pub(crate) fn secret_settings(mut self, settings: coqui_acp_secrets::Settings) -> Self {
+        self.0.secret_settings = Arc::new(settings);
         self
     }
 }
@@ -530,6 +548,8 @@ impl Default for StationConfig {
             protected_paths: Vec::new(),
             runner_pins: None,
             limits: Arc::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_settings: Arc::default(),
         }
     }
 }
@@ -1376,6 +1396,8 @@ where
         station_id,
         ledgers: Arc::default(),
         fenced_noted: Arc::default(),
+        #[cfg(feature = "cables-mcp")]
+        secret_runs: Default::default(),
         hub: Arc::new(attach::LocalHub::new(
             config.station.limits().attach.clone(),
         )),
@@ -2192,6 +2214,9 @@ struct DaemonState {
     /// The Run fences already written to a Mission's timeline as lost, so a check-in that meets
     /// the same refusal again does not write it again.
     fenced_noted: Arc<Mutex<BTreeSet<(String, u64)>>>,
+    /// The Runs whose secret tools are open.
+    #[cfg(feature = "cables-mcp")]
+    secret_runs: Arc<secret_prompts::SecretRuns>,
 }
 
 impl DaemonState {
@@ -6777,6 +6802,21 @@ async fn start_mission(
         .map_err(|error| runtime_error(format!("Cable MCP listener failed: {error}")))?;
         endpoint.open_green_ink(green_ink::Desk::new(state.clone()));
         endpoint.open_issue_tools(issues::IssueDesk::new(state.clone()));
+        // A `field` or `00` Run is given the tools to ask for a secret; a `desk` Run, and one held
+        // to reading, gets none.
+        if secret_prompts::gets_secret_tools(&agent.clearance, held_to_reading)
+            && let Some(desk) = secret_prompts::desk_for(
+                &state,
+                secret_prompts::RunFacts {
+                    operation: operation_id.to_owned(),
+                    mission: mission.mission_id.to_string(),
+                    agent: agent.id.clone(),
+                    directory: std::path::PathBuf::from(&area.path),
+                },
+            )
+        {
+            endpoint.open_secret_tools(desk);
+        }
         if plan_stage {
             endpoint.open_plan_tools(review::PlanDesk::new(state.clone(), mission_id.clone()));
         }
@@ -8242,6 +8282,20 @@ async fn resume_mission(
         .map_err(|error| runtime_error(format!("Cable MCP listener failed: {error}")))?;
         endpoint.open_green_ink(green_ink::Desk::new(state.clone()));
         endpoint.open_issue_tools(issues::IssueDesk::new(state.clone()));
+        if secret_prompts::gets_secret_tools(&resume_agent.clearance, held_to_reading)
+            && let Some(agent_id) = mission.agent_id.clone()
+            && let Some(desk) = secret_prompts::desk_for(
+                &state,
+                secret_prompts::RunFacts {
+                    operation: operation_id.to_owned(),
+                    mission: mission.mission_id.to_string(),
+                    agent: agent_id,
+                    directory: std::path::PathBuf::from(&working_directory),
+                },
+            )
+        {
+            endpoint.open_secret_tools(desk);
+        }
         if plan_stage {
             endpoint.open_plan_tools(review::PlanDesk::new(state.clone(), mission_id.clone()));
         }
@@ -11629,6 +11683,8 @@ queue = 1
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
 
         let Json(briefs) = list_intake_briefs(State(state)).await.unwrap();
@@ -11804,6 +11860,8 @@ queue = 1
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
 
         let response = send_cable(
@@ -13107,6 +13165,8 @@ queue = 1
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         }
     }
 
@@ -14101,6 +14161,8 @@ queue = 1
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
 
         schedule_queued_once(&state).await;
@@ -14238,6 +14300,8 @@ queue = 1
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
 
         publish_station_check_in(&state);
@@ -14478,6 +14542,8 @@ queue = 1
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
 
         publish_station_check_in(&state);
@@ -14631,6 +14697,8 @@ queue = 1
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
 
         publish_station_check_in(&state);
@@ -14697,6 +14765,8 @@ queue = 1
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         }
     }
 
@@ -15086,6 +15156,8 @@ handler = \"mock-agent\"
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
         let result = create_mission(
             State(state.clone()),
@@ -15212,6 +15284,8 @@ handler = \"mock-agent\"
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
         let mission_id = MissionId::try_new("mission-lifecycle").unwrap();
         let result = create_mission(
@@ -15445,6 +15519,8 @@ handler = \"mock-agent\"
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
         state.runs.lock().unwrap().insert(
             mission_id.to_string(),
@@ -15559,6 +15635,8 @@ handler = \"mock-agent\"
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
         let monitor = Watchdog::with_limits(
             std::time::Duration::from_secs(5),
@@ -15770,6 +15848,8 @@ handler = \"mock-agent\"
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
         state.runs.lock().unwrap().insert(
             mission_id.to_string(),
@@ -16476,6 +16556,8 @@ handler = \"mock-agent\"
             hub: Default::default(),
             ledgers: Default::default(),
             fenced_noted: Default::default(),
+            #[cfg(feature = "cables-mcp")]
+            secret_runs: Default::default(),
         };
         let spec = SafeHouseSpec {
             operation_id: "G".to_owned(),

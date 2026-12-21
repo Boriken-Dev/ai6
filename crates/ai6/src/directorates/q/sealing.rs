@@ -43,7 +43,7 @@ pub use signing::{
     publish_revocation, station_subject, verify_device, verify_prompt_station,
 };
 pub use stations::{
-    StationIdentity, clear_previous_station_certificate, previous_station_certificate,
+    PromptParts, StationIdentity, clear_previous_station_certificate, previous_station_certificate,
     publish_station_certificate, publish_station_rotation, station_certificate,
     station_certificate_revision,
 };

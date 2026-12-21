@@ -8,6 +8,20 @@
 //! pipe could forge: the device certificate of the claimant at every read, and the claimant's
 //! signature on every answer.
 
+#[cfg(feature = "cables-mcp")]
+mod runs;
+#[cfg(feature = "cables-mcp")]
+mod station;
+
+#[cfg(feature = "cables-mcp")]
+pub(super) use runs::{OpenError, RunSecretsConfig, SecretRuns, non_defaults};
+#[cfg(all(test, feature = "cables-mcp"))]
+pub(super) use runs::{RunSecrets, UseApprover, event_row};
+#[cfg(all(test, feature = "cables-mcp"))]
+pub(super) use station::describe;
+#[cfg(feature = "cables-mcp")]
+pub(super) use station::{RunFacts, desk_for, gets_secret_tools};
+
 use std::io;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

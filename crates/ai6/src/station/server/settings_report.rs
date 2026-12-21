@@ -26,6 +26,10 @@ pub(super) fn runtime_notices(state: &DaemonState) -> Vec<SettingsNotice> {
     }
     notices.extend(state.station.key_file_notices.iter().cloned());
     notices.extend(state.config.policy_dropped());
+    #[cfg(feature = "cables-mcp")]
+    notices.extend(super::secret_prompts::non_defaults(
+        state.station.secret_settings(),
+    ));
     if let Some(vault) = state.station.credentials.accounts.logins.vault() {
         let now = super::unix_now();
         if let Err(why) = vault.own_certificate(now)
