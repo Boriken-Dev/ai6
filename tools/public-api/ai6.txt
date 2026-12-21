@@ -328,7 +328,10 @@ impl<T> ai6::bootstrap::Located<T>
 pub fn ai6::bootstrap::Located<T>::dir(&self) -> core::option::Option<&std::path::Path>
 #[non_exhaustive] pub struct ai6::bootstrap::NodeBootstrap
 pub ai6::bootstrap::NodeBootstrap::headquarters: alloc::vec::Vec<alloc::string::String>
+pub ai6::bootstrap::NodeBootstrap::headquarters_any: bool
 pub ai6::bootstrap::NodeBootstrap::in_process: bool
+impl core::default::Default for ai6::bootstrap::NodeBootstrap
+pub fn ai6::bootstrap::NodeBootstrap::default() -> Self
 #[non_exhaustive] pub struct ai6::bootstrap::PagesSettings
 pub ai6::bootstrap::PagesSettings::dir: core::option::Option<std::path::PathBuf>
 pub ai6::bootstrap::PagesSettings::listen: core::option::Option<core::net::socket_addr::SocketAddr>
@@ -338,6 +341,10 @@ pub ai6::bootstrap::PeerSettings::listen: core::option::Option<core::net::socket
 #[non_exhaustive] pub struct ai6::bootstrap::PluginSettings
 pub ai6::bootstrap::PluginSettings::paths: alloc::vec::Vec<std::path::PathBuf>
 pub ai6::bootstrap::PluginSettings::profile: core::option::Option<ai6::directorates::registry::bona_fides::PluginProfile>
+impl ai6::bootstrap::PluginSettings
+pub const ai6::bootstrap::PluginSettings::LIBRARY_DIR: &str
+pub fn ai6::bootstrap::PluginSettings::default_paths(core::option::Option<&std::path::Path>) -> alloc::vec::Vec<std::path::PathBuf>
+pub fn ai6::bootstrap::PluginSettings::scan_paths(&self) -> alloc::vec::Vec<std::path::PathBuf>
 #[non_exhaustive] pub struct ai6::bootstrap::ProviderSettings
 pub ai6::bootstrap::ProviderSettings::location: core::option::Option<alloc::string::String>
 pub ai6::bootstrap::ProviderSettings::password: core::option::Option<ai6::bootstrap::SecretRef>
@@ -2635,7 +2642,7 @@ pub fn ai6::directorates::m::policies::facts::PoolFacts::of_pools<'a>(impl core:
 pub ai6::directorates::m::policies::facts::RepairFacts::permitted: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::policies::facts::RepairFacts::unattended: alloc::vec::Vec<alloc::string::String>
 impl ai6::directorates::m::policies::facts::RepairFacts
-pub const ai6::directorates::m::policies::facts::RepairFacts::VERBS: [&'static str; 9]
+pub const ai6::directorates::m::policies::facts::RepairFacts::VERBS: [&'static str; 12]
 pub fn ai6::directorates::m::policies::facts::RepairFacts::of(&str) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::policies::facts::RouteFacts
 pub ai6::directorates::m::policies::facts::RouteFacts::ambient_login: alloc::vec::Vec<alloc::string::String>
@@ -2899,7 +2906,7 @@ pub struct ai6::directorates::m::policies::Install
 impl ai6::directorates::m::policies::Install
 pub fn ai6::directorates::m::policies::Install::names(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
 pub fn ai6::directorates::m::policies::Install::policy(&self, &str) -> core::option::Option<&ai6::directorates::m::policies::PolicyRecord>
-pub fn ai6::directorates::m::policies::Install::read(&str, &str, &str) -> core::result::Result<ai6::directorates::m::policies::Install, ai6::directorates::m::policies::PolicyError>
+pub fn ai6::directorates::m::policies::Install::read(&str, &str, &str, &str) -> core::result::Result<ai6::directorates::m::policies::Install, ai6::directorates::m::policies::PolicyError>
 pub fn ai6::directorates::m::policies::Install::shipped() -> core::result::Result<&'static ai6::directorates::m::policies::Install, ai6::directorates::m::policies::PolicyError>
 #[non_exhaustive] pub struct ai6::directorates::m::policies::LimitsFile
 pub ai6::directorates::m::policies::LimitsFile::limits: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::m::policies::PolicyRule>>
@@ -3096,6 +3103,7 @@ pub const ai6::directorates::m::promotion::DEFAULT_00_MISSIONS: u64
 pub const ai6::directorates::m::promotion::DEFAULT_00_QUIET_DAYS: u64
 pub const ai6::directorates::m::promotion::DEFAULT_FIELD_MISSIONS: u64
 pub const ai6::directorates::m::promotion::DEFAULT_FIELD_QUIET_DAYS: u64
+pub fn ai6::directorates::m::promotion::grant_is_backed(&dyn ai6::directorates::registry::approvals::ApprovalStore, &ai6::directorates::registry::clearance::ClearanceGrant, f64) -> core::io::error::Result<bool>
 pub mod ai6::directorates::m::provider_secrets
 pub use ai6::directorates::m::provider_secrets::Zeroizing
 pub struct ai6::directorates::m::provider_secrets::SecretBearing<'a>
@@ -3886,6 +3894,19 @@ pub const ai6::directorates::m::scorecard::DEFAULT_SMALL_SAMPLE: u64
 pub const ai6::directorates::m::scorecard::DEFAULT_WINDOW_DAYS: u64
 pub fn ai6::directorates::m::scorecard::from_registry<R>(&R, &str, &ai6::directorates::m::scorecard::ScorecardPolicy, f64) -> core::io::error::Result<ai6::directorates::m::scorecard::Scorecard> where R: ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::store::BriefStore + ?core::marker::Sized
 pub fn ai6::directorates::m::scorecard::judge(&ai6::directorates::registry::runs::RunRecord) -> ai6::directorates::m::scorecard::Judgment
+pub mod ai6::directorates::m::seeding
+#[non_exhaustive] pub struct ai6::directorates::m::seeding::Seeded
+pub ai6::directorates::m::seeding::Seeded::agents: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::m::seeding::Seeded::charges: alloc::vec::Vec<alloc::string::String>
+impl ai6::directorates::m::seeding::Seeded
+pub fn ai6::directorates::m::seeding::Seeded::audit(&self, &dyn ai6::directorates::registry::backend::RegistryBackend, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::m::seeding::Seeded::is_empty(&self) -> bool
+pub fn ai6::directorates::m::seeding::Seeded::target(&self) -> alloc::string::String
+pub const ai6::directorates::m::seeding::SEEDED_ACTION: &str
+pub const ai6::directorates::m::seeding::SEEDED_RESOURCE: &str
+pub fn ai6::directorates::m::seeding::operation_charge_wanted(&dyn ai6::directorates::m::config::ConfigProvider, &str) -> core::result::Result<bool, ai6::directorates::m::roster::RosterError>
+pub fn ai6::directorates::m::seeding::seed_first_start(&dyn ai6::directorates::m::config::ConfigProvider, &[alloc::string::String]) -> core::result::Result<ai6::directorates::m::seeding::Seeded, ai6::directorates::m::roster::RosterError>
+pub fn ai6::directorates::m::seeding::seed_operation_charge(&dyn ai6::directorates::m::config::ConfigProvider, &str) -> core::result::Result<ai6::directorates::m::seeding::Seeded, ai6::directorates::m::roster::RosterError>
 pub mod ai6::directorates::m::source_instance
 pub enum ai6::directorates::m::source_instance::Reopen
 pub ai6::directorates::m::source_instance::Reopen::Comment
@@ -4603,6 +4624,7 @@ pub const ai6::directorates::medical::exposure::DEFAULT_EXPOSING_TOOLS: [&str; 2
 pub const ai6::directorates::medical::exposure::PRODUCT_PREFIX: &str
 pub const ai6::directorates::medical::exposure::REVIEW: &str
 pub const ai6::directorates::medical::exposure::STATION_REPORT: &str
+pub fn ai6::directorates::medical::exposure::brief_exposure(&ai6::directorates::registry::store::Brief, &ai6::directorates::registry::limits::RunLimits) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::directorates::medical::exposure::cable_source(&str, ai6_api::limit::Limit) -> alloc::string::String
 pub fn ai6::directorates::medical::exposure::issue_source(&str, ai6_api::limit::Limit) -> alloc::string::String
 pub fn ai6::directorates::medical::exposure::product_source(&str, ai6_api::limit::Limit) -> alloc::string::String
@@ -14656,7 +14678,7 @@ pub struct ai6::station::identity::PeerAddresses
 impl ai6::station::identity::PeerAddresses
 pub fn ai6::station::identity::PeerAddresses::at(&std::path::Path) -> Self
 pub fn ai6::station::identity::PeerAddresses::follow(&self, &coqui_peer::id::PeerId, &coqui_peer::id::PeerId) -> core::io::error::Result<()>
-pub fn ai6::station::identity::PeerAddresses::get(&self, &coqui_peer::id::PeerId) -> core::option::Option<alloc::string::String>
+pub fn ai6::station::identity::PeerAddresses::get(&self, &coqui_peer::id::PeerId) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::station::identity::PeerAddresses::remember(&self, &coqui_peer::id::PeerId, &str) -> core::io::error::Result<()>
 pub const ai6::station::identity::IDENTITY_FILE: &str
 pub const ai6::station::identity::NEXT_IDENTITY_FILE: &str
@@ -14674,7 +14696,7 @@ pub fn ai6::station::identity::open_peers_rotating(&std::path::Path, &coqui_peer
 pub fn ai6::station::identity::pending_successor(&std::path::Path) -> core::result::Result<core::option::Option<coqui_peer_tls::identity::Identity>, ai6::station::identity::StationIdentityError>
 pub fn ai6::station::identity::publish_sealing_key(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str, &coqui_peer_tls::identity::Identity) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::station::identity::record_succession(&std::path::Path, &coqui_peer_tls::identity::Identity, &coqui_peer_tls::identity::Identity) -> core::result::Result<(), alloc::string::String>
-pub fn ai6::station::identity::sealing_succession(&std::path::Path) -> alloc::vec::Vec<ai6::directorates::registry::sealed::SealingSuccession>
+pub fn ai6::station::identity::sealing_succession(&std::path::Path) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sealed::SealingSuccession>>
 pub fn ai6::station::identity::server_config(&coqui_peer_tls::identity::Identity, &coqui_peer_tls::trust::Trust, &coqui_peer_tls::policy::Policy) -> core::result::Result<coqui_peer_tls::config::Built<rustls::server::server_conn::ServerConfig>, ai6::station::identity::StationIdentityError>
 pub fn ai6::station::identity::sign_sealing_key(&coqui_peer_tls::identity::Identity, &str, &str, &std::path::Path) -> core::result::Result<ai6::directorates::registry::sealed::StationSealingKey, alloc::string::String>
 pub fn ai6::station::identity::switch_to_successor(&std::path::Path) -> core::result::Result<coqui_peer_tls::identity::Identity, ai6::station::identity::StationIdentityError>
@@ -15806,6 +15828,7 @@ pub mod ai6::station::node::run
 #[non_exhaustive] pub struct ai6::station::node::run::RunConfig
 pub ai6::station::node::run::RunConfig::config_path: core::option::Option<std::path::PathBuf>
 pub ai6::station::node::run::RunConfig::default_roots: alloc::vec::Vec<alloc::string::String>
+pub ai6::station::node::run::RunConfig::headquarters_any: bool
 pub ai6::station::node::run::RunConfig::headquarters_stations: alloc::vec::Vec<alloc::string::String>
 pub ai6::station::node::run::RunConfig::limits: ai6::station::limits::NodeLimits
 pub ai6::station::node::run::RunConfig::registry: core::option::Option<ai6::station::node::run::OpenRegistry>
@@ -15815,6 +15838,7 @@ pub ai6::station::node::run::RunConfig::station: alloc::string::String
 impl ai6::station::node::run::RunConfig
 pub fn ai6::station::node::run::RunConfig::config_path(self, core::option::Option<std::path::PathBuf>) -> Self
 pub fn ai6::station::node::run::RunConfig::default_roots(self, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::station::node::run::RunConfig::headquarters_any(self, bool) -> Self
 pub fn ai6::station::node::run::RunConfig::headquarters_stations(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::station::node::run::RunConfig::new(impl core::convert::Into<std::path::PathBuf>, ai6::station::limits::NodeLimits) -> Self
 pub fn ai6::station::node::run::RunConfig::registry(self, ai6::station::node::run::OpenRegistry) -> Self
@@ -16005,6 +16029,7 @@ pub fn ai6::station::node::trust::Trust::fmt(&self, &mut core::fmt::Formatter<'_
 pub ai6::station::node::trust::TrustConfig::cache_life: core::option::Option<f64>
 pub ai6::station::node::trust::TrustConfig::clock: ai6::station::node::trust::Clock
 pub ai6::station::node::trust::TrustConfig::default_roots: alloc::vec::Vec<alloc::string::String>
+pub ai6::station::node::trust::TrustConfig::headquarters_any: bool
 pub ai6::station::node::trust::TrustConfig::headquarters_grant: bool
 pub ai6::station::node::trust::TrustConfig::headquarters_stations: alloc::vec::Vec<alloc::string::String>
 pub ai6::station::node::trust::TrustConfig::source: alloc::sync::Arc<dyn ai6::station::node::trust::Source>
@@ -16015,6 +16040,7 @@ impl ai6::station::node::trust::TrustConfig
 pub fn ai6::station::node::trust::TrustConfig::cache_life(self, core::option::Option<f64>) -> Self
 pub fn ai6::station::node::trust::TrustConfig::clock(self, ai6::station::node::trust::Clock) -> Self
 pub fn ai6::station::node::trust::TrustConfig::default_roots(self, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::station::node::trust::TrustConfig::headquarters_any(self, bool) -> Self
 pub fn ai6::station::node::trust::TrustConfig::headquarters_grant(self, bool) -> Self
 pub fn ai6::station::node::trust::TrustConfig::headquarters_stations(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::station::node::trust::TrustConfig::new(impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<alloc::string::String>, alloc::sync::Arc<dyn ai6::station::node::trust::Source>) -> Self
@@ -16262,6 +16288,7 @@ pub ai6::station::plugins::PluginScanSummary::notes: alloc::vec::Vec<alloc::stri
 pub ai6::station::plugins::PluginScanSummary::notices: alloc::vec::Vec<ai6_diptel::station::SettingsNotice>
 pub ai6::station::plugins::PluginScanSummary::profile: alloc::string::String
 pub ai6::station::plugins::PluginScanSummary::refused: alloc::vec::Vec<alloc::string::String>
+pub ai6::station::plugins::PluginScanSummary::scanned: alloc::vec::Vec<alloc::string::String>
 pub ai6::station::plugins::PluginScanSummary::skipped: alloc::vec::Vec<alloc::string::String>
 pub ai6::station::plugins::PluginScanSummary::source_settings: alloc::vec::Vec<ai6::station::plugins::SourceSettingsEntry>
 pub ai6::station::plugins::PluginScanSummary::unreadable: alloc::vec::Vec<alloc::string::String>
@@ -16288,6 +16315,7 @@ pub fn ai6::station::plugins::Plugins::effective_policy(&self) -> alloc::sync::A
 pub fn ai6::station::plugins::Plugins::handler(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::handler_from_settings(&self, &str, &ai6::provider_settings::ChosenSettings) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::handlers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
+pub fn ai6::station::plugins::Plugins::harnesses_found(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::station::plugins::Plugins::has_provider(&self, &str) -> bool
 pub fn ai6::station::plugins::Plugins::host_run(&alloc::sync::Arc<Self>) -> alloc::sync::Arc<dyn ai6::station::node::host::HostRun>
 pub fn ai6::station::plugins::Plugins::is_script(&self, &str) -> bool
@@ -16339,6 +16367,7 @@ pub fn ai6::station::plugins::check_libraries_under(&[std::path::PathBuf], &ai6:
 pub fn ai6::station::plugins::log_scan(&ai6::station::plugins::PluginScanSummary)
 pub fn ai6::station::plugins::pin_entry(&std::path::Path) -> core::io::error::Result<ai6::directorates::registry::bona_fides::LibraryPin>
 pub fn ai6::station::plugins::publisher_entry(&std::path::Path, ai6::directorates::registry::bona_fides::PublisherKey) -> core::io::error::Result<ai6::directorates::registry::bona_fides::LibraryPin>
+pub fn ai6::station::plugins::refused_by_first_pin(&[std::path::PathBuf], &ai6::directorates::registry::bona_fides::PinSet) -> alloc::vec::Vec<alloc::string::String>
 pub mod ai6::station::private_files
 #[non_exhaustive] pub struct ai6::station::private_files::Kept
 pub ai6::station::private_files::Kept::refused: alloc::vec::Vec<(std::path::PathBuf, alloc::string::String)>
@@ -16610,6 +16639,34 @@ pub fn ai6::station::sign_in::Terminal<I, O>::say(&self, &str) -> core::result::
 pub fn ai6::station::sign_in::hide_echo() -> ai6::station::sign_in::Hidden
 pub fn ai6::station::sign_in::plain_http_address(&ai6::Account, &[(alloc::string::String, alloc::string::String)]) -> core::option::Option<alloc::string::String>
 pub fn ai6::station::sign_in::sign_in(ai6::station::sign_in::SignIn<'_>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::LoginPrompter>) -> core::result::Result<ai6::station::sign_in::Signed, ai6::station::sign_in::SignInError>
+pub mod ai6::station::state_encoding
+pub const ai6::station::state_encoding::BEFORE_SUFFIX: &str
+pub fn ai6::station::state_encoding::before_path(&std::path::Path) -> std::path::PathBuf
+pub fn ai6::station::state_encoding::decode<T: guatiao::value::visit::FromWalk>(&[u8]) -> core::option::Option<T>
+pub fn ai6::station::state_encoding::encode<T: guatiao::value::visit::Walk + ?core::marker::Sized>(&T) -> core::io::error::Result<alloc::vec::Vec<u8>>
+pub fn ai6::station::state_encoding::read_file<T: guatiao::value::visit::FromWalk>(&std::path::Path, core::option::Option<&std::path::Path>) -> core::io::error::Result<core::option::Option<T>>
+pub fn ai6::station::state_encoding::settled(&std::path::Path)
+pub mod ai6::station::state_rewrite
+#[non_exhaustive] pub enum ai6::station::state_rewrite::Kind
+pub ai6::station::state_rewrite::Kind::Addresses
+pub ai6::station::state_rewrite::Kind::Marks
+pub ai6::station::state_rewrite::Kind::Revocations
+pub ai6::station::state_rewrite::Kind::Succession
+pub ai6::station::state_rewrite::Kind::Trust
+#[non_exhaustive] pub enum ai6::station::state_rewrite::Outcome
+pub ai6::station::state_rewrite::Outcome::Absent
+pub ai6::station::state_rewrite::Outcome::Converted
+pub ai6::station::state_rewrite::Outcome::Current
+pub ai6::station::state_rewrite::Outcome::Old
+pub ai6::station::state_rewrite::Outcome::Unreadable
+pub struct ai6::station::state_rewrite::Entry
+pub ai6::station::state_rewrite::Entry::kind: ai6::station::state_rewrite::Kind
+pub ai6::station::state_rewrite::Entry::outcome: ai6::station::state_rewrite::Outcome
+pub ai6::station::state_rewrite::Entry::path: std::path::PathBuf
+pub fn ai6::station::state_rewrite::gateway_files(&std::path::Path) -> alloc::vec::Vec<(std::path::PathBuf, ai6::station::state_rewrite::Kind)>
+pub fn ai6::station::state_rewrite::inspect(&[(std::path::PathBuf, ai6::station::state_rewrite::Kind)]) -> alloc::vec::Vec<ai6::station::state_rewrite::Entry>
+pub fn ai6::station::state_rewrite::rewrite(&[(std::path::PathBuf, ai6::station::state_rewrite::Kind)]) -> core::io::error::Result<alloc::vec::Vec<ai6::station::state_rewrite::Entry>>
+pub fn ai6::station::state_rewrite::station_files(&std::path::Path) -> alloc::vec::Vec<(std::path::PathBuf, ai6::station::state_rewrite::Kind)>
 pub mod ai6::tls
 pub fn ai6::tls::authorities(&std::path::Path) -> core::result::Result<alloc::vec::Vec<alloc::vec::Vec<u8>>, alloc::string::String>
 pub fn ai6::tls::system_roots() -> ureq::tls::TlsConfig
@@ -17474,9 +17531,54 @@ pub ai6::wire::quarantine::Lifted::counts: ai6::directorates::medical::quarantin
 pub ai6::wire::quarantine::Lifted::missions: usize
 pub ai6::wire::quarantine::Lifted::reset: core::option::Option<bool>
 pub mod ai6::wire::quartermaster
+pub enum ai6::wire::quartermaster::LoadoutUseKind
+pub ai6::wire::quartermaster::LoadoutUseKind::Assistant
+pub ai6::wire::quartermaster::LoadoutUseKind::Charge
+pub ai6::wire::quartermaster::LoadoutUseKind::Mission
+pub ai6::wire::quartermaster::LoadoutUseKind::Role
+pub struct ai6::wire::quartermaster::LoadoutEntry
+pub ai6::wire::quartermaster::LoadoutEntry::equipment: ai6::wire::quartermaster::LoadoutEquipment
+pub ai6::wire::quartermaster::LoadoutEntry::id: alloc::string::String
+pub ai6::wire::quartermaster::LoadoutEntry::revision: alloc::string::String
+pub ai6::wire::quartermaster::LoadoutEntry::station: core::option::Option<alloc::string::String>
+pub struct ai6::wire::quartermaster::LoadoutEquipment
+pub ai6::wire::quartermaster::LoadoutEquipment::mcp: alloc::vec::Vec<ai6::wire::quartermaster::McpGrant>
+pub ai6::wire::quartermaster::LoadoutEquipment::overlays: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::quartermaster::LoadoutEquipment::sandbox: core::option::Option<alloc::string::String>
+pub ai6::wire::quartermaster::LoadoutEquipment::secrets: alloc::vec::Vec<ai6::wire::quartermaster::SecretReference>
+impl ai6::wire::quartermaster::LoadoutEquipment
+pub fn ai6::wire::quartermaster::LoadoutEquipment::describe(&ai6::directorates::q::LoadoutCatalog, &ai6::directorates::q::Loadout) -> core::result::Result<Self, ai6::directorates::q::QError>
+pub struct ai6::wire::quartermaster::LoadoutPreview
+pub ai6::wire::quartermaster::LoadoutPreview::clearance: alloc::string::String
+pub ai6::wire::quartermaster::LoadoutPreview::equipment: ai6::wire::quartermaster::LoadoutEquipment
+pub ai6::wire::quartermaster::LoadoutPreview::exposed: bool
+pub ai6::wire::quartermaster::LoadoutPreview::restrictions: alloc::vec::Vec<ai6::directorates::medical::exposure::Restriction>
+pub ai6::wire::quartermaster::LoadoutPreview::station: core::option::Option<alloc::string::String>
+pub struct ai6::wire::quartermaster::LoadoutPreviewAsk
+pub ai6::wire::quartermaster::LoadoutPreviewAsk::agent: alloc::string::String
+pub ai6::wire::quartermaster::LoadoutPreviewAsk::exposed: bool
+pub ai6::wire::quartermaster::LoadoutPreviewAsk::loadouts: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::quartermaster::LoadoutPreviewAsk::operation: alloc::string::String
+pub ai6::wire::quartermaster::LoadoutPreviewAsk::station: core::option::Option<alloc::string::String>
+pub struct ai6::wire::quartermaster::LoadoutUse
+pub ai6::wire::quartermaster::LoadoutUse::agent: core::option::Option<alloc::string::String>
+pub ai6::wire::quartermaster::LoadoutUse::id: alloc::string::String
+pub ai6::wire::quartermaster::LoadoutUse::kind: ai6::wire::quartermaster::LoadoutUseKind
+pub ai6::wire::quartermaster::LoadoutUse::label: alloc::string::String
+pub ai6::wire::quartermaster::LoadoutUse::loadouts: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::quartermaster::LoadoutUse::operation: core::option::Option<alloc::string::String>
+pub ai6::wire::quartermaster::LoadoutUse::preview: core::option::Option<ai6::wire::quartermaster::LoadoutPreview>
+pub ai6::wire::quartermaster::LoadoutUse::preview_error: core::option::Option<alloc::string::String>
+pub ai6::wire::quartermaster::LoadoutUse::station: core::option::Option<alloc::string::String>
+pub struct ai6::wire::quartermaster::LoadoutsListing
+pub ai6::wire::quartermaster::LoadoutsListing::loadouts: alloc::vec::Vec<ai6::wire::quartermaster::LoadoutEntry>
+pub ai6::wire::quartermaster::LoadoutsListing::uses: alloc::vec::Vec<ai6::wire::quartermaster::LoadoutUse>
 pub struct ai6::wire::quartermaster::McpDefinition
 pub ai6::wire::quartermaster::McpDefinition::command: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::quartermaster::McpDefinition::deny: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::wire::quartermaster::McpGrant
+pub ai6::wire::quartermaster::McpGrant::deny: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::quartermaster::McpGrant::name: alloc::string::String
 pub struct ai6::wire::quartermaster::McpToolsAsk
 pub ai6::wire::quartermaster::McpToolsAsk::station_id: core::option::Option<alloc::string::String>
 pub struct ai6::wire::quartermaster::OverlayDefinition
@@ -17493,6 +17595,12 @@ pub ai6::wire::quartermaster::RosterListed::definition: D
 pub ai6::wire::quartermaster::RosterListed::key: alloc::string::String
 pub struct ai6::wire::quartermaster::RosterListing<D>
 pub ai6::wire::quartermaster::RosterListing::records: alloc::vec::Vec<ai6::wire::quartermaster::RosterListed<D>>
+pub struct ai6::wire::quartermaster::SecretReference
+pub ai6::wire::quartermaster::SecretReference::green_ink: bool
+pub ai6::wire::quartermaster::SecretReference::kinds: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::quartermaster::SecretReference::name: alloc::string::String
+pub ai6::wire::quartermaster::SecretReference::operations: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::quartermaster::SecretReference::targets: alloc::vec::Vec<alloc::string::String>
 pub struct ai6::wire::quartermaster::StationOverlays
 pub ai6::wire::quartermaster::StationOverlays::overlays: alloc::vec::Vec<ai6::directorates::q::mcp_listing::OverlayReport>
 pub ai6::wire::quartermaster::StationOverlays::station: alloc::string::String
