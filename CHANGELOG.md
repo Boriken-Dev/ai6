@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Green ink is decided by the Operation's charge by default (`decide_green_ink`, audited as `charge:operation:CODE`): every kind but `clearance`, unless the Operation's `[green_ink] person` lists a kind for a person or `charge_decides` is `[]`. A request that expires undecided is asked again (the charge's `default_on_expiry` is `re_ask`), then told to the charge and M as a `green-ink-unanswered` health event. The `attended` policy keeps today's behaviour.
+- A quarantine lifts by itself once its window passes with no new incident (`lift_after_hours`, audited as `agent.quarantine.lift`), and M's charge may release one a Station raised (`release_quarantine`). The `attended` policy keeps manual release.
+- A charge's `stall_after`, `stuck_verifying_after` and `stuck_blocked_after` default to 600 seconds.
+- An Operation's charge settles briefs held for a duplicate, the rate or landed work (`release_held_brief`, `settle_held_brief`), and the Station ships each Operation class authorisations for `proposal` and `issue-create` (`shipped_class_days`). Screening holds stay with a person. `attended` leaves both to a person.
+
 ### Added
 
 - `ai6ctl secret migrate NAME --to registry [--dry-run] [--scope S] [--station ID]` moves a secret a `[secret.NAME]` record reads from a file into the sealed Registry under the same name: a Station checks the trust root and that every Station of the scope can open the envelope, seals the file's value, points the record at the Registry (keeping `env`, `operations`, `green_ink`, `kinds`, `targets`), leases it once and compares a digest with the file's, never the value; a failed lease or differing digest restores the record to the file and removes the sealed value. The file is kept and the answer says it may be removed once the lease verified. `ai6ctl secret list` also shows each record's storage (`file`, `registry`, or its provider). New: `SecretRequest::Migrate`, `SecretHome`, `SecretMover` (`Vault::serve_requests_with`), `StationMover`, `Vault::check_recipients`, `VaultError::Migration`, `SecretListing::definitions`, `SecretOutcome::would`.

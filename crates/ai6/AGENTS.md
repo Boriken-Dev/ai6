@@ -632,8 +632,14 @@ pub fn brief_exposure(brief: &Brief, limits: &RunLimits) -> Vec<String>;  // sou
 pub enum IncidentKind { Stall, Loop, Blown, Budget }
 pub struct Incident { pub kind: IncidentKind, pub at: f64, pub operation: Option<String>, pub mission: String }
 pub struct QuarantinePolicy { pub window_secs: u64 /* 86400 */, pub stalls: u32 /* 3 */,
-                              pub budget_stops: u32 /* 2 */, pub blown: bool /* true */ }
-impl QuarantinePolicy { pub fn reason(&self, incidents: &[Incident], now: f64) -> Option<String> }
+                              pub budget_stops: u32 /* 2 */, pub blown: bool /* true */,
+                              pub lift_after_secs: u64 /* the window; 0 never lifts by itself */ }
+impl QuarantinePolicy {
+    pub fn reason(&self, incidents: &[Incident], now: f64) -> Option<String>;
+    /// A quarantine begun at `at` lifts by itself when `lift_after_secs` has passed since the later of
+    /// `at` and the latest incident; the Station audits it as `agent.quarantine.lift`.
+    pub fn lifts(&self, at: f64, incidents: &[Incident], now: f64) -> bool;
+}
 pub struct QuarantineDefinition;   // [operation.ID.quarantine]; 0 turns a count trigger off
 ```
 
@@ -4114,8 +4120,12 @@ impl ActionScope {
 #[non_exhaustive] pub enum Requirement { NotRequired, GreenInk, Refused }
 #[non_exhaustive] pub enum GreenInkPreset { Strict /* default */, Licensed }   // serde lowercase
 #[non_exhaustive] pub enum GreenInkCoalesce { Incident /* default */, Step }
-pub struct GreenInkPolicy;   // Default = Strict
+pub struct GreenInkPolicy;   // Default = Strict; charge_decides: every built-in kind but `clearance`; person: none
 impl GreenInkPolicy {
+    /// The kinds the Operation's charge decides (`charge_decides` less `person`), and whether one is.
+    pub fn charge_kinds(&self) -> impl Iterator<Item = &str>;
+    pub fn person_kinds(&self) -> impl Iterator<Item = &str>;
+    pub fn charge_decides(&self, kind: &str) -> bool;
     pub fn preset(preset: GreenInkPreset) -> Self;
     pub fn requirement(&self, clearance: &str, scope: &ActionScope) -> Requirement;
     pub fn is_protected(&self, reference: &str) -> bool;   // full ref, glob match; any reference
@@ -4965,15 +4975,15 @@ impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self
     pub max_waiting_events: Limit,        // 500; past it the oldest are dropped and logged
     pub turn_timeout: TimeLimit,          // 1800; the turn is interrupted
     pub lease: Seconds,                   // 60; a lapsed lease is taken over
-    pub stall_after: TimeLimit,           // 1800; a Station charge: a Run quiet this long is told of and may be surrendered; none: the Run's own watchdog
+    pub stall_after: TimeLimit,           // 600; a Station charge: a Run quiet this long is told of and may be surrendered; none: the Run's own watchdog
     pub poll_frozen_after: TimeLimit,     // 600; M's charge: a Source poll in flight, or unfinished past its interval, this long is flagged; none: never
     pub sleeper_unsettled_after: TimeLimit, // 3600; M's charge: a Sleeper's approved order with an unfired window this long (from when first seen) is flagged once per stretch; none: never
     pub stuck_run_lost_after: TimeLimit,  // 600; a Mission working or claimed with no Run holding it, this long, is told as `stuck` (run-lost); none: never
-    pub stuck_verifying_after: TimeLimit, // 3600; verifying this long (counted from when first seen)
+    pub stuck_verifying_after: TimeLimit, // 600; verifying this long (counted from when first seen)
     pub stuck_queued_after: TimeLimit,    // 900; queued this long with no Station taking it
-    pub stuck_blocked_after: TimeLimit,   // 3600; blocked or held this long
+    pub stuck_blocked_after: TimeLimit,   // 600; blocked or held this long
     pub stuck_charge_after: TimeLimit,    // 600; M's charge: another charge whose lease lapsed, or whose last turn did not run, this long
-    pub default_on_expiry: OnExpiry, // park; an Operation's charge: what a request its Agents file without `on_expiry` becomes when no one decides it (enact_recommendation needs a recommendation and, on a green ink step, a profile that accepts it; else park)
+    pub default_on_expiry: OnExpiry, // re_ask (the `attended` policy: park); an Operation's charge: what a request its Agents file without `on_expiry` becomes when no one decides it (enact_recommendation needs a recommendation and, on a green ink step, a profile that accepts it; else park)
     pub approval_unconsumed_wakes: Limit, // 2; an Operation's charge: a decided, unused approval that stood through this many of its turns is told again (`approval-unconsumed`); none: never
     pub max_reports_per_turn: Limit,      // 10; open Reports an M or Operation charge is given to assess in a turn, oldest first; none: all
     pub failing_after: Limit,             // 3; turns in a row that fail before the Station is degraded naming the charge; 0: the first; none: never
@@ -7034,7 +7044,16 @@ check failed (`health`, flag `source-write-failing`, keyed by failure; `station_
 has taken up (`approval_decided`, keyed by request) and of one that stood through
 `approval_unconsumed_wakes` of its turns (`health`, flag `approval-unconsumed`); its tool
 `approval_not_enacted { approval, reason }` files a Report of kind `approval-not-enacted` linked to the
-approval and its Mission. Stopping closes every charge's harness.
+approval and its Mission. An Operation's charge is also told of each green ink request its settings give it
+(`green_ink`, keyed by request and re-ask; `ApprovalRequest::charge`), decides it with
+`decide_green_ink { request, decision, reason, option }` (audited `green_ink.charge_approved` or
+`green_ink.charge_rejected` as `charge:operation:CODE`), settles held briefs with `held_briefs`,
+`release_held_brief` and `settle_held_brief` (duplicate, rate and landed holds only), and is told with M of a
+request parked after its re-asks (`health`, flag `green-ink-unanswered`). M's charge releases a quarantine a
+Station raised with `release_quarantine { agent, operation, reason }`. Whether the charge decides, settles or
+quarantine lifts is the Operation's setting accepted by the profile in use (`green_ink.charge_decides`,
+`green_ink.re_asks_on_expiry`, `vetting.charge_settles_held`, `vetting.shipped_class_days`,
+`quarantine.lifts_itself`); `attended` accepts none, so a person decides. Stopping closes every charge's harness.
 
 ## Assessing Reports (`ai6::directorates::registry::assessments`)
 

@@ -652,6 +652,26 @@ way as `confirmed` or `failed-verification`; only `verify` redispatches. A stand
 
 ## Green ink
 
+**Who decides.** The Operation's charge decides every kind of step but a change of clearance, by default,
+and each decision is audited as `charge:operation:CODE` with its reason. A request of such a kind is filed as
+any other and the Mission waits; the charge is woken with a `green_ink` event, reads the Mission and the step
+and answers with `decide_green_ink` (approve, or reject with the reason the Agent is told). A person may still
+decide, and a person's decision replaces the charge's. An Operation that wants a person for some kinds says
+so in its own record, which AI6 enforces and its charge reads:
+
+```toml
+[operation.G.green_ink]
+person = ["release"]            # kinds a person decides, though the charge could
+# charge_decides = []           # or: leave every kind to a person
+```
+
+The `attended` [policy](configuration.md) keeps today's behaviour: its rule for `green_ink.charge_decides` is `[]`, so
+the Station routes every request to a person and reports an Operation that lists kinds. An Operation with no
+charge, a step parked or denied by the Operation's `park` and `deny` lists, a request the Station asks always, and
+a `clearance` request are a person's. A request that expires undecided is asked again (`default_on_expiry =
+re_ask` on the charge, up to `[approvals] re_asks`), and then it is told to the Operation's charge and to M
+as a `green-ink-unanswered` health event: it never parks unseen. Under `attended` it parks, as before.
+
 Before an irreversible step (a push to a protected branch or tag, a merge, a release, a
 deletion, a change of clearance) an Agent asks for green ink: a person's recorded approval
 of exactly that step. (M files the `clearance` requests itself, to promote an Agent; see
@@ -1321,6 +1341,14 @@ An Operation, a role or a brief can ask that a Mission's output is judged before
 panel of Agents on different models, with weights and rounds: [Review](review.md).
 
 ## Vetting and held briefs
+
+An Operation's charge settles the briefs held for a duplicate, the rate or work its tracker proves landed
+(`release_held_brief`, `settle_held_brief`), after reading the findings' proof; `settle_unverified` stays `false`
+for a Source, since the charge verifies. A brief held for screening, a review or the day's budget waits for a person.
+The Station also ships each Operation a class authorisation of kind `proposal` and one of kind `issue-create`
+(signer `ai6:shipped`, for `[operation.G.vetting] shipped_class_days`, default 30; `0` ships none), so a proposal
+vetting passes with no findings is promoted and a proposal to create issues is approved without a person. A person
+who revokes one keeps it revoked. The `attended` policy ships none and leaves every held brief to a person.
 
 Before M places a brief, the Station holding the Headquarters lease vets it under the
 Operation's [`vetting` settings](operations.md#vetting). The checks are deterministic and

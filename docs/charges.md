@@ -95,16 +95,16 @@ allow `00` as well, or the Agent cannot serve it.
 | `max_waiting_events` | 500 | **Events waiting.** Events waiting for a turn; past it the oldest are dropped, and the charge's logbook says how many. |
 | `turn_timeout` | 1,800 | **Longest turn.** Seconds one turn may run before the Station interrupts it. |
 | `lease` | 60 | **Held without renewing for.** Seconds the Station running the charge holds it without renewing before another Station may take it over. |
-| `stall_after` | 1,800 | **Run stalled after.** For a Station's charge: seconds a Run of that Station may make no progress before the charge is told it is stalled and may surrender its claim; `none` leaves it to the Run's own stall judgement. |
+| `stall_after` | 600 | **Run stalled after.** For a Station's charge: seconds a Run of that Station may make no progress before the charge is told it is stalled and may surrender its claim; `none` leaves it to the Run's own stall judgement. |
 | `poll_frozen_after` | 600 | **Source poll frozen after.** For M's charge: seconds a Source poll may run, or a Source stay unpolled past its interval, before the charge is told the poll is frozen; `none` never flags one. |
 | `sleeper_unsettled_after` | 3,600 | **Sleeper unsettled after.** For M's charge: seconds a Sleeper's approved order may stand with a window that has not fired (its last run still in flight, or the scheduler down), counted from when the Station first saw it so, before the charge is told the standing order stopped firing; `none` never flags one. |
 | `stuck_run_lost_after` | 600 | **Run lost after.** Seconds a Mission may stand `working` (or be claimed) with no Run holding it, because its Run's lease lapsed or ended without settling it, before the charge is told it is stuck; `none` never flags one. |
-| `stuck_verifying_after` | 3,600 | **Verifying stuck after.** Seconds a Mission may stand `verifying`, counted from when the Station first saw it so, before the charge is told it is stuck; `none` never flags one. |
+| `stuck_verifying_after` | 600 | **Verifying stuck after.** Seconds a Mission may stand `verifying`, counted from when the Station first saw it so, before the charge is told it is stuck; `none` never flags one. |
 | `stuck_queued_after` | 900 | **Queued stuck after.** Seconds a Mission may wait in the queue before the charge is told it is stuck; `none` never flags one. |
-| `stuck_blocked_after` | 3,600 | **Blocked or held stuck after.** Seconds a Mission may stand `blocked` or `held`, counted from when the Station first saw it (a held Mission, from when its Run ended), before the charge is told it is stuck; `none` never flags one. |
+| `stuck_blocked_after` | 600 | **Blocked or held stuck after.** Seconds a Mission may stand `blocked` or `held`, counted from when the Station first saw it (a held Mission, from when its Run ended), before the charge is told it is stuck; `none` never flags one. |
 | `stuck_charge_after` | 600 | **Charge stuck after.** For M's charge: seconds another charge may stand with its lease lapsed, or its last turn failed, before M is told it is stuck; `none` never flags one. |
 | `approval_unconsumed_wakes` | 2 | **Approval unconsumed after wakes.** For an Operation's charge: wakes a decided, unused approval of its Missions may stand through, after the wake that offered it, before the charge is told it is unconsumed (condition `approval-unconsumed`); `none` never flags one. |
-| `default_on_expiry` | `park` | **Default on expiry of a request.** For an Operation's charge: what becomes of a request its Agents file for a person when it names no `on_expiry` and expires undecided. `park` leaves it expired for a person to re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its recommended option, which for a step that needs green ink the effective policy must accept (`approvals.enact_on_expiry_for_green_ink`). |
+| `default_on_expiry` | `re_ask` | **Default on expiry of a request.** For an Operation's charge: what becomes of a request its Agents file for a person when it names no `on_expiry` and expires undecided. `park` leaves it expired for a person to re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its recommended option, which for a step that needs green ink the effective policy must accept (`approvals.enact_on_expiry_for_green_ink`). |
 | `max_reports_per_turn` | 10 | **Reports assessed a turn.** Open Reports a charge is given to assess in one turn, oldest first; it decides each with `assess_report`, and `no_action` closes a routine one. `none` gives it every open Report. |
 | `failing_after` | 3 | **Failed turns before degraded.** Turns in a row that end failed, or take no harness, before the Station reports itself degraded naming the charge; an operator's acknowledgement or a turn that ends well starts the count again. `0` flags the first, `none` never flags one. |
 | `max_text_chars` | 500 | **Text one act records.** Characters of text one of the charge's acts records in the audit log and on the timeline (a target, a reason); the rest is cut. `none` records it whole. |
@@ -469,6 +469,18 @@ queues what people ask for each Station, which takes it with its next poll
 None has a floor; `none` lifts each bound that is a count or a time limit.
 
 ## Tools
+
+- **Deciding green ink**, on an Operation's charge: `decide_green_ink { request, decision, reason, option }`
+  approves or rejects a request of a kind the Operation's settings give to its charge (a `green_ink` event names
+  it). It is audited as the charge's, and a person's decision replaces it. See
+  [Green ink](missions.md#green-ink).
+- **Held briefs**, on an Operation's charge: `held_briefs` shows each held brief with the proof of every finding and
+  whether it is the charge's; `release_held_brief` and `settle_held_brief` (a landed hold, as already
+  implemented) decide the ones held for a duplicate, the rate or landed work, with a reason, audited.
+  Screening and review holds stay with a person. `[operation.G.vetting] charge_settles_held = false`, or the
+  `attended` profile, leaves all of them to a person.
+- **Quarantine**, on M's charge: `release_quarantine { agent, operation, reason }` lets an Agent a Station
+  quarantined by itself work again before its window passes; audited. A quarantine an operator made stays.
 
 A charge's tools are its scope's, and their rules are Station code:
 

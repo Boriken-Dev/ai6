@@ -180,7 +180,11 @@ Agent (the timeline says `rerouted`), and a brief pinned to the Agent is placed 
 `Agent "007" quarantined: <reason>` on it and the Station reports `quarantine-held` until an operator
 lifts the quarantine.
 
-Only an operator releases a quarantine. Releasing it returns each stopped Mission to the
+A quarantine lifts by itself when its Operation's `lift_after_hours` (the counting window, unless written; `0`
+keeps the quarantine for a release) has passed since its last incident with no new one. The Station audits that as
+`agent.quarantine.lift` and leaves the usual mark in the Agent's history. M's charge may release one a Station
+raised earlier with `release_quarantine`, audited, and an operator may release any. Under the `attended` policy
+nothing lifts by itself (`quarantine.lifts_itself` is `false`): only an operator, or M, releases it. Releasing it returns each stopped Mission to the
 queue, assigned to the next qualified Agent when there is one; an operator can instead
 abandon the Mission. A quarantine of every Operation (`ai6 quarantine add` without
 `--operation`) is released with `ai6 quarantine release AGENT --all --reason TEXT` on a Station, or
