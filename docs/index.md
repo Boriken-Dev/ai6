@@ -41,6 +41,11 @@ A fresh install needs one harness logged in on the machine, and nothing else con
   given `00`, which its keeper needs; one that sets a lower ceiling keeps it and is told it has no
   charge. Deleting the charge record is how to go without one.
 
+With no `ai6.cfg`, and a configuration directory that is empty, the provider is a SQLite file
+(`ai6.db`) in that directory, so there is a writer for the records above; a directory that already
+holds files of yours stays the provider, and a directory takes no change, so a Station on one says it
+seeded nothing (give `[provider] location` a `sqlite:` file to have them written).
+
 All of it is written once, only into a family that has no record, through the configuration
 provider, and audited as `config.seeded`; no record is ever overwritten, so a roster or a charge you
 write yourself is left as you wrote it. The stricter choices are profiles you pick: `use = "attended"`

@@ -4904,6 +4904,7 @@ pub fn operation_charge_wanted(provider: &dyn ConfigProvider, operation: &str) -
 pub fn seed_operation_charge(provider: &dyn ConfigProvider, operation: &str) -> Result<Seeded, RosterError>;
 ```
 
+A directory provider (`FileProvider`) takes no change, so nothing is seeded into it; `provider_location` with no bootstrap file is `sqlite:<platform config dir>/ai6.db` (feature `sqlite`) when that directory is empty or holds `ai6.db`, else the directory.
 The Station seeds once after its plugin scan (`station::server::serve_with_options`) and reloads its snapshot; the gateway's
 `PUT /v1/user/roster/operations/{key}` seeds the Operation's charge for a new key (and gives an Operation that sets no
 `clearance` the ceiling `00`; a lower one keeps it and is told no charge was seeded), audited as `config.seeded`.
