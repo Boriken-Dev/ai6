@@ -180,6 +180,8 @@ pub fn default_provider_of(kind: &str) -> Option<&'static str> {
 impl AccountKind {
     /// The configuration spelling of the harness's own kinds (`claude-oauth-token`, `config-dir`,
     /// ...), and `provided` for [`AccountKind::Provided`], whose kind is [`Account::kind_id`].
+    /// Outside format: the words are coqui-acp's account kind names (`harness_accounts`,
+    /// `coqui_acp_api::HARNESS_LOGIN`), so they are matched here rather than derived.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ClaudeOauthToken => harness_accounts::CLAUDE_OAUTH_TOKEN,
