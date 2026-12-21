@@ -1294,9 +1294,27 @@ holds. Only a person's own sign-in is answered, never an API key.
   posted under a claim that ended; `404` for none; `413` past `[unex.secret_prompts] message_bytes`). An answer already there
   whose own signature does not hold is replaced, so a record put in its place cannot keep the real one out. Audited
   `secret.answer`: names and IDs, never a payload.
+- `POST .../claim` also takes `"generation": N`: the claim must still be at that generation, or the answer is `409` ("the
+  claim changed: read it again"). A frontend sends the generation the person saw when they confirmed a takeover or a renewal,
+  so a confirmation never displaces a holder who claimed since.
+- `GET /v1/user/secret-prompts/trust` gives a signed-in person the public statements a device checks on its own before it
+  signs a nonce or answers: the gateway's device-signing certificate (`gateway`, `null` when the gateway has none) and the
+  root-signed revocations it has read (`revocations`). A device checks both against the keys its own trust store holds and
+  never takes the gateway's word for the root.
+
 - **Only the Run's own Station.** A prompt is shown and answered only when it names the Station the Run's record says holds
   it and carries a certificate for that Station (`station:ID`): another Station that writes a prompt into the Run's records
   is neither listed (nor counted) nor answered.
+**Outer Office as the device.** Outer Office keeps the person's device key and trust store on the device, never on the
+gateway: on desktop the key is a P-256 PKCS#8 file, owner-only, under Outer Office's local data directory
+(`outer-office/secret-prompts/`) that `ai6ctl secret-device` opens and signs with (so the program is needed, as for the
+Moneypenny link), and on the web a non-extractable WebCrypto key in IndexedDB. The trust store holds `{ key, reach, added,
+by }` entries (`only-this-key`, or `what-it-signs`); `[oo.secret_prompts] roots` lists the Ed25519 keys a deployment trusts
+to certify prompt identities, which are in from the start. A chain that ends outside the store shows its certificates and
+offers "only this key" first, and a wider answer asks again. The Run's page claims, releases and takes over the prompts,
+checks each Station's chain (dates, revocations read through the gateway, the issuer's serial floor) before drawing a form,
+and shows the checked chain with the form.
+
 - A person who holds neither action anywhere is answered `403` whether the Run exists or not; one who holds an action
   somewhere hears `404` for a Run that is not there and `409` for one that ended.
 - The Station's side is `ai6::station::server::PromptRelay`. It reads the claim and checks the device chain again at every
