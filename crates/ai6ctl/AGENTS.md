@@ -245,7 +245,8 @@ WebSocket attachments connect directly. API requests continue to use the person'
   PROMPT_CHARS PROMPT_SHA256 PROMPT` (`HISTORY` is `fresh`, `resumed PROVIDER_ID` or `hand-off RUN`; `PROMPT` is
   the excerpt, as data). A run whose record kept them also prints `RAN`, the roster revision it started on (`-` when
   unversioned) and the restrictions it ran under (`none`, or `-` when not recorded), tab separated; the `ROUTE`
-  column is the route as it started.
+  column is the route as it started. A standing Mission also prints `NEXT`, the roster revision and the
+  restrictions its next Run will start under, in the same layout, before its runs.
 
 Run listings end with an `EXPOSURE` column: the untrusted input the Run read,
 comma separated, or `-`. A Run state is free text from the board and includes

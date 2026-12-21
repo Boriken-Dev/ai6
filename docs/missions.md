@@ -1329,7 +1329,12 @@ something asks ([Reading usage again](agents.md#reading-usage-again)).
   What the Mission's brief counts as exposing is read again when each Run launches, so a
   change to it reaches a standing Mission at its next Run; the value the Mission was made
   with stays recorded (`minted_exposure`), and a launch whose value differs from it is logged
-  with both values. Sources a Run read itself are kept.
+  with both values. Sources a Run read itself are kept. The Operation's exposure policy is read
+  the same way: a change reaches the Mission's next Run, a Run that ended keeps what it ran
+  under, and a retry or the next window of a standing Mission is the re-mint (there is no verb
+  for one). A standing Mission's detail shows `next_exposure`, the restrictions and roster
+  revision its next Run will start under, beside each Run's own `restrictions`; `ai6ctl
+  mission` prints it as a `NEXT` line.
 - **Quarantine.** A Mission whose Agent is [quarantined](medical.md#quarantine) is
   `quarantined`: its safe house is kept, it is not resumed, and releasing the Agent returns it
   to the queue with the next qualified Agent. `quarantined` is a Run state in the board,

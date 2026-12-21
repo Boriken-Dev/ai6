@@ -434,6 +434,7 @@ pub struct BoardMission {
     pub usage: Option<MissionUsage>,   // tokens and cost from the Registry ledger
     pub disposition: Option<BoardDisposition>, // how its filed brief stands: state, outcome tag, a person's verdict and the owning Station; omitted when no brief is filed
     pub history: Vec<MissionRun>, // every run, first first, from the Run records
+    pub next_exposure: Option<ai6::wire::NextExposure>, // a standing Mission's detail only: the Operation's restrictions and roster revision its next Run starts under; omitted otherwise
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

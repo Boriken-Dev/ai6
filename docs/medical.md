@@ -114,7 +114,12 @@ The Operation's policy is read again when each Run starts, so a change reaches a
 its next Run. Each Run's record keeps the restrictions it started under (`restrictions` in the
 Mission's history, shown by `ai6ctl` on a `RAN` line), and a Run that starts under another set than
 the Mission's previous Run writes an `exposure-changed` event on the Operation's timeline, naming the
-restrictions `added` and `removed`. `GET /v1/user/roster/operation/ID/effective` returns the
+restrictions `added` and `removed`. A change reaches the next Run and nothing before it: a Run that
+ended keeps the restrictions it ran under, and a Mission's detail for a standing Mission adds
+`next_exposure` (the Operation's restrictions now and the `roster_revision` they were read at),
+which `ai6ctl mission` prints as a `NEXT` line beside each Run's `RAN` line. There is no verb to
+re-mint a Mission's exposure: a retry, or the next window of a standing Mission, is the re-mint.
+`GET /v1/user/roster/operation/ID/effective` returns the
 resolved set as `exposure_restrictions`, so a preset's meaning is there before it is applied, and
 `ai6ctl operations show ID --effective` prints it.
 
