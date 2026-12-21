@@ -333,6 +333,70 @@ pub struct WantedRun {
     pub at: f64,
 }
 
+/// What precedes a P-256 point in a SubjectPublicKeyInfo: the SEQUENCE headers, the `id-ecPublicKey`
+/// and `prime256v1` identifiers, and the BIT STRING header, up to the 65-byte uncompressed point.
+pub const P256_SPKI_PREFIX: [u8; 26] = [
+    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+    0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
+];
+
+/// The SubjectPublicKeyInfo (91 bytes) of the P-256 key whose uncompressed point is `point`.
+#[must_use]
+pub fn p256_spki(point: &[u8; 65]) -> Vec<u8> {
+    let mut out = P256_SPKI_PREFIX.to_vec();
+    out.extend_from_slice(point);
+    out
+}
+
+/// `bytes` with its length in front, so two fields never run together.
+fn put(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(&u32::try_from(bytes.len()).unwrap_or(u32::MAX).to_be_bytes());
+    out.extend_from_slice(bytes);
+}
+
+const PROOF_TAG: &[u8] = b"ai6-device-proof-v1";
+const ANSWER_TAG: &[u8] = b"ai6-prompt-answer-v1";
+
+/// What a device signs to prove it holds its key when it asks the gateway for a certificate: after
+/// the tag `ai6-device-proof-v1`, each length-prefixed, the gateway's `nonce`, the `person` it is
+/// signing in as, the `ed25519:` key text of the gateway that will certify it and the device's own
+/// SubjectPublicKeyInfo. A proof made for one gateway is no proof to another.
+#[must_use]
+pub fn device_proof_message(
+    nonce: &str,
+    person: &str,
+    gateway: &str,
+    device_spki: &[u8],
+) -> Vec<u8> {
+    let mut out = PROOF_TAG.to_vec();
+    put(&mut out, nonce.as_bytes());
+    put(&mut out, person.as_bytes());
+    put(&mut out, gateway.as_bytes());
+    put(&mut out, device_spki);
+    out
+}
+
+/// What a claimant's device signs to answer prompt `request_id` of Run `run_id`: after the tag
+/// `ai6-prompt-answer-v1`, each length-prefixed, the Run, the request, the claim's `generation`
+/// (8 bytes, big-endian) and the SHA-256 of the answer's JSON text exactly as it is sent. Nothing
+/// but the digest of the answer is signed, so the signature carries nothing of it, and an answer
+/// made under one claim is no answer under the next.
+#[must_use]
+pub fn prompt_answer_message(
+    run_id: &str,
+    request_id: &str,
+    generation: u64,
+    answer: &str,
+) -> Vec<u8> {
+    use sha2::{Digest, Sha256};
+    let mut out = ANSWER_TAG.to_vec();
+    put(&mut out, run_id.as_bytes());
+    put(&mut out, request_id.as_bytes());
+    put(&mut out, &generation.to_be_bytes());
+    put(&mut out, &Sha256::digest(answer.as_bytes()));
+    out
+}
+
 #[cfg(feature = "daemon")]
 mod chains {
     use super::{ClaimRequest, DeviceChainDocument, StationCertificateDocument};

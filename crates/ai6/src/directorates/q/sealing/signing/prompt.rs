@@ -37,10 +37,7 @@ pub const PROMPT_KEY_FILE: &str = "sealing.prompt";
 
 /// What precedes a P-256 point in a SubjectPublicKeyInfo: the SEQUENCE headers, the `id-ecPublicKey`
 /// and `prime256v1` identifiers, and the BIT STRING header, up to the 65-byte uncompressed point.
-const SPKI_PREFIX: [u8; 26] = [
-    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
-    0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00,
-];
+const SPKI_PREFIX: [u8; 26] = crate::wire::secret_prompts::P256_SPKI_PREFIX;
 const POINT_BYTES: usize = 65;
 const SPKI_BYTES: usize = SPKI_PREFIX.len() + POINT_BYTES;
 
@@ -298,7 +295,6 @@ fn accept(marks: &Marks, certificate: &Certificate) -> Result<(), String> {
 }
 
 const DEVICE_TAG: &[u8] = b"ai6-device-certificate-v1";
-const PROOF_TAG: &[u8] = b"ai6-device-proof-v1";
 
 /// The subject a person's device certificates are revoked under: `person:<id>`.
 pub fn device_subject(person: &str) -> String {
@@ -311,43 +307,27 @@ pub fn device_key_subject(identity: &str) -> String {
     format!("device:{identity}")
 }
 
-/// What a device signs to prove it holds its key when it asks the gateway for a certificate: after
-/// the tag `ai6-device-proof-v1`, each length-prefixed, the gateway's `nonce`, the `person` it is
-/// signing in as, the `ed25519:` key text of the gateway that will certify it and the device's own
-/// SubjectPublicKeyInfo. A proof made for one gateway is no proof to another.
+/// What a device signs to prove it holds its key when it asks the gateway for a certificate; see
+/// [`crate::wire::secret_prompts::device_proof_message`], which writes it for a build that has no
+/// sealing.
 pub fn device_proof_message(
     nonce: &str,
     person: &str,
     gateway: &str,
     device: &PromptPublicKey,
 ) -> Vec<u8> {
-    let mut out = PROOF_TAG.to_vec();
-    put(&mut out, nonce.as_bytes());
-    put(&mut out, person.as_bytes());
-    put(&mut out, gateway.as_bytes());
-    put(&mut out, device.spki());
-    out
+    crate::wire::secret_prompts::device_proof_message(nonce, person, gateway, device.spki())
 }
 
-const ANSWER_TAG: &[u8] = b"ai6-prompt-answer-v1";
-
-/// What a claimant's device signs to answer prompt `request_id` of Run `run_id`: after the tag
-/// `ai6-prompt-answer-v1`, each length-prefixed, the Run, the request, the claim's `generation`
-/// (8 bytes, big-endian) and the SHA-256 of the answer's JSON text exactly as it is sent. Nothing
-/// but the digest of the answer is signed, so the signature carries nothing of it, and an answer
-/// made under one claim is no answer under the next.
+/// What a claimant's device signs to answer a prompt; see
+/// [`crate::wire::secret_prompts::prompt_answer_message`].
 pub fn prompt_answer_message(
     run_id: &str,
     request_id: &str,
     generation: u64,
     answer: &str,
 ) -> Vec<u8> {
-    let mut out = ANSWER_TAG.to_vec();
-    put(&mut out, run_id.as_bytes());
-    put(&mut out, request_id.as_bytes());
-    put(&mut out, &generation.to_be_bytes());
-    put(&mut out, &Sha256::digest(answer.as_bytes()));
-    out
+    crate::wire::secret_prompts::prompt_answer_message(run_id, request_id, generation, answer)
 }
 
 /// The gateway's statement that `device` is `person`'s, between two times.

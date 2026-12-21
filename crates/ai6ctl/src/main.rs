@@ -20,6 +20,7 @@ mod quartermaster;
 mod reports;
 mod resources;
 mod reviews;
+mod secret_answer;
 mod secret_prompts;
 mod secrets;
 mod stations_host;
@@ -1664,6 +1665,33 @@ enum SecretPromptsCommand {
         /// Run ID.
         run_id: String,
     },
+    /// Be your device for a Run's prompts: get the gateway's certificate for this machine's device
+    /// key, claim the Run, and answer what its Agent asks. A requested value is typed at the
+    /// terminal with no echo and sealed to the Station's key; it is never an argument.
+    Answer {
+        /// Run ID.
+        run_id: String,
+        /// Your person ID, as the gateway knows you.
+        #[arg(long, value_name = "ID")]
+        person: String,
+        /// The `ed25519:` key of the gateway that certifies your device.
+        #[arg(long, value_name = "KEY")]
+        gateway_key: String,
+        /// A Station prompt key you trust, as `ai6 secret-trust station-keys` prints it
+        /// (`p256:...`); repeat for more. A prompt from any other key is refused.
+        #[arg(long = "station-key", value_name = "KEY", required = true)]
+        station_keys: Vec<String>,
+        /// The device key file; made when missing. Default: `ai6ctl/device.key` in your
+        /// configuration directory.
+        #[arg(long, value_name = "FILE")]
+        device_key: Option<std::path::PathBuf>,
+        /// Answer what waits now and return, instead of staying until the Run ends.
+        #[arg(long)]
+        once: bool,
+        /// Seconds between reads of the Run's prompts.
+        #[arg(long, value_name = "SECONDS", default_value_t = 1.0, value_parser = seconds)]
+        poll_interval: f64,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -3063,6 +3091,44 @@ async fn run() -> Result<(), String> {
                 }
                 SecretPromptsCommand::Release { run_id } => {
                     secret_prompts::release(&client, &server, &token, &run_id).await?;
+                }
+                SecretPromptsCommand::Answer {
+                    run_id,
+                    person,
+                    gateway_key,
+                    station_keys,
+                    device_key,
+                    once,
+                    poll_interval,
+                } => {
+                    let path = device_key
+                        .or_else(secret_answer::default_device_key)
+                        .ok_or("no configuration directory: name the key file with --device-key")?;
+                    let stations = station_keys
+                        .iter()
+                        .map(|key| secret_answer::parse_station_key(key))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    let args = secret_answer::AnswerArgs {
+                        answerer: secret_answer::Answerer {
+                            device: std::sync::Arc::new(secret_answer::Device::open_or_create(
+                                &path,
+                            )?),
+                            stations,
+                        },
+                        person,
+                        gateway_key,
+                        poll: poll_interval,
+                        once,
+                    };
+                    secret_answer::answer(
+                        &client,
+                        &server,
+                        &token,
+                        &run_id,
+                        args,
+                        &mut secret_answer::Terminal,
+                    )
+                    .await?;
                 }
             }
         }
