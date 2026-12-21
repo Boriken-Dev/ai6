@@ -209,6 +209,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3019c0b8d883a8a17df3129e417ef463c087807d245e8881a31d583dee1c0519"
 dependencies = [
  "cfg-if",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "once_cell",
  "serde",
@@ -2145,7 +2146,7 @@ dependencies = [
 [[package]]
 name = "coqui-db"
 version = "0.0.0-alpha.0"
-source = "git+https://github.com/Boriken-Dev/coqui-db?rev=8257ee2af20e64f3e6abb160f501f6b7ab524c95#8257ee2af20e64f3e6abb160f501f6b7ab524c95"
+source = "git+https://github.com/Boriken-Dev/coqui-db?rev=176b23c7428295bdb4ef76ee2f26625294b4d331#176b23c7428295bdb4ef76ee2f26625294b4d331"
 dependencies = [
  "coqui-builder",
  "rusqlite",
@@ -7552,7 +7553,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
