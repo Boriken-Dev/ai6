@@ -110,7 +110,7 @@ fn full_example(record: ConfigRecord) -> Value {
                     "warn_at": 0.5
                 },
                 "exposure": {"preset": "observe", "restrict": ["cables"], "tools": ["WebFetch"]},
-                "quarantine": {"window_hours": 2.5, "stalls": 1, "budget_stops": 1, "blown": false, "reroute": false, "reset_on_lift": true},
+                "quarantine": {"window_hours": 2.5, "stalls": 1, "budget_stops": 1, "blown": false, "reroute": false, "reset_on_lift": true, "lift_after_hours": 6},
                 "green_ink": {
                     "preset": "licensed",
                     "kinds": ["deploy"],
@@ -123,7 +123,9 @@ fn full_example(record: ConfigRecord) -> Value {
                     "pause_lane": false,
                     "check_issue_links": false,
                     "deny": ["release refs/tags/v0.*"],
-                    "park": ["merge PR 7"]
+                    "park": ["merge PR 7"],
+                    "charge_decides": ["merge"],
+                    "person": ["merge"]
                 },
                 "vetting": {
                     "enabled": true,
@@ -138,7 +140,9 @@ fn full_example(record: ConfigRecord) -> Value {
                     "review": "off",
                     "rate_hold_hours": 2,
                     "max_proposal_reviews_per_hour": 4,
-                    "max_proposal_reviews_per_run_per_hour": 2
+                    "max_proposal_reviews_per_run_per_hour": 2,
+                    "charge_settles_held": false,
+                    "shipped_class_days": 7
                 },
                 "harness": {"project_settings": "ignore"},
                 "promotion": {
@@ -342,7 +346,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "stuck_blocked_after": 1800,
             "stuck_charge_after": 120,
             "approval_unconsumed_wakes": 3,
-            "default_on_expiry": "re_ask",
+            "default_on_expiry": "park",
             "max_reports_per_turn": 5,
             "failing_after": 2,
             "max_text_chars": 200

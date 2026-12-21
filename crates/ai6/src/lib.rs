@@ -9,6 +9,8 @@
 // owner-only files in `private_file`.
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 #![cfg_attr(windows, deny(unsafe_code))]
+// The record examples the tests write as one `json!` literal go past the default depth.
+#![cfg_attr(test, recursion_limit = "256")]
 
 extern crate alloc;
 
