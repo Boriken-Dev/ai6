@@ -30,7 +30,7 @@ use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{
     SealedCopy, SealedExpect, SealedRecord, SealedWriteError,
 };
-pub use crate::wire::secrets::{SecretOutcome, SecretRequest};
+pub use crate::wire::secrets::{SecretHome, SecretOutcome, SecretRequest};
 
 const REQUEST_PREFIX: &str = "secret-request/";
 const CLAIM_PREFIX: &str = "secret-claim/";
@@ -52,7 +52,7 @@ impl SecretRequest {
                 };
                 scope.is_none_or(|scope| !matches!(vault.scope_key_info(&scope), Ok(Some(_))))
             }
-            Self::Rotate { .. } | Self::Remove { .. } => false,
+            Self::Rotate { .. } | Self::Remove { .. } | Self::Migrate { .. } => false,
             Self::RotateKey { .. } | Self::Grant { .. } | Self::Revoke { .. } => true,
         }
     }
@@ -86,6 +86,7 @@ fn basis(registry: &dyn RegistryBackend, request: &SecretRequest) -> Result<Stri
     match request {
         SecretRequest::Put { name, .. }
         | SecretRequest::Rotate { name, .. }
+        | SecretRequest::Migrate { name, .. }
         | SecretRequest::Remove { name, .. } => value_basis(registry, name),
         SecretRequest::RotateKey { scope }
         | SecretRequest::Grant { scope, .. }
@@ -285,7 +286,46 @@ fn outcome(verb: &str, name: Option<&str>, info: &ScopeKeyInfo) -> SecretOutcome
         key_id: Some(info.key_id.clone()),
         station: None,
         stations: info.stations.iter().cloned().collect(),
+        would: Vec::new(),
         notes: Vec::new(),
+    }
+}
+
+/// What a Station does for a request that reaches past the Registry, which only the Station's own
+/// host can do. A [`Vault`] has none of it, so a Station hands [`Vault::serve_requests_with`] one;
+/// [`serve_requests`](Vault::serve_requests) hands the one that refuses.
+pub trait SecretMover: Send + Sync {
+    /// Moves the secret `name`, read from a file, into the Registry ([`SecretRequest::Migrate`]).
+    /// With `dry_run` it checks and changes nothing. An error says why, with no value in it.
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError::Migration`] for a refusal or a failed check, the Vault's own for the rest.
+    fn migrate(
+        &self,
+        vault: &Vault,
+        name: &str,
+        scope: Option<&str>,
+        dry_run: bool,
+        now: f64,
+    ) -> Result<SecretOutcome, VaultError>;
+}
+
+/// The mover of a Station that holds no configuration to change: it moves nothing.
+struct NoMover;
+
+impl SecretMover for NoMover {
+    fn migrate(
+        &self,
+        _: &Vault,
+        _: &str,
+        _: Option<&str>,
+        _: bool,
+        _: f64,
+    ) -> Result<SecretOutcome, VaultError> {
+        Err(VaultError::Migration(
+            "this Station cannot change the secret's record".to_owned(),
+        ))
     }
 }
 
@@ -300,6 +340,20 @@ impl Vault {
     /// The Registry's, when the requests cannot be listed, and the marks', when this Station cannot
     /// remember a request it is about to act on.
     pub fn serve_requests(&self, now: f64) -> Result<Vec<String>, VaultError> {
+        self.serve_requests_with(now, &NoMover)
+    }
+
+    /// [`serve_requests`](Self::serve_requests), with `mover` for what reaches past the Registry
+    /// ([`SecretRequest::Migrate`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`serve_requests`](Self::serve_requests).
+    pub fn serve_requests_with(
+        &self,
+        now: f64,
+        mover: &dyn SecretMover,
+    ) -> Result<Vec<String>, VaultError> {
         self.trust
             .refresh_revocations(self.registry.as_ref(), now)?;
         let mut answered = Vec::new();
@@ -383,7 +437,7 @@ impl Vault {
                                 format!("{REQUEST_PREFIX}{id}"),
                                 "this Station already acted on it".to_owned(),
                             )),
-                            Ok(true) => self.run_request(&request, now),
+                            Ok(true) => self.run_request(&request, now, mover),
                         },
                     }
                 }
@@ -454,7 +508,12 @@ impl Vault {
         Ok((request, verified))
     }
 
-    fn run_request(&self, request: &SecretRequest, now: f64) -> Result<SecretOutcome, VaultError> {
+    fn run_request(
+        &self,
+        request: &SecretRequest,
+        now: f64,
+        mover: &dyn SecretMover,
+    ) -> Result<SecretOutcome, VaultError> {
         match request {
             SecretRequest::Put {
                 name,
@@ -547,6 +606,13 @@ impl Vault {
                 )];
                 Ok(done)
             }
+            SecretRequest::Migrate {
+                name,
+                to: SecretHome::Registry,
+                scope,
+                dry_run,
+                ..
+            } => mover.migrate(self, name, scope.as_deref(), *dry_run, now),
             SecretRequest::Remove { name, scope } => {
                 let scope = Scope::parse(scope)?;
                 let removed = self.remove_value_in(name, &scope)?;

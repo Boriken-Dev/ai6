@@ -606,3 +606,480 @@ fn a_failed_lease_names_the_secret_it_failed_on() {
         .unwrap_err();
     assert_eq!(undeclared.secret.as_deref(), Some("other"));
 }
+
+// A file secret moved into the sealed Registry: `ai6ctl secret migrate NAME --to registry`.
+
+#[cfg(all(feature = "daemon", feature = "sqlite"))]
+mod migration_rig {
+    use super::*;
+    use crate::directorates::m::config::stored::json;
+    use crate::directorates::m::config::{
+        ConfigProvider, ConfigRecord, ConfigScope, SqlProvider, StoredRecord,
+    };
+    use crate::directorates::q::StationMover;
+    use crate::directorates::q::sealing::{
+        Marks, Recipient, RegistrySecrets, Scope, SealingKey, SecretMover, Trust,
+        Vault as SealedVault, VaultError,
+    };
+    use crate::directorates::registry::backend::RegistryBackend;
+    use crate::directorates::registry::sealed::StationSealingKey;
+    use crate::directorates::registry::store::FileRegistry;
+    use crate::wire::secrets::SecretOutcome;
+    use sha2::Digest as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    pub(super) const NOW: f64 = 1_790_000_000.0;
+
+    /// What the registry provider does when the check leases the sealed value.
+    #[derive(Clone, Copy, PartialEq)]
+    pub(super) enum Lease {
+        /// Opens the value as it is.
+        Honest,
+        /// Fails with words that hold the value.
+        Fails,
+        /// Answers a value that is not the file's.
+        Wrong,
+    }
+
+    /// `registry` over a Station's vault, counting the leases and misbehaving as told.
+    struct CheckedRegistry {
+        inner: RegistrySecrets,
+        mode: Lease,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl SecretProvider for CheckedRegistry {
+        fn read(&self, ask: &Value) -> Result<Value, ProviderError> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            match self.mode {
+                Lease::Honest => self.inner.read(ask),
+                Lease::Fails => Err(ProviderError::new(
+                    Status::GUATIAO_ERR_INTERNAL,
+                    &format!("refused, and here is the value: {PLANTED}"),
+                )),
+                Lease::Wrong => Ok(SecretRead {
+                    value: Secret::new(format!("{PLANTED}-not-the-file")),
+                    revision: None,
+                }
+                .to_value_in(Alloc::wiping())
+                .unwrap()),
+            }
+        }
+
+        fn fields(&self) -> Result<Value, ProviderError> {
+            self.inner.fields()
+        }
+    }
+
+    /// Two Stations, a scope key for both, a secrets directory with the file, a configuration
+    /// that takes changes, and the mover Station `a` runs.
+    pub(super) struct Rig {
+        pub(super) registry_dir: tempfile::TempDir,
+        pub(super) registry: Arc<dyn RegistryBackend>,
+        pub(super) files: tempfile::TempDir,
+        pub(super) config_dir: tempfile::TempDir,
+        pub(super) config: Arc<dyn ConfigProvider>,
+        pub(super) a: Arc<SealedVault>,
+        pub(super) b: SealedVault,
+        pub(super) mover: StationMover,
+        pub(super) reads: Arc<AtomicUsize>,
+        pub(super) record: StoredRecord,
+    }
+
+    pub(super) fn station(
+        registry: &Arc<dyn RegistryBackend>,
+        name: &str,
+        key: &Arc<SealingKey>,
+    ) -> SealedVault {
+        registry
+            .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
+            .unwrap();
+        SealedVault::builder(registry.clone(), name, key.clone())
+            .trust(Trust::unsigned())
+            .marks(Arc::new(Marks::in_memory()))
+            .clock(|| NOW)
+            .build()
+    }
+
+    pub(super) fn make_rig(mode: Lease) -> Rig {
+        let registry_dir = tempfile::tempdir().unwrap();
+        let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(registry_dir.path()));
+        let (a_key, b_key) = (
+            Arc::new(SealingKey::generate()),
+            Arc::new(SealingKey::generate()),
+        );
+        let a = Arc::new(station(&registry, "a", &a_key));
+        let b = station(&registry, "b", &b_key);
+        a.put_scope_key(
+            &Scope::operation("alpha").unwrap(),
+            &[Recipient::named("a"), Recipient::named("b")],
+            NOW,
+        )
+        .unwrap();
+        let files = tempfile::tempdir().unwrap();
+        std::fs::write(files.path().join("token"), format!("{PLANTED}\n")).unwrap();
+        let config_dir = tempfile::tempdir().unwrap();
+        let config: Arc<dyn ConfigProvider> = Arc::new(
+            SqlProvider::open(&format!(
+                "sqlite:{}",
+                config_dir.path().join("config.db").display()
+            ))
+            .unwrap(),
+        );
+        let record = json!({"env": "FORGE_TOKEN", "operations": ["alpha"], "green_ink": true});
+        config
+            .put(ConfigRecord::Secret, &ConfigScope::Global, "token", &record)
+            .unwrap();
+        let (mover, reads) = mover_for(&a, files.path(), &config, mode);
+        Rig {
+            registry_dir,
+            registry,
+            files,
+            config_dir,
+            config,
+            a,
+            b,
+            mover,
+            reads,
+            record,
+        }
+    }
+
+    pub(super) fn mover_for(
+        vault: &Arc<SealedVault>,
+        files: &std::path::Path,
+        config: &Arc<dyn ConfigProvider>,
+        mode: Lease,
+    ) -> (StationMover, Arc<AtomicUsize>) {
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.007]\nsecrets = ['token']\n\
+             [secret.token]\nenv = 'FORGE_TOKEN'\noperations = ['alpha']\ngreen_ink = true\n",
+        )
+        .expect("valid test loadout");
+        let file = keeper(FileSecrets::from(
+            crate::directorates::q::secret_kind::builtin::FileSecretsConfig {
+                dir: Some(files.to_path_buf()),
+            },
+        ));
+        let reads = Arc::new(AtomicUsize::new(0));
+        let registry = keeper(CheckedRegistry {
+            inner: RegistrySecrets::new(vault.clone()).guard(Arc::new(|_| Ok(()))),
+            mode,
+            reads: reads.clone(),
+        });
+        let broker = SecretBroker::new(Arc::new(catalog), move |provider| match provider {
+            "file" => Ok(file.clone()),
+            "registry" => Ok(registry.clone()),
+            other => Err(format!("no provider {other:?}")),
+        });
+        (StationMover::new(broker, config.clone()), reads)
+    }
+
+    impl Rig {
+        pub(super) fn migrate(&self, dry_run: bool) -> Result<SecretOutcome, VaultError> {
+            self.mover
+                .migrate(&self.a, "token", Some("operation:alpha"), dry_run, NOW)
+        }
+
+        pub(super) fn stored(&self) -> Option<StoredRecord> {
+            self.config
+                .definitions(ConfigRecord::Secret, &ConfigScope::Global)
+                .unwrap()
+                .records
+                .into_iter()
+                .find(|(key, _)| key == "token")
+                .map(|(_, record)| record)
+        }
+
+        /// What every place the move touched holds, as bytes: the Registry's directory and the
+        /// configuration's.
+        pub(super) fn nowhere_in_storage(&self, planted: &str) {
+            for dir in [self.registry_dir.path(), self.config_dir.path()] {
+                let mut pending = vec![dir.to_path_buf()];
+                while let Some(path) = pending.pop() {
+                    if path.is_dir() {
+                        pending
+                            .extend(std::fs::read_dir(&path).unwrap().map(|e| e.unwrap().path()));
+                    } else {
+                        let bytes = std::fs::read(&path).unwrap();
+                        assert!(
+                            !bytes
+                                .windows(planted.len())
+                                .any(|window| window == planted.as_bytes()),
+                            "{} holds the value",
+                            path.display()
+                        );
+                    }
+                }
+            }
+        }
+
+        /// The file is as it was and the secret is read from it again: no sealed value, the record
+        /// as seeded.
+        pub(super) fn assert_still_the_file(&self) {
+            assert_eq!(
+                std::fs::read_to_string(self.files.path().join("token")).unwrap(),
+                format!("{PLANTED}\n")
+            );
+            assert_eq!(self.stored().as_ref(), Some(&self.record));
+            assert!(self.a.value_info("token").unwrap().is_none());
+            assert!(matches!(
+                self.a.read_value("token"),
+                Err(VaultError::NotFound)
+            ));
+        }
+    }
+
+    pub(super) fn sha256_hex(text: &str) -> String {
+        sha2::Sha256::digest(text.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+}
+
+#[cfg(all(feature = "daemon", feature = "sqlite"))]
+#[test]
+fn a_migration_keeps_scope_and_verifies_a_lease() {
+    use crate::directorates::q::sealing::{Scope, SecretMover};
+    use migration_rig::*;
+
+    let rig = make_rig(Lease::Honest);
+    let done = rig.migrate(false).expect("the move succeeds");
+
+    // The sealed value is under the scope asked, the name is the same, and both Stations of the
+    // scope open it.
+    let scope = Scope::operation("alpha").unwrap();
+    assert_eq!(done.verb, "migrate");
+    assert_eq!(done.name.as_deref(), Some("token"));
+    assert_eq!(done.scope.as_deref(), Some("operation:alpha"));
+    assert_eq!(done.stations, ["a", "b"]);
+    let held = rig.a.value_info("token").unwrap().expect("sealed");
+    assert_eq!(held.scope, scope);
+    assert_eq!(done.revision, Some(held.revision));
+    assert_eq!(
+        rig.b
+            .read_value_in("token", Some(&scope))
+            .unwrap()
+            .value
+            .as_str(),
+        PLANTED
+    );
+    assert_eq!(
+        rig.a.check_value("token", Some(&scope)).unwrap().sha256,
+        sha256_hex(PLANTED)
+    );
+
+    // The record reads the Registry in that scope and keeps what it said of how a Run is given it.
+    let record = rig.stored().expect("the record is still there");
+    assert_eq!(record.get_str("provider"), Some("registry"));
+    assert_eq!(record.get_str("key"), Some("token"));
+    assert_eq!(record.get_str("scope"), Some("operation:alpha"));
+    assert_eq!(record.get_str("env"), Some("FORGE_TOKEN"));
+    assert_eq!(
+        record
+            .get("operations")
+            .map(|operations| format!("{operations:?}")),
+        rig.record
+            .get("operations")
+            .map(|operations| format!("{operations:?}"))
+    );
+    assert_eq!(
+        record
+            .get("green_ink")
+            .and_then(|green| bool::try_from(green).ok()),
+        Some(true)
+    );
+
+    // One lease, from this Station; the file is kept, and the answer says it may be removed.
+    assert_eq!(rig.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        std::fs::read_to_string(rig.files.path().join("token")).unwrap(),
+        format!("{PLANTED}\n")
+    );
+    assert!(
+        done.notes
+            .iter()
+            .any(|note| note.contains("may be removed")),
+        "{:?}",
+        done.notes
+    );
+
+    // No answer, record or file of the Registry or the configuration holds the value.
+    assert!(!format!("{done:?}").contains(PLANTED));
+    assert!(!serde_json::to_string(&done).unwrap().contains(PLANTED));
+    assert!(!record.text().contains(PLANTED));
+    rig.nowhere_in_storage(PLANTED);
+
+    // Once the record reads the Registry the secret is not a file's any more, and no second value
+    // is made.
+    let again = rig
+        .mover
+        .migrate(&rig.a, "token", Some("operation:alpha"), false, NOW);
+    assert!(again.is_err());
+}
+
+#[cfg(all(feature = "daemon", feature = "sqlite"))]
+#[test]
+fn a_migration_whose_lease_fails_rolls_back_to_the_file() {
+    use crate::directorates::q::sealing::SecretMover;
+    use migration_rig::*;
+
+    let rig = make_rig(Lease::Fails);
+    let error = rig.migrate(false).expect_err("the lease fails");
+    let said = format!("{error} {error:?}");
+    assert!(!said.contains(PLANTED), "{said}");
+    assert!(error.to_string().contains("back as it was"), "{error}");
+    assert_eq!(rig.reads.load(std::sync::atomic::Ordering::SeqCst), 1);
+    rig.assert_still_the_file();
+    rig.nowhere_in_storage(PLANTED);
+
+    // The same secret moves once the provider answers.
+    let (mover, _) = mover_for(&rig.a, rig.files.path(), &rig.config, Lease::Honest);
+    assert!(
+        mover
+            .migrate(&rig.a, "token", Some("operation:alpha"), false, NOW)
+            .is_ok()
+    );
+}
+
+#[cfg(all(feature = "daemon", feature = "sqlite"))]
+#[test]
+fn a_migration_whose_digest_differs_from_the_file_s_rolls_back_to_the_file() {
+    use migration_rig::*;
+
+    let rig = make_rig(Lease::Wrong);
+    let error = rig.migrate(false).expect_err("the digests differ");
+    let said = format!("{error} {error:?}");
+    assert!(said.contains("digest"), "{said}");
+    assert!(!said.contains(PLANTED), "{said}");
+    assert!(!said.contains("not-the-file"), "{said}");
+    rig.assert_still_the_file();
+    rig.nowhere_in_storage(PLANTED);
+}
+
+#[cfg(all(feature = "daemon", feature = "sqlite"))]
+#[test]
+fn a_dry_run_checks_and_changes_nothing() {
+    use migration_rig::*;
+
+    let rig = make_rig(Lease::Honest);
+    let done = rig.migrate(true).expect("the checks pass");
+    assert!(!done.would.is_empty());
+    assert!(done.would.iter().any(|line| line.contains("trust")));
+    assert!(done.would.iter().any(|line| line.contains("a, b")));
+    assert!(done.revision.is_none());
+    assert_eq!(rig.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    rig.assert_still_the_file();
+    assert!(!format!("{done:?}").contains(PLANTED));
+}
+
+#[cfg(all(feature = "daemon", feature = "sqlite"))]
+#[test]
+fn a_recipient_that_cannot_open_the_envelope_stops_the_move_before_anything_is_written() {
+    use crate::directorates::q::sealing::{SealingKey, SecretMover};
+    use crate::directorates::registry::sealed::StationSealingKey;
+    use migration_rig::*;
+
+    let rig = make_rig(Lease::Honest);
+    // `b` publishes a new sealing key after the scope's key was wrapped for the old one.
+    let fresh = SealingKey::generate();
+    rig.registry
+        .publish_sealing_key(&StationSealingKey::new("b", fresh.public_key().to_text()))
+        .unwrap();
+    for dry_run in [true, false] {
+        let error = rig.migrate(dry_run).expect_err("b cannot open it");
+        assert!(error.to_string().contains('b'), "{error}");
+        assert!(!error.to_string().contains(PLANTED));
+        rig.assert_still_the_file();
+    }
+    assert_eq!(rig.reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+    // A scope with no key is refused with what to do.
+    let error = rig
+        .mover
+        .migrate(&rig.a, "token", Some("operation:beta"), false, NOW)
+        .expect_err("no key");
+    assert!(error.to_string().contains("has no key"), "{error}");
+    rig.assert_still_the_file();
+}
+
+#[cfg(all(feature = "daemon", feature = "sqlite"))]
+#[test]
+fn a_value_the_registry_holds_is_never_replaced_and_a_read_only_configuration_is_refused_first() {
+    use crate::directorates::q::sealing::SecretMover;
+    use migration_rig::*;
+
+    let rig = make_rig(Lease::Honest);
+    rig.a
+        .write_value(
+            "token",
+            &crate::directorates::q::sealing::Scope::operation("alpha").unwrap(),
+            "somebody-else",
+            crate::directorates::registry::sealed::SealedExpect::Absent,
+            NOW,
+        )
+        .unwrap();
+    let error = rig.migrate(false).expect_err("a value is there");
+    assert!(error.to_string().contains("never replaced"), "{error}");
+    assert_eq!(rig.stored().as_ref(), Some(&rig.record));
+    assert_eq!(
+        rig.a.read_value("token").unwrap().value.as_str(),
+        "somebody-else"
+    );
+
+    // A configuration of files people keep by hand takes no change: nothing is sealed.
+    let rig = make_rig(Lease::Honest);
+    let by_hand = tempfile::tempdir().unwrap();
+    let read_only: Arc<dyn crate::directorates::m::config::ConfigProvider> = Arc::new(
+        crate::directorates::m::config::FileProvider::new(by_hand.path()),
+    );
+    let (mover, _) = mover_for(&rig.a, rig.files.path(), &read_only, Lease::Honest);
+    let error = mover
+        .migrate(&rig.a, "token", Some("operation:alpha"), false, NOW)
+        .expect_err("read only");
+    assert!(error.to_string().contains("takes no changes"), "{error}");
+    assert!(rig.a.value_info("token").unwrap().is_none());
+}
+
+#[cfg(all(feature = "daemon", feature = "sqlite"))]
+#[test]
+fn a_migrate_request_is_served_by_a_station_and_its_answer_holds_no_value() {
+    use crate::directorates::q::sealing::{
+        Recipient, RequestStatus, SecretHome, SecretRequest, Trust, ask, status,
+    };
+    use migration_rig::*;
+
+    let rig = make_rig(Lease::Honest);
+    let request = SecretRequest::Migrate {
+        name: "token".to_owned(),
+        to: SecretHome::Registry,
+        scope: Some("operation:alpha".to_owned()),
+        dry_run: false,
+        station: Some("a".to_owned()),
+    };
+    let text = serde_json::to_string(&request).unwrap();
+    assert!(text.contains(r#""verb":"migrate""#) && text.contains(r#""to":"registry""#));
+    ask(
+        rig.registry.as_ref(),
+        &Trust::unsigned(),
+        "m1",
+        &request,
+        &[Recipient::named("a")],
+        None,
+        NOW,
+    )
+    .unwrap();
+    // A Station that was given no mover refuses, and says so in its answer.
+    assert_eq!(rig.a.serve_requests_with(NOW, &rig.mover).unwrap(), ["m1"]);
+    match status(rig.registry.as_ref(), &Trust::unsigned(), "m1", NOW).unwrap() {
+        RequestStatus::Done(done) => {
+            assert_eq!(done.verb, "migrate");
+            assert_eq!(done.scope.as_deref(), Some("operation:alpha"));
+            assert!(!format!("{done:?}").contains(PLANTED));
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(rig.a.value_info("token").unwrap().is_some());
+    rig.nowhere_in_storage(PLANTED);
+}

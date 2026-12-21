@@ -360,7 +360,12 @@ pub(super) fn serve_secret_requests(state: &DaemonState) {
     let Some(vault) = state.station.credentials.accounts.logins.vault() else {
         return;
     };
-    match vault.serve_requests(unix_seconds()) {
+    let mover = super::credentials::secret_mover(state);
+    let served = match &mover {
+        Some(mover) => vault.serve_requests_with(unix_seconds(), mover),
+        None => vault.serve_requests(unix_seconds()),
+    };
+    match served {
         Ok(answered) if !answered.is_empty() => {
             tracing::info!("answered {} secret request(s)", answered.len());
             for id in answered {

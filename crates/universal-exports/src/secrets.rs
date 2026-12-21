@@ -19,7 +19,7 @@ use ai6::directorates::q::sealing::{
     self, Recipient, RequestStatus, Scope, SecretOutcome, SecretRequest,
 };
 use ai6::wire::secrets::{
-    ScopeRow, SecretAccepted, SecretAnswer, SecretListing, SecretState, ValueRow,
+    DefinitionRow, ScopeRow, SecretAccepted, SecretAnswer, SecretListing, SecretState, ValueRow,
 };
 use axum::Json;
 use axum::extract::{Path, State};
@@ -30,6 +30,9 @@ use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, un
 
 /// The authorization resource of secrets.
 const RESOURCE: &str = "config:secrets";
+
+/// The authorization resource of the `[secret.<name>]` records a migration changes.
+const RECORDS: &str = "config:secret";
 
 async fn require(
     gateway: &Gateway,
@@ -53,10 +56,11 @@ pub(crate) async fn list(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
 ) -> Result<Json<SecretListing>, ApiError> {
-    require(&gateway, &headers, "config.read").await?;
+    let person = require(&gateway, &headers, "config.read").await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let trust = gateway.secret_trust.clone();
     let now = unix_timestamp()?;
+    let definitions = definitions(&gateway, person).await?;
     let (values, scopes) = tokio::task::spawn_blocking(move || {
         Ok::<_, sealing::VaultError>((
             sealing::list_values(registry.as_ref())?,
@@ -87,7 +91,43 @@ pub(crate) async fn list(
                 refused: scope.refused,
             })
             .collect(),
+        definitions,
     }))
+}
+
+/// Where each `[secret.<name>]` record reads its value from, in every scope the configuration
+/// holds records at. Empty when the gateway reads no configuration, or the person may not read the
+/// records (`config.read` on `config:secret`): the listing then says nothing of them.
+async fn definitions(
+    gateway: &Gateway,
+    person: ai6::Person,
+) -> Result<Vec<DefinitionRow>, ApiError> {
+    let Some(source) = gateway.roster.clone() else {
+        return Ok(Vec::new());
+    };
+    if !resource_action_allowed(gateway, person, RECORDS.to_owned(), "config.read").await? {
+        return Ok(Vec::new());
+    }
+    tokio::task::spawn_blocking(move || {
+        let mut rows = Vec::new();
+        for scope in source.scopes()? {
+            for (name, record) in source
+                .definitions(ai6::ConfigRecord::Secret, &scope)?
+                .records
+            {
+                rows.push(DefinitionRow {
+                    name,
+                    held: scope.as_text(),
+                    storage: record.get_str("provider").unwrap_or("file").to_owned(),
+                    scope: record.get_str("scope").map(str::to_owned),
+                });
+            }
+        }
+        Ok::<_, ai6::RosterError>(rows)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::unavailable())
 }
 
 /// Who is asked, and what the audit says, for `request`: the Stations M's verified record of the
@@ -182,6 +222,24 @@ pub(crate) fn plan(
         SecretRequest::Remove { name, scope } => {
             Ok((holders(scope)?, format!("remove {scope} {name}")))
         }
+        SecretRequest::Migrate {
+            name,
+            scope,
+            dry_run,
+            station,
+            ..
+        } => {
+            let scope = scope.clone().unwrap_or_else(|| "global".to_owned());
+            let mut asked = holders(&scope)?;
+            if let Some(station) = station {
+                asked.retain(|recipient| recipient.station() == station);
+                if asked.is_empty() {
+                    return Err(format!("{station} does not hold scope {scope}'s key"));
+                }
+            }
+            let verb = if *dry_run { "migrate-check" } else { "migrate" };
+            Ok((asked, format!("{verb} {scope} {name}")))
+        }
     }
 }
 
@@ -194,6 +252,20 @@ pub(crate) async fn request(
     Json(request): Json<SecretRequest>,
 ) -> Result<Response, ApiError> {
     let person = require(&gateway, &headers, "config.manage").await?;
+    // A move changes a `[secret.<name>]` record, so it needs the right to; a check only reads it.
+    if let SecretRequest::Migrate { dry_run, .. } = &request {
+        let action = if *dry_run {
+            "config.read"
+        } else {
+            "config.manage"
+        };
+        if !resource_action_allowed(&gateway, person.clone(), RECORDS.to_owned(), action).await? {
+            return Err(ApiError::refused(
+                StatusCode::FORBIDDEN,
+                format!("moving a secret needs {action} on {RECORDS}"),
+            ));
+        }
+    }
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let id = uuid::Uuid::new_v4().simple().to_string();
     let now = unix_timestamp()?;
@@ -415,6 +487,76 @@ mod tests {
         }
         assert!(!seen.contains(PLANTED), "{seen}");
         assert!(!served.registry.list_audit(100).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_migrate_request_needs_the_secret_records_and_asks_only_the_station_named() {
+        // The operator manages `config:secrets` only.
+        let served = unsigned().await;
+        let (a, _b) = (station(&served, "a"), station(&served, "b"));
+        let id = ask(
+            &served,
+            json!({"verb": "put", "name": "seed", "scope": "global",
+                   "value": "one", "stations": ["a", "b"]}),
+        )
+        .await;
+        a.serve_requests(1_790_000_000.0).unwrap();
+        assert_eq!(answer(&served, &id).await["state"], "done");
+        let migrate = json!({"verb": "migrate", "name": "token", "to": "registry",
+                             "station": "a"});
+        let refused = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            "secrets/requests",
+            Some(migrate),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(refused.text().await.unwrap().contains("config:secret"));
+
+        let roles = format!(
+            "{ROLES}\n[[rule]]\nsubject = \"person:operator-007\"\nscope = \"config:secret\"\nrole = \"managers\"\n"
+        );
+        let served = served_configured(&roles, None, None, |gateway| {
+            gateway.secret_trust(ai6::directorates::q::sealing::Trust::unsigned())
+        })
+        .await;
+        let (a, _b) = (station(&served, "a"), station(&served, "b"));
+        let id = ask(
+            &served,
+            json!({"verb": "put", "name": "seed", "scope": "global",
+                   "value": "one", "stations": ["a", "b"]}),
+        )
+        .await;
+        a.serve_requests(1_790_000_000.0).unwrap();
+        assert_eq!(answer(&served, &id).await["state"], "done");
+        // A Station that does not hold the scope's key is not asked.
+        let elsewhere = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            "secrets/requests",
+            Some(json!({"verb": "migrate", "name": "token", "to": "registry", "station": "c"})),
+        )
+        .await;
+        assert_eq!(elsewhere.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        // One that does is, and a Station with no configuration to change refuses in its answer.
+        let id = ask(
+            &served,
+            json!({"verb": "migrate", "name": "token", "to": "registry", "station": "a",
+                   "dry_run": true}),
+        )
+        .await;
+        assert_eq!(
+            a.serve_requests(1_790_000_001.0).unwrap(),
+            std::slice::from_ref(&id)
+        );
+        let failed = answer(&served, &id).await;
+        assert_eq!(failed["state"], "failed", "{failed}");
+        assert!(failed["error"].as_str().unwrap().contains("cannot change"));
+        let audited = format!("{:?}", served.registry.list_audit(100).unwrap());
+        assert!(audited.contains("migrate-check global token"), "{audited}");
     }
 
     #[tokio::test]

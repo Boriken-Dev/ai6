@@ -608,6 +608,7 @@ fn a_forged_answer_is_not_reported_done_and_the_request_is_still_served() {
         key_id: Some("0".repeat(32)),
         station: Some("x".to_owned()),
         stations: vec!["a".to_owned()],
+        would: Vec::new(),
         notes: Vec::new(),
     };
     let body = serde_json::to_vec(&outcome).unwrap();

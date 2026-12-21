@@ -39,6 +39,23 @@ pub struct ScopeRow {
     pub refused: Option<String>,
 }
 
+/// Where one secret's value is kept: a `[secret.<name>]` record's storage, apart from the
+/// sealed values and scope keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DefinitionRow {
+    /// The secret's name.
+    pub name: String,
+    /// Where the record is held: empty for every Station, else `station:<id>`.
+    #[serde(default)]
+    pub held: String,
+    /// Where its value is read from: `file`, `registry`, or the provider or instance the record
+    /// names.
+    pub storage: String,
+    /// The scope of a `registry` secret's value, when the record names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+}
+
 /// What `GET /v1/user/secrets` answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecretListing {
@@ -46,6 +63,18 @@ pub struct SecretListing {
     pub values: Vec<ValueRow>,
     /// The scope keys.
     pub scopes: Vec<ScopeRow>,
+    /// Where each `[secret.<name>]` record reads its value from; empty when the person may not
+    /// read the records.
+    #[serde(default)]
+    pub definitions: Vec<DefinitionRow>,
+}
+
+/// Where a migrated secret goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SecretHome {
+    /// Sealed in the Registry to the Stations of a scope.
+    Registry,
 }
 
 /// What a request for a secret verb answers: the request's ID.
@@ -150,6 +179,27 @@ pub enum SecretRequest {
         /// The scope it must be in.
         scope: String,
     },
+    /// Moves a secret a `[secret.<name>]` record reads from a file into the sealed Registry, under
+    /// the same name: a Station that holds the scope's key and can read the file checks the scope's
+    /// Stations, seals the file's value, points the record at the Registry, leases the value once
+    /// and compares its digest with the file's, and restores the record on a failed check. The
+    /// file is left as it is.
+    Migrate {
+        /// The secret's name.
+        name: String,
+        /// Where it goes.
+        to: SecretHome,
+        /// The scope the value is sealed under, when the Registry holds none of the name: the
+        /// scope's key must exist. `global` when none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        scope: Option<String>,
+        /// Check what a move would do and change nothing.
+        #[serde(default)]
+        dry_run: bool,
+        /// The one Station to ask, which holds the file; every Station of the scope when none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        station: Option<String>,
+    },
 }
 
 impl Drop for SecretRequest {
@@ -170,6 +220,7 @@ impl fmt::Debug for SecretRequest {
             Self::Grant { .. } => "Grant",
             Self::Revoke { .. } => "Revoke",
             Self::Remove { .. } => "Remove",
+            Self::Migrate { .. } => "Migrate",
         };
         f.debug_struct("SecretRequest")
             .field("verb", &verb)
@@ -200,6 +251,9 @@ pub struct SecretOutcome {
     /// The Stations the scope key is wrapped for now.
     #[serde(default)]
     pub stations: Vec<String>,
+    /// What a dry run says would be done, one line each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub would: Vec<String>,
     /// What the person must still know.
     #[serde(default)]
     pub notes: Vec<String>,

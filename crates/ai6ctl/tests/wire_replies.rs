@@ -196,7 +196,9 @@ const LISTING: &str = r#"{
   "values":[{"name":"forge","scope":"operation:alpha","revision":4,"key_id":"k1\u0007"}],
   "scopes":[{"scope":"operation:alpha","revision":2,"key_id":"k1","stations":["a","b"],"rotating":true},
             {"scope":"global","revision":1,"key_id":"k0","stations":["a"],"rotating":false,
-             "refused":"signature"}]}"#;
+             "refused":"signature"}],
+  "definitions":[{"name":"forge","held":"","storage":"registry","scope":"operation:alpha"},
+                 {"name":"token","held":"station:a","storage":"file"}]}"#;
 
 #[tokio::test]
 async fn secrets_send_and_print_what_the_fixture_records() {

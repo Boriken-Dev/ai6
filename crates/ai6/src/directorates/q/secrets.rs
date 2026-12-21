@@ -1,7 +1,7 @@
 //! Mission-scoped leases for secret references declared by an Agent loadout, each read or leased
 //! from the [`SecretProvider`](super::secret_kind::SecretProvider) its definition names.
 
-use super::secret_kind::SecretKeeper;
+use super::secret_kind::{SecretKeeper, SecretSource};
 use super::{Loadout, LoadoutCatalog};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -269,6 +269,35 @@ impl SecretBroker {
         })
     }
 
+    /// The catalog this broker reads each secret's definition from.
+    #[cfg(feature = "daemon")]
+    pub(crate) fn catalog(&self) -> &LoadoutCatalog {
+        &self.catalog
+    }
+
+    /// The value `source` names, read or leased as a Run's secret is and held under `label`, for a
+    /// Station checking a secret it is moving: no loadout declares it.
+    #[cfg(feature = "daemon")]
+    pub(crate) fn lease_source(
+        &self,
+        source: &SecretSource,
+        label: &str,
+        request: &SecretLeaseRequest,
+    ) -> Result<SecretLease, SecretError> {
+        validate_ttl(request.ttl, self.max_ttl)?;
+        let (value, lease) = self.acquire_source(source, request)?;
+        Ok(SecretLease {
+            station: request.station.clone(),
+            mission_id: request.mission_id.clone(),
+            values: Mutex::new(LeaseState {
+                values: BTreeMap::from([(label.to_owned(), value)]),
+                revoked: false,
+                expires_at: Instant::now() + request.ttl,
+            }),
+            leased: Mutex::new(lease.into_iter().collect()),
+        })
+    }
+
     /// One secret's value, and the provider lease it came with, if any.
     fn acquire(
         &self,
@@ -276,7 +305,15 @@ impl SecretBroker {
         request: &SecretLeaseRequest,
     ) -> Result<(SecretValue, Option<ProviderLease>), SecretError> {
         let definition = self.catalog.secret(name);
-        let source = definition.source();
+        self.acquire_source(definition.source(), request)
+    }
+
+    /// The value at `source`, and the provider lease it came with, if any.
+    fn acquire_source(
+        &self,
+        source: &SecretSource,
+        request: &SecretLeaseRequest,
+    ) -> Result<(SecretValue, Option<ProviderLease>), SecretError> {
         let keeper = (self.providers)(&source.provider).map_err(|_| SecretError::Backend)?;
         keeper
             .check_fields(&source.fields)
@@ -456,5 +493,7 @@ fn validate_ttl(value: Duration, maximum: TimeLimit) -> Result<(), SecretError> 
     }
 }
 
+#[cfg(feature = "daemon")]
+pub(crate) mod migrate;
 #[cfg(test)]
 mod tests;

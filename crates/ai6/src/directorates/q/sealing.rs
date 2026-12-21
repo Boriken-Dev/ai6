@@ -31,7 +31,9 @@ pub use envelope::{
 };
 pub(crate) use marks::Mark;
 pub use marks::{MARKS_FILE, Marks};
-pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status, withdraw};
+pub use requests::{
+    RequestStatus, SecretHome, SecretMover, SecretOutcome, SecretRequest, ask, status, withdraw,
+};
 pub use signing::{
     CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_DEVICE_LIFETIME_MAX,
     DEFAULT_REQUEST_LIFETIME, DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH,
@@ -350,6 +352,8 @@ pub enum VaultError {
     NotYetValid(String),
     /// The operating system's random generator failed, so nothing could be signed.
     Signing,
+    /// A secret was not moved into the Registry, with why. Never holds a value.
+    Migration(String),
 }
 
 impl fmt::Display for VaultError {
@@ -420,6 +424,7 @@ impl fmt::Display for VaultError {
             Self::Signing => {
                 f.write_str("the operating system's random generator failed: nothing was signed")
             }
+            Self::Migration(why) => write!(f, "the secret was not moved: {why}"),
         }
     }
 }

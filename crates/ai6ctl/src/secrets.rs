@@ -11,7 +11,9 @@ use clap::{Args, Subcommand};
 use reqwest::{Client, Method, Url};
 use std::collections::BTreeMap;
 
-use ai6::wire::secrets::{SecretAccepted, SecretAnswer, SecretListing, SecretRequest, SecretState};
+use ai6::wire::secrets::{
+    SecretAccepted, SecretAnswer, SecretHome, SecretListing, SecretRequest, SecretState,
+};
 
 use crate::access::{exchange_typed, url};
 use crate::plain;
@@ -105,11 +107,43 @@ pub(crate) enum SecretCommand {
         #[command(flatten)]
         wait: Wait,
     },
+    /// Move a secret a `[secret.NAME]` record reads from a file into the sealed Registry, under the
+    /// same name. A Station that holds the scope's key and can read the file checks the trust root
+    /// and that every Station of the scope can open the envelope, seals the file's value, points the
+    /// record at the Registry, leases the value once and compares a digest with the file's (never
+    /// the value), and restores the record on a failed check. The file is kept: the answer says it
+    /// may be removed once the lease is verified. Needs config.manage on config:secrets and
+    /// config:secret.
+    Migrate {
+        /// The secret's name.
+        name: String,
+        /// Where it goes.
+        #[arg(long, value_enum)]
+        to: Home,
+        /// Check what the move would do and change nothing.
+        #[arg(long)]
+        dry_run: bool,
+        /// The scope the value is sealed under: its key must exist. `global` when none.
+        #[arg(long)]
+        scope: Option<String>,
+        /// The Station that holds the file, when the scope has several; the request goes to it alone.
+        #[arg(long)]
+        station: Option<String>,
+        #[command(flatten)]
+        wait: Wait,
+    },
     /// Where a request stands.
     Status {
         /// The request's ID.
         id: String,
     },
+}
+
+/// Where a secret migrates to.
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub(crate) enum Home {
+    /// Sealed in the Registry to the Stations of a scope.
+    Registry,
 }
 
 /// The value on standard input, without its last line break.
@@ -195,6 +229,21 @@ pub(crate) async fn run(
                     plain(&value.key_id),
                 );
             }
+            // Where each record reads its value from, apart from the sealed values above.
+            println!("SECRET\tHELD\tSTORAGE\tSCOPE");
+            for definition in &listed.definitions {
+                println!(
+                    "{}\t{}\t{}\t{}",
+                    plain(&definition.name),
+                    plain(if definition.held.is_empty() {
+                        "all"
+                    } else {
+                        &definition.held
+                    }),
+                    plain(&definition.storage),
+                    plain(definition.scope.as_deref().unwrap_or_default()),
+                );
+            }
             return Ok(());
         }
         SecretCommand::Status { id } => {
@@ -252,6 +301,23 @@ pub(crate) async fn run(
         SecretCommand::Remove { name, scope, wait } => {
             (SecretRequest::Remove { name, scope }, wait)
         }
+        SecretCommand::Migrate {
+            name,
+            to: Home::Registry,
+            dry_run,
+            scope,
+            station,
+            wait,
+        } => (
+            SecretRequest::Migrate {
+                name,
+                to: SecretHome::Registry,
+                scope,
+                dry_run,
+                station,
+            },
+            wait,
+        ),
     };
     let accepted: SecretAccepted = exchange_typed(
         client,
@@ -320,6 +386,9 @@ fn print_answer(answered: &SecretAnswer) -> Result<(), String> {
                 plain(outcome.key_id.as_deref().unwrap_or_default())
             );
             println!("stations\t{}", joined(&outcome.stations));
+            for line in &outcome.would {
+                println!("would\t{}", plain(line));
+            }
             for note in &outcome.notes {
                 println!("note\t{}", plain(note));
             }

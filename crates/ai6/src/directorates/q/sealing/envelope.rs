@@ -640,6 +640,39 @@ impl Vault {
         }
     }
 
+    /// Checks the trust root and every recipient before something is sealed under `scope`'s key:
+    /// the key record is the one M signed (as far as this Station's trust asks), this Station holds
+    /// a wrap of it, and each Station that does holds it for the sealing key its certificate names
+    /// now, so each can open what is sealed under it. Opens nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`VaultError::NoScopeKey`] for no key, [`VaultError::Unsigned`] or
+    /// [`VaultError::Untrusted`] for a record that is not M's, [`VaultError::NotNamed`] when this
+    /// Station holds no wrap, [`VaultError::Uncertified`], [`VaultError::NoKey`] or
+    /// [`VaultError::Unverified`] naming the Station that cannot open it.
+    pub fn check_recipients(&self, scope: &Scope, now: f64) -> Result<ScopeKeyInfo, VaultError> {
+        let stored = self.load_key(scope)?;
+        if !stored.current.contains_key(&self.station) {
+            return Err(VaultError::NotNamed);
+        }
+        for (station, wrap) in &stored.current {
+            let mut recipient = Recipient::named(station.clone());
+            if let Some(pin) = stored.pins.get(station) {
+                recipient = recipient.pinned(pin.clone());
+            }
+            let public = self.certified_key(&recipient, false, now)?;
+            if public.to_text() != wrap.key {
+                return Err(VaultError::Uncertified(
+                    station.clone(),
+                    "the key the scope's key is wrapped for is not the one its certificate names now"
+                        .to_owned(),
+                ));
+            }
+        }
+        Ok(stored.info(scope))
+    }
+
     /// Wraps the scope's key for one more Station. Only a Station holding it can. The key and
     /// every value stay as they are.
     ///

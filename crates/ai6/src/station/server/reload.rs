@@ -271,6 +271,11 @@ impl LiveConfig {
             .is_some_and(|catalog| catalog.entry(loadout).is_ok())
     }
 
+    /// The provider the Station reads its configuration from, when it reads one.
+    pub(super) fn provider(&self) -> Option<Arc<dyn ConfigProvider>> {
+        self.source.clone()
+    }
+
     /// The roster the Station runs now, when it reads one.
     pub(super) fn roster(&self) -> Option<Arc<Roster>> {
         self.lock().roster.clone()

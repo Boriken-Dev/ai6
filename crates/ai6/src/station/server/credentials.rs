@@ -1586,3 +1586,23 @@ mod tests;
 fn is_credential_variable(name: &str) -> bool {
     CREDENTIAL_VARIABLES.iter().any(|variable| variable == name)
 }
+
+/// What moves a secret from a file into the Registry when a person asks this Station to: its
+/// providers (reading a Registry value in any scope, which this Station's own check needs) and the
+/// configuration it reads, which it may change. `None` for a Station that reads no catalog or
+/// provider, which answers such a request by refusing it.
+pub(super) fn secret_mover(state: &DaemonState) -> Option<crate::directorates::q::StationMover> {
+    let desk = &state.station.credentials;
+    let catalog = desk.catalog.as_ref()?;
+    let config = state.config.provider()?;
+    let ttl = state.station.limits().secrets.max_lease_ttl;
+    // The value the check reads is the one this move wrote, in the scope it names.
+    let guard: ReadGuard = Arc::new(|_| Ok(()));
+    let broker = desk.broker(&state.plugins, catalog, ttl, Some(guard));
+    let lease = ttl
+        .get()
+        .map_or(crate::directorates::q::CHECK_LEASE, |bound| {
+            bound.min(crate::directorates::q::CHECK_LEASE)
+        });
+    Some(crate::directorates::q::StationMover::new(broker, config).lease(lease))
+}
