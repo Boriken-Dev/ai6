@@ -274,6 +274,7 @@ dependencies = [
  "coqui-acp-openwebui",
  "coqui-acp-pool",
  "coqui-acp-provider",
+ "coqui-acp-secrets",
  "coqui-aos",
  "coqui-builder",
  "coqui-db",
@@ -548,11 +549,13 @@ dependencies = [
  "ai6",
  "ai6-diptel",
  "axum",
+ "base64 0.22.1",
  "cabuya",
  "clap",
  "coqui-a2a",
  "coqui-access-kit",
  "coqui-access-mtls",
+ "coqui-acp",
  "coqui-acp-bridge",
  "coqui-peer-tls",
  "coqui-peer-webcrypto",
@@ -563,6 +566,8 @@ dependencies = [
  "futures-util",
  "rcgen",
  "reqwest 0.13.5",
+ "ring",
+ "rpassword",
  "rustls",
  "rustls-native-certs",
  "serde",
@@ -573,6 +578,7 @@ dependencies = [
  "tokio-tungstenite",
  "universal-exports",
  "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -1904,8 +1910,17 @@ version = "0.0.0-alpha.0"
 source = "git+https://github.com/Boriken-Dev/coqui-acp?rev=4c62a2db589950a69d8a719b2c3bd35f8c85b916#4c62a2db589950a69d8a719b2c3bd35f8c85b916"
 dependencies = [
  "agent-client-protocol",
+ "base64 0.22.1",
+ "data-encoding",
  "futures",
+ "hmac 0.13.0",
+ "hpke",
+ "p256",
+ "serde",
  "serde_json",
+ "sha2 0.11.1",
+ "x25519-dalek 3.0.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -2109,6 +2124,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "coqui-acp-secrets"
+version = "0.0.0-alpha.0"
+source = "git+https://github.com/Boriken-Dev/coqui-acp?rev=4c62a2db589950a69d8a719b2c3bd35f8c85b916#4c62a2db589950a69d8a719b2c3bd35f8c85b916"
+dependencies = [
+ "base64 0.22.1",
+ "coqui-acp",
+ "coqui-acp-api",
+ "data-encoding",
+ "rustix",
+ "serde_json",
+ "unicode-normalization",
+ "uuid",
+ "win32job",
+ "zeroize",
+]
+
+[[package]]
 name = "coqui-aos"
 version = "0.0.0-alpha.0"
 source = "git+https://github.com/Boriken-Dev/coqui-aos?rev=907e43da87099b932d922bed8899e9c58c4bb2f4#907e43da87099b932d922bed8899e9c58c4bb2f4"
@@ -2197,7 +2229,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf 0.13.0",
  "sha2 0.11.1",
- "x25519-dalek",
+ "x25519-dalek 2.0.1",
  "zeroize",
 ]
 
@@ -3933,6 +3965,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6303bc9732ae41b04cb554b844a762b4115a61bfaa81e3e83050991eeb56863f"
 dependencies = [
  "digest 0.11.3",
+]
+
+[[package]]
+name = "hpke"
+version = "0.15.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3b4701beb608543585b5bfe6bb8e8b3cad9ed9164146917f438d40bd02878b38"
+dependencies = [
+ "aead 0.6.1",
+ "aes-gcm",
+ "curve25519-dalek 5.0.0",
+ "getrandom 0.4.3",
+ "hkdf 0.13.0",
+ "hybrid-array",
+ "rand_core 0.10.1",
+ "sha2 0.11.1",
+ "subtle",
+ "x25519-dalek 3.0.0",
+ "zeroize",
 ]
 
 [[package]]
@@ -6380,6 +6431,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rpassword"
+version = "7.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1fa2c5d9304b618df61ff17f3d3485c6e1854a3d94902a49abbb8d43dfbe0464"
+dependencies = [
+ "libc",
+ "rtoolbox",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "rsa"
 version = "0.9.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6418,6 +6480,16 @@ dependencies = [
  "signature 3.0.0",
  "spki 0.8.1",
  "zeroize",
+]
+
+[[package]]
+name = "rtoolbox"
+version = "0.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a1efe12a1469752d0e6ff5ebec0b6ef4924cc5c4c71046b0ec730040535819d"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8960,6 +9032,17 @@ checksum = "c7e468321c81fb07fa7f4c636c3972b9100f0346e5b6a9f2bd0603a52f7ed277"
 dependencies = [
  "curve25519-dalek 4.1.3",
  "rand_core 0.6.4",
+ "zeroize",
+]
+
+[[package]]
+name = "x25519-dalek"
+version = "3.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e7e8131a03190127fb2263afc72b322ecadae46b6ff8c6f399ff5d02f5559af6"
+dependencies = [
+ "curve25519-dalek 5.0.0",
+ "rand_core 0.10.1",
  "zeroize",
 ]
 

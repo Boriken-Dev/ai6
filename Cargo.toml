@@ -128,6 +128,9 @@ futures = { version = "0.3", default-features = false, features = ["std", "async
 # The ACP client above the SDK: connect, resume and turn state, permission deciding, line transports.
 # Pinned by revision until a release.
 coqui-acp = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4c62a2db589950a69d8a719b2c3bd35f8c85b916" }
+# The host side of secret prompts: the handle store, the tools an Agent calls and the approval of every use.
+# Same revision as coqui-acp; not published.
+coqui-acp-secrets = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4c62a2db589950a69d8a719b2c3bd35f8c85b916" }
 # The agent run kind a handler returns and its events, shared with every project hosting agent
 # providers. Same revision as coqui-acp, and on the same Guatiao revision as above.
 coqui-acp-provider = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4c62a2db589950a69d8a719b2c3bd35f8c85b916" }

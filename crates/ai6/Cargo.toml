@@ -32,7 +32,7 @@ link-key = ["dep:cabuya"]
 # `ai6::http`: the ureq agents every AI6 component makes its outbound calls with (the system proxy and trust).
 tls-roots = ["dep:coqui-syshttp", "dep:rustls-native-certs"]
 http = ["tls-roots", "dep:ureq", "ai6-api/source-http"]
-cables-mcp = ["daemon", "dep:rmcp", "dep:schemars"]
+cables-mcp = ["daemon", "dep:rmcp", "dep:schemars", "dep:coqui-acp-secrets", "coqui-acp/secret"]
 station-tls = ["dep:coqui-peer-tls", "dep:rustls", "dep:base64"]
 # A Registry and roster kept in a SQLite database file.
 sqlite = ["coqui-db/sqlite"]
@@ -97,6 +97,7 @@ required-features = ["cli"]
 [dependencies]
 agent-client-protocol = { workspace = true, optional = true }
 coqui-acp = { workspace = true, optional = true }
+coqui-acp-secrets = { workspace = true, optional = true }
 coqui-acp-bridge = { workspace = true, optional = true }
 cabuya = { workspace = true, optional = true }
 agentic-peer = { workspace = true, optional = true }
