@@ -1271,7 +1271,7 @@ record names, with `--config` and the bootstrap file it runs with), not whicheve
 
 | Who | How |
 | --- | --- |
-| M | `station_host_status`, `station_host_logs`, `station_host_exec` and `station_repair` (restart, config-check, rollback, install), in M's charge only; a Station's or an Operation's charge has none of them |
+| M | `station_host_status`, `station_host_logs`, `station_host_exec`, `station_host_read`, `station_host_write`, `station_host_list`, `station_host_terminal` and `station_repair` (restart, config-check, rollback, install), in M's charge only; a Station's or an Operation's charge has none of them ([M on every Station and Theater](#m-on-every-station-and-theater)) |
 | A person | `POST /v1/user/stations/{id}/host/status`, `/logs` and `/repair`, relayed to the active Headquarters Station as pairing is; `ai6ctl stations host ID status\|logs\|repair VERB\|requests\|decide REQUEST`; the Host tab of the Station's page in Outer Office |
 | Moneypenny | Nothing: she has no host tool, and none of these routes is offered to her; nothing runs in the background |
 
@@ -1282,7 +1282,7 @@ written. M's acts are audited as `charge:m`, a person's as `person:<id>`.
 **The repair profile decides each verb.** The profile in force judges the verb as two facts (`facts`
 section): `repair.unattended` lists the verbs that run without a person, and `repair.permitted` lists
 the verbs the profile allows at all. The `default` profile ships with `status`, `logs`,
-`config-check`, `restart`, `exec`, the file verbs (`read`, `write`, `list`), `install` and `rollback`
+`config-check`, `restart`, `exec`, the file verbs (`read`, `write`, `list`), `terminal`, `install` and `rollback`
 unattended (AI6 works and heals by default, each act audited first), and `power` and `account` held
 for a person (they are verbs a profile may name; nothing in AI6 runs them yet). `exec` runs any
 command as the node's account, which includes `ai6 theater repair install` and the change of a
@@ -1330,6 +1330,47 @@ file = "ai6_agent_codex.dll"
 publisher = "ed25519:..."        # or: whoever holds this key signed it
 # require = "both"               # with pin and publisher together: both must hold
 ```
+
+
+#### M on every Station and Theater
+
+M's host tools reach a Station's host, and any Theater a Station manages, with the same verbs a
+Station's charge has on its own ([a Station's charge](#theaters-on-another-stations-host) acts on its
+host and its Theaters; M acts on everyone's). Each takes `station` (the Station whose host it is, or
+that manages the Theater) and, for a Theater, `theater`:
+
+| Tool | Does |
+| --- | --- |
+| `station_host_exec` (`argv`, `cwd?`, `timeout_ms?`) | runs one command to completion; `theater` runs it on that Theater |
+| `station_host_read` (`path`, `offset?`, `limit?`) | reads part of a file |
+| `station_host_write` (`path`, `text`, `append?`, `create_dirs?`) | writes a file; the record carries its size and SHA-256, never its text |
+| `station_host_list` (`path`) | lists a directory |
+| `station_host_terminal` (`action`: `open`, `send`, `read`, `close`) | drives a terminal; one is open per Station and Theater |
+
+Each goes through `agentic-host`'s transport, the path a Mission's Run takes to a Theater, and AI6
+holds no exec, file or terminal code of its own. A Station that the Registry has never heard of, and a
+Theater the Station's configuration (its own `theater` records and the global ones) does not declare,
+answer as unknown, and nothing is audited or run.
+
+**How a Theater is reached.** Headquarters dials the Theater itself, the way its record names, with the
+repair key it uses for a Station's host; it does not ask the managing Station to act. There is no
+Station-to-Station request channel to ask over, one would be a second protocol beside the node, and
+the node route already carries per-act grants (Headquarters's grant on each node, `info`, `fs.read`,
+`fs.write`, `exec` and `shell` by default) and audits every act at Headquarters, where M runs. So a
+Theater whose access is `station = "<host>"` is reached through that host's node, a Theater whose
+access is `local` is the managing Station's own machine and so goes through that Station's node, and
+any other access (ssh, a container, a guest) is built from the record as the managing Station builds it,
+from Headquarters's machine: where the way in is only the managing Station's (a key file on its disk, a
+container on its host), the transport's own error says what is missing, and the managing Station's charge
+reaches it instead.
+
+**Judged and audited.** The verbs are judged by the profile's `repair.unattended` and `repair.permitted`
+(`terminal` is a repair verb too; the `default` profile takes `exec`, `read`, `write`, `list` and
+`terminal` unattended). A held verb files a request (`target=<theater>` or `target=local` leads its
+arguments) and M is woken `repair_decided:<request>`; asking again with the request and the same
+arguments runs it once. A verb that runs is written to the audit log first as `station.host.act`,
+actor `charge:m`, `station=<id>` as the resource and `theater=<id>` in the record, and does not run
+when the record cannot be written.
 
 ### Signing libraries
 
