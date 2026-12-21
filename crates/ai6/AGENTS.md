@@ -7398,7 +7398,9 @@ same handler whose accounts carry the history, or queues a new run.
 (`AccountState::highest_use_for`). Among Agents of equal priority placement orders by
 `AgentFacts::used_permille`, then `last_used_ms` (`routes::spread_facts`, unless
 `[placement] spread = false`). `[ops] base` in a Station's `station` record roots relative
-Operation `path`, `config` and `workspace.source` (`Roster::rebase_operations`).
+Operation `path`, `config` and `workspace.source` (`Roster::rebase_operations`); `[ops] paths.<operation>`
+replaces one Operation's `path` first (`Roster::map_operation_paths`), and check-ins count checkouts
+from those paths (`placement::present_checkouts`).
 
 Pool accounts: when the Agent's handler has pools (`choose_pools` with the Operation's
 `pools` and the Agent's `pool`), loadout secrets whose `env` is a credential variable are not

@@ -44,6 +44,16 @@ each Station says where it keeps Operations: `[ops] base = "D:/ai6/ops"` in that
 `workspace.source` from there (`path = "guatiao"` is `D:/ai6/ops/guatiao`); an absolute path is
 kept as written, and a Station with no `base` reads a relative path from its working directory.
 
+Where one absolute path cannot name the checkout on every host (a Windows outstation, a Linux
+server), the Station's `[ops]` maps it per Operation: `[ops.paths] guatiao = "D:/work/guatiao"`
+replaces the Operation's `path` on that Station only, and a mapped relative path is rooted at
+`base`. The mapping is part of the `station` record, so it is edited through the gateway like the
+rest of the record, not in `ai6.cfg`. The Station reports a checkout from the mapped path, so
+placement counts it. An Operation with neither a mapping nor a `path` that is a directory there
+is refused for that Station with the usual "no checkout" reason, naming the Station.
+`ai6ctl operations show ID --effective --station S` prints the `checkout` path that Station
+reads.
+
 ## Workspace
 
 `workspace` says where a Mission's Agent works. A **safe-house provider** makes the
