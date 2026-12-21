@@ -139,6 +139,12 @@ fn echoed(
     events
 }
 
+/// Forgets what the stand-in was asked as `key`, so a test that moves a charge leaves no start or
+/// resume behind for a test that counts them.
+fn forget_calls(key: &str) {
+    CALLS.lock().unwrap().retain(|call| call.key != key);
+}
+
 fn calls(key: &str) -> Vec<Call> {
     CALLS
         .lock()

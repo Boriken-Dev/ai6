@@ -426,4 +426,6 @@ async fn m_charge_moves_to_the_station_that_takes_the_headquarters_lease() {
         "station-b"
     );
     charges::close_all(&second).await;
+    // The Run name of M's charge is the same in every test: leave no resume for one that counts them.
+    forget_calls(&charges::run_key(&ChargeScope::M));
 }
