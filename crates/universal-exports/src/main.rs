@@ -2051,7 +2051,6 @@ fn check_host_chiefs(chiefs: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-
 /// Whether `listen` is a loopback address: where a gateway with none of its keys may make them
 /// for itself, since only this host reaches it.
 fn on_loopback(listen: std::net::SocketAddr) -> bool {
@@ -2568,19 +2567,22 @@ assistant_agent = \"second\"
         let settings = keyless(state.path());
         let beyond: std::net::SocketAddr = "10.1.2.3:7082".parse().unwrap();
         let origin = gateway_origin(&settings, beyond, true).unwrap_err();
-        assert!(origin.contains("[unex] public_origin is required"), "{origin}");
+        assert!(
+            origin.contains("[unex] public_origin is required"),
+            "{origin}"
+        );
         let token = gateway_station_token(&settings, beyond, true).unwrap_err();
-        assert!(token.contains("[unex] station_token is required"), "{token}");
+        assert!(
+            token.contains("[unex] station_token is required"),
+            "{token}"
+        );
         assert!(
             ai6::bootstrap::local_token::read_station_token(state.path())
                 .unwrap()
                 .is_none(),
             "no token was made"
         );
-        assert!(!default_sign_in(
-            &mut UnexRecord::default(),
-            beyond
-        ));
+        assert!(!default_sign_in(&mut UnexRecord::default(), beyond));
     }
 
     #[test]
@@ -2613,9 +2615,8 @@ assistant_agent = \"second\"
         let mut settings = keyless(state.path());
         let named = state.path().join("named");
         std::fs::write(&named, "named-token-of-more-than-32-bytes-for-it").unwrap();
-        settings.located.value.unex.station_token = Some(ai6::bootstrap::SecretRef::file(
-            named.display().to_string(),
-        ));
+        settings.located.value.unex.station_token =
+            Some(ai6::bootstrap::SecretRef::file(named.display().to_string()));
         assert_eq!(
             gateway_station_token(&settings, loopback(), true)
                 .unwrap()
@@ -2645,11 +2646,13 @@ assistant_agent = \"second\"
             &self,
             lookup: ai6::Lookup,
         ) -> Result<Option<ai6::Person>, ai6::guatiao::library::ProviderError> {
-            Ok((lookup.by == "name" && lookup.value == "ada").then(|| ai6::Person {
-                id: "1000".to_owned(),
-                name: "ada".to_owned(),
-                ..Default::default()
-            }))
+            Ok(
+                (lookup.by == "name" && lookup.value == "ada").then(|| ai6::Person {
+                    id: "1000".to_owned(),
+                    name: "ada".to_owned(),
+                    ..Default::default()
+                }),
+            )
         }
     }
 

@@ -49,12 +49,12 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
+#[cfg(feature = "cables-mcp")]
+use self::detail::HeldBriefAsked;
 use self::detail::{
     ApprovalDecided, BriefText, Control, Delivered, Detail, GreenInkAsked, GreenInkOption, Health,
     Lane, Retry, RunDetail, Timer, Triage,
 };
-#[cfg(feature = "cables-mcp")]
-use self::detail::HeldBriefAsked;
 use super::attach::{self, RunPort};
 use super::{DaemonState, StationRole, unix_now};
 use crate::directorates::m::charges::{

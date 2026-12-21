@@ -342,10 +342,10 @@ fn a_gateway_beyond_loopback_names_each_key_it_needs_and_the_file_does_not_hold(
     let dir = tempfile::tempdir().unwrap();
     let port = free_port();
     let config = one_file(dir.path(), port);
-    let text = std::fs::read_to_string(&config).unwrap().replace(
-        &format!("127.0.0.1:{port}"),
-        &format!("0.0.0.0:{port}"),
-    ) + &tls_files(dir.path());
+    let text = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace(&format!("127.0.0.1:{port}"), &format!("0.0.0.0:{port}"))
+        + &tls_files(dir.path());
     for (document, key) in [
         (
             text.replace("public_origin = \"https://localhost\"\n", ""),
@@ -771,7 +771,11 @@ fn built_library(fragment: &str) -> Option<std::path::PathBuf> {
         .flatten()
         .flatten()
     {
-        for hash in std::fs::read_dir(package.path()).into_iter().flatten().flatten() {
+        for hash in std::fs::read_dir(package.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
             homes.push(hash.path().join("out"));
         }
     }
@@ -825,7 +829,14 @@ fn a_gateway_beyond_loopback_with_no_keys_is_refused_and_makes_no_token() {
         said.contains("listen must be a 127.0.0.1 address") || said.contains("public_origin"),
         "{said}"
     );
-    assert!(!home.path().join("state").join("AI6").join("station-token").exists());
+    assert!(
+        !home
+            .path()
+            .join("state")
+            .join("AI6")
+            .join("station-token")
+            .exists()
+    );
 }
 
 /// The host's own accounts sign people in on a first start: a password the host does not accept

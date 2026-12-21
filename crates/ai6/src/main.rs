@@ -1544,8 +1544,8 @@ fn config_command(command: ConfigCommand) -> Result<String, String> {
 fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitCode, String> {
     // Read as `serve` reads it: a key this release does not declare is left out and reported, and
     // the file still serves, so it still checks.
-    let located = Bootstrap::find_degraded(bootstrap.config.as_deref())
-        .map_err(|error| error.to_string())?;
+    let located =
+        Bootstrap::find_degraded(bootstrap.config.as_deref()).map_err(|error| error.to_string())?;
     for refused in &located.refused {
         println!("starting degraded, {refused}");
     }
