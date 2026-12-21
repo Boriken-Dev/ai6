@@ -600,7 +600,7 @@ handshake. The trust store's rotation events (a successor announced, a successor
 `station.identity.switched`.
 
 The sealing key keeps working across a switch. Before it switches, a Station has its old identity sign a
-link to the new one (kept in `identity.succession.json`) and re-publishes its sealing key signed by the new
+link to the new one (kept in `identity.succession`) and re-publishes its sealing key signed by the new
 identity with those links. A secret grant or `ai6ctl secret grant --trust STATION=FINGERPRINT` that names the old
 fingerprint still holds: the check accepts a key signed by the pinned identity or by one it vouched for through
 an unbroken chain of links, and refuses a key signed by any other identity. Sixteen links are kept.

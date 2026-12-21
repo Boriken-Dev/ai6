@@ -1151,8 +1151,7 @@ expired, below the newest (epoch, revision) it accepted, signed for another revi
 certified. A person keeps a root key where no Station runs (`ai6 secret-trust keygen`, which writes a file only that user can open, on Windows too), certifies M's key and the
 gateway's (`ai6 secret-trust certify --subject m --purpose scope-key-records --purpose secret-requests --purpose
 station-sealing --serial 1 --days 90`), and pins the root on each Station (`ai6 secret-trust pin --out sealing.trust
---root ed25519:HEX`). The trust file is the Station's own, never a Registry record, so a Registry writer cannot weaken
-it; `--unsigned` is the reported weakening that accepts everything unsigned and signs nothing, and a Station with no root
+--root ed25519:HEX`). The trust file is the Station's own, never a Registry record, so a Registry writer cannot change it, and it is a guatiao value in guatiao's wire form, not text to edit by hand: write it with `ai6 secret-trust pin`; a Station that an earlier release left with a JSON one converts it, and its marks, revocations, succession (`identity.succession`) and peer addresses (`peers/addresses`, both renamed from `….json`), with `ai6 identity rewrite` while stopped (`ai6 config check` names the files still in the old encoding or under an old name, and a Station refuses to start on one). `--unsigned` is the reported weakening that accepts everything unsigned and signs nothing, and a Station with no root
 refuses every record and says so. M's key is held in a file a vault or HSM agent writes (`signer_file` in the trust
 file, its certificate in `FILE.cert`), or, as the fallback the Station reports, sealed in the Registry to the
 Headquarters-eligible Stations (`ai6 secret-trust seal-key`), any of which can then sign. To replace M's key, certify the
