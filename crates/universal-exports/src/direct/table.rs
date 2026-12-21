@@ -666,6 +666,12 @@ pub(super) fn routes() -> Vec<Route> {
             crate::timeline::operation_timeline,
         ),
         route(Method::GET, "/v1/user/overlays", crate::mcp_tools::overlays),
+        route(Method::GET, "/v1/loadouts", crate::loadouts::list),
+        route(
+            Method::POST,
+            "/v1/loadouts/preview",
+            crate::loadouts::preview,
+        ),
         route(
             Method::GET,
             "/v1/user/pages",

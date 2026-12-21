@@ -336,6 +336,11 @@ enum Command {
         #[command(subcommand)]
         command: quartermaster::McpCommand,
     },
+    /// Read the loadout catalog and preview assignments.
+    Loadouts {
+        #[command(subcommand)]
+        command: quartermaster::LoadoutsCommand,
+    },
     /// Secret values and the scope keys that encrypt them: put, rotate, grant a Station, revoke
     /// one. A value comes from standard input and is never printed.
     Secret {
@@ -2754,6 +2759,10 @@ async fn run() -> Result<(), String> {
         Command::Mcp { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             quartermaster::mcp(&client, &server, &token, command).await?;
+        }
+        Command::Loadouts { command } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            quartermaster::loadouts(&client, &server, &token, command).await?;
         }
         Command::Secret { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;

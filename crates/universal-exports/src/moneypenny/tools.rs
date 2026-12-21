@@ -1378,7 +1378,7 @@ pub(crate) fn wrap(
 
 /// The `POST` routes a read tool may call: they answer a question and change nothing. Every
 /// other route a read tool names is a `GET`.
-const READ_ONLY_POSTS: &[&str] = &["/v1/user/principals"];
+const READ_ONLY_POSTS: &[&str] = &["/v1/user/principals", "/v1/loadouts/preview"];
 
 /// Whether `call` only reads: a `GET`, or one of [`READ_ONLY_POSTS`]. A read tool never sends
 /// anything else, whatever its plan says.
@@ -1680,6 +1680,7 @@ mod tests {
         assert!(is_read(&call(Method::GET, "/v1/board")));
         assert!(is_read(&call(Method::GET, "/v1/reports?scope=m")));
         assert!(is_read(&call(Method::POST, "/v1/user/principals")));
+        assert!(is_read(&call(Method::POST, "/v1/loadouts/preview")));
         for sent in [
             (Method::POST, "/v1/user/resources/apply"),
             (Method::POST, "/v1/user/keys"),

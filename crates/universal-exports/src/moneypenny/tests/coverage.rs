@@ -1167,6 +1167,12 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Tool("providers"),
     ),
     ("GET", "/v1/user/overlays", Cover::Tool("overlays")),
+    ("GET", "/v1/loadouts", Cover::Tool("loadouts")),
+    (
+        "POST",
+        "/v1/loadouts/preview",
+        Cover::Tool("loadout_preview"),
+    ),
     (
         "POST",
         "/v1/user/mcp/{name}/tools",

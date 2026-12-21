@@ -93,7 +93,7 @@ fn overlay_resource() -> String {
 }
 
 /// The person `headers` names, once they hold `config.read` on `resource`.
-async fn reader(
+pub(crate) async fn reader(
     gateway: &Gateway,
     headers: &HeaderMap,
     resource: String,

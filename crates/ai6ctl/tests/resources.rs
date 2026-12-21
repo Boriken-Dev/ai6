@@ -210,6 +210,181 @@ clearance = \"00\"
 agent = \"007\"
 ";
 
+/// [`FIRST`] with the Operation cleared as high as its Agent, as a preview needs.
+const CLEARED: &str = "\
+[operation.G]
+roster = [\"007\"]
+clearance = \"00\"
+
+[agent.007]
+handler = \"mock-agent\"
+clearance = \"00\"
+
+[charge.\"operation:G\"]
+agent = \"007\"
+";
+
+#[tokio::test]
+async fn loadouts_show_lists_secret_names_not_values() {
+    let deployment = first_install().await;
+    let secret = deployment.directory.path().join("fixture-secret");
+    std::fs::write(&secret, "fixture-value-must-stay-private").unwrap();
+    let equipment = format!(
+        r#"{CLEARED}
+[secret.forge]
+operations = ["G"]
+provider = "file"
+key = {:?}
+[loadout.review-tools]
+secrets = ["forge"]
+[role.reviewer]
+purpose = "Reviews work"
+policy = "Read and report"
+loadouts = ["review-tools"]
+[assistant]
+loadouts = ["review-tools"]
+"#,
+        secret.to_string_lossy()
+    );
+    let applied = ai6ctl(
+        &deployment,
+        &deployment.boss,
+        &["apply", "-f", "-", "--yes"],
+        Some(&equipment),
+        &[],
+    )
+    .await;
+    assert!(applied.ok, "{}", applied.err);
+    boss(
+        &deployment,
+        &[
+            "set",
+            "charge",
+            "operation:G",
+            "loadouts=[\"review-tools\"]",
+        ],
+    )
+    .await;
+    let mission = ai6::Brief {
+        title: "Review".to_owned(),
+        body: String::new(),
+        id: "review".to_owned(),
+        mission_id: None,
+        handle: None,
+        name: None,
+        source: "person".to_owned(),
+        operation: Some("G".to_owned()),
+        agent: Some("007".to_owned()),
+        role: None,
+        tags: Vec::new(),
+        stations: Vec::new(),
+        web: None,
+        priority: 0,
+        url: None,
+        data: ai6::BriefData {
+            assigned_loadouts: Some(vec!["review-tools".to_owned()]),
+            ..Default::default()
+        },
+        created: String::new(),
+        version: 1,
+        provenance: None,
+    };
+    let entered = deployment
+        .registry
+        .enter_brief(
+            &mission,
+            &ai6::MissionEntry::person_named(Some("G"), "review-one"),
+        )
+        .unwrap();
+    let shown = boss(&deployment, &["loadouts", "show", "review-tools"]).await;
+    assert!(shown.contains("forge") && shown.contains("G") && shown.contains("operation:G"));
+    assert!(
+        shown.contains("reviewer")
+            && shown.contains("assistant")
+            && shown.contains(&entered.shown_handle())
+    );
+    assert!(
+        !shown.contains("fixture-value-must-stay-private") && !shown.contains("fixture-secret")
+    );
+    let denied = ai6ctl(
+        &deployment,
+        &deployment.guest,
+        &["loadouts", "list"],
+        None,
+        &[],
+    )
+    .await;
+    assert!(!denied.ok && denied.err.contains("config:loadout"));
+}
+
+#[tokio::test]
+async fn loadouts_preview_clearance_removes_a_granted_server() {
+    let deployment = first_install().await;
+    let equipment = format!(
+        r#"{CLEARED}
+[mcp.files]
+command = ["serve-files"]
+[mcp.docs]
+command = ["serve-docs"]
+[loadout.review-tools]
+mcp = ["files"]
+secrets = ["forge"]
+[loadout.audit-tools]
+mcp = ["docs"]
+[secret.forge]
+operations = ["G"]
+"#
+    );
+    let applied = ai6ctl(
+        &deployment,
+        &deployment.boss,
+        &["apply", "-f", "-", "--yes"],
+        Some(&equipment),
+        &[],
+    )
+    .await;
+    assert!(applied.ok, "{}", applied.err);
+    let args = [
+        "loadouts",
+        "preview",
+        "--agent",
+        "007",
+        "--operation",
+        "G",
+        "--loadout",
+        "review-tools",
+        "--loadout",
+        "audit-tools",
+    ];
+    let revision = deployment.station.revision("").unwrap();
+    let before = boss(&deployment, &args).await;
+    assert!(
+        before.contains("files") && before.contains("docs") && before.contains("forge"),
+        "{before}"
+    );
+    let mut exposed = args.to_vec();
+    exposed.push("--exposed");
+    let shown = boss(&deployment, &exposed).await;
+    assert!(
+        shown.contains("files") && !shown.contains("forge"),
+        "{shown}"
+    );
+    deployment
+        .registry
+        .put_clearance_grant(&ai6::ClearanceGrant::lower(
+            "007", "G", "desk", "operator", 1.0,
+        ))
+        .unwrap();
+    let after = boss(&deployment, &args).await;
+    assert!(
+        after.contains("desk") && !after.contains("files") && !after.contains("docs"),
+        "{after}"
+    );
+    let denied = ai6ctl(&deployment, &deployment.guest, &args, None, &[]).await;
+    assert!(!denied.ok && denied.err.contains("config:loadout"));
+    assert_eq!(deployment.station.revision("").unwrap(), revision);
+}
+
 fn charge(deployment: &Deployment) -> Option<ai6::directorates::m::charges::ChargeDefinition> {
     deployment
         .station

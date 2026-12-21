@@ -3,6 +3,7 @@
 //! [`super::read_tools`] merges them with the first set, sorted by name.
 
 use ai6::wire::OpaqueJson;
+use ai6::wire::quartermaster::LoadoutPreviewAsk;
 use axum::http::Method;
 use guatiao::{FromValue, Schema};
 use serde::Serialize;
@@ -267,6 +268,31 @@ pub(super) static MORE: &[ReadTool] = &[
          or a secret. Needs config.read on config:overlay.",
         NoArguments,
         |_, _| read("/v1/user/overlays".to_owned()),
+        None
+    ),
+    read_tool!(
+        "loadouts",
+        "The equipment catalog and the charges, Missions and roles choosing its entries. \
+         Needs config.read on config:loadout; Mission uses need mission.read.",
+        NoArguments,
+        |_, _| read("/v1/loadouts".to_owned()),
+        None
+    ),
+    read_tool!(
+        "loadout_preview",
+        "The equipment allowed for a proposed Mission assignment at its clearance and exposure. \
+         Needs config.read on config:loadout and mission.read on the Operation.",
+        LoadoutPreviewAsk,
+        |input, _| Ok(Plan::Read(vec![(
+            "result",
+            Call {
+                method: Method::POST,
+                path: "/v1/loadouts/preview".to_owned(),
+                body: Some(
+                    OpaqueJson::capture(input).expect("a typed preview request is serializable")
+                ),
+            }
+        )])),
         None
     ),
     read_tool!(

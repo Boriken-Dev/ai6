@@ -7,6 +7,7 @@
 use ai6::McpToolsAnswer;
 use ai6::guatiao::value::types::Tag;
 use ai6::wire::quartermaster::{
+    LoadoutEquipment, LoadoutPreview, LoadoutPreviewAsk, LoadoutUseKind, LoadoutsListing,
     McpDefinition, McpToolsAsk, OverlayDefinition, OverlaysHeld, RosterListing,
 };
 use clap::Subcommand;
@@ -46,6 +47,180 @@ pub(crate) enum McpCommand {
         #[arg(long)]
         station: Option<String>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum LoadoutsCommand {
+    /// List catalog entries and their equipment.
+    List,
+    /// Show equipment and where a catalog entry is used.
+    Show { id: String },
+    /// Preview the equipment a proposed assignment would receive.
+    Preview {
+        #[arg(long)]
+        agent: String,
+        #[arg(long)]
+        operation: String,
+        #[arg(long = "loadout")]
+        loadouts: Vec<String>,
+        #[arg(long)]
+        station: Option<String>,
+        /// Preview work that has already read exposed input.
+        #[arg(long)]
+        exposed: bool,
+    },
+}
+
+fn catalog_url(server: &Url, preview: bool) -> Result<Url, String> {
+    let mut url = server.clone();
+    {
+        let mut path = url
+            .path_segments_mut()
+            .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?;
+        path.extend(["v1", "loadouts"]);
+        if preview {
+            path.push("preview");
+        }
+    }
+    Ok(url)
+}
+
+fn equipment_lines(equipment: &LoadoutEquipment) {
+    println!(
+        "  sandbox\t{}",
+        crate::plain(equipment.sandbox.as_deref().unwrap_or("none"))
+    );
+    for server in &equipment.mcp {
+        println!(
+            "  MCP\t{}\tdenied: {}",
+            crate::plain(&server.name),
+            joined(&server.deny)
+        );
+    }
+    if equipment.mcp.is_empty() {
+        println!("  MCP\tnone");
+    }
+    println!("  overlays\t{}", joined(&equipment.overlays));
+    for secret in &equipment.secrets {
+        let operations = if secret.operations.is_empty() {
+            "all".to_owned()
+        } else {
+            joined(&secret.operations)
+        };
+        println!(
+            "  secret\t{}\tOperations: {}",
+            crate::plain(&secret.name),
+            operations
+        );
+        if secret.green_ink {
+            let kinds = if secret.kinds.is_empty() {
+                "all".to_owned()
+            } else {
+                joined(&secret.kinds)
+            };
+            let targets = if secret.targets.is_empty() {
+                "all".to_owned()
+            } else {
+                joined(&secret.targets)
+            };
+            println!("    approval kinds: {}\ttargets: {}", kinds, targets,);
+        }
+    }
+}
+
+pub(crate) async fn loadouts(
+    client: &Client,
+    server: &Url,
+    token: &str,
+    command: LoadoutsCommand,
+) -> Result<(), String> {
+    if let LoadoutsCommand::Preview {
+        agent,
+        operation,
+        loadouts,
+        station,
+        exposed,
+    } = command
+    {
+        let preview: LoadoutPreview = exchange_typed(
+            client,
+            token,
+            Method::POST,
+            catalog_url(server, true)?,
+            None,
+            Some(&LoadoutPreviewAsk {
+                agent,
+                operation,
+                loadouts,
+                station,
+                exposed,
+            }),
+        )
+        .await?;
+        println!(
+            "clearance\t{}\texposed: {}\tcatalog: {}",
+            crate::plain(&preview.clearance),
+            preview.exposed,
+            crate::plain(preview.station.as_deref().unwrap_or("global"))
+        );
+        if !preview.restrictions.is_empty() {
+            let restrictions: Vec<String> = preview
+                .restrictions
+                .iter()
+                .map(ai6_diptel::word_of)
+                .collect();
+            println!("  exposure restrictions\t{}", joined(&restrictions));
+        }
+        equipment_lines(&preview.equipment);
+        return Ok(());
+    }
+    let listing: LoadoutsListing = exchange_typed(
+        client,
+        token,
+        Method::GET,
+        catalog_url(server, false)?,
+        None,
+        None::<&()>,
+    )
+    .await?;
+    let asked = match &command {
+        LoadoutsCommand::Show { id } => Some(id.as_str()),
+        _ => None,
+    };
+    if asked.is_some_and(|id| !listing.loadouts.iter().any(|entry| entry.id == id)) {
+        return Err(format!(
+            "there is no loadout {}",
+            crate::plain(asked.unwrap_or_default())
+        ));
+    }
+    for entry in listing
+        .loadouts
+        .iter()
+        .filter(|entry| asked.is_none_or(|id| entry.id == id))
+    {
+        let scope = entry.station.as_ref().map_or_else(
+            || "global".to_owned(),
+            |station| format!("station:{station}"),
+        );
+        println!("{}\t{}", crate::plain(&entry.id), crate::plain(&scope));
+        equipment_lines(&entry.equipment);
+    }
+    if let Some(id) = asked {
+        for usage in listing
+            .uses
+            .iter()
+            .filter(|usage| usage.loadouts.iter().any(|loadout| loadout == id))
+        {
+            let kind = match usage.kind {
+                LoadoutUseKind::Charge => "charge",
+                LoadoutUseKind::Mission => "Mission",
+                LoadoutUseKind::Role => "role",
+                LoadoutUseKind::Assistant => "assistant",
+            };
+            println!("  used by {kind}\t{}", crate::plain(&usage.label));
+        }
+    }
+    Ok(())
 }
 
 /// `value` as compact JSON.

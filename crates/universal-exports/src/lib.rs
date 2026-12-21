@@ -46,6 +46,7 @@ mod libraries;
 #[cfg(all(test, feature = "cli"))]
 mod libraries_tests;
 mod link_key;
+mod loadouts;
 mod login_limit;
 mod mcp_tools;
 #[cfg(test)]
@@ -3428,6 +3429,8 @@ impl Gateway {
             )
             .route("/v1/user/mcp/{name}/tools", post(mcp_tools::tools))
             .route("/v1/user/overlays", get(mcp_tools::overlays))
+            .route("/v1/loadouts", get(loadouts::list))
+            .route("/v1/loadouts/preview", post(loadouts::preview))
             .route(
                 "/v1/user/stations/pairing",
                 get(stations_pairing::status),

@@ -345,6 +345,47 @@
     ],
     "additionalProperties": false
   },
+  "loadout_preview": {
+    "type": "object",
+    "properties": {
+      "agent": {
+        "type": "string",
+        "description": "Agent chosen for the work."
+      },
+      "operation": {
+        "type": "string",
+        "description": "Operation of the Mission."
+      },
+      "loadouts": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Catalog entries chosen, in order.",
+        "default": []
+      },
+      "station": {
+        "type": "string",
+        "description": "Station whose catalog applies, or the global catalog when absent."
+      },
+      "exposed": {
+        "type": "boolean",
+        "description": "Whether the proposed work already carries exposure.",
+        "default": false
+      }
+    },
+    "required": [
+      "agent",
+      "operation"
+    ],
+    "additionalProperties": false
+  },
+  "loadouts": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
   "memory_forget": {
     "type": "object",
     "properties": {

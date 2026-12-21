@@ -346,11 +346,12 @@ async fn exchange_response(
     struct Refusal {
         error: Option<String>,
     }
-    let reason = response
-        .json::<Refusal>()
-        .await
-        .ok()
-        .and_then(|refusal| refusal.error)
+    // A route refuses with `{"error": ...}` or, as the loadout catalog does, with the reason alone.
+    let body = response.text().await.unwrap_or_default();
+    let reason = serde_json::from_str::<Refusal>(&body)
+        .map(|refusal| refusal.error)
+        .unwrap_or_else(|_| Some(body.chars().take(200).collect()))
+        .filter(|reason| !reason.trim().is_empty())
         .map_or_else(String::new, |reason| format!(": {}", plain(&reason)));
     Err(format!("Universal Exports returned HTTP {status}{reason}"))
 }
