@@ -1338,7 +1338,9 @@ pub struct ProviderSettings { location: Option<String>, password: Option<SecretR
 // A file still holding [registry.limits] or a [provider] limit key (loadout_bytes, loadout_value_chars,
 // access_policy_bytes, replace_retry) is refused by Bootstrap::read, naming the `registry` record.
 pub struct RegistrySettings { location: Option<String>, password: Option<SecretRef>, headquarters_lease: Option<Seconds>,
-    sqlite_busy_timeout: Option<Seconds> }   // the limits are the `registry` record
+    sqlite_busy_timeout: Option<Seconds>, pool_size: Option<u32>, statement_timeout: Option<Seconds>,
+    lock_timeout: Option<Seconds>, idle_in_transaction_timeout: Option<Seconds>,
+    checkout_timeout: Option<Seconds> }   // the limits are the `registry` record
 pub struct IdentitySettings { dir: Option<PathBuf> }
 pub struct PluginSettings { paths: Vec<PathBuf>, profile: Option<PluginProfile> }
 pub struct SecretSettings { dir: Option<PathBuf> }
@@ -1371,7 +1373,13 @@ impl ProviderSettings { pub fn poll(&self) -> Duration;                    // DE
 pub struct StartRetry;   // new(first, factor, longest, keep_trying_for: Option<Duration>) -> Result<Self, String>
 impl StartRetry { pub fn wait_after(&self, failures: u32, waited: Duration) -> Option<Duration>; }  // None when spent; the wait is `Backoff::wait_after(failures)`, cut to the time left
 impl RegistrySettings { pub fn headquarters_lease(&self) -> Duration;      // DEFAULT_LEASE
-                        pub fn sqlite_busy_timeout(&self) -> Duration; }   // 30 s
+                        pub fn sqlite_busy_timeout(&self) -> Duration;   // 30 s
+                        pub fn pool_size(&self) -> usize;                // DEFAULT_POOL_SIZE (2)
+                        pub fn statement_timeout(&self) -> Duration;     // a quarter of headquarters_lease
+                        pub fn lock_timeout(&self) -> Duration;          // a quarter of headquarters_lease
+                        pub fn idle_in_transaction_timeout(&self) -> Duration;   // a quarter of headquarters_lease
+                        pub fn checkout_timeout(&self) -> Option<Duration>; }   // None (0): waits for a connection
+pub const DEFAULT_POOL_SIZE: usize = 2;   // the Registry's connection and the roster's, which share one database
 
 pub struct Located<T> { pub value: T, pub path: Option<PathBuf>, pub refused: Vec<RefusedField> }   // path None: defaults
 pub struct RefusedField { pub file: PathBuf, pub field: String, pub reason: String }   // a table or field left out; Display
@@ -2711,8 +2719,22 @@ impl SqlOptionsBuilder {
     pub fn migrate(self, migrate: bool) -> Self;   // default true (a Station, the gateway); false for a reader that writes nothing (`ai6 config check`)
     pub fn limits(self, limits: RegistryLimits) -> Self;    // what the opened Registry applies
     pub fn busy_timeout(self, timeout: Duration) -> Self;   // SQLite lock wait; default 30 s
+    pub fn pool_size(self, size: usize) -> Self;            // connections of a database; default 2
+    pub fn statement_timeout(self, timeout: Duration) -> Self;   // PostgreSQL; default a quarter of the lease
+    pub fn lock_timeout(self, timeout: Duration) -> Self;        // PostgreSQL; default a quarter of the lease
+    pub fn idle_in_transaction_timeout(self, timeout: Duration) -> Self;   // PostgreSQL; default a quarter of the lease
+    pub fn checkout_timeout(self, timeout: Option<Duration>) -> Self;      // None waits for a free connection
+    pub fn registry(self, settings: &RegistrySettings) -> Self;            // all of the above from `[registry]`
+    pub fn databases(self, databases: &SqlDatabases) -> Self;              // open through these: a location open is shared
     pub fn build(self) -> SqlOptions;
 }
+
+/// The databases a program has opened, one for each location and password: the Registry and the
+/// roster of a Station that name the same database share one handle, one pool and one schema
+/// check. Clones share. The first open of a location decides its pool and timeouts.
+#[derive(Clone, Default, Debug)]
+pub struct SqlDatabases;   // also at the crate root
+impl SqlDatabases { pub fn new() -> Self; pub fn opened(&self) -> usize; }
 
 /// The location with its password (userinfo or `password=`) replaced by `***`.
 pub fn redact(location: &str) -> String;
@@ -2751,7 +2773,7 @@ location that sets one itself (the parameter, or `-c name=…` in `options`) kee
 to `TimedOut`.
 
 Each record family
-has its own table (`ai6_briefs`, `ai6_brief_leases`, `ai6_headquarters`, `ai6_runs`,
+has its own table (`ai6_briefs`, `ai6_brief_leases`, `ai6_runs`,
 `ai6_approvals` and so on), holding the record as JSON text in the file Registry's shape
 beside the columns a lookup needs, and a `revision` column. Every write transaction first
 advances its row of `ai6_clock` (`registry`): that row lock serializes writers across
@@ -3098,6 +3120,15 @@ Records are bounded by `[registry.limits.stations] record_bytes` (1 MiB) and sca
 acquires or renews the lease and `false` when another Station still holds it. An expired
 record moves to `headquarters/lease.lapsed.<station>` before the new lease is written.
 `headquarters` returns the current record even when its lease has expired.
+In the SQL Registry the Headquarters lease is the row `headquarters` of `ai6_leases`, coqui-db's
+`Leases` table (schema version 2 moved the old table's row and term into it and dropped it), and
+`elect` is `Leases::acquire` on the database's clock. `LeaseStore` (`registry::leases`, part of
+`RegistryBackend`) keeps other named leases the same way, one file each in the file Registry:
+`lease_acquire(name, holder, ttl, replaceable: &dyn Fn(&str) -> bool) -> io::Result<Option<NamedLease>>`
+(a live lease is also taken from a holder `replaceable` names), `lease_release(name, holder) -> io::Result<bool>`,
+`lease_current(name) -> io::Result<Option<NamedLease>>` (live only) and `lease_sweep(prefix) -> io::Result<u64>`
+(forgets lapsed ones); `NamedLease { name, holder, expires, term }`. The gateways keep the write lease of a Run
+under `gateway-write:<run>`; the holder is the gateways' own text (`universal-exports` seals it), which the Registry keeps as it is.
 `HeadquartersLease::term() -> u64` is the election term: it grows by one whenever a
 different Station takes the lease and is unchanged by the holder renewing it. Headquarters
 leases are bounded like Station records and use wall-clock Unix seconds, so participating Stations

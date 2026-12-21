@@ -93,6 +93,9 @@ location = "postgres://db/ai6"        # default: the provider's database when it
 password = { provider = "file", key = "db-password" }   # default: the provider's, when the Registry is its database
 headquarters_lease = 60               # seconds; also sets the SQL connections' timeouts
 sqlite_busy_timeout = 30              # seconds a SQLite connection waits for a lock
+pool_size = 2                         # connections of the one database the Registry and the provider share
+# statement_timeout, lock_timeout, idle_in_transaction_timeout: seconds, a quarter of headquarters_lease unless set
+# checkout_timeout = 0                # seconds a call waits for a free connection; 0 waits as long as it takes
 
 [unex]                                # where Universal Exports is, and how it runs
 # Its clients: a Station, ai6ctl and Outer Office.
@@ -235,7 +238,9 @@ records = "none"                      # keep every audit record; logged as a wea
 ```
 
 What stays in `ai6.cfg` is how to reach the Registry: `[registry] location`, `password`,
-`headquarters_lease` and `sqlite_busy_timeout`.
+`headquarters_lease`, `sqlite_busy_timeout`, `pool_size`, `statement_timeout`, `lock_timeout`,
+`idle_in_transaction_timeout` and `checkout_timeout`. A Station whose Registry and configuration
+provider name one database opens it once and shares its connections.
 
 ### Policies: the `policies` record
 
@@ -384,6 +389,11 @@ right.
 | `password` | see meaning | **Database password.** The database password, when the location needs one and gives none. Default: the provider's, when the Registry is the provider's database. |
 | `headquarters_lease` | 60 | **Headquarters lease.** Seconds the Headquarters lease lasts between renewals; a PostgreSQL statement, lock wait and idle transaction end after a quarter of it, a connection attempt after a sixth. |
 | `sqlite_busy_timeout` | 30 | **SQLite lock wait.** Seconds a SQLite connection waits for another's lock. |
+| `pool_size` | 2 | **Database connections.** Connections one database keeps, at least 1. The Registry and the configuration provider share the database when their locations name the same one. |
+| `statement_timeout` | see meaning | **Longest statement.** Seconds a PostgreSQL statement may run. Default: a quarter of the Headquarters lease. |
+| `lock_timeout` | see meaning | **Longest wait for a lock.** Seconds a PostgreSQL statement waits for a lock. Default: a quarter of the Headquarters lease. |
+| `idle_in_transaction_timeout` | see meaning | **Longest idle transaction.** Seconds PostgreSQL leaves a transaction open and idle. Default: a quarter of the Headquarters lease. |
+| `checkout_timeout` | 0 | **Longest wait for a connection.** Seconds a call waits for a free connection; 0 waits as long as it takes. |
 <!-- schema:registry:end -->
 
 `[registry.provider]` is the record's table for the configuration provider's own reads.

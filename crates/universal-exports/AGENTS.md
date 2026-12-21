@@ -168,9 +168,13 @@ anything newer, so an idle mirror makes no read. `board_runs` lists the mirror's
 newer lifecycle event; `forget_mission` ends the documents (`ended_at`; a gateway drops its copy when it sees it). Attach
 tokens and tickets are `gateway-attach/<sha256>` and `gateway-ticket/<sha256>` (`{operation, mission, run, mode,
 expires}`), spent by `FactorChange::Remove`; `pending_credential_capacity` bounds the unexpired ones this gateway wrote.
-The write lease is `gateway-lease/<run>` (`{gateway, connection, expires}`), taken when a writer attaches, refused
-while a live other gateway's unexpired lease stands, and removed when its connection closes; it is not renewed, as the
-local lease is not. A `Sweep` driver removes expired credentials and leases and long-ended documents at each `resync`.
+The write lease is the Registry lease `gateway-write:<run>` (`LeaseStore`), taken when a writer attaches, refused
+while another connection of this gateway, or of a live other gateway, holds it, and released when its connection closes;
+it is not renewed, as the local lease is not. Its holder is `connection@gateway~expires~seal`, the seal made over the
+lease name and those three under the relay key (`Relay::seal_lease_holder`): a holder whose seal does not verify, or
+whose `expires` has passed, counts as gone and is taken over (logged), so a writer of the database without the key cannot
+hold a Run's writer out. A `Sweep` driver removes expired credentials and long-ended documents, and `lease_sweep`s the
+lapsed leases, at each `resync`.
 Every document above is sealed under the relay key. `Relay::doc_get`, `doc_update` and the mirrors
 use the family and key as associated data, so a Registry writer without the relay key cannot forge
 a valid document. A spent token or ticket stays spent only while other processes cannot write the
