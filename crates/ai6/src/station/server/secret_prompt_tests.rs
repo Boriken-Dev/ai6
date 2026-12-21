@@ -491,6 +491,18 @@ fn a_takeover_raises_the_generation_and_drops_the_old_claims_prompts() {
         seen: rig.now(),
     };
     assert!(matches!(
+        prompts::take_claim_at(
+            rig.registry.as_ref(),
+            RUN,
+            &other,
+            true,
+            Some(0),
+            &|_| Ok(true),
+            rig.now()
+        ),
+        Err(TakeError::Changed)
+    ));
+    assert!(matches!(
         prompts::take_claim(
             rig.registry.as_ref(),
             RUN,

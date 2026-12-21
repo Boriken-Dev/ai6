@@ -119,6 +119,12 @@ impl Revocations {
 }
 
 impl Trust {
+    /// The signed revocations this trust has verified and kept, for a frontend to verify again.
+    #[must_use]
+    pub fn revocations(&self) -> Vec<Revocation> {
+        self.revoked.lock().held.values().cloned().collect()
+    }
+
     /// Whether this Trust passes over revocations (the operator's weakening).
     pub fn ignores_revocations(&self) -> bool {
         self.ignore_revocations

@@ -109,7 +109,10 @@ pub(crate) async fn claim(
         Method::POST,
         url,
         None,
-        Some(&ClaimRequest { chain }),
+        Some(&ClaimRequest {
+            chain,
+            generation: None,
+        }),
     )
     .await?;
     show(&view);

@@ -221,6 +221,10 @@ pub struct ClaimRequest {
     /// /v1/user/secret-prompts/device` gave it. The claim is made for the signed-in person only
     /// when it names them.
     pub chain: DeviceChainDocument,
+    /// When given, the claim must still be at this generation. A confirmation of a takeover
+    /// or renewal may not apply to a claim that changed while the person was deciding.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<u64>,
 }
 
 /// What `POST /v1/user/runs/{run_id}/secret-prompts/{request_id}/answer` takes.
@@ -436,6 +440,7 @@ mod chains {
         pub fn new(chain: &DeviceChain) -> Self {
             Self {
                 chain: DeviceChainDocument::of(chain),
+                generation: None,
             }
         }
     }

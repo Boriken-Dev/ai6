@@ -168,6 +168,38 @@ fn trust(rig: &Rig) -> Trust {
 }
 
 #[tokio::test]
+async fn a_frontend_can_read_the_certificate_and_signed_revocations() {
+    let rig = certified().await;
+    let revoked = Revocation::issue(&rig.root, "station:test", 23, now());
+    publish_revocation(&rig.served.registry, &revoked, "test", now()).unwrap();
+    let endpoint = format!("{}/v1/user/secret-prompts/trust", rig.served.base);
+    let client = reqwest::Client::new();
+    let response = client.get(&endpoint).send().await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    #[derive(serde::Deserialize)]
+    struct Statements {
+        gateway: Certificate,
+        revocations: Vec<Revocation>,
+    }
+    let response = client
+        .get(&endpoint)
+        .bearer_auth(&rig.served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let statements: Statements = response.json().await.unwrap();
+    assert_eq!(statements.gateway.key, rig.gateway);
+    assert!(
+        statements
+            .gateway
+            .purposes
+            .contains(&Purpose::SecretFrontends)
+    );
+    assert_eq!(statements.revocations, vec![revoked]);
+}
+
+#[tokio::test]
 async fn a_person_with_an_action_gets_a_certificate_for_a_device_that_proves_its_key() {
     let rig = certified().await;
     for (token, person) in [

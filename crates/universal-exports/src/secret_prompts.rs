@@ -17,8 +17,8 @@ use ai6::directorates::q::sealing::prompts::{
     self, Answer, EndError, Holder, StoreError, TakeError,
 };
 use ai6::directorates::q::sealing::{
-    DeviceChain, DeviceIdentity, Marks, PromptPublicKey, Purpose, Trust, device_key_subject,
-    device_proof_message, prompt_answer_message, verify_device,
+    Certificate, DeviceChain, DeviceIdentity, Marks, PromptPublicKey, Purpose, Revocation, Trust,
+    device_key_subject, device_proof_message, prompt_answer_message, verify_device,
 };
 use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::directorates::registry::sealed::{SealedCopy, SealedExpect};
@@ -212,6 +212,37 @@ async fn require(gateway: &Gateway, headers: &HeaderMap) -> Result<ai6::Person, 
 
 fn unready(why: &str) -> ApiError {
     ApiError::refused(StatusCode::CONFLICT, why.to_owned())
+}
+
+/// The public statements a device independently checks before proving possession or answering.
+#[derive(serde::Serialize)]
+pub(crate) struct PromptTrust {
+    gateway: Option<Certificate>,
+    revocations: Vec<Revocation>,
+}
+
+pub(crate) async fn prompt_trust(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+) -> Result<Json<PromptTrust>, ApiError> {
+    require(&gateway, &headers).await?;
+    let trust = gateway.secret_trust.clone();
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let now = unix_timestamp()?;
+    let revocations = tokio::task::spawn_blocking(move || {
+        trust.refresh_revocations(registry.as_ref(), now)?;
+        Ok::<_, ai6::directorates::q::sealing::VaultError>(trust.revocations())
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::unavailable())?;
+    Ok(Json(PromptTrust {
+        gateway: gateway
+            .secret_requester
+            .as_ref()
+            .map(|(signer, _)| signer.certificate().clone()),
+        revocations,
+    }))
 }
 
 /// `GET /v1/user/secret-prompts/device`: a nonce a device signs to prove it holds its key. Several may
@@ -860,11 +891,12 @@ pub(crate) async fn claim(
                 Err(ChainError::Refused(_)) => Ok(false),
                 Err(ChainError::Unavailable(why)) => Err(io::Error::other(why)),
             };
-            prompts::take_claim(
+            prompts::take_claim_at(
                 registry.as_ref(),
                 &run,
                 &holder,
                 capability.request,
+                request.generation,
                 &live,
                 now,
             )
@@ -878,6 +910,7 @@ pub(crate) async fn claim(
             format!("{person} holds this Run's prompts: taking them over needs secret.provide"),
         ),
         TakeError::Busy => unready("the claim kept changing: try again"),
+        TakeError::Changed => unready("the claim changed: read it again"),
         _ => ApiError::unavailable(),
     })?;
     match &taken.took_over_from {

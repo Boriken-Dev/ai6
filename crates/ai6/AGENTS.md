@@ -5676,6 +5676,7 @@ pub struct Revocation { pub subject, pub serial, pub revoked_at, pub issuer, pub
 pub fn publish_revocation(registry, &Revocation, writer, now) -> Result<(), VaultError>;   // `secret-revoked/SUBJECT/SERIAL`
 impl Trust { pub fn is_revoked(&self, subject, serial) -> bool; pub fn revoke(&self, &Revocation) -> io::Result<bool>;   // false unless a pinned root signed it
     pub fn refresh_revocations(&self, registry, now) -> Result<usize, VaultError>;   // at most every DEFAULT_REVOCATION_REFRESH (5 s) seconds; Vault, ask, status, list_scopes do it
+    pub fn revocations(&self) -> Vec<Revocation>;   // the signed revocations this Trust holds, for a frontend to verify again
     pub fn ignores_revocations(&self) -> bool; }   // TrustFile { ignore_revocations, revocation_refresh }
 impl TrustBuilder {   // build() -> Trust
     pub fn uncertified_stations(self) -> Self;  pub fn clock_skew(self, seconds: f64) -> Self;  pub fn request_lifetime_max(self, seconds: f64) -> Self;

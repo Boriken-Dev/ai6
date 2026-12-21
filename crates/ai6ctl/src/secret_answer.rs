@@ -7,7 +7,7 @@
 //! memory only until it is sealed. What the gateway and the Registry carry is ciphertext.
 
 use std::collections::BTreeMap;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -44,9 +44,13 @@ impl Device {
     pub(crate) fn open_or_create(path: &Path) -> Result<Self, String> {
         let rng = SystemRandom::new();
         let pkcs8 = match std::fs::read_to_string(path) {
-            Ok(text) => URL_SAFE_NO_PAD
-                .decode(text.trim())
-                .map_err(|_| format!("{} holds no device key", path.display()))?,
+            Ok(text) => {
+                ai6::private_file::tighten(path)
+                    .map_err(|error| format!("{}: {}", path.display(), error.kind()))?;
+                URL_SAFE_NO_PAD
+                    .decode(text.trim())
+                    .map_err(|_| format!("{} holds no device key", path.display()))?
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 let made = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng)
                     .map_err(|_| "no key could be made".to_owned())?;
@@ -113,6 +117,33 @@ impl Device {
         })
         .map_err(|error| error.to_string())
     }
+}
+
+/// Local key operations for a desktop frontend. Signatures and public keys are binary on stdout;
+/// the message to sign comes from stdin. No gateway credentials or private key leave this process.
+pub(crate) fn device_key(path: &Path, sign: bool) -> Result<(), String> {
+    let message = if sign {
+        let mut message = Vec::new();
+        std::io::stdin()
+            .read_to_end(&mut message)
+            .map_err(|_| "could not read the message")?;
+        Some(message)
+    } else {
+        None
+    };
+    let value = device_response(path, message.as_deref())?;
+    std::io::stdout()
+        .write_all(&value)
+        .map_err(|_| "could not write the device response".to_owned())
+}
+
+/// The device's SubjectPublicKeyInfo (91 bytes), or with a `message` its 64-byte signature of it.
+fn device_response(path: &Path, message: Option<&[u8]>) -> Result<Vec<u8>, String> {
+    let device = Device::open_or_create(path)?;
+    Ok(match message {
+        Some(message) => device.sign(message)?.to_vec(),
+        None => device.spki().to_vec(),
+    })
 }
 
 /// Where a typed value comes from: the terminal, or a test.
@@ -453,7 +484,10 @@ pub(crate) async fn answer(
             &["v1", "user", "runs", run, "secret-prompts", "claim"],
         )?,
         None,
-        Some(&ClaimRequest { chain }),
+        Some(&ClaimRequest {
+            chain,
+            generation: None,
+        }),
     )
     .await?;
     typing.show(&format!(
@@ -678,6 +712,36 @@ mod tests {
     fn a_station_key_is_p256_and_a_key() {
         assert!(parse_station_key("ed25519:AAAA").is_err());
         assert!(parse_station_key("p256:AAAA").is_err());
+    }
+
+    #[test]
+    fn the_desktop_device_key_is_kept_in_its_file_and_signs_what_it_is_given() {
+        use ring::signature::{ECDSA_P256_SHA256_FIXED, UnparsedPublicKey};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("secret-prompts").join("device.key");
+        let spki = device_response(&path, None).unwrap();
+        assert_eq!(spki.len(), 91, "a P-256 SubjectPublicKeyInfo");
+        assert_eq!(
+            device_response(&path, None).unwrap(),
+            spki,
+            "the key is kept"
+        );
+        let signature = device_response(&path, Some(b"a statement")).unwrap();
+        assert_eq!(signature.len(), 64);
+        UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, &spki[26..])
+            .verify(b"a statement", &signature)
+            .expect("the signature is the device key's");
+        let file = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !file.contains(&URL_SAFE_NO_PAD.encode(&spki)),
+            "the file holds the private key, not the public one"
+        );
+        std::fs::write(&path, "not a key").unwrap();
+        assert!(
+            device_response(&path, None)
+                .unwrap_err()
+                .contains("holds no device key")
+        );
     }
 
     fn uuid_text() -> String {

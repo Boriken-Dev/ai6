@@ -1093,6 +1093,11 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "GET",
+        "/v1/user/secret-prompts/trust",
+        Cover::Exempt("the device independently verifies the certificate and revocations"),
+    ),
+    (
+        "GET",
         "/v1/user/secret-prompts/device",
         Cover::Exempt("a device proves it holds its own key; the chat holds no device key"),
     ),

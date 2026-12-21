@@ -316,6 +316,8 @@ pub enum TakeError {
     },
     /// Others kept changing the claim; try again.
     Busy,
+    /// The generation the person saw is no longer the current one.
+    Changed,
     /// The Registry failed.
     Registry(io::Error),
 }
@@ -337,6 +339,24 @@ pub fn take_claim(
     live: &dyn Fn(&Holder) -> io::Result<bool>,
     now: f64,
 ) -> Result<Taken, TakeError> {
+    take_claim_at(registry, run, holder, may_take_over, None, live, now)
+}
+
+/// Like [`take_claim`], with an optional expectation on the generation of the claim the
+/// person saw. It is checked on every CAS retry, so a new holder cannot be displaced by an
+/// earlier confirmation or an automatic certificate renewal.
+///
+/// # Errors
+/// [`TakeError`], including `Changed` if the generation moved.
+pub fn take_claim_at(
+    registry: &dyn RegistryBackend,
+    run: &str,
+    holder: &Holder,
+    may_take_over: bool,
+    expected_generation: Option<u64>,
+    live: &dyn Fn(&Holder) -> io::Result<bool>,
+    now: f64,
+) -> Result<Taken, TakeError> {
     for attempt in 0..TRIES {
         backoff(attempt);
         let held = read_claim(registry, run).map_err(TakeError::Registry)?;
@@ -344,6 +364,9 @@ pub fn take_claim(
             Some(held) => (held.value.generation, held.value.holder.clone()),
             None => (0, None),
         };
+        if expected_generation.is_some_and(|expected| expected != generation) {
+            return Err(TakeError::Changed);
+        }
         let renewed = previous
             .as_ref()
             .is_some_and(|had| had.is_device_of(holder));

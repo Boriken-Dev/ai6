@@ -232,6 +232,15 @@ struct SleeperName {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Local P-256 device key operations for a secret-prompt frontend (binary stdout).
+    SecretDevice {
+        /// Owner-only PKCS#8 key file to open or create.
+        #[arg(long)]
+        key: std::path::PathBuf,
+        /// Sign the bytes from stdin instead of returning the public SPKI.
+        #[arg(long)]
+        sign: bool,
+    },
     /// Check that the Universal Exports API is responding.
     Health,
     /// List an Operation's Sleepers, and authorize, revoke, run now, stop or resume one (the
@@ -2002,6 +2011,9 @@ async fn attach_and_exit(
 
 async fn run() -> Result<(), String> {
     let cli = Cli::parse();
+    if let Command::SecretDevice { key, sign } = &cli.command {
+        return secret_answer::device_key(key, *sign);
+    }
     // The link is proven by key, so nothing here reads the Universal Exports origin or token.
     if let Command::Agent { command } = cli.command {
         return agent::run(command, cli.ca_file).await;
@@ -2793,7 +2805,7 @@ async fn run() -> Result<(), String> {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             login::run(&client, &server, &token, command).await?;
         }
-        Command::Agent { .. } | Command::Liaison { .. } => {
+        Command::Agent { .. } | Command::Liaison { .. } | Command::SecretDevice { .. } => {
             unreachable!("handled before the origin is read")
         }
         Command::Keys { command } => {

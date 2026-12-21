@@ -884,6 +884,44 @@ async fn another_devices_answer_is_refused_and_a_takeover_ends_the_claim_and_is_
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_takeover_the_person_confirmed_does_not_apply_to_a_claim_that_changed_since() {
+    for fleet in fleets(60.0).await {
+        let kind = fleet.kind;
+        fleet.claimed(0, "operator-007").await;
+        let (_, second_chain) = fleet.device(1, "operator-008").await;
+        let mut confirmed = ClaimRequest::new(&second_chain);
+        // The person looked at the Run before the first claim: generation 0.
+        confirmed.generation = Some(0);
+        let (status, text) = fleet
+            .call(
+                1,
+                "operator-008",
+                Method::POST,
+                &fleet.prompts_path("/claim"),
+                Some(&confirmed),
+            )
+            .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{kind}: {text}");
+        assert!(
+            fleet.view(0, "operator-007").await.claim.unwrap().yours,
+            "{kind}"
+        );
+        confirmed.generation = Some(1);
+        let (status, text) = fleet
+            .call(
+                1,
+                "operator-008",
+                Method::POST,
+                &fleet.prompts_path("/claim"),
+                Some(&confirmed),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{kind}: {text}");
+        assert_eq!(fleet.view(0, "operator-008").await.generation, 2, "{kind}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_takeover_needs_secret_provide() {
     for fleet in fleets(60.0).await {
         let kind = fleet.kind;

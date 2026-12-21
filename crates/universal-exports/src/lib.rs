@@ -1196,6 +1196,10 @@ fn secret_routes() -> Router<Gateway> {
             "/v1/user/secret-prompts/device",
             get(secret_prompts::device_nonce).post(secret_prompts::certify_device),
         )
+        .route(
+            "/v1/user/secret-prompts/trust",
+            get(secret_prompts::prompt_trust),
+        )
         .route("/v1/user/secret-prompts", get(secret_prompts::wanted))
         .route(
             "/v1/user/runs/{run_id}/secret-prompts",
