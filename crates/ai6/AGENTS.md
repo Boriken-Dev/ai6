@@ -721,6 +721,8 @@ impl Agent {
     pub fn route_named(&self, reference: &RouteRef) -> Option<AgentRoute>;
     /// Its model, or for routes every model they name: what a clearance raise is signed for.
     pub fn occupant_model(&self) -> Option<String>;
+    /// The models its Runs launch with, as its record keys them: its model, or each distinct route model.
+    pub fn route_models(&self) -> Vec<Option<String>>;
     /// The defaults a file gives `[agent.ID]`: clearance "field", priority 0, nothing else.
     pub fn new(id: impl Into<String>) -> Self;
     /// Serving | Retiring (within the warning window) | DeskDuty | Retired, judged by UTC day.
@@ -3822,7 +3824,7 @@ pub const CLEARANCE_KIND: &str = "clearance";
     pub max_failure_rate: Option<f64> /* at most; (failed+blown)/(done+failed+blown) */,
     pub quiet_days: u64, pub quiet_on: Vec<AgentOutcome> }
 impl PromotionStep { pub fn after(missions: u64) -> Self;
-    /// counted: the current model's Runs here (Missions, failure rate); incidents: the
+    /// counted: the Runs here of the route model with the fewest Missions (Missions, failure rate); incidents: the
     /// tallies the quiet period is judged on (every model here, and NO_OPERATION).
     pub fn shortfall(&self, counted: &AgentTally, incidents: &[&AgentTally], now: f64) -> Option<String> }
 #[non_exhaustive] pub struct PromotionPolicy { pub field: PromotionStep /* desk -> field */,
@@ -3897,12 +3899,13 @@ impl AgentTally { pub fn count(&self, o) -> u64; pub fn last(&self, o) -> Option
                   pub fn latest(&self, outcomes: &[AgentOutcome]) -> Option<f64>;
                   pub fn failure_rate(&self) -> Option<f64> /* (failed+blown)/(done+failed+blown); lost not counted */ }
 #[non_exhaustive] pub struct ModelTenure { pub model: Option<String> /* as launched; None: handler default */,
-    pub from: f64, pub to: Option<f64> /* None: current */, pub tally: AgentTally /* its Runs' outcomes */ }
+    pub from: f64, pub to: Option<f64> /* None: it holds the latest outcome */, pub tally: AgentTally /* its Runs' outcomes */ }
 #[non_exhaustive] #[derive(Default)] pub struct OperationRecord { pub tally: AgentTally,
     pub by_clearance: BTreeMap<String, AgentTally> /* 8 kept */, pub last_mission_at: Option<f64>,
     pub model_history: Vec<ModelTenure> /* 16 kept */ }
-impl OperationRecord { pub fn tally_of_model(&self, model: Option<&str>) -> AgentTally /* the current
-                       tenure's, if it is that model; else empty */ }
+impl OperationRecord { pub fn tenure_of(&self, model: Option<&str>) -> Option<&ModelTenure> /* its latest */
+                       pub fn tally_of_model(&self, model: Option<&str>) -> AgentTally /* that tenure's;
+                       empty if the model never ran here */ }
 #[non_exhaustive] #[derive(Default)] pub struct AgentRecord { pub agent: String,
     pub by_operation: BTreeMap<String, OperationRecord> /* 128 kept */, pub counted: Vec<String> /* last 256 keys */ }
 impl AgentRecord { pub fn new(agent) -> Self; pub fn in_operation(&self, op: &str) -> OperationRecord;
@@ -3920,8 +3923,15 @@ pub trait AgentRecordStore {
 }
 ```
 
-A Run outcome opens a new `ModelTenure` in its Operation when its launch model differs
-from the current one; incidents do not. A record past `[registry.limits.agents]`
+A Run outcome is counted in the latest `ModelTenure` of its launch model in its Operation, and opens one
+when the model has none; incidents do not. The tally is per Agent and per model, so an Agent whose routes
+name several models keeps one tally for each, and an Agent moved from one model to routes (or back) keeps
+the tallies of the models it already ran. A stored record reads the same under the one key shape: its
+tenures are keyed by the model the Agent was launched with, as before, and where an old history names a
+model twice the later tenure is the one counted into and read. Promotion (`station/server/promotion.rs`)
+reads `Agent::route_models` (its model, or each distinct route model) and judges the one with the fewest
+Missions done, because the Agent holds one clearance on all its routes; the raise itself is still signed
+for `occupant_model`. A record past `[registry.limits.agents]`
 `operations` (128), `clearances` in one (8) or `record_bytes` (1 MiB) is refused
 (`InvalidData`). Only the Station that holds a Mission's Run counts it:
 each finished or stalled state (key `MISSION#ATTEMPT#OUTCOME`, model from the launch record),
