@@ -47,7 +47,7 @@ pub fn check_station(
         }
         .build()
     };
-    let scan = check_libraries_under(&located.value.station.plugins.paths, &plugins);
+    let scan = check_libraries_under(&located.value.station.plugins.scan_paths(), &plugins);
     for line in scan.failed.iter().chain(&scan.unreadable) {
         check.notices.push(
             SettingsNotice::fallback(NoticeKind::Unavailable, "provider libraries")

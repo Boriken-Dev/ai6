@@ -1335,7 +1335,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         }
     };
     let mut config = ai6::ServeConfig::new(located.listen())
-        .plugin_paths(located.value.station.plugins.paths.clone())
+        .plugin_paths(located.value.station.plugins.scan_paths())
         .station_config(station_config)
         .config_dir(&opened.config_dir)
         .secrets_dir(&opened.secrets_dir)
@@ -2002,6 +2002,21 @@ fn import_pins(
         records.push((ConfigRecord::Plugin, library.file.clone(), definition));
     }
     if !records.is_empty() {
+        if held.records.is_empty() {
+            let refused = ai6::station::plugins::refused_by_first_pin(
+                &located.value.station.plugins.scan_paths(),
+                pins,
+            );
+            if !refused.is_empty() {
+                report.push_str(
+                    "the first pin makes the Station run `strict`: these libraries it now finds are \
+                     not loaded unless you pin them too:\n",
+                );
+                for library in &refused {
+                    report.push_str(&format!("  {library}\n"));
+                }
+            }
+        }
         provider
             .put_all(&scope, &records)
             .map_err(|error| error.to_string())?;
@@ -2068,7 +2083,7 @@ fn plugins_check(bootstrap: &BootstrapArg, paths: Vec<PathBuf>) -> Result<ExitCo
         .load(&station_in(&located, &state_dir))
         .map_err(|error| error.to_string())?;
     let paths = if paths.is_empty() {
-        located.value.station.plugins.paths.clone()
+        located.value.station.plugins.scan_paths()
     } else {
         paths
     };
@@ -2830,7 +2845,7 @@ fn provision_command(
         return ExitCode::FAILURE;
     };
     let policy = plugin_policy(&located, &opened, &snapshot);
-    let plugins = policy.scan(&located.value.station.plugins.paths);
+    let plugins = policy.scan(&located.value.station.plugins.scan_paths());
     ai6::station::plugins::log_scan(plugins.scan_summary());
     let client = match plugins.theater_transport(theater, &declared.access) {
         Ok(client) => client,

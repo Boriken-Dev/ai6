@@ -77,6 +77,10 @@ pub struct ProviderInfo {
 pub struct PluginScanSummary {
     /// The plugin profile the scan ran under: `strict`, `report` or `off`.
     pub profile: String,
+    /// The directories and library files the scan looked in: the configured paths, or, with none,
+    /// the directories searched by default.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scanned: Vec<String>,
     /// Guatiao libraries that loaded, by the path they were found at.
     pub loaded: Vec<String>,
     /// Candidate files skipped by the kind filter or scanner.
@@ -415,6 +419,7 @@ impl Plugins {
         register_builtins(&mut registry);
         let mut summary = PluginScanSummary {
             profile: ai6_diptel::word_of(&policy.profile),
+            scanned: paths.iter().map(|path| path.display().to_string()).collect(),
             policy_keys: plugin_scan_keys(policy),
             ..PluginScanSummary::default()
         };
@@ -1404,6 +1409,7 @@ impl Plugins {
 /// Tells the operator, on standard error, what the scan refused and every way it was weaker
 /// than `strict`.
 pub fn log_scan(summary: &PluginScanSummary) {
+    log_scanned(summary);
     for refused in &summary.refused {
         tracing::info!("plugin not loaded: {refused}");
     }
@@ -1412,7 +1418,21 @@ pub fn log_scan(summary: &PluginScanSummary) {
     }
 }
 
+/// Says where the scan looked, so a library that is not found is not a mystery.
+fn log_scanned(summary: &PluginScanSummary) {
+    if summary.scanned.is_empty() {
+        tracing::info!("plugins: no directory to scan for provider libraries");
+    } else {
+        tracing::info!(
+            "plugins: scanned {} and loaded {} provider libraries",
+            summary.scanned.join(", "),
+            summary.loaded.len()
+        );
+    }
+}
+
 pub(super) fn log_scan_details(summary: &PluginScanSummary) {
+    log_scanned(summary);
     for refused in &summary.refused {
         tracing::info!("plugin not loaded: {refused}");
     }
@@ -2201,6 +2221,18 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
     check_libraries_under(paths, &policy)
 }
 
+/// The libraries on `paths` that the first pin written, `pins`, would leave refused: a Station
+/// that holds any pin runs `strict`, which loads only what a pin accepts, so each other library
+/// found there stops loading. Each is `PATH: verdict`.
+pub fn refused_by_first_pin(paths: &[PathBuf], pins: &PinSet) -> Vec<String> {
+    check_libraries(paths, pins)
+        .checked
+        .into_iter()
+        .filter(|library| !library.verdict.starts_with("accepted"))
+        .map(|library| format!("{}: {}", library.path, library.verdict))
+        .collect()
+}
+
 /// [`check_libraries`] under `policy`'s own profile, pins and bundle limits instead of `strict`: what a
 /// scan by a Station configured so would record, in `policy_keys` as well, with nothing loaded.
 pub fn check_libraries_under(paths: &[PathBuf], policy: &PluginPolicy) -> PluginScanSummary {
@@ -2491,6 +2523,22 @@ mod tests {
     use guatiao::ToValue;
 
     use super::*;
+
+    #[test]
+    fn a_scan_names_the_directories_it_looked_in() {
+        let directory = tempfile::tempdir().unwrap();
+        let plugins = Plugins::scan(&[directory.path().to_path_buf()]);
+        assert_eq!(
+            plugins.scan_summary().scanned,
+            [directory.path().display().to_string()]
+        );
+        assert!(plugins.scan_summary().loaded.is_empty());
+        assert!(
+            refused_by_first_pin(&[directory.path().to_path_buf()], &PinSet::new()).is_empty(),
+            "an empty directory has no library for a pin to refuse"
+        );
+        assert!(Plugins::scan(&[]).scan_summary().scanned.is_empty());
+    }
 
     /// A terminal whose `tty` answer comes from its configuration, `true` without one.
     #[derive(guatiao::Provider)]

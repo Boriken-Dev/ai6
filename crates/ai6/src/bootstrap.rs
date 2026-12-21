@@ -526,7 +526,9 @@ pub struct IdentitySettings {
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 pub struct PluginSettings {
-    /// Directories or library files to scan for providers.
+    /// Directories or library files to scan for providers. Default, when none is set: the
+    /// directory of the running program and `../lib/ai6` beside it, each only where it exists. A
+    /// set list replaces that default.
     #[schema(title = "Where to look for providers")]
     #[map(default)]
     pub paths: Vec<PathBuf>,
@@ -1519,6 +1521,34 @@ pub(crate) const DEFAULT_SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30)
 pub const DEFAULT_POOL_SIZE: usize = 2;
 
 impl PluginSettings {
+    /// The directory, beside the program's own, that a package puts its provider libraries in.
+    pub const LIBRARY_DIR: &str = "lib/ai6";
+
+    /// What a program scans for provider libraries: `paths` when it names any, else the
+    /// directories [`PluginSettings::default_paths`] finds for the running program.
+    pub fn scan_paths(&self) -> Vec<PathBuf> {
+        if self.paths.is_empty() {
+            Self::default_paths(std::env::current_exe().ok().as_deref())
+        } else {
+            self.paths.clone()
+        }
+    }
+
+    /// The directories scanned when no path is set: the one holding `executable`, and
+    /// `../lib/ai6` beside it, each only where it is a directory.
+    pub fn default_paths(executable: Option<&Path>) -> Vec<PathBuf> {
+        let Some(directory) = executable.and_then(Path::parent) else {
+            return Vec::new();
+        };
+        let packaged = directory
+            .parent()
+            .map(|parent| parent.join(Self::LIBRARY_DIR));
+        std::iter::once(directory.to_path_buf())
+            .chain(packaged)
+            .filter(|path| path.is_dir())
+            .collect()
+    }
+
     fn resolve(&mut self, dir: &Path) {
         for path in &mut self.paths {
             *path = beside(dir, path);
@@ -1824,6 +1854,36 @@ mod tests {
 
     fn from_toml<T: FromValue>(text: &str) -> Result<T, String> {
         format::read(Path::new("a.toml"), text).map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn with_no_paths_the_programs_own_directories_are_scanned_and_a_set_path_replaces_them() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let program = bin.join("ai6");
+        assert_eq!(
+            PluginSettings::default_paths(Some(&program)),
+            [bin.clone()],
+            "only the directory that exists"
+        );
+        let library = root.path().join(PluginSettings::LIBRARY_DIR);
+        std::fs::create_dir_all(&library).unwrap();
+        assert_eq!(
+            PluginSettings::default_paths(Some(&program)),
+            [bin.clone(), bin.parent().unwrap().join(PluginSettings::LIBRARY_DIR)]
+        );
+        assert!(PluginSettings::default_paths(None).is_empty());
+        let set = PluginSettings {
+            paths: vec![PathBuf::from("elsewhere")],
+            ..PluginSettings::default()
+        };
+        assert_eq!(set.scan_paths(), [PathBuf::from("elsewhere")]);
+        let none = PluginSettings::default().scan_paths();
+        assert_eq!(
+            none,
+            PluginSettings::default_paths(std::env::current_exe().ok().as_deref())
+        );
     }
 
     #[test]

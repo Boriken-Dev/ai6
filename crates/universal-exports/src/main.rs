@@ -974,7 +974,7 @@ impl<'a> GatewaySecrets<'a> {
         let plugins = self.plugins.get_or_init(|| {
             Arc::new(
                 plugin_policy(self.settings, self.snapshot)
-                    .scan(&self.settings.located.value.unex.plugins.paths),
+                    .scan(&self.settings.located.value.unex.plugins.scan_paths()),
             )
         });
         let built = plugins
@@ -1578,7 +1578,7 @@ fn configured_access(
         return Err("configure either the access record or unex.authorizer".to_owned());
     }
     let plugins = Arc::new(
-        plugin_policy(settings, snapshot).scan(&settings.located.value.unex.plugins.paths),
+        plugin_policy(settings, snapshot).scan(&settings.located.value.unex.plugins.scan_paths()),
     );
     ai6::station::plugins::log_scan(plugins.scan_summary());
     let config = |provider: &str, value: &Option<ai6::ProviderConfig>| {
