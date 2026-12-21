@@ -1115,6 +1115,58 @@ pub(super) fn settle_ended_run(state: &DaemonState, lease: &Lease) -> bool {
     settled
 }
 
+/// A claim this Station holds whose Mission its own book still keeps live, though the Registry's
+/// record of the Run that answered the claim's window already ended the Mission (a verdict, a
+/// filing another path made, a Run closed elsewhere). The claim is filed from that record, and
+/// the stale book entry is dropped, so a standing Mission's next window is not blocked by a
+/// claim nothing works on. A Run still verifying is live work and is not touched, nor is a
+/// Mission with a harness running here. Answers whether the claim was settled.
+pub(super) fn settle_ended_own_claim(state: &DaemonState, lease: &Lease) -> bool {
+    let mission_id = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
+    let live = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| missions.get(mission_id).map(|mission| mission.state))
+        .is_some_and(|mission| !super::is_terminal_state(mission));
+    if !live
+        || state
+            .runs
+            .lock()
+            .is_ok_and(|runs| runs.contains_key(mission_id))
+    {
+        return false;
+    }
+    let Ok(Some(brief)) = state.intake.read_claimed(lease.key()) else {
+        return false;
+    };
+    let record = state.intake.latest_run(mission_id).ok().flatten();
+    let Some(ended) = record
+        .as_ref()
+        .filter(|record| {
+            crate::directorates::registry::store::run_answers_window(
+                Some(record),
+                mission_id,
+                &brief,
+            )
+        })
+        .and_then(ended_mission)
+    else {
+        return false;
+    };
+    if !settle_ended_run(state, lease) {
+        return false;
+    }
+    if let Ok(mut missions) = state.missions.lock() {
+        let reason = format!("its Run ended {}", ai6_diptel::word_of(&ended));
+        if missions.transition(mission_id, ended).is_err() {
+            let _ = missions.fail_for(mission_id, &reason);
+        }
+        let _ = missions.forget_settled(mission_id);
+    }
+    true
+}
+
 /// The Station-book sweep's second half: a Mission verifying on a Station that has been away
 /// longer than `[registry.limits.stations] verifying_gone_after` is put in front of a person
 /// in a Report naming the Station and since when. The Mission is never failed by it, and its

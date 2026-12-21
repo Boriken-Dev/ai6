@@ -628,3 +628,61 @@ async fn a_reentered_window_is_not_settled_with_the_previous_windows_outcome() {
         .stopping
         .store(true, std::sync::atomic::Ordering::Release);
 }
+
+#[tokio::test]
+async fn a_live_stations_claim_whose_run_ended_is_settled_at_renewal() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, mission_id) = verifying(root.path(), "ended-claim").await;
+    // The Registry holds the Run ended, yet this Station's book still keeps the Mission live.
+    let hold = run_hold(&state, &mission_id).unwrap();
+    state
+        .intake
+        .update_run(
+            &hold.id,
+            &state.station_id,
+            hold.fence,
+            RunUpdate::default()
+                .status(RunStatus::Ended)
+                .result(RunResult::new("done")),
+        )
+        .unwrap();
+    assert!(state.intake.lease(&mission_id).unwrap().is_some());
+
+    schedule_intake_once(&state);
+
+    let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
+    assert_eq!(filed.state, "done", "{filed:?}");
+    assert!(state.intake.lease(&mission_id).unwrap().is_none());
+    assert!(
+        state.missions.lock().unwrap().get(&mission_id).is_none(),
+        "the stale book entry is dropped"
+    );
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[tokio::test]
+async fn a_verifying_runs_claim_is_renewed_not_settled() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, mission_id) = verifying(root.path(), "still-verifying").await;
+    let before = state.intake.lease(&mission_id).unwrap().unwrap();
+    // The claim is due for renewal.
+    state
+        .intake
+        .renew(&mission_id, &state.station_id, Duration::from_secs(1))
+        .unwrap();
+
+    schedule_intake_once(&state);
+
+    let lease = state.intake.lease(&mission_id).unwrap().unwrap();
+    assert!(lease.expires() > before.expires() - 1.0, "renewed: {lease:?}");
+    assert!(lease.expires() - unix_now() > 30.0, "{lease:?}");
+    let filed = state.intake.filed_brief(&mission_id).unwrap().unwrap();
+    assert_eq!(filed.state, "claimed", "{filed:?}");
+    let mission = state.missions.lock().unwrap().get(&mission_id).cloned();
+    assert_eq!(mission.map(|m| m.state), Some(MissionState::Verifying));
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}

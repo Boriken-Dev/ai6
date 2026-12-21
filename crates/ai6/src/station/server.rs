@@ -2547,6 +2547,10 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
                 .renew(lease.key(), station, state.mission_lease());
             continue;
         }
+        // A Run the Registry already holds ended the Mission is settled, not renewed again.
+        if recovery::settle_ended_own_claim(state, lease) {
+            continue;
+        }
         if let Err(error) = ensure_leased_mission(state, lease) {
             let _ = finish_intake_claim(state, lease, &MissionOutcome::failed(error), false);
             continue;
