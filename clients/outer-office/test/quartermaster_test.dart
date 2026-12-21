@@ -188,6 +188,12 @@ void main() {
       expect(find.textContaining('registry-token'), findsOneWidget);
     });
 
+    testWidgets('name no Agent: a loadout belongs to none', (tester) async {
+      await show(tester, LoadoutsPage(api: FakeQuartermaster()));
+      expect(find.textContaining('tight'), findsOneWidget);
+      expect(find.textContaining('Agent'), findsNothing);
+    });
+
     testWidgets('add, edit and remove go through the record editor', (
       tester,
     ) async {
