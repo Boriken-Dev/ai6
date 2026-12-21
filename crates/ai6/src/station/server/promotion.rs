@@ -136,18 +136,29 @@ fn consider(
         .clone()
         .filter(|grant| agents::is_backed(state, grant));
     let current = agent.effective_clearance(operation, backed.as_ref(), now);
-    // Missions count only for the model that occupies the codename now; incidents of any
-    // model, and quarantines of every Operation, keep the quiet period.
+    // Missions count per model of the route they ran on. The Agent holds one clearance on all
+    // its routes, so the record that decides is the one of the route model that has done the
+    // fewest Missions. Incidents of any model, and quarantines of every Operation, keep the
+    // quiet period.
     let here = record.in_operation(&operation.id);
-    let occupant_model = agent.occupant_model();
-    let counted = credited(
-        here.tally_of_model(occupant_model.as_deref()),
-        runs,
-        &operation.id,
-        &agent.id,
-        occupant_model.as_deref(),
-        here.model_history.last().map_or(0.0, |tenure| tenure.from),
-    );
+    let Some(counted) = agent
+        .route_models()
+        .into_iter()
+        .map(|model| {
+            credited(
+                here.tally_of_model(model.as_deref()),
+                runs,
+                &operation.id,
+                &agent.id,
+                model.as_deref(),
+                here.tenure_of(model.as_deref())
+                    .map_or(0.0, |tenure| tenure.from),
+            )
+        })
+        .min_by_key(|tally| tally.done)
+    else {
+        return;
+    };
     let elsewhere = record.in_operation(NO_OPERATION);
     let incidents = [&here.tally, &elsewhere.tally];
     let Some(promotion) = operation.promotion.due(
@@ -430,6 +441,73 @@ mod tests {
                 ))
                 .unwrap();
         }
+    }
+
+    /// The Missions numbered `missions` of 007 in G, each ended done on a Run launched with `model`.
+    fn done_on(state: &DaemonState, model: &str, missions: std::ops::Range<u32>) {
+        let now = state.clock.now() as f64;
+        for mission in missions {
+            state
+                .intake
+                .record_agent_outcome(
+                    &AgentOutcomeReport::new(
+                        "007",
+                        Some("G".to_owned()),
+                        AgentOutcome::Done,
+                        format!("{model}-{mission}#1#done"),
+                        now - 100.0 + f64::from(mission) / 1000.0,
+                    )
+                    .model(Some(model.to_owned())),
+                )
+                .unwrap();
+        }
+    }
+
+    const ROUTES: &str = "[agent.007]\nclearance = \"desk\"\n\
+        [[agent.007.route]]\nhandler = \"mock-agent\"\nmodel = \"opus\"\n\
+        [[agent.007.route]]\nhandler = \"mock-agent\"\nmodel = \"sonnet\"\n";
+
+    #[test]
+    fn a_tally_follows_the_route_model() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), SETTINGS, ROUTES);
+        // Each Mission ran on one route and was counted under that route's model, in turn.
+        for round in 0..4 {
+            done_on(&state, "opus", round * 3..round * 3 + 3);
+            done_on(&state, "sonnet", round..round + 1);
+        }
+        let record = state.intake.agent_record("007").unwrap().unwrap();
+        let here = record.in_operation("G");
+        assert_eq!(here.tally_of_model(Some("opus")).done, 12);
+        assert_eq!(here.tally_of_model(Some("sonnet")).done, 4);
+
+        done_on(&state, "opus", 12..20);
+        super::round(&state);
+        assert!(
+            pending(&state).is_empty(),
+            "sonnet has not done enough, whatever opus did"
+        );
+
+        done_on(&state, "sonnet", 4..10);
+        super::round(&state);
+        assert_eq!(pending(&state), ["007:field@G"]);
+
+        // An Agent moved from one model to routes keeps what the model it ran has done.
+        let moved = tempfile::tempdir().unwrap();
+        let state = test_state(
+            moved.path(),
+            SETTINGS,
+            &format!("{AGENTS}model = \"opus\"\n"),
+        );
+        done_on(&state, "opus", 0..10);
+        let state = test_state(moved.path(), SETTINGS, ROUTES);
+        done_on(&state, "sonnet", 0..10);
+        super::round(&state);
+        assert_eq!(
+            pending(&state),
+            ["007:field@G"],
+            "opus kept its tally across the move"
+        );
     }
 
     fn clearance_in(state: &DaemonState, operation: &str) -> String {

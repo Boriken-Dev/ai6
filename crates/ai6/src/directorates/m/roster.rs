@@ -440,6 +440,22 @@ impl Agent {
         (!models.is_empty()).then(|| models.join(" | "))
     }
 
+    /// The models its Runs are launched with, as its Agent record keys them: its model, or each
+    /// distinct model of its routes (`None` is a handler's default), in order.
+    pub fn route_models(&self) -> Vec<Option<String>> {
+        if self.routes.is_empty() {
+            return vec![self.model.clone()];
+        }
+        let mut models: Vec<Option<String>> = self
+            .route_list()
+            .into_iter()
+            .map(|route| route.model)
+            .collect();
+        models.sort();
+        models.dedup();
+        models
+    }
+
     /// Where the Agent stands against its `retire_on` date at `now` (Unix seconds, UTC
     /// days): retired from the start of that day, retiring from `retire_warning_days`
     /// before it.

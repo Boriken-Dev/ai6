@@ -169,7 +169,8 @@ impl AgentTally {
     }
 }
 
-/// One model an Agent's codename was occupied by in an Operation, and what it did there.
+/// One model an Agent's codename ran on in an Operation, and what its Runs did there: one tenure
+/// per model, however many models the Agent runs at once.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -178,7 +179,8 @@ pub struct ModelTenure {
     pub model: Option<String>,
     /// The first outcome counted with it, as Unix seconds.
     pub from: f64,
-    /// The first outcome counted with the next model; `None` while it is current.
+    /// The first outcome counted with another model after its latest; `None` while it holds the
+    /// latest outcome.
     pub to: Option<f64>,
     /// The outcomes of its Runs.
     #[serde(default)]
@@ -196,43 +198,60 @@ pub struct OperationRecord {
     pub by_clearance: BTreeMap<String, AgentTally>,
     /// When its latest Mission there ended done, failed, blown or abandoned, as Unix seconds.
     pub last_mission_at: Option<f64>,
-    /// The models that occupied the codename there, oldest first; a new one starts with the
-    /// first Run outcome counted with another model.
+    /// The models the codename ran on there, oldest first; a model's tenure starts with the
+    /// first Run outcome counted with it and every later outcome of the model joins it.
     pub model_history: Vec<ModelTenure>,
 }
 
 impl OperationRecord {
-    /// What the Runs of `model` did here while it is the current occupant; an empty tally
-    /// when another model occupies the codename now.
-    pub fn tally_of_model(&self, model: Option<&str>) -> AgentTally {
+    /// The latest tenure of `model` here: the one its Runs' outcomes are counted into.
+    pub fn tenure_of(&self, model: Option<&str>) -> Option<&ModelTenure> {
         self.model_history
-            .last()
-            .filter(|tenure| tenure.model.as_deref() == model)
+            .iter()
+            .rev()
+            .find(|tenure| tenure.model.as_deref() == model)
+    }
+
+    /// What the Runs of `model` did here, in its latest tenure: an Agent that ran several
+    /// models at once (its routes) or ran one before keeps each model's own tally. Empty when
+    /// the model has not run here.
+    pub fn tally_of_model(&self, model: Option<&str>) -> AgentTally {
+        self.tenure_of(model)
             .map(|tenure| tenure.tally.clone())
             .unwrap_or_default()
     }
 
+    /// The tenure an outcome of `model` is counted into: the latest one of that model, or a new
+    /// one. The tenure of the model that last ran is open (`to` is `None`); the one that ran
+    /// before it is closed at `at`.
     fn note_model(&mut self, model: Option<String>, at: f64, history: Limit) -> &mut ModelTenure {
-        let current = self
+        let last = self.model_history.len().checked_sub(1);
+        let found = self
             .model_history
-            .last()
-            .is_some_and(|tenure| tenure.model == model);
-        if !current {
-            if let Some(previous) = self.model_history.last_mut() {
-                previous.to = Some(at);
-            }
-            self.model_history.push(ModelTenure {
-                model,
-                from: at,
-                to: None,
-                tally: AgentTally::default(),
-            });
-            let excess = self.model_history.len().saturating_sub(history.or_max());
-            self.model_history.drain(..excess);
+            .iter()
+            .rposition(|tenure| tenure.model == model);
+        if found != last
+            && let Some(previous) = self.model_history.last_mut()
+        {
+            previous.to = Some(at);
         }
-        self.model_history
-            .last_mut()
-            .expect("a tenure was just ensured")
+        let index = match found {
+            Some(index) => index,
+            None => {
+                self.model_history.push(ModelTenure {
+                    model,
+                    from: at,
+                    to: None,
+                    tally: AgentTally::default(),
+                });
+                let excess = self.model_history.len().saturating_sub(history.or_max());
+                self.model_history.drain(..excess);
+                self.model_history.len() - 1
+            }
+        };
+        let tenure = &mut self.model_history[index];
+        tenure.to = None;
+        tenure
     }
 }
 
@@ -561,6 +580,7 @@ mod tests {
     backend_tests!(
         outcomes_count_once_per_key_by_operation_and_clearance,
         a_change_of_model_opens_a_new_tenure,
+        a_model_that_runs_again_resumes_its_tenure,
     );
 
     fn report(outcome: AgentOutcome, key: &str, at: f64) -> AgentOutcomeReport {
@@ -650,6 +670,40 @@ mod tests {
         assert!(registry.record_agent_outcome(&bad).is_err());
     }
 
+    fn a_model_that_runs_again_resumes_its_tenure(store: &dyn Store) {
+        let registry = store.handle();
+        let mut record = None;
+        for (index, model) in ["opus", "sonnet", "opus", "sonnet", "opus"]
+            .into_iter()
+            .enumerate()
+        {
+            record = Some(
+                registry
+                    .record_agent_outcome(
+                        &report(
+                            AgentOutcome::Done,
+                            &format!("m-{index}#1#done"),
+                            index as f64 + 1.0,
+                        )
+                        .model(Some(model.into())),
+                    )
+                    .unwrap(),
+            );
+        }
+        let g = record.unwrap().in_operation("G");
+        let tenures: Vec<_> = g
+            .model_history
+            .iter()
+            .map(|tenure| (tenure.model.as_deref(), tenure.to, tenure.tally.done))
+            .collect();
+        assert_eq!(
+            tenures,
+            [(Some("opus"), None, 3), (Some("sonnet"), Some(5.0), 2)]
+        );
+        assert_eq!(g.tally_of_model(Some("opus")).done, 3);
+        assert_eq!(g.tally_of_model(Some("haiku")).done, 0);
+    }
+
     fn a_change_of_model_opens_a_new_tenure(store: &dyn Store) {
         let registry = store.handle();
         registry
@@ -686,8 +740,8 @@ mod tests {
         assert_eq!(g.tally_of_model(Some("sonnet")).done, 1);
         assert_eq!(
             g.tally_of_model(Some("opus")).done,
-            0,
-            "opus is not the occupant now"
+            1,
+            "opus keeps its own tally while sonnet runs"
         );
         // An incident charged to the Agent does not say which model it ran.
         let record = registry
