@@ -105,8 +105,8 @@ pub(in crate::station::server) fn place(
         condition,
     } = notice;
     let kind = filing.kind.clone().unwrap_or_else(|| "finding".to_owned());
-    let subject = subject
-        .unwrap_or_else(|| subject_of(&kind, &scope, condition.as_ref(), &filing.title));
+    let subject =
+        subject.unwrap_or_else(|| subject_of(&kind, &scope, condition.as_ref(), &filing.title));
     let held = state
         .intake
         .reports(
@@ -131,7 +131,11 @@ pub(in crate::station::server) fn place(
             }
             report.title.clone_from(&filing.title);
             report.text.clone_from(&filing.text);
-            if let Some(severity) = filing.severity.as_deref().and_then(|word| word.parse().ok()) {
+            if let Some(severity) = filing
+                .severity
+                .as_deref()
+                .and_then(|word| word.parse().ok())
+            {
                 report.severity = severity;
             }
             report.occurrences = report.occurrences.saturating_add(1);
@@ -188,8 +192,18 @@ mod tests {
     #[test]
     fn a_title_that_counts_up_is_one_subject() {
         let scope = ReportScope::M;
-        let a = subject_of("charge-notice", &scope, None, "Unassessed report backlog reached 98");
-        let b = subject_of("charge-notice", &scope, None, "Unassessed report backlog reached 104");
+        let a = subject_of(
+            "charge-notice",
+            &scope,
+            None,
+            "Unassessed report backlog reached 98",
+        );
+        let b = subject_of(
+            "charge-notice",
+            &scope,
+            None,
+            "Unassessed report backlog reached 104",
+        );
         assert_eq!(a, b);
         let other = subject_of("charge-notice", &scope, None, "Disk is falling on worker");
         assert_ne!(a, other);
@@ -200,7 +214,12 @@ mod tests {
         let scope = ReportScope::M;
         let condition: ReportCondition = "station-dark:worker".parse().unwrap();
         let a = subject_of("flag", &scope, Some(&condition), "Worker is dark");
-        let b = subject_of("flag", &scope, Some(&condition), "Still no word from worker");
+        let b = subject_of(
+            "flag",
+            &scope,
+            Some(&condition),
+            "Still no word from worker",
+        );
         assert_eq!(a, b);
     }
 
@@ -217,7 +236,13 @@ mod tests {
             let parsed: ReportCondition = text.parse().unwrap();
             assert_eq!(parsed.to_string(), text);
         }
-        for text in ["", "disk", "station-health:a:disk", "station-dark:", "bogus:x"] {
+        for text in [
+            "",
+            "disk",
+            "station-health:a:disk",
+            "station-dark:",
+            "bogus:x",
+        ] {
             assert!(text.parse::<ReportCondition>().is_err(), "{text}");
         }
     }

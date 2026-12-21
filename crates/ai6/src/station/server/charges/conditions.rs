@@ -149,8 +149,12 @@ pub(in crate::station::server) fn cleared(
                 })
             } else if signal == "cpu" {
                 let busy = check_in.resources.as_ref()?.cpu_busy()?;
-                (busy * 100.0 <= f64::from(limits.max_cpu_percent))
-                    .then(|| format!("Station {station} is back under {}% CPU", limits.max_cpu_percent))
+                (busy * 100.0 <= f64::from(limits.max_cpu_percent)).then(|| {
+                    format!(
+                        "Station {station} is back under {}% CPU",
+                        limits.max_cpu_percent
+                    )
+                })
             } else {
                 let kind = signal.strip_prefix("degraded:")?;
                 (!check_in.degraded.iter().any(|each| each.kind == kind))

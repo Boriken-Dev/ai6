@@ -622,7 +622,11 @@ async fn the_totals_count_every_open_report_when_the_list_is_cut() {
         .map(|count| summary[*count].as_u64().unwrap())
         .sum();
     assert!(summary["current"].as_u64().unwrap() >= 105, "{summary}");
-    assert_eq!(summary["omitted"].as_u64().unwrap(), total - 100, "{summary}");
+    assert_eq!(
+        summary["omitted"].as_u64().unwrap(),
+        total - 100,
+        "{summary}"
+    );
 }
 
 #[tokio::test]

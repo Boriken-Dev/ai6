@@ -965,9 +965,15 @@ impl Report {
                 "a report's kind is a short label of letters, digits, '-' or '_'",
             ));
         }
-        if self.subject.as_deref().is_some_and(|subject| !named(subject)) || self.occurrences == 0
+        if self
+            .subject
+            .as_deref()
+            .is_some_and(|subject| !named(subject))
+            || self.occurrences == 0
         {
-            return Err(bad("a report's subject is a key in bounds, counted from one"));
+            return Err(bad(
+                "a report's subject is a key in bounds, counted from one",
+            ));
         }
         if !named(&self.title) {
             return Err(io::Error::new(

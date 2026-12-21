@@ -54,12 +54,7 @@ fn notice(title: &str, subject: Option<&str>, condition: Option<&str>) -> Notice
 }
 
 /// Puts a notice of a charge in `scope`, as its tool does; the audit is the charge's.
-fn put(
-    state: &DaemonState,
-    scope: ReportScope,
-    charge: &str,
-    notice: Notice,
-) -> notice::Placed {
+fn put(state: &DaemonState, scope: ReportScope, charge: &str, notice: Notice) -> notice::Placed {
     notice::place(state, scope, filer(charge), notice, &|what, id| {
         state
             .intake
@@ -111,7 +106,10 @@ fn m_closes_a_notice_of_the_m_scope_and_audits_it_as_the_charge() {
     assert_eq!(closed.state, ReportState::Closed);
     let resolution = closed.resolution.expect("a resolution");
     assert_eq!(resolution.by, "charge:m");
-    assert_eq!(resolution.note.as_deref(), Some("handled: the Station is back"));
+    assert_eq!(
+        resolution.note.as_deref(),
+        Some("handled: the Station is back")
+    );
     assert!(audited(
         &state,
         "charge:m",
@@ -137,7 +135,11 @@ fn m_assesses_the_scope_of_an_operation_with_no_charge_and_not_one_with_a_charge
         notice("G notice", None, None),
     );
     let m = DecisionDesk::for_m(state.clone(), "chief".to_owned(), "m".to_owned());
-    assert!(m.assess(close_call(&without.id)).unwrap().contains("closed"));
+    assert!(
+        m.assess(close_call(&without.id))
+            .unwrap()
+            .contains("closed")
+    );
     let refused = m.assess(close_call(&with.id)).unwrap();
     assert!(refused.contains("no such report"), "{refused}");
     assert_eq!(stored(&state, &with.id).state, ReportState::Open);
@@ -159,7 +161,12 @@ fn a_station_charge_closes_its_own_notice_and_nothing_outside_its_scope() {
         "station:elsewhere",
         notice("Memory is low there", None, None),
     );
-    let in_m = put(&state, ReportScope::M, "m", notice("An M notice", None, None));
+    let in_m = put(
+        &state,
+        ReportScope::M,
+        "m",
+        notice("An M notice", None, None),
+    );
     let charge = ChargeScope::Station("worker".to_owned());
     let answer = assess(&state, &charge, "chief", &close_call(&own.id)).unwrap();
     assert!(answer.contains("\"state\":\"closed\""), "{answer}");
@@ -207,7 +214,9 @@ fn a_second_notice_with_the_same_subject_updates_the_open_one() {
     assert!(held.last_reported.is_some());
     let open = state
         .intake
-        .reports(&crate::directorates::registry::reports::ReportFilter::all().in_scope(scope.clone()))
+        .reports(
+            &crate::directorates::registry::reports::ReportFilter::all().in_scope(scope.clone()),
+        )
         .unwrap();
     assert_eq!(open.len(), 1, "one Report for the subject");
     // Another subject is another Report; once the first is closed, the subject files anew.
@@ -264,7 +273,11 @@ fn the_backlog_notice_stays_one_report_and_its_count_ignores_charge_notices() {
             &state,
             ReportScope::M,
             "m",
-            notice(&format!("Unassessed report backlog reached {reached}"), None, None),
+            notice(
+                &format!("Unassessed report backlog reached {reached}"),
+                None,
+                None,
+            ),
         );
         ids.insert(placed.id);
         assert_eq!(
@@ -273,7 +286,11 @@ fn the_backlog_notice_stays_one_report_and_its_count_ignores_charge_notices() {
             "a notice a charge filed never grows the count it reports"
         );
     }
-    assert_eq!(ids.len(), 1, "the backlog notice is one Report, updated in place");
+    assert_eq!(
+        ids.len(),
+        1,
+        "the backlog notice is one Report, updated in place"
+    );
     let held = stored(&state, ids.iter().next().unwrap());
     assert_eq!(held.title, "Unassessed report backlog reached 104");
     assert_eq!(held.occurrences, 7);
