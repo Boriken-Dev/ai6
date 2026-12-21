@@ -7225,6 +7225,17 @@ judges the verb (`exec`, `read`, `write`, `list`, `terminal`) with `EffectivePol
 args `target=<id>` then the words of the act, asked by `charge:station:<id>`) for a verb it holds, and writes `station.host.act` first
 (`node::act::Act::target`, `theater=<id>` in the record) for one that runs; `HostService::gate` is the one place that takes, holds or refuses.
 `host_terminal` takes `action` `open` (`argv`, `cwd?`), `send` (`input`), `read` or `close`: one open terminal per target.
+A charge's harness asks (`station::server::charges::asks`, `decider(state, scope, clearance)`): the
+`HubDecider` of a charge's Run (`HubDecider::deciding(hub, target, inner)`; `refusing` is `deciding` with
+`RefuseAll`) answers with a person attached; with nobody, `inner` judges the ask as a host act of this
+Station: kind `execute` is verb `exec`, `edit`/`delete`/`move` `write`, `read`/`search` `read`, judged by
+`EffectivePolicy::judge_station_host` (`Decide` and `Refuse` both refuse, naming the rule; nothing is filed as a
+request) after the clearance (`clearance_runs_commands` false refuses `exec`; `clearance_reads_only` refuses what
+changes anything). A tool of `RESERVED_SERVERS` (`mcp__ai6-cables__…`) and kind `think` are allowed; any other kind
+is refused. Each answer is audited first as `station.host.ask`, actor `charge:<scope>`, with `verb=`, `tool=`,
+`kind=`, the command or path, `decision=allowed|refused` and `reason=`; an ask whose record cannot be written is
+refused. Only harnesses that forward their asks reach it (`acp` agents): the `claude` handler runs `dontAsk` with no
+permission prompts and the `codex` handler answers its approvals itself with the green-ink gate.
 `station_report` answers JSON: `station`, `at`, `capacity`, `missions` not over (`mission`,
 `operation`, `agent`, `role`, `state`, `run`, `quiet_secs` (seconds its Run made no progress; absent
 while it waits on a person or has no Run here), `stalled`), `queue` (`waiting_here`: Missions this

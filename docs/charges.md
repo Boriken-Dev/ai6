@@ -391,7 +391,9 @@ A prompt is one turn of the Run's own provider session: no new Run starts and no
 the Station's logbook names who prompted it. If a wake's turn is running, the prompt waits behind it
 and runs when it ends, never inside it; a prompt does not use up the hour's `max_turns_per_hour`. A
 request for leave that an ACP agent makes reaches the attached people, and the first answer to it
-decides; with nobody attached, it is decided as it would have been (a restricted Run refuses). What the
+decides; with nobody attached, a charge's request is judged by the profile in force
+([below](#a-charges-harness-on-its-host)), and a Mission's Run's is decided as it would have been (a
+restricted Run refuses). What the
 Run shows is kept per Run, in the Station's memory, up to the `[attach]` `history_frames` setting; a
 Station that restarts has its Runs' history begin again, and the people attached to them, who are not told, attach again.
 
@@ -496,6 +498,46 @@ A charge's tools are its scope's, and their rules are Station code:
   `escalate`. None of the others exists for it.
 - **M's decision tools**, on M's charge: `mission_detail`, `deliverable_probe`, `verify_mission` and
   `redispatch` for a Mission of any Operation, and **`raise_flag`** ([below](#m-and-the-board)).
+
+## A charge's harness on its host
+
+A charge's harness is not on a Theater. It runs on its Station's own host, as the Station's account, in
+the charge's directory (`<state>/charges/<key>`), through the Station's terminal, so its built-in shell
+and file tools are acts on that host, and the profile in force and the Agent's clearance judge them as
+they judge `host_exec` and its siblings.
+
+**An ask it raises.** When the harness asks leave to run a tool, the people attached to the charge's Run
+answer first and the first answer decides. With nobody attached, the Station answers:
+
+| The harness asks to | Verb | Judged by |
+| --- | --- | --- |
+| run a shell command (kind `execute`) | `exec` | `host.unattended`, `host.permitted`, and the Agent's clearance: one that runs no commands (`desk`, or one the handler does not know) refuses it |
+| change, delete or move a file (`edit`, `delete`, `move`) | `write` | the same facts; a `read` clearance refuses it |
+| read or search (`read`, `search`) | `read` | the same facts |
+| use a tool of the Run's own AI6 servers, or think | none | allowed: AI6 judges that tool when it is called |
+| anything else (`fetch`, `switch_mode`, `other`) | none | refused: no verb of the profile covers it, and a person attached decides it |
+
+A verb the profile takes unattended (all five, in the `default` profile) is allowed. A verb it holds
+for a person's decision is refused, naming the rule (`host.unattended`), and one outside
+`host.permitted` is refused naming that rule; a harness's turn waits on the answer, so the ask is
+refused rather than filed as a request, and a person who wants the act attaches to the charge and
+answers it. Every answer, allowed or refused, is audited before it is given, as `station.host.ask` by
+`charge:<scope>` (`charge:m`, `charge:station:<id>`, `charge:operation:<codename>`): the verb, the tool,
+the command or path, the decision and the reason. An ask whose record cannot be written is refused.
+
+**What each harness can do there**, from its own permission mode (the handlers' pages hold the flags;
+none was measured again for this page):
+
+| Harness | Under `default`, nobody attached | Attached |
+| --- | --- | --- |
+| Claude Code (`claude`) | At clearance `00` it starts with `--permission-mode dontAsk`, the file tools, `Bash` and `PowerShell` offered and allowed, `Edit` limited to the charge's directory, `Read`, `Glob` and `Grep` wherever the Station's account reads, AI6's MCP servers allowed, and no permission prompts: a tool it allows runs, every shell command through the green-ink gate, and any other is denied by Claude without asking. Its commands run as the Station's account and are not confined to the directory. | A person's typing and interrupts reach it; it asks nothing for them to answer |
+| Codex (`codex`) | With the Cable endpoint a charge has, `approvalPolicy` is `untrusted`: Codex asks before every command outside its own safe list, and the handler answers `accept` unless the green-ink gate holds the command; a file change inside the charge's directory is accepted, one outside it declined | the same: the handler answers its approvals, so a person's typing and interrupts reach it |
+| any `acp` agent | Its permission requests reach the decider above | The person answers each first |
+
+So what the profile judges unattended, by the verbs above, is every ask a harness forwards: today those
+of an `acp` agent. A Claude or Codex charge's own shell and file tools run under their own modes and
+the green-ink gate; a profile that holds `exec` does not take `Bash` out of them, and the Station
+charge's `host_exec` and M's `station_host_exec`, which a profile does hold, are the audited way to act.
 
 ## Keeping the area working
 
