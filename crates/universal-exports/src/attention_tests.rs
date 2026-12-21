@@ -602,6 +602,29 @@ async fn an_unassessed_report_is_an_item_that_opens_it_and_coverage_says_what_wa
     assert_eq!(summary["clear"], false);
 }
 
+/// The summary lists at most `[timeline] attention_items`, and its totals count everything open:
+/// the bell shows 105 when 100 are listed and 5 are left out.
+#[tokio::test]
+async fn the_totals_count_every_open_report_when_the_list_is_cut() {
+    let fixture = fixture().await;
+    fixture.report(json!({"revision": "79"}));
+    for index in 0..105 {
+        fixture.open_report(
+            &format!("report-{index:03}"),
+            ReportScope::Operation("G".to_owned()),
+            &format!("Notice {index}"),
+        );
+    }
+    let summary = fixture.summary(&fixture.served.operator).await;
+    assert_eq!(summary["items"].as_array().unwrap().len(), 100, "{summary}");
+    let total: u64 = ["current", "unverified", "historical"]
+        .iter()
+        .map(|count| summary[*count].as_u64().unwrap())
+        .sum();
+    assert!(summary["current"].as_u64().unwrap() >= 105, "{summary}");
+    assert_eq!(summary["omitted"].as_u64().unwrap(), total - 100, "{summary}");
+}
+
 #[tokio::test]
 async fn reports_a_person_may_not_read_are_named_not_listed_and_m_is_not_mentioned() {
     let fixture = fixture().await;

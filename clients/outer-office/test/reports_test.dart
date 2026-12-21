@@ -56,9 +56,13 @@ class Gateway {
     this.actions = const ['mission.read', 'mission.control'],
     this.mActions = const [],
     this.searchable = const [],
+    this.pageSize,
   });
 
   final Map<String, List<Map<String, Object?>>> byScope;
+
+  /// Reports one read of a scope answers, as the gateway's page limit does; all when null.
+  final int? pageSize;
 
   /// What a search of every scope finds, by kind (the shipped guides, and what a compartment
   /// gives): each as the search lists it.
@@ -115,8 +119,14 @@ class Gateway {
                     ))
                       one,
                 ];
+          final skip =
+              int.tryParse(request.url.queryParameters['offset'] ?? '') ?? 0;
+          final page = pageSize == null
+              ? shown
+              : shown.skip(skip).take(pageSize!).toList();
           return json({
-            'reports': shown,
+            'reports': page,
+            'more': pageSize != null && page.length >= pageSize!,
             'priorities': ['critical', 'high', 'normal', 'low'],
             'classifications': ['unclassified', 'restricted'],
             'handlings': ['operation', 'compartments', 'peers'],
@@ -288,6 +298,26 @@ void main() {
       ]),
       reason: 'each Operation, and what everyone and this person know',
     );
+  });
+
+  testWidgets('a scope with more Reports than one page holds is read page by '
+      'page until the last, so none past the cap is missing', (tester) async {
+    final gateway = Gateway({
+      'operation:G': [
+        for (var index = 0; index < 5; index++)
+          report('p$index', 'Notice number $index'),
+      ],
+    }, pageSize: 2);
+    await openAt(tester, await gateway.board(), '/reports');
+    final offsets = [
+      for (final request in gateway.seen)
+        if (request.url.path == '/v1/reports' &&
+            request.url.queryParameters['scope'] == 'operation:G')
+          request.url.queryParameters['offset'],
+    ];
+    expect(offsets, [null, '2', '4']);
+    expect(find.text('Notice number 4'), findsOneWidget);
+    expect(find.text('Notice number 0'), findsOneWidget);
   });
 
   testWidgets('the state and Operation filters narrow the list', (

@@ -166,7 +166,10 @@ class AttentionSummary {
     required this.complete,
     required this.headline,
     this.omitted = 0,
-  });
+    int? current,
+    this.unverified = 0,
+    this.historical = 0,
+  }) : _current = current;
 
   factory AttentionSummary.fromJson(Map<String, dynamic> json) =>
       AttentionSummary(
@@ -184,6 +187,9 @@ class AttentionSummary {
         complete: json['complete'] as bool? ?? false,
         headline: json['headline'] as String? ?? '',
         omitted: json['omitted'] as int? ?? 0,
+        current: json['current'] as int?,
+        unverified: json['unverified'] as int? ?? 0,
+        historical: json['historical'] as int? ?? 0,
       );
 
   /// When the gateway made the checks, as Unix seconds.
@@ -204,6 +210,25 @@ class AttentionSummary {
 
   /// Items found past the configured count, left out.
   final int omitted;
+
+  final int? _current;
+
+  /// Items found that are current, counted before the list was cut: the items listed hold fewer
+  /// when [omitted] is above zero. A summary that says nothing counts what it lists.
+  int get current =>
+      _current ??
+      items.where((i) => i.condition == AttentionCondition.current).length;
+
+  /// Items found whose present state could not be checked, counted before the list was cut.
+  final int unverified;
+
+  /// Conditions found that have passed, counted before the list was cut.
+  final int historical;
+
+  /// How many need the person now or may: current and unverified, however many were listed.
+  int get openCount => _current == null
+      ? open.length
+      : _current + unverified;
 
   /// What needs the person now or may: current and unverified items.
   List<AttentionEntry> get open => [

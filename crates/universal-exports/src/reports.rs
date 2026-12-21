@@ -603,6 +603,9 @@ pub(crate) struct Listing {
     kind: Option<String>,
     #[serde(default)]
     limit: Option<usize>,
+    /// Reports of the order to pass over, to read the page after the ones already read.
+    #[serde(default)]
+    offset: Option<usize>,
 }
 
 /// The Operation of the Mission `id`, as the Registry filed it.
@@ -668,9 +671,18 @@ async fn list_scope_reports(
         if let Some(limit) = listing.limit {
             filter = filter.at_most(limit);
         }
+        if let Some(offset) = listing.offset {
+            filter = filter.skipping(offset);
+        }
+        let page = listing
+            .limit
+            .unwrap_or(usize::MAX)
+            .min(registry.limits().reports.page.or_max());
         let reports = registry
             .reports(&filter)
             .map_err(|_| Refused::from(ApiError::internal()))?;
+        // A full page may be followed by more: the next read passes over what this one held.
+        let more = reports.len() >= page;
         // What is known and not readable is not listed at all, as it is not found by a search.
         let rules = reader.rules();
         let shown: Vec<ReportView> = reports
@@ -681,6 +693,7 @@ async fn list_scope_reports(
             .map(|report| shown(registry.as_ref(), &reader, report))
             .collect();
         Ok(ReportListReply {
+            more,
             reports: shown,
             priorities: reader.settings.priorities,
             classifications: reader.settings.classifications,
@@ -778,6 +791,7 @@ pub(crate) async fn of_mission(
         state: None,
         kind: None,
         limit: None,
+        offset: None,
     };
     Ok(Json(list_scope_reports(&gateway, &headers, listing).await?))
 }
@@ -843,6 +857,7 @@ pub(crate) async fn open_reports(
             state: Some("open".to_owned()),
             kind: None,
             limit: Some(per_scope),
+            offset: None,
         };
         match list_scope_reports(gateway, headers, listing).await {
             Ok(body) => {

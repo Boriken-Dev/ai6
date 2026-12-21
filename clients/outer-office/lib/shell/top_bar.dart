@@ -160,9 +160,13 @@ class AttentionBell extends StatelessWidget {
     final items = attentionItems(board, tokens);
     final gaps = attentionGaps(board);
     final requests = board.openRequests;
-    final open = items
+    // The summary's own count, which holds every item the gateway found: the list it returned
+    // stops at `[timeline] attention_items`.
+    final listed = items
         .where((item) => item.condition != AttentionCondition.historical)
         .length;
+    final open = board.attention?.openCount ?? listed;
+    final omitted = board.attention?.omitted ?? 0;
     return MenuAnchor(
       alignmentOffset: const Offset(-260, 4),
       menuChildren: [
@@ -196,6 +200,16 @@ class AttentionBell extends StatelessWidget {
                     Text(status, style: TextStyle(color: tokens.muted)),
                   OoTime(item.at),
                 ],
+              ),
+            ),
+          ),
+        if (omitted > 0)
+          MenuItemButton(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 320),
+              child: Text(
+                '$omitted more not shown. The Reports page lists every open '
+                'Report.',
               ),
             ),
           ),

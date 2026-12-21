@@ -2322,15 +2322,7 @@ class MissionBoard extends ChangeNotifier
         'global',
         if (userSession?.personId case final person?) 'person:$person',
       ],
-      (scope) async => [
-        ReportsRead.fromJson(
-          await _reportsCall(
-            'GET',
-            '/v1/reports?scope=${Uri.encodeQueryComponent(scope)}',
-            'the Reports of $scope',
-          ),
-        ),
-      ],
+      (scope) async => [await _readScopeReports(scope)],
     );
     // What is known in the Operations read through a compartment, and the guides shipped with
     // the build, are found by a search of every scope; a Report the scopes gave is kept as it is.
@@ -2367,6 +2359,31 @@ class MissionBoard extends ChangeNotifier
       _loadedReports = List.unmodifiable(listing.reports);
     }
     return listing;
+  }
+
+  /// Every Report of one scope, a page at a time until a page is not full: the gateway cuts a
+  /// page at its own limit, and what is past it is read by passing over what was read.
+  Future<ReportsRead> _readScopeReports(String scope) async {
+    var read = ReportsRead.fromJson(
+      await _reportsCall(
+        'GET',
+        '/v1/reports?scope=${Uri.encodeQueryComponent(scope)}',
+        'the Reports of $scope',
+      ),
+    );
+    while (read.more) {
+      final next = ReportsRead.fromJson(
+        await _reportsCall(
+          'GET',
+          '/v1/reports?scope=${Uri.encodeQueryComponent(scope)}'
+              '&offset=${read.reports.length}',
+          'the Reports of $scope',
+        ),
+      );
+      if (next.reports.isEmpty) break;
+      read = read.followedBy(next);
+    }
+    return read;
   }
 
   /// The Reports tied to a Mission, by its UID.

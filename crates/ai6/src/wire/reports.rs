@@ -193,6 +193,9 @@ pub struct Grant {
 /// Reply for `GET /v1/reports?scope=...|mission=...`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReportListReply {
+    /// Whether the page was full, so a read with `offset` set to what was read may find more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
     /// The Reports, each as far as the person may see it.
     pub reports: Vec<ReportView>,
     /// The deployment's priorities.

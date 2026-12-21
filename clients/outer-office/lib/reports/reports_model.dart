@@ -379,9 +379,11 @@ class ReportsRead {
     this.priorities = const [],
     this.classifications = const [],
     this.handlings = const [],
+    this.more = false,
   });
 
   factory ReportsRead.fromJson(Map<String, dynamic> json) => ReportsRead(
+    more: json['more'] as bool? ?? false,
     reports: [
       for (final report in json['reports'] as List<dynamic>? ?? const [])
         ReportSummary.fromJson(report as Map<String, dynamic>),
@@ -410,6 +412,18 @@ class ReportsRead {
 
   /// Its handling marks, narrowest first: how far a question about a Report may go.
   final List<String> handlings;
+
+  /// Whether the page was full: a read that passes over [reports] may find more.
+  final bool more;
+
+  /// This read and the pages after it as one: the Reports in order, the lists of the first.
+  ReportsRead followedBy(ReportsRead next) => ReportsRead(
+    reports: [...reports, ...next.reports],
+    priorities: priorities,
+    classifications: classifications,
+    handlings: handlings,
+    more: next.more,
+  );
 }
 
 /// Every Report this person reads, and which scopes could not be read.

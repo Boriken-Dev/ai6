@@ -881,7 +881,9 @@ pub(crate) async fn read(
             &gateway,
             &headers,
             &scopes,
-            limits.attention_items.or_max().saturating_add(1),
+            // Every open Report is counted, so the totals say how many there are; only the
+            // items kept are cut at `attention_items`.
+            usize::MAX,
         )
         .await;
         reports_read.checked = open.checked;
