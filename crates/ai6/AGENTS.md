@@ -2699,11 +2699,14 @@ impl SqlOptions {
     pub fn for_lease(lease: Duration) -> Self;   // timeouts derived from the HQS lease
     pub fn builder(lease: Duration) -> SqlOptionsBuilder;   // SqlOptionsBuilder: Default, build()
     pub fn limits(&self) -> &RegistryLimits;
-    /// Opens the Registry at `location` with these options (creating or upgrading its tables).
+    pub fn migrates(&self) -> bool;
+    /// Opens the Registry at `location` with these options (creating or upgrading its tables, and
+    /// running `ApprovalStore::migrate_approvals` unless `migrate(false)`).
     pub fn open_sql_registry(&self, location: &str) -> io::Result<SqlRegistry>;
 }
 impl SqlOptionsBuilder {
     pub fn password(self, password: impl Into<String>) -> Self;
+    pub fn migrate(self, migrate: bool) -> Self;   // default true (a Station, the gateway); false for a reader that writes nothing (`ai6 config check`)
     pub fn limits(self, limits: RegistryLimits) -> Self;    // what the opened Registry applies
     pub fn busy_timeout(self, timeout: Duration) -> Self;   // SQLite lock wait; default 30 s
     pub fn build(self) -> SqlOptions;
@@ -4214,6 +4217,8 @@ impl ClassAuthorization {
 pub struct Reading<T> { pub rows: Vec<T>, pub unreadable: Vec<String> }
 impl<T> Reading<T> { pub fn notice(&self) -> Option<String>; }   // "N records unreadable: key, key"
 pub fn unreadable_notice(keys: &[String]) -> Option<String>;
+/// What `migrate_approvals` did (or `check_approvals` would do): records rewritten from an earlier shape, and the IDs still unreadable.
+pub struct ApprovalMigration { pub rewritten: usize, pub unreadable: Vec<String> }   // #[non_exhaustive]
 /// The gateway's header on a green ink list that left records out (`ai6::wire::green_ink::UNREADABLE_HEADER`, `x-ai6-unreadable`).
 pub trait ApprovalStore {
     fn request_approval(&self, request: &ApprovalRequest) -> io::Result<ApprovalStatus>;   // same ID returns the record
@@ -4226,6 +4231,10 @@ pub trait ApprovalStore {
     fn expired_approvals_reading(&self, operation, since: f64, now: f64) -> io::Result<Reading<Approval>>;
     fn rejected_approvals_reading(&self, operation, since: f64) -> io::Result<Reading<Approval>>;
         // the four views: the rows that decode and `unreadable`, the keys that did not (never their text)
+    fn migrate_approvals(&self) -> io::Result<ApprovalMigration>;
+        // rewrites, in place, requests and decisions an earlier build stored with `session` for `run`; a record that reads is untouched, so a rerun rewrites 0;
+        // the file Registry (`backend::open`) and the SQL Registry (open) run it as they open, unless `SqlOptionsBuilder::migrate(false)`; a failure is logged and never stops the open
+    fn check_approvals(&self) -> io::Result<ApprovalMigration>;   // what migrate_approvals would do, writing nothing (`ai6 config check` counts and lists it)
     fn live_approval(&self, operation, mission, scope: &ActionScope, now: f64) -> io::Result<Option<Approval>>;   // one that covers scope
     fn decide_approval(&self, operation, id, ruling: &Ruling) -> io::Result<Approval>;
     fn amend_approval(&self, operation, id, amendment: &Amendment, now: f64) -> io::Result<ApprovalRequest>;
