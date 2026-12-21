@@ -416,6 +416,7 @@ async fn serve_gateway(
             }),
         )
     });
+    gateway.start();
     let router = gateway.clone().router();
     let server = tokio::spawn(async move {
         let _ = axum::serve(
@@ -7151,6 +7152,7 @@ mod external;
 mod guides;
 mod handoff;
 mod images;
+mod in_process;
 mod links;
 mod live;
 mod mcp_wire;

@@ -2412,3 +2412,36 @@ async fn a_delete_proposal_removes_nothing_until_the_person_confirms_it() {
         Some(format!("mission:{uid}").as_str())
     );
 }
+
+#[test]
+fn the_in_process_table_holds_every_route_a_tool_or_a_proposal_reaches() {
+    let reached: BTreeSet<(String, String)> = ROUTES
+        .iter()
+        .filter(|(_, _, cover)| matches!(cover, Cover::Tool(_) | Cover::Propose(_)))
+        .map(|(method, path, _)| ((*method).to_owned(), (*path).to_owned()))
+        .collect();
+    let served: BTreeSet<(String, String)> = ROUTES
+        .iter()
+        .map(|(method, path, _)| ((*method).to_owned(), (*path).to_owned()))
+        .collect();
+    let held: BTreeSet<(String, String)> = crate::direct::listed()
+        .into_iter()
+        .map(|(method, template)| (method.to_string(), template.to_owned()))
+        .collect();
+    assert_eq!(
+        reached.difference(&held).collect::<Vec<_>>(),
+        Vec::<&(String, String)>::new(),
+        "a route a tool reaches has no in-process handler"
+    );
+    // The page routes a confirmed proposal reaches are in it too; nothing is in it that the
+    // router does not serve.
+    assert!(held.contains(&(
+        "POST".to_owned(),
+        "/v1/user/pages/{id}/replacement".to_owned()
+    )));
+    assert_eq!(
+        held.difference(&served).collect::<Vec<_>>(),
+        Vec::<&(String, String)>::new(),
+        "an in-process route the router does not serve"
+    );
+}

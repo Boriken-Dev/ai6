@@ -135,6 +135,7 @@ impl Gateway {
         F: Future<Output = ()> + Send + 'static,
     {
         let assistant = self.assistant.clone();
+        self.start();
         let router: Router = self.router();
         let acceptor = tokio_rustls::TlsAcceptor::from(config);
         tokio::pin!(shutdown);

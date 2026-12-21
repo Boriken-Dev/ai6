@@ -67,7 +67,8 @@ struct Stored {
     sign_in: Option<String>,
     /// The tool and its arguments, planned again at Confirm.
     tool: String,
-    arguments: OpaqueJson,
+    #[serde(default)]
+    arguments: Option<coqui_acp_api::jsonrpc::Carried>,
     /// What the person was shown: the request, the summary (the label), who may and the page it
     /// opens.
     card: ai6::wire::assistant_events::ProposalCard,
@@ -569,9 +570,7 @@ impl Assistant {
             Ok(stood) => stood,
             Err(why) => return refused(why),
         };
-        let Ok(arguments) = OpaqueJson::capture(&call.arguments) else {
-            return refused("the arguments could not be kept".to_owned());
-        };
+        let arguments = call.arguments.clone();
         let shown = shown_digest(&draft, guard.as_ref());
         let summary = draft.summary.clone();
         let body = draft

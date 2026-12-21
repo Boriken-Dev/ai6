@@ -25,6 +25,7 @@ pub(crate) fn rec(value: serde_json::Value) -> ai6::StoredRecord {
 }
 
 mod controls;
+mod direct;
 mod documents;
 #[cfg(test)]
 mod documents_tests;
@@ -1042,6 +1043,10 @@ pub struct Gateway {
     station_links: Arc<station_link::StationLinks>,
     /// The loop that asks who holds `station.host` on which Station, for the nodes.
     host_checks: Arc<node_grants::HostChecks>,
+    /// How many times [`Gateway::router`] has built a router for this gateway, for the test that
+    /// holds a tool call to none.
+    #[cfg(test)]
+    router_builds: Arc<std::sync::atomic::AtomicUsize>,
     /// The providers this gateway process has loaded, reported beside each Station's.
     own_providers: Arc<Vec<ai6::providers::ProviderEntry>>,
     /// What keeps this gateway from being whole while it serves: the stored records it left out
@@ -1317,6 +1322,8 @@ impl Gateway {
             browser_links: None,
             station_links: Arc::default(),
             host_checks: Arc::default(),
+            #[cfg(test)]
+            router_builds: Arc::default(),
             own_providers: Arc::default(),
             degraded: Arc::default(),
             sightings: Arc::default(),
@@ -2668,14 +2675,27 @@ impl Gateway {
         self.config.public_origin()
     }
 
-    /// Returns the Axum service for the Station channel, browser attach and terminal sockets.
-    pub fn router(self) -> Router {
-        let max_frame_bytes = self.config.limits.max_frame_bytes;
+    /// Starts the work this gateway does beside answering requests: the pages' sweeper, the
+    /// loop that answers who may reach a Station's host, and Moneypenny's conversation log.
+    /// Each starts once for a gateway, however often this is called, and only where there is a
+    /// runtime to run it on; [`serve_loopback`](Self::serve_loopback) and
+    /// [`serve_tls`](Self::serve_tls) call it. A caller that serves [`router`](Self::router)
+    /// itself calls it once at start-up.
+    pub fn start(&self) {
         self.start_sweeper();
-        self.host_checks.start(&self);
+        self.host_checks.start(self);
         if let (Some(assistant), Some(registry)) = (&self.assistant, &self.registry) {
             assistant.start_log(registry.clone());
         }
+    }
+
+    /// Returns the Axum service for the Station channel, browser attach and terminal sockets.
+    /// Building it starts nothing: see [`start`](Self::start).
+    pub fn router(self) -> Router {
+        let max_frame_bytes = self.config.limits.max_frame_bytes;
+        #[cfg(test)]
+        self.router_builds
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let own_origin = self
             .pages_config
             .as_ref()
@@ -3508,6 +3528,7 @@ impl Gateway {
     {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
         let assistant = self.assistant.clone();
+        self.start();
         let served = axum::serve(
             listener,
             self.router()

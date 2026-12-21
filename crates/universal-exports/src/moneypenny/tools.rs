@@ -9,9 +9,8 @@
 use ai6::wire::assistant_events::RouteView;
 use ai6::wire::sleepers::{SleeperList, SleeperView};
 use ai6::wire::{BoardMission, OpaqueJson};
-use axum::body::Body;
-use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
-use axum::http::{Method, Request, StatusCode};
+use axum::http::header::AUTHORIZATION;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use coqui_acp_api::mcp::{ToolCall, ToolInfo};
 use guatiao::{FromValue, Schema};
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
@@ -19,7 +18,6 @@ use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(test)]
 use serde_json::{Value, json};
-use tower::ServiceExt;
 
 use super::guide;
 use super::knowledge::ReportsArgs;
@@ -1412,27 +1410,23 @@ pub(crate) async fn route_through(
     call: &Call,
     through: Option<crate::queued::QueuedThrough>,
 ) -> Result<(StatusCode, OpaqueJson), String> {
-    let body = match &call.body {
-        Some(body) => Body::from(serde_json::to_vec(body).map_err(|error| error.to_string())?),
-        None => Body::empty(),
-    };
-    let mut request = Request::builder()
-        .method(call.method.clone())
-        .uri(&call.path)
-        .header(TOOL_CALL_HEADER, "1")
-        .header(AUTHORIZATION, format!("Bearer {bearer}"))
-        .header(CONTENT_TYPE, "application/json")
-        .body(body)
-        .map_err(|error| error.to_string())?;
-    if let Some(through) = through {
-        request.extensions_mut().insert(through);
-    }
-    let response = gateway
-        .clone()
-        .router()
-        .oneshot(request)
-        .await
-        .unwrap_or_else(|never| match never {});
+    // The person's sign-in rides where the handler reads it, so the handler resolves the
+    // person, their scope and their role as it does for a request that came over HTTP.
+    let mut headers = HeaderMap::new();
+    headers.insert(TOOL_CALL_HEADER, HeaderValue::from_static("1"));
+    headers.insert(
+        AUTHORIZATION,
+        HeaderValue::from_str(&format!("Bearer {bearer}")).map_err(|error| error.to_string())?,
+    );
+    let response = crate::direct::call(
+        gateway,
+        headers,
+        &call.method,
+        &call.path,
+        call.body.clone(),
+        through,
+    )
+    .await;
     let status = response.status();
     let most = super::gateway_limits(gateway).route_bytes.or_max();
     let bytes = axum::body::to_bytes(response.into_body(), most)

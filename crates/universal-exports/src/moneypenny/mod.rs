@@ -738,6 +738,12 @@ impl Assistant {
             .map(|conv| conv.entries.iter().cloned().collect())
     }
 
+    /// Whether the conversation log is running.
+    #[cfg(test)]
+    pub(crate) fn log_started(&self) -> bool {
+        self.log.get().is_some()
+    }
+
     /// Keeps every conversation's entries in `registry` from now on.
     pub(crate) fn start_log(&self, registry: Arc<dyn ai6::RegistryBackend>) {
         self.log

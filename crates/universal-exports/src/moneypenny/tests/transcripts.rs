@@ -76,6 +76,7 @@ async fn restarted_with(
     .assistant_config(config);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
+    gateway.start();
     let router = gateway.router();
     let server = tokio::spawn(async move {
         let _ = axum::serve(
