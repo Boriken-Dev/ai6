@@ -1916,7 +1916,7 @@ mod tests {
         let program = bin.join("ai6");
         assert_eq!(
             PluginSettings::default_paths(Some(&program)),
-            [bin.clone()],
+            std::slice::from_ref(&bin),
             "only the directory that exists"
         );
         let library = root.path().join(PluginSettings::LIBRARY_DIR);
