@@ -35,12 +35,18 @@ class BoardQuartermaster implements QuartermasterApi {
   }
 
   @override
-  Future<bool> edit(BuildContext context, String kind, String? key) async =>
+  Future<bool> edit(
+    BuildContext context,
+    String kind,
+    String? key, {
+    String? station,
+  }) async =>
       await showRecordEditor(
         context,
         board: board,
         kind: kind,
         recordKey: key,
+        station: station,
       ) !=
       null;
 
@@ -57,6 +63,7 @@ class BoardQuartermaster implements QuartermasterApi {
             kind: kind,
             recordKey: record.key,
             revision: record.revision,
+            station: record.station,
           ) !=
           null;
     } on RosterRefused catch (refused) {
@@ -73,4 +80,7 @@ class BoardQuartermaster implements QuartermasterApi {
 
   @override
   Future<List<OverlayStore>> overlayStores() => board.loadOverlayStores();
+
+  @override
+  Future<LoadoutsCatalog> loadoutCatalog() => board.loadLoadouts();
 }

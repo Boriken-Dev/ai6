@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../pools/pools_page.dart';
+import '../quartermaster/loadouts_page.dart';
+import '../quartermaster/quartermaster_api.dart';
 import '../roster/record_editor.dart';
 import '../roster/roster_page.dart';
 import '../routes/oo_route.dart';
@@ -353,7 +355,13 @@ class _AgentHubState extends State<AgentHub> {
                   'loadout' => OoHubTab(
                     tab,
                     'Loadout and MCP',
-                    AgentLoadout(board: board, agent: _id),
+                    AgentLoadout(
+                      board: board,
+                      agent: _id,
+                      onCatalog: (id) => widget.onRoute(
+                        const OoRoute(OoPage.loadouts).withField('key', id),
+                      ),
+                    ),
                   ),
                   'missions' => OoHubTab(
                     tab,
@@ -863,87 +871,90 @@ class AgentScorecardTab extends StatelessWidget {
   }
 }
 
-/// The Agent's loadout record: what its Runs are issued, with the MCP servers, secrets and
-/// environment it names.
+/// The equipment chosen for this persona's open work, with links to the catalog.
 class AgentLoadout extends StatefulWidget {
-  const AgentLoadout({required this.board, required this.agent, super.key});
+  const AgentLoadout({
+    required this.board,
+    required this.agent,
+    required this.onCatalog,
+    super.key,
+  });
 
   final MissionBoard board;
   final String agent;
+  final ValueChanged<String> onCatalog;
 
   @override
   State<AgentLoadout> createState() => _AgentLoadoutState();
 }
 
 class _AgentLoadoutState extends State<AgentLoadout> {
-  late Future<RosterRecord?> _record = _read();
-
-  Future<RosterRecord?> _read() async {
-    final records = await widget.board.loadRoster('loadouts');
-    return records.records.where((r) => r.key == widget.agent).firstOrNull;
-  }
-
-  Future<void> _edit(RosterRecord? record) async {
-    final change = await showRecordEditor(
-      context,
-      board: widget.board,
-      kind: 'loadouts',
-      recordKey: record?.key,
-    );
-    if (change != null && mounted) setState(() => _record = _read());
-  }
+  late Future<LoadoutsCatalog> _catalog = widget.board.loadLoadouts();
 
   @override
-  Widget build(BuildContext context) {
-    final tokens = OoTokens.of(context);
-    return FutureBuilder<RosterRecord?>(
-      future: _record,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) {
-          final error = snapshot.error;
-          return Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(error is StateError ? error.message : '$error'),
-          );
-        }
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const Center(child: CircularProgressIndicator());
-        }
-        final record = snapshot.data;
-        return ListView(
+  Widget build(BuildContext context) => FutureBuilder<LoadoutsCatalog>(
+    future: _catalog,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        final error = snapshot.error;
+        return Padding(
           padding: const EdgeInsets.all(24),
-          children: [
-            Text('LOADOUT', style: ooSectionLabel(context)),
-            const SizedBox(height: 8),
-            if (record == null)
-              Text(
-                'No loadout is recorded for ${widget.agent}: its Runs get '
-                "the handler's own environment.",
-                style: TextStyle(color: tokens.muted),
-              )
-            else
-              DefinitionList(definition: record.definition),
-            const SizedBox(height: 16),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: OutlinedButton.icon(
-                key: const ValueKey('agent-edit-loadout'),
-                onPressed: () => unawaited(_edit(record)),
-                icon: const Icon(Icons.tune),
-                label: Text(
-                  record == null
-                      ? 'Add a loadout'
-                      : widget.board.canManageRecords('loadouts')
-                      ? "Edit ${widget.agent}'s loadout"
-                      : "View ${widget.agent}'s loadout",
+          child: Text(error is StateError ? error.message : '$error'),
+        );
+      }
+      if (snapshot.connectionState != ConnectionState.done) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final uses = snapshot.data!.uses.where(
+        (use) =>
+            use.agent == widget.agent &&
+            (use.kind == 'charge' || use.kind == 'mission'),
+      );
+      return ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: IconButton(
+              tooltip: 'Refresh assigned equipment',
+              onPressed: () =>
+                  setState(() => _catalog = widget.board.loadLoadouts()),
+              icon: const Icon(Icons.refresh),
+            ),
+          ),
+          if (uses.isEmpty)
+            const Text('No open charges or Missions have chosen equipment.'),
+          for (final use in uses)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      use.heading,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                    if (use.loadouts.isEmpty)
+                      const Text('No catalog entries assigned'),
+                    Wrap(
+                      children: [
+                        for (final id in use.loadouts)
+                          TextButton(
+                            onPressed: () => widget.onCatalog(id),
+                            child: Text(id),
+                          ),
+                      ],
+                    ),
+                    AssignmentPreview(use: use),
+                  ],
                 ),
               ),
             ),
-          ],
-        );
-      },
-    );
-  }
+        ],
+      );
+    },
+  );
 }
 
 /// A record's definition, one key per line; nested values as compact JSON.

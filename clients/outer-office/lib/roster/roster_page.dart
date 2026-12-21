@@ -125,7 +125,7 @@ class RosterRecords {
       ],
       'loadouts' => const [
         RosterRecord(
-          key: '007',
+          key: 'review-tools',
           definition: {
             'sandbox': 'tight',
             'mcp': ['docs', 'filesystem'],

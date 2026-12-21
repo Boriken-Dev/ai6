@@ -3368,6 +3368,39 @@ class MissionBoard extends ChangeNotifier
     ];
   }
 
+  /// The loadout catalog and its uses, including the equipment preview of assigned work.
+  Future<LoadoutsCatalog> loadLoadouts() async {
+    if (demo) {
+      const equipment = CatalogEquipment(
+        sandbox: 'tight',
+        mcp: [CatalogMcpGrant('filesystem')],
+        overlays: ['engineering'],
+        secrets: [CatalogSecretReference('litellm')],
+      );
+      return const LoadoutsCatalog(
+        [CatalogLoadout('review-tools', equipment)],
+        [
+          CatalogUse(
+            kind: 'mission',
+            id: 'demo-review',
+            label: 'Review',
+            operation: 'operation-alpha',
+            agent: '007',
+            loadouts: ['review-tools'],
+            preview: CatalogPreview('field', false, equipment),
+          ),
+        ],
+      );
+    }
+    final response = await _userRequest('GET', '/v1/loadouts');
+    if (response.statusCode != 200) {
+      throw _readRefused(response.statusCode, 'the loadout catalog');
+    }
+    return LoadoutsCatalog.fromJson(
+      jsonDecode(response.body) as Map<String, dynamic>,
+    );
+  }
+
   /// How records of one kind are shown, from the type that declares them; read once.
   Future<RecordFormSpec> loadRecordForm(String kind, {String? path}) async {
     final cacheKey = path ?? kind;

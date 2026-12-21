@@ -17,6 +17,7 @@ class QmRecordList<E> extends StatefulWidget {
     required this.plural,
     required this.details,
     this.loadExtra,
+    this.loadRecords,
     this.actions,
     this.focus,
     this.onFocus,
@@ -34,6 +35,7 @@ class QmRecordList<E> extends StatefulWidget {
   /// What the records are called: `Loadouts`.
   final String plural;
   final Future<E> Function(QuartermasterApi api)? loadExtra;
+  final Future<(List<QmRecord>, E)> Function(QuartermasterApi api)? loadRecords;
   final Widget Function(BuildContext context, QmRecord record, E? extra)
   details;
 
@@ -67,13 +69,20 @@ class _QmRecordListState<E> extends State<QmRecordList<E>> {
     }
     setState(() => _loading = true);
     try {
-      final records = await widget.api.records(widget.kind);
+      final List<QmRecord> records;
       E? extra;
-      if (widget.loadExtra case final load?) {
-        try {
-          extra = await load(widget.api);
-        } on Object {
-          extra = null;
+      if (widget.loadRecords case final load?) {
+        final read = await load(widget.api);
+        records = read.$1;
+        extra = read.$2;
+      } else {
+        records = await widget.api.records(widget.kind);
+        if (widget.loadExtra case final load?) {
+          try {
+            extra = await load(widget.api);
+          } on Object {
+            extra = null;
+          }
         }
       }
       if (!mounted) return;
@@ -92,9 +101,10 @@ class _QmRecordListState<E> extends State<QmRecordList<E>> {
   void _say(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
-  Future<void> _edit(String? key) async {
+  Future<void> _edit(String? key, {String? station}) async {
     try {
-      if (await widget.api.edit(context, widget.kind, key) && mounted) {
+      if (await widget.api.edit(context, widget.kind, key, station: station) &&
+          mounted) {
         _say('Saved; each Station takes it up at its next poll.');
         await _load();
       }
@@ -203,8 +213,12 @@ class _QmRecordListState<E> extends State<QmRecordList<E>> {
                                       if (canManage) ...[
                                         IconButton(
                                           tooltip: 'Edit ${record.key}',
-                                          onPressed: () =>
-                                              unawaited(_edit(record.key)),
+                                          onPressed: () => unawaited(
+                                            _edit(
+                                              record.key,
+                                              station: record.station,
+                                            ),
+                                          ),
                                           icon: const Icon(Icons.edit_outlined),
                                         ),
                                         IconButton(

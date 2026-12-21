@@ -6,6 +6,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/quartermaster/loadouts_page.dart';
+import 'package:outer_office/quartermaster/board_quartermaster.dart';
 import 'package:outer_office/quartermaster/mcp_servers_page.dart';
 import 'package:outer_office/quartermaster/overlays_page.dart';
 import 'package:outer_office/quartermaster/quartermaster_api.dart';
@@ -81,7 +82,12 @@ class FakeQuartermaster implements QuartermasterApi {
   }
 
   @override
-  Future<bool> edit(BuildContext context, String kind, String? key) async {
+  Future<bool> edit(
+    BuildContext context,
+    String kind,
+    String? key, {
+    String? station,
+  }) async {
     calls.add('edit $kind ${key ?? '(new)'}');
     return true;
   }
@@ -111,6 +117,23 @@ class FakeQuartermaster implements QuartermasterApi {
 
   @override
   Future<List<OverlayStore>> overlayStores() async => stores;
+
+  @override
+  Future<LoadoutsCatalog> loadoutCatalog() async => LoadoutsCatalog([
+    for (final record in await records('loadouts'))
+      CatalogLoadout(
+        record.key,
+        CatalogEquipment(
+          sandbox: record.text('sandbox'),
+          mcp: [for (final name in record.list('mcp')) CatalogMcpGrant(name)],
+          overlays: record.list('overlays'),
+          secrets: [
+            for (final name in record.list('secrets'))
+              CatalogSecretReference(name),
+          ],
+        ),
+      ),
+  ], const []);
 }
 
 Future<void> show(WidgetTester tester, Widget page) async {
@@ -423,6 +446,68 @@ void main() {
       );
       return board;
     }
+
+    testWidgets(
+      'catalog shows uses and effective tools without an Agent label',
+      (tester) async {
+        final model = board(
+          [],
+          (request) => http.Response(
+            jsonEncode({
+              'loadouts': [
+                {
+                  'id': 'review-kit',
+                  'revision': '3',
+                  'equipment': {
+                    'sandbox': 'tight',
+                    'mcp': [
+                      {'name': 'files', 'deny': []},
+                    ],
+                    'overlays': ['engineering'],
+                    'secrets': [
+                      {
+                        'name': 'forge',
+                        'operations': ['G'],
+                        'green_ink': false,
+                        'kinds': [],
+                        'targets': [],
+                      },
+                    ],
+                  },
+                },
+              ],
+              'uses': [
+                {
+                  'kind': 'charge',
+                  'id': 'operation:G',
+                  'label': 'operation:G',
+                  'operation': 'G',
+                  'agent': '008',
+                  'loadouts': ['review-kit'],
+                  'preview': {
+                    'clearance': 'desk',
+                    'exposed': true,
+                    'equipment': {'mcp': [], 'overlays': [], 'secrets': []},
+                  },
+                },
+              ],
+            }),
+            200,
+          ),
+          config: {
+            'loadouts': ['config.read'],
+          },
+        );
+        addTearDown(model.dispose);
+        await show(tester, LoadoutsPage(api: BoardQuartermaster(model)));
+        expect(find.text('review-kit'), findsOneWidget);
+        expect(find.textContaining('operation:G'), findsOneWidget);
+        expect(find.textContaining('desk'), findsOneWidget);
+        expect(find.textContaining('forge'), findsOneWidget);
+        expect(find.textContaining('Agent'), findsNothing);
+        expect(find.textContaining('008'), findsNothing);
+      },
+    );
 
     test(
       'listMcpTools posts to the tools route and reads the answer',

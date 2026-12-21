@@ -140,6 +140,49 @@ MissionBoard _signedIn(
             },
           ],
         }),
+        '/v1/loadouts' => _json({
+          'loadouts': [
+            {
+              'id': 'review-kit',
+              'revision': '3',
+              'equipment': {
+                'mcp': [
+                  {'name': 'files', 'deny': []},
+                ],
+                'overlays': [],
+                'secrets': [],
+              },
+            },
+          ],
+          'uses': [
+            {
+              'kind': 'mission',
+              'id': 'mission-1',
+              'label': 'Review the code',
+              'operation': 'G',
+              'agent': '008',
+              'loadouts': ['review-kit'],
+              'preview': {
+                'clearance': 'field',
+                'exposed': false,
+                'equipment': {
+                  'mcp': [
+                    {'name': 'files', 'deny': []},
+                  ],
+                  'overlays': [],
+                  'secrets': [],
+                },
+              },
+            },
+            {
+              'kind': 'charge',
+              'id': 'm',
+              'label': 'm',
+              'agent': '007',
+              'loadouts': ['other-kit'],
+            },
+          ],
+        }),
         _ => http.Response('[]', 200),
       };
     }),
@@ -161,6 +204,32 @@ MissionBoard _signedIn(
 }
 
 void main() {
+  testWidgets(
+    'assigned loadouts link to the catalog and show effective tools',
+    (tester) async {
+      final reported = await _open(
+        tester,
+        _signedIn(
+          ['agent.read', 'mission.read'],
+          config: {
+            'loadouts': ['config.read'],
+          },
+        ),
+        '/agents?agent=008&tab=loadout',
+      );
+      expect(find.text('Review the code'), findsOneWidget);
+      expect(find.text('review-kit'), findsOneWidget);
+      expect(find.textContaining('files'), findsOneWidget);
+      expect(find.textContaining('other-kit'), findsNothing);
+      expect(find.textContaining("008's loadout"), findsNothing);
+      expect(find.byKey(const ValueKey('agent-edit-loadout')), findsNothing);
+      await tester.tap(find.text('review-kit'));
+      await tester.pumpAndSettle();
+      expect(find.text('review-kit'), findsWidgets);
+      expect(find.text('Where used'), findsOneWidget);
+      expect(locations(reported).last, ('/loadouts?key=review-kit', false));
+    },
+  );
   const demoTabs = {
     'standing': 'Standing',
     'routes': 'Routes and quota',

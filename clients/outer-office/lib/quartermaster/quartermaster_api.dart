@@ -14,7 +14,12 @@ abstract class QuartermasterApi {
   Future<List<QmRecord>> records(String kind);
 
   /// Opens the editor of record [key] of [kind], or a new one; true when something was saved.
-  Future<bool> edit(BuildContext context, String kind, String? key);
+  Future<bool> edit(
+    BuildContext context,
+    String kind,
+    String? key, {
+    String? station,
+  });
 
   /// Asks, then removes record [key]; true when it was removed.
   Future<bool> remove(BuildContext context, String kind, QmRecord record);
@@ -25,6 +30,9 @@ abstract class QuartermasterApi {
 
   /// Each Station's fetched overlays, as it reported them at check-in.
   Future<List<OverlayStore>> overlayStores();
+
+  /// The loadout catalog, with the work and roles that name entries.
+  Future<LoadoutsCatalog> loadoutCatalog();
 }
 
 /// The gateway or the roster said no.
@@ -44,11 +52,13 @@ class QmRecord {
     required this.key,
     required this.definition,
     this.revision = '0',
+    this.station,
   });
 
   final String key;
   final Map<String, dynamic> definition;
   final String revision;
+  final String? station;
 
   /// The strings of the list the definition holds under [name]; none when it holds none.
   List<String> list(String name) => switch (definition[name]) {
@@ -61,6 +71,179 @@ class QmRecord {
     final String text when text.isNotEmpty => text,
     _ => null,
   };
+}
+
+List<String> _names(Object? value) => [
+  for (final item in value as List<dynamic>? ?? const []) item as String,
+];
+
+@immutable
+class CatalogMcpGrant {
+  const CatalogMcpGrant(this.name, {this.deny = const []});
+  final String name;
+  final List<String> deny;
+
+  factory CatalogMcpGrant.fromJson(Map<String, dynamic> json) =>
+      CatalogMcpGrant(json['name'] as String, deny: _names(json['deny']));
+}
+
+@immutable
+class CatalogSecretReference {
+  const CatalogSecretReference(
+    this.name, {
+    this.operations = const [],
+    this.greenInk = false,
+    this.kinds = const [],
+    this.targets = const [],
+  });
+  final String name;
+  final List<String> operations;
+  final bool greenInk;
+  final List<String> kinds;
+  final List<String> targets;
+
+  factory CatalogSecretReference.fromJson(Map<String, dynamic> json) =>
+      CatalogSecretReference(
+        json['name'] as String,
+        operations: _names(json['operations']),
+        greenInk: json['green_ink'] as bool,
+        kinds: _names(json['kinds']),
+        targets: _names(json['targets']),
+      );
+}
+
+@immutable
+class CatalogEquipment {
+  const CatalogEquipment({
+    this.sandbox,
+    this.mcp = const [],
+    this.overlays = const [],
+    this.secrets = const [],
+  });
+  final String? sandbox;
+  final List<CatalogMcpGrant> mcp;
+  final List<String> overlays;
+  final List<CatalogSecretReference> secrets;
+
+  factory CatalogEquipment.fromJson(Map<String, dynamic> json) =>
+      CatalogEquipment(
+        sandbox: json['sandbox'] as String?,
+        mcp: [
+          for (final value in json['mcp'] as List<dynamic>)
+            CatalogMcpGrant.fromJson(value as Map<String, dynamic>),
+        ],
+        overlays: _names(json['overlays']),
+        secrets: [
+          for (final value in json['secrets'] as List<dynamic>)
+            CatalogSecretReference.fromJson(value as Map<String, dynamic>),
+        ],
+      );
+}
+
+@immutable
+class CatalogLoadout {
+  const CatalogLoadout(
+    this.id,
+    this.equipment, {
+    this.station,
+    this.revision = '0',
+  });
+  final String id;
+  final String? station;
+  final String revision;
+  final CatalogEquipment equipment;
+
+  factory CatalogLoadout.fromJson(Map<String, dynamic> json) => CatalogLoadout(
+    json['id'] as String,
+    CatalogEquipment.fromJson(json['equipment'] as Map<String, dynamic>),
+    station: json['station'] as String?,
+    revision: json['revision'] as String,
+  );
+}
+
+@immutable
+class CatalogPreview {
+  const CatalogPreview(
+    this.clearance,
+    this.exposed,
+    this.equipment, {
+    this.station,
+  });
+  final String clearance;
+  final bool exposed;
+  final CatalogEquipment equipment;
+  final String? station;
+
+  factory CatalogPreview.fromJson(Map<String, dynamic> json) => CatalogPreview(
+    json['clearance'] as String,
+    json['exposed'] as bool,
+    CatalogEquipment.fromJson(json['equipment'] as Map<String, dynamic>),
+    station: json['station'] as String?,
+  );
+}
+
+@immutable
+class CatalogUse {
+  const CatalogUse({
+    required this.kind,
+    required this.id,
+    required this.label,
+    required this.loadouts,
+    this.operation,
+    this.station,
+    this.agent,
+    this.preview,
+    this.previewError,
+  });
+  final String kind;
+  final String id;
+  final String label;
+  final String? operation;
+  final String? station;
+  final String? agent;
+  final List<String> loadouts;
+  final CatalogPreview? preview;
+  final String? previewError;
+
+  String get heading => switch (kind) {
+    'charge' => 'Charge $label',
+    'role' => 'Role $label',
+    'assistant' => 'Moneypenny',
+    _ => label,
+  };
+
+  factory CatalogUse.fromJson(Map<String, dynamic> json) => CatalogUse(
+    kind: json['kind'] as String,
+    id: json['id'] as String,
+    label: json['label'] as String,
+    operation: json['operation'] as String?,
+    station: json['station'] as String?,
+    agent: json['agent'] as String?,
+    loadouts: _names(json['loadouts']),
+    preview: json['preview'] == null
+        ? null
+        : CatalogPreview.fromJson(json['preview'] as Map<String, dynamic>),
+    previewError: json['preview_error'] as String?,
+  );
+}
+
+@immutable
+class LoadoutsCatalog {
+  const LoadoutsCatalog(this.loadouts, this.uses);
+  final List<CatalogLoadout> loadouts;
+  final List<CatalogUse> uses;
+
+  factory LoadoutsCatalog.fromJson(Map<String, dynamic> json) =>
+      LoadoutsCatalog(
+        [
+          for (final value in json['loadouts'] as List<dynamic>)
+            CatalogLoadout.fromJson(value as Map<String, dynamic>),
+        ],
+        [
+          for (final value in json['uses'] as List<dynamic>)
+            CatalogUse.fromJson(value as Map<String, dynamic>),
+        ],
+      );
 }
 
 /// One tool an MCP server lists. Its words are the server's own: untrusted text.
