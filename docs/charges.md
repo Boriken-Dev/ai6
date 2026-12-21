@@ -476,7 +476,10 @@ A charge's tools are its scope's, and their rules are Station code:
 - **The area tools**, on every charge, each acting in the charge's own scope
   ([below](#keeping-the-area-working)): `board`, `settle_mission`, `retry_mission`,
   `resume_mission`, `cancel_mission`, `wake_charge` and `notify_person`, and for a Station's charge
-  `mission_detail`.
+  `mission_detail`, `open_reports` and `assess_report` (M has them in its decision tools).
+  `notify_person` and `raise_flag` take a `subject` and a `condition`
+  ([Reports](reports.md#what-files-them)): one Report per subject, and a notice about a condition
+  AI6 tracks closes itself when it clears.
 - **The Station charge's tools**, on a Station's charge: `station_report`, `file_report`,
   `tidy_safe_house`, `provision_theater`, `surrender_claim` and `answer_request`, each call checking
   that this Station still runs the charge ([Stations](stations.md#chief-of-station)).
@@ -527,8 +530,14 @@ charge no longer holds its lease or its audit record cannot be written. `cancel_
 Mission from the queue and settles one whose Station is dark. The text one act records in the audit log is
 cut to `max_text_chars`.
 
-A fix a charge cannot make is reported with `notify_person`, not left unsaid. The standing context of
-each kind says this is its job, names its tools and says what it never does.
+A fix a charge cannot make is reported with `notify_person`, not left unsaid; what it can settle, it
+settles. A notice is for what needs a person: an escalation, power, an account, or what the profile in
+force holds. Every charge assesses the Reports of the scopes it covers (M's the `m` scope and any scope
+with no charge, a Station's its own, an Operation's its own) with `assess_report`, and closes the
+notices and flags it filed once they are handled: each kind's standing context says to settle what it
+filed once handled, and the count of unassessed Reports a charge sees leaves out the Reports charges
+filed, so its own notices never make a backlog. The standing context of each kind says this is its job,
+names its tools and says what it never does.
 
 ## Deciding Missions
 
@@ -617,7 +626,7 @@ starts afresh. A disabled order is not flagged, and `none` flags none.
 M owns the whole deployment and acts in all of it: it has the [area tools](#keeping-the-area-working)
 on any Operation's or Station's Missions, its decision tools on any Operation's verifying Mission, and
 `wake_charge` on any charge. M is the charge of charges: it is told when a Station has no charge, a charge cannot be started, no Station claims one, a lease lapsed or turns keep failing (the [stuck conditions](#stuck-work)), and it alone has `restart_charge { charge, reason }`, which restarts any charge as a person does, and `propose_charge { charge, agent, reason }`, which files a `charge-proposal` Report in M's scope carrying the record it would be written as, for a person with `config.manage` on `config:charge` to apply: M never writes configuration. Each act is audited with `charge:m` as the actor before it is taken.
-`raise_flag { title, text, severity?, kind? }` files a [Report](reports.md) of M's own scope
+`raise_flag { title, text, severity?, kind?, subject?, condition? }` files a [Report](reports.md) of M's own scope
 (`ai6ctl reports`, and the Reports page of Outer Office), which is the board's flag: it starts
 no work and changes nothing, and each is audited (`flag.raised`). It sends Cables like any charge
 whose table names an `operation`.

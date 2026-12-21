@@ -177,6 +177,15 @@ Station may run the pass that closes and reopens, since a Report is changed once
 the Operation's charge is told by Cable, by ID alone, of a Report that is open again. Reopening is
 audited (`report.reopen`), and so are closing (`report.close`) and assessing (`report.assess`).
 
+**Every scope has an assessor.** An Operation's charge assesses its Operation's Reports. M's charge
+assesses the global scope's proposals, the `m` scope, and the scope of any Operation or Station that
+has no charge of its own; a Station's charge assesses its own `station:ID` scope. `assess_report` is
+given to each of them for those scopes (and `open_reports` lists what waits), through the same
+assessing: audited first with the charge as the actor (`charge:m`, `charge:station:ID`), the reason
+kept apart from the Report's words, and `no_action` closes the Report with that reason as its
+resolution. A charge closes the notices and flags it filed itself once they are handled. A Report
+outside what a charge assesses answers as one that does not exist.
+
 A tie to a Report of another scope is made only when the assessor reads that scope and both
 Reports' handling marks reach `compartments`; an `awaiting` question goes only as far as `via`
 allows the Report's mark to go. Each such crossing is audited (`report.cross`).
@@ -496,7 +505,30 @@ it (the Operation's charge, and a person with `mission.control`) as an unassesse
 | The Chief of Staff's review holding a brief | `review-hold` | as above; the filer is the review of that Mission |
 | M's scorecard proposing a hold or a preference | `scorecard` | the Operation, linked (`decision`) to its green ink request. Filer `probe:scorecard` |
 | The Station's charge (Chief of Station) | the finding's | its Station |
+| A charge's `notify_person` or `raise_flag` | `charge-notice`, `flag` or its own | the charge's scope (M's flags: `m`); one Report per subject |
 | A person | their own | the scope they name |
+
+**One Report per subject.** A charge's notice (`notify_person`) or flag (`raise_flag`) names a
+`subject`, the key of what it is about; left out, it is derived from the kind, the scope and the
+condition it names, or, with no condition, from the words of its title with the digits taken out
+(so "backlog reached 98" and "backlog reached 99" are one subject). While a Report of the subject
+is open in the scope, another call updates it (its title and text, how many times it was reported
+in `occurrences` and when last in `last_reported`) instead of filing another; once it is assessed or
+closed, the next call files a new one. The count of unassessed Reports a charge is given counts only
+Reports no charge filed, so the notices of charges never grow the backlog they report.
+
+**A notice about a condition closes itself.** A notice or flag may name a `condition` AI6 tracks:
+`station-dark:ID`, `charge-lapsed:SCOPE`, `charge-failed:SCOPE`, `source-poll-frozen:OPERATION/NAME`
+or `station-health:ID:SIGNAL` (`memory`, `cpu`, or `degraded:KIND`, the last from the Station's own
+check-in). On every beat of a Station the open Reports that name one are read against what AI6 knows
+now: the Station checked in again, the lease was renewed, a turn did not fail, the poll finished, the
+signal is back inside the Station's limit. A Report whose condition cleared is closed with the time
+and the reason as its resolution (by `ai6:condition`), audited as `report.condition_cleared`. A
+condition AI6 cannot judge from where it runs (a Source another Station polls, a Station with no
+check-in) stays open, and so does anything that names none. What still reaches a person is an
+escalation a charge could not settle, and what needs power, an account, or what the profile in
+force holds. Disk is not sampled by a Station, so a disk notice is closed by a charge, not by a
+condition.
 
 A producer files beside the record it already keeps (the evidence on the run, the hold on the
 brief, the green ink request), not in place of it, and files again for the same thing as an

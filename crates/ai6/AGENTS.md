@@ -3635,7 +3635,15 @@ pub struct ReportLink { pub kind: ReportLinkKind, pub id: String } // new(kind, 
     pub exposures: Vec<String> /* how the writing Run was exposed */,
     pub proposes: Option<ReportProposes> /* what an open proposal changes */,
     pub untold: Option<f64> /* a Source item's charge could not be told: when the last try failed */,
-    pub untold_reason: Option<String> }
+    pub untold_reason: Option<String>,
+    pub subject: Option<String>,            // a charge's notice/flag key: one open Report per subject
+    pub occurrences: u32,                   // times the subject was reported while open; 1 when once
+    pub last_reported: Option<f64>,
+    pub condition: Option<ReportCondition> } // a tracked condition that closes the Report when it clears
+// ReportCondition (reads/writes one line): StationDark{station} `station-dark:ID`, ChargeLapsed{scope}
+// `charge-lapsed:SCOPE`, ChargeFailed{scope} `charge-failed:SCOPE`, SourcePollFrozen{source}
+// `source-poll-frozen:OPERATION/NAME`, StationHealth{station, signal} `station-health:ID:memory|cpu|degraded:KIND`;
+// FromStr/Display, #[non_exhaustive].
 pub const KNOWN_KINDS: [&str; 4] /* memory, tradecraft, rule, contact */; pub const RETIRED: &str;
 pub fn is_known_kind(&str) -> bool;
 #[non_exhaustive] pub struct ReportProposes { pub target: String, pub revision: u64, pub forget: bool }
@@ -6992,7 +7000,17 @@ logbook when the resume is refused or fails before it answers. A Station's charg
 Station tools (below) on its Cable endpoint, an Operation's `request_resources`, M's `raise_flag`,
 and every charge the area tools (`charges::keep::AreaDesk`: `board`, `settle_mission`,
 `retry_mission`, `resume_mission`, `cancel_mission`, `wake_charge`, `notify_person`; M's also `restart_charge` (audited `charge.restart`, actor `charge:m`) and `propose_charge` (a `charge-proposal` Report in M's scope carrying the record; it writes no configuration); a Station's also
-`mission_detail`, M's the decision tools for any Operation). Each is audited before it acts with
+`mission_detail`, `open_reports` and `assess_report`, M's the decision tools for any Operation).
+`assess_report` also reaches the `m` scope and every scope with no charge for M's charge, and a Station's own scope for
+a Station's charge (`charges::settle`, through `assessments::assess` as `charge:<scope>`); a Report outside what the
+charge covers answers `no such report`. `notify_person {title, text, severity?, subject?, condition?}` and `raise_flag`
+file through `charges::notice::place`: one Report per subject (the open one of the subject is updated, `occurrences` and
+`last_reported` kept; the subject defaults to kind, scope and condition, or the title's words without digits), audited
+`charge.notified` or `charge.notice_updated` (`flag.raised`, `flag.updated`) before it is done.
+`charges::conditions::sweep` runs on every Station's beat (`assessing::settle`): an open Report whose `condition` cleared
+(Station checked in, lease renewed, turn not failed, poll finished, memory/cpu/degraded signal back inside its limit)
+is closed by `ai6:condition` with the time and reason as its resolution, audited `report.condition_cleared`.
+Each is audited before it acts with
 `charge:<scope>` as the actor and checks the charge's lease. A Run lost with its Station reports
 `queued` (then `failed` once `on_lost` files it), and `RunStore::settle_results` ends the results of
 a Mission's closed Runs that still report work.
