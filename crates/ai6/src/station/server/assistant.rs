@@ -3347,6 +3347,24 @@ fn runs_local_missions(state: &DaemonState) -> bool {
             .any(|operation| super::local_theater_of(&state.station.theaters, operation).is_some())
 }
 
+/// What a Station prints at every start when Moneypenny would run beside its local Missions: the
+/// policy, layer and rule with the rule's reason, as a report under `default` and as a refusal
+/// under a profile that refuses it (`attended`). `None` when she is not beside any, or the policy
+/// has no rule for it.
+fn beside_missions_start_line(state: &DaemonState) -> Option<String> {
+    let finding = state
+        .config
+        .effective_policy()
+        .judge_beside_local_missions(runs_local_missions(state))?;
+    Some(
+        if finding.response == crate::directorates::m::policies::OnUnmet::Refuse {
+            finding.refusal_line()
+        } else {
+            finding.line()
+        },
+    )
+}
+
 fn is_shell(name: &str) -> bool {
     matches!(name, "bash" | "sh" | "dash" | "zsh" | "env")
 }
@@ -3356,16 +3374,8 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<Option<JoinHandle<()
     let Some(publisher) = &state.publisher else {
         return Ok(None);
     };
-    if let Some(finding) = state
-        .config
-        .effective_policy()
-        .judge_beside_local_missions(runs_local_missions(state))
-    {
-        if finding.response == crate::directorates::m::policies::OnUnmet::Refuse {
-            tracing::info!("{}", finding.refusal_line());
-        } else {
-            tracing::info!("{}", finding.line());
-        }
+    if let Some(line) = beside_missions_start_line(state) {
+        tracing::info!("{line}");
     }
     let tables = roster_tables(state);
     let swept = sweep_stale_roots(&std::env::temp_dir(), tables().1.unlocked_stale.0);
@@ -5870,6 +5880,70 @@ auth_token = { secret = "gateway-key" }
         until(|| !area.exists()).await;
     }
 
+    /// The fixture's Station state with `policies` (the text of its `policies` file) read from
+    /// `directory`; `None` is the shipped `default`.
+    fn state_under(
+        fixture: &Fixture,
+        policies: Option<&str>,
+        directory: &std::path::Path,
+    ) -> DaemonState {
+        use crate::directorates::m::config::ConfigProvider as _;
+        let mut state = fixture.desk.state.clone();
+        if let Some(text) = policies {
+            state = crate::station::server::tests::test_state(directory, "", AGENTS);
+            std::fs::write(directory.join("policies.toml"), text).unwrap();
+            let provider = crate::directorates::m::config::FileProvider::new(directory);
+            let snapshot = provider.load("").unwrap();
+            let live = crate::station::server::reload::LiveConfig::new(
+                Arc::new(provider),
+                "",
+                snapshot,
+                Arc::new(crate::directorates::m::roster::Roster::read_dir(directory).unwrap()),
+                None,
+            );
+            state.config = Arc::new(live);
+        }
+        state
+    }
+
+    #[tokio::test]
+    async fn every_start_prints_moneypenny_beside_local_missions_with_its_reason() {
+        let fixture = fixture(true, IDLE);
+        let directory = tempfile::tempdir().unwrap();
+        let by_default = beside_missions_start_line(&state_under(&fixture, None, directory.path()))
+            .expect("`default` reports it at start");
+        assert!(
+            by_default.contains("\"default\"")
+                && by_default.contains("assistant.beside_local_missions")
+                && by_default.contains("read her tokens"),
+            "{by_default}"
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let attended = beside_missions_start_line(&state_under(
+            &fixture,
+            Some("use = \"attended\"\n"),
+            directory.path(),
+        ))
+        .expect("`attended` says it refuses her at start");
+        assert!(
+            attended.contains("\"attended\"") && attended.contains("read her tokens"),
+            "{attended}"
+        );
+        assert_ne!(
+            by_default, attended,
+            "a report and a refusal read differently"
+        );
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(
+            beside_missions_start_line(&state_under(
+                &fixture,
+                Some("use = \"open\"\n"),
+                directory.path()
+            )),
+            None
+        );
+    }
+
     /// What `check_beside_missions` answers, and what it logs, for a Station whose Missions run on
     /// its own host under `policies` (the text of its `policies` file; `None` is the shipped
     /// `default`).
@@ -5877,25 +5951,8 @@ auth_token = { secret = "gateway-key" }
         fixture: &Fixture,
         policies: Option<&str>,
     ) -> (Result<(), String>, Vec<String>) {
-        use crate::directorates::m::config::ConfigProvider as _;
         let directory = tempfile::tempdir().unwrap();
-        let mut state = fixture.desk.state.clone();
-        if let Some(text) = policies {
-            state = crate::station::server::tests::test_state(directory.path(), "", AGENTS);
-            std::fs::write(directory.path().join("policies.toml"), text).unwrap();
-            let provider = crate::directorates::m::config::FileProvider::new(directory.path());
-            let snapshot = provider.load("").unwrap();
-            let live = crate::station::server::reload::LiveConfig::new(
-                Arc::new(provider),
-                "",
-                snapshot,
-                Arc::new(
-                    crate::directorates::m::roster::Roster::read_dir(directory.path()).unwrap(),
-                ),
-                None,
-            );
-            state.config = Arc::new(live);
-        }
+        let state = state_under(fixture, policies, directory.path());
         let logs = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let sink = logs.clone();
         let mut desk = Desk::new(
