@@ -279,6 +279,30 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::board
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::facts(&self) -> core::result::Result<ai6_api::source::SourceFacts, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
+pub mod ai6_api::source_http
+pub struct ai6_api::source_http::SourceHttp
+impl ai6_api::source_http::SourceHttp
+pub fn ai6_api::source_http::SourceHttp::clear_rate_limit(&self)
+pub fn ai6_api::source_http::SourceHttp::new(ureq::agent::Agent, ai6_api::source_http::Vendor) -> Self
+pub fn ai6_api::source_http::SourceHttp::quota_exhausted(&self, &http::header::map::HeaderMap) -> bool
+pub fn ai6_api::source_http::SourceHttp::quota_reset<'a>(&self, &'a http::header::map::HeaderMap) -> core::option::Option<&'a str>
+pub fn ai6_api::source_http::SourceHttp::rate_limited(&self, &http::header::map::HeaderMap) -> u64
+pub fn ai6_api::source_http::SourceHttp::send<B: serde_core::ser::Serialize + ?core::marker::Sized>(&self, &str, &str, &[(&str, alloc::string::String)], &[(&str, alloc::string::String)], core::option::Option<&B>) -> core::result::Result<ai6_api::source_http::Response, guatiao::library::kind::ProviderError>
+pub fn ai6_api::source_http::SourceHttp::take_rate_limit(&self) -> core::option::Option<u64>
+pub fn ai6_api::source_http::SourceHttp::vendor(&self) -> &ai6_api::source_http::Vendor
+pub struct ai6_api::source_http::Vendor
+pub ai6_api::source_http::Vendor::default_wait_secs: u64
+pub ai6_api::source_http::Vendor::name: &'static str
+pub ai6_api::source_http::Vendor::remaining_header: core::option::Option<&'static str>
+pub ai6_api::source_http::Vendor::reset_header: core::option::Option<&'static str>
+pub ai6_api::source_http::Vendor::user_agent: &'static str
+pub fn ai6_api::source_http::encode_segment(&str) -> alloc::string::String
+pub fn ai6_api::source_http::failure(&str) -> guatiao::library::kind::ProviderError
+pub fn ai6_api::source_http::header<'a>(&'a http::header::map::HeaderMap, &str) -> core::option::Option<&'a str>
+pub fn ai6_api::source_http::next_link(core::option::Option<&str>) -> core::option::Option<alloc::string::String>
+pub fn ai6_api::source_http::read_json<T: serde_core::de::DeserializeOwned>(ai6_api::source_http::Response) -> core::result::Result<T, guatiao::library::kind::ProviderError>
+pub fn ai6_api::source_http::retry_wait(&http::header::map::HeaderMap, u64) -> u64
+pub type ai6_api::source_http::Response = http::response::Response<ureq::body::Body>
 pub mod ai6_api::terminal
 pub enum ai6_api::terminal::StreamLine
 pub ai6_api::terminal::StreamLine::Json
