@@ -8,12 +8,15 @@
 //! record.
 //!
 //! The Station tools (`station_report`, `file_report`, `tidy_safe_house`, `provision_theater`,
-//! `surrender_claim`, `answer_request`) act on this Station only, and every call checks again that
+//! `surrender_claim`, `answer_request`, and `host_exec`, `host_read`, `host_write`, `host_list`
+//! and `host_terminal` on its host and its Theaters) act on this Station only, and every call checks again that
 //! this Station still runs the charge. What they may change unattended is fixed in Station code,
 //! never in the prompt.
 
 #[cfg(feature = "cables-mcp")]
 mod claims;
+#[cfg(feature = "cables-mcp")]
+mod host;
 #[cfg(feature = "cables-mcp")]
 mod hygiene;
 #[cfg(feature = "cables-mcp")]
@@ -34,6 +37,8 @@ use crate::directorates::registry::timeline::TimelineEvent;
 
 use super::DaemonState;
 
+#[cfg(feature = "cables-mcp")]
+pub(super) use host::{HostAct, TerminalAsk};
 #[cfg(feature = "cables-mcp")]
 pub(super) use report::StationState;
 
@@ -77,6 +82,8 @@ pub(super) struct Desk {
     state: DaemonState,
     /// The Agent that keeps the charge.
     agent: String,
+    /// The terminals the charge has open on its host and its Theaters.
+    terminals: host::Terminals,
 }
 
 #[cfg(feature = "cables-mcp")]
@@ -86,6 +93,7 @@ impl Desk {
         Self {
             state,
             agent: agent.into(),
+            terminals: host::Terminals::default(),
         }
     }
 
@@ -233,6 +241,32 @@ impl Desk {
         provision::provision_theater(&self.state, &self.asker(""), theater, apply)
     }
 
+    /// Acts on `target` (`local`, or a Theater of this Station) as the charge, judged by the profile
+    /// in force and audited first. `approved` names a request a person approved for exactly these
+    /// arguments. Blocks; call from `spawn_blocking`.
+    pub(super) fn host_act(
+        &self,
+        target: &str,
+        act: &host::HostAct,
+        reason: &str,
+        approved: Option<&str>,
+    ) -> Result<String, String> {
+        self.admit()?;
+        let actor = format!("charge:{}", station_scope(&self.state));
+        let acted = host::act_on(
+            &self.state,
+            &self.terminals,
+            (&actor, target),
+            act,
+            reason,
+            approved,
+        )?;
+        Ok(crate::directorates::m::knowledge::fenced(
+            "station_host",
+            &acted,
+        ))
+    }
+
     /// Answers an Operation's request on behalf of the charge, as the Station can provide it.
     /// Blocks; call from `spawn_blocking`.
     pub(super) fn answer(
@@ -264,6 +298,9 @@ impl Desk {
 fn station_scope(state: &DaemonState) -> String {
     crate::directorates::m::charges::ChargeScope::Station(state.station_id.clone()).to_string()
 }
+
+#[cfg(all(test, feature = "cables-mcp"))]
+mod host_tests;
 
 #[cfg(all(test, feature = "cables-mcp"))]
 pub(super) mod tests {

@@ -2246,15 +2246,36 @@ impl EffectivePolicy {
     pub fn judge_station_repair(&self, verb: &str) -> Result<RepairWay, String> {
         let mut facts = facts::StationFacts::default();
         facts.repair = facts::RepairFacts::of(verb);
-        let findings = self.judge_facts(&facts)?;
+        self.way_of(&facts, "repair")
+    }
+
+    /// What the profile in force asks for an act of a Station's own charge on its host or a Theater
+    /// it manages that does `verb` (`facts.host.unattended`, `facts.host.permitted`): taken, held
+    /// for a person's decision, or refused.
+    ///
+    /// # Errors
+    ///
+    /// A sentence when the facts do not write as a value.
+    pub fn judge_station_host(&self, verb: &str) -> Result<RepairWay, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.host = facts::HostFacts::of(verb);
+        self.way_of(&facts, "host")
+    }
+
+    /// The way `facts` go under the `unattended` and `permitted` rules of `section`.
+    fn way_of(&self, facts: &facts::StationFacts, section: &str) -> Result<RepairWay, String> {
+        let findings = self.judge_facts(facts)?;
+        let (permitted, unattended) = (
+            format!("{section}.permitted"),
+            format!("{section}.unattended"),
+        );
         let mut decide = None;
         for finding in findings.found {
-            match finding.key.as_str() {
-                "repair.permitted" if finding.response == OnUnmet::Refuse => {
-                    return Ok(RepairWay::Refuse(finding.refusal_line()));
-                }
-                "repair.unattended" => decide = Some(finding),
-                _ => {}
+            if finding.key == permitted && finding.response == OnUnmet::Refuse {
+                return Ok(RepairWay::Refuse(finding.refusal_line()));
+            }
+            if finding.key == unattended {
+                decide = Some(finding);
             }
         }
         Ok(decide.map_or(RepairWay::Take, |finding| {

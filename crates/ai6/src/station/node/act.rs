@@ -38,6 +38,8 @@ pub struct Act<'a> {
     pub env: &'a [String],
     /// Whether standard input is a pipe.
     pub stdin: bool,
+    /// The Theater it acts on, when it is not the host itself.
+    pub target: Option<&'a str>,
     /// Bytes of the command the record keeps whole.
     pub limit: usize,
 }
@@ -54,8 +56,16 @@ impl<'a> Act<'a> {
             cwd: None,
             env: &[],
             stdin: false,
+            target: None,
             limit: COMMAND_BYTES,
         }
+    }
+
+    /// The act is on the Theater `target` of the Station.
+    #[must_use]
+    pub fn target(mut self, target: Option<&'a str>) -> Self {
+        self.target = target;
+        self
     }
 
     /// The act asks for working directory `cwd`.
@@ -104,14 +114,19 @@ impl<'a> Act<'a> {
             }
             shown.truncate(end);
         }
-        format!(
+        let mut detail = format!(
             "verb={} argc={} argv={shown} argv_sha256={sha} truncated={truncated} cwd={} env={} stdin={}",
             self.verb,
             self.argv.len(),
             self.cwd.unwrap_or("-"),
             self.env.join(","),
             self.stdin,
-        )
+        );
+        if let Some(target) = self.target {
+            detail.push_str(" theater=");
+            detail.push_str(target);
+        }
+        detail
     }
 }
 

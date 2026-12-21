@@ -27,6 +27,7 @@ use uuid::Uuid;
 mod area_tools;
 mod compartment_tools;
 mod decision_tools;
+mod host_tools;
 mod issue_tools;
 mod oversight_tools;
 mod quota_tools;
@@ -2385,7 +2386,7 @@ impl CableTools {
         }
         let mut tool_router = Self::tool_router();
         if station.get().is_some() {
-            tool_router += Self::station_router();
+            tool_router += Self::station_router() + Self::station_host_router();
         }
         if issue_desk.get().is_some() {
             tool_router += Self::issue_router();

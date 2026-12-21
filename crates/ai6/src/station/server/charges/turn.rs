@@ -497,8 +497,15 @@ fn open(
              file_report to record what you found, tidy_safe_house and provision_theater to keep \
              it fit, surrender_claim for a Run station_report shows as stalled, and \
              answer_request for a request event: provide what the Station can, or refuse with \
-             why not (busy, not fitted, outside the Operation's allowance). The Station checks \
-             every one of these against its own limits."
+             why not (busy, not fitted, outside the Operation's allowance). To keep this Station \
+             and the Theaters it manages working, act on them yourself with host_exec, host_read, \
+             host_write, host_list and host_terminal: a target is `local` (this Station's own \
+             host) or a Theater of this Station that station_report lists, and any other is \
+             unknown. Look before you change, change only what you answer for, and check the \
+             result. The profile in force judges each act: it runs, waits for a person (a request \
+             is filed; ask again with its ID when it is decided) or is refused naming its rule, and \
+             each is audited first as yours. The Station checks every one of these against its own \
+             limits."
                 .to_owned()
         } else if scope.operation().is_some() {
             "You are the Operation's 00 Agent in charge, and you answer for its outcome. Your AI6 \

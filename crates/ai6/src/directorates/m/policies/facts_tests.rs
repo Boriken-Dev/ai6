@@ -655,3 +655,50 @@ pub(super) fn an_assistant_session_on_an_acp_agent_without_a_tool_limit_is_outsi
         "defaults give none"
     );
 }
+
+/// `host.unattended` and `host.permitted`: the profile in force says, per verb, whether an act of a
+/// Station's charge on its host or a Theater runs, waits for a person, or is refused.
+#[test]
+pub(super) fn a_station_charge_act_on_its_host_runs_waits_or_is_refused_as_the_profile_says() {
+    let (default, open) = judges();
+    for verb in HostFacts::VERBS {
+        assert_eq!(
+            default.judge_station_host(verb).unwrap(),
+            RepairWay::Take,
+            "{verb}"
+        );
+        assert_eq!(open.judge_station_host(verb).unwrap(), RepairWay::Take);
+    }
+    match default.judge_station_host("format-disk").unwrap() {
+        RepairWay::Refuse(line) => assert!(line.contains("host.permitted"), "{line}"),
+        other => panic!("an unknown verb: {other:?}"),
+    }
+}
+
+/// A profile a person chose holds some acts for a person and refuses others, apart from what it
+/// says of repairs.
+#[cfg(feature = "daemon")]
+#[test]
+pub(super) fn a_profile_a_person_chose_holds_and_refuses_station_charge_acts_by_its_own_rules() {
+    // Only reading and listing run on their own, and no terminal.
+    let chosen = crate::station::node::host::tests::chosen_for(
+        "host",
+        &["read", "list"],
+        &["exec", "read", "write", "list"],
+    );
+    assert_eq!(chosen.judge_station_host("read").unwrap(), RepairWay::Take);
+    match chosen.judge_station_host("exec").unwrap() {
+        RepairWay::Decide(finding) => assert_eq!(finding.key, "host.unattended"),
+        other => panic!("{other:?}"),
+    }
+    match chosen.judge_station_host("terminal").unwrap() {
+        RepairWay::Refuse(line) => assert!(
+            line.contains("careful") && line.contains("host.permitted"),
+            "{line}"
+        ),
+        other => panic!("{other:?}"),
+    }
+    // A repair's profile is its own: holding a repair verb holds no host act.
+    let repairs = crate::station::node::host::tests::chosen(&["status"], &["status"]);
+    assert_eq!(repairs.judge_station_host("exec").unwrap(), RepairWay::Take);
+}

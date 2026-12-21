@@ -29,7 +29,7 @@ pub use crate::wire::station_host::{
 };
 
 impl HostReply {
-    fn of(verb: &str, output: &Output) -> Self {
+    pub(crate) fn of(verb: &str, output: &Output) -> Self {
         Self {
             verb: verb.to_owned(),
             ok: output.code == Some(0) && !output.timed_out,
@@ -91,7 +91,7 @@ impl HostRun for NodeRun {
 }
 
 /// An audit sink that files into a Registry.
-struct RegistrySink(Arc<dyn RegistryBackend>);
+pub(crate) struct RegistrySink(pub(crate) Arc<dyn RegistryBackend>);
 
 impl AuditSink for RegistrySink {
     fn record(&self, record: &AuditRecord) -> std::io::Result<()> {
@@ -163,62 +163,94 @@ impl HostService {
             return Err("a Station ID is not empty and has no control characters".to_owned());
         }
         let verb = ask.verb();
-        match self.policy.judge_station_repair(verb)? {
-            RepairWay::Refuse(reason) => return Ok(Outcome::Refused { reason }),
+        let way = self.policy.judge_station_repair(verb)?;
+        if let Some(held) = self.gate(
+            way,
+            (actor, station),
+            (verb, &ask.args()),
+            reason,
+            approved,
+            Some(ask),
+        )? {
+            return Ok(held);
+        }
+        self.run_on(actor, station, ask).map(Outcome::Ran)
+    }
+
+    /// What the profile's `way` makes of an act of `actor` at `station` that does `verb` with
+    /// `args`: `None` when it runs (the profile takes it, or `approved` names a request a person
+    /// approved for exactly these arguments, which is used once), otherwise the refusal, or the
+    /// request now filed for a person's decision.
+    ///
+    /// # Errors
+    ///
+    /// Why a request cannot be filed or an approval cannot be read.
+    pub fn gate(
+        &self,
+        way: RepairWay,
+        (actor, station): (&str, &str),
+        (verb, args): (&str, &[String]),
+        reason: &str,
+        approved: Option<&str>,
+        ask: Option<&Ask>,
+    ) -> Result<Option<Outcome>, String> {
+        match way {
+            RepairWay::Refuse(reason) => return Ok(Some(Outcome::Refused { reason })),
             RepairWay::Take => {}
             RepairWay::Decide(finding) => {
                 let Some(id) = approved else {
-                    return self.wait(actor, station, ask, reason, finding.line());
+                    return self
+                        .wait((actor, station), (verb, args), reason, finding.line(), ask)
+                        .map(Some);
                 };
                 let now = unix_now();
                 let taken = self
                     .registry
-                    .take_repair_approval(id, station, verb, &ask.args(), now)
+                    .take_repair_approval(id, station, verb, args, now)
                     .map_err(|error| error.to_string())?;
                 match taken {
                     Taken::Done(_) => {}
                     Taken::OtherStation | Taken::Unknown => {
-                        return Ok(Outcome::Refused {
+                        return Ok(Some(Outcome::Refused {
                             reason: format!(
                                 "request {id} is not an approval for Station {station}"
                             ),
-                        });
+                        }));
                     }
                     Taken::NotApproved(state) => {
-                        return Ok(Outcome::Refused {
+                        return Ok(Some(Outcome::Refused {
                             reason: format!("request {id} is {state}, not approved"),
-                        });
+                        }));
                     }
                     Taken::OtherArguments => {
-                        return Ok(Outcome::Refused {
+                        return Ok(Some(Outcome::Refused {
                             reason: format!(
                                 "request {id} was decided for other arguments than these: ask again"
                             ),
-                        });
+                        }));
                     }
                 }
             }
         }
-        self.run_on(actor, station, ask).map(Outcome::Ran)
+        Ok(None)
     }
 
     /// Files a request for a person's decision, or finds the one already waiting for the same.
     fn wait(
         &self,
-        actor: &str,
-        station: &str,
-        ask: &Ask,
+        (actor, station): (&str, &str),
+        (verb, args): (&str, &[String]),
         reason: &str,
         rule: String,
+        ask: Option<&Ask>,
     ) -> Result<Outcome, String> {
         if reason.trim().is_empty() {
             return Err(format!(
-                "a {} waits for a person's decision, which is asked with a reason: say why",
-                ask.verb()
+                "a {verb} waits for a person's decision, which is asked with a reason: say why"
             ));
         }
         let now = unix_now();
-        let digest = RepairRequest::digest(station, ask.verb(), &ask.args());
+        let digest = RepairRequest::digest(station, verb, args);
         let held = self
             .registry
             .repair_requests()
@@ -240,18 +272,18 @@ impl HostService {
         // What a person approves is what the install changes, read from the host now: the manifest
         // there must be the one named, or nothing is filed.
         let summary = match ask {
-            Ask::Install {
+            Some(Ask::Install {
                 manifest,
                 manifest_sha256,
                 ..
-            } => Some(self.manifest_summary(actor, station, manifest, manifest_sha256)?),
+            }) => Some(self.manifest_summary(actor, station, manifest, manifest_sha256)?),
             _ => None,
         };
         let mut request = RepairRequest::ask(
             format!("repair-{}", uuid::Uuid::new_v4().simple()),
             station,
-            ask.verb(),
-            ask.args(),
+            verb,
+            args.to_vec(),
             actor,
             reason,
         )

@@ -353,5 +353,20 @@ async fn a_station_charge_has_no_host_tools() {
             "a Station's charge has {tool}"
         );
     }
+    // A Station's charge acts on its own host and Theaters, never M's: it has the host_* tools
+    // and M, who reaches other Stations' hosts instead, has none of them.
+    for tool in [
+        "host_exec",
+        "host_read",
+        "host_write",
+        "host_list",
+        "host_terminal",
+    ] {
+        assert!(
+            names(&st_key).contains(&tool.to_owned()),
+            "a Station's charge has no {tool}"
+        );
+        assert!(!names(&m_key).contains(&tool.to_owned()), "M has {tool}");
+    }
     charges::close_all(&state).await;
 }

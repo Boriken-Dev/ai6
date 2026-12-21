@@ -120,6 +120,8 @@ facts gateway.shared_station_token_accepted
 facts grant.reaches
 facts repair.permitted
 facts repair.unattended
+facts host.permitted
+facts host.unattended
 facts operations.rewritten_base_allowed
 facts operations.sources_ca_file
 facts operations.sources_decisions

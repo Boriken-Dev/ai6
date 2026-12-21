@@ -89,8 +89,19 @@ pub(crate) fn holding_policy() -> Arc<EffectivePolicy> {
     )
 }
 
-/// A profile a person chose: `unattended` run on their own, only `permitted` run at all.
+/// A profile a person chose: `unattended` repairs run on their own, only `permitted` ones run at
+/// all.
 pub(crate) fn chosen(unattended: &[&str], permitted: &[&str]) -> Arc<EffectivePolicy> {
+    chosen_for("repair", unattended, permitted)
+}
+
+/// A profile a person chose for the facts of `section` (`repair`, or `host` for a Station's charge
+/// on its host and Theaters).
+pub(crate) fn chosen_for(
+    section: &str,
+    unattended: &[&str],
+    permitted: &[&str],
+) -> Arc<EffectivePolicy> {
     let names = |names: &[&str], on_unmet| PolicyRule {
         values: Some(names.iter().map(|name| (*name).to_owned()).collect()),
         on_unmet,
@@ -103,9 +114,9 @@ pub(crate) fn chosen(unattended: &[&str], permitted: &[&str]) -> Arc<EffectivePo
     custom.rules.insert(
         "facts".to_owned(),
         BTreeMap::from([
-            ("repair.unattended".to_owned(), names(unattended, None)),
+            (format!("{section}.unattended"), names(unattended, None)),
             (
-                "repair.permitted".to_owned(),
+                format!("{section}.permitted"),
                 names(permitted, Some(OnUnmet::Refuse)),
             ),
         ]),

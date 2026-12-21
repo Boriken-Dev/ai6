@@ -683,6 +683,34 @@ impl RepairFacts {
     }
 }
 
+/// Moment fact for an act of a Station's own charge on its host or on a Theater it manages: the
+/// verb asked for. A profile names the verbs that run without a person and the verbs it allows at
+/// all, as it does for a repair.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct HostFacts {
+    /// The verb, as a one-item list, judged by the profile's list of verbs that run without a
+    /// person's decision; a verb outside it waits for one.
+    pub unattended: Vec<String>,
+    /// The verb, as a one-item list, judged by the profile's list of verbs it allows; a verb
+    /// outside it is refused.
+    pub permitted: Vec<String>,
+}
+
+impl HostFacts {
+    /// The verbs a Station's charge may name on its host or a Theater.
+    pub const VERBS: [&'static str; 5] = ["exec", "read", "write", "list", "terminal"];
+
+    /// The facts of an act that does `verb`.
+    #[must_use]
+    pub fn of(verb: &str) -> Self {
+        Self {
+            unattended: vec![verb.to_owned()],
+            permitted: vec![verb.to_owned()],
+        }
+    }
+}
+
 /// Moment facts for a Station peer's identity or certificate.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, coqui_builder::Describe)]
@@ -739,6 +767,8 @@ pub struct StationFacts {
     pub grant: GrantFacts,
     /// Moment fact about a repair of a Station's host.
     pub repair: RepairFacts,
+    /// Moment fact about an act of a Station's charge on its host or a Theater.
+    pub host: HostFacts,
 }
 
 impl StationFacts {
@@ -771,6 +801,7 @@ impl StationFacts {
             route: RouteFacts::default(),
             grant: GrantFacts::default(),
             repair: RepairFacts::default(),
+            host: HostFacts::default(),
         }
     }
 
