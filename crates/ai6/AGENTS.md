@@ -1234,7 +1234,7 @@ pub struct PoliciesRecord { using: String /* `use` */, policy: BTreeMap<String, 
 pub struct PolicyRecord { description, base: Option<String> /* `from` */, rules: BTreeMap<section, BTreeMap<key, PolicyRule>> }
 pub struct PolicyRule { expect: RuleKind, value, values, min, max, on_unmet: Option<OnUnmet>, note }
 pub struct LimitsFile { limits: BTreeMap<section, BTreeMap<key, PolicyRule>> }       // the system file and the install's limits
-pub struct Install; impl Install { shipped() -> Result<&'static Install, PolicyError>; read(default, open, limits); policy(name); names() }
+pub struct Install; impl Install { shipped() -> Result<&'static Install, PolicyError>; read(default, attended, open, limits); policy(name); names() }  // shipped: default, attended, open
 pub struct SystemFile; impl SystemFile { find(bootstrap_dir, policies_file); read(path); limits(); stamp(); reload_if_changed() }
 pub struct PolicyLayers; impl PolicyLayers {
     fresh(); new(install, system, record) -> Result<Self, PolicyError>;          // refuses a rule at a key a refusing limit holds
@@ -1255,7 +1255,7 @@ pub struct PolicyHandle; impl PolicyHandle { new(Arc<EffectivePolicy>); get(); s
 pub struct Findings { found: Vec<SettingFinding> }  // refused(), places(), to_wire(policy, notices)
 ```
 
-Three layers lay one policy (`PolicyLayers::effective`): the **install** (`crates/ai6/policies/default.toml` and `open.toml`,
+Three layers lay one policy (`PolicyLayers::effective`): the **install** (`crates/ai6/policies/default.toml`, `attended.toml` (default plus today's stricter choices: Moneypenny refused beside local Missions) and `open.toml`,
 the install's `limits.toml`), the **system file** (`policies.cfg` beside the bootstrap file, or `policies_file`; limits only; read
 again when its modification time or size changes) and the **record** (the `policies` record: `use` names the policy in force,
 each recorded policy is `from` another and its rules lay over it). A limit with `on_unmet = "refuse"` fixes its key: no layer
@@ -1344,6 +1344,10 @@ pub struct RegistrySettings { location: Option<String>, password: Option<SecretR
     checkout_timeout: Option<Seconds> }   // the limits are the `registry` record
 pub struct IdentitySettings { dir: Option<PathBuf> }
 pub struct PluginSettings { paths: Vec<PathBuf>, profile: Option<PluginProfile> }
+impl PluginSettings { const LIBRARY_DIR: &str /* "lib/ai6" */;
+    fn scan_paths(&self) -> Vec<PathBuf>;                      // `paths`, else default_paths of the running program
+    fn default_paths(executable: Option<&Path>) -> Vec<PathBuf>; // the program's directory and ../lib/ai6, each only where it is a directory
+}
 pub struct SecretSettings { dir: Option<PathBuf> }
 pub struct StationSettings { id: Option<String>, state_dir: Option<PathBuf>, listen: Option<SocketAddr>,
     plugins: PluginSettings, identity: IdentitySettings, secrets: SecretSettings, peers: PeerSettings, node: NodeBootstrap }
@@ -4881,6 +4885,29 @@ LogbookStore::file_station_report(report: &StationReport) -> io::Result<()>   //
 LogbookStore::logbook(station: &str) -> io::Result<Vec<StationReport>>         // oldest first; empty when none
 ```
 
+## First-start seeding (`ai6::directorates::m::seeding`)
+
+```rust
+pub const SEEDED_ACTION: &str = "config.seeded"; pub const SEEDED_RESOURCE: &str = "config:roster";
+pub struct Seeded { pub agents: Vec<String>, pub charges: Vec<String> }   // what a seeding wrote
+impl Seeded { fn is_empty(&self) -> bool; fn target(&self) -> String /* "agents 007 008; charges m station:*" */;
+    fn audit(&self, registry: &dyn RegistryBackend, actor: &str) -> io::Result<()> /* one `config.seeded` row; none when empty */ }
+/// An empty roster is given `007`, `008`, ... one per handler in `handlers` (the IDs `Plugins::harnesses_found` gives),
+/// each on the harness's own login, at `field`; with no charge at all also `m` and `station:*`, kept by `007`.
+/// One `put_all_if` that holds only while each record is absent: a record is never overwritten, a roster or charge
+/// family with a record is never seeded, and a provider that takes no changes is left as it is.
+pub fn seed_first_start(provider: &dyn ConfigProvider, handlers: &[String]) -> Result<Seeded, RosterError>;
+/// Whether a newly registered Operation would be given a charge: it has none and the roster has an Agent.
+pub fn operation_charge_wanted(provider: &dyn ConfigProvider, operation: &str) -> Result<bool, RosterError>;
+/// Writes `operation:<code>` and its keeper `<agent>-<code>` (extends M's keeper, `clearance = "00"`; it works at 00 only
+/// where the Operation's ceiling is 00, and cannot be posted elsewhere).
+pub fn seed_operation_charge(provider: &dyn ConfigProvider, operation: &str) -> Result<Seeded, RosterError>;
+```
+
+The Station seeds once after its plugin scan (`station::server::serve_with_options`) and reloads its snapshot; the gateway's
+`PUT /v1/user/roster/operations/{key}` seeds the Operation's charge for a new key (and gives an Operation that sets no
+`clearance` the ceiling `00`; a lower one keeps it and is told no charge was seeded), audited as `config.seeded`.
+
 ## Charges (`ai6::directorates::m::charges`, `ai6::directorates::registry::charges`)
 
 A charge is one standing Run per scope (`m`, `operation:<codename>`, `station:<id>`), run by
@@ -7862,7 +7889,7 @@ impl PluginPolicyBuilder {   // Default; build() -> PluginPolicy
     // checked against the source file's own declared schema before the source is added; each setting given at other than
     // its declared default is listed in `weakened` under every profile as "`key` = value (default: d)"
 }
-pub struct PluginScanSummary { pub profile: String, pub loaded, skipped, failed, unreadable: Vec<String>,
+pub struct PluginScanSummary { pub profile: String, pub scanned: Vec<String> /* the paths looked in */, pub loaded, skipped, failed, unreadable: Vec<String>,
     pub checked: Vec<LibraryCheck>, pub refused: Vec<String>, pub weakened: Vec<String>,
     pub notes: Vec<String>, pub source_settings: Vec<SourceSettingsEntry> }
 pub struct SourceSettingsEntry { pub serves: String, pub file: String,
@@ -7872,6 +7899,8 @@ pub struct LibraryCheck { pub path: String, pub digest: String /* sha256:HEX */,
 pub fn pin_entry(path: &Path) -> io::Result<LibraryPin>;  // the digest entry for an AI6 provider library
 pub fn publisher_entry(path: &Path, publisher: PublisherKey) -> io::Result<LibraryPin>; // the same, by publisher
 pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary; // strict verdicts; loads and writes nothing
+pub fn refused_by_first_pin(paths: &[PathBuf], pins: &PinSet) -> Vec<String>;  // `PATH: verdict` of each library the first pin leaves refused
+impl Plugins { pub fn harnesses_found(&self) -> Vec<String>; } // handler IDs available here whose program() is a file the PATH reaches
 pub struct PublisherSigner;                               // Debug shows the public key only
 impl PublisherSigner {
     pub fn generate(path: &Path) -> io::Result<Self>;     // PKCS#8 DER, 0600 on Unix, the directory's ACL on Windows; AlreadyExists when path exists

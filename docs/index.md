@@ -21,6 +21,32 @@ cargo run -p ai6ctl -- --help
 Outer Office, the operator app, needs the Flutter `main` SDK; see
 [its README](https://github.com/Boriken-Dev/ai6/blob/main/clients/outer-office/README.md).
 
+## Getting started
+
+A fresh install needs one harness logged in on the machine, and nothing else configured. Start
+`ai6 serve` with no `ai6.cfg`, and then:
+
+- The Station looks for provider libraries (the Claude and Codex handlers, the `pty` and `pipe`
+  terminals, the safe houses) in the directory of the `ai6` program and in `../lib/ai6` beside it.
+  A `[station.plugins] paths` of your own replaces those two directories, and the start-up log names
+  the directories it scanned.
+- It finds each harness on the `PATH` (`claude`, `codex`) and, on an empty roster, writes one
+  [Agent](agents.md) for each (`007`, `008`, ...) on the harness's own login; each harness found is
+  reported as `route.ambient_login`.
+- With no charge at all, it writes `[charge.m]` and `[charge."station:*"]`, kept by the first of
+  those Agents, so M and the Station are kept and no Mission is refused for want of a
+  [charge](charges.md); `ai6 config check` has no `charge-missing` to report.
+- Registering an Operation that has no charge writes `operation:<code>`, kept by an Agent made from the
+  first one that holds `00` on that Operation alone. A new Operation that sets no `clearance` ceiling is
+  given `00`, which its keeper needs; one that sets a lower ceiling keeps it and is told it has no
+  charge. Deleting the charge record is how to go without one.
+
+All of it is written once, only into a family that has no record, through the configuration
+provider, and audited as `config.seeded`; no record is ever overwritten, so a roster or a charge you
+write yourself is left as you wrote it. The stricter choices are profiles you pick: `use = "attended"`
+in the `policies` record ([Configuration](configuration.md#policies-the-policies-record)) refuses
+Moneypenny beside Missions that run on her own host, where `default` reports it.
+
 ## Learn more
 
 - [Architecture](architecture.md): work versus infrastructure, the runtime, and what is

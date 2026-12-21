@@ -145,7 +145,7 @@ state_dir = "/var/lib/ai6"            # default: the platform's state directory
 listen = "127.0.0.1:7081"
 
 [station.plugins]
-paths = ["/usr/lib/ai6"]              # directories or library files to scan for providers
+paths = ["/usr/lib/ai6"]              # directories or library files to scan for providers; default: the program's own directory and ../lib/ai6 beside it, where they exist
 profile = "strict"                    # strict, report or off; default strict with pins, report without
 
 [station.identity]
@@ -184,7 +184,7 @@ else `$XDG_STATE_HOME/AI6` or `~/.local/state/AI6`.
 
 `ai6 serve` takes these flags over the file: `--config`, `--provider`, `--registry`,
 `--state-dir`, `--station`, `--listen`, `--plugin-path` (adds to `[station.plugins] paths`) and
-`--plugin-profile`. `ai6 identity`, `peer`, `sleeper`, `quarantine`, `theater provision`,
+`--plugin-profile`. A `--plugin-path` is a path of your own, so with one the program's own directories are not scanned. `ai6 identity`, `peer`, `sleeper`, `quarantine`, `theater provision`,
 `theater serve`, `theater grant`, `theater grants` and `config` take `--config`. The bootstrap file is read at start only.
 
 `[unex.pages] origin` names a second listener that holds only page routes (no `/v1`); the API
