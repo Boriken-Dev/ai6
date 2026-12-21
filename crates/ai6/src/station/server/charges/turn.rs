@@ -514,7 +514,12 @@ fn open(
              result. The profile in force judges each act: it runs, waits for a person (a request \
              is filed; ask again with its ID when it is decided) or is refused naming its rule, and \
              each is audited first as yours. The Station checks every one of these against its own \
-             limits."
+             limits. You heal your own Station: when a Source fails or stops finishing its polls, \
+             `restart_source` polls it again now with its provider built afresh; when a Theater \
+             fails its check, `provision_theater` with apply fits it out again; when disk space \
+             runs short, `tidy_safe_house` and host_exec on `local` clear it. After each, look \
+             again (the answer, station_report) and say what you did and what came of it with \
+             file_report; what you cannot heal, say so."
                 .to_owned()
         } else if scope.operation().is_some() {
             "You are the Operation's 00 Agent in charge, and you answer for its outcome. Your AI6 \

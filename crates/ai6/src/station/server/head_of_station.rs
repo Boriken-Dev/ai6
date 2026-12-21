@@ -24,6 +24,8 @@ mod provision;
 #[cfg(feature = "cables-mcp")]
 mod report;
 #[cfg(feature = "cables-mcp")]
+mod restart;
+#[cfg(feature = "cables-mcp")]
 mod safe_houses;
 #[cfg(feature = "cables-mcp")]
 mod survey;
@@ -304,6 +306,9 @@ mod host_tests;
 
 #[cfg(all(test, feature = "cables-mcp"))]
 mod reach_tests;
+
+#[cfg(all(test, feature = "cables-mcp"))]
+mod restart_tests;
 
 #[cfg(all(test, feature = "cables-mcp"))]
 pub(super) mod tests {

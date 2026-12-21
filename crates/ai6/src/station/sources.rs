@@ -2112,6 +2112,9 @@ fn unix_seconds() -> i64 {
 #[derive(Default)]
 pub(crate) struct PollBoard {
     polls: Mutex<BTreeMap<String, PollHealth>>,
+    /// The Sources a charge asked to be polled at the desk's next beat, with a provider built
+    /// afresh, whatever their interval.
+    restarts: Mutex<BTreeSet<String>>,
 }
 
 /// One Source's polls.
@@ -2166,6 +2169,39 @@ pub(crate) struct FrozenPoll {
 }
 
 impl PollBoard {
+    /// Asks the desk to poll `source` (`<operation>/<name>`) at its next beat, with a provider
+    /// built afresh, whatever its interval or a rate limit's wait. `false` when the board does not
+    /// follow it: this Station does not poll it.
+    pub(crate) fn ask_restart(&self, source: &str) -> bool {
+        let followed = self
+            .polls
+            .lock()
+            .is_ok_and(|polls| polls.contains_key(source));
+        followed
+            && self
+                .restarts
+                .lock()
+                .map(|mut asked| {
+                    asked.insert(source.to_owned());
+                })
+                .is_ok()
+    }
+
+    /// Whether a restart of `source` was asked; the ask is spent.
+    pub(crate) fn take_restart(&self, source: &str) -> bool {
+        self.restarts
+            .lock()
+            .is_ok_and(|mut asked| asked.remove(source))
+    }
+
+    /// How the polls of `source` are going, when the board follows it.
+    pub(crate) fn health(&self, source: &str) -> Option<PollHealth> {
+        self.polls
+            .lock()
+            .ok()
+            .and_then(|polls| polls.get(source).cloned())
+    }
+
     /// Makes the board follow `source` before its first poll, so health says it has not run yet.
     pub(crate) fn expect(&self, source: &str, every: Duration, now: f64) {
         if let Ok(mut polls) = self.polls.lock() {
@@ -2572,19 +2608,21 @@ impl SourceDesk {
                     setup.interval,
                     unix_seconds() as f64,
                 );
-                let due = self
-                    .due
-                    .lock()
-                    .ok()
-                    .and_then(|due| due.get(&key).copied())
-                    .is_none_or(|at| at <= now);
+                let polled_as = format!("{}/{}", operation.id, setup.name);
+                let asked = self.board.take_restart(&polled_as);
+                let due = asked
+                    || self
+                        .due
+                        .lock()
+                        .ok()
+                        .and_then(|due| due.get(&key).copied())
+                        .is_none_or(|at| at <= now);
                 if !due {
                     continue;
                 }
                 if let Ok(mut due) = self.due.lock() {
                     due.insert(key, Instant::now() + setup.interval);
                 }
-                let polled_as = format!("{}/{}", operation.id, setup.name);
                 self.board
                     .begin(&polled_as, setup.interval, unix_seconds() as f64);
                 let deadline = self.limits().poll_deadline.get();
@@ -5696,6 +5734,8 @@ mod event_tests;
 
 #[cfg(test)]
 mod poll_deadline_tests;
+#[cfg(test)]
+mod restart_tests;
 
 #[cfg(test)]
 mod retry_after_tests;
