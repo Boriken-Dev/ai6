@@ -630,14 +630,14 @@ for its sealing, so there is no second credential to make, rotate or revoke: `ai
 stops a Station here as it stops it there, within `revocation_refresh` (5 seconds by default).
 
 A certified Station registers Runs in its own name and takes typed input for its own Runs. It can
-publish lifecycle updates, terminal output and event frames, and issue attach grants and access tokens
-only for Runs registered in its name. Replicas read the same registration from the Registry, so the
+publish lifecycle updates, terminal output and event frames, and issue attach grants
+only for Runs registered in its name. It cannot mint or revoke a person's bearer
+(`/v1/station/access-tokens` answers it `403`): only the shared Station token can. Replicas read the same registration from the Registry, so the
 Station can publish at any gateway that shares it. A link enrolled with a certificate uses the same
 registration checks for lifecycle updates and terminal output. An HTTP request for another Station's
 Run gets `403` with the route and the reason. The response leaves the owner's identity private.
 
-Certified access-token issuance requires `run_id`. The gateway records that Run with the token.
-A certified Station can revoke the token while that Run is registered in its name. Only the shared
+Only the shared
 token can write a Run registered without a Station. Only the certified Station holding the
 live Headquarters lease can take or answer a source read. The shared token works as described below.
 
