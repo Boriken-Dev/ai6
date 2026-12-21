@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/record_summary.dart';
-import 'package:outer_office/settings/config_format.dart';
+import 'package:outer_office/settings/oo_config.dart';
 
 import 'setting_findings.dart';
 import 'shell_navigation.dart';
@@ -1897,7 +1897,7 @@ void main() {
       String shown() => tester
           .widget<SelectableText>(find.byKey(const Key('record-text')))
           .data!;
-      expect(shown(), contains("description = 'x'"));
+      expect(shown(), contains('description = "x"'));
       await tester.tap(find.text('JSON'));
       await tester.pumpAndSettle();
       expect(shown(), contains('"description": "x"'));

@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:outer_office/settings/config_format.dart';
+import 'package:outer_office/settings/oo_config.dart';
 
 /// What `ai6::bootstrap::format` makes of each document, written by a Rust test
 /// (`crates/ai6/src/bootstrap/format/vectors.rs`) that fails when the file is stale.
@@ -25,6 +25,10 @@ bool _same(Object? a, Object? b) {
   }
   return a == b && a.runtimeType == b.runtimeType;
 }
+
+/// Where `guatiao_serde` words a refusal otherwise than the Rust reader does: a repeated key in
+/// JSON is "a key repeated in its map" to it and "duplicate" to the Rust reader.
+const _otherWords = {'duplicate': 'repeated'};
 
 void main() {
   test(
@@ -80,7 +84,14 @@ void main() {
             error = caught;
           }
           for (final word in refused['contains'] as List<dynamic>) {
-            expect(error.message, contains('$word'), reason: name);
+            expect(
+              error.message,
+              anyOf(
+                contains('$word'),
+                contains(_otherWords['$word'] ?? '$word'),
+              ),
+              reason: name,
+            );
           }
           for (final word in refused['excludes'] as List<dynamic>) {
             expect(error.message, isNot(contains('$word')), reason: name);

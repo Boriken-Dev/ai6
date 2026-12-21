@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/roster/record_text.dart';
-import 'package:outer_office/settings/config_format.dart';
+import 'package:outer_office/settings/oo_config.dart';
 
 final _forms = jsonDecode(
   File('assets/record_forms.json').readAsStringSync(),

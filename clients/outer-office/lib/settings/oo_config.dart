@@ -1,13 +1,156 @@
 import 'dart:convert';
 
-import 'package:yaml_edit/yaml_edit.dart';
+import 'package:guatiao_serde/guatiao_serde.dart' as serde;
 
 import '../routes/oo_route.dart';
 import '../theme/oo_art.dart';
 import '../theme/oo_tokens.dart';
-import 'config_format.dart';
 import 'oo_schema.dart';
 import 'oo_settings.g.dart';
+
+/// The formats a configuration document can be written in.
+typedef ConfigFormat = serde.Format;
+
+/// The extensions a configuration file may have.
+const configExtensions = ['cfg', 'toml', 'json', 'yaml', 'yml'];
+
+/// Reads a configuration document through `guatiao_serde`, the one reader the Rust programs read
+/// through too (`ai6::bootstrap::format`): `ai6.cfg`, and a record shown to a person.
+///
+/// A file's extension names its format (`.toml`, `.json`, `.yaml`, `.yml`); a `.cfg` file, or text
+/// with no name, names it on its first line, `#!json`, `#!yaml` (`#!yml`) or `#!toml` (the last
+/// word of the line, after any `/` or `\`, read without case or leading dots); a document starting
+/// `%YAML` is YAML; anything else is TOML. Nothing is guessed from the content. One byte order
+/// mark is dropped. What each format makes of a scalar is `guatiao_serde`'s, not this file's:
+/// `test/fixtures/config_format_vectors.json` holds what the Rust reader makes of a list of
+/// documents, and a test here reads the same documents and must agree.
+///
+/// Throws a [FormatException] saying where a parser stopped, and never what the document held:
+/// the file may hold another program's secret.
+Map<String, Object?> readConfig(
+  String text, {
+  String? path,
+  String label = 'ai6.cfg',
+}) {
+  final format = declaredConfigFormat(text, path: path, label: label);
+  final body = configBody(text, path);
+  final Object? decoded;
+  try {
+    decoded = serde.parse(body, format: format);
+  } on serde.ParseError catch (error) {
+    final line = error.line == 0
+        ? ''
+        : ' at line ${error.line + _removedLines(text, body)}'
+              '${error.column == 0 ? '' : ', column ${error.column}'}';
+    throw FormatException(
+      '$label is not valid ${format.name}$line: ${error.message}',
+    );
+  } on FormatException {
+    throw FormatException('$label is not valid ${format.name}');
+  }
+  if (decoded == null) return {};
+  if (decoded is! Map) throw FormatException('$label is not a table');
+  return decoded.cast<String, Object?>();
+}
+
+/// [document] as text in [format], for a person to read and edit; it reads back to the same
+/// document through [readConfig].
+///
+/// Throws a [FormatException] when the document has no form in [format], such as a null in a list
+/// in TOML.
+String writeConfig(Map<String, Object?> document, ConfigFormat format) {
+  try {
+    final text = serde.render(document, format: format, pretty: true);
+    return text.endsWith('\n') ? text : '$text\n';
+  } on Object {
+    throw FormatException(
+      'a null or a value ${format.name.toUpperCase()} cannot hold',
+    );
+  }
+}
+
+/// The format a file named [path] fixes by its extension; `null` when its first line may say, or
+/// when there is no name.
+///
+/// Throws a [FormatException] for an extension no format takes, as the Rust programs do.
+ConfigFormat? fixedConfigFormat(String? path, {String label = 'ai6.cfg'}) {
+  if (path == null) return null;
+  final name = path.split(RegExp(r'[/\\]')).last;
+  final dot = name.lastIndexOf('.');
+  final extension = dot < 1 ? '' : name.substring(dot + 1).toLowerCase();
+  return switch (extension) {
+    'cfg' => null,
+    'toml' => ConfigFormat.toml,
+    'json' => ConfigFormat.json,
+    'yaml' || 'yml' => ConfigFormat.yaml,
+    _ => throw FormatException(
+      '$label: the extension must be one of ${configExtensions.join(', ')}',
+    ),
+  };
+}
+
+/// The format of [text], a file named [path] or one with no name.
+///
+/// Throws a [FormatException] for a name no format answers to, listing json, toml and yaml.
+ConfigFormat declaredConfigFormat(
+  String text, {
+  String? path,
+  String label = 'ai6.cfg',
+}) {
+  final fixed = fixedConfigFormat(path, label: label);
+  if (fixed != null) return fixed;
+  final plain = withoutBom(text);
+  final firstLine = plain.split('\n').first.trimRight();
+  if (firstLine.startsWith('#!')) {
+    final words = firstLine.substring(2).trim().split(RegExp(r'\s+'));
+    var name = words.isEmpty ? '' : words.last;
+    name = name
+        .split(RegExp(r'[/\\]'))
+        .last
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^\.+'), '');
+    return switch (name) {
+      'json' => ConfigFormat.json,
+      'yaml' || 'yml' => ConfigFormat.yaml,
+      'toml' => ConfigFormat.toml,
+      _ => throw FormatException(
+        '$label: the first line names no format; one of json, toml, yaml',
+      ),
+    };
+  }
+  if (plain.startsWith('%YAML')) return ConfigFormat.yaml;
+  return ConfigFormat.toml;
+}
+
+/// [text] without its byte order mark.
+String withoutBom(String text) =>
+    text.startsWith('\u{feff}') ? text.substring(1) : text;
+
+/// The text without its `#!` line, which no parser sees; a fixed extension does not read one.
+String configBody(String text, String? path) {
+  final plain = withoutBom(text);
+  if (fixedConfigFormat(path) != null || !plain.startsWith('#!')) return plain;
+  final end = plain.indexOf('\n');
+  return end < 0 ? '' : plain.substring(end + 1);
+}
+
+/// What [writeConfig]'s text follows when a document is written back: the `#!` line, with its
+/// newline, when the name does not fix the format and the first line names one; a `%YAML` directive
+/// and the `---` after it; else nothing.
+String configHeader(String text, {String? path}) {
+  final plain = withoutBom(text);
+  final firstLine = plain.split('\n').first;
+  final fixed = fixedConfigFormat(path);
+  if (plain.startsWith('%YAML') &&
+      (fixed == null || fixed == ConfigFormat.yaml)) {
+    return '$firstLine\n---\n';
+  }
+  return fixed == null && firstLine.startsWith('#!') ? '$firstLine\n' : '';
+}
+
+/// How many lines [configBody] took off the top of [text]: one for a `#!` line, else none.
+int _removedLines(String text, String body) =>
+    withoutBom(text).length == body.length ? 0 : 1;
 
 /// What Outer Office reads of `ai6.cfg`, the one bootstrap file of a host or a user: where
 /// Universal Exports is, and `[oo]`: the deployment's default theme, Moneypenny's chat sizes and
@@ -558,25 +701,15 @@ String withUnexUrl(String text, Uri url, {String? path}) {
   final before = readConfig(text, path: path);
   final String written;
   switch (format) {
-    case ConfigFormat.yaml:
-      final editor = YamlEditor(body.trim().isEmpty ? '{}' : body);
-      final unex = before['unex'];
-      if (unex is Map) {
-        editor.update(['unex', 'url'], origin);
-      } else {
-        editor.update(['unex'], {'url': origin});
-      }
-      written = '$header${editor.toString()}';
-    case ConfigFormat.json:
+    case ConfigFormat.toml:
+      written = '$header${_tomlWithUnexUrl(body, origin)}';
+    case ConfigFormat.json || ConfigFormat.yaml:
       final document = Map<String, Object?>.of(before);
       document['unex'] = {
         ...?(document['unex'] as Map?)?.cast<String, Object?>(),
         'url': origin,
       };
-      written =
-          '$header${const JsonEncoder.withIndent('  ').convert(document)}\n';
-    case ConfigFormat.toml:
-      written = '$header${_tomlWithUnexUrl(body, origin)}';
+      written = '$header${writeConfig(document, format)}';
   }
   Object? without(Map<String, Object?> document) {
     final unex = {...?(document['unex'] as Map?)?.cast<String, Object?>()};
@@ -596,7 +729,9 @@ String withUnexUrl(String text, Uri url, {String? path}) {
 
 /// The TOML [body] with `url` of its `[unex]` table replaced or added, every other line untouched.
 String _tomlWithUnexUrl(String body, String origin) {
-  final line = 'url = ${jsonEncode(origin)}';
+  final line = serde.render({
+    'url': origin,
+  }, format: ConfigFormat.toml).trimRight();
   final lines = body.split('\n');
   final newline = body.contains('\r\n') ? '\r' : '';
   final header = RegExp(r'^\s*\[\s*unex\s*\]\s*(#.*)?\r?$');
@@ -629,21 +764,12 @@ String withOoSettings(String text, Map<String, Object?> oo, {String? path}) {
   final before = readConfig(text, path: path);
   final String written;
   switch (format) {
-    case ConfigFormat.yaml:
-      final editor = YamlEditor(body.trim().isEmpty ? '{}' : body);
-      if (oo.isNotEmpty) {
-        editor.update(['oo'], oo);
-      } else if (before.containsKey('oo')) {
-        editor.remove(['oo']);
-      }
-      written = '$header${editor.toString()}';
-    case ConfigFormat.json:
-      final document = Map<String, Object?>.of(before)..remove('oo');
-      if (oo.isNotEmpty) document['oo'] = oo;
-      written =
-          '$header${const JsonEncoder.withIndent('  ').convert(document)}\n';
     case ConfigFormat.toml:
       written = '$header${_tomlWithOo(body, oo)}';
+    case ConfigFormat.json || ConfigFormat.yaml:
+      final document = Map<String, Object?>.of(before)..remove('oo');
+      if (oo.isNotEmpty) document['oo'] = oo;
+      written = '$header${writeConfig(document, format)}';
   }
   final after = readConfig(written, path: path);
   Object? others(Map<String, Object?> document) =>
@@ -670,11 +796,13 @@ String _tomlWithOo(String body, Map<String, Object?> oo) {
   var out = kept.join('\n').trimRight();
   if (out.isNotEmpty) out = '$out\n';
   for (final MapEntry(key: table, value: keys) in oo.entries) {
-    out = '$out${out.isEmpty ? '' : '\n'}[oo.$table]\n';
-    for (final MapEntry(:key, :value)
-        in (keys as Map).cast<String, Object?>().entries) {
-      out = '$out$key = ${jsonEncode(value)}\n';
-    }
+    final keyLines = serde.render(
+      (keys as Map).cast<String, Object?>(),
+      format: ConfigFormat.toml,
+    );
+    out =
+        '$out${out.isEmpty ? '' : '\n'}[oo.$table]\n'
+        '${keyLines.endsWith('\n') ? keyLines : '$keyLines\n'}';
   }
   return out;
 }

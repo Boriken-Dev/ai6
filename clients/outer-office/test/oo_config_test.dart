@@ -8,7 +8,6 @@ import 'package:material_ui/material_ui.dart'
     show MaterialApp, Scaffold, TextButton, TextField;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/settings/connection_settings.dart';
-import 'package:outer_office/settings/config_format.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/settings/oo_config_file.dart';
 import 'package:outer_office/settings/oo_config_file_io.dart'
@@ -327,11 +326,15 @@ void main() {
         expect(config.theme, 'red-file', reason: name);
       }
       expect(OoConfig.parse(withUnexUrl('', url)).unexUrl, url);
+      // YAML is written anew by guatiao_serde, so its comments go; the header line stays.
       final yaml = withUnexUrl(
-        '#!yaml\n# keep me\nunex:\n  url: https://a.example\n',
+        '#!yaml\n# not kept\nstation:\n  id: a\nunex:\n  url: https://a.example\n',
         url,
       );
-      expect(yaml, contains('# keep me'));
+      expect(yaml, startsWith('#!yaml\n'));
+      expect(yaml, isNot(contains('# not kept')));
+      expect(readConfig(yaml)['station'], {'id': 'a'});
+      expect(OoConfig.parse(yaml).unexUrl, url);
     },
   );
 

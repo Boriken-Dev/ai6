@@ -287,6 +287,44 @@
     ]
   },
   {
+    "name": "toml: dates and times",
+    "path": "a.toml",
+    "text": "day = 1979-05-27\nclock = 07:32:00\nlocal = 1979-05-27T07:32:00\nutc = 1979-05-27T07:32:00Z\nzoned = 1979-05-27T00:32:00.5-07:00\n\n[when]\nat = 1979-05-27T07:32:00Z\n",
+    "document": {
+      "day": "1979-05-27",
+      "clock": "07:32:00",
+      "local": "1979-05-27T07:32:00",
+      "utc": "1979-05-27T07:32:00Z",
+      "zoned": "1979-05-27T00:32:00.5-07:00",
+      "when": {
+        "at": "1979-05-27T07:32:00Z"
+      }
+    },
+    "keys": [
+      "day",
+      "clock",
+      "local",
+      "utc",
+      "zoned",
+      "when"
+    ]
+  },
+  {
+    "name": "toml: a date in a cfg file",
+    "path": "a.cfg",
+    "text": "[oo.example]\nstart = 2026-12-21\n",
+    "document": {
+      "oo": {
+        "example": {
+          "start": "2026-12-21"
+        }
+      }
+    },
+    "keys": [
+      "oo"
+    ]
+  },
+  {
     "name": "toml: quoted and bare keys",
     "path": "a.toml",
     "text": "\"quoted key\" = 1\n'lit' = 2\nbare-key_1 = 3\n",
@@ -375,6 +413,40 @@
       "g",
       "h",
       "i"
+    ]
+  },
+  {
+    "name": "yaml: octal written 0o and with a leading zero",
+    "path": "a.yaml",
+    "text": "a: 0o17\nb: 017\nc: 0o7\nd: -0o17\ne: 0\n",
+    "document": {
+      "a": 15,
+      "b": 17.0,
+      "c": 7,
+      "d": -15,
+      "e": 0
+    },
+    "keys": [
+      "a",
+      "b",
+      "c",
+      "d",
+      "e"
+    ]
+  },
+  {
+    "name": "yaml: octal in a cfg file",
+    "path": "a.cfg",
+    "text": "#!yaml\noo:\n  example:\n    mode: 0o17\n",
+    "document": {
+      "oo": {
+        "example": {
+          "mode": 15
+        }
+      }
+    },
+    "keys": [
+      "oo"
     ]
   },
   {

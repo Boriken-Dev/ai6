@@ -2,7 +2,7 @@
 //!
 //! `clients/outer-office/test/fixtures/config_format_vectors.json` lists each document below with
 //! what [`parse`] makes of it, or the words its refusal must hold, and Outer Office's own reader
-//! (`lib/settings/config_format.dart`) must read the same list the same way. The fixture is
+//! (`readConfig` in `lib/settings/oo_config.dart`, over `guatiao_serde`) must read the same list the same way. The fixture is
 //! rewritten with `AI6_WRITE_FORMAT_VECTORS=1`; without it a test fails when the file is not what
 //! this list and [`parse`] say.
 
@@ -108,6 +108,16 @@ fn vectors() -> Vec<Vector> {
             "a = 0x1f\nb = 1_000\nc = 1e3\nd = +1\ne = 1.0\nf = 0.1\ng = 'lit'\nh = []\ni = {}\nj = [1, [2, 3]]\nk = [{a = 1}, {b = 2}]\nl = \"\"\"\nx\ny\"\"\"\n",
         ),
         reads(
+            "toml: dates and times",
+            "a.toml",
+            "day = 1979-05-27\nclock = 07:32:00\nlocal = 1979-05-27T07:32:00\nutc = 1979-05-27T07:32:00Z\nzoned = 1979-05-27T00:32:00.5-07:00\n\n[when]\nat = 1979-05-27T07:32:00Z\n",
+        ),
+        reads(
+            "toml: a date in a cfg file",
+            "a.cfg",
+            "[oo.example]\nstart = 2026-12-21\n",
+        ),
+        reads(
             "toml: quoted and bare keys",
             "a.toml",
             "\"quoted key\" = 1\n'lit' = 2\nbare-key_1 = 3\n",
@@ -133,6 +143,16 @@ fn vectors() -> Vec<Vector> {
             "yaml: words that are booleans",
             "a.yaml",
             "a: yes\nb: n\nc: No\nd: on\ne: off\nf: y\ng: Y\nh: TRUE\ni: \"yes\"\n",
+        ),
+        reads(
+            "yaml: octal written 0o and with a leading zero",
+            "a.yaml",
+            "a: 0o17\nb: 017\nc: 0o7\nd: -0o17\ne: 0\n",
+        ),
+        reads(
+            "yaml: octal in a cfg file",
+            "a.cfg",
+            "#!yaml\noo:\n  example:\n    mode: 0o17\n",
         ),
         reads(
             "yaml: numbers",

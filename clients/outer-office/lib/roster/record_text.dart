@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart' show FieldSchema;
-import '../settings/config_format.dart';
+import '../settings/oo_config.dart' show ConfigFormat, writeConfig;
 
 /// A way to read a record as configuration text. `cfg` is what a `.cfg` file holds, which is TOML
 /// unless its first line names another format, as `ai6ctl get -o cfg` writes it.

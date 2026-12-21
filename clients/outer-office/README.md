@@ -282,8 +282,9 @@ operator menu draws it as a form. `cargo run -p ai6 --features cli --example set
 writes the file, and a test in the `ai6` crate fails when it is stale. A new key is added on the
 struct, not here; a test in `test/oo_settings_test.dart` fails until `OoConfig` holds it.
 
-The forms need the `guatiao_intake` surface: `web/ai6_guatiao.wasm` on the web, built below, and on
-desktop the library its build hook bundles.
+The forms need the `guatiao_intake` surface and `ai6.cfg` the `guatiao_serde` one (`lib/settings/oo_config.dart`
+reads and writes it in TOML, JSON or YAML through that package): `web/ai6_guatiao.wasm` on the web, built below,
+and on desktop the libraries the two build hooks bundle.
 
 ## Toolchain
 
@@ -382,8 +383,9 @@ with `xterm2`, resuming from the last event after a disconnect.
 
 The web build loads Guatiao's WebAssembly wire runtime from `web/ai6_guatiao.wasm`, which
 is generated and ignored: run `dart run tool/build_guatiao_wasm.dart` after `pub get` and
-before a non-demo web build. It builds `guatiao-intake` at the revision in `pubspec.lock`, and the
-record forms run in the same module. This step also stages the pinned browser
+before a non-demo web build. It builds guatiao's application library (`myapp`, which links the core, `guatiao-intake` and
+`guatiao-serde` with JSON, TOML and YAML) at the revision in `pubspec.lock`, and the
+record forms and the configuration reader run in the same module. This step also stages the pinned browser
 Noise module from the locked SDK mirror for same-origin loading. To stage only
 that module, run `dart run tool/build_browser_link.dart`. Set
 `AI6_BROWSER_NOISE_CHECKOUT` to use a local checkout containing the pinned

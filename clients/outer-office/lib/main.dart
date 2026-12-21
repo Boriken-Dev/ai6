@@ -148,10 +148,12 @@ Stream<LicenseEntry> fontLicenses({required bool web}) async* {
 }
 
 Future<void> _startWeb() async {
-  // The wasm is needed by the first terminal or form, which only a signed-in person reaches, so
-  // the page does not wait for it; the board holds the first sign-in until it is ready.
+  // The module carries guatiao_serde, which reads `ai6.cfg`, as well as the terminal's and the
+  // forms' surfaces, so it is loaded before the configuration is read. A page that cannot load it
+  // runs on the defaults, and the board holds the first sign-in with the reason.
   final runtime = _demoMode ? Future<String?>.value() : _loadTerminalRuntime();
   final appearance = AppearancePreferences.browser();
+  await runtime;
   final config = await loadWebConfig(Uri.base);
   OoRouteLimits.current = config.routeLimits;
   OoArtLimits.current = config.art;

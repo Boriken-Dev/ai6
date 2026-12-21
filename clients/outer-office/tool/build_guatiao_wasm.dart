@@ -69,7 +69,7 @@ Future<void> main() async {
     '--manifest-path',
     manifest,
     '-p',
-    'guatiao-intake',
+    'myapp',
     '--target',
     'wasm32-unknown-unknown',
     '--release',
@@ -81,10 +81,10 @@ Future<void> main() async {
   }
 
   final wasm = File(
-    '$targetDirectory/wasm32-unknown-unknown/release/guatiao_intake.wasm',
+    '$targetDirectory/wasm32-unknown-unknown/release/myapp.wasm',
   );
   if (!wasm.existsSync()) {
-    stderr.writeln('Cargo succeeded without producing guatiao_intake.wasm.');
+    stderr.writeln('Cargo succeeded without producing myapp.wasm.');
     exitCode = 1;
     return;
   }
