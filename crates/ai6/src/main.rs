@@ -1542,7 +1542,13 @@ fn config_command(command: ConfigCommand) -> Result<String, String> {
 /// record), as a Station starting on it would. Fails when a record is left out, when the
 /// configuration cannot be loaded at all, or when the policy refuses anything.
 fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitCode, String> {
-    let located = load_bootstrap(bootstrap)?;
+    // Read as `serve` reads it: a key this release does not declare is left out and reported, and
+    // the file still serves, so it still checks.
+    let located = Bootstrap::find_degraded(bootstrap.config.as_deref())
+        .map_err(|error| error.to_string())?;
+    for refused in &located.refused {
+        println!("starting degraded, {refused}");
+    }
     let provider = open_provider(&station_provider_location(&located)?, &located.value)
         .map_err(|failure| failure.message)?;
     let station = station
@@ -4307,18 +4313,27 @@ fn publisher_config(
         .map(ai6::bootstrap::read_ca_file)
         .transpose()
         .map_err(|error| format!("[unex] ca_file: {error}"))?;
-    let (Some(url), Some(token)) = (&unex.url, &unex.station_token) else {
-        if unex.station_token.is_some() {
+    let (url, token) = match (&unex.url, &unex.station_token) {
+        (Some(url), Some(token)) => (
+            url.clone(),
+            token
+                .read()
+                .map_err(|error| format!("[unex] station_token: {error}"))?,
+        ),
+        (_, Some(_)) => {
             eprintln!(
                 "ai6: warning: [unex] station_token cannot be used without url, so nothing is published"
             );
+            return Ok(None);
         }
-        return Ok(None);
+        // No token named: a gateway on this host that made its own leaves it in its state
+        // directory, and the Station publishes to it.
+        (_, None) => match ai6::bootstrap::local_token::local_station_channel(located)? {
+            Some(channel) => channel,
+            None => return Ok(None),
+        },
     };
-    let token = token
-        .read()
-        .map_err(|error| format!("[unex] station_token: {error}"))?;
-    let config = ai6::station::publisher::Config::try_new(url, token.as_str())
+    let config = ai6::station::publisher::Config::try_new(&url, token.as_str())
         .map_err(|error| error.to_string())?;
     Ok(Some(match certificates {
         Some(certificates) => config.ca_certificates(&certificates),

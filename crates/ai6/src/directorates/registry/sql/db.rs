@@ -481,6 +481,14 @@ impl Database {
         #[cfg(test)]
         opens::count(location_text);
         let location = coqui_db::Location::parse(location_text)?;
+        // A SQLite file in a directory that is not there yet (a first start in a new account).
+        if let Some(parent) = location
+            .sqlite_path()
+            .and_then(|path| std::path::Path::new(path).parent())
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)?;
+        }
         let schema = schema_of(location.dialect())?;
         let mut builder = coqui_db::Database::builder(location)
             .settings(options.settings())

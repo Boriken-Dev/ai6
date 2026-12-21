@@ -128,3 +128,4 @@ async-trait = "0.1"
 coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
 coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
 coqui-access-signin-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }
+coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "2c4fffacc98eee164c35a29bb5f125ce595223d8" }

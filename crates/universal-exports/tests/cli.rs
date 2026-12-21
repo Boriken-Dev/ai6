@@ -319,11 +319,33 @@ fn the_gateway_starts_degraded_naming_a_key_nobody_knows_and_does_not_repeat_its
     }
 }
 
+/// A certificate and key for `localhost` in `dir`, which let a gateway listen beyond loopback.
+fn tls_files(dir: &std::path::Path) -> String {
+    let key = rcgen::KeyPair::generate().unwrap();
+    let certificate = rcgen::CertificateParams::new(vec!["localhost".to_owned()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    let (pem, private) = (dir.join("tls.pem"), dir.join("tls.key"));
+    std::fs::write(&pem, certificate.pem()).unwrap();
+    std::fs::write(&private, key.serialize_pem()).unwrap();
+    format!(
+        "[unex.tls]\ncertificate = '{}'\nkey = '{}'\n",
+        pem.display(),
+        private.display()
+    )
+}
+
+/// Beyond loopback a gateway has no keys of its own to make: each is named, or the start stops.
 #[test]
-fn the_gateway_names_each_key_it_needs_and_the_file_does_not_hold() {
+fn a_gateway_beyond_loopback_names_each_key_it_needs_and_the_file_does_not_hold() {
     let dir = tempfile::tempdir().unwrap();
-    let config = one_file(dir.path(), free_port());
-    let text = std::fs::read_to_string(&config).unwrap();
+    let port = free_port();
+    let config = one_file(dir.path(), port);
+    let text = std::fs::read_to_string(&config).unwrap().replace(
+        &format!("127.0.0.1:{port}"),
+        &format!("0.0.0.0:{port}"),
+    ) + &tls_files(dir.path());
     for (document, key) in [
         (
             text.replace("public_origin = \"https://localhost\"\n", ""),
@@ -342,6 +364,10 @@ fn the_gateway_names_each_key_it_needs_and_the_file_does_not_hold() {
         assert_eq!(code, Some(1), "{said}");
         assert!(said.contains(key), "names {key}: {said}");
     }
+    assert!(
+        !dir.path().join("state").join("station-token").exists(),
+        "no token is made beyond loopback"
+    );
 }
 
 /// A key another release or a restored backup left open to other users is closed when the gateway
@@ -495,8 +521,9 @@ fn config_check_judges_the_gateways_policy_and_fails_only_on_a_refusal() {
     std::fs::write(
         &config,
         format!(
-            "[unex]\nstate_dir = \"state\"\n{KEYS}\
-             station_token = {{ provider = \"inline\", value = \"inline-secret-value-of-some-length\" }}\n"
+            "[unex]\nlisten = \"0.0.0.0:7082\"\nstate_dir = \"state\"\n{KEYS}\
+             station_token = {{ provider = \"inline\", value = \"inline-secret-value-of-some-length\" }}\n{}",
+            tls_files(dir.path())
         ),
     )
     .unwrap();
@@ -719,5 +746,143 @@ fn config_check_says_how_a_deployment_moves_its_key_files_and_fails_on_one_that_
     assert!(
         said.contains("error [unex] browser_link_identity is neither named in ai6.cfg nor present"),
         "{said}"
+    );
+}
+
+/// The environment of a gateway with no `ai6.cfg` anywhere it looks: the user's configuration
+/// and state directories are empty ones in `home`.
+#[cfg(unix)]
+fn bare_host(command: &mut Command, home: &std::path::Path) {
+    command
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_STATE_HOME", home.join("state"));
+}
+
+/// The library `fragment` names that Cargo built beside this test, in `deps` or in a package's
+/// build output.
+#[cfg(unix)]
+fn built_library(fragment: &str) -> Option<std::path::PathBuf> {
+    let deps = std::env::current_exe().ok()?.parent()?.to_path_buf();
+    let profile = deps.parent()?.to_path_buf();
+    let mut homes = vec![deps];
+    for package in std::fs::read_dir(profile.join("build"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        for hash in std::fs::read_dir(package.path()).into_iter().flatten().flatten() {
+            homes.push(hash.path().join("out"));
+        }
+    }
+    homes
+        .iter()
+        .flat_map(|home| std::fs::read_dir(home).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == std::env::consts::DLL_EXTENSION)
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains(fragment))
+        })
+        .max_by_key(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
+}
+
+/// With no `ai6.cfg`, no public origin and no token, a gateway on loopback starts: it makes its
+/// Station token in its state directory for its owner alone, and says nothing of its value.
+#[cfg(unix)]
+#[test]
+fn a_gateway_with_no_ai6_cfg_starts_on_loopback_and_keeps_its_station_token_for_its_owner_alone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let home = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let mut command = gateway();
+    bare_host(&mut command, home.path());
+    command.args(["--listen", &format!("127.0.0.1:{port}")]);
+    let (listening, said) = listens_on(&mut command, port);
+    assert!(listening, "{said}");
+    let token = home.path().join("state").join("AI6").join("station-token");
+    let value = std::fs::read_to_string(&token).expect("the gateway made its token");
+    assert!(value.trim().len() >= 32, "a token as long as the floor");
+    let mode = std::fs::metadata(&token).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "only its owner opens the token");
+    assert!(!said.contains(value.trim()), "the token is never printed");
+}
+
+/// The same host, but the listener is beyond loopback: nothing is made, and it is refused as it
+/// is without the keys.
+#[cfg(unix)]
+#[test]
+fn a_gateway_beyond_loopback_with_no_keys_is_refused_and_makes_no_token() {
+    let home = tempfile::tempdir().unwrap();
+    let mut command = gateway();
+    bare_host(&mut command, home.path());
+    command.args(["--listen", "10.1.2.3:7082"]);
+    let (code, said) = stopped(&mut command);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(
+        said.contains("listen must be a 127.0.0.1 address") || said.contains("public_origin"),
+        "{said}"
+    );
+    assert!(!home.path().join("state").join("AI6").join("station-token").exists());
+}
+
+/// The host's own accounts sign people in on a first start: a password the host does not accept
+/// is refused as wrong (401), not as a gateway with no sign-in (503).
+#[cfg(unix)]
+#[test]
+fn a_gateway_with_no_ai6_cfg_signs_the_host_s_own_accounts_in() {
+    use std::io::{Read as _, Write as _};
+    let Some(library) = built_library("coqui_access_system_plugin") else {
+        panic!("the system accounts library is built beside this test (a dev-dependency)");
+    };
+    let home = tempfile::tempdir().unwrap();
+    let plugins = home.path().join("libraries");
+    std::fs::create_dir_all(&plugins).unwrap();
+    std::fs::copy(&library, plugins.join(library.file_name().unwrap())).unwrap();
+    let port = free_port();
+    let mut command = gateway();
+    bare_host(&mut command, home.path());
+    command
+        .args(["--listen", &format!("127.0.0.1:{port}"), "--plugin-path"])
+        .arg(&plugins)
+        .env("USER", "nobody-of-this-host");
+    let mut child = command
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut stream = loop {
+        if let Some(stream) = connect_to(port) {
+            break stream;
+        }
+        assert!(
+            std::time::Instant::now() < deadline && child.try_wait().unwrap().is_none(),
+            "the gateway listens"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let body = r#"{"name":"nobody-of-this-host","secret":"not-the-password"}"#;
+    write!(
+        stream,
+        "POST /v1/auth/login HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+    .unwrap();
+    let mut answer = String::new();
+    let _ = stream.read_to_string(&mut answer);
+    let _ = child.kill();
+    let output = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        answer.starts_with("HTTP/1.1 401"),
+        "the host's accounts are asked: {answer} {said}"
+    );
+    assert!(
+        said.contains("sign-in is the host's own accounts"),
+        "the start says how people sign in: {said}"
     );
 }

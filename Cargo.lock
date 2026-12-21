@@ -8165,6 +8165,7 @@ dependencies = [
  "coqui-access-proxy-plugin",
  "coqui-access-signin",
  "coqui-access-signin-plugin",
+ "coqui-access-system-plugin",
  "coqui-access-totp",
  "coqui-acp-api",
  "coqui-db",

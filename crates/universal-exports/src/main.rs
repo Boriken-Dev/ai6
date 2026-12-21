@@ -248,11 +248,23 @@ fn config_check(cli: &Cli) -> Result<ExitCode, String> {
              unless [unex.tls] gives the gateway TLS of its own"
         ));
     }
-    if settings.located.value.unex.public_origin.is_none() {
-        errors.push("[unex] public_origin is required (ai6.cfg or --public-origin)".to_owned());
+    // On loopback with no `station_token`, the gateway makes its own keys at start; the check
+    // changes nothing and says so.
+    let first_start = on_loopback(listen) && settings.located.value.unex.station_token.is_none();
+    if let Err(error) = gateway_origin(&settings, listen, own_tls) {
+        errors.push(error);
+    } else if settings.located.value.unex.public_origin.is_none() {
+        println!("[unex] public_origin: not set; it is http://{listen} on loopback");
     }
-    if settings.located.value.unex.station_token.is_none() {
-        errors.push("[unex] station_token is required in ai6.cfg".to_owned());
+    match gateway_station_token(&settings, listen, false) {
+        Err(error) => errors.push(error),
+        Ok(None) => println!(
+            "[unex] station_token: not set; the gateway makes one in its state directory, for its owner alone, at start"
+        ),
+        Ok(Some(_)) if first_start => {
+            println!("[unex] station_token: not set; the one kept in the state directory is used");
+        }
+        Ok(Some(_)) => {}
     }
     let provider = open_provider(&settings)?;
     let snapshot = provider
@@ -264,7 +276,7 @@ fn config_check(cli: &Cli) -> Result<ExitCode, String> {
     // The gateway's keys: how a deployment that keeps them in files moves them into a secret
     // provider, and the key that would stop the start.
     {
-        use universal_exports::gateway_keys::{describe_standing, standing};
+        use universal_exports::gateway_keys::{KeyStanding, describe_standing, standing};
         let secrets = GatewaySecrets::new(&settings, &snapshot);
         let listening = settings.located.value.unex.liaison.listen.is_some();
         match gateway_key_settings(&settings) {
@@ -282,7 +294,12 @@ fn config_check(cli: &Cli) -> Result<ExitCode, String> {
                     match standing(&secrets, setting, key, pages) {
                         Ok(held) => {
                             let (line, refused) = describe_standing(setting, key, &held, contents);
-                            if refused {
+                            if refused && first_start && held == KeyStanding::Missing {
+                                println!(
+                                    "key {setting}: not named and not there; the gateway makes it at \
+                                     start (a loopback first start)"
+                                );
+                            } else if refused {
                                 errors.push(line);
                             } else {
                                 println!("{line}");
@@ -390,26 +407,48 @@ async fn run(cli: Cli) -> Result<(), String> {
              unless [unex.tls] gives the gateway TLS of its own"
         ));
     }
-    let public_origin = settings
-        .located
-        .value
-        .unex
-        .public_origin
-        .clone()
-        .ok_or("[unex] public_origin is required (ai6.cfg or --public-origin)")?;
-    let station_token = settings
-        .located
-        .value
-        .unex
-        .station_token
-        .as_ref()
-        .ok_or("[unex] station_token is required in ai6.cfg")?
-        .read()
-        .map_err(|error| format!("[unex] station_token: {error}"))?;
+    // A gateway on loopback with no keys of its own makes the origin and the token for itself.
+    let first_start = on_loopback(listen) && settings.located.value.unex.station_token.is_none();
+    let public_origin = gateway_origin(&settings, listen, tls.is_some())?;
+    let station_token = gateway_station_token(&settings, listen, true)?
+        .ok_or("[unex] station_token is required in ai6.cfg")?;
     let provider = open_provider(&settings)?;
-    let snapshot = provider
+    let mut snapshot = provider
         .load_degraded("")
         .map_err(|error| format!("the configuration provider: {error}"))?;
+    // With no way in named, the host's own accounts sign people in, and the account running the
+    // gateway is chief: the first screen is a sign-in that works.
+    let mut host_chiefs = settings.located.value.unex.access.chief.clone();
+    let mut sign_in_default = false;
+    if on_loopback(listen) && !user_access_configured(&snapshot.settings.unex) {
+        match first_sign_in(&settings, &snapshot) {
+            FirstSignIn::Chief(subject) => {
+                eprintln!(
+                    "universal-exports: sign-in is the host's own accounts, and {subject} \
+                     (the account running the gateway) is chief"
+                );
+                if !host_chiefs.contains(&subject) {
+                    host_chiefs.push(subject);
+                }
+                sign_in_default = true;
+            }
+            FirstSignIn::NoChief(why) => {
+                eprintln!(
+                    "universal-exports: sign-in is the host's own accounts; nobody is chief: {why}; \
+                     set [unex.access] chief in ai6.cfg"
+                );
+                sign_in_default = true;
+            }
+            FirstSignIn::NoLibrary(why) => eprintln!(
+                "universal-exports: no sign-in: the library of the host's own accounts \
+                 ({SYSTEM_PROVIDER}) was not found beside the program or in <program>/../lib/ai6 \
+                 ({why}); name [unex.plugins] paths or an authenticator"
+            ),
+        }
+    }
+    if sign_in_default {
+        default_sign_in(&mut snapshot.settings.unex, listen);
+    }
     let record = snapshot.settings.unex.clone();
     record
         .limits()
@@ -417,7 +456,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         .map_err(|error| format!("unex.{error}"))?;
     let config = GatewayConfig::new(
         public_origin,
-        station_token.as_str().to_owned(),
+        station_token,
         GatewayLimits::from(&record.gateway),
         record.gateway.attach_token_ttl.0,
         record.gateway.write_lease_ttl.0,
@@ -439,13 +478,11 @@ async fn run(cli: Cli) -> Result<(), String> {
     // The Registry opens with the defaults and takes the `registry` record, now and at each poll.
     snapshot.settings.registry.apply_to(registry.as_ref());
     let followed_registry = registry.clone();
-    let host_chiefs = settings.located.value.unex.access.chief.clone();
     check_host_chiefs(&host_chiefs)?;
     let live = Arc::new(
         LiveAccess::new(provider.clone(), host_chiefs, record.authorizer.clone())
             .map_err(|error| format!("user access configuration failed: {error}"))?,
     );
-    let mut snapshot = snapshot;
     if user_access_configured(&record) {
         let seeded = {
             let (live, snapshot) = (live.clone(), snapshot.clone());
@@ -459,6 +496,9 @@ async fn run(cli: Cli) -> Result<(), String> {
             snapshot = provider
                 .load_degraded("")
                 .map_err(|error| format!("the configuration provider: {error}"))?;
+            if sign_in_default {
+                default_sign_in(&mut snapshot.settings.unex, listen);
+            }
         }
     }
     live.apply(&snapshot);
@@ -588,7 +628,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     // was closed above, before it is read.
     let keys = {
         let secrets = GatewaySecrets::new(&settings, &snapshot);
-        hold_gateway_keys(&secrets, &settings, &key_settings)?
+        hold_gateway_keys(&secrets, &settings, &key_settings, first_start)?
     };
     // Every gateway sharing the Registry holds this key; the first to start makes it.
     if let Some(directory) = relay_key_path.parent() {
@@ -922,17 +962,27 @@ fn make_keys(cli: &Cli) -> Result<ExitCode, String> {
     })
 }
 
-/// Reads each key, or stops: a key the gateway does not find is never made at start, whether
-/// `ai6.cfg` names it (`config make-keys` makes that) or not.
+/// Reads each key, or stops: a key the gateway does not find is not made at start, whether
+/// `ai6.cfg` names it (`config make-keys` makes that) or not. A loopback first start, which has no
+/// `[unex] station_token` either, passes `make` and has each made, owner-only.
 fn hold_gateway_keys(
     secrets: &dyn universal_exports::gateway_keys::KeySecrets,
     settings: &Settings,
     keys: &GatewayKeySettings,
+    make: bool,
 ) -> Result<GatewayKeys, String> {
     use cabuya::auth::Method;
     use universal_exports::gateway_keys::{link_key, pages_key};
+    // A first start keeps each key at the place it would be read from, so the next start finds it.
+    let kept = |key: &ai6::bootstrap::GatewayKey| {
+        if make {
+            ai6::bootstrap::GatewayKey::named(key.reference.clone())
+        } else {
+            key.clone()
+        }
+    };
     let hold_link = |setting: &str, key: &ai6::bootstrap::GatewayKey| {
-        Ok::<_, String>(link_key(secrets, setting, key, Method::DEFAULT, false)?.key)
+        Ok::<_, String>(link_key(secrets, setting, &kept(key), Method::DEFAULT, make)?.key)
     };
     let agent_link = hold_link("[unex] agent_link_identity", &keys.agent_link)?;
     let browser_link = hold_link("[unex] browser_link_identity", &keys.browser_link)?;
@@ -940,7 +990,7 @@ fn hold_gateway_keys(
         Some(_) => Some(hold_link("[unex.liaison] identity", &keys.liaison)?),
         None => None,
     };
-    let pages = pages_key(secrets, "[unex] pages_key", &keys.pages, false)?.key;
+    let pages = pages_key(secrets, "[unex] pages_key", &kept(&keys.pages), make)?.key;
     Ok(GatewayKeys {
         agent_link,
         browser_link,
@@ -2001,6 +2051,127 @@ fn check_host_chiefs(chiefs: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+
+/// Whether `listen` is a loopback address: where a gateway with none of its keys may make them
+/// for itself, since only this host reaches it.
+fn on_loopback(listen: std::net::SocketAddr) -> bool {
+    listen.ip().is_loopback()
+}
+
+/// The public origin: `[unex] public_origin`, else on loopback `http://<listen>` (`https` when
+/// the gateway has TLS of its own). Beyond loopback it is required.
+fn gateway_origin(
+    settings: &Settings,
+    listen: std::net::SocketAddr,
+    own_tls: bool,
+) -> Result<String, String> {
+    match &settings.located.value.unex.public_origin {
+        Some(origin) => Ok(origin.clone()),
+        None if on_loopback(listen) => {
+            let origin = ai6::bootstrap::local_token::loopback_origin(listen);
+            Ok(if own_tls {
+                origin.replacen("http://", "https://", 1)
+            } else {
+                origin
+            })
+        }
+        None => Err("[unex] public_origin is required (ai6.cfg or --public-origin)".to_owned()),
+    }
+}
+
+/// The Stations' token: `[unex] station_token`, else on loopback the one kept in the state
+/// directory, made there (owner-only) when `make` and there is none. `None` only when `make` is
+/// false and none is kept yet. Beyond loopback it is required.
+fn gateway_station_token(
+    settings: &Settings,
+    listen: std::net::SocketAddr,
+    make: bool,
+) -> Result<Option<String>, String> {
+    if let Some(token) = &settings.located.value.unex.station_token {
+        let token = token
+            .read()
+            .map_err(|error| format!("[unex] station_token: {error}"))?;
+        return Ok(Some(token.as_str().to_owned()));
+    }
+    if !on_loopback(listen) {
+        return Err("[unex] station_token is required in ai6.cfg".to_owned());
+    }
+    let state_dir = settings
+        .located
+        .unex_state_dir()
+        .map_err(|error| error.to_string())?;
+    if make {
+        ai6::bootstrap::local_token::open_or_create_station_token(&state_dir)
+            .map(|token| Some(token.as_str().to_owned()))
+    } else {
+        ai6::bootstrap::local_token::read_station_token(&state_dir)
+            .map(|token| token.map(|token| token.as_str().to_owned()))
+    }
+}
+
+/// The provider that signs people in when none is configured: the host's own accounts.
+const SYSTEM_PROVIDER: &str = "coqui_access_system";
+
+/// Makes the host's own accounts the sign-in on a loopback gateway whose `unex` record names no
+/// way in. Answers whether it did; a record that names any is left as it is.
+fn default_sign_in(record: &mut UnexRecord, listen: std::net::SocketAddr) -> bool {
+    if !on_loopback(listen) || user_access_configured(record) {
+        return false;
+    }
+    record.authenticators = vec![ai6::SignInProvider::new(SYSTEM_PROVIDER)];
+    record.directory = Some(SYSTEM_PROVIDER.to_owned());
+    true
+}
+
+/// The name of the account this process runs as, as the other `ai6` commands take it.
+fn os_account() -> Option<String> {
+    std::env::var("USER")
+        .or_else(|_| std::env::var("USERNAME"))
+        .ok()
+        .filter(|name| !name.is_empty())
+}
+
+/// `person:<id>` for the account `name` in `directory`: the subject the directory knows it by.
+fn account_subject(directory: &dyn Directory, name: &str) -> Result<Option<String>, String> {
+    directory
+        .lookup(ai6::Lookup {
+            by: "name".to_owned(),
+            value: name.to_owned(),
+            ..Default::default()
+        })
+        .map(|found| found.map(|person| format!("person:{}", person.id)))
+        .map_err(|error| error.to_string())
+}
+
+/// What a loopback first start does with the host's own accounts.
+enum FirstSignIn {
+    /// The account that runs the gateway is chief.
+    Chief(String),
+    /// Sign-in is the host's accounts, and nobody is chief: no account name, or the directory
+    /// does not know it.
+    NoChief(String),
+    /// The library of the host's accounts was not found: no sign-in.
+    NoLibrary(String),
+}
+
+/// Loads the provider libraries and finds the subject of the OS account running the gateway.
+fn first_sign_in(settings: &Settings, snapshot: &ai6::ConfigSnapshot) -> FirstSignIn {
+    let plugins =
+        plugin_policy(settings, snapshot).scan(&settings.located.value.unex.plugins.scan_paths());
+    let directory = match plugins.directory(SYSTEM_PROVIDER, None) {
+        Ok(directory) => directory,
+        Err(error) => return FirstSignIn::NoLibrary(error.to_string()),
+    };
+    let Some(name) = os_account() else {
+        return FirstSignIn::NoChief("no USER or USERNAME names the account running it".to_owned());
+    };
+    match account_subject(directory.as_ref(), &name) {
+        Ok(Some(subject)) => FirstSignIn::Chief(subject),
+        Ok(None) => FirstSignIn::NoChief(format!("the host's accounts do not admit {name}")),
+        Err(error) => FirstSignIn::NoChief(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2357,5 +2528,138 @@ assistant_agent = \"second\"
         let findings = policy.judge_facts(&facts).unwrap();
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].key, "unex.inline_credentials");
+    }
+
+    fn loopback() -> std::net::SocketAddr {
+        "127.0.0.1:7082".parse().unwrap()
+    }
+
+    fn keyless(state: &std::path::Path) -> Settings {
+        let mut settings = Settings {
+            located: ai6::bootstrap::Located::default(),
+        };
+        settings.located.value.unex.state_dir = Some(state.to_path_buf());
+        settings
+    }
+
+    #[test]
+    fn a_loopback_gateway_with_no_keys_takes_its_origin_from_its_listener() {
+        let state = tempfile::tempdir().unwrap();
+        let settings = keyless(state.path());
+        assert_eq!(
+            gateway_origin(&settings, loopback(), false).unwrap(),
+            "http://127.0.0.1:7082"
+        );
+        assert_eq!(
+            gateway_origin(&settings, loopback(), true).unwrap(),
+            "https://127.0.0.1:7082"
+        );
+        let mut named = keyless(state.path());
+        named.located.value.unex.public_origin = Some("https://ai6.example".to_owned());
+        assert_eq!(
+            gateway_origin(&named, loopback(), false).unwrap(),
+            "https://ai6.example"
+        );
+    }
+
+    #[test]
+    fn a_listen_beyond_loopback_with_no_keys_is_refused_and_makes_nothing() {
+        let state = tempfile::tempdir().unwrap();
+        let settings = keyless(state.path());
+        let beyond: std::net::SocketAddr = "10.1.2.3:7082".parse().unwrap();
+        let origin = gateway_origin(&settings, beyond, true).unwrap_err();
+        assert!(origin.contains("[unex] public_origin is required"), "{origin}");
+        let token = gateway_station_token(&settings, beyond, true).unwrap_err();
+        assert!(token.contains("[unex] station_token is required"), "{token}");
+        assert!(
+            ai6::bootstrap::local_token::read_station_token(state.path())
+                .unwrap()
+                .is_none(),
+            "no token was made"
+        );
+        assert!(!default_sign_in(
+            &mut UnexRecord::default(),
+            beyond
+        ));
+    }
+
+    #[test]
+    fn the_token_a_loopback_gateway_makes_is_for_its_owner_alone_and_is_made_once() {
+        let state = tempfile::tempdir().unwrap();
+        let settings = keyless(state.path());
+        assert_eq!(
+            gateway_station_token(&settings, loopback(), false).unwrap(),
+            None,
+            "a check changes nothing"
+        );
+        assert!(!state.path().join("station-token").exists());
+        let made = gateway_station_token(&settings, loopback(), true)
+            .unwrap()
+            .unwrap();
+        assert!(made.len() >= 32, "as long as the gateway's floor");
+        let path = ai6::bootstrap::local_token::station_token_path(state.path());
+        assert!(ai6::private_file::is_owner_only(&path).unwrap());
+        assert_eq!(
+            gateway_station_token(&settings, loopback(), true)
+                .unwrap()
+                .unwrap(),
+            made
+        );
+    }
+
+    #[test]
+    fn a_named_token_is_never_replaced_by_a_made_one() {
+        let state = tempfile::tempdir().unwrap();
+        let mut settings = keyless(state.path());
+        let named = state.path().join("named");
+        std::fs::write(&named, "named-token-of-more-than-32-bytes-for-it").unwrap();
+        settings.located.value.unex.station_token = Some(ai6::bootstrap::SecretRef::file(
+            named.display().to_string(),
+        ));
+        assert_eq!(
+            gateway_station_token(&settings, loopback(), true)
+                .unwrap()
+                .unwrap(),
+            "named-token-of-more-than-32-bytes-for-it"
+        );
+        assert!(!state.path().join("station-token").exists());
+    }
+
+    #[test]
+    fn the_host_s_accounts_sign_in_a_loopback_gateway_that_names_no_way_in() {
+        let mut record = UnexRecord::default();
+        assert!(default_sign_in(&mut record, loopback()));
+        assert_eq!(record.authenticators.len(), 1);
+        assert_eq!(record.authenticators[0].provider, SYSTEM_PROVIDER);
+        assert_eq!(record.directory.as_deref(), Some(SYSTEM_PROVIDER));
+        let mut named = UnexRecord::default();
+        named.proxy_user_header = Some("x-user".to_owned());
+        assert!(!default_sign_in(&mut named, loopback()));
+        assert!(named.authenticators.is_empty());
+    }
+
+    struct Accounts;
+
+    impl Directory for Accounts {
+        fn lookup(
+            &self,
+            lookup: ai6::Lookup,
+        ) -> Result<Option<ai6::Person>, ai6::guatiao::library::ProviderError> {
+            Ok((lookup.by == "name" && lookup.value == "ada").then(|| ai6::Person {
+                id: "1000".to_owned(),
+                name: "ada".to_owned(),
+                ..Default::default()
+            }))
+        }
+    }
+
+    #[test]
+    fn the_account_running_the_gateway_is_chief_by_the_id_its_directory_knows_it_by() {
+        assert_eq!(
+            account_subject(&Accounts, "ada").unwrap().as_deref(),
+            Some("person:1000")
+        );
+        assert_eq!(account_subject(&Accounts, "grace").unwrap(), None);
+        assert!(check_host_chiefs(&["person:1000".to_owned()]).is_ok());
     }
 }

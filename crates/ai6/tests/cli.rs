@@ -1631,6 +1631,25 @@ fn config_check_passes_a_station_kept_by_the_template() {
 }
 
 #[test]
+fn config_check_reports_an_unknown_bootstrap_key_as_serve_does_and_still_passes() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "id = \"hq-1\"\nnot_a_key = 1\n");
+    write_charges(dir.path(), M_AND_TEMPLATE);
+    let output = ai6()
+        .args(["config", "check", "--config"])
+        .arg(&file)
+        .output()
+        .expect("the AI6 command should start");
+    let said = String::from_utf8_lossy(&output.stdout);
+    let refused = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{said}{refused}");
+    assert!(
+        said.contains("starting degraded") && said.contains("not_a_key"),
+        "{said}"
+    );
+}
+
+#[test]
 fn config_check_names_what_a_station_on_this_build_would_leave_out_and_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let file = bootstrap(dir.path(), "");

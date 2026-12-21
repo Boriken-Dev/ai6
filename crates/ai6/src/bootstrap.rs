@@ -18,6 +18,7 @@
 //! relative to the file's directory. Secrets are [`SecretRef`]s, never values the file must hold.
 
 pub mod format;
+pub mod local_token;
 pub mod oo;
 pub mod public;
 
@@ -724,15 +725,17 @@ pub struct UnexSettings {
     #[schema(title = "Operator CLI client certificate")]
     pub client_cert: Option<String>,
     /// The credential of the Station channel: a Station publishes with it, and Universal Exports
-    /// accepts it. `ai6ctl` never reads it. Default: none; a Station publishes nothing, and
-    /// `universal-exports` refuses to start.
+    /// accepts it. `ai6ctl` never reads it. Default: none. A gateway that listens on loopback
+    /// then makes one in its state directory, for its owner alone, and a Station of the same user
+    /// on the host reads it from there; a Station elsewhere publishes nothing, and a gateway
+    /// beyond loopback refuses to start.
     #[schema(title = "Station channel credential", sensitive)]
     pub station_token: Option<SecretRef>,
     /// The loopback address it listens on, behind the HTTPS reverse proxy. Default: 127.0.0.1:7082.
     #[schema(title = "Gateway listener")]
     pub listen: Option<SocketAddr>,
-    /// The public HTTPS origin browsers reach it at. Default: none; `universal-exports` refuses
-    /// to start.
+    /// The public HTTPS origin browsers reach it at. Default: `http://` and the listener's address
+    /// on loopback; `universal-exports` beyond loopback refuses to start without it.
     #[schema(title = "Public origin", format = "uri")]
     pub public_origin: Option<String>,
     /// What a trusted reverse proxy sends in `X-AI6-Proxy-Secret`, when it asserts who is

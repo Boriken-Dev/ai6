@@ -599,7 +599,15 @@ impl GatewayConfig {
     ) -> Result<Self, GatewayError> {
         let public_origin = public_origin.into();
         let station_token = station_token.into();
-        let authority = public_origin.strip_prefix("https://").unwrap_or_default();
+        let authority = public_origin
+            .strip_prefix("https://")
+            .or_else(|| {
+                // A gateway reached on its own loopback address, with no HTTPS in front of it.
+                public_origin
+                    .strip_prefix("http://")
+                    .filter(|authority| is_loopback_authority(authority))
+            })
+            .unwrap_or_default();
         let retained_bytes = limits.scrollback_events.checked_mul(limits.max_frame_bytes);
         let fanout_bytes = limits.fanout_capacity.checked_mul(limits.max_frame_bytes);
         let input_bytes = limits
@@ -8036,10 +8044,30 @@ fn origin_check(gateway: &Gateway, headers: &HeaderMap) -> Result<(), LoginCheck
     let forwarded_proto = headers
         .get("x-forwarded-proto")
         .and_then(|value| value.to_str().ok());
-    if forwarded_proto != Some("https") {
+    // A loopback origin is plain HTTP, reached with no proxy to say otherwise.
+    let wanted = if gateway.public_origin().starts_with("http://") {
+        [None, Some("http")]
+    } else {
+        [Some("https"), Some("https")]
+    };
+    if !wanted.contains(&forwarded_proto) {
         return Err(LoginCheck::ForwardedProto);
     }
     Ok(())
+}
+
+/// Whether `authority` (host and optional port of an origin) is this machine: `localhost` or a
+/// loopback address.
+fn is_loopback_authority(authority: &str) -> bool {
+    let host = match authority.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    !authority.contains(['/', '?', '#', '@'])
+        && (host == "localhost"
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback()))
 }
 
 /// Writes one journal line for a refused login, naming the check and nothing the request sent.
@@ -10353,6 +10381,36 @@ mod tests {
         assert!((after.expires_at() - (now + 1_800.0)).abs() < 5.0);
     }
 
+    #[test]
+    fn a_loopback_origin_may_be_plain_http_and_no_other_may() {
+        let make = |origin: &str| {
+            GatewayConfig::new(
+                origin,
+                "m-token-that-is-long-enough-for-testing",
+                test_limits(),
+                Duration::from_secs(30),
+                Duration::from_secs(30),
+            )
+        };
+        for kept in [
+            "http://127.0.0.1:7082",
+            "http://localhost:7082",
+            "http://[::1]:7082",
+            "https://ai6.example",
+        ] {
+            assert!(make(kept).is_ok(), "{kept}");
+        }
+        for refused in [
+            "http://ai6.example",
+            "http://10.1.2.3:7082",
+            "http://127.0.0.1.example",
+            "http://127.0.0.1@ai6.example",
+            "ftp://localhost",
+        ] {
+            assert!(make(refused).is_err(), "{refused}");
+        }
+    }
+
     #[tokio::test]
     async fn a_resume_needs_the_public_origin() {
         let signing = Signing::new(|_| {}).await;
@@ -12531,7 +12589,7 @@ mod tests {
         );
         assert!(
             GatewayConfig::new(
-                "http://localhost",
+                "http://ai6.example",
                 "m-token-that-is-long-enough-for-testing",
                 test_limits(),
                 Duration::from_secs(1),

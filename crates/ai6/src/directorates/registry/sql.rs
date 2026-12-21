@@ -458,6 +458,17 @@ mod tests {
     use crate::directorates::registry::backend::*;
     use crate::directorates::registry::suite;
 
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_sqlite_file_in_a_directory_that_is_not_there_yet_is_opened_and_makes_it() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("config").join("ai6").join("ai6.db");
+        let location = format!("sqlite:{}", file.display());
+        SqlOptions::default().open_sql_registry(&location).unwrap();
+        assert!(file.is_file());
+        SqlOptions::default().open_sql_config(&location).unwrap();
+    }
+
     #[test]
     fn a_password_never_reaches_a_message_and_sql_tls_is_classified() {
         use crate::directorates::m::policies::views::SqlTls;

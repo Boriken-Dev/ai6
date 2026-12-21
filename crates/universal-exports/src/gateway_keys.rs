@@ -197,7 +197,13 @@ pub fn pages_key(
 ) -> Result<HeldKey<PagesKey>, String> {
     if let (false, Some(path)) = (key.named, key.file()) {
         return match std::fs::read(&path) {
+            // 32 raw bytes, or the base64 text a loopback first start keeps there.
             Ok(bytes) => PagesKey::from_bytes(&bytes)
+                .or_else(|raw| {
+                    std::str::from_utf8(&bytes)
+                        .map_err(|_| raw.clone())
+                        .and_then(|text| PagesKey::parse(text.trim()).map_err(|_| raw))
+                })
                 .map(|key| HeldKey { key, made: false })
                 .map_err(|error| format!("{setting}: {}: {error}", path.display())),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Err(not_named(setting, key)),
