@@ -3426,15 +3426,10 @@ fn publish_station_check_in(state: &DaemonState) {
         ("os".to_owned(), std::env::consts::OS.to_owned()),
     ]);
     labels.extend(state.station.labels.clone());
-    let operations = state
-        .roster
-        .operations()
-        .filter(|operation| {
+    let operations =
+        crate::directorates::m::placement::present_checkouts(&state.roster, |operation| {
             local_theater_of(&state.station.theaters, operation).is_some()
-                && operation.path.as_ref().is_some_and(|path| path.is_dir())
-        })
-        .map(|operation| operation.id.clone())
-        .collect::<Vec<_>>();
+        });
     // Every Operation this Station may place a Mission of: its `stations` list admits it and
     // any Theater it is bound to is one of this Station's. `operations` above is narrower (a
     // checkout here) and placement reads it as such.

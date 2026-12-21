@@ -153,6 +153,10 @@ enum OperationsCommand {
         /// Also show the resolved definition and where each key comes from.
         #[arg(long)]
         effective: bool,
+        /// With --effective: the checkout path this Station reads for the Operation (its
+        /// `[ops] paths` and `base` applied).
+        #[arg(long, requires = "effective")]
+        station: Option<String>,
     },
 }
 
@@ -2838,6 +2842,7 @@ async fn run() -> Result<(), String> {
                 Some(OperationsCommand::Show {
                     operation,
                     effective,
+                    station,
                 }) => {
                     let access = profile
                         .operations
@@ -2857,6 +2862,9 @@ async fn run() -> Result<(), String> {
                                 "Universal Exports URL cannot contain path segments".to_owned()
                             })?
                             .extend(["v1", "user", "roster", "operation", &operation, "effective"]);
+                        if let Some(station) = &station {
+                            url.query_pairs_mut().append_pair("station", station);
+                        }
                         let effective: EffectiveOperation = send(
                             client.get(url).bearer_auth(&token),
                             "roster.read on config:roster",
@@ -6366,6 +6374,9 @@ struct EffectiveOperation {
     inherit: bool,
     definition: ai6::StoredRecord,
     origins: std::collections::BTreeMap<String, String>,
+    /// The checkout path the asked Station reads; absent without `--station`.
+    #[serde(default)]
+    checkout: Option<String>,
     /// What an exposed Run is held to, once the preset is applied; absent from an older gateway.
     #[serde(default)]
     exposure_restrictions: Option<Vec<ai6::Restriction>>,
@@ -6420,6 +6431,9 @@ fn exposure_line(effective: &EffectiveOperation) -> Option<String> {
 fn print_effective(effective: &EffectiveOperation) {
     println!("lineage\t{}", effective.lineage.join(" > "));
     println!("inherit\t{}", effective.inherit);
+    if let Some(checkout) = &effective.checkout {
+        println!("checkout\t{}", plain(checkout));
+    }
     if let Some(line) = exposure_line(effective) {
         println!("{line}");
     }
@@ -6871,6 +6885,36 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(exposure_line(&older), None, "an older gateway says nothing");
+    }
+
+    #[test]
+    fn the_effective_view_for_a_station_names_the_checkout_that_station_reads() {
+        let parsed = Cli::try_parse_from([
+            "ai6ctl",
+            "operations",
+            "show",
+            "G",
+            "--effective",
+            "--station",
+            "win",
+        ])
+        .unwrap();
+        assert!(matches!(
+            parsed.command,
+            Command::Operations {
+                command: Some(OperationsCommand::Show { station: Some(ref station), .. })
+            } if station == "win"
+        ));
+        assert!(
+            Cli::try_parse_from(["ai6ctl", "operations", "show", "G", "--station", "win"]).is_err(),
+            "a Station needs --effective"
+        );
+        let effective: EffectiveOperation = serde_json::from_value(serde_json::json!({
+            "operation_id": "G", "lineage": [], "inherit": true, "definition": {},
+            "origins": {}, "checkout": "D:/work/g"
+        }))
+        .unwrap();
+        assert_eq!(effective.checkout.as_deref(), Some("D:/work/g"));
     }
 
     #[test]

@@ -862,6 +862,13 @@ pub struct StationOps {
     /// and a relative path is the Station's working directory's.
     #[schema(title = "Operations directory")]
     pub base: Option<String>,
+    /// Where this Station keeps the checkout of an Operation, by Operation: replaces the
+    /// Operation's own `path` on this Station, so one Operation serves hosts whose path
+    /// conventions differ and no one absolute path names the checkout on all of them. A relative
+    /// path is rooted at `base`. Default: none, the Operation's `path` is used.
+    #[schema(title = "Checkout paths")]
+    #[map(default)]
+    pub paths: BTreeMap<String, String>,
 }
 
 impl StationRuntime {
@@ -916,6 +923,16 @@ impl StationRuntime {
             .is_some_and(|base| base.trim().is_empty())
         {
             return Err("station.ops.base: a directory, or leave it out".to_owned());
+        }
+        if let Some((operation, _)) = self
+            .ops
+            .paths
+            .iter()
+            .find(|(operation, path)| operation.trim().is_empty() || path.trim().is_empty())
+        {
+            return Err(format!(
+                "station.ops.paths: an Operation and a directory each, or leave {operation:?} out"
+            ));
         }
         self.limits().validate()
     }
@@ -2495,6 +2512,7 @@ pub(crate) fn assemble(
         }
         None => StationRuntime::default(),
     };
+    roster.map_operation_paths(&station.ops.paths);
     if let Some(base) = station.ops.base.as_deref() {
         roster.rebase_operations(Path::new(base));
     }

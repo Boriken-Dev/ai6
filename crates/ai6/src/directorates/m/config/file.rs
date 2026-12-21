@@ -1193,4 +1193,58 @@ base = \" \"
                 .contains("ops.base")
         );
     }
+
+    #[test]
+    fn a_stations_ops_paths_map_an_operation_for_that_station_only() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join("shared").join("g");
+        let mine = root.path().join("mine").join("g");
+        write(
+            root.path(),
+            "operations.toml",
+            &format!("[operation.G]\npath = {:?}\n", shared.to_string_lossy()),
+        );
+        let station = root.path().join("stations").join("win");
+        write(
+            &station,
+            "station.toml",
+            &format!(
+                "[ops]\nbase = {:?}\n[ops.paths]\nG = {:?}\n",
+                root.path().join("base").to_string_lossy(),
+                mine.to_string_lossy()
+            ),
+        );
+        let provider = FileProvider::new(root.path());
+        let path = |station: &str| {
+            let roster = provider.load(station).unwrap().roster;
+            roster.operation("G").unwrap().path.clone().unwrap()
+        };
+        assert_eq!(path("win"), mine);
+        assert_eq!(path("other"), shared);
+
+        // What reads the Operation's path on that Station reads the mapped one: its safe house's
+        // source and the Agents of its `.ai6` directory.
+        std::fs::create_dir_all(mine.join(".git")).unwrap();
+        write(
+            &mine.join(".ai6"),
+            "agents.toml",
+            "[agent.mapped]\nhandler = \"h\"\nclearance = \"desk\"\n",
+        );
+        let reads = |station: &str| {
+            let roster = provider.load(station).unwrap().roster;
+            let house = roster.operation("G").unwrap().safe_house_provider();
+            (house, roster.agent(Some("G"), "mapped").is_ok())
+        };
+        assert_eq!(reads("win"), (Some("git".to_owned()), true));
+        assert_eq!(reads("other"), (None, false));
+
+        write(&station, "station.toml", "[ops.paths]\nG = \" \"\n");
+        assert!(
+            provider
+                .load("win")
+                .unwrap_err()
+                .to_string()
+                .contains("ops.paths")
+        );
+    }
 }

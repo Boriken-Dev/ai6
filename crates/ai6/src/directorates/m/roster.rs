@@ -1828,6 +1828,19 @@ impl Roster {
         Ok(agents.into_values().collect())
     }
 
+    /// Replaces the `path` of each Operation `paths` names with the one that Station keeps its
+    /// checkout at, as the `station` record's `[ops] paths` says; apply it before
+    /// [`rebase_operations`](Self::rebase_operations), which roots a relative one. A key naming
+    /// no Operation of the roster is left alone: the roster is shared, a Station's list may
+    /// name an Operation another roster edit has not reached.
+    pub fn map_operation_paths(&mut self, paths: &BTreeMap<String, String>) {
+        for (id, path) in paths {
+            if let Some(operation) = self.operations.get_mut(id) {
+                operation.path = Some(PathBuf::from(path));
+            }
+        }
+    }
+
     /// Reads every Operation's relative `path`, `config` and `workspace.source` from `base`
     /// instead of the working directory, as one Station's `[ops] base` says. A path with a root
     /// or a drive is kept as written.
@@ -4252,6 +4265,51 @@ handler = \"h\"
         assert_eq!(built.operation("G"), from_files.operation("G"));
         assert_eq!(built.agent(None, "007"), from_files.agent(None, "007"));
         assert_eq!(built.cover("covert").unwrap().name(), "covert");
+    }
+
+    #[test]
+    fn a_station_mapping_replaces_an_absolute_operation_path() {
+        let here = std::env::temp_dir();
+        let build = || {
+            let mut shared = Operation::new("G");
+            shared.path = Some(here.join("elsewhere").join("g"));
+            let mut relative = Operation::new("H");
+            relative.path = Some(PathBuf::from("h"));
+            let mut unmapped = Operation::new("J");
+            unmapped.path = Some(here.join("j"));
+            Roster::builder()
+                .operation(shared)
+                .operation(relative)
+                .operation(unmapped)
+                .build()
+                .unwrap()
+        };
+        let mapping = BTreeMap::from([
+            (
+                "G".to_owned(),
+                here.join("mine").to_string_lossy().into_owned(),
+            ),
+            ("H".to_owned(), "checkouts/h".to_owned()),
+            ("Z".to_owned(), "names/no/operation".to_owned()),
+        ]);
+        let path = |roster: &Roster, id: &str| roster.operation(id).unwrap().path.clone().unwrap();
+
+        let mut roster = build();
+        roster.map_operation_paths(&mapping);
+        assert_eq!(path(&roster, "G"), here.join("mine"));
+        assert_eq!(
+            path(&roster, "J"),
+            here.join("j"),
+            "an unmapped Operation is unchanged"
+        );
+
+        // `base` roots a mapped relative path, and leaves a mapped absolute one as written.
+        roster.rebase_operations(&here.join("base"));
+        assert_eq!(path(&roster, "G"), here.join("mine"));
+        assert_eq!(path(&roster, "H"), here.join("base").join("checkouts/h"));
+
+        let untouched = build();
+        assert_eq!(path(&untouched, "G"), here.join("elsewhere").join("g"));
     }
 
     #[test]

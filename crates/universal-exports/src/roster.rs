@@ -65,6 +65,14 @@ pub struct RosterRecords {
 pub struct EffectiveOperation {
     /// Operation codename.
     pub operation_id: String,
+    /// The Station the view was asked for; its `[ops]` mapping and base are applied to
+    /// `checkout`. Absent when none was asked for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub station: Option<String>,
+    /// The checkout path that Station reads: the Operation's `path` after its `[ops] paths`
+    /// and `base`. Absent when no Station was asked for or the Operation has no `path`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<String>,
     /// The Operations it is subordinate to, nearest first.
     pub lineage: Vec<String>,
     /// Whether it takes policy from its ancestors.
@@ -892,6 +900,7 @@ pub(crate) async fn effective(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(id): Path<String>,
+    Query(scoped): Query<Scoped>,
 ) -> Result<Json<EffectiveOperation>, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     checked_key(&id, gateway.config.unex().text.roster_key_bytes)?;
@@ -899,8 +908,13 @@ pub(crate) async fn effective(
     {
         return Err(ApiError::forbidden());
     }
+    let station = scoped.station.filter(|station| !station.is_empty());
+    if let Some(station) = &station {
+        checked_key(station, gateway.config.unex().text.roster_key_bytes)?;
+    }
     let source = source(&gateway)?;
-    let snapshot = tokio::task::spawn_blocking(move || source.load(""))
+    let scope = station.clone().unwrap_or_default();
+    let snapshot = tokio::task::spawn_blocking(move || source.load(&scope))
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::unavailable())?;
@@ -909,6 +923,11 @@ pub(crate) async fn effective(
         .operation(&id)
         .map_err(|_| ApiError::not_found())?;
     Ok(Json(EffectiveOperation {
+        checkout: station
+            .as_ref()
+            .and(operation.path.as_ref())
+            .map(|path| path.to_string_lossy().into_owned()),
+        station,
         operation_id: operation.id.clone(),
         lineage: snapshot
             .roster

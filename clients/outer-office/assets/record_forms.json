@@ -15442,12 +15442,23 @@
               ],
               "title": "Operations directory",
               "description": "The directory this Station reads an Operation's relative `path`, `config` and `workspace.source` from, so one Operation record serves Stations whose file systems differ (a Windows outstation, a Linux server). An absolute path is kept as written. Default: none, and a relative path is the Station's working directory's."
+            },
+            "paths": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "title": "Checkout paths",
+              "description": "Where this Station keeps the checkout of an Operation, by Operation: replaces the Operation's own `path` on this Station, so one Operation serves hosts whose path conventions differ and no one absolute path names the checkout on all of them. A relative path is rooted at `base`. Default: none, the Operation's `path` is used.",
+              "default": {}
             }
           },
           "additionalProperties": false,
           "title": "Where this Station keeps Operations",
           "description": "`[ops]`: where this Station keeps Operations.",
-          "default": {}
+          "default": {
+            "paths": {}
+          }
         },
         "partial_line_bytes": {
           "anyOf": [

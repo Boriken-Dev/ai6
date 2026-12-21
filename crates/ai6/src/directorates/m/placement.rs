@@ -359,6 +359,22 @@ impl ResourceLimits {
     }
 }
 
+/// The Operations of `roster` this Station has a checkout of: those whose `path` is a directory
+/// here and that `runs_here` says the Station's own host runs. The roster is the Station's own
+/// (its `[ops]` mapping and base already applied), so each path is the one that Station uses.
+pub fn present_checkouts(
+    roster: &Roster,
+    runs_here: impl Fn(&crate::directorates::m::roster::Operation) -> bool,
+) -> Vec<String> {
+    roster
+        .operations()
+        .filter(|operation| {
+            runs_here(operation) && operation.path.as_ref().is_some_and(|path| path.is_dir())
+        })
+        .map(|operation| operation.id.clone())
+        .collect()
+}
+
 /// What a Station last checked in, reduced to what placement needs.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1384,6 +1400,33 @@ mod tests {
             reasons(&placement, "cpu"),
             ["labels do not satisfy station_labels: gpu=yes (has \"no\")"]
         );
+    }
+
+    #[test]
+    fn a_station_with_a_mapped_checkout_is_eligible() {
+        use crate::directorates::m::roster::Operation;
+        let checkout = tempfile::tempdir().unwrap();
+        let mut shared = Operation::new("G");
+        // The path another host's convention wrote: it is no directory here.
+        shared.path = Some(checkout.path().join("not-here").join("g"));
+        let build = || Roster::builder().operation(shared.clone()).build().unwrap();
+        let eligible = |roster: &Roster| {
+            let mut facts = station("mapped", 0);
+            facts.checkouts = present_checkouts(roster, |_| true);
+            let placement = place(&policy(), &PlacementRequest::default(), &[facts]);
+            (placement.choices.len(), reasons(&placement, "mapped"))
+        };
+
+        let (chosen, reasons) = eligible(&build());
+        assert_eq!(chosen, 0);
+        assert_eq!(reasons, ["this Station has no checkout of Operation \"G\""]);
+
+        let mut mapped = build();
+        mapped.map_operation_paths(&BTreeMap::from([(
+            "G".to_owned(),
+            checkout.path().to_string_lossy().into_owned(),
+        )]));
+        assert!(eligible(&mapped).0 > 0, "the mapped checkout is eligible");
     }
 
     #[test]
