@@ -482,7 +482,10 @@ A charge's tools are its scope's, and their rules are Station code:
   AI6 tracks closes itself when it clears.
 - **The Station charge's tools**, on a Station's charge: `station_report`, `file_report`,
   `tidy_safe_house`, `provision_theater`, `surrender_claim` and `answer_request`, each call checking
-  that this Station still runs the charge ([Stations](stations.md#chief-of-station)).
+  that this Station still runs the charge ([Stations](stations.md#chief-of-station)), and
+  `host_exec`, `host_read`, `host_write`, `host_list` and `host_terminal`, with which it acts on its
+  own host and on the Theaters it manages to keep them working
+  ([Stations](stations.md#the-station-charge-acts-on-its-host-and-its-theaters)).
 - **The Operation charge's tools**, on an Operation's charge: `operation_missions`, `mission_detail`,
   `deliverables`, `deliverable_probe`, `verify_mission`, `redispatch` and `propose_mission`
   ([below](#deciding-missions)), the read-only tools of [Reading the Operation](#reading-the-operation),

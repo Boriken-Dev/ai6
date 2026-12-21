@@ -7214,9 +7214,17 @@ when it asks for it, and the policy is read again at expiry. A request left expi
 `approval.expired.park` when told), and a person may still re-arm it. `re_ask` asks again at most `[approvals] re_asks` (3, a Limit compared by the profile: `default` accepts up to 3, `open` any) times, counted in `ApprovalRequest::re_asks`, then parks.
 A `merge`, `push` or `delete` step is compared with the Mission's links (`ActionScope::check_resource_link`; off with `check_issue_links`), and a `merge` with the tracker where it answers `Tracker::target`; a target the tracker could not be asked about is listed in the request's `unchecked`.
 Station tools: the Station's charge (`station:<id>`, kept by an Agent) lists `station_report`,
-`file_report`, `tidy_safe_house`, `provision_theater`, `surrender_claim` and `answer_request` on its
+`file_report`, `tidy_safe_house`, `provision_theater`, `surrender_claim`, `answer_request`, and `host_exec`,
+`host_read`, `host_write`, `host_list` and `host_terminal` on its
 endpoint (`head_of_station::Desk`); any other Run's endpoint has none, so a call is an MCP error.
 Every call checks again that this Station still runs the charge.
+The host tools act on `target` `local` (the Station's own host) or a Theater this Station manages (`Transports::theater`/`client`, the
+transport a Mission's Run reaches it by); any other target is `unknown target`. `Desk::host_act(target, &HostAct, reason, request)`
+judges the verb (`exec`, `read`, `write`, `list`, `terminal`) with `EffectivePolicy::judge_station_host(verb) -> RepairWay` (the facts
+`host.unattended` and `host.permitted`, `HostFacts::VERBS`; the `default` profile takes all five), files a `RepairRequest` (station = this Station, verb,
+args `target=<id>` then the words of the act, asked by `charge:station:<id>`) for a verb it holds, and writes `station.host.act` first
+(`node::act::Act::target`, `theater=<id>` in the record) for one that runs; `HostService::gate` is the one place that takes, holds or refuses.
+`host_terminal` takes `action` `open` (`argv`, `cwd?`), `send` (`input`), `read` or `close`: one open terminal per target.
 `station_report` answers JSON: `station`, `at`, `capacity`, `missions` not over (`mission`,
 `operation`, `agent`, `role`, `state`, `run`, `quiet_secs` (seconds its Run made no progress; absent
 while it waits on a person or has no Run here), `stalled`), `queue` (`waiting_here`: Missions this

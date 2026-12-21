@@ -437,6 +437,35 @@ ID that is not among the Station charge's controls from that Operation, so one t
 with in this turn, is refused and audited (`resources.answer_refused`), and nothing reaches the
 Operation's charge.
 
+### The Station charge acts on its host and its Theaters
+
+To keep its Station and the Theaters it manages working, the Station's charge has five tools, and
+only a Station's charge has them (M reaches other Stations' hosts instead, and each call checks again
+that this Station still runs the charge): `host_exec` (one command, never a shell line), `host_read`,
+`host_write` (replace a file or add to its end), `host_list` and `host_terminal`. Each takes a
+`target`: `local`, this Station's own host, or the ID of a Theater this Station manages, as
+`station_report` lists it. Any other target answers as unknown and nothing is asked of any host: a
+Theater of another Station is not one of its own.
+
+The tools reach a host the way a Mission's Run reaches its Theater, through the transport the Station
+holds for it (`agentic-host`'s sources, or another Station's node for a Theater whose `access` names
+a Station), so a command, a file or a terminal behaves as it does for a Run, as the account the
+Theater runs as; AI6 holds no exec, file or terminal code of its own. `host_terminal` is the nearest
+thing to a terminal a charge can drive from tool calls: one terminal is open per target, `open`
+starts a program on it, `send` types input, `read` reads what it printed since the last call and
+`close` ends it; each call answers the output and whether the program still runs.
+
+Every act is written to the audit log first as `station.host.act` with the actor
+`charge:station:<id>` (the command or path, a written file's size and SHA-256 but never its text, and
+`theater=<id>` for a Theater), and is refused when the record cannot be written. The profile in force
+judges each act by two facts, the way it judges a repair: `host.unattended` lists the verbs (`exec`,
+`read`, `write`, `list`, `terminal`) that run without a person, and `host.permitted` lists the verbs
+it allows at all. The `default` profile takes them all, since AI6 works and heals by default; a
+profile that holds `exec` files a request instead (the answer says `waiting`, with the rule that
+asked), a person decides it as they decide a repair, and the charge asks again with the request's ID
+and the same arguments, which runs it once. A verb outside `host.permitted` is refused, naming the
+profile, its layer and the rule.
+
 ### Safe-house hygiene: fixed limits
 
 Kept safe houses (the working directories of Missions that held work when they ended) grow
@@ -1023,7 +1052,7 @@ its own and likewise never in the Registry: it is what lets the link a Station d
 stream over that link is judged by that Station's own grants, so it runs nothing, reads nothing and
 is not told what the host offers. A Station that places a Theater on this host (`access = { station = ...
 }`) still needs the grant of [Theaters on another Station's host](#theaters-on-another-stations-host);
-nothing makes it by default.
+the gateway makes it when the Theater is configured, below.
 
 On the host, `ai6 theater grant PEER --allow info,exec [--fs-root DIR].. [--program NAME].. [--forward-connect RULE].. [--forward-listen RULE].. [--expires 2h]`
 adds a grant that needs no Registry (the way in for bootstrap and for a Station whose Registry is
@@ -1132,7 +1161,25 @@ the grant to make:
 $ ai6 theater grant sha256:… --allow info,fs.read,fs.write,exec,shell    # on the other Station's host
 ```
 
-or a grant to `station:<this Station>` through the gateway. A Station whose node publishes no
+or a grant to `station:<this Station>` through the gateway.
+
+**The gateway makes that grant when the Theater is configured.** Storing a `theater` record whose
+`access` names a Station's host (`PUT /v1/user/roster/theaters/{key}`) writes, for each Station that
+manages the Theater (the one it is scoped to, or every other Station in the Registry for a Theater of
+all of them), a grant on the host's node to `station:<that Station>`, signed with the gateway's
+`host-grants` key like any grant it makes. It holds the permissions of `[unex.gateway] theater_grant`
+(`info`, `fs.read`, `fs.write`, `exec` and `shell` by default) with file operations in
+`theater_grant_roots` (`/`). The person who stores the record must hold `station.host.grant` on the
+host's Station, and the policy in force judges the grant's permissions as it does a grant a person
+makes (`facts.grant.reaches`), refusing the write when a rule refuses; both are checked before
+anything is stored. Each grant is audited first (`station.host.grant`, naming the Theater), and
+storing the record again changes nothing. Removing the Theater, or storing it again with another
+host or none, takes the grants it made away (`station.host.revoke`). The answer's `changes` lists
+what was granted and taken away, or why a grant could not be written (the gateway holds no key to
+sign host documents, say), which leaves the record stored. A record written in a file, or
+stored through `POST /v1/user/roster/apply`, makes no grant: make it as above. The grant that lets
+Headquarters dial a Station that only dials (`forward.connect` on Headquarters's node) is still made
+with `ai6 theater grant` or through the gateway; Bohío has no rule for a held link to name. A Station whose node publishes no
 endpoint dials out (`[node] dial`) and is reached over the link its node holds: that works for a
 Station that runs its node in the same process as the Station, and a Theater of it says why it is
 unreachable when this Station's node does not hold that link. Headquarters's repairs reach a Station
