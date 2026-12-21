@@ -51,8 +51,10 @@ use serde::Serialize;
 
 use self::detail::{
     ApprovalDecided, BriefText, Control, Delivered, Detail, GreenInkAsked, GreenInkOption, Health,
-    HeldBriefAsked, Lane, Retry, RunDetail, Timer, Triage,
+    Lane, Retry, RunDetail, Timer, Triage,
 };
+#[cfg(feature = "cables-mcp")]
+use self::detail::HeldBriefAsked;
 use super::attach::{self, RunPort};
 use super::{DaemonState, StationRole, unix_now};
 use crate::directorates::m::charges::{

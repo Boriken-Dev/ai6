@@ -2408,6 +2408,7 @@ async fn scheduler_loop(base: DaemonState) {
             if check_in {
                 check_in_round(&tick);
             }
+            #[cfg(feature = "cables-mcp")]
             green_ink::ensure_shipped_classes(&tick);
             medical::lift_expired_quarantines(&tick);
             medical::enforce_quarantines(&tick);
