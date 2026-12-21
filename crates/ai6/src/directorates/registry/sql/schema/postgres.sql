@@ -1,4 +1,4 @@
--- AI6 Registry and roster, PostgreSQL schema version 1.
+-- AI6 Registry and roster, PostgreSQL schema version 2.
 --
 -- Records are JSON text in the same shape the file Registry writes, with the columns a
 -- lookup needs beside them. Every row carries the revision of the write that last touched
@@ -97,15 +97,6 @@ CREATE TABLE IF NOT EXISTS ai6_station_settings (
     max_concurrent_missions BIGINT NOT NULL,
     min_free_memory_mb BIGINT NOT NULL,
     max_cpu_percent BIGINT NOT NULL,
-    revision BIGINT NOT NULL
-);
-
--- One row: the Headquarters lease.
-CREATE TABLE IF NOT EXISTS ai6_headquarters (
-    id BIGINT PRIMARY KEY CHECK (id = 1),
-    station TEXT NOT NULL,
-    expires DOUBLE PRECISION NOT NULL,
-    term BIGINT NOT NULL,
     revision BIGINT NOT NULL
 );
 

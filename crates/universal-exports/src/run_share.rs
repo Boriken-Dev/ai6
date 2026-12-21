@@ -10,8 +10,8 @@
 //! - `gateway-brief/<operation>~<mission>` ([`BriefDoc`]): the launch brief, mirrored the same way.
 //! - `gateway-attach/<sha256 of the token>` and `gateway-ticket/<sha256 of the ticket>`
 //!   ([`CredentialDoc`]): a credential is spent by the one removal that wins, at any gateway.
-//! - `gateway-lease/<run>` ([`LeaseDoc`]): the one writer of a Run, whichever gateway holds the
-//!   connection.
+//! - the write lease of a Run, in the Registry's leases under [`write_lease_name`]: the one writer
+//!   of a Run, whichever gateway holds the connection.
 //!
 //! Frames a gateway ingests are offered to the relay (`run:<run>`); a gateway that shows a Run
 //! while another is up watches the stream, so frames that reached another gateway reach its
@@ -46,8 +46,67 @@ pub(crate) const ATTACH_FAMILY: &str = "gateway-attach";
 /// The family connection tickets are kept in, each under the SHA-256 of the ticket.
 pub(crate) const TICKET_FAMILY: &str = "gateway-ticket";
 
-/// The family the write lease of a Run is kept in, under the Run.
-pub(crate) const LEASE_FAMILY: &str = "gateway-lease";
+/// What the name of every write lease starts with: the sweep of lapsed ones finds them by it.
+pub(crate) const WRITE_LEASE_PREFIX: &str = "gateway-write:";
+
+/// The name of the lease on the Run's write side.
+pub(crate) fn write_lease_name(run: &str) -> String {
+    format!("{WRITE_LEASE_PREFIX}{run}")
+}
+
+/// A write lease's holder as the Registry keeps it: `connection@gateway~expires~seal`, the
+/// connection and the gateway (instance) it is at, the Unix second the holder stops counting, and
+/// the seal over the lease name and those three, made under the key the gateways' documents are
+/// sealed with.
+struct WriteHolder<'a> {
+    connection: &'a str,
+    gateway: &'a str,
+    expires: u64,
+    seal: &'a str,
+}
+
+impl<'a> WriteHolder<'a> {
+    /// What `holder` says it is made of; `None` for text that is not of this shape.
+    fn parse(holder: &'a str) -> Option<Self> {
+        let mut fields = holder.rsplitn(3, '~');
+        let seal = fields.next()?;
+        let expires = fields.next()?.parse().ok()?;
+        let (connection, gateway) = fields.next()?.split_once('@')?;
+        Some(Self {
+            connection,
+            gateway,
+            expires,
+            seal,
+        })
+    }
+
+    /// Whether a gateway sealed this holder for the lease `name`, and it has not run out.
+    fn verifies(&self, relay: &Relay, name: &str) -> bool {
+        self.expires as f64 >= unix_now()
+            && relay.lease_holder_sealed(
+                &[
+                    name,
+                    self.connection,
+                    self.gateway,
+                    &self.expires.to_string(),
+                ],
+                self.seal,
+            )
+    }
+}
+
+/// The holder of the lease `name` for `connection` at this gateway, sealed, good for `lasts`.
+fn write_lease_holder(
+    relay: &Relay,
+    name: &str,
+    connection: &str,
+    lasts: Duration,
+) -> Result<String, RelayError> {
+    let gateway = relay.instance();
+    let expires = (unix_now() + lasts.as_secs_f64()).ceil() as u64;
+    let seal = relay.seal_lease_holder(&[name, connection, gateway, &expires.to_string()])?;
+    Ok(format!("{connection}@{gateway}~{expires}~{seal}"))
+}
 
 /// The kind of mail that asks a gateway for the frames it holds of a Run.
 const WANTED_KIND: &str = "run_wanted";
@@ -140,15 +199,6 @@ pub(crate) struct CredentialDoc {
     expires: f64,
 }
 
-/// Who holds the write lease of a Run.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct LeaseDoc {
-    /// The gateway (instance) the connection is at.
-    gateway: String,
-    connection: String,
-    expires: f64,
-}
-
 /// What one gateway keeps beside its copy of the Runs: the mirrors of the Runs and briefs, and
 /// what it has written.
 pub(crate) struct RunShare {
@@ -212,13 +262,7 @@ impl Driver for Sweep {
         let now = unix_now();
         let ended_for = 4.0 * limits.watch_ttl.0.as_secs_f64();
         let mut records: HashMap<String, Vec<ai6::RunRecord>> = HashMap::new();
-        for family in [
-            ATTACH_FAMILY,
-            TICKET_FAMILY,
-            LEASE_FAMILY,
-            RUN_FAMILY,
-            BRIEF_FAMILY,
-        ] {
+        for family in [ATTACH_FAMILY, TICKET_FAMILY, RUN_FAMILY, BRIEF_FAMILY] {
             let mut gone: HashMap<String, String> = HashMap::new();
             for (key, text) in registry.factor_documents(family)? {
                 let Some(plain) = relay.open_doc(family, &key, &text) else {
@@ -226,8 +270,6 @@ impl Driver for Sweep {
                 };
                 let stale = match family {
                     ATTACH_FAMILY | TICKET_FAMILY => serde_json::from_str::<CredentialDoc>(&plain)
-                        .map_or(true, |doc| doc.expires < now),
-                    LEASE_FAMILY => serde_json::from_str::<LeaseDoc>(&plain)
                         .map_or(true, |doc| doc.expires < now),
                     RUN_FAMILY => serde_json::from_str::<RunDoc>(&plain).is_ok_and(|doc| {
                         doc.ended_at.is_some_and(|at| at + ended_for < now)
@@ -256,6 +298,8 @@ impl Driver for Sweep {
                 })?;
             }
         }
+        // A lease lapses by the Registry's clock, so the Registry says which have.
+        registry.lease_sweep(WRITE_LEASE_PREFIX)?;
         Ok(())
     }
 }
@@ -1148,32 +1192,36 @@ impl Gateway {
             .relay
             .clone()
             .ok_or(GatewayError::InvalidConfiguration)?;
-        let (me, connection_id) = (relay.instance().to_owned(), connection.to_owned());
-        let wanted = LeaseDoc {
-            gateway: me.clone(),
-            connection: connection_id.clone(),
-            expires: unix_now() + lasts.as_secs_f64(),
-        };
-        let text =
-            serde_json::to_string(&wanted).map_err(|_| GatewayError::InvalidConfiguration)?;
-        let take = self.start_doc_update(LEASE_FAMILY, run_id.to_string(), move |held| {
-            let now = unix_now();
-            let theirs = held
-                .and_then(|text| serde_json::from_str::<LeaseDoc>(text).ok())
-                .is_some_and(|lease| {
-                    lease.expires > now
-                        && if lease.gateway == me {
-                            lease.connection != connection_id
-                        } else {
-                            relay.is_up(&lease.gateway)
-                        }
-                });
-            if theirs {
-                (FactorChange::Keep, true)
-            } else {
-                (FactorChange::Put(text.clone()), false)
-            }
-        })?;
+        let name = write_lease_name(run_id.as_str());
+        let connection = connection.to_owned();
+        let take = tokio::task::spawn_blocking(move || {
+            let holder = write_lease_holder(&relay, &name, &connection, lasts)
+                .map_err(|error| unsaid(&error))?;
+            let me = relay.instance();
+            // What is held is gone when no gateway of this Registry sealed it (text a writer of
+            // the database planted, or a holder that was changed) or when it names a gateway that
+            // is not up; this connection asking again is the same holder. Another connection of
+            // this gateway, and one of a gateway that is up, hold it against this one.
+            let gone = |held: &str| {
+                let Some(parsed) =
+                    WriteHolder::parse(held).filter(|parsed| parsed.verifies(&relay, &name))
+                else {
+                    tracing::warn!(
+                        "the write lease {name} was held by text no gateway sealed: taken over"
+                    );
+                    return true;
+                };
+                if parsed.gateway == me {
+                    parsed.connection == connection
+                } else {
+                    !relay.is_up(parsed.gateway)
+                }
+            };
+            relay
+                .lease_acquire(&name, &holder, lasts, &gone)
+                .map(|lease| lease.is_none())
+                .map_err(|error| unsaid(&error))
+        });
         // Cleanup keeps the blocking take's handle until the Registry has answered.
         reservation.leased = true;
         let held_elsewhere = reservation.pending_take.insert(take).await;
@@ -1187,23 +1235,26 @@ impl Gateway {
 
     /// Gives the lease up, if the Registry still names this connection.
     async fn release_lease_shared(&self, run_id: &RunId, connection: &str) {
+        let Some(relay) = self.relay.clone() else {
+            return;
+        };
+        let name = write_lease_name(run_id.as_str());
         let connection = connection.to_owned();
-        let released = self
-            .update_doc(LEASE_FAMILY, run_id.to_string(), move |held| {
-                let ours = held
-                    .and_then(|text| serde_json::from_str::<LeaseDoc>(text).ok())
-                    .is_some_and(|lease| lease.connection == connection);
-                (
-                    if ours {
-                        FactorChange::Remove
-                    } else {
-                        FactorChange::Keep
-                    },
-                    (),
-                )
-            })
-            .await;
-        if released.is_err() {
+        let released = tokio::task::spawn_blocking(move || {
+            let Some(held) = relay.lease_current(&name)? else {
+                return Ok(false);
+            };
+            let ours = WriteHolder::parse(&held.holder).is_some_and(|parsed| {
+                parsed.connection == connection && parsed.gateway == relay.instance()
+            });
+            if ours {
+                relay.lease_release(&name, &held.holder)
+            } else {
+                Ok(false)
+            }
+        })
+        .await;
+        if !matches!(released, Ok(Ok(_))) {
             tracing::warn!("a write lease of {run_id} could not be given up in the Registry");
         }
     }

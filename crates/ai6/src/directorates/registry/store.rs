@@ -3197,6 +3197,165 @@ impl StationStore for FileRegistry {
     }
 }
 
+/// A named lease as the file Registry keeps it, in `leases/<hex of the name>.json`.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct NamedLeaseFile {
+    holder: String,
+    expires: f64,
+    term: u64,
+}
+
+impl FileRegistry {
+    fn lease_path(&self, name: &str) -> PathBuf {
+        self.root
+            .join("leases")
+            .join(format!("{}.json", hex_digest(name.as_bytes())))
+    }
+
+    fn read_lease(&self, name: &str) -> io::Result<Option<NamedLeaseFile>> {
+        let bytes = match fs::read(self.lease_path(name)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        serde_json::from_slice::<NamedLeaseFile>(&bytes)
+            .map_err(|error| invalid_data(format!("invalid lease: {error}")))
+            .and_then(|lease| {
+                lease
+                    .expires
+                    .is_finite()
+                    .then_some(lease)
+                    .ok_or_else(|| invalid_data("invalid lease expiry"))
+            })
+            .map(Some)
+    }
+
+    fn write_lease(&self, name: &str, lease: &NamedLeaseFile) -> io::Result<()> {
+        let bytes = serde_json::to_vec(lease).map_err(io::Error::other)?;
+        self.write_atomic(&self.lease_path(name), &bytes)
+    }
+}
+
+impl crate::directorates::registry::leases::LeaseStore for FileRegistry {
+    fn lease_acquire(
+        &self,
+        name: &str,
+        holder: &str,
+        ttl: Duration,
+        replaceable: &dyn Fn(&str) -> bool,
+    ) -> io::Result<Option<crate::directorates::registry::leases::NamedLease>> {
+        crate::directorates::registry::leases::check_lease(name, holder, ttl)?;
+        let _registry_lock = self.lock()?;
+        let now = unix_time()?;
+        let current = self.read_lease(name)?;
+        let held = current.as_ref().map(|lease| HeadquartersLease {
+            station: lease.holder.clone(),
+            expires: lease.expires,
+            term: lease.term,
+        });
+        let mut next = elected(held.as_ref(), holder, ttl, now);
+        if next.is_none()
+            && let Some(lease) = held.as_ref().filter(|lease| replaceable(&lease.station))
+        {
+            let lapsed = HeadquartersLease {
+                expires: now - 1.0,
+                ..lease.clone()
+            };
+            next = elected(Some(&lapsed), holder, ttl, now);
+        }
+        let Some(next) = next else {
+            return Ok(None);
+        };
+        self.write_lease(
+            name,
+            &NamedLeaseFile {
+                holder: next.station.clone(),
+                expires: next.expires,
+                term: next.term,
+            },
+        )?;
+        Ok(Some(crate::directorates::registry::leases::NamedLease {
+            name: name.to_owned(),
+            holder: next.station,
+            expires: next.expires,
+            term: next.term,
+        }))
+    }
+
+    fn lease_release(&self, name: &str, holder: &str) -> io::Result<bool> {
+        crate::directorates::registry::leases::check_lease(name, holder, Duration::from_secs(1))?;
+        let _registry_lock = self.lock()?;
+        let Some(lease) = self.read_lease(name)? else {
+            return Ok(false);
+        };
+        if lease.holder != holder {
+            return Ok(false);
+        }
+        self.write_lease(
+            name,
+            &NamedLeaseFile {
+                holder: String::new(),
+                expires: 0.0,
+                term: lease.term,
+            },
+        )?;
+        Ok(true)
+    }
+
+    fn lease_current(
+        &self,
+        name: &str,
+    ) -> io::Result<Option<crate::directorates::registry::leases::NamedLease>> {
+        let _registry_lock = self.lock()?;
+        let now = unix_time()?;
+        Ok(self
+            .read_lease(name)?
+            .filter(|lease| !lease.holder.is_empty() && lease.expires >= now)
+            .map(|lease| crate::directorates::registry::leases::NamedLease {
+                name: name.to_owned(),
+                holder: lease.holder,
+                expires: lease.expires,
+                term: lease.term,
+            }))
+    }
+
+    fn lease_sweep(&self, prefix: &str) -> io::Result<u64> {
+        // The file's name is the name's hex, so the prefix's hex is the start of it.
+        let start = hex_digest(prefix.as_bytes());
+        let _registry_lock = self.lock()?;
+        let directory = self.root.join("leases");
+        let entries = match fs::read_dir(&directory) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => return Err(error),
+        };
+        let now = unix_time()?;
+        let mut forgotten = 0;
+        for entry in entries {
+            let path = entry?.path();
+            let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            if !stem.starts_with(&start) {
+                continue;
+            }
+            let lapsed = fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<NamedLeaseFile>(&bytes).ok())
+                .is_none_or(|lease| lease.expires < now);
+            if lapsed {
+                match fs::remove_file(&path) {
+                    Ok(()) => forgotten += 1,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(forgotten)
+    }
+}
+
 /// Universal Exports user access tokens, stored by digest.
 pub trait AccessTokenStore {
     /// Stores revocable access-token metadata under the shared Registry.

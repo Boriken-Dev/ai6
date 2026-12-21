@@ -322,7 +322,7 @@ pub use directorates::registry::sources::{
     SourceFacts, SourceItem, SourcePoll, settled_cursor, source_brief,
 };
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub use directorates::registry::sql::{SqlOptions, SqlOptionsBuilder, SqlRegistry};
+pub use directorates::registry::sql::{SqlDatabases, SqlOptions, SqlOptionsBuilder, SqlRegistry};
 pub use directorates::registry::station_links::{StationLinkRecord, StationLinkStore};
 pub use directorates::registry::store::{
     AuditCursor, AuditPage, AuditQuery, AuditRecord, Brief, BriefSearch, DEFAULT_LEASE,

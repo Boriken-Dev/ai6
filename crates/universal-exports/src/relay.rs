@@ -147,6 +147,9 @@ const FINGERPRINT_LABEL: &[u8] = b"ai6 relay key fingerprint v1";
 /// The label the subkey that names documents is made with.
 const DOC_KEY_LABEL: &[u8] = b"ai6 gateway doc key v1";
 
+/// The label a write lease's holder is sealed under.
+const LEASE_HOLDER_LABEL: &str = "ai6 gateway write lease holder v1";
+
 /// What the associated data of a seal is made of: each part with its length in front, so two parts
 /// cannot be run together into a third.
 fn aad(label: &str, parts: &[&[u8]]) -> Vec<u8> {
@@ -1803,18 +1806,6 @@ impl Relay {
                 "the Registry cannot be written",
             )));
         }
-        #[cfg(test)]
-        let lease_pause = if family == crate::run_share::LEASE_FAMILY {
-            locked(&self.pause_lease_take).take()
-        } else {
-            None
-        };
-        #[cfg(test)]
-        let lease_finished = lease_pause.map(|pause| {
-            pause.entered.notify_one();
-            let _ = pause.resume.blocking_recv();
-            pause.finished
-        });
         self.stats.write();
         // The edit sees what the document says, opened, and a document that does not open is
         // none; what it puts is sealed for this family and key.
@@ -1831,11 +1822,99 @@ impl Relay {
                 other => other,
             })
         });
+        result.map_err(RelayError::from)
+    }
+
+    /// Asks the Registry for the write lease `name` for `holder`, which a holder `replaceable`
+    /// names loses to it: the lease, or `None` while another holder's stands.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub(crate) fn lease_acquire(
+        &self,
+        name: &str,
+        holder: &str,
+        ttl: Duration,
+        replaceable: &dyn Fn(&str) -> bool,
+    ) -> Result<Option<ai6::directorates::registry::leases::NamedLease>, RelayError> {
         #[cfg(test)]
-        if let Some(finished) = lease_finished {
+        {
+            let stall = *locked(&self.writes_stall);
+            if !stall.is_zero() {
+                std::thread::sleep(stall);
+            }
+        }
+        #[cfg(test)]
+        if self.writes_fail.load(Ordering::SeqCst) {
+            return Err(RelayError::Registry(io::Error::other(
+                "the Registry cannot be written",
+            )));
+        }
+        #[cfg(test)]
+        let finished = locked(&self.pause_lease_take).take().map(|pause| {
+            pause.entered.notify_one();
+            let _ = pause.resume.blocking_recv();
+            pause.finished
+        });
+        self.stats.write();
+        let result = self.registry.lease_acquire(name, holder, ttl, replaceable);
+        #[cfg(test)]
+        if let Some(finished) = finished {
             finished.notify_one();
         }
         result.map_err(RelayError::from)
+    }
+
+    /// `parts` sealed under the key the gateways' documents are sealed with, for a lease holder: the
+    /// seal says a gateway made the holder, and of what.
+    ///
+    /// # Errors
+    ///
+    /// The key's own: none set, or one that does not match the Registry's.
+    pub(crate) fn seal_lease_holder(&self, parts: &[&str]) -> Result<String, RelayError> {
+        let parts: Vec<&[u8]> = parts.iter().map(|part| part.as_bytes()).collect();
+        self.sealing_key()?
+            .seal(&aad(LEASE_HOLDER_LABEL, &parts), &[])
+    }
+
+    /// Whether `sealed` is the seal of `parts` under the key: `false` for anything a gateway of this
+    /// Registry did not make, or that was changed.
+    pub(crate) fn lease_holder_sealed(&self, parts: &[&str], sealed: &str) -> bool {
+        let parts: Vec<&[u8]> = parts.iter().map(|part| part.as_bytes()).collect();
+        self.key
+            .get()
+            .is_some_and(|key| key.open(&aad(LEASE_HOLDER_LABEL, &parts), sealed).is_some())
+    }
+
+    /// The write lease `name` if it is held and has not lapsed.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub(crate) fn lease_current(
+        &self,
+        name: &str,
+    ) -> Result<Option<ai6::directorates::registry::leases::NamedLease>, RelayError> {
+        self.registry.lease_current(name).map_err(RelayError::from)
+    }
+
+    /// Gives up `holder`'s write lease `name`.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub(crate) fn lease_release(&self, name: &str, holder: &str) -> Result<bool, RelayError> {
+        #[cfg(test)]
+        if self.writes_fail.load(Ordering::SeqCst) {
+            return Err(RelayError::Registry(io::Error::other(
+                "the Registry cannot be written",
+            )));
+        }
+        self.stats.write();
+        self.registry
+            .lease_release(name, holder)
+            .map_err(RelayError::from)
     }
 
     /// [`doc_update`](Self::doc_update) with the Registry's clock: `edit` is also given the time

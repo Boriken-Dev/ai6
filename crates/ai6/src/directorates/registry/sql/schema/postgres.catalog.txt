@@ -226,11 +226,6 @@ column ai6_gateway_mail expires double precision NO
 column ai6_gateway_mail kind text NO 
 column ai6_gateway_mail mail_id text NO 
 column ai6_gateway_mail revision bigint NO 
-column ai6_headquarters expires double precision NO 
-column ai6_headquarters id bigint NO 
-column ai6_headquarters revision bigint NO 
-column ai6_headquarters station text NO 
-column ai6_headquarters term bigint NO 
 column ai6_incidents agent text NO 
 column ai6_incidents history text NO 
 column ai6_incidents revision bigint NO 
@@ -253,6 +248,10 @@ column ai6_issue_questions revision bigint NO
 column ai6_issue_replies mission_id text NO 
 column ai6_issue_replies replies text NO 
 column ai6_issue_replies revision bigint NO 
+column ai6_leases expires double precision NO 
+column ai6_leases holder text NO 
+column ai6_leases name text NO 
+column ai6_leases term bigint NO 
 column ai6_logbooks reports text NO 
 column ai6_logbooks revision bigint NO 
 column ai6_logbooks station text NO 
@@ -456,7 +455,6 @@ index ai6_gateway_mail_addressee ai6_gateway_mail CREATE INDEX ai6_gateway_mail_
 index ai6_gateway_mail_expires ai6_gateway_mail CREATE INDEX ai6_gateway_mail_expires ON ai6_gateway_mail USING btree (expires)
 index ai6_gateway_mail_pkey ai6_gateway_mail CREATE UNIQUE INDEX ai6_gateway_mail_pkey ON ai6_gateway_mail USING btree (mail_id)
 index ai6_gateway_mail_revision ai6_gateway_mail CREATE INDEX ai6_gateway_mail_revision ON ai6_gateway_mail USING btree (revision)
-index ai6_headquarters_pkey ai6_headquarters CREATE UNIQUE INDEX ai6_headquarters_pkey ON ai6_headquarters USING btree (id)
 index ai6_incidents_pkey ai6_incidents CREATE UNIQUE INDEX ai6_incidents_pkey ON ai6_incidents USING btree (agent)
 index ai6_issue_cursors_pkey ai6_issue_cursors CREATE UNIQUE INDEX ai6_issue_cursors_pkey ON ai6_issue_cursors USING btree (operation, tracker)
 index ai6_issue_outbox_pkey ai6_issue_outbox CREATE UNIQUE INDEX ai6_issue_outbox_pkey ON ai6_issue_outbox USING btree (id)
@@ -464,6 +462,7 @@ index ai6_issue_outbox_state ai6_issue_outbox CREATE INDEX ai6_issue_outbox_stat
 index ai6_issue_proposals_pkey ai6_issue_proposals CREATE UNIQUE INDEX ai6_issue_proposals_pkey ON ai6_issue_proposals USING btree (id)
 index ai6_issue_questions_pkey ai6_issue_questions CREATE UNIQUE INDEX ai6_issue_questions_pkey ON ai6_issue_questions USING btree (mission_id)
 index ai6_issue_replies_pkey ai6_issue_replies CREATE UNIQUE INDEX ai6_issue_replies_pkey ON ai6_issue_replies USING btree (mission_id)
+index ai6_leases_pkey ai6_leases CREATE UNIQUE INDEX ai6_leases_pkey ON ai6_leases USING btree (name)
 index ai6_logbooks_pkey ai6_logbooks CREATE UNIQUE INDEX ai6_logbooks_pkey ON ai6_logbooks USING btree (station)
 index ai6_mission_counters_pkey ai6_mission_counters CREATE UNIQUE INDEX ai6_mission_counters_pkey ON ai6_mission_counters USING btree (name)
 index ai6_mission_ids_entry_key ai6_mission_ids CREATE UNIQUE INDEX ai6_mission_ids_entry_key ON ai6_mission_ids USING btree (entry)

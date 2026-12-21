@@ -226,11 +226,6 @@ column ai6_gateway_mail expires REAL 1 0
 column ai6_gateway_mail kind TEXT 1 0 
 column ai6_gateway_mail mail_id TEXT 0 1 
 column ai6_gateway_mail revision INTEGER 1 0 
-column ai6_headquarters expires REAL 1 0 
-column ai6_headquarters id INTEGER 0 1 
-column ai6_headquarters revision INTEGER 1 0 
-column ai6_headquarters station TEXT 1 0 
-column ai6_headquarters term INTEGER 1 0 
 column ai6_incidents agent TEXT 0 1 
 column ai6_incidents history TEXT 1 0 
 column ai6_incidents revision INTEGER 1 0 
@@ -253,6 +248,10 @@ column ai6_issue_questions revision INTEGER 1 0
 column ai6_issue_replies mission_id TEXT 0 1 
 column ai6_issue_replies replies TEXT 1 0 
 column ai6_issue_replies revision INTEGER 1 0 
+column ai6_leases expires REAL 1 0 
+column ai6_leases holder TEXT 1 0 
+column ai6_leases name TEXT 0 1 
+column ai6_leases term BIGINT 1 0 
 column ai6_logbooks reports TEXT 1 0 
 column ai6_logbooks revision INTEGER 1 0 
 column ai6_logbooks station TEXT 0 1 
@@ -484,6 +483,7 @@ index sqlite_autoindex_ai6_issue_outbox_1 ai6_issue_outbox
 index sqlite_autoindex_ai6_issue_proposals_1 ai6_issue_proposals 
 index sqlite_autoindex_ai6_issue_questions_1 ai6_issue_questions 
 index sqlite_autoindex_ai6_issue_replies_1 ai6_issue_replies 
+index sqlite_autoindex_ai6_leases_1 ai6_leases 
 index sqlite_autoindex_ai6_logbooks_1 ai6_logbooks 
 index sqlite_autoindex_ai6_mission_counters_1 ai6_mission_counters 
 index sqlite_autoindex_ai6_mission_ids_1 ai6_mission_ids 

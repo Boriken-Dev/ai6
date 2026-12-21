@@ -4193,36 +4193,87 @@ async fn ha_run_a_document_written_without_the_key_is_no_ticket_no_run_and_no_le
             201,
             "{name}"
         );
-        // A lease that says another gateway's connection holds the Run.
-        plant(
-            "gateway-lease",
-            "run-f",
-            json!({"gateway": a.relay().instance(), "connection": "forged", "expires": far_future()}),
-        );
-        let granted = attach_at(b, b, b, "run-f", AttachMode::Write).await;
-        assert!(granted.is_ok(), "{name}: {:?}", granted.err());
-        // And a lease that was real and was changed.
-        let real = pair
-            .registry
-            .factor_get("gateway-lease", "run-f")
+        // A holder nobody sealed that names a gateway that is up holds nobody out: it is taken over.
+        let lease = crate::run_share::write_lease_name("run-f");
+        pair.registry
+            .lease_acquire(
+                &lease,
+                &format!("forged@{}", a.relay().instance()),
+                far_future_ttl(),
+                &|_| false,
+            )
             .unwrap()
             .unwrap();
-        let mut tampered = real.clone().into_bytes();
-        let middle = tampered.len() / 2;
-        tampered[middle] = if tampered[middle] == b'A' { b'B' } else { b'A' };
-        plant_text(
-            &pair,
-            "gateway-lease",
-            "run-f",
-            String::from_utf8(tampered).unwrap(),
-        );
-        let refused_as_real = attach_at(a, a, a, "run-f", AttachMode::Write).await;
+        let granted = attach_at(b, b, b, "run-f", AttachMode::Write).await;
+        assert!(granted.is_ok(), "{name}: {:?}", granted.err());
+        let held = pair.registry.lease_current(&lease).unwrap().unwrap();
         assert!(
-            refused_as_real.is_ok(),
-            "{name}: a changed lease holds nobody out: {:?}",
-            refused_as_real.err()
+            held.holder.contains(&format!("@{}~", b.relay().instance())),
+            "{name}: {held:?}"
+        );
+        assert_eq!(held.term, 2, "{name}: the takeover moved the term");
+        // And a real one, of a gateway that is up, holds the Run against another gateway's writer.
+        let refused_as_real = attach_at(a, a, a, "run-f", AttachMode::Write).await;
+        assert_eq!(
+            refused_as_real.unwrap_err(),
+            crate::GatewayError::Conflict,
+            "{name}"
         );
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_write_lease_holder_that_was_changed_holds_nobody_out() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        // One byte changed in the connection the holder names, and one in its seal: what the seal
+        // was made over no longer reads the same, so a gateway that is up holds nobody out.
+        for round in 0..2 {
+            let run = format!("run-t{round}");
+            assert_eq!(register_run(a, &run, Some("x")).await.status(), 201);
+            let lease = crate::run_share::write_lease_name(&run);
+            let granted = attach_at(b, b, b, &run, AttachMode::Write).await;
+            assert!(granted.is_ok(), "{name}: {:?}", granted.err());
+            // The holder is real: a writer at the other gateway is held out.
+            let refused = attach_at(a, a, a, &run, AttachMode::Write).await;
+            assert_eq!(
+                refused.unwrap_err(),
+                crate::GatewayError::Conflict,
+                "{name}"
+            );
+            let real = pair.registry.lease_current(&lease).unwrap().unwrap();
+            let at = if round == 0 {
+                0
+            } else {
+                real.holder.rfind('~').unwrap() + 5
+            };
+            let mut changed = real.holder.clone().into_bytes();
+            changed[at] = if changed[at] == b'A' { b'B' } else { b'A' };
+            let changed = String::from_utf8(changed).unwrap();
+            assert!(pair.registry.lease_release(&lease, &real.holder).unwrap());
+            pair.registry
+                .lease_acquire(&lease, &changed, far_future_ttl(), &|_| false)
+                .unwrap()
+                .unwrap();
+            let granted = attach_at(a, a, a, &run, AttachMode::Write).await;
+            assert!(
+                granted.is_ok(),
+                "{name}: a changed holder (round {round}) holds nobody out: {:?}",
+                granted.err()
+            );
+            let held = pair.registry.lease_current(&lease).unwrap().unwrap();
+            assert_ne!(held.holder, changed, "{name}");
+            assert!(
+                held.holder.contains(&format!("@{}~", a.relay().instance())),
+                "{name}: {held:?}"
+            );
+        }
+    }
+}
+
+fn far_future_ttl() -> Duration {
+    Duration::from_secs(3_600)
 }
 
 fn plant_text(pair: &Pair, family: &str, key: &str, text: String) {
@@ -4301,7 +4352,7 @@ async fn ha_run_an_attach_dropped_half_way_gives_back_its_place_and_its_lease() 
         let started = Instant::now();
         while pair
             .registry
-            .factor_get("gateway-lease", "run-m2")
+            .lease_current(&crate::run_share::write_lease_name("run-m2"))
             .unwrap()
             .is_none()
         {
@@ -4326,7 +4377,7 @@ async fn ha_run_an_attach_dropped_half_way_gives_back_its_place_and_its_lease() 
                 .map(|run| (run.watching, run.lease.is_some()));
             let leased = pair
                 .registry
-                .factor_get("gateway-lease", "run-m2")
+                .lease_current(&crate::run_share::write_lease_name("run-m2"))
                 .unwrap()
                 .is_some();
             if watching == Some((0, false)) && !leased {
@@ -4369,7 +4420,7 @@ async fn ha_run_aborting_during_the_registry_lease_take_gives_back_the_lease() {
             .unwrap();
         let lease = || {
             pair.registry
-                .factor_get(crate::run_share::LEASE_FAMILY, run)
+                .lease_current(&crate::run_share::write_lease_name(run))
                 .unwrap()
         };
         assert!(lease().is_none(), "{name}: the lease take is still paused");
@@ -4409,7 +4460,7 @@ async fn ha_run_dropping_an_unserved_attachment_releases_its_viewer_and_lease() 
         };
         let lease = || {
             pair.registry
-                .factor_get(crate::run_share::LEASE_FAMILY, run.as_str())
+                .lease_current(&crate::run_share::write_lease_name(run.as_str()))
                 .unwrap()
         };
         let before = counts().await;

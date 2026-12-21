@@ -11,7 +11,7 @@
 //! database's clock, read in the transaction that writes them, so the Stations' own clocks
 //! do not decide who holds a lease.
 //!
-//! The schema, version 1, is created on first use; a database whose schema version is newer
+//! The schema, version 2, is created on first use; a database whose schema version is newer
 //! is refused, when it is opened and on every write. Secrets are never stored: access
 //! tokens are kept by digest, and credentials stay in Q's secret backends.
 //!
@@ -37,6 +37,7 @@ mod factors;
 mod gateway_relay;
 mod holds;
 mod knowledge;
+mod leases;
 mod ledgers;
 mod mission_issues;
 mod oo_preferences;
@@ -64,10 +65,12 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
 
+pub use db::SqlDatabases;
 use db::{Clock, Database, Tx};
 
 use super::backend::Limited;
 use super::limits::{LiveLimits, RegistryLimits};
+use crate::bootstrap::DEFAULT_POOL_SIZE;
 use crate::bounds::Limit;
 
 /// How a SQL Registry or roster connects to PostgreSQL: a password kept out of the location,
@@ -91,8 +94,33 @@ pub struct SqlOptions {
     lease: Duration,
     password: Option<Zeroizing<String>>,
     busy_timeout: Duration,
+    pool: Pool,
+    databases: SqlDatabases,
     limits: RegistryLimits,
     migrate: bool,
+}
+
+/// The connections of a database and how long each statement may take on them. A timeout left
+/// unset is a share of the Headquarters lease.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Pool {
+    size: usize,
+    statement_timeout: Option<Duration>,
+    lock_timeout: Option<Duration>,
+    idle_in_transaction_timeout: Option<Duration>,
+    checkout_timeout: Option<Duration>,
+}
+
+impl Default for Pool {
+    fn default() -> Self {
+        Self {
+            size: DEFAULT_POOL_SIZE,
+            statement_timeout: None,
+            lock_timeout: None,
+            idle_in_transaction_timeout: None,
+            checkout_timeout: None,
+        }
+    }
 }
 
 impl fmt::Debug for SqlOptions {
@@ -102,6 +130,7 @@ impl fmt::Debug for SqlOptions {
             .field("lease", &self.lease)
             .field("password", &self.password.as_ref().map(|_| "***"))
             .field("busy_timeout", &self.busy_timeout)
+            .field("pool", &self.pool)
             .field("limits", &self.limits)
             .field("migrate", &self.migrate)
             .finish()
@@ -122,6 +151,8 @@ impl SqlOptions {
             lease,
             password: None,
             busy_timeout: crate::bootstrap::DEFAULT_SQLITE_BUSY_TIMEOUT,
+            pool: Pool::default(),
+            databases: SqlDatabases::new(),
             limits: RegistryLimits::default(),
             migrate: true,
         }
@@ -136,6 +167,11 @@ impl SqlOptions {
     /// does not read ([`ApprovalStore::migrate_approvals`](super::approvals::ApprovalStore::migrate_approvals)).
     pub fn migrates(&self) -> bool {
         self.migrate
+    }
+
+    /// The databases these options open through.
+    pub(crate) fn databases_of(&self) -> &SqlDatabases {
+        &self.databases
     }
 
     pub(crate) fn password(&self) -> Option<&str> {
@@ -154,15 +190,19 @@ impl SqlOptions {
     )]
     pub(crate) fn settings(&self) -> coqui_db::Settings {
         let mut settings = coqui_db::Settings::default();
-        settings.statement_timeout = self.fraction(4);
-        settings.lock_timeout = self.fraction(4);
-        settings.idle_in_transaction_timeout = self.fraction(4);
+        settings.statement_timeout = self.pool.statement_timeout.unwrap_or(self.fraction(4));
+        settings.lock_timeout = self.pool.lock_timeout.unwrap_or(self.fraction(4));
+        settings.idle_in_transaction_timeout = self
+            .pool
+            .idle_in_transaction_timeout
+            .unwrap_or(self.fraction(4));
         settings.connect_timeout = self.fraction(6);
         settings.keepalives_idle = self.fraction(6);
         settings.keepalives_interval = self.fraction(60);
         settings.tcp_user_timeout = self.fraction(4);
         settings.busy_timeout = self.busy_timeout;
-        settings.pool_size = 1;
+        settings.pool_size = self.pool.size;
+        settings.checkout_timeout = self.pool.checkout_timeout;
         settings
     }
 }
@@ -218,6 +258,56 @@ impl SqlOptionsBuilder {
         self
     }
 
+    /// How many connections the database keeps, at least one. Default
+    /// [`DEFAULT_POOL_SIZE`].
+    pub fn pool_size(mut self, size: usize) -> Self {
+        self.0.pool.size = size;
+        self
+    }
+
+    /// How long one statement may run on PostgreSQL. Default a quarter of the lease.
+    pub fn statement_timeout(mut self, timeout: Duration) -> Self {
+        self.0.pool.statement_timeout = Some(timeout);
+        self
+    }
+
+    /// How long a statement waits for a lock on PostgreSQL. Default a quarter of the lease.
+    pub fn lock_timeout(mut self, timeout: Duration) -> Self {
+        self.0.pool.lock_timeout = Some(timeout);
+        self
+    }
+
+    /// How long PostgreSQL leaves a transaction open and idle. Default a quarter of the lease.
+    pub fn idle_in_transaction_timeout(mut self, timeout: Duration) -> Self {
+        self.0.pool.idle_in_transaction_timeout = Some(timeout);
+        self
+    }
+
+    /// How long a call waits for a free connection; `None` waits as long as it takes, which is the
+    /// default.
+    pub fn checkout_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.0.pool.checkout_timeout = timeout;
+        self
+    }
+
+    /// What `[registry]` sets: the lock wait of SQLite, the connections of a database and the
+    /// timeouts of PostgreSQL.
+    pub fn registry(self, settings: &crate::bootstrap::RegistrySettings) -> Self {
+        self.busy_timeout(settings.sqlite_busy_timeout())
+            .pool_size(settings.pool_size())
+            .statement_timeout(settings.statement_timeout())
+            .lock_timeout(settings.lock_timeout())
+            .idle_in_transaction_timeout(settings.idle_in_transaction_timeout())
+            .checkout_timeout(settings.checkout_timeout())
+    }
+
+    /// Opens through `databases`: a location another open of it already holds is shared, not
+    /// opened again.
+    pub fn databases(mut self, databases: &SqlDatabases) -> Self {
+        self.0.databases = databases.clone();
+        self
+    }
+
     /// The password to connect with when the location gives none.
     pub fn password(mut self, password: impl Into<String>) -> Self {
         self.0.password = Some(Zeroizing::new(password.into()));
@@ -231,7 +321,7 @@ impl SqlOptionsBuilder {
 /// the same records.
 #[derive(Debug)]
 pub struct SqlRegistry {
-    db: Database,
+    db: Arc<Database>,
     limits: LiveLimits,
 }
 
@@ -264,7 +354,7 @@ impl SqlOptions {
     /// it cannot be reached or its certificate is not trusted.
     pub fn open_sql_registry(&self, location: &str) -> io::Result<SqlRegistry> {
         let registry = SqlRegistry {
-            db: Database::open(location, self)?,
+            db: self.databases.open(location, self)?,
             limits: LiveLimits::new(self.limits.clone()),
         };
         if self.migrate {
@@ -423,7 +513,10 @@ mod tests {
         assert_eq!(settings.connect_timeout, Duration::from_secs(10));
         assert_eq!(settings.keepalives_idle, Duration::from_secs(10));
         assert_eq!(settings.keepalives_interval, Duration::from_secs(1));
-        assert_eq!(settings.pool_size, 1, "one connection for each handle");
+        assert_eq!(
+            settings.pool_size, DEFAULT_POOL_SIZE,
+            "the Registry and the roster one each"
+        );
         assert_eq!(
             settings.busy_timeout,
             crate::bootstrap::DEFAULT_SQLITE_BUSY_TIMEOUT
@@ -464,7 +557,7 @@ mod tests {
                 .write(Clock::Registry, |tx, _| {
                     tx.execute(
                         "INSERT INTO ai6_schema (version) VALUES ($1)",
-                        &[Value::Int(2)],
+                        &[Value::Int(3)],
                     )
                 })
                 .unwrap();
@@ -603,7 +696,7 @@ mod tests {
                     Ok::<_, io::Error>((row.int(0)?, row.int(1)?))
                 })
                 .unwrap();
-            assert_eq!((rows, version), (1, 1), "still one row of version 1");
+            assert_eq!((rows, version), (1, 2), "still one row of version 2");
         });
     }
 
@@ -1516,6 +1609,122 @@ mod tests {
             assert!(append("present", true));
             assert_eq!(built.get(), 1);
         });
+    }
+
+    #[test]
+    fn a_database_from_before_the_lease_table_moves_its_headquarters_lease_and_term() {
+        use crate::directorates::registry::store::StationStore;
+        on_each_database(|location| {
+            let station = SqlRegistry::open(location).unwrap();
+            station.check_in("station-a", Default::default()).unwrap();
+            // Make it a version 1 database: the old table holds the lease, term 7, held far
+            // into the future by station-a, and there is no lease table. The old table's name
+            // is spelled out here only; the step that drops it is its one other home.
+            let old = ["ai6", "headquarters"].join("_");
+            station
+                .db
+                .write(Clock::Registry, |tx, _| {
+                    for statement in [
+                        "DROP TABLE ai6_leases".to_owned(),
+                        format!(
+                            "CREATE TABLE {old} (id BIGINT PRIMARY KEY CHECK (id = 1), \
+                             station TEXT NOT NULL, expires DOUBLE PRECISION NOT NULL, \
+                             term BIGINT NOT NULL, revision BIGINT NOT NULL)"
+                        ),
+                        format!(
+                            "INSERT INTO {old} (id, station, expires, term, revision) \
+                             VALUES (1, 'station-a', 4102444800.0, 7, 3)"
+                        ),
+                        "UPDATE ai6_schema SET version = 1".to_owned(),
+                    ] {
+                        tx.execute(&statement, &[])?;
+                    }
+                    Ok::<_, io::Error>(())
+                })
+                .unwrap();
+            assert!(table_answers(&station, &old));
+
+            let upgraded = SqlRegistry::open(location).unwrap();
+            assert!(!table_answers(&upgraded, &old), "the old table is gone");
+            let lease = upgraded.headquarters().unwrap().unwrap();
+            assert_eq!((lease.station(), lease.term()), ("station-a", 7));
+            assert!(
+                !upgraded
+                    .elect("station-b", Duration::from_secs(60))
+                    .unwrap()
+            );
+            assert!(
+                upgraded
+                    .elect("station-a", Duration::from_secs(60))
+                    .unwrap()
+            );
+            assert_eq!(upgraded.headquarters().unwrap().unwrap().term(), 7);
+            let version = upgraded
+                .db
+                .read(|tx| {
+                    tx.query_opt("SELECT max(version) FROM ai6_schema", &[])?
+                        .map(|row| row.int(0))
+                        .transpose()
+                })
+                .unwrap();
+            assert_eq!(version, Some(2));
+            // A second open runs no step again.
+            SqlRegistry::open(location).unwrap();
+        });
+    }
+
+    #[test]
+    fn the_registry_and_the_roster_of_a_station_open_their_location_once() {
+        on_each_database(|location| {
+            let databases = SqlDatabases::new();
+            let options = SqlOptions::default()
+                .into_builder()
+                .databases(&databases)
+                .build();
+            let registry = options.open_sql_registry(location).unwrap();
+            let roster = options.open_sql_config(location).unwrap();
+            assert_eq!(db::opens::of(location), 1, "one open for the Station");
+            assert_eq!(databases.opened(), 1);
+            // One handle: what the Registry wrote is on the roster's connection pool too.
+            assert!(Arc::ptr_eq(&registry.db, &roster.database()));
+            // A second Station is its own.
+            SqlOptions::default().open_sql_registry(location).unwrap();
+            assert_eq!(db::opens::of(location), 2);
+        });
+    }
+
+    #[test]
+    fn the_pool_and_the_timeouts_are_settings_of_the_registry_section() {
+        use crate::bootstrap::RegistrySettings;
+        let settings = SqlOptions::default().settings();
+        assert_eq!(settings.pool_size, DEFAULT_POOL_SIZE);
+        assert_eq!(settings.checkout_timeout, None, "waits for a connection");
+        use guatiao::FromValue as _;
+        let set = RegistrySettings::from_value(
+            &crate::bootstrap::format::parse(
+                std::path::Path::new("a.toml"),
+                "headquarters_lease = 40\npool_size = 5\nstatement_timeout = 3\n\
+                 lock_timeout = 4\nidle_in_transaction_timeout = 6\ncheckout_timeout = 8\n",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let settings = SqlOptions::builder(set.headquarters_lease())
+            .registry(&set)
+            .build()
+            .settings();
+        assert_eq!(settings.pool_size, 5);
+        assert_eq!(settings.statement_timeout, Duration::from_secs(3));
+        assert_eq!(settings.lock_timeout, Duration::from_secs(4));
+        assert_eq!(settings.idle_in_transaction_timeout, Duration::from_secs(6));
+        assert_eq!(settings.checkout_timeout, Some(Duration::from_secs(8)));
+        // Unset, the timeouts are a quarter of the lease, as they were.
+        let unset = SqlOptions::builder(Duration::from_secs(40))
+            .registry(&RegistrySettings::default())
+            .build()
+            .settings();
+        assert_eq!(unset.statement_timeout, Duration::from_secs(15));
+        assert_eq!(unset.pool_size, DEFAULT_POOL_SIZE);
     }
 
     use db::Value;

@@ -29,6 +29,7 @@ pub mod factors;
 pub mod gateway_relay;
 pub mod holds;
 pub mod knowledge;
+pub mod leases;
 pub mod ledgers;
 pub mod limits;
 pub mod logbook;

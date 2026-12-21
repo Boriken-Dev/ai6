@@ -15,13 +15,27 @@
 
 use std::collections::BTreeSet;
 use std::io;
+use std::time::Duration;
 
 pub(crate) use coqui_db::Value;
 
 use super::SqlOptions;
 
-/// The schema version this build writes; a newer database is refused.
-const SCHEMA_VERSION: i64 = 1;
+/// The schema version this build writes; a newer database is refused. Version 2 moved the
+/// Headquarters lease into the shared lease table.
+const SCHEMA_VERSION: i64 = 2;
+
+/// The statements of version 2: what the old Headquarters lease table held moves into
+/// [`LEASES`], the term with it, and the table goes.
+const LEASE_STEP: &str = include_str!("schema/step_2_leases.sql");
+
+/// Where leases are kept: Headquarters and the gateway's write leases, one row for each name.
+pub(crate) const LEASES: &str = "ai6_leases";
+
+/// The name of the Headquarters lease in [`LEASES`].
+pub(crate) const HEADQUARTERS_LEASE: &str = "headquarters";
+
+pub(crate) use coqui_db::Lease;
 
 const SQLITE_SCHEMA: &str = include_str!("schema/sqlite.sql");
 const POSTGRES_SCHEMA: &str = include_str!("schema/postgres.sql");
@@ -144,6 +158,20 @@ trait Ops {
     )]
     fn stored_version(&mut self, schema: &coqui_db::Schema) -> coqui_db::Result<i64>;
     fn objects(&mut self, schema: &coqui_db::Schema) -> coqui_db::Result<BTreeSet<String>>;
+    fn acquire_lease(
+        &mut self,
+        name: &str,
+        holder: &str,
+        ttl: Duration,
+    ) -> coqui_db::Result<Option<Lease>>;
+    fn release_lease(&mut self, name: &str, holder: &str) -> coqui_db::Result<bool>;
+    fn current_lease(&mut self, name: &str) -> coqui_db::Result<Option<Lease>>;
+}
+
+/// The lease table's handle.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+fn leases() -> coqui_db::Leases {
+    coqui_db::Leases::new(LEASES).expect("the lease table's name is an identifier")
 }
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -170,6 +198,23 @@ impl Ops for coqui_db::Transaction<'_> {
 
     fn objects(&mut self, schema: &coqui_db::Schema) -> coqui_db::Result<BTreeSet<String>> {
         schema.objects_present(self)
+    }
+
+    fn acquire_lease(
+        &mut self,
+        name: &str,
+        holder: &str,
+        ttl: Duration,
+    ) -> coqui_db::Result<Option<Lease>> {
+        leases().acquire(self, name, holder, ttl)
+    }
+
+    fn release_lease(&mut self, name: &str, holder: &str) -> coqui_db::Result<bool> {
+        leases().release(self, name, holder)
+    }
+
+    fn current_lease(&mut self, name: &str) -> coqui_db::Result<Option<Lease>> {
+        leases().current(self, name)
     }
 }
 
@@ -198,6 +243,28 @@ impl Tx<'_> {
             .into_iter()
             .map(Row)
             .collect())
+    }
+
+    /// Asks for the lease `name` for `holder` for `ttl` from this transaction's instant on the
+    /// database's clock: the lease when `holder` now holds it (taken, or renewed with the same
+    /// term), `None` while another holder's is live. Needs the transaction of a write.
+    pub(crate) fn acquire_lease(
+        &mut self,
+        name: &str,
+        holder: &str,
+        ttl: Duration,
+    ) -> io::Result<Option<Lease>> {
+        Ok(self.inner.acquire_lease(name, holder, ttl)?)
+    }
+
+    /// The lease on `name` if it is held and has not lapsed.
+    pub(crate) fn current_lease(&mut self, name: &str) -> io::Result<Option<Lease>> {
+        Ok(self.inner.current_lease(name)?)
+    }
+
+    /// Gives up `holder`'s lease on `name`; `true` when `holder` held it.
+    pub(crate) fn release_lease(&mut self, name: &str, holder: &str) -> io::Result<bool> {
+        Ok(self.inner.release_lease(name, holder)?)
     }
 
     /// Runs one query and returns its first row.
@@ -263,14 +330,125 @@ pub(crate) fn schema_of(dialect: coqui_db::Dialect) -> io::Result<coqui_db::Sche
         .objects(
             coqui_db::Text::new()
                 .sqlite(SQLITE_SCHEMA)
-                .postgres(POSTGRES_SCHEMA),
+                .postgres(POSTGRES_SCHEMA)
+                .and(lease_table()),
         )
+        .step(2, coqui_db::Text::new().shared(LEASE_STEP))
         .seed(
             coqui_db::Text::new().shared(CLOCK_SEED),
             "SELECT count(*) FROM ai6_clock",
             CLOCK_ROWS,
         )
         .build()?)
+}
+
+/// How often [`Database::open`] ran for each location text, for the tests that hold a Station to
+/// one open of its location.
+#[cfg(test)]
+pub(crate) mod opens {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, PoisonError};
+
+    static OPENED: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+
+    pub(super) fn count(location: &str) {
+        *OPENED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(HashMap::new)
+            .entry(location.to_owned())
+            .or_default() += 1;
+    }
+
+    /// The opens of `location` so far.
+    pub(crate) fn of(location: &str) -> usize {
+        OPENED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .and_then(|opened| opened.get(location).copied())
+            .unwrap_or(0)
+    }
+}
+
+/// The databases a program has opened, one for each location and password: the Registry and the
+/// roster of a Station that name the same database share one handle, one pool of connections and
+/// one check of the schema. Clones share what was opened.
+///
+/// A [`SqlOptions`] made with [`SqlOptionsBuilder::databases`](super::SqlOptionsBuilder::databases)
+/// opens through it; without one, each open is its own. The first open of a location decides its
+/// pool and timeouts.
+#[derive(Clone, Default)]
+pub struct SqlDatabases {
+    opened: std::sync::Arc<std::sync::Mutex<Vec<Shared>>>,
+}
+
+struct Shared {
+    location: String,
+    password: Option<zeroize::Zeroizing<String>>,
+    database: std::sync::Arc<Database>,
+}
+
+impl std::fmt::Debug for SqlDatabases {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SqlDatabases")
+            .field("opened", &self.opened())
+            .finish()
+    }
+}
+
+impl SqlDatabases {
+    /// Nothing opened yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// How many databases have been opened through this.
+    pub fn opened(&self) -> usize {
+        self.opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    }
+
+    /// The database at `location` for these options: the one already open, else a new one.
+    pub(crate) fn open(
+        &self,
+        location: &str,
+        options: &SqlOptions,
+    ) -> io::Result<std::sync::Arc<Database>> {
+        let mut opened = self
+            .opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let password = options.password();
+        if let Some(found) = opened.iter().find(|shared| {
+            shared.location == location
+                && shared.password.as_ref().map(|text| text.as_str()) == password
+        }) {
+            return Ok(found.database.clone());
+        }
+        let database = std::sync::Arc::new(Database::open(location, options)?);
+        opened.push(Shared {
+            location: location.to_owned(),
+            password: password.map(|text| zeroize::Zeroizing::new(text.to_owned())),
+            database: database.clone(),
+        });
+        Ok(database)
+    }
+}
+
+/// The statement that makes the lease table: coqui-db's own, joined to the schema's.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+fn lease_table() -> coqui_db::Text {
+    leases().schema()
+}
+
+/// Without a database driver there is no lease table to make.
+#[cfg(not(any(feature = "sqlite", feature = "postgres")))]
+fn lease_table() -> coqui_db::Text {
+    coqui_db::Text::new().shared("")
 }
 
 /// A database a SQL Registry or roster is kept in, with its schema in place.
@@ -300,6 +478,8 @@ impl Database {
     /// Opens the database at `location_text` and brings its schema up to date; a location that
     /// is neither a SQLite file nor a PostgreSQL URL is refused in coqui-db's words.
     pub(crate) fn open(location_text: &str, options: &SqlOptions) -> io::Result<Self> {
+        #[cfg(test)]
+        opens::count(location_text);
         let location = coqui_db::Location::parse(location_text)?;
         let schema = schema_of(location.dialect())?;
         let mut builder = coqui_db::Database::builder(location)

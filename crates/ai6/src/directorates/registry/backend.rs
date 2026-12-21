@@ -35,6 +35,7 @@ pub use super::factors::FactorStore;
 pub use super::gateway_relay::GatewayRelayStore;
 pub use super::holds::HoldStore;
 pub use super::knowledge::KnowledgeStore;
+pub use super::leases::LeaseStore;
 pub use super::ledgers::RunLedgerStore;
 pub use super::logbook::LogbookStore;
 pub use super::mission_issues::MissionIssueStore;
@@ -100,6 +101,7 @@ pub trait RegistryBackend:
     + ControlStore
     + HoldStore
     + KnowledgeStore
+    + LeaseStore
     + LogbookStore
     + MissionIssueStore
     + MissionReviewStore
@@ -198,6 +200,7 @@ impl<T> RegistryBackend for T where
         + ControlStore
         + HoldStore
         + KnowledgeStore
+        + LeaseStore
         + ApiKeyStore
         + PrincipalStore
         + PurgeStore

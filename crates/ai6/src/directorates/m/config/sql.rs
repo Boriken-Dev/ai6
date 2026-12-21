@@ -137,7 +137,7 @@ fn failed(reason: io::Error) -> RosterError {
 /// each Station's with records of its own for a global change, the Station's for one of its
 /// own. The database can be the Registry's.
 pub struct SqlProvider {
-    db: Database,
+    db: std::sync::Arc<Database>,
 }
 
 impl fmt::Debug for SqlProvider {
@@ -169,12 +169,18 @@ impl SqlOptions {
     /// As [`SqlOptions::open_sql_registry`].
     pub fn open_sql_config(&self, location: &str) -> io::Result<SqlProvider> {
         Ok(SqlProvider {
-            db: Database::open(location, self)?,
+            db: self.databases_of().open(location, self)?,
         })
     }
 }
 
 impl SqlProvider {
+    /// The database this roster is kept in.
+    #[cfg(test)]
+    pub(crate) fn database(&self) -> std::sync::Arc<Database> {
+        self.db.clone()
+    }
+
     /// Applies `change` and checks every view at `scope` it touches, all in one
     /// transaction, which is rolled back when nothing changed or a view is not acceptable.
     fn change(

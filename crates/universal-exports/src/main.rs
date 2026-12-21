@@ -140,7 +140,8 @@ fn sql_options(
 ) -> Result<ai6::SqlOptions, String> {
     let registry = &settings.located.value.registry;
     let options = ai6::SqlOptions::builder(registry.headquarters_lease())
-        .busy_timeout(registry.sqlite_busy_timeout());
+        .registry(registry)
+        .databases(databases());
     match secret {
         Some(secret) => {
             let password = secret
@@ -150,6 +151,14 @@ fn sql_options(
         }
         None => Ok(options.build()),
     }
+}
+
+/// The databases this process has opened: the Registry and the configuration provider that name the
+/// same location share one handle, opened and checked once.
+fn databases() -> &'static ai6::SqlDatabases {
+    static DATABASES: std::sync::LazyLock<ai6::SqlDatabases> =
+        std::sync::LazyLock::new(ai6::SqlDatabases::new);
+    &DATABASES
 }
 
 /// Opens the configuration provider `ai6.cfg` names.

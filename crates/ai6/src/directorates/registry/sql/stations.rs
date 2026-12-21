@@ -3,19 +3,22 @@
 use std::io;
 use std::time::Duration;
 
-use super::db::{Row, Tx};
+use super::db::{HEADQUARTERS_LEASE, Row, Tx};
 use super::{SqlRegistry, row_limit};
 use crate::directorates::m::placement::ResourceLimits;
 use crate::directorates::registry::store::{
     HeadquartersLease, StationRecord, StationSettings, StationStore, check_election,
-    check_in_record, check_settings, elected, invalid_data, validate_station_id,
+    check_in_record, check_settings, invalid_data, validate_station_id,
 };
 
-/// The Headquarters lease, read in the transaction that may replace it.
-const HEADQUARTERS: &str = "SELECT station, expires, term FROM ai6_headquarters WHERE id = 1";
+/// The Headquarters lease as its row stands, held or lapsed, read in the transaction that may
+/// replace it. Leases::current answers only a live lease, and the term of a lapsed one is the
+/// fence a Run is stamped with.
+const HEADQUARTERS: &str =
+    "SELECT holder, expires, term FROM ai6_leases WHERE name = $1 AND holder <> ''";
 
 pub(super) fn headquarters_in(tx: &mut Tx<'_>) -> io::Result<Option<HeadquartersLease>> {
-    tx.query_opt(HEADQUARTERS, &[])?
+    tx.query_opt(HEADQUARTERS, &[HEADQUARTERS_LEASE.into()])?
         .map(|row| headquarters_row(&row))
         .transpose()
 }
@@ -177,31 +180,15 @@ impl StationStore for SqlRegistry {
 
     fn elect(&self, station: &str, ttl: Duration) -> io::Result<bool> {
         check_election(station, ttl)?;
-        self.write(|tx, revision| {
-            let current = headquarters_in(tx)?;
-            let Some(lease) = elected(current.as_ref(), station, ttl, tx.now()?) else {
-                return Ok(false);
-            };
-            tx.execute(
-                "INSERT INTO ai6_headquarters (id, station, expires, term, revision) \
-                 VALUES (1, $1, $2, $3, $4) ON CONFLICT (id) DO UPDATE SET \
-                 station = excluded.station, expires = excluded.expires, term = excluded.term, \
-                 revision = excluded.revision",
-                &[
-                    lease.station().into(),
-                    lease.expires().into(),
-                    i64::try_from(lease.term())
-                        .map_err(|_| invalid_data("Headquarters term overflow"))?
-                        .into(),
-                    revision.into(),
-                ],
-            )?;
-            Ok(true)
+        self.write(|tx, _| {
+            Ok(tx
+                .acquire_lease(HEADQUARTERS_LEASE, station, ttl)?
+                .is_some())
         })
     }
 
     fn headquarters(&self) -> io::Result<Option<HeadquartersLease>> {
-        self.read_one(HEADQUARTERS, &[])?
+        self.read_one(HEADQUARTERS, &[HEADQUARTERS_LEASE.into()])?
             .first()
             .map(headquarters_row)
             .transpose()

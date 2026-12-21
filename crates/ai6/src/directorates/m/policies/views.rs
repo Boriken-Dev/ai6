@@ -9,10 +9,10 @@ use coqui_peer::Digest;
 use guatiao::{FromValue, Schema, ToValue, TryAsRef, Value};
 
 use crate::bootstrap::{
-    Bootstrap, DEFAULT_FACTOR_KEY_MIN_BYTES, DEFAULT_PROXY_SECRET_MIN_BYTES,
+    Bootstrap, DEFAULT_FACTOR_KEY_MIN_BYTES, DEFAULT_POOL_SIZE, DEFAULT_PROXY_SECRET_MIN_BYTES,
     DEFAULT_SQLITE_BUSY_TIMEOUT, Located, SecretRef,
 };
-use crate::bounds::{Limit, Seconds};
+use crate::bounds::{Limit, Seconds, TimeLimit};
 use crate::directorates::m::approvals::{DEFAULT_PROTECTED, GreenInkCoalesce, GreenInkPolicy};
 use crate::directorates::m::assistant::{
     AssistantDeskLimits, AssistantExternalLimits, AssistantGatewayLimits, AssistantLimits,
@@ -27,6 +27,7 @@ use crate::directorates::m::theaters::{CableReach, Theater, TheaterAccess};
 use crate::directorates::m::vetting::{VettingPolicy, VettingScope};
 use crate::directorates::q::AccountPool;
 use crate::directorates::registry::cables::CrossOperation;
+use crate::directorates::registry::store::DEFAULT_LEASE;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 use coqui_db::location::redact;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
@@ -162,6 +163,26 @@ pub struct BootstrapRegistryKeys {
     #[map(default = Seconds::new(DEFAULT_SQLITE_BUSY_TIMEOUT.as_secs()))]
     #[builder(rank = "descending")]
     pub sqlite_busy_timeout: Seconds,
+    /// Connections a database keeps.
+    #[map(default = DEFAULT_POOL_SIZE as u64)]
+    #[builder(rank = "descending")]
+    pub pool_size: u64,
+    /// Seconds a PostgreSQL statement may run.
+    #[map(default = Seconds(DEFAULT_LEASE / 4))]
+    #[builder(rank = "descending")]
+    pub statement_timeout: Seconds,
+    /// Seconds a PostgreSQL statement waits for a lock.
+    #[map(default = Seconds(DEFAULT_LEASE / 4))]
+    #[builder(rank = "descending")]
+    pub lock_timeout: Seconds,
+    /// Seconds PostgreSQL leaves a transaction open and idle.
+    #[map(default = Seconds(DEFAULT_LEASE / 4))]
+    #[builder(rank = "descending")]
+    pub idle_in_transaction_timeout: Seconds,
+    /// Seconds a call waits for a free connection; none waits as long as it takes.
+    #[map(default = TimeLimit::UNBOUNDED)]
+    #[builder(rank = "descending")]
+    pub checkout_timeout: TimeLimit,
     /// TLS mode on a PostgreSQL location.
     #[map(default)]
     pub sql_tls: SqlTls,
@@ -175,6 +196,11 @@ impl Default for BootstrapRegistryKeys {
         Self {
             password: SecretRefKind::default(),
             sqlite_busy_timeout: Seconds::new(DEFAULT_SQLITE_BUSY_TIMEOUT.as_secs()),
+            pool_size: DEFAULT_POOL_SIZE as u64,
+            statement_timeout: Seconds(DEFAULT_LEASE / 4),
+            lock_timeout: Seconds(DEFAULT_LEASE / 4),
+            idle_in_transaction_timeout: Seconds(DEFAULT_LEASE / 4),
+            checkout_timeout: TimeLimit::UNBOUNDED,
             sql_tls: SqlTls::default(),
             sql_password_in_url: false,
         }
@@ -256,6 +282,16 @@ impl BootstrapKeys {
                 sqlite_busy_timeout: Seconds::new(
                     bootstrap.registry.sqlite_busy_timeout().as_secs(),
                 ),
+                pool_size: bootstrap.registry.pool_size() as u64,
+                statement_timeout: Seconds(bootstrap.registry.statement_timeout()),
+                lock_timeout: Seconds(bootstrap.registry.lock_timeout()),
+                idle_in_transaction_timeout: Seconds(
+                    bootstrap.registry.idle_in_transaction_timeout(),
+                ),
+                checkout_timeout: bootstrap
+                    .registry
+                    .checkout_timeout()
+                    .map_or(TimeLimit::UNBOUNDED, TimeLimit::at),
                 sql_tls: SqlTls::of(registry_loc),
                 sql_password_in_url: sql_password_in_url(registry_loc),
             },
@@ -419,6 +455,16 @@ impl UnexBootstrapKeys {
                 sqlite_busy_timeout: Seconds::new(
                     bootstrap.registry.sqlite_busy_timeout().as_secs(),
                 ),
+                pool_size: bootstrap.registry.pool_size() as u64,
+                statement_timeout: Seconds(bootstrap.registry.statement_timeout()),
+                lock_timeout: Seconds(bootstrap.registry.lock_timeout()),
+                idle_in_transaction_timeout: Seconds(
+                    bootstrap.registry.idle_in_transaction_timeout(),
+                ),
+                checkout_timeout: bootstrap
+                    .registry
+                    .checkout_timeout()
+                    .map_or(TimeLimit::UNBOUNDED, TimeLimit::at),
                 sql_tls: SqlTls::of(registry_loc),
                 sql_password_in_url: sql_password_in_url(registry_loc),
             },

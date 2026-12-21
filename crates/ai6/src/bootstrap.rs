@@ -490,6 +490,24 @@ pub struct RegistrySettings {
     /// Seconds a SQLite connection waits for another's lock. Default: 30.
     #[schema(title = "SQLite lock wait")]
     pub sqlite_busy_timeout: Option<Seconds>,
+    /// Connections one database keeps, at least 1. The Registry and the configuration provider
+    /// share the database when their locations name the same one. Default: 2.
+    #[schema(title = "Database connections")]
+    pub pool_size: Option<u32>,
+    /// Seconds a PostgreSQL statement may run. Default: a quarter of the Headquarters lease.
+    #[schema(title = "Longest statement")]
+    pub statement_timeout: Option<Seconds>,
+    /// Seconds a PostgreSQL statement waits for a lock. Default: a quarter of the Headquarters
+    /// lease.
+    #[schema(title = "Longest wait for a lock")]
+    pub lock_timeout: Option<Seconds>,
+    /// Seconds PostgreSQL leaves a transaction open and idle. Default: a quarter of the
+    /// Headquarters lease.
+    #[schema(title = "Longest idle transaction")]
+    pub idle_in_transaction_timeout: Option<Seconds>,
+    /// Seconds a call waits for a free connection; 0 waits as long as it takes. Default: 0.
+    #[schema(title = "Longest wait for a connection")]
+    pub checkout_timeout: Option<Seconds>,
 }
 
 /// `[station.identity]`: where this host keeps its certificate identity and pinned peers.
@@ -1437,11 +1455,50 @@ impl RegistrySettings {
         self.sqlite_busy_timeout
             .map_or(DEFAULT_SQLITE_BUSY_TIMEOUT, |seconds| seconds.0)
     }
+
+    /// Connections a database keeps: 2 (the Registry's and the roster's) unless the file says
+    /// otherwise.
+    pub fn pool_size(&self) -> usize {
+        self.pool_size
+            .map_or(DEFAULT_POOL_SIZE, |size| size as usize)
+    }
+
+    /// How long a PostgreSQL statement may run: a quarter of the Headquarters lease unless the
+    /// file says otherwise.
+    pub fn statement_timeout(&self) -> Duration {
+        self.statement_timeout
+            .map_or(self.headquarters_lease() / 4, |seconds| seconds.0)
+    }
+
+    /// How long a PostgreSQL statement waits for a lock: a quarter of the Headquarters lease
+    /// unless the file says otherwise.
+    pub fn lock_timeout(&self) -> Duration {
+        self.lock_timeout
+            .map_or(self.headquarters_lease() / 4, |seconds| seconds.0)
+    }
+
+    /// How long PostgreSQL leaves a transaction open and idle: a quarter of the Headquarters
+    /// lease unless the file says otherwise.
+    pub fn idle_in_transaction_timeout(&self) -> Duration {
+        self.idle_in_transaction_timeout
+            .map_or(self.headquarters_lease() / 4, |seconds| seconds.0)
+    }
+
+    /// How long a call waits for a free connection; `None` waits as long as it takes.
+    pub fn checkout_timeout(&self) -> Option<Duration> {
+        self.checkout_timeout
+            .map(|seconds| seconds.0)
+            .filter(|wait| !wait.is_zero())
+    }
 }
 
 /// How long a SQLite connection waits for another's lock when the file says nothing: a slow
 /// disk or a busy CI runner must not turn into a refused write.
 pub(crate) const DEFAULT_SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Connections a database keeps when the file says nothing: the Registry's and the roster's, which
+/// share it, one each as they were when each opened a database of its own.
+pub const DEFAULT_POOL_SIZE: usize = 2;
 
 impl PluginSettings {
     fn resolve(&mut self, dir: &Path) {
@@ -2249,6 +2306,26 @@ mod tests {
         (
             ".registry.sqlite_busy_timeout",
             "applies to the connection as it opens",
+        ),
+        (
+            ".registry.pool_size",
+            "the connections are made as the database opens",
+        ),
+        (
+            ".registry.statement_timeout",
+            "applies to each connection as it opens",
+        ),
+        (
+            ".registry.lock_timeout",
+            "applies to each connection as it opens",
+        ),
+        (
+            ".registry.idle_in_transaction_timeout",
+            "applies to each connection as it opens",
+        ),
+        (
+            ".registry.checkout_timeout",
+            "the pool exists before any record is read",
         ),
         (".station", "the table naming this Station's process"),
         (".station.id", "the Station's own identity"),
