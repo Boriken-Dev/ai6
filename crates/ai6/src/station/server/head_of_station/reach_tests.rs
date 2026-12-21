@@ -74,10 +74,13 @@ impl Transport for Spy {
     }
 }
 
+/// The files of one host.
+type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
+
 /// The other Station's node: `worker`'s host, and the Theaters of the records it was asked for.
 struct Fleet {
     ran: Ran,
-    stores: Mutex<BTreeMap<String, Arc<Mutex<BTreeMap<String, Vec<u8>>>>>>,
+    stores: Mutex<BTreeMap<String, Files>>,
     audited: Arc<dyn Fn() -> usize + Send + Sync>,
     seen: Seen,
 }
