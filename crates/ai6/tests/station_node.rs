@@ -669,6 +669,122 @@ mod placed {
         drop(dialer);
     }
 
+    /// With every default in place, `b`'s node listens nowhere and dials Headquarters, which is `a`:
+    /// each node lets the other's link in on its signed record alone. `a`'s Theater of `b` rides
+    /// that link and still gets no programs, files or terminal, and is told the grant to make.
+    #[test]
+    fn over_the_link_a_node_dials_by_default_a_theater_gets_nothing_without_a_grant() {
+        use ai6::station::node::dial::{Dialer, targets};
+        use ai6::station::node::theater::NodeLinks;
+
+        let registry_dir = tempfile::tempdir().unwrap();
+        let (a_state, b_state) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let registry: Arc<dyn RegistryBackend> =
+            Arc::new(FileRegistry::builder(registry_dir.path()).build());
+        let authority = Authority::new();
+        let (a_sealer, b_sealer) = (
+            Arc::new(authority.station("a", true)),
+            Arc::new(authority.station("b", false)),
+        );
+        let trust = |station: &str, state: &std::path::Path, sealer: &Arc<StationSealer>| {
+            Trust::new(TrustConfig::new(
+                state,
+                station,
+                source(&registry, &authority, Some(Arc::clone(sealer))),
+            ))
+        };
+        let (a_trust, b_trust) = (
+            trust("a", a_state.path(), &a_sealer),
+            trust("b", b_state.path(), &b_sealer),
+        );
+        let mut a_limits = NodeLimits::default();
+        a_limits.listen = vec!["tcp://127.0.0.1:0".to_owned()];
+        let a = start(NodeParts::new(
+            a_state.path(),
+            a_limits,
+            a_trust.clone(),
+            a_trust.clone(),
+        ))
+        .unwrap();
+        let b_limits = NodeLimits::default();
+        assert!(b_limits.listen.is_empty(), "the default node listens");
+        let dial = b_limits.dial.clone();
+        let b = start(NodeParts::new(
+            b_state.path(),
+            b_limits,
+            b_trust.clone(),
+            b_trust.clone(),
+        ))
+        .unwrap();
+        let a_repair = key::repair_id(a_state.path()).unwrap().to_string();
+        for (station, id, endpoints, sealer, repair) in [
+            (
+                "a",
+                a.id().to_string(),
+                a.endpoints().to_vec(),
+                &a_sealer,
+                Some(a_repair),
+            ),
+            ("b", b.id().to_string(), Vec::new(), &b_sealer, None),
+        ] {
+            let mut record = StationNode::unsigned(station, id, endpoints, "ai6", "1", 1.0);
+            if let Some(repair) = repair {
+                record = record.repairing(repair);
+            }
+            registry
+                .publish_station_node(&seal(record, &**sealer, now()).unwrap())
+                .unwrap();
+        }
+        registry.elect("a", Duration::from_secs(600)).unwrap();
+        a_trust.refresh().unwrap();
+        b_trust.refresh().unwrap();
+
+        let wanted = targets(&b_trust.current().unwrap(), &dial, "b");
+        assert_eq!(wanted.len(), 1, "the default dial found {wanted:?}");
+        assert_eq!(wanted[0].peer, a.id());
+        let mut dialer = Dialer::new(Arc::clone(b.node()));
+        dialer.follow(&wanted);
+        let b_id = b.id();
+        let began = std::time::Instant::now();
+        while a.node().peer(&b_id).is_none() {
+            assert!(
+                began.elapsed() < Duration::from_secs(30),
+                "the link b dials by default was not let in"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let links = NodeLinks::default();
+        links.set(Arc::clone(a.node()));
+        let nodes = RegistryNodes::new(Arc::clone(&registry), "a", a_state.path())
+            .with_life(Duration::from_millis(100))
+            .checked_by(Arc::new(TrustChecker(authority.trust())));
+        let client = Plugins::scan(&[])
+            .station_nodes(Arc::new(nodes.through(links)))
+            .theater_transport("b-host", &TheaterAccess::Station("b".to_owned()))
+            .unwrap();
+        let capabilities = client.probe().unwrap();
+        assert!(
+            !capabilities.run && !capabilities.files && !capabilities.terminal,
+            "a Theater's work over the link b dialed got {capabilities:?}"
+        );
+        let notes = capabilities.notes.join("\n");
+        assert!(
+            notes.contains("ai6 theater grant") && notes.contains("station:a"),
+            "the note names the grant to make: {notes}"
+        );
+        assert!(
+            client
+                .run(&RunSpec {
+                    argv: vec!["echo".to_owned(), "never".to_owned()],
+                    ..RunSpec::default()
+                })
+                .is_err(),
+            "a command ran over the link b dialed with no grant to station:a"
+        );
+        drop(dialer);
+    }
+
     /// Station `a`'s own nodes, counting how often one is asked for.
     struct Counting {
         inner: RegistryNodes,

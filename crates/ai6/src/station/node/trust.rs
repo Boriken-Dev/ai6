@@ -1008,16 +1008,17 @@ impl Trust {
         grant
     }
 
-    /// What every Station whose signed node record names a key holds on this node, as its own:
-    /// `info`, so the link it dials is let in. Nothing more: running commands or reading files on
-    /// a host is a grant someone makes (`ai6 theater grant`, the gateway). It is never in the
-    /// Registry, so nothing written there adds to it.
+    /// What every Station whose signed node record names a key holds on this node, as its own: no
+    /// permission, only acceptance, so the link it dials is let in and every stream over it is
+    /// judged by that Station's own grants. Not even `info`: Bohío describes the host to a peer
+    /// holding it, and a Theater would read that as programs, files and terminals it may use.
+    /// It is never in the Registry, so nothing written there adds to it.
     fn station_link_grant(&self, subject: NodeSubject) -> NodeGrant {
         NodeGrant::new(
             format!("link:{}:{subject}", self.station),
             NodeScope::Station(self.station.clone()),
             subject,
-            vec!["info".to_owned()],
+            Vec::new(),
             format!("station:{}", self.station),
             0.0,
         )

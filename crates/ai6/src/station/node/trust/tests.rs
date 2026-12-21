@@ -194,7 +194,7 @@ fn grant_to(id: &str, subject: NodeSubject) -> NodeGrant {
     )
 }
 
-/// Whether `peer` holds more than the `info` every Station's own link holds: a read of files.
+/// Whether `peer` holds more than the acceptance every Station's own link holds: a read of files.
 fn reads_files(trust: &Trust, peer: &PeerId) -> bool {
     trust
         .grant(peer)
@@ -263,12 +263,14 @@ fn a_theater_station_key_holds_what_is_granted_to_the_station_and_no_more() {
     world.registry.elect("a", Duration::from_secs(60)).unwrap();
     let trust = world.trust_of(state.path(), world.source());
     trust.refresh().unwrap();
-    // With no grant, a Station whose signed record names the key holds `info` and nothing else:
-    // the link it dials is let in, and it runs nothing.
+    // With no grant, a Station whose signed record names the key is accepted and holds no
+    // permission: the link it dials is let in, and it cannot even ask what the host offers.
+    assert!(
+        trust.is_accepted(&a.key),
+        "the Station's own link was refused"
+    );
     let link = trust.grant(&a.key).unwrap();
-    assert!(link.allows(bohio::policy::Permission::Info));
-    assert!(!link.allows(bohio::policy::Permission::Exec));
-    assert!(!link.allows(bohio::policy::Permission::FsRead));
+    assert_eq!(link.permissions().count(), 0, "the link holds {link:?}");
     world.grant(grant_to("g", NodeSubject::Station("a".to_owned())));
     trust.refresh().unwrap();
     let held = trust.grant(&a.key).unwrap();

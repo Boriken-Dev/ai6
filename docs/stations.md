@@ -1018,9 +1018,10 @@ state directory, its identity or configuration directory or the installed releas
 on every node, whoever writes `node/local-grants.json` holds any permission with no record. The
 `facts.grant.reaches` finding reports `exec` and `shell` as running as the node's account.
 
-Each node also gives every Station whose signed node record names its key `info`, as its own and
-likewise never in the Registry: it is what lets the link a Station dials in, and it lets that Station
-run nothing and read nothing. A Station that places a Theater on this host (`access = { station = ...
+Each node also accepts every Station whose signed node record names its key, with no permission, as
+its own and likewise never in the Registry: it is what lets the link a Station dials in, and every
+stream over that link is judged by that Station's own grants, so it runs nothing, reads nothing and
+is not told what the host offers. A Station that places a Theater on this host (`access = { station = ...
 }`) still needs the grant of [Theaters on another Station's host](#theaters-on-another-stations-host);
 nothing makes it by default.
 
