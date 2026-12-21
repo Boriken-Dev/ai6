@@ -848,15 +848,16 @@ async fn an_arbiter_decides_a_deadlock_with_one_vote_that_is_on_the_record() {
     done(&state, "rv-arb").await;
     let review = output_review(&state, "rv-arb").unwrap();
     assert_eq!(review.status, ReviewStatus::Passed);
-    let recorded = votes(&state, "rv-arb");
+    let mut recorded = votes(&state, "rv-arb");
+    // The panel's votes are kept in the order its Runs ended, which is not part of the contract;
+    // the arbiter's comes after them.
+    let arbiter = recorded.pop();
+    recorded.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
         recorded,
-        [
-            ("r1".to_owned(), Vote::Pass),
-            ("r2".to_owned(), Vote::Redo),
-            ("chief".to_owned(), Vote::Pass)
-        ]
+        [("r1".to_owned(), Vote::Pass), ("r2".to_owned(), Vote::Redo)]
     );
+    assert_eq!(arbiter, Some(("chief".to_owned(), Vote::Pass)));
     let deciding = review.votes.iter().find(|vote| vote.arbiter).unwrap();
     assert_eq!((deciding.agent.as_str(), deciding.round), ("chief", 2));
     assert_eq!(
