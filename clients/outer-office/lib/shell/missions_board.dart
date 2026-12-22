@@ -2,7 +2,7 @@ import 'operation_names.dart';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../assistant/pages.dart' show launchPage;
+import '../assistant/pages.dart' show openLink;
 import '../assistant/transcripts.dart' show RunContextPanel;
 import '../controls/mission_actions.dart';
 import '../main.dart';
@@ -581,7 +581,7 @@ class MissionNameLine extends StatelessWidget {
             ]),
           if (web)
             TextButton.icon(
-              onPressed: () => launchPage(url),
+              onPressed: () => openLink(context, url),
               icon: const Icon(Icons.open_in_new, size: 16),
               label: Text(brief.sourceIssue ?? 'Open the issue'),
             ),

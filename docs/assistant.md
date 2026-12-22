@@ -2129,6 +2129,8 @@ and, each time, a browser that blocked the pop-up, which a click
 on **Pop out** allows once the person allows pop-ups for the page. A reloaded page does not restore a
 browser window: nothing remembers one the browser has closed, so she comes back floating.
 
+A link clicked in her window opens in a new tab through that window, which a browser requires of a pop-up; if the browser refuses the tab, a dialog shows the address with a button that copies it.
+
 ## Her budget
 
 She can have a budget per turn and per conversation, both in `[assistant.limits]`, in millionths of a

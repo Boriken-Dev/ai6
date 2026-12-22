@@ -10,7 +10,7 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/chat_look.dart';
-import '../assistant/pages.dart' show PageLauncher, launchPage;
+import '../assistant/pages.dart' show PageLauncher, launchPage, openLink;
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../theme/oo_theme.dart';
 
@@ -417,7 +417,7 @@ class OoMarkdown extends StatelessWidget {
       );
       if (go != true) return;
     }
-    await launcher(url);
+    if (context.mounted) await openLink(context, url, launcher: launcher);
   }
 }
 

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -11,6 +11,7 @@ import '../theme/oo_tokens.dart';
 import 'assistant_view.dart' show ViewLimits;
 import 'entry_kind.dart';
 import 'live_report.dart';
+import 'page_window.dart';
 
 export 'live_report.dart'
     show
@@ -72,12 +73,55 @@ typedef PageLauncher = Future<bool> Function(Uri url);
 /// on the origin its sign-in set the cookie for.
 bool holdsPageCookie(Uri url) => kIsWeb && url.origin == Uri.base.origin;
 
-/// Launches [url] outside the app, inside the click that asked.
-Future<bool> launchPage(Uri url) => launchUrl(
+/// Launches [url] outside the app, inside the click that asked. On the web it opens through the
+/// window the person last pressed a key or a button in ([ActiveWindow]), the only one a browser
+/// lets open a tab for that click, and through the system's launcher when that window is gone.
+/// Only a web address goes to the window, which would run a `javascript:` one (an issue's address is
+/// its tracker's word); the launcher judges any other. False when the browser refused.
+Future<bool> launchPage(Uri url) async {
+  if (ActiveWindow.document case final document?
+      when const {'http', 'https'}.contains(url.scheme)) {
+    final opened = windowOpen(document, url);
+    if (opened != null) return opened;
+  }
+  return systemLaunch(url);
+}
+
+/// The system's launcher: a new tab through the page's own window on the web.
+@visibleForTesting
+Future<bool> Function(Uri url) systemLaunch = (url) => launchUrl(
   url,
   mode: LaunchMode.externalApplication,
   webOnlyWindowName: '_blank',
 );
+
+/// Launches [url] with [launcher]; when the browser refused, shows the address with a button that
+/// copies it, so the person can open it by hand.
+Future<void> openLink(
+  BuildContext context,
+  Uri url, {
+  PageLauncher launcher = launchPage,
+}) async {
+  if (await launcher(url) || !context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('The browser did not open the link'),
+      content: SelectableText(revealInvisible(url.toString())),
+      actions: [
+        TextButton(
+          onPressed: () =>
+              unawaited(Clipboard.setData(ClipboardData(text: url.toString()))),
+          child: const Text('Copy address'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
+      ],
+    ),
+  );
+}
 
 /// A page she published: its kind, title, size and expiry (or "Remembered"), the feeds it
 /// reads and whom it is shared with. **Open** launches it outside the app; the menu opens it
@@ -181,13 +225,13 @@ class _PageCardState extends State<PageCard> {
     }
     final ready = _link;
     if (network == null && ready != null && widget.holdsCookie(ready.url)) {
-      await widget.launcher(ready.url);
+      await openLink(context, ready.url, launcher: widget.launcher);
       return;
     }
     // A hand-off or a link of another profile is minted on demand: it launches at the end of the
     // click's turn, which a browser may take for a pop-up, so the plain Open stays the quick path.
     final link = await widget.actions.open(_id, network: network);
-    await widget.launcher(link.url);
+    if (mounted) await openLink(context, link.url, launcher: widget.launcher);
   }
 
   Future<void> _share() async {

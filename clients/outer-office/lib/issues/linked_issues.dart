@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../assistant/pages.dart' show launchPage;
+import '../assistant/pages.dart' show openLink;
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
 import '../shell/oo_link.dart';
@@ -406,7 +406,7 @@ class _LinkedIssuesSectionState extends State<LinkedIssuesSection> {
                   Text(issue.issue, style: text.titleSmall)
                 else
                   TextButton.icon(
-                    onPressed: () => launchPage(url),
+                    onPressed: () => openLink(context, url),
                     icon: const Icon(Icons.open_in_new, size: 16),
                     label: Text(issue.issue),
                   ),
