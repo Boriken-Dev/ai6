@@ -2767,6 +2767,7 @@ impl Gateway {
             );
         let router = Router::new()
             .route("/health", get(health))
+            .route("/ready", get(ready))
             .route("/v1/board", get(board))
             .route("/v1/stations", get(stations))
             .route(
@@ -5315,6 +5316,33 @@ async fn backfill_missions(
 
 async fn health() -> StatusCode {
     StatusCode::NO_CONTENT
+}
+
+/// `GET /ready`, unauthenticated: 204 when the Registry takes this build's writes, 503 with a
+/// short reason when it does not (a newer build changed it, or it does not answer). The reason
+/// names no address, table or version; the log keeps the detail. `/health` stays liveness.
+async fn ready(State(gateway): State<Gateway>) -> axum::response::Response {
+    use axum::response::IntoResponse as _;
+    let Some(registry) = gateway.registry.clone() else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    let within = gateway.config.unex().gateway.ready_answer_life.0;
+    let answer = tokio::task::spawn_blocking(move || registry.ready(within)).await;
+    match answer {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(not_ready)) => {
+            tracing::warn!("the gateway is not ready: {}", not_ready.detail);
+            (StatusCode::SERVICE_UNAVAILABLE, not_ready.kind.reason()).into_response()
+        }
+        Err(error) => {
+            tracing::warn!("the readiness check did not finish: {error}");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                ai6::NotReadyKind::Unanswered.reason(),
+            )
+                .into_response()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -9661,6 +9689,92 @@ mod tests {
         assert_eq!(login.forget_every, 256);
         assert_eq!(login.address_window, Duration::from_secs(60));
         assert_eq!(login.name_window, Duration::from_secs(600));
+    }
+
+    #[tokio::test]
+    async fn a_gateway_whose_registry_moved_past_it_is_not_ready() {
+        let directory = tempfile::tempdir().unwrap();
+        not_ready_once_moved_past(format!(
+            "sqlite:{}",
+            directory.path().join("registry.db").display()
+        ))
+        .await;
+        match std::env::var("AI6_TEST_POSTGRES_URL")
+            .ok()
+            .filter(|url| !url.trim().is_empty())
+        {
+            Some(server) => {
+                let schema =
+                    coqui_db::testing::TestSchema::create(&server).unwrap_or_else(|error| {
+                        panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}")
+                    });
+                not_ready_once_moved_past(schema.location().as_str().to_owned()).await;
+            }
+            None => eprintln!("skipped the PostgreSQL case: AI6_TEST_POSTGRES_URL is not set"),
+        }
+    }
+
+    async fn not_ready_once_moved_past(location: String) {
+        let registry = Arc::new(ai6::SqlRegistry::open(&location).unwrap());
+        let mut limits = ai6::UnexLimits::default();
+        // Every probe asks, so the test sees the change at once.
+        limits.gateway.ready_answer_life = ai6::Seconds::new(0);
+        let config = GatewayConfig::new(
+            "https://localhost",
+            "m-token-that-is-long-enough-for-testing",
+            test_limits(),
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+        )
+        .unwrap()
+        .unex_limits(limits);
+        let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let people = Arc::new(Leaving { gone });
+        let gateway = Gateway::with_registry(config, registry).access_providers(
+            AccessProviders::new(people.clone(), people, Arc::new(RoleAuthorizer::default())),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                gateway
+                    .router()
+                    .into_make_service_with_connect_info::<SocketAddr>(),
+            )
+            .await;
+        });
+        let client = reqwest::Client::new();
+        let status = |path: &'static str| {
+            let (client, base) = (client.clone(), base.clone());
+            async move { client.get(format!("{base}{path}")).send().await.unwrap() }
+        };
+        let login = || {
+            client
+                .post(format!("{base}/v1/auth/login"))
+                .json(&serde_json::json!({"name": "alice", "secret": "right"}))
+                .send()
+        };
+        assert_eq!(status("/ready").await.status(), StatusCode::NO_CONTENT);
+        assert!(login().await.unwrap().status().is_success());
+        // A newer build moves the schema on while this gateway keeps running.
+        let newer = coqui_db::Database::builder(coqui_db::Location::parse(&location).unwrap())
+            .open()
+            .unwrap();
+        newer
+            .write(|tx| tx.execute("INSERT INTO ai6_schema (version) VALUES (99)", &[]))
+            .unwrap();
+        let ready = status("/ready").await;
+        assert_eq!(ready.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let reason = ready.text().await.unwrap();
+        assert_eq!(reason, "the Registry was changed by a newer build");
+        assert!(
+            !reason.contains("99") && !reason.contains("ai6_"),
+            "{reason}"
+        );
+        assert_eq!(status("/health").await.status(), StatusCode::NO_CONTENT);
+        assert!(!login().await.unwrap().status().is_success());
+        server.abort();
     }
 
     impl Signing {

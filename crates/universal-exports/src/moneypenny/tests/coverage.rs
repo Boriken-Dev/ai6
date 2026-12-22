@@ -54,6 +54,10 @@ const EXEMPT_PREFIXES: &[(&str, &str)] = &[
     ),
     ("/health", "liveness probe with no person and no data"),
     (
+        "/ready",
+        "readiness probe with no person and no data: whether the Registry takes writes",
+    ),
+    (
         "/v1/attach",
         "exchanges a single-use attach token for a terminal session",
     ),

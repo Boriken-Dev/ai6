@@ -45,6 +45,7 @@ pub mod principals;
 pub mod products;
 pub mod purge;
 pub mod quarantine;
+pub mod ready;
 pub mod repair_requests;
 pub mod reports;
 pub mod reviews;

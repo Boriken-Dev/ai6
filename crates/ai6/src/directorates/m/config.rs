@@ -1447,6 +1447,7 @@ impl UnexRecord {
         running.gateway.session_max = latest.gateway.session_max;
         running.gateway.session_cookie = latest.gateway.session_cookie;
         running.gateway.compartment_audit = latest.gateway.compartment_audit;
+        running.gateway.ready_answer_life = latest.gateway.ready_answer_life;
         running.gateway.mcp_requests_per_minute = latest.gateway.mcp_requests_per_minute;
         running
     }

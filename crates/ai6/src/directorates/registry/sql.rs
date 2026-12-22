@@ -65,6 +65,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
 
+use super::ready::{NotReady, Readiness, SchemaMove};
 pub use db::SqlDatabases;
 use db::{Clock, Database, Tx};
 
@@ -404,6 +405,26 @@ impl SqlRegistry {
     /// The limits in force now.
     fn current_limits(&self) -> Arc<RegistryLimits> {
         self.limits.get()
+    }
+}
+
+impl Readiness for SqlRegistry {
+    fn ready(&self, within: Duration) -> Result<(), NotReady> {
+        self.db.ready(within)
+    }
+}
+
+impl SqlOptions {
+    /// What a migrating open of the database at `location` would move in its schema, when these
+    /// options do not migrate (`migrate(false)`): `None` when the schema is the one this build
+    /// writes, and for options that migrate, which have moved it already.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_sql_registry`](Self::open_sql_registry); a schema newer than this build is
+    /// refused naming both versions.
+    pub fn schema_move(&self, location: &str) -> io::Result<Option<SchemaMove>> {
+        Ok(self.databases.open(location, self)?.schema_move())
     }
 }
 

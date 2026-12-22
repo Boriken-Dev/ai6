@@ -308,6 +308,7 @@ pub use directorates::registry::outcome::{
 pub use directorates::registry::pins::{AccountPins, PinChange, PinMatch, PinStore};
 pub use directorates::registry::principals::{PrincipalRecord, PrincipalStore};
 pub use directorates::registry::quarantine::Quarantine;
+pub use directorates::registry::ready::{NotReady, NotReadyKind, Readiness, SchemaMove};
 pub use directorates::registry::runs::{
     Collected, Evidence, EvidenceFlag, FinalReport, Freshness, Judging, MissionVerdict, NewRun,
     NewRunBuilder, OutcomeVerdict, ProbeResult, PromptRecord, RanLoadout, RanOn, RolloverCause,

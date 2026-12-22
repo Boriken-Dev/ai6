@@ -163,6 +163,19 @@ fn databases() -> &'static ai6::SqlDatabases {
 
 /// Opens the configuration provider `ai6.cfg` names.
 fn open_provider(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String> {
+    open_provider_with(settings, true)
+}
+
+/// The provider for a command that changes nothing: a SQL roster is opened without its schema made
+/// or moved; one behind this build is reported, one ahead of it is refused.
+fn open_provider_reading(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String> {
+    open_provider_with(settings, false)
+}
+
+fn open_provider_with(
+    settings: &Settings,
+    migrate: bool,
+) -> Result<Arc<dyn ConfigProvider>, String> {
     let location = settings
         .located
         .provider_location()
@@ -173,6 +186,18 @@ fn open_provider(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String>
         settings.located.value.provider.password.as_ref(),
         "provider",
     )?;
+    let options = options.into_builder().migrate(migrate).build();
+    let sql = location.starts_with("sqlite:")
+        || location.starts_with("postgres://")
+        || location.starts_with("postgresql://");
+    if !migrate
+        && sql
+        && let Some(moved) = options.schema_move(&location).map_err(|error| {
+            format!("the configuration provider at {shown} cannot be read: {error}")
+        })?
+    {
+        println!("the configuration provider: {moved}");
+    }
     let provider = options.open_config(&location).map_err(|error| {
         format!("the configuration provider at {shown} cannot be opened: {error}")
     })?;
@@ -266,7 +291,7 @@ fn config_check(cli: &Cli) -> Result<ExitCode, String> {
         }
         Ok(Some(_)) => {}
     }
-    let provider = open_provider(&settings)?;
+    let provider = open_provider_reading(&settings)?;
     let snapshot = provider
         .load_degraded("")
         .map_err(|error| format!("the configuration provider: {error}"))?;

@@ -2086,6 +2086,24 @@ async fn run() -> Result<(), String> {
                 ));
             }
             println!("Universal Exports is healthy");
+            // Liveness above; whether the Registry takes writes below.
+            let ready = client
+                .get(endpoint(&server, "/ready"))
+                .send()
+                .await
+                .map_err(|error| crate::contact_failure(&error))?;
+            let status = ready.status();
+            if status.is_success() {
+                println!("Universal Exports is ready");
+            } else if status == reqwest::StatusCode::NOT_FOUND {
+                println!("this gateway does not offer /ready");
+            } else {
+                let reason = ready.text().await.unwrap_or_default();
+                return Err(format!(
+                    "Universal Exports is not ready (HTTP {status}): {}",
+                    reason.trim()
+                ));
+            }
         }
         Command::Stations { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;

@@ -3541,3 +3541,128 @@ fn certify_station_will_not_drop_a_prompt_key_the_registry_names_unless_told_to(
     let (ok, text) = certify("5", &[], true);
     assert!(ok, "{text}");
 }
+
+/// The databases a schema case runs on, each one's name, location and what keeps it: SQLite, and a
+/// schema of its own on the PostgreSQL server `AI6_TEST_POSTGRES_URL` names, if any.
+fn databases() -> Vec<(&'static str, String, Box<dyn std::any::Any>)> {
+    let dir = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", dir.path().join("ai6.db").display());
+    let mut all: Vec<(&'static str, String, Box<dyn std::any::Any>)> =
+        vec![("SQLite", location, Box::new(dir))];
+    match std::env::var("AI6_TEST_POSTGRES_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+    {
+        Some(server) => {
+            let schema = coqui_db::testing::TestSchema::create(&server)
+                .unwrap_or_else(|error| panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}"));
+            let location = schema.location().as_str().to_owned();
+            all.push(("PostgreSQL", location, Box::new(schema)));
+        }
+        None => eprintln!("skipped the PostgreSQL case: AI6_TEST_POSTGRES_URL is not set"),
+    }
+    all
+}
+
+/// Leaves the database at `location` as an earlier build did: version 1, with its Headquarters
+/// lease table.
+fn at_version_one(location: &str) {
+    drop(ai6::SqlProvider::open(location).unwrap());
+    open_raw(location)
+        .write(|tx| {
+            tx.execute("DELETE FROM ai6_schema", &[])?;
+            tx.execute("INSERT INTO ai6_schema (version) VALUES (1)", &[])?;
+            tx.execute(
+                "CREATE TABLE ai6_headquarters (name TEXT PRIMARY KEY, holder TEXT)",
+                &[],
+            )
+        })
+        .unwrap();
+}
+
+fn open_raw(location: &str) -> coqui_db::Database {
+    coqui_db::Database::builder(coqui_db::Location::parse(location).unwrap())
+        .open()
+        .unwrap()
+}
+
+/// What the database holds: the newest schema version and whether the old lease table is there.
+fn schema_state(location: &str) -> (i64, bool) {
+    let raw = open_raw(location);
+    let count = |query: &str| {
+        raw.read(|tx| -> coqui_db::Result<i64> { tx.query_opt(query, &[])?.unwrap().int(0) })
+    };
+    (
+        count("SELECT CAST(max(version) AS BIGINT) FROM ai6_schema").unwrap(),
+        count("SELECT count(*) FROM ai6_headquarters").is_ok(),
+    )
+}
+
+#[test]
+fn config_check_leaves_an_older_schema_as_it_is() {
+    for (backend, location, _kept) in databases() {
+        let dir = tempfile::tempdir().unwrap();
+        at_version_one(&location);
+        let file = bootstrap(
+            dir.path(),
+            &format!("[provider]\nlocation = '{location}'\n"),
+        );
+        assert_eq!(schema_state(&location), (1, true), "{backend}");
+        // Each verb the words of which say it changes nothing.
+        for command in [
+            ["config", "check", "--config"],
+            ["plugins", "check", "--config"],
+            ["theater", "grants", "--config"],
+        ] {
+            let output = ai6()
+                .args(command)
+                .arg(&file)
+                .output()
+                .expect("the AI6 command should start");
+            let said = String::from_utf8_lossy(&output.stdout);
+            let refused = String::from_utf8_lossy(&output.stderr);
+            if command[0] == "config" {
+                assert!(
+                    said.contains("would move the schema from 1 to 2; the check changes nothing"),
+                    "{backend}: {said}{refused}"
+                );
+            }
+            assert_eq!(
+                schema_state(&location),
+                (1, true),
+                "{backend}: {command:?} moved the schema: {said}{refused}"
+            );
+        }
+    }
+}
+
+#[test]
+fn config_check_refuses_a_newer_schema_naming_both() {
+    for (backend, location, _kept) in databases() {
+        let dir = tempfile::tempdir().unwrap();
+        at_version_one(&location);
+        open_raw(&location)
+            .write(|tx| tx.execute("INSERT INTO ai6_schema (version) VALUES (9)", &[]))
+            .unwrap();
+        let file = bootstrap(
+            dir.path(),
+            &format!("[provider]\nlocation = '{location}'\n"),
+        );
+        let output = ai6()
+            .args(["config", "check", "--config"])
+            .arg(&file)
+            .output()
+            .expect("the AI6 command should start");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(1), "{backend}: {said}");
+        assert!(
+            said.contains("version 9") && said.contains("up to 2"),
+            "{backend}: {said}"
+        );
+        assert!(!said.contains("every record reads"), "{backend}: {said}");
+    }
+}

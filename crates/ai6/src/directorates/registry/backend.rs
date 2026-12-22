@@ -80,7 +80,8 @@ impl Limited for FileRegistry {
 
 /// Every Registry record family. Implemented for each type that implements them all.
 pub trait RegistryBackend:
-    Limited
+    super::ready::Readiness
+    + Limited
     + AccountStore
     + AgentLinkStore
     + AgentRecordStore
@@ -182,7 +183,8 @@ fn is_sql(location: &str) -> bool {
 }
 
 impl<T> RegistryBackend for T where
-    T: Limited
+    T: super::ready::Readiness
+        + Limited
         + AccountStore
         + AgentLinkStore
         + AgentRecordStore

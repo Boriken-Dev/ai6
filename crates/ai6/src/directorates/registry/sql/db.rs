@@ -20,6 +20,7 @@ use std::time::Duration;
 pub(crate) use coqui_db::Value;
 
 use super::SqlOptions;
+use crate::directorates::registry::ready::{NotReady, NotReadyKind, SchemaMove};
 
 /// The schema version this build writes; a newer database is refused. Version 2 moved the
 /// Headquarters lease into the shared lease table.
@@ -386,6 +387,8 @@ pub struct SqlDatabases {
 struct Shared {
     location: String,
     password: Option<zeroize::Zeroizing<String>>,
+    /// Whether the handle was opened to migrate: a reading handle is never handed to a writer.
+    migrates: bool,
     database: std::sync::Arc<Database>,
 }
 
@@ -425,6 +428,7 @@ impl SqlDatabases {
         let password = options.password();
         if let Some(found) = opened.iter().find(|shared| {
             shared.location == location
+                && shared.migrates == options.migrates()
                 && shared.password.as_ref().map(|text| text.as_str()) == password
         }) {
             return Ok(found.database.clone());
@@ -432,6 +436,7 @@ impl SqlDatabases {
         let database = std::sync::Arc::new(Database::open(location, options)?);
         opened.push(Shared {
             location: location.to_owned(),
+            migrates: options.migrates(),
             password: password.map(|text| zeroize::Zeroizing::new(text.to_owned())),
             database: database.clone(),
         });
@@ -456,6 +461,14 @@ fn lease_table() -> coqui_db::Text {
 pub(crate) struct Database {
     inner: coqui_db::Database,
     schema: coqui_db::Schema,
+    /// Opened to read: the schema was not handed to coqui-db, so nothing was made or moved, and
+    /// the handle takes no write.
+    reading: bool,
+    /// The schema version the database held when this handle opened it; a reading handle's note
+    /// of what a migrating open would move.
+    stored: i64,
+    /// The last answer of [`ready`](Self::ready) and when it was given.
+    answered: std::sync::Mutex<Option<(std::time::Instant, Result<(), NotReady>)>>,
 }
 
 /// Without a database driver nothing can be opened.
@@ -475,31 +488,104 @@ impl std::fmt::Debug for Database {
 
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 impl Database {
-    /// Opens the database at `location_text` and brings its schema up to date; a location that
-    /// is neither a SQLite file nor a PostgreSQL URL is refused in coqui-db's words.
+    /// Opens the database at `location_text`. With [`SqlOptions::migrates`] it brings the schema
+    /// up to date; without, nothing is made or moved: the handle reads the stored version and
+    /// compares it, refuses a newer one, and takes no write. A location that is neither a
+    /// SQLite file nor a PostgreSQL URL is refused in coqui-db's words.
     pub(crate) fn open(location_text: &str, options: &SqlOptions) -> io::Result<Self> {
         #[cfg(test)]
         opens::count(location_text);
         let location = coqui_db::Location::parse(location_text)?;
+        let reading = !options.migrates();
         // A SQLite file in a directory that is not there yet (a first start in a new account).
-        if let Some(parent) = location
-            .sqlite_path()
-            .and_then(|path| std::path::Path::new(path).parent())
-            .filter(|parent| !parent.as_os_str().is_empty())
-        {
-            std::fs::create_dir_all(parent)?;
+        if let Some(path) = location.sqlite_path() {
+            if reading {
+                // Opening a missing file would make it.
+                if !std::path::Path::new(path).exists() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::NotFound,
+                        "the database file is not there yet; a Station's start makes it",
+                    ));
+                }
+            } else if let Some(parent) = std::path::Path::new(path)
+                .parent()
+                .filter(|parent| !parent.as_os_str().is_empty())
+            {
+                std::fs::create_dir_all(parent)?;
+            }
         }
         let schema = schema_of(location.dialect())?;
-        let mut builder = coqui_db::Database::builder(location)
-            .settings(options.settings())
-            .schema(schema.clone());
+        let mut builder = coqui_db::Database::builder(location).settings(options.settings());
+        if !reading {
+            builder = builder.schema(schema.clone());
+        }
         if let Some(password) = options.password() {
             builder = builder.password(password);
         }
-        Ok(Self {
-            inner: builder.open()?,
+        let inner = builder.open()?;
+        let mut database = Self {
+            inner,
             schema,
+            reading,
+            stored: SCHEMA_VERSION,
+            answered: std::sync::Mutex::new(None),
+        };
+        if reading {
+            database.stored = database.stored_version()?;
+        }
+        Ok(database)
+    }
+
+    /// The version the database stores, 0 when it holds none; a newer one than this build writes
+    /// is refused. Reads the catalog and the version table and writes nothing.
+    fn stored_version(&self) -> io::Result<i64> {
+        let schema = &self.schema;
+        let stored = self.inner.read(|tx| -> coqui_db::Result<i64> {
+            let present = schema.objects_present(tx)?;
+            if present.contains(&schema.version_table().to_ascii_lowercase()) {
+                schema.stored_version(tx)
+            } else {
+                Ok(0)
+            }
+        })?;
+        schema.check_version(stored)?;
+        Ok(stored)
+    }
+
+    /// What a migrating open of this database would move: `None` when the schema is the one
+    /// this build writes. Only a reading handle knows; a migrating one has moved it already.
+    pub(crate) fn schema_move(&self) -> Option<SchemaMove> {
+        (self.reading && self.stored < SCHEMA_VERSION).then_some(SchemaMove {
+            from: self.stored,
+            to: SCHEMA_VERSION,
         })
+    }
+
+    /// Whether the database takes this build's writes: the stored version is one it writes. The
+    /// answer is kept for `within`, so a probe is no load.
+    pub(crate) fn ready(&self, within: Duration) -> Result<(), NotReady> {
+        let mut answered = self
+            .answered
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((at, answer)) = answered.as_ref()
+            && at.elapsed() < within
+        {
+            return answer.clone();
+        }
+        let answer = match self.stored_version() {
+            Ok(_) => Ok(()),
+            Err(error) => Err(NotReady {
+                kind: if error.kind() == io::ErrorKind::Unsupported {
+                    NotReadyKind::Newer
+                } else {
+                    NotReadyKind::Unanswered
+                },
+                detail: error.to_string(),
+            }),
+        };
+        *answered = Some((std::time::Instant::now(), answer.clone()));
+        answer
     }
 
     pub(crate) fn dialect(&self) -> Dialect {
@@ -554,6 +640,12 @@ impl Database {
         clock: Clock,
         work: impl FnOnce(&mut Tx<'_>, i64) -> Result<T, E>,
     ) -> Result<T, E> {
+        if self.reading {
+            return Err(E::from(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "this handle was opened to read and writes nothing",
+            )));
+        }
         self.inner
             .write(|raw| {
                 let mut tx = Tx { inner: raw };
@@ -607,6 +699,14 @@ impl Database {
         _clock: Clock,
         _work: impl FnOnce(&mut Tx<'_>, i64) -> Result<T, E>,
     ) -> Result<T, E> {
+        match self.never {}
+    }
+
+    pub(crate) fn schema_move(&self) -> Option<SchemaMove> {
+        match self.never {}
+    }
+
+    pub(crate) fn ready(&self, _within: Duration) -> Result<(), NotReady> {
         match self.never {}
     }
 

@@ -239,7 +239,7 @@ async fn health_stations_missions_and_run_commands_use_the_public_gateway() {
     assert!(health.status.success());
     assert_eq!(
         String::from_utf8(health.stdout).unwrap().trim(),
-        "Universal Exports is healthy"
+        "Universal Exports is healthy\nUniversal Exports is ready"
     );
 
     let stations = ai6ctl(server.clone(), Some(access_token.clone()), &["stations"]).await;
@@ -1760,14 +1760,20 @@ async fn a_class_authorisation_is_granted_from_ai6ctl_signed_and_audited() {
     let _ = shutdown.send(());
 }
 
-/// A loopback stand-in that answers `GET /health` with `{}`, and the URL it is reached at.
-async fn health_stand_in() -> (String, oneshot::Sender<()>) {
+/// A loopback stand-in that answers `GET /health`, and `GET /ready` with `ready` when there is one
+/// (a gateway from before that route answers 404), and the URL it is reached at.
+async fn health_stand_in(
+    ready: Option<(axum::http::StatusCode, &'static str)>,
+) -> (String, oneshot::Sender<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let app = axum::Router::new().route(
+    let mut app = axum::Router::new().route(
         "/health",
         axum::routing::get(|| async { axum::Json(serde_json::json!({"status": "ok"})) }),
     );
+    if let Some(answer) = ready {
+        app = app.route("/ready", axum::routing::get(move || async move { answer }));
+    }
     let (stop, stopped) = oneshot::channel::<()>();
     tokio::spawn(async move {
         let _ = axum::serve(listener, app)
@@ -1780,8 +1786,50 @@ async fn health_stand_in() -> (String, oneshot::Sender<()>) {
 }
 
 #[tokio::test]
+async fn health_says_whether_the_gateway_is_ready_too() {
+    use axum::http::StatusCode;
+    for (ready, succeeds, wanted) in [
+        (
+            Some((StatusCode::NO_CONTENT, "")),
+            true,
+            "Universal Exports is ready",
+        ),
+        (
+            Some((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "the Registry was changed by a newer build",
+            )),
+            false,
+            "the Registry was changed by a newer build",
+        ),
+        (None, true, "this gateway does not offer /ready"),
+    ] {
+        let (url, stop) = health_stand_in(ready).await;
+        let output = tokio::task::spawn_blocking(move || {
+            Command::new(env!("CARGO_BIN_EXE_ai6ctl"))
+                .args(["health", "--server", &url])
+                .env_remove("UNEX_URL")
+                .env_remove("UNEX_ACCESS_TOKEN")
+                .output()
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.success(), succeeds, "{said}");
+        assert!(said.contains("Universal Exports is healthy"), "{said}");
+        assert!(said.contains(wanted), "{said}");
+        let _ = stop.send(());
+    }
+}
+
+#[tokio::test]
 async fn the_origin_comes_from_the_flag_then_unex_url_then_ai6_cfg() {
-    let (url, stop) = health_stand_in().await;
+    let (url, stop) = health_stand_in(None).await;
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("ai6.cfg");
     std::fs::write(
@@ -2575,7 +2623,7 @@ mod client_certificates {
 
 #[tokio::test]
 async fn ai6ctl_starts_from_the_one_file_every_program_shares_and_refuses_a_key_nobody_knows() {
-    let (url, stop) = health_stand_in().await;
+    let (url, stop) = health_stand_in(None).await;
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("ai6.cfg");
     let text = include_str!("../../ai6/tests/one_file.cfg")

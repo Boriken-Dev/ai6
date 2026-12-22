@@ -1696,6 +1696,7 @@ fn api(
         crate::station::runner::authorize,
     ))
     .route("/healthz", get(|| async { "ok" }))
+    .route("/ready", get(ready))
     .with_state(reload::Served(state))
 }
 
@@ -1768,6 +1769,31 @@ async fn publisher_health(State(state): State<DaemonState>) -> Json<publisher::H
         },
         |publisher| publisher.health(),
     ))
+}
+
+/// `GET /ready`, open as `/healthz` is: 204 when the Registry takes this build's writes, 503 with
+/// a short reason when it does not. `/healthz` stays liveness.
+async fn ready(State(state): State<DaemonState>) -> axum::response::Response {
+    use axum::response::IntoResponse as _;
+    let state = state.current();
+    let within = state.station.limits().api.ready_answer_life.0;
+    let registry = state.intake.clone();
+    let answer = tokio::task::spawn_blocking(move || registry.ready(within)).await;
+    match answer {
+        Ok(Ok(())) => StatusCode::NO_CONTENT.into_response(),
+        Ok(Err(not_ready)) => {
+            tracing::warn!(detail = %not_ready.detail, "this Station is not ready");
+            (StatusCode::SERVICE_UNAVAILABLE, not_ready.kind.reason()).into_response()
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the readiness check did not finish");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                crate::NotReadyKind::Unanswered.reason(),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn list_terminals(State(state): State<DaemonState>) -> Json<Vec<plugins::ProviderInfo>> {

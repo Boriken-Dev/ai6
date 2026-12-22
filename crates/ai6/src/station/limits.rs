@@ -1848,6 +1848,11 @@ pub struct ApiLimits {
     #[schema(title = "Audit reads of Mission data on the Station API")]
     #[map(default = ApiLimits::default().audit_reads)]
     pub audit_reads: bool,
+    /// How long the Station keeps its answer to `GET /ready`, so a probe asks the Registry no more
+    /// often than that; 0 asks on every probe.
+    #[schema(title = "Ready answer kept")]
+    #[map(default = ApiLimits::default().ready_answer_life)]
+    pub ready_answer_life: Seconds,
 }
 
 impl Default for ApiLimits {
@@ -1855,6 +1860,7 @@ impl Default for ApiLimits {
         Self {
             refused_body_drain_bytes: Limit::at(64 * KIB),
             audit_reads: true,
+            ready_answer_life: Seconds::new(5),
         }
     }
 }

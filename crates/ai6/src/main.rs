@@ -1555,8 +1555,15 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     for refused in &located.refused {
         println!("starting degraded, {refused}");
     }
-    let provider = open_provider(&station_provider_location(&located)?, &located.value)
+    let provider_location = station_provider_location(&located)?;
+    let provider = open_provider_reading(&provider_location, &located.value)
         .map_err(|failure| failure.message)?;
+    // A Registry that does not open fails the check with the reason: nothing below is judged on a
+    // store that could not be read.
+    let registry = open_registry_reading(&located).map_err(|failure| failure.message)?;
+    for note in schema_moves(&located, &provider_location)? {
+        println!("{note}");
+    }
     let station = station
         .or(located.value.station.id.as_deref())
         .unwrap_or_default();
@@ -1579,10 +1586,7 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
         .collect();
     // A green ink record this build cannot read is left out of a Mission's history, and named here
     // by its ID only; one in an earlier shape is counted, and left for a Station's open to rewrite.
-    // A Registry that does not open is reported below, where it is used.
-    if let Ok(registry) = open_registry_reading(&located)
-        && let Ok(found) = registry.check_approvals()
-    {
+    if let Ok(found) = registry.check_approvals() {
         if found.rewritten > 0 {
             println!(
                 "green ink records in an earlier shape: {} (a Station or the gateway rewrites \
@@ -1628,9 +1632,8 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     }
     let mut check = ai6::station::config_check::check_station(&located, &snapshot, station);
     // The Registry holds the nodes' records; one that cannot be read leaves the note out.
-    if let Ok(registry) = open_registry_reading(&located)
-        && let Ok(docs) =
-            ai6::directorates::registry::node_grants::NodeGrantStore::host_documents(&*registry)
+    if let Ok(docs) =
+        ai6::directorates::registry::node_grants::NodeGrantStore::host_documents(&*registry)
     {
         // A record counts only when the roots this Station pins vouch for its signature.
         let nodes = located
@@ -1714,11 +1717,80 @@ fn open_provider(
     location: &str,
     bootstrap: &Bootstrap,
 ) -> Result<Arc<dyn ai6::ConfigProvider>, OpenFailure> {
+    open_provider_with(location, bootstrap, true)
+}
+
+/// The provider for a command that changes nothing: a SQL roster is opened without its schema
+/// made or moved ([`ai6::SqlOptionsBuilder::migrate`]).
+fn open_provider_reading(
+    location: &str,
+    bootstrap: &Bootstrap,
+) -> Result<Arc<dyn ai6::ConfigProvider>, OpenFailure> {
+    open_provider_with(location, bootstrap, false)
+}
+
+/// What a Station's open would move in the schema of the roster and of the Registry, one line
+/// for each database that is behind this build; the check changes nothing. A newer schema is
+/// refused, naming both versions.
+fn schema_moves(
+    located: &Located<Bootstrap>,
+    provider_location: &str,
+) -> Result<Vec<String>, String> {
+    let mut locations = vec![(
+        provider_location.to_owned(),
+        located.value.provider.password.as_ref(),
+        "provider",
+        "configuration provider",
+    )];
+    if let Ok(registry) = located.registry_location() {
+        locations.push((
+            registry,
+            located.registry_password(),
+            "Registry",
+            "Registry",
+        ));
+    }
+    let mut seen = Vec::new();
+    let mut notes = Vec::new();
+    for (location, password, what, name) in locations {
+        if !location.starts_with("sqlite:")
+            && !location.starts_with("postgres://")
+            && !location.starts_with("postgresql://")
+        {
+            continue;
+        }
+        if seen.contains(&location) {
+            continue;
+        }
+        let options = sql_options(&located.value.registry, password, what)?
+            .into_builder()
+            .migrate(false)
+            .build();
+        let moved = options.schema_move(&location).map_err(|error| {
+            let shown = coqui_db::location::redact(&location);
+            format!("the {name} at {shown} cannot be read: {error}")
+        })?;
+        if let Some(moved) = moved {
+            notes.push(format!("the {name}: {moved}"));
+        }
+        seen.push(location);
+    }
+    Ok(notes)
+}
+
+fn open_provider_with(
+    location: &str,
+    bootstrap: &Bootstrap,
+    migrate: bool,
+) -> Result<Arc<dyn ai6::ConfigProvider>, OpenFailure> {
     let options = sql_options(
         &bootstrap.registry,
         bootstrap.provider.password.as_ref(),
         "provider",
-    )?;
+    )?
+    .into_builder()
+    .migrate(migrate)
+    .build();
     let shown = coqui_db::location::redact(location);
     let provider = options.open_config(location).map_err(|error| {
         let message = format!("the configuration provider at {shown} cannot be opened: {error}");
@@ -2089,7 +2161,7 @@ fn plugins_check(bootstrap: &BootstrapArg, paths: Vec<PathBuf>) -> Result<ExitCo
     let location = located
         .provider_location()
         .map_err(|error| error.to_string())?;
-    let provider = open_provider(&location, &located.value)?;
+    let provider = open_provider_reading(&location, &located.value)?;
     let state_dir = located.state_dir().map_err(|error| error.to_string())?;
     let snapshot = provider
         .load(&station_in(&located, &state_dir))

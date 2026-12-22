@@ -157,6 +157,11 @@ pub struct UnexGatewayLimits {
     #[map(default = UnexGatewayLimits::default().compartment_audit)]
     #[builder(rank = "descending")]
     pub compartment_audit: Seconds,
+    /// Seconds `GET /ready` keeps its answer, so a probe asks the Registry no more often than that;
+    /// `0` asks for every probe.
+    #[schema(title = "The readiness answer is kept")]
+    #[map(default = UnexGatewayLimits::default().ready_answer_life)]
+    pub ready_answer_life: Seconds,
     /// Bytes the write buffer of a browser's socket holds at least, whatever `frame_bytes`
     /// (it holds twice that when that is more).
     #[schema(title = "Smallest socket write buffer", format = "bytes")]
@@ -319,6 +324,7 @@ impl Default for UnexGatewayLimits {
             session_max: TimeLimit::UNBOUNDED,
             session_cookie: true,
             compartment_audit: Seconds::new(60),
+            ready_answer_life: Seconds::new(5),
             socket_buffer_bytes: Limit::at(256 * KIB),
             browser_keys_per_sign_in: Limit::at(16),
             browser_links: Limit::at(64),
