@@ -541,7 +541,7 @@ them. Desktop and web both save the record at `/v1/user/oo-preferences`. The fir
 sign-in after an upgrade moves the earlier appearance, table and chat choices into that record,
 preserving fields already set there.
 
-Web starts the engine in multi-view mode where the browser can (`web/flutter_bootstrap.js`, from
+Web starts the engine in multi-view mode in Chrome, Edge and Firefox (`web/flutter_bootstrap.js`, from
 caney's), with the page as the first view: wide windows keep the board beside the selected Run,
 narrow windows navigate to it in-page with browser back, and Moneypenny's window, when popped out,
 is another view of the running app. Native desktop opens each Run, and Moneypenny when popped

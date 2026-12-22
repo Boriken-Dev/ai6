@@ -1996,7 +1996,7 @@ off and who can change that. Otherwise **Ask Moneypenny** (top right on every pa
 beside the page in a wide window, over it in a narrower one, full screen on a phone. It can
 be expanded into the centre (Ctrl+Alt+Shift+I) and popped out into its own window
 (Ctrl+Alt+O), a native one on desktop and a browser window on the web
-([below](#her-own-window-on-the-web)); every layout shows the same conversation, and the app
+([below](#floating-docked-and-in-a-window-of-her-own)); every layout shows the same conversation, and the app
 remembers the layout per person on each device (the app's README has the details).
 
 The chat is drawn with the shared chat widgets of `coqui_acp_chat_ui` (the transcript, the composer
@@ -2101,56 +2101,33 @@ with the draft, the scroll and the scope as they were. A refusal from the gatewa
 conversation. The Charges page's Live tab and a Mission's Live Run each have **Open in chat**, which opens
 the panel on that Run; the Run is read and answered nowhere else.
 
-### Her own window on the web
+### Floating, docked and in a window of her own
 
-**Pop out** on the web opens a browser window at the app's own address with `?oo_window=chat`,
-from the click, so the browser does not take it for a pop-up nobody asked for. The window is a
-second copy of the app that shows only her chat. It signs in with the session cookie the
-browser already holds, so no token travels between the two pages, and the page it came from says
-"Moneypenny is in her own window" with **Bring back**.
+**Float over the page** (in her header) makes the chat a panel over the page, on the web and the
+desktop, on a window as wide as the compact layout (900 px) or more; a phone keeps what it has. The
+bar above it moves the panel, its edges and corners resize it, and with the bar focused the arrow keys
+move it and Shift with them resizes it. **Dock on the left** and **Dock on the right** put it beside the
+page, on that side, and **Back beside the page** returns it to the docked place. Its place, its size
+and the docked side are kept with the person's other settings (`[oo.chat]`'s `float_left`, `float_top`,
+`float_width`, `float_height`, `side`; `min_height` is the shortest it may be made), and the panel
+stays inside the window when the window is smaller than where it was left.
 
-![The page, saying she is in another window](assets/outer-office/popout-page.png)
+**Pop out** puts her in a window of her own that is another view of the running app, not a second
+copy of it: a native window on the desktop, and on the web a browser window with a view added to it
+(the page starts the engine in multi-view mode, `web/flutter_bootstrap.js`, with the windows of
+[caney](https://github.com/Boriken-Dev/caney)). The window reads the page's own conversation
+controller, so there is one sign-in, one socket, one draft and one theme; nothing is copied between
+two pages. Menus and dialogs opened there belong to that window. Closing the window brings the
+chat back where it was, with its draft; closing the main window closes it (the browser closes every
+window of a page that is left).
 
-The two copies share three things:
-
-- **The conversation.** The window asks the page for the conversation's ID and opens its own
-  socket to `/v1/user/moneypenny` on it. Universal Exports sends each reply to every socket on
-  the conversation, so a reply streams in the window and the page's copy has it too.
-- **The draft.** Each composer's text goes to the other over a same-origin `BroadcastChannel`
-  named for the person, so what was half typed in the page is in the window when it opens, and
-  what is typed in the window is in the page when it closes.
-- **The theme and wallpaper.** The window follows the page's as the person changes them.
-
-![The pop-out, with the draft carried over](assets/outer-office/popout-draft.png)
-
-![A reply in the pop-out](assets/outer-office/popout-reply.png)
-
-Links she offers in the window open in the page. Closing the window, **Bring back** and
-**Hide** tell the page, which docks the chat or hides it; a window the browser closed without
-saying so is noticed when the page next takes the focus. Closing or reloading the page sends the
-window away (it closes itself, else says its page is gone), and a reloaded page starts with the
-chat in the page, never popped out: nothing remembers a window the browser has closed. A browser
-that blocks the window leaves the chat where it was and says so in the chat until dismissed;
-allow pop-ups for the page and try again. The window does not send the page's route with its
-messages, so "why is this one stuck?" there means the conversation, not the page.
-
-**Why a second copy, not the same app in another window.** Flutter's multi-view embedding can
-add a view to an element of a window the page opened, and the view draws, takes pointer events
-and shares state with the page. Typing does not work in it: the characters reach the browser's
-hidden text-editing element in that window and never the Flutter text field (probably because
-Flutter listens for text input on the page's own document; the cause was not chased). That was measured in Chrome 156 and
-Edge 156 with a probe app (a field bound to one controller, shown in the page's view and in a
-view added to a `window.open`ed window); the same typing in the page's own view works. The
-screenshot shows the window after typing "hello" into its field: the draft stays empty.
-
-![The multi-view probe: typed text does not reach the field](assets/outer-office/multiview-no-input.png)
-
-Firefox was not installed on the machine that built this, so multi-view there is unmeasured;
-the shipped design does not rely on it. The pop-out itself was driven only in Chrome 156, on
-the preview build, where each window's conversation is its own scripted sample, so the
-shared conversation (one socket per window on one conversation) is by the gateway's design and
-was not watched in a browser. Clipboard and input-method composition in the pop-out were not
-tried by hand.
+The window opens inside the click on **Pop out**, because a browser lets a pop-up open only from the
+person's own click. It opens in Chrome, Edge and Firefox. Where a window cannot open, the panel floats
+in the page and says why once, in words that name the cause: a page shown inside another page, a
+browser whose windows were not measured to work (Safari), or a build without Flutter's windowing;
+and, each time, a browser that blocked the pop-up, which a click
+on **Pop out** allows once the person allows pop-ups for the page. A reloaded page does not restore a
+browser window: nothing remembers one the browser has closed, so she comes back floating.
 
 ## Her budget
 
