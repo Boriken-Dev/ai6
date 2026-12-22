@@ -109,6 +109,7 @@ class HeldBriefSummary {
     required this.url,
     required this.findings,
     required this.heldAt,
+    this.eligibleAt,
   });
 
   /// The Registry key the release and refuse routes take.
@@ -123,6 +124,10 @@ class HeldBriefSummary {
   final List<VettingFinding> findings;
   final double heldAt;
 
+  /// When a hold for the rate ends and the brief is vetted again; `null` when a person
+  /// releases it.
+  final double? eligibleAt;
+
   factory HeldBriefSummary.fromJson(Map<String, dynamic> json) {
     final brief = json['brief'] as Map<String, dynamic>;
     return HeldBriefSummary(
@@ -134,6 +139,7 @@ class HeldBriefSummary {
       url: brief['url'] as String?,
       findings: vettingFindings(json['vetting'] as Map<String, dynamic>?),
       heldAt: (json['held_at'] as num).toDouble(),
+      eligibleAt: (json['eligible_at'] as num?)?.toDouble(),
     );
   }
 }
@@ -357,6 +363,12 @@ class _HeldBriefsPageState extends State<HeldBriefsPage> {
                 prefix: 'held ',
                 style: DefaultTextStyle.of(context).style,
               ),
+              if (held.eligibleAt case final eligible?)
+                OoTime(
+                  eligible,
+                  prefix: ' · eligible again ',
+                  style: DefaultTextStyle.of(context).style,
+                ),
             ],
           ),
           if (held.url != null) Text(revealInvisible(held.url!)),

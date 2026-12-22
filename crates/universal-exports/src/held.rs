@@ -57,6 +57,14 @@ pub struct HeldBriefSummary {
     pub kinds: Vec<ai6::FindingKind>,
     /// When it was held, as Unix seconds.
     pub held_at: f64,
+    /// Why the rate holds it, as the Station worded it (counts and limits, never the brief's
+    /// text); absent for a brief held for anything else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// When a hold for the rate ends and the brief is vetted again, as Unix seconds, from the
+    /// Operation's settings as the Station last read them; absent when a person releases it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub eligible_at: Option<f64>,
 }
 
 impl HeldBriefSummary {
@@ -79,8 +87,23 @@ impl HeldBriefSummary {
             source: held.brief.source.clone(),
             kinds,
             held_at: held.held_at,
+            reason: rate_reason(held),
+            eligible_at: held.eligible_at,
         }
     }
+}
+
+/// The Station's own words for a brief held only for the rate: counts and limits, never the
+/// brief's text. Any other hold keeps its details back, since they can quote the brief.
+fn rate_reason(held: &HeldBrief) -> Option<String> {
+    held.held_only_for_rate().then(|| {
+        held.vetting
+            .findings
+            .iter()
+            .map(|finding| finding.detail.as_str())
+            .collect::<Vec<_>>()
+            .join("; ")
+    })
 }
 
 /// What became of a held brief.
@@ -1165,7 +1188,6 @@ mod tests {
             "invisible",
             "the same title",
             "mission-g",
-            "busy",
             "tail",
         ] {
             assert!(!text.contains(hidden), "{hidden}: {text}");
@@ -1192,6 +1214,10 @@ mod tests {
         );
         assert_eq!(summary[1]["kinds"], serde_json::json!(["screening"]));
         assert_eq!(summary[2]["title"].as_str().unwrap().chars().count(), 512);
+        // Held only for the rate: the Station's reason is shown; any other hold gives none.
+        assert_eq!(summary[2]["reason"], "busy");
+        assert!(summary[0].get("reason").is_none() && summary[1].get("reason").is_none());
+        assert!(summary[2].get("eligible_at").is_none());
 
         // Another Operation's reader learns nothing; release and refuse stay with mission.create.
         let elsewhere = call(

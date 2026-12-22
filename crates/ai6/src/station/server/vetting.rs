@@ -335,7 +335,16 @@ impl<'a> Round<'a> {
             .intake
             .hold_brief(&operation.id, &key, vetting, self.now)
         {
-            Ok(Some(_)) => {
+            Ok(Some(held)) => {
+                if held.held_only_for_rate()
+                    && let Err(error) = state.intake.set_held_eligible_at(
+                        &operation.id,
+                        &key,
+                        self.rate_eligible_at(operation, held.held_at),
+                    )
+                {
+                    tracing::warn!(%error, "held brief {key:?} eligibility not recorded");
+                }
                 tracing::info!("brief {key:?} held for an operator: {}", vetting.summary());
                 self.facts(operation)
                     .work
@@ -638,12 +647,6 @@ impl<'a> Round<'a> {
             if !operation.vetting.enabled {
                 continue;
             }
-            // 0 hours keeps a held brief for a person; any other hold ends when the window rolls.
-            let Some(hold) = operation.vetting.rate_hold_secs else {
-                continue;
-            };
-            let window = state.station.limits().vetting.rate_window.0.as_secs();
-            let secs = hold.min(window);
             let held = match state
                 .intake
                 .held_briefs(&operation.id, held_results(&state.intake.limits()))
@@ -655,7 +658,23 @@ impl<'a> Round<'a> {
                 }
             };
             for held in held {
-                if !held.held_only_for_rate() || held.held_at + secs as f64 > self.now {
+                if !held.held_only_for_rate() {
+                    continue;
+                }
+                // Re-read from the Operation as it is now, so a changed hold or window moves the
+                // time shown; the brief stays the one held record, never ingested again.
+                let eligible_at = self.rate_eligible_at(operation, held.held_at);
+                if held.eligible_at != eligible_at {
+                    let key = held.brief.key();
+                    if let Err(error) =
+                        state
+                            .intake
+                            .set_held_eligible_at(&operation.id, &key, eligible_at)
+                    {
+                        tracing::warn!(%error, "held brief {key:?} eligibility not recorded");
+                    }
+                }
+                if eligible_at.is_none_or(|at| at > self.now) {
                     continue;
                 }
                 let key = held.brief.key();
@@ -668,6 +687,15 @@ impl<'a> Round<'a> {
                 }
             }
         }
+    }
+
+    /// When a brief held at `held_at` only for the rate is vetted again: at the end of the
+    /// Operation's `rate_hold_hours`, or of the rate window when that is sooner. `None` when
+    /// the Operation keeps it held for a person (0 hours).
+    fn rate_eligible_at(&self, operation: &Operation, held_at: f64) -> Option<f64> {
+        let hold = operation.vetting.rate_hold_secs?;
+        let window = self.state.station.limits().vetting.rate_window.0.as_secs();
+        Some(held_at + hold.min(window) as f64)
     }
 
     /// Vets each Operation's pending Mission proposals not vetted yet, and promotes the clean
@@ -2124,6 +2152,105 @@ mod tests {
         // Vetted again from the queue: the hour has passed, so it passes.
         assert!(schedule_intake_once(&state));
         assert!(state.intake.lease(&second).unwrap().is_some());
+    }
+
+    /// Holds one brief of G for the rate (`max_per_source_per_hour = 1`) and returns its key.
+    fn held_for_the_rate(state: &DaemonState) -> String {
+        ingest(
+            state,
+            "github",
+            &item("org/repo#1", "One", "a", "https://x/1"),
+        );
+        let second = ingest(
+            state,
+            "github",
+            &item("org/repo#2", "Two", "b", "https://x/2"),
+        );
+        assert!(schedule_intake_once(state));
+        assert_eq!(state.intake.held_briefs("G", 10).unwrap().len(), 1);
+        second
+    }
+
+    #[test]
+    fn a_rate_hold_shows_when_it_is_eligible_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = headquarters(
+            dir.path(),
+            "vetting = { max_per_source_per_hour = 1, rate_hold_hours = 1 }\n",
+        );
+        held_for_the_rate(&state);
+        let held = state.intake.held_briefs("G", 10).unwrap().remove(0);
+        assert!(held.held_only_for_rate());
+        assert_eq!(held.eligible_at, Some(held.held_at + 3_600.0));
+    }
+
+    #[test]
+    fn a_hold_kept_for_a_person_has_no_eligible_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = headquarters(
+            dir.path(),
+            "vetting = { max_per_source_per_hour = 1, rate_hold_hours = 0 }\n",
+        );
+        held_for_the_rate(&state);
+        let held = state.intake.held_briefs("G", 10).unwrap().remove(0);
+        assert_eq!(held.eligible_at, None);
+    }
+
+    #[test]
+    fn a_rate_change_does_not_ingest_a_held_item_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = headquarters(
+            dir.path(),
+            "vetting = { max_per_source_per_hour = 1, rate_hold_hours = 1 }\n",
+        );
+        let key = held_for_the_rate(&state);
+        let before = state.intake.held_briefs("G", 10).unwrap().remove(0);
+        assert_eq!(before.eligible_at, Some(before.held_at + 3_600.0));
+
+        // The Operation's hold is lengthened: the next round re-reads it.
+        fs::write(
+            dir.path().join("operations.toml"),
+            "[operation.G]\nworkspace = { source = \"/srv/g\" }\n\
+             vetting = { max_per_source_per_hour = 1, rate_hold_hours = 3 }\n",
+        )
+        .unwrap();
+        state.roster = Arc::new(Roster::read_dir(dir.path()).unwrap());
+        // The Station's own round (window 3600 s) caps a longer hold at the window.
+        later(&mut state, 70);
+        assert!(schedule_intake_once(&state));
+        let held = state.intake.held_briefs("G", 10).unwrap();
+        assert_eq!(held.len(), 1, "the held item is not held again");
+        assert_eq!(held[0].brief.key(), key);
+        assert_eq!(held[0].held_at, before.held_at, "held once, at its time");
+        assert_eq!(held[0].eligible_at, Some(before.held_at + 3_600.0));
+        assert_eq!(
+            intake_actions(&state)
+                .iter()
+                .filter(|action| *action == "held")
+                .count(),
+            1
+        );
+
+        // A shorter hold moves the time sooner, and the item is still the one record.
+        fs::write(
+            dir.path().join("operations.toml"),
+            "[operation.G]\nworkspace = { source = \"/srv/g\" }\n\
+             vetting = { max_per_source_per_hour = 1, rate_hold_hours = 0 }\n",
+        )
+        .unwrap();
+        state.roster = Arc::new(Roster::read_dir(dir.path()).unwrap());
+        later(&mut state, 140);
+        assert!(schedule_intake_once(&state));
+        let held = state.intake.held_briefs("G", 10).unwrap();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].eligible_at, None, "now kept for a person");
+        assert_eq!(
+            intake_actions(&state)
+                .iter()
+                .filter(|action| *action == "held")
+                .count(),
+            1
+        );
     }
 
     /// A Station that is Headquarters and runs Missions for Operation G (with

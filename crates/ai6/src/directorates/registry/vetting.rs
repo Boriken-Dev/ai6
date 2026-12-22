@@ -38,6 +38,11 @@ pub struct HeldBrief {
     pub vetting: Vetting,
     /// When it was held, as Unix seconds.
     pub held_at: f64,
+    /// When a hold for the rate ends and the brief is vetted again, as Unix seconds; absent
+    /// when it stays held for a person. The Station re-reads it from the Operation's current
+    /// settings ([`VettingStore::set_held_eligible_at`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eligible_at: Option<f64>,
 }
 
 impl HeldBrief {
@@ -46,6 +51,12 @@ impl HeldBrief {
         self.brief.validate()?;
         if !self.held_at.is_finite() || self.held_at < 0.0 {
             return Err(invalid_data("held brief time is invalid"));
+        }
+        if self
+            .eligible_at
+            .is_some_and(|at| !at.is_finite() || at < 0.0)
+        {
+            return Err(invalid_data("held brief eligible time is invalid"));
         }
         Ok(())
     }
@@ -290,6 +301,22 @@ pub trait VettingStore {
     /// `InvalidInput` for a bad key; I/O errors otherwise.
     fn requeue_held(&self, operation: &str, key: &str) -> io::Result<bool>;
 
+    /// Records when a held brief's hold for the rate ends (`None`: it stays for a person).
+    /// `false` when the Operation does not hold the brief. Writing the value it already has
+    /// changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` for a bad key; `InvalidData` for a time that is not finite and
+    /// non-negative; I/O errors
+    /// otherwise.
+    fn set_held_eligible_at(
+        &self,
+        operation: &str,
+        key: &str,
+        eligible_at: Option<f64>,
+    ) -> io::Result<bool>;
+
     /// What a queued or held brief is cleared of, if anything, for the content it had then.
     ///
     /// # Errors
@@ -411,6 +438,7 @@ impl VettingStore for FileRegistry {
             brief,
             vetting: vetting.clone(),
             held_at: at,
+            eligible_at: None,
         };
         held.validate()?;
         let bytes = serde_json::to_vec_pretty(&held).map_err(io::Error::other)?;
@@ -632,6 +660,30 @@ impl VettingStore for FileRegistry {
         Ok(true)
     }
 
+    fn set_held_eligible_at(
+        &self,
+        operation: &str,
+        key: &str,
+        eligible_at: Option<f64>,
+    ) -> io::Result<bool> {
+        validate_registry_key(operation)?;
+        validate_registry_key(key)?;
+        let _lock = self.lock()?;
+        let Some(mut held) = self.held_by(operation, key)? else {
+            return Ok(false);
+        };
+        if held.eligible_at == eligible_at {
+            return Ok(true);
+        }
+        held.eligible_at = eligible_at;
+        held.validate()?;
+        self.write_atomic(
+            &self.held_path(key),
+            &serde_json::to_vec_pretty(&held).map_err(io::Error::other)?,
+        )?;
+        Ok(true)
+    }
+
     fn clearance(&self, key: &str) -> io::Result<Option<Clearance>> {
         validate_registry_key(key)?;
         read_clearance(&self.clearance_path(key), &self.current_limits().held)
@@ -790,12 +842,51 @@ mod tests {
         a_brief_claimed_or_finished_is_never_released_or_refused,
         a_held_brief_requeued_is_vetted_again_without_a_clearance,
         a_brief_no_station_took_is_withdrawn_with_who_and_why,
+        a_held_brief_keeps_the_time_its_rate_hold_ends,
     );
 
     fn of_g(id: &str) -> Brief {
         let mut queued = brief(id);
         queued.operation = Some("G".to_owned());
         queued
+    }
+
+    fn a_held_brief_keeps_the_time_its_rate_hold_ends(store: &dyn Store) {
+        let registry = store.handle();
+        registry.submit_brief(&brief("e")).unwrap();
+        registry
+            .hold_brief("G", "manual--e", &duplicate(), 5.0)
+            .unwrap();
+        let eligible = || registry.held_briefs("G", 10).unwrap()[0].eligible_at;
+        assert_eq!(eligible(), None);
+        assert!(
+            registry
+                .set_held_eligible_at("G", "manual--e", Some(3_605.0))
+                .unwrap()
+        );
+        assert_eq!(eligible(), Some(3_605.0));
+        assert!(
+            registry
+                .set_held_eligible_at("G", "manual--e", None)
+                .unwrap()
+        );
+        assert_eq!(eligible(), None);
+        assert!(
+            !registry
+                .set_held_eligible_at("L", "manual--e", Some(1.0))
+                .unwrap(),
+            "another Operation's brief"
+        );
+        assert!(
+            !registry
+                .set_held_eligible_at("G", "manual--none", Some(1.0))
+                .unwrap()
+        );
+        assert!(
+            registry
+                .set_held_eligible_at("G", "manual--e", Some(f64::NAN))
+                .is_err()
+        );
     }
 
     fn a_brief_no_station_took_is_withdrawn_with_who_and_why(store: &dyn Store) {
@@ -1240,6 +1331,7 @@ mod file_tests {
                 brief: brief(&format!("h{index}")),
                 vetting: vetting.clone(),
                 held_at: 1.0,
+                eligible_at: None,
             };
             registry
                 .write_atomic(

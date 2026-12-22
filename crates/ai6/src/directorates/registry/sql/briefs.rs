@@ -1594,6 +1594,7 @@ impl VettingStore for SqlRegistry {
                 brief: from_json(&row.text(0)?, "brief")?,
                 vetting: vetting.clone(),
                 held_at: at,
+                eligible_at: None,
             };
             held.validate()?;
             let text = bounded_json(
@@ -1808,6 +1809,40 @@ impl VettingStore for SqlRegistry {
             tx.execute(
                 "UPDATE ai6_briefs SET state = 'new', held = NULL, revision = $2 WHERE key = $1",
                 &[key.into(), revision.into()],
+            )?;
+            Ok(true)
+        })
+    }
+
+    fn set_held_eligible_at(
+        &self,
+        operation: &str,
+        key: &str,
+        eligible_at: Option<f64>,
+    ) -> io::Result<bool> {
+        validate_registry_key(operation)?;
+        validate_registry_key(key)?;
+        self.write(|tx, revision| {
+            let Some(row) = vetted_row(tx, key)? else {
+                return Ok(false);
+            };
+            let Some(held) = held_by(&row, operation, key).filter(|_| row.state == "held") else {
+                return Ok(false);
+            };
+            if held.eligible_at == eligible_at {
+                return Ok(true);
+            }
+            let mut held = held.clone();
+            held.eligible_at = eligible_at;
+            held.validate()?;
+            let text = bounded_json(
+                &held,
+                self.current_limits().held_record_bytes(),
+                "held brief",
+            )?;
+            tx.execute(
+                "UPDATE ai6_briefs SET held = $2, revision = $3 WHERE key = $1",
+                &[key.into(), text.into(), revision.into()],
             )?;
             Ok(true)
         })

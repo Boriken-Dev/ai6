@@ -86,14 +86,57 @@ async fn the_summary_prints_what_the_gateway_sends_and_asks_for_mission_read() {
     let (ok, out, err) = ai6ctl(&server, &["held-briefs", "summary", "--operation", "g"]).await;
     assert!(ok, "{err}");
     let lines: Vec<&str> = out.lines().collect();
-    assert_eq!(lines[0], "KEY\tSOURCE\tTITLE\tHELD_UNIX\tKINDS\tHANDLE");
+    assert_eq!(
+        lines[0],
+        "KEY\tSOURCE\tTITLE\tHELD_UNIX\tKINDS\tHANDLE\tELIGIBLE_UNIX\tREASON"
+    );
     assert_eq!(
         lines[1],
-        "k-1\tsource:github\tCrash\t10\tduplicate,review\tops-1"
+        "k-1\tsource:github\tCrash\t10\tduplicate,review\tops-1\t-\t-"
     );
-    assert_eq!(lines[2], "k-2\tsource:github\t-\t11\tscreening\t-");
+    assert_eq!(lines[2], "k-2\tsource:github\t-\t11\tscreening\t-\t-\t-");
 
     let denied = serve().await;
     let (ok, _, err) = ai6ctl(&denied, &["held-briefs", "summary", "--operation", "g"]).await;
     assert!(!ok && err.contains("mission.read"), "{err}");
+}
+
+#[tokio::test]
+async fn held_summary_shows_the_next_eligible_time() {
+    let app = Router::new()
+        .route(
+            "/v1/user/operations/g/held-briefs/summary",
+            axum::routing::get(|| async {
+                axum::Json(json!([
+                    {"key": "k-1", "source": "source:github", "title": "Crash",
+                     "kinds": ["rate"], "held_at": 10.0,
+                     "reason": "2 briefs from source:github passed in the last hour; the Operation allows 1",
+                     "eligible_at": 3610.0},
+                    {"key": "k-2", "source": "source:github", "kinds": ["rate"], "held_at": 11.0,
+                     "reason": "too many"}
+                ]))
+            }),
+        )
+        .fallback(any(refuse));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    let (ok, out, err) = ai6ctl(&server, &["held-briefs", "summary", "--operation", "g"]).await;
+    assert!(ok, "{err}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert!(
+        lines[0].ends_with("\tELIGIBLE_UNIX\tREASON"),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[1].ends_with(
+            "\t3610\t2 briefs from source:github passed in the last hour; the Operation allows 1"
+        ),
+        "{}",
+        lines[1]
+    );
+    assert!(lines[2].ends_with("\t-\ttoo many"), "{}", lines[2]);
 }

@@ -39,6 +39,7 @@ Map<String, Object?> heldBrief() => {
     ],
   },
   'held_at': 1_798_000_000.0,
+  'eligible_at': 1_798_003_600.0,
 };
 
 Map<String, Object?> proposal(String id, Map<String, Object?>? vetting) => {
@@ -154,6 +155,7 @@ void main() {
       find.text('• duplicate: the same URL as other work'),
       findsOneWidget,
     );
+    expect(find.textContaining('eligible again'), findsOneWidget);
     expect(find.text(untrustedText), findsNothing);
     await tester.tap(find.text('Show the brief text'));
     await tester.pumpAndSettle();

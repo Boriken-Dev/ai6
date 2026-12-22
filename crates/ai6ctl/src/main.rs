@@ -912,6 +912,10 @@ struct HeldSummary {
     source: String,
     kinds: Vec<String>,
     held_at: f64,
+    #[serde(default)]
+    reason: Option<String>,
+    #[serde(default)]
+    eligible_at: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -4713,16 +4717,20 @@ fn print_held(held: &[HeldBrief]) {
 }
 
 fn print_held_summary(held: &[HeldSummary]) {
-    println!("KEY\tSOURCE\tTITLE\tHELD_UNIX\tKINDS\tHANDLE");
+    println!("KEY\tSOURCE\tTITLE\tHELD_UNIX\tKINDS\tHANDLE\tELIGIBLE_UNIX\tREASON");
     for entry in held {
         println!(
-            "{}\t{}\t{}\t{:.0}\t{}\t{}",
+            "{}\t{}\t{}\t{:.0}\t{}\t{}\t{}\t{}",
             plain(&entry.key),
             plain(&reveal(&entry.source)),
             plain(&reveal(entry.title.as_deref().unwrap_or("-"))),
             entry.held_at,
             plain(&entry.kinds.join(",")),
             plain(entry.handle.as_deref().unwrap_or("-")),
+            entry
+                .eligible_at
+                .map_or_else(|| "-".to_owned(), |at| format!("{at:.0}")),
+            plain(&reveal(entry.reason.as_deref().unwrap_or("-"))),
         );
     }
 }
