@@ -205,6 +205,9 @@ class AttentionBell extends StatelessWidget {
           ),
         if (omitted > 0)
           MenuItemButton(
+            onPressed: pages.contains(OoPage.reports)
+                ? () => onOpen(const OoRoute(OoPage.reports))
+                : null,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 320),
               child: Text(

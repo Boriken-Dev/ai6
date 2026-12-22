@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
+import 'package:outer_office/routes/oo_route.dart' show OoRoute;
 import 'package:outer_office/shell/attention_summary.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/shell/top_bar.dart';
@@ -31,7 +32,11 @@ MissionBoard _board({required int listed, required int found}) {
   return board;
 }
 
-Future<void> _pump(WidgetTester tester, MissionBoard board) async {
+Future<void> _pump(
+  WidgetTester tester,
+  MissionBoard board, {
+  ValueChanged<OoRoute>? onOpen,
+}) async {
   addTearDown(board.dispose);
   await tester.pumpWidget(
     MaterialApp(
@@ -39,7 +44,7 @@ Future<void> _pump(WidgetTester tester, MissionBoard board) async {
         body: AttentionBell(
           board: board,
           pages: const [OoPage.reports],
-          onOpen: (_) {},
+          onOpen: onOpen ?? (_) {},
         ),
       ),
     ),
@@ -63,6 +68,21 @@ void main() {
     await tester.tap(find.byType(IconButton));
     await tester.pumpAndSettle();
     expect(find.textContaining('5 more not shown'), findsOneWidget);
+  });
+
+  testWidgets('the line saying more were not shown opens the Reports page', (
+    tester,
+  ) async {
+    final opened = <OoRoute>[];
+    await _pump(tester, _board(listed: 100, found: 105), onOpen: opened.add);
+    await tester.tap(find.byType(IconButton));
+    await tester.pumpAndSettle();
+    final more = find.textContaining('5 more not shown');
+    await tester.ensureVisible(more);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(opened.map((route) => route.page), [OoPage.reports]);
   });
 
   testWidgets('nothing is said to be missing when the whole list came', (
