@@ -5749,7 +5749,8 @@ impl Vault { pub fn can_sign(&self) -> bool;
 // tokens (Claude Code's) is held to the pool account by an `AccountReader` asked with each copy's own token, which the
 // Station supplies per kind (`LoginDesk::account_reader`): a copy of another account, or one whose account cannot be read, is
 // not kept and the home is put back (`Synced::Restored`, the log names the pool account, never a token); a kind with no reader
-// is not checked. No Claude reader exists yet: coqui-acp-claude reads plan limits only, not whose login it is.
+// is not checked. A Station supplies the Claude reader: the account uuid of Claude's OAuth profile (`/api/oauth/profile`)
+// read with the copy's own access token (`station::server::logins::claude_account`); another kind's files are not asked.
 pub fn sealed_name(account: &AccountRef) -> String;   // "login/<pool>/<account>"
 pub fn add_login(vault, account, dir: &Path, files: &[String], stations: &[Recipient], now) -> Result<u64, LoginError>;   // reads dir, removes nothing
 pub fn seal_login(vault, account, login: &LoginFiles, stations: &[Recipient], expect: SealedExpect, now) -> Result<u64, LoginError>;   // seals a login already read or made; `Absent` fails with VaultError::Conflict when one is there
@@ -5760,7 +5761,7 @@ pub const ADDRESS_CHANGED: &str; pub fn address_changed(account: &AccountRef) ->
 // directorates::q::login_admin also: add_sign_in(vault, actor, account, declared: &Account, signed: &SignedIn, SignInTo { stations, replace }, now) -> Result<u64, AdminError>   // audited first with the Stations (`pool.sign_in.add` / `.replace`); NotSignIn, NoHolders (replace, no Station held or named), Exists (also when sealed since: `SealedExpect::Absent`); add_login refuses an account that signs in (SignInAccount); audit_plain_http_sign_in(registry, actor, account, station, now)
 // station::sign_in (feature `daemon`): `ai6 pools sign-in`. sign_in(SignIn { plugins, account, method, inputs, timeout, allow_plain_http }, prompter: Object<dyn LoginPrompter>) -> Result<Signed, SignInError>;   // refuses a script provider, an --input the method does not list or that is a secret, and plain http beyond this computer unless allowed; seals the address the provider kept; plain_http_address(account, inputs)
 // Terminal::new(input: BufRead, out: Write, hide: fn() -> Hidden) .into_prompter(): says and opens-a-page to `out`, reads a form's answers a line per field from `input`, a sensitive field with echo off (`hide_echo()` on Unix) and answered in `secrets`, never `values`; a closed input is `login cancelled`.
-pub struct LoginFiles;   // ::read(home, files, largest) .write(home) .get(file) .expires_at(); Debug shows paths; wiped on drop
+pub struct LoginFiles;   // ::read(home, files, largest) .write(home) .files() .get(file) .expires_at(); Debug shows paths; wiped on drop
 pub struct RunLogin { pub account, pub files, pub home, pub revision, pub started, .. }   // kept beside the home as <home>.login.json
 pub trait AccountReader: Send + Sync { fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, String>; }   // Ok(None): this kind cannot be asked, copies unchecked; Err: not kept
 pub struct NoAccountReader;   // answers Ok(None)

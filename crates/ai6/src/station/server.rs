@@ -1190,6 +1190,7 @@ where
                 std::mem::take(&mut config.station.credentials.accounts.logins)
                     .into_builder()
                     .vault(vault)
+                    .account_reader(Arc::new(logins::ClaudeAccountReader::default()))
                     .build();
         }
         Err(error) => tracing::warn!(%error, "this Station has no sealing key"),

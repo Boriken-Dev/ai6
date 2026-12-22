@@ -29,6 +29,9 @@ use crate::station::renewer::ProviderRenewer;
 use super::DaemonState;
 use super::accounts::Site;
 
+mod claude_account;
+pub(super) use claude_account::ClaudeAccountReader;
+
 /// The timeline kind of an account's event.
 const TIMELINE_KIND: &str = "account";
 
@@ -92,9 +95,7 @@ impl LoginDeskBuilder {
         self
     }
 
-    /// Holds the copies a Run writes back to the pool account's, as `reader` reads accounts. No
-    /// provider offers a reader yet, so nothing calls this outside tests.
-    #[allow(dead_code)]
+    /// Holds the copies a Run writes back to the pool account's, as `reader` reads accounts.
     pub(crate) fn account_reader(
         mut self,
         reader: Arc<dyn crate::directorates::q::logins::AccountReader>,

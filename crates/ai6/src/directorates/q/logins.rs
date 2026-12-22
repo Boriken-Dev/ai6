@@ -119,6 +119,11 @@ impl LoginFiles {
         Ok(())
     }
 
+    /// The paths of the files, relative to a home.
+    pub fn files(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
     /// The bytes of `file`.
     pub fn get(&self, file: &str) -> Option<&[u8]> {
         self.0.get(file).map(Vec::as_slice)
