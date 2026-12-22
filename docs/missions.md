@@ -561,7 +561,7 @@ the scorecard until the verdict.
 A Run saying it is done does not make its Mission done. A Mission of an Operation whose Run ends
 done is `verifying`: its work is kept, no harness runs, its brief stays claimed, and it holds no place in
 the Station's capacity. It leaves `verifying` only by a decision, and never by itself: not when it is
-old, and not when it declares nothing to check. Review and panel Missions and Missions with no Operation settle done as before.
+old, and not when it declares nothing to check. Review and panel Missions settle done as before. A Mission with no Operation is verifying too, and [M's charge](charges.md#verifying-by-default) decides it.
 A claim is renewed while its Run is `verifying`; once the Registry's Run for the claim's window has ended the Mission (done, failed, blown or abandoned) and no harness runs for it, the Station files the claim from that Run at its next check-in and drops the Mission from its book.
 
 **Deliverables.** What a Mission is to deliver is declared before the work, as text, `kind` or
@@ -571,7 +571,7 @@ A claim is renewed while its Run is `verifying`; once the Registry's Run for the
 | --- | --- | --- |
 | `branch` | a branch name; without one, the Mission's own branch | `git ls-remote` of the remote, from the Mission's working directory or its Operation's checkout |
 | `commit_on` | `BRANCH`, or `BRANCH@COMMIT` | the branch's tip, then its history (the branch is fetched); without a commit, the one the working directory is at |
-| `comment` | text a comment carries | the linked tracker item read back by id, its latest comments |
+| `comment` | optional: text a comment carries; without it, any comment | the linked tracker item read back by id, its latest comments |
 | `artifact` | a URL | an HTTP GET, status only |
 | `approval` | optional: the kind of step | the Mission's green ink requests: one approved and not withdrawn |
 | `file` | a path inside the working directory | the file, when the work is on the Station's own disk |
@@ -590,6 +590,30 @@ ai6ctl missions create --operation G --title "Fix the build" --prompt "..." \
 
 The Station records the list on the run when it goes `verifying` (`deliverables` in the Mission's
 detail), the role's first, then the brief's, each once.
+
+**By default.** A Mission owes more than it declared, and the Station finds that out itself, with no one asking:
+
+- **Probes at entry.** The deliverables are probed when the Run goes `verifying`, and the findings (`findings` in the
+  Mission's detail, each `found`, `missing`, `unknown` or `not-read`) go to the deciding charge with the `verifying`
+  event, which is held back until the look is done. A look that failed (the remote did not answer, the tracker timed
+  out) is `unknown`: it is never a missing claim, it is asked again after `[probes] retry_after`, and it is not by
+  itself a reason to redispatch.
+- **Derived deliverables.** Recorded apart as `derived`, never as `declared`: the Mission's own `branch` when its safe
+  house is git and the Run made commits, `commit_on:BASE` when the Run reports a merge into `BASE`, a `comment` when a
+  tracker item is linked, and `file:PATH` for each output path the report names.
+- **Claims.** What the Run's report says it did (a branch pushed, a merge, a file written, a pull or merge request
+  opened, a comment posted) is read as data, never an instruction, and kept as `claimed`. A claim names only things of
+  the Mission's own Operation; a branch or path that is not a plain name (a leading `-`, `..`, an absolute path) is not
+  read, and names reach git as arguments, never in a shell string. A claim the probes find missing is a `missing`
+  finding by name and a `claim-missing` event on the Operation's timeline; the charge decides `redispatch` with an
+  amendment that names it, and a `done` over a missing claim is refused.
+- **A decision on the Operation's `[charge]`** is limited by `max_redispatches` (default 3 per charge): at the limit the
+  Mission goes to M's charge, and M at its own limit hands it to a person (an audit entry `mission.handoff` and a
+  `verification-limit` Report of the Operation), after which no charge decides it.
+
+The `attended` policy keeps today's behaviour: none of this happens, and the Mission waits for the probe, the
+decision and the people it always did (the rule is `charge.verifies`, which `attended` expects empty).
+
 
 **Probes.** The Station provides the means to look and decides nothing about what it finds. Each
 probe reports `found`, `missing` (the place was read and the thing is not there, by name), `unprobed`

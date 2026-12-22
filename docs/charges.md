@@ -628,6 +628,20 @@ and reaches it as a message ([Agents](agents.md#cables)); it creates no Mission.
 Operation's own 00 Agents see it when there is no charge. A charge that leaves a Mission
 `verifying` leaves it for a person, shown on the board.
 
+### Verifying by default
+
+The `verifying` event carries what the Station found when the Run entered `verifying`: the deliverables the
+Mission declared, those the Station derived from the Run, the claims its report made, and the `findings` of the
+probes on each (`found`, `missing`, `unknown`, `not-read`). A claim with no evidence is a `missing` finding by name;
+redispatch with an amendment that names it. An `unknown` is a look that could not be made: it is asked again and is
+not a reason to redispatch. `max_redispatches` (default 3) ends the loop: at the limit the Operation's charge
+hands the Mission to M, and M at its own limit to a person.
+
+M verifies what no Operation charge covers: a Mission with no Operation, and an Operation's Mission only while that
+Operation's charge is missing or its Agent cannot be started, once the Mission has stood `verifying` for M's
+`stuck_verifying_after`. When the charge returns it decides its Missions again. Two charges deciding the same Mission
+give one decision: the second is refused. The `attended` policy keeps today's behaviour (`charge.verifies`).
+
 ## Reading the Operation
 
 Beside the tools it decides with, the charge has read-only tools over its own Operation: how it

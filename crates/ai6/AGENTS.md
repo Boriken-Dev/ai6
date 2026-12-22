@@ -489,7 +489,7 @@ impl StationLimits { pub fn validate(&self) -> Result<(), String>; }   // zero q
 ```
 
 `ProbeLimits` (`[probes]`, the timeouts of a verifier's reads of a Mission's deliverables: `git_timeout` 30 s,
-`http_timeout` 20 s, `tracker_timeout` 30 s, `file_timeout` 5 s, and `comments` 100, the latest comments a
+`http_timeout` 20 s, `tracker_timeout` 30 s, `file_timeout` 5 s, `retry_after` 60 s, how long a look that failed waits before it is made again, and `comments` 100, the latest comments a
 tracker probe reads). `[registry.limits.runs]` also holds `amendment_bytes` (8 KiB), `deliverables` (32 per
 run), `evidence_entries` (64, the oldest go first) and `evidence_detail_chars` (300), `start_entries` (32 starts
 per run, the oldest go first) and `prompt_excerpt_chars` (200, the characters kept of a start's prompt).
@@ -3264,6 +3264,8 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     pub window: Option<String>,              // the standing Sleeper's window the run answers
     pub verdict: Option<MissionVerdict>,     // what a person found; needs no lease, the latest stands
     pub deliverables: Vec<Deliverable>,      // what the Mission was to deliver; set when the run goes verifying
+    pub derived: Vec<Deliverable>,           // what the Station found the Run owes (own branch, commit_on, comment, file), never declared
+    pub claimed: Vec<Deliverable>,           // what the final report says it did, read by `m::claims::Claims`; data, probed like the rest
     pub evidence: Vec<Evidence>,             // what probes found of them, oldest first, bounded (evidence_entries)
     pub probe_requested: Option<f64>,        // when a person asked for a probe, until the Station ran it
     pub recommendation: Option<MissionVerdict>,   // what a `desk` charge advises for a verifying run; settles nothing
@@ -3344,6 +3346,7 @@ pub struct RunUpdate  // default() .provider_id(id) .status(RunStatus) .parked_u
                           //   .launch(RunLaunch) .recent(Vec<String>) .checkpoint(SafeHouseCheckpoint, at)
                           //   .account(AccountRef) .result(RunResult) (closing the status sets closed_at)
                           //   .deliverables(Vec<Deliverable>) (replaces) .evidence(Vec<Evidence>) (appends, bounded)
+                          //   .derived(Vec<Deliverable>) .claimed(Vec<Deliverable>) (replace; each bounded by limits.deliverables)
                           //   .probed() (answers a probe request) .started(RunStart) (appends, bounded)
 #[non_exhaustive] pub enum RunError { NotFound, Exists, Ended, Unsettled(String), HeldBy(String), Stale,
     BriefMoved { key: String, station: String /* holds the brief now */, generation: u32 /* now */, launched: u32 },
@@ -6901,8 +6904,23 @@ the path, never the token.
 
 A Run that ends done does not settle its Mission: a Mission of an Operation goes `verifying`
 (`MissionState::Verifying`; non-terminal, no harness, its brief stays claimed) and leaves it only by a
-decision. Review and panel Missions and Missions with no Operation settle done as
-before. A `held` Mission (a role's `require_approval_before_done` unmet) stays `held`.
+decision. Review and panel Missions settle done as before; a Mission with no Operation is `verifying` too, decided
+by M's charge (`DecisionDesk::for_m`; judged under `registry::runs::NO_OPERATION`, the empty Operation). A `held`
+Mission (a role's `require_approval_before_done` unmet) stays `held`.
+
+By default the Station also probes the deliverables when the Run goes `verifying`, records `RunRecord::derived`
+(the Mission's own `branch` when its safe house is git and the Run made commits, `commit_on:BASE` for a reported
+merge, a `comment` for a linked tracker item, `file:PATH` for each output path) and `RunRecord::claimed`
+(`m::claims::Claims::read(report)`: branches pushed, merges, requests opened, comments, files; names that are
+not plain refs or relative paths are dropped, at most 16 of a kind), and retries a look that failed after
+`[probes] retry_after`. `RunDetail` (the charge's `verifying` event) carries `derived`, `claimed` and `findings`
+(`found | missing | unknown | not-read` per deliverable and origin). A claim found missing is a `verify`/`claim-missing`
+timeline event and holds `done`; `unknown` holds nothing. `ChargeDefinition::max_redispatches` (default 3, per
+deciding charge) ends redispatching: Operation charge, then M, then a person (audit `mission.handoff`, Report kind
+`verification-limit`). `registry::runs::apply_verdict` refuses a charge's verdict over another charge's. A
+`comment` deliverable may carry no text. The policy fact `charge.verifies` (`probe-on-entry`,
+`derived-deliverables`, `claims`, `unowned`; `PolicyLayers::accepts_verification`) is what `attended` expects empty,
+which restores today's behaviour.
 
 ```rust
 #[non_exhaustive] pub enum DeliverableKind { Branch, CommitOn, Comment, Artifact, Approval, File }
