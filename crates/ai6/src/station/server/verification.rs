@@ -153,8 +153,49 @@ pub(super) fn begin(state: &DaemonState, mission_id: &str) {
     {
         tracing::warn!(%error, "Mission {mission_id:?}: its deliverables were not recorded");
     }
+    if takes_up(state, "claims") {
+        note_unprobed_requests(state, mission, &hold.id, &claims);
+    }
     if takes_up(state, "probe-on-entry") {
         probe_in_background(state, mission_id, &hold.id);
+    }
+}
+
+/// Puts each pull or merge request the report says it opened on the Operation's timeline as
+/// `unknown`: nothing here can read one back, so it is neither found nor missing, and a person or
+/// the charge is told it was not checked.
+fn note_unprobed_requests(
+    state: &DaemonState,
+    mission: Option<Mission>,
+    run: &str,
+    claims: &Claims,
+) {
+    let Some(mission) = mission else {
+        return;
+    };
+    let Some(operation) = mission.operation_id.as_deref() else {
+        return;
+    };
+    for request in &claims.requests {
+        let said: String =
+            format!("unknown: a claimed request {request} cannot be read back by this Station")
+                .chars()
+                .map(|c| if c.is_control() { ' ' } else { c })
+                .take(500)
+                .collect();
+        let event = TimelineEvent::new(
+            "verify",
+            "claim-unknown",
+            operation,
+            (state.clock.now() as f64).max(1.0),
+        )
+        .mission(mission.mission_id.to_string())
+        .run(run.to_owned())
+        .actor(format!("station:{}", state.station_id))
+        .detail(TimelineDetailKey::Reason, said);
+        if let Err(error) = state.intake.record_event(&event) {
+            tracing::warn!(%error, "Mission {:?}: an unprobed claim was not noted", mission.mission_id);
+        }
     }
 }
 
@@ -1075,10 +1116,15 @@ mod tests {
         let mission_id = mission_for(&state, "probe", "shipper");
         start_mission_by_id(&state, &mission_id).await;
         wait_for_verifying(&state, &mission_id).await;
+        while is_probing(&run_hold(&state, &mission_id).unwrap().id) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         // The checkout is a repository only once the work is done: a Run in one would be
         // given a safe house, which this Station's test providers do not include.
         checkout_with_remote(root.path());
-        assert!(latest(&state, &mission_id).evidence.is_empty());
+        // The probe made on entry looked before there was a remote to look at.
+        let entry = latest(&state, &mission_id).evidence.len();
+        assert_eq!(entry, 2);
 
         // A person asks; the Station answers on its next pass, off its beat's thread.
         let now = state.clock.now() as f64;
@@ -1088,7 +1134,7 @@ mod tests {
         let answered = tokio::time::timeout(Duration::from_secs(60), async {
             loop {
                 let record = latest(&state, &mission_id);
-                if record.probe_requested.is_none() && !record.evidence.is_empty() {
+                if record.probe_requested.is_none() && record.evidence.len() > entry {
                     return record;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
@@ -1096,8 +1142,7 @@ mod tests {
         })
         .await
         .expect("the probe was answered");
-        let found: Vec<_> = answered
-            .evidence
+        let found: Vec<_> = answered.evidence[entry..]
             .iter()
             .map(|found| (found.deliverable.to_string(), found.result))
             .collect();
@@ -1109,9 +1154,9 @@ mod tests {
             ]
         );
         assert!(
-            answered.evidence[0].detail.contains("never-pushed"),
+            answered.evidence[entry].detail.contains("never-pushed"),
             "{}",
-            answered.evidence[0].detail
+            answered.evidence[entry].detail
         );
         assert_eq!(
             state
@@ -1131,8 +1176,7 @@ mod tests {
         git(&checkout, &["push", "origin", "never-pushed"]);
         std::fs::write(checkout.join("out.txt"), "done").unwrap();
         assert_eq!(probe_and_record(&state, &mission_id), Ok(2));
-        let results: Vec<_> = latest(&state, &mission_id)
-            .evidence
+        let results: Vec<_> = latest(&state, &mission_id).evidence[entry..]
             .iter()
             .map(|found| found.result)
             .collect();
@@ -1478,7 +1522,7 @@ mod by_default {
 
     /// Starts a Mission that has no Operation in `dir` and waits for it to be verifying.
     async fn verifying_free(state: &DaemonState, mission: &str, dir: &Path) {
-        super::super::start_mission(
+        let _ = super::super::start_mission(
             axum::extract::State(state.clone()),
             axum::extract::Path(mission.to_owned()),
             axum::Json(super::super::StartMission {
@@ -1554,22 +1598,75 @@ mod by_default {
     }
 
     #[tokio::test]
-    async fn the_attended_profile_probes_nothing_until_asked() {
+    async fn attended_does_not_probe_a_run_that_goes_verifying() {
         let root = tempfile::tempdir().unwrap();
         let state = station(root.path(), "", "attended");
         let mission = create(&state, "attended-entry", Some("G"), Some("shipper"));
         verifying(&state, &mission).await;
         assert!(latest(&state, &mission).evidence.is_empty());
+        reported(&state, &mission, "Done.").await;
+        assert!(latest(&state, &mission).evidence.is_empty());
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn attended_derives_no_deliverables() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), "", "attended");
+        let mission = create(&state, "attended-derive", Some("G"), Some("shipper"));
+        verifying(&state, &mission).await;
         reported(
             &state,
             &mission,
-            "I pushed `somewhere` and wrote `out.txt`.",
+            "Merged `topic` into main. I wrote `docs/note.md`.",
         )
         .await;
-        let record = latest(&state, &mission);
+        assert!(latest(&state, &mission).derived.is_empty());
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn attended_reads_no_claims_from_the_report() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), "", "attended");
+        let mission = create(&state, "attended-claims", Some("G"), Some("shipper"));
+        verifying(&state, &mission).await;
+        reported(
+            &state,
+            &mission,
+            "I pushed `somewhere`. Opened a pull request #12.",
+        )
+        .await;
+        assert!(latest(&state, &mission).claimed.is_empty());
         assert!(
-            record.claimed.is_empty() && record.derived.is_empty() && record.evidence.is_empty()
+            state
+                .intake
+                .timeline_events("G")
+                .unwrap()
+                .iter()
+                .all(|event| !event.action.starts_with("claim-")),
+            "nothing is noted of a claim"
         );
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn a_request_the_report_says_it_opened_is_noted_unknown_by_name_never_missing() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), OPERATION_CHARGE, "default");
+        let mission = create(&state, "request", Some("G"), Some("plain"));
+        verifying(&state, &mission).await;
+        reported(&state, &mission, "Opened a pull request #12.").await;
+        let events = state.intake.timeline_events("G").unwrap();
+        assert!(
+            events.iter().any(|event| event.action == "claim-unknown"
+                && event
+                    .detail
+                    .iter()
+                    .any(|(_, said)| said.contains("#12") && said.contains("unknown"))),
+            "{events:?}"
+        );
+        assert!(events.iter().all(|event| event.action != "claim-missing"));
         stop(&state);
     }
 
@@ -1760,11 +1857,14 @@ mod by_default {
         super::super::verdicts::settle_held(&state);
         wait_for_state(&state, &free, MissionState::Done).await;
         stop(&state);
+    }
 
+    #[tokio::test]
+    async fn attended_settles_a_mission_with_no_operation_done_as_before() {
         let attended = tempfile::tempdir().unwrap();
         let state = station(attended.path(), M_CHARGE, "attended");
         let free = create(&state, "free-attended", None, None);
-        super::super::start_mission(
+        let _ = super::super::start_mission(
             axum::extract::State(state.clone()),
             axum::extract::Path(free.clone()),
             axum::Json(super::super::StartMission {
@@ -1822,8 +1922,11 @@ mod by_default {
         let by = latest(&state, &orphan).verdict.unwrap().by;
         assert_eq!(by, "charge:m");
         stop(&state);
+    }
 
-        // Under attended, M acts as it always did.
+    #[tokio::test]
+    async fn attended_leaves_m_unrestricted_over_a_covered_operation_mission() {
+        let both = format!("{OPERATION_CHARGE}{M_CHARGE}stuck_verifying_after = 0\n");
         let attended = tempfile::tempdir().unwrap();
         let state = station(attended.path(), &both, "attended");
         let covered = create(&state, "covered-attended", Some("G"), Some("plain"));

@@ -823,3 +823,97 @@ fn a_charge_agent_without_00_is_refused_at_configuration() {
     let roster = crate::directorates::m::roster::Roster::read_dir(root.path()).unwrap();
     assert_eq!(roster.charges().len(), 2);
 }
+
+/// A 00 that decides from what the Station already read back and told it with the `verifying`
+/// event: a deliverable found missing is redispatched by name, and otherwise the Mission is done.
+/// It never probes.
+fn decides_from_the_findings(tools: &Tools, detail: &Value) {
+    let mission = detail["mission"].as_str().unwrap();
+    let missing: Vec<&str> = detail["findings"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|found| found["status"] == "missing")
+        .filter_map(|found| found["deliverable"].as_str())
+        .collect();
+    if let Some(first) = missing.first() {
+        tools.call(
+            "redispatch",
+            json!({
+                "mission": mission,
+                "brief_amendment": format!("Deliver {first}."),
+                "reason": format!("{first} is missing"),
+            }),
+        );
+    } else {
+        tools.call(
+            "verify_mission",
+            json!({ "mission": mission, "decision": "done", "reason": "every finding is found" }),
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_told_a_branch_is_missing_redispatches_it_by_name_with_no_person() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "d10";
+    let state = station_for(root.path(), tag);
+    let mission = verifying_mission(&state, tag, "told-missing").await;
+    remote(root.path(), false);
+    reprobe(&state, &mission).await;
+    judging(tag, decides_from_the_findings);
+
+    tend_and_settle(&state, "the Mission is queued again", || {
+        state_of(&state, &mission) == MissionState::Queued
+    })
+    .await;
+    // It was told the finding with the event and probed nothing itself.
+    let woken = calls(&key(tag));
+    assert!(
+        woken[0].text.contains("\"findings\"") && woken[0].text.contains("\"missing\""),
+        "{}",
+        woken[0].text
+    );
+    let tools = said_after(tag, 1).await;
+    assert!(tools[0].starts_with("redispatch=>"), "{tools:?}");
+    let record = attempt(&state, &mission, 1);
+    let verdict = record.verdict.unwrap();
+    assert_eq!(verdict.by, format!("charge:operation:{}", names(tag).0));
+    assert!(verdict.note.unwrap().contains("branch:feature-x"));
+    charges::close_all(&state).await;
+    state.stopping.store(true, Ordering::Release);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_told_every_finding_is_found_settles_the_mission_done() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "d11";
+    let state = station_for(root.path(), tag);
+    let mission = verifying_mission(&state, tag, "told-found").await;
+    remote(root.path(), true);
+    reprobe(&state, &mission).await;
+    judging(tag, decides_from_the_findings);
+
+    tend_and_settle(&state, "the Mission is done", || {
+        state_of(&state, &mission) == MissionState::Done
+    })
+    .await;
+    let tools = said_after(tag, 1).await;
+    assert!(tools[0].starts_with("verify_mission=>"), "{tools:?}");
+    assert_eq!(
+        attempt(&state, &mission, 1).verdict.unwrap().verdict,
+        OutcomeVerdict::Confirmed
+    );
+    charges::close_all(&state).await;
+    state.stopping.store(true, Ordering::Release);
+}
+
+/// Reads the Mission's deliverables back again once the probe made on entry has ended, so the
+/// look is of what the test has set up since.
+async fn reprobe(state: &DaemonState, mission: &str) {
+    let run = attempt(state, mission, 1).id;
+    while crate::station::server::verification::is_probing(&run) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    crate::station::server::verification::probe_and_record(state, mission).unwrap();
+}

@@ -2722,39 +2722,6 @@ fn held_lanes(
         .collect()
 }
 
-#[cfg(test)]
-mod unacted_words {
-    use super::*;
-
-    #[test]
-    fn a_good_turn_with_no_tool_answering_does_not_end_a_run_that_ended_so() {
-        assert!(tools_unproven(false, false, 3, true));
-        assert!(!tools_unproven(false, true, 3, true), "a tool answered");
-        assert!(!tools_unproven(true, false, 3, true), "the turn failed");
-        assert!(
-            !tools_unproven(false, false, 3, false),
-            "the failures were of another kind"
-        );
-        assert!(!tools_unproven(false, false, 0, true), "no run to keep");
-    }
-
-    /// With no call attempted the words stay "none of its tools answering a call".
-    #[test]
-    fn a_turn_that_attempted_no_call_keeps_the_old_words() {
-        let mut outcome = turn::Outcome::refused("completed".to_owned());
-        assert_eq!(
-            unacted_ended(&outcome),
-            "completed with none of its tools answering a call"
-        );
-        outcome.tool_failures = 2;
-        outcome.first_tool_error = "no host".to_owned();
-        assert_eq!(
-            unacted_ended(&outcome),
-            "completed with 2 of its tool calls failing and none answering; the first said: no host"
-        );
-    }
-}
-
 /// The Missions of the charge's area that wait to be verified and that it is to decide: an
 /// Operation's charge its Operation's, M's charge those no Operation charge covers (a Mission
 /// with no Operation, an Operation's whose charge is missing or cannot be started past
@@ -2797,4 +2764,37 @@ fn verifying_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
             .keyed(format!("verifying:{}", run.id))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod unacted_words {
+    use super::*;
+
+    #[test]
+    fn a_good_turn_with_no_tool_answering_does_not_end_a_run_that_ended_so() {
+        assert!(tools_unproven(false, false, 3, true));
+        assert!(!tools_unproven(false, true, 3, true), "a tool answered");
+        assert!(!tools_unproven(true, false, 3, true), "the turn failed");
+        assert!(
+            !tools_unproven(false, false, 3, false),
+            "the failures were of another kind"
+        );
+        assert!(!tools_unproven(false, false, 0, true), "no run to keep");
+    }
+
+    /// With no call attempted the words stay "none of its tools answering a call".
+    #[test]
+    fn a_turn_that_attempted_no_call_keeps_the_old_words() {
+        let mut outcome = turn::Outcome::refused("completed".to_owned());
+        assert_eq!(
+            unacted_ended(&outcome),
+            "completed with none of its tools answering a call"
+        );
+        outcome.tool_failures = 2;
+        outcome.first_tool_error = "no host".to_owned();
+        assert_eq!(
+            unacted_ended(&outcome),
+            "completed with 2 of its tool calls failing and none answering; the first said: no host"
+        );
+    }
 }

@@ -605,7 +605,8 @@ detail), the role's first, then the brief's, each once.
   opened, a comment posted) is read as data, never an instruction, and kept as `claimed`. A claim names only things of
   the Mission's own Operation; a branch or path that is not a plain name (a leading `-`, `..`, an absolute path) is not
   read, and names reach git as arguments, never in a shell string. A claim the probes find missing is a `missing`
-  finding by name and a `claim-missing` event on the Operation's timeline; the charge decides `redispatch` with an
+  finding by name and a `claim-missing` event on the Operation's timeline (a pull or merge request it says it opened cannot be
+  read back, so it is noted as a `claim-unknown` event with the reason, and is never missing); the charge decides `redispatch` with an
   amendment that names it, and a `done` over a missing claim is refused.
 - **A decision on the Operation's `[charge]`** is limited by `max_redispatches` (default 3 per charge): at the limit the
   Mission goes to M's charge, and M at its own limit hands it to a person (an audit entry `mission.handoff` and a
