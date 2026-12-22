@@ -228,7 +228,7 @@ What stays, so that deleting changes nothing it should not:
   instead of disappearing from the queue. To run an item again on purpose, queue a follow-up: `POST .../missions` with `issue: {tracker, item}` (`ai6ctl missions create --issue
   TRACKER:ITEM`) gives it a new Mission, `G-gh-31-2`, linked to the item. The Station's own follow-up of a retired
   item is the same: `source_items::follow_up_retired`, a new key, audited as `mission.followed_up`, the item's Report tied to it, the deleted key
-  never filed again.
+  never filed again. A person asks for it with `ai6ctl sources follow-up --operation OP REPORT` (`POST /v1/user/operations/{operation}/source-items/{report}/follow-up`), which needs `mission.create` on the Operation, as making a Mission does, and is audited under their name before the Mission is queued; an item whose Mission is not deleted is refused (`409`).
 - The Operation's Mission counter; the audit log, which holds `mission.delete` (or `run.delete`) with the person
   and resource `mission:UID`, written **before** the Registry is touched, so a refused delete is audited too;
   and the Operation's timeline, which gets a `control` `delete.done` event naming the handle and what went.

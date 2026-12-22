@@ -66,6 +66,9 @@ ai6ctl held-briefs release source_jira--OPS-12 --operation G
 | Command | Does |
 | --- | --- |
 | `health` | `GET /health` (liveness), then `GET /ready`; fails with the reason when the gateway is not ready |
+| `events --operation <ID> [--mission \| --station \| --sleeper \| --charge \| --run <ID>] [--since <T>] [--follow] [-o json]` | Read the Operation's timeline (needs `audit.read`), newest page or forward from `--since` (Unix seconds or `15m`, `2h`), going on from its cursor with `--follow`; a partial read is marked `PARTIAL READ` |
+| `describe station\|operation\|sleeper\|charge\|mission\|run <ID>` | State, why it is blocked, revisions, lease, last turn and start, verdict and delivery, joined from what the gateway answers you may read; `--operation` names a Sleeper's Operation |
+| `sources follow-up --operation <ID> <REPORT>` | Queue follow-up work on a Source item whose Mission was deleted (needs `mission.create`) |
 | `stations`, `station <STATION_ID>` | Station health, HQS status, capacity, roles, authorized Operations, and the host's CPU, load and memory with their sample time (`unknown` when not reported) |
 | `agent-roles --operation <ID>` | Role purpose and policy visible with `agent.read` |
 | `pools --operation <ID>` | Pool accounts the Operation may draw from: Runs, quota used, limited until and tokens today (`pool.read`) |

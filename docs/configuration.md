@@ -808,6 +808,14 @@ its key. Without `--output` it prints to standard output; the
 host's file itself is refused as an output. A web build never bundles a host's file: copy the
 public one beside `index.html` after the build, and a missing one (`404`) means the defaults.
 
+`ai6 config public --check FILE|URL` reads a public file as it is served, a path or an `http://` or
+`https://` address (fetched with the system's trust and proxy, as every AI6 call is), and exits non-zero
+with the reason when it is not one: an HTML page (a content type of `text/html` or
+`application/xhtml+xml`, or text that starts with `<`, which is the app page a web server falls back
+to), text that does not read as TOML, a status other than a `2xx`, or any key the allow list above would not
+write. It names each key outside the list, such as `oo.chat.token`, and never a value, nor the
+text it could not read. Run it against the deployed address after each deploy.
+
 A web server that falls back to the app's `index.html` for a path it has no file for answers
 `ai6.cfg` with that page, status `200`, when the public file was not copied. Outer Office takes an
 answer whose content type is `text/html` or `application/xhtml+xml`, or whose text starts with `<`, for

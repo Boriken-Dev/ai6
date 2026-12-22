@@ -1454,7 +1454,9 @@ pub fn platform_state_dir() -> Result<PathBuf, BootstrapError>;   // %LOCALAPPDA
 // format: EXTENSIONS, Format { Json, Toml, Yaml } (name, for_path, for_extension),
 //   parse(path, text) -> guatiao::Value, read::<T: FromValue>(path, text),
 //         from_str<T>(Format, &str), to_string<T>(Format, &T), FormatError
-// public: public_file(&Bootstrap) -> Result<PublicFile { text, left_out }, PublicError>
+// public: public_file(&Bootstrap) -> Result<PublicFile { text, left_out }, PublicError>,
+//   check_public(served: &[u8], content_type: Option<&str>) -> Result<usize, CheckError { AppPage, Unreadable, Refused(Vec<key>) }>
+//   (`ai6 config public --check FILE|URL`: the keys outside the allow list, named, never a value)
 ```
 
 Outbound HTTP (`ai6::http`, feature `http`; `ai6::tls`, feature `tls-roots`): every ureq agent AI6 calls out with goes by the
@@ -7169,7 +7171,7 @@ pub fn reopen_due(store, operation, now) -> io::Result<Vec<Report>>;            
 pub fn awaiting_queue(store, operation) -> io::Result<Vec<Report>>;              // decided `mission`, tied to no Mission yet
 pub fn is_mission(&Report) -> bool;
 pub fn follow_up_retired(store, station: &str, (operation, provider): (&str, &str), item: &SourceItem, by: &str)
-    -> Result<String, String>;   // follow-up work on an item whose Mission was deleted: a new Mission key (MissionEntry::follow_up), the item's Report tied to it, audited mission.followed_up; the deleted key is never filed again
+    -> Result<String, FollowUpError>;   // FollowUpError { NoMission(item), NotRetired { item, mission }, Registry(why) }; follow-up work on an item whose Mission was deleted, audited first: a new Mission key (MissionEntry::follow_up), the item's Report tied to it, audited mission.followed_up; the deleted key is never filed again
 ```
 
 `CableRelay::notice(&CablePrincipal /* "source:INSTANCE" */, operation, agent, body, key)` sends a Cable
