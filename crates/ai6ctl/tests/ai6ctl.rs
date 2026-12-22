@@ -430,6 +430,7 @@ async fn fake_station(server: String, stop: tokio::sync::watch::Receiver<bool>) 
         ControlAction::Cancel,
     );
     let schema = control_frames(&template).unwrap().0;
+    let mut retaken = false;
     while !*stop.borrow() {
         let Ok(response) = client
             .get(format!(
@@ -454,6 +455,15 @@ async fn fake_station(server: String, stop: tokio::sync::watch::Receiver<bool>) 
                 assert_eq!(control.agent(), Some("008"));
                 serde_json::json!({"outcome": "applied", "state": "queued", "reason": null})
             }
+            ControlAction::Retake if !retaken => {
+                retaken = true;
+                serde_json::json!({"outcome": "applied", "state": "queued", "reason": null})
+            }
+            ControlAction::Retake => serde_json::json!({
+                "outcome": "rejected",
+                "state": "failed",
+                "reason": "Run run-1 was already retaken by ada at 1"
+            }),
             ControlAction::Resume => {
                 assert_eq!(control.message(), Some("carry on"));
                 serde_json::json!({"outcome": "applied", "state": "working", "reason": null})
@@ -571,6 +581,43 @@ async fn mission_and_run_controls_reach_the_station_and_report_its_outcome() {
         String::from_utf8(resume.stdout)
             .unwrap()
             .contains("\tresume\tmission-007\tstation-01\tapplied\tworking\t-")
+    );
+
+    // A retake is one control per ask: the Station refuses the second for the same failed Run,
+    // naming the first, and the command says so and fails.
+    let retake = async |key: &str| {
+        ai6ctl(
+            server.clone(),
+            token.clone(),
+            &[
+                "mission",
+                "retake",
+                "mission-007",
+                "--operation",
+                "station-01",
+                "--idempotency-key",
+                key,
+            ],
+        )
+        .await
+    };
+    let first = retake("retake-1").await;
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(
+        String::from_utf8(first.stdout)
+            .unwrap()
+            .contains("\tretake\tmission-007\tstation-01\tapplied\tqueued\t-")
+    );
+    let second = retake("retake-2").await;
+    assert_eq!(second.status.code(), Some(1));
+    assert!(
+        String::from_utf8(second.stdout)
+            .unwrap()
+            .contains("\tretake\tmission-007\tstation-01\trejected\tfailed\tRun run-1 was already retaken by ada at 1")
     );
 
     // Executing a Mission starts its next Run (a retry); executing a Run that ran resumes it.

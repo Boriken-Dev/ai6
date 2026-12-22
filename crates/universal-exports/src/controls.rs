@@ -1098,6 +1098,8 @@ fn audit_action(action: ControlAction) -> &'static str {
         ControlAction::Interrupt => "run.interrupt",
         ControlAction::Drop => "station.queue.drop",
         ControlAction::Reload => "station.queue.reload",
+        // The Station that acts on it writes `mission.retaken`.
+        ControlAction::Retake => "mission.retake",
         _ => "mission.control",
     }
 }
@@ -1173,7 +1175,12 @@ pub(crate) async fn request_control(
         message: request.message.clone(),
         run: bound_run,
     };
-    authorize_operation_action(&gateway, person.clone(), &operation, "mission.control").await?;
+    // A retake makes a new run of a Source's item, as creating the Mission did.
+    let needed = match action {
+        ControlAction::Retake => "mission.create",
+        _ => "mission.control",
+    };
+    authorize_operation_action(&gateway, person.clone(), &operation, needed).await?;
     let key = IdempotencyKey {
         actor: crate::actor_of(&person),
         operation: operation.to_string(),
@@ -2720,6 +2727,41 @@ pub(crate) mod tests {
             .await
             .unwrap();
         assert_eq!(unauthenticated_station.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn a_retake_needs_mission_create_and_is_audited_before_it_is_queued() {
+        let retake = serde_json::json!({"action": "retake", "idempotency_key": "again"});
+        // `mission.control` alone does not retake, and nothing is audited or queued.
+        let served = served().await;
+        let refused = ask(&served, &served.operator, "G", "mission-g", retake.clone()).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(served.registry.list_audit(10).unwrap().is_empty());
+        assert!(take(&served, "worker").await.is_none());
+
+        // `mission.create` without `mission.control` does.
+        let roles = ROLES.replace(
+            "actions = [\"mission.read\", \"mission.control\", \"audit.read\"]",
+            "actions = [\"mission.read\", \"mission.create\", \"audit.read\"]",
+        );
+        let served = served_with(&roles).await;
+        let queued = ask(&served, &served.operator, "G", "mission-g", retake.clone()).await;
+        assert_eq!(queued.status(), StatusCode::ACCEPTED);
+        let status: serde_json::Value = queued.json().await.unwrap();
+        assert_eq!(status["action"], "retake");
+        let audit = served.registry.list_audit(10).unwrap();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].action, "mission.retake");
+        let control = take(&served, "worker").await.unwrap();
+        assert_eq!(control.action(), ControlAction::Retake);
+        // The same request sent twice is one control.
+        let again = ask(&served, &served.operator, "G", "mission-g", retake).await;
+        assert_eq!(again.status(), StatusCode::OK);
+        assert_eq!(served.registry.list_audit(10).unwrap().len(), 1);
+        // Another action still needs `mission.control`.
+        let cancel = serde_json::json!({"action": "cancel", "idempotency_key": "stop"});
+        let lacking = ask(&served, &served.operator, "G", "mission-g", cancel).await;
+        assert_eq!(lacking.status(), StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]

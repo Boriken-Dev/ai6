@@ -28,7 +28,7 @@ pub struct ControlRecord {
     /// The Run the requester named, which a repeated request must name again.
     #[serde(default)]
     pub asked_run: Option<String>,
-    /// `cancel`, `retry`, `resume`, `interrupt`, `drop` or `reload`.
+    /// `cancel`, `retry`, `resume`, `interrupt`, `drop`, `reload` or `retake`.
     pub action: String,
     /// The Agent a retry is given to.
     #[serde(default)]

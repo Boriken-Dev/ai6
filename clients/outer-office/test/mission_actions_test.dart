@@ -127,7 +127,27 @@ void main() {
     final denied = offered('working', permitted: false);
     expect(denied.values.toSet(), {
       'Your account lacks mission.control in this Operation.',
+      'Your account lacks mission.create in this Operation.',
     });
+
+    // A retake is for a failed Mission, and needs mission.create instead.
+    Map<String, String?> retaking(String state, {required bool mayRetake}) => {
+      for (final option in missionControls(
+        state: state,
+        permitted: false,
+        mayRetake: mayRetake,
+      ))
+        option.action: option.unavailable,
+    };
+    expect(retaking('failed', mayRetake: true)['retake'], isNull);
+    expect(
+      retaking('working', mayRetake: true)['retake'],
+      contains('failed Mission'),
+    );
+    expect(
+      retaking('failed', mayRetake: false)['retake'],
+      'Your account lacks mission.create in this Operation.',
+    );
   });
 
   test('the most recently updated Run carries the Mission state', () {
@@ -466,6 +486,45 @@ void main() {
       findsWidgets,
     );
   });
+
+  testWidgets(
+    'a failed Mission is retaken with mission.create alone, once confirmed',
+    (tester) async {
+      final requests = <http.Request>[];
+      final board = await signedIn(
+        requests,
+        actions: const ['mission.read', 'mission.create'],
+        current: 'failed',
+        control: (body) {
+          expect(body['action'], 'retake');
+          expect(body.containsKey('agent'), isFalse);
+          expect(body.containsKey('message'), isFalse);
+          return outcome('retake', 'applied', state: 'queued');
+        },
+      );
+      addTearDown(board.dispose);
+      await tester.pumpWidget(
+        OuterOfficeApp(board: board, desktopWindows: false),
+      );
+      await openPage(tester, 'Missions');
+
+      await tester.tap(find.byTooltip('Mission actions'));
+      await tester.pumpAndSettle();
+      // Without mission.control the other controls stay off; the retake is on.
+      expect(
+        find.text('Your account lacks mission.control in this Operation.'),
+        findsNWidgets(4),
+      );
+      await tester.tap(find.text('Retake Mission'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Retake'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Retake Mission applied · Mission is queued'),
+        findsWidgets,
+      );
+    },
+  );
 
   testWidgets('without mission.control every control is disabled', (
     tester,

@@ -1,4 +1,4 @@
-//! Operator controls: cancel, retry, resume and interrupt, taken from Universal Exports.
+//! Operator controls: cancel, retry, resume, interrupt and retake, taken from Universal Exports.
 //!
 //! Universal Exports queues each control for the Station that holds the Mission; this Station
 //! checks the Mission, its Operation and its own Run lease, applies the control through
@@ -105,6 +105,9 @@ async fn bounded(
 
 /// Applies one control to a Mission in this Station's book and says what happened.
 pub(super) async fn apply(state: &DaemonState, control: &MissionControl) -> ControlOutcome {
+    if control.action() == ControlAction::Retake {
+        return retake(state, control);
+    }
     let mission_id = control.mission_id().as_str();
     let mission = state
         .missions
@@ -272,6 +275,50 @@ fn retry_filed(state: &DaemonState, control: &MissionControl) -> Option<ControlO
             Some("failed".to_owned()),
             format!("the Mission could not be queued again: {error}"),
         )),
+    }
+}
+
+/// A retake of the failed Mission of a Source's item, which an operator asked for: one per failed
+/// Run, audited as `mission.retaken` before the Mission is queued
+/// ([`crate::station::sources::retake_by_operator`]). The gateway let the person ask because they
+/// hold `mission.create` on the Operation; this Station holds no access policy of its own, so
+/// it acts only on a control the gateway recorded for this Mission and Operation, and names that
+/// person in the audit and in a refusal to a second ask.
+fn retake(state: &DaemonState, control: &MissionControl) -> ControlOutcome {
+    let mission = control.mission_id().as_str();
+    let operation = control.operation_id().as_str();
+    let rejected = |why: String| ControlOutcome::rejected(None, why);
+    let recorded = match state.intake.control(control.control_id().as_str()) {
+        Ok(Some(record))
+            if record.action == ai6_diptel::word_of(&ControlAction::Retake)
+                && record.operation == operation
+                && record.mission == mission
+                && !record.requested_by.trim().is_empty() =>
+        {
+            record
+        }
+        Ok(_) => return rejected("no recorded request of a person names this retake".to_owned()),
+        Err(error) => return rejected(format!("the control could not be read: {error}")),
+    };
+    let pause_lane = state
+        .roster
+        .operation(operation)
+        .ok()
+        .is_none_or(|operation| operation.green_ink.pause_lane());
+    match crate::station::sources::retake_by_operator(
+        state.intake.as_ref(),
+        operation,
+        mission,
+        &crate::station::sources::RetakeAsk {
+            by: &recorded.requested_by,
+            actor: &recorded.actor,
+            station: &state.station_id,
+            run: control.run_id().map(|run| run.as_str()),
+        },
+        pause_lane,
+    ) {
+        Ok(()) => ControlOutcome::applied("queued"),
+        Err(why) => ControlOutcome::rejected(Some("failed".to_owned()), why),
     }
 }
 
@@ -1065,6 +1112,139 @@ mod tests {
         assert_eq!(apply(&state, &elsewhere).await.outcome, "rejected");
         let unknown = apply(&state, &control("mission-nobody", ControlAction::Cancel)).await;
         assert_eq!(unknown.outcome, "rejected");
+    }
+
+    /// What the gateway keeps of `control`, a retake `by` asked for through a key.
+    fn retake_record(
+        control: &MissionControl,
+        operation: &str,
+        mission: &str,
+        by: &str,
+    ) -> crate::ControlRecord {
+        crate::ControlRecord {
+            control_id: control.control_id().to_string(),
+            operation: operation.to_owned(),
+            mission: mission.to_owned(),
+            run: None,
+            asked_run: None,
+            action: ai6_diptel::word_of(&ControlAction::Retake),
+            agent: None,
+            message: None,
+            station: "test".to_owned(),
+            status: "delivered".to_owned(),
+            state: None,
+            reason: None,
+            requested_by: by.to_owned(),
+            requested_at: 1.0,
+            finished_at: None,
+            delivered_at: Some(2.0),
+            applied_at: None,
+            idempotency_key: format!("retake-{by}"),
+            actor: format!("{by} via key k1"),
+        }
+    }
+
+    #[tokio::test]
+    async fn two_retakes_two_gateways_recorded_queue_the_failed_mission_once() {
+        use crate::station::sources::intake_tests::failed_source_mission;
+        let root = tempfile::tempdir().unwrap();
+        let state = state_in(root.path(), TWO_AGENTS);
+        let (mission, run) = failed_source_mission(state.intake.as_ref());
+        let ask = |by: &str, run: &str| {
+            let control = MissionControl::builder(
+                ControlId::new(format!("control-{by}-{run}")).unwrap(),
+                OperationId::new("G").unwrap(),
+                MissionId::new(mission.as_str()).unwrap(),
+                ControlAction::Retake,
+            )
+            .run(RunId::new(run).unwrap())
+            .build();
+            state
+                .intake
+                .put_control(&retake_record(&control, "G", &mission, by))
+                .unwrap();
+            control
+        };
+
+        // Asked for a Run that is not the Mission's current one: refused as any control is.
+        let stale = apply(&state, &ask("ada", "run-0")).await;
+        assert_eq!(stale.outcome, "rejected");
+        assert_eq!(
+            stale.reason.as_deref(),
+            Some(crate::wire::controls::ENDED_RUN)
+        );
+        assert!(state.intake.list_new().unwrap().is_empty());
+
+        let (ada, grace) = (ask("ada", &run), ask("grace", &run));
+        let (first, second) = tokio::join!(apply(&state, &ada), apply(&state, &grace));
+        let outcomes = [&first, &second];
+        let applied = |outcome: &&&ControlOutcome| outcome.outcome == "applied";
+        assert_eq!(outcomes.iter().filter(applied).count(), 1, "{outcomes:?}");
+        assert!(
+            outcomes.iter().any(|outcome| outcome
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("already retaken by"))),
+            "{outcomes:?}"
+        );
+        assert_eq!(state.intake.list_new().unwrap().len(), 1, "queued once");
+        // The Station's own row: the person and key that asked, and the Station that acted.
+        let audited: Vec<_> = state
+            .intake
+            .list_audit(100)
+            .unwrap()
+            .into_iter()
+            .filter(|record| record.action == "mission.retaken")
+            .collect();
+        assert!(!audited.is_empty());
+        for record in audited {
+            assert_eq!(
+                record.resource,
+                Some(format!("station:{}", state.station_id))
+            );
+            assert!(record.actor.ends_with(" via key k1"), "{record:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_retake_acts_only_on_a_recorded_request_for_its_own_mission() {
+        let root = tempfile::tempdir().unwrap();
+        let state = state_in(root.path(), TWO_AGENTS);
+        let asked = control("mission-1", ControlAction::Retake);
+
+        let unrecorded = apply(&state, &asked).await;
+        assert_eq!(unrecorded.outcome, "rejected");
+        assert!(
+            unrecorded
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("no recorded request")),
+            "{unrecorded:?}"
+        );
+
+        let record =
+            |operation: &str, mission: &str| retake_record(&asked, operation, mission, "ada");
+        // A record of another Mission does not stand for this one.
+        state.intake.put_control(&record("G", "mission-2")).unwrap();
+        assert!(
+            apply(&state, &asked)
+                .await
+                .reason
+                .is_some_and(|reason| reason.contains("no recorded request"))
+        );
+
+        // Recorded for this Mission, but no Source queued it: refused, nothing queued.
+        state.intake.put_control(&record("G", "mission-1")).unwrap();
+        let outcome = apply(&state, &asked).await;
+        assert_eq!(outcome.outcome, "rejected", "{outcome:?}");
+        assert!(
+            !outcome
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("no recorded request")),
+            "{outcome:?}"
+        );
+        assert!(state.intake.list_new().unwrap().is_empty());
     }
 
     #[tokio::test]

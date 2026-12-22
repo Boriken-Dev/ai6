@@ -145,17 +145,21 @@ pub enum ControlAction {
     Drop,
     /// Clear an entry's retry wait and check it against the Registry now.
     Reload,
+    /// Queue the failed Mission of a Source's item again as its next run, once per failed Run;
+    /// it does not count against the Source's own automatic retakes.
+    Retake,
 }
 
 impl ControlAction {
     /// Every action, in display order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Cancel,
         Self::Retry,
         Self::Resume,
         Self::Interrupt,
         Self::Drop,
         Self::Reload,
+        Self::Retake,
     ];
 }
 

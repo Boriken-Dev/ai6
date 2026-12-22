@@ -17,7 +17,7 @@ class MissionControlOption {
     this.unavailable,
   });
 
-  /// The wire spelling: `cancel`, `retry`, `resume` or `interrupt`.
+  /// The wire spelling: `cancel`, `retry`, `retake`, `resume` or `interrupt`.
   final String action;
   final String label;
   final IconData icon;
@@ -187,6 +187,7 @@ class PendingControl {
 const _labels = {
   'cancel': 'Cancel Mission',
   'retry': 'Retry Mission',
+  'retake': 'Retake Mission',
   'resume': 'Resume Mission',
   'interrupt': 'Interrupt Run',
 };
@@ -209,14 +210,21 @@ RunSummary? currentRun(Iterable<RunSummary> runs) {
 
 /// Every control, enabled only where the Mission's state allows it; the Station that holds
 /// the Mission makes the same checks and has the final say.
+///
+/// [permitted] is `mission.control` on the Operation. A retake of a failed Mission is a new run
+/// of its item, so it needs [mayRetake], `mission.create`, instead.
 List<MissionControlOption> missionControls({
   required String? state,
   required bool permitted,
+  bool mayRetake = false,
 }) {
   const denied = 'Your account lacks mission.control in this Operation.';
+  const deniedRetake = 'Your account lacks mission.create in this Operation.';
   final current = state ?? 'working';
   String? when(bool allowed, String reason) =>
       !permitted ? denied : (allowed ? null : reason);
+  String? whenRetaking(bool allowed, String reason) =>
+      !mayRetake ? deniedRetake : (allowed ? null : reason);
   return [
     MissionControlOption(
       action: 'cancel',
@@ -241,6 +249,15 @@ List<MissionControlOption> missionControls({
           'verifying' => 'A verifying Mission waits for a decision.',
           _ => 'Only a stalled or finished Mission can be retried; cancel it first.',
         },
+      ),
+    ),
+    MissionControlOption(
+      action: 'retake',
+      label: _labels['retake']!,
+      icon: Icons.restart_alt,
+      unavailable: whenRetaking(
+        current == 'failed',
+        'Only a failed Mission of a Source item can be retaken.',
       ),
     ),
     MissionControlOption(
@@ -299,6 +316,7 @@ class MissionActionsMenu extends StatelessWidget {
       for (final option in missionControls(
         state: shown,
         permitted: board.canControlMission(operationId),
+        mayRetake: board.canCreateMission(operationId),
       ))
         busy
             ? MissionControlOption(
@@ -437,6 +455,12 @@ class _ControlDialogState extends State<_ControlDialog> {
         'Retry Mission ${widget.missionId}?',
         'The Mission is queued again as a new run that continues in the same safe house.',
         'Retry',
+      ),
+      'retake' => (
+        'Retake Mission ${widget.missionId}?',
+        'Its failed Mission is queued again as a new run. A failed Run is retaken once, and '
+            'this does not use up the Source\'s own automatic retakes.',
+        'Retake',
       ),
       'resume' => (
         'Resume Mission ${widget.missionId}?',

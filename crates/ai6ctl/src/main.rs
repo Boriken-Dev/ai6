@@ -377,7 +377,7 @@ enum Command {
         #[command(subcommand)]
         command: Option<OperationsCommand>,
     },
-    /// Show one Mission and its Runs, or cancel, retry or resume it.
+    /// Show one Mission and its Runs, or cancel, retry, retake or resume it.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Mission {
         /// The Mission: its UID, or any handle it had.
@@ -1566,6 +1566,15 @@ enum MissionCommand {
         /// Give the new run to this qualified Agent instead of the one it had.
         #[arg(long)]
         agent: Option<String>,
+        #[command(flatten)]
+        target: MissionTarget,
+    },
+    /// Queue a failed Mission of a Source's item again as its next run (needs mission.create on
+    /// its Operation): once per failed Run, a second ask is refused naming the first. It does
+    /// not count against the Source's own `retakes`, which only its automatic retakes use.
+    Retake {
+        /// AI6 Mission ID.
+        mission_id: String,
         #[command(flatten)]
         target: MissionTarget,
     },
@@ -3055,6 +3064,14 @@ async fn run() -> Result<(), String> {
                     ControlRequest {
                         action: "retry".into(),
                         agent,
+                        ..ControlRequest::default()
+                    },
+                ),
+                MissionCommand::Retake { mission_id, target } => (
+                    mission_id,
+                    target,
+                    ControlRequest {
+                        action: "retake".into(),
                         ..ControlRequest::default()
                     },
                 ),
@@ -6053,7 +6070,9 @@ async fn control_response(response: reqwest::Response) -> Result<ControlStatus, 
     let status = response.status();
     if !status.is_success() {
         let detail = match status {
-            StatusCode::FORBIDDEN => " (mission.control is required)",
+            StatusCode::FORBIDDEN => {
+                " (mission.control is required, or mission.create for a retake)"
+            }
             StatusCode::CONFLICT => {
                 " (the idempotency key was used for another request, or the Run moved on)"
             }

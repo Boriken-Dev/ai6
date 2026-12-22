@@ -23,10 +23,11 @@ use crate::controls::ControlStatus;
 use crate::{ApiError, Gateway, authorize_operation_action, bearer, resolve_user, unix_timestamp};
 
 /// Audit actions whose target is a Mission ID.
-const MISSION_AUDITS: [&str; 6] = [
+const MISSION_AUDITS: [&str; 7] = [
     "mission.create.requested",
     "mission.cancel",
     "mission.retry",
+    "mission.retake",
     "mission.resume",
     "mission.rename",
     "run.interrupt",

@@ -32,12 +32,20 @@ pub(crate) const ROLES: &str = r#"
     role = "settings-reader"
 
     [role.operator]
-    actions = ["mission.read", "mission.control", "run.read", "run.input", "charge.converse"]
+    actions = ["mission.read", "mission.create", "mission.control", "run.read", "run.input", "charge.converse"]
 
     [[rule]]
     subject = "person:operator-007"
     scope = "operation:G"
     role = "operator"
+
+    [role.retaker]
+    actions = ["mission.create"]
+
+    [[rule]]
+    subject = "person:viewer-007"
+    scope = "operation:G"
+    role = "retaker"
 
     [role.mcp-reader]
     actions = ["config.read"]
@@ -2209,6 +2217,91 @@ async fn ask_as(pair: &Pair, node: &Node, key: &str, action: &str) -> reqwest::R
         .send()
         .await
         .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_two_people_asking_for_a_retake_at_both_gateways_name_one_failed_run() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        known_station(&pair, "x");
+        pair.registry
+            .open_run(
+                ai6::NewRun::builder("run-1", "mission-g", "x")
+                    .operation("G")
+                    .number(1, None)
+                    .build(),
+                Duration::from_secs(60),
+            )
+            .unwrap();
+        let retake = async |node: &Node, token: &str| {
+            let response = reqwest::Client::new()
+                .post(format!(
+                    "{}/v1/user/operations/G/missions/mission-g/actions",
+                    node.base
+                ))
+                .bearer_auth(token)
+                .json(&serde_json::json!({"action": "retake", "idempotency_key": "again"}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 202, "{name}");
+        };
+        tokio::join!(
+            retake(&pair.a, &pair.operator),
+            retake(&pair.b, &pair.viewer)
+        );
+        // Each ask is recorded with who made it and the one failed Run it is for, which is what the
+        // Station queues the Mission once by.
+        let mut held = pair.registry.controls_since(0, 100).unwrap();
+        held.sort_by(|left, right| left.0.requested_by.cmp(&right.0.requested_by));
+        let asked: Vec<_> = held
+            .iter()
+            .map(|(control, _)| {
+                (
+                    control.action.as_str(),
+                    control.requested_by.as_str(),
+                    control.run.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            asked,
+            [
+                ("retake", "operator-007", Some("run-1")),
+                ("retake", "viewer-007", Some("run-1")),
+            ],
+            "{name}"
+        );
+        // The gateway's row is the ask; the Station that acts writes `mission.retaken`.
+        let audited: Vec<_> = pair
+            .registry
+            .list_audit(100)
+            .unwrap()
+            .into_iter()
+            .map(|record| (record.action, record.target))
+            .filter(|(action, _)| action.starts_with("mission.reta"))
+            .collect();
+        assert_eq!(
+            audited,
+            vec![("mission.retake".to_owned(), "mission-g".to_owned()); 2],
+            "{name}"
+        );
+        // The Station is handed both, whichever gateway it asks.
+        let started = Instant::now();
+        let mut taken = Vec::new();
+        while taken.len() < 2 {
+            for node in [&pair.a, &pair.b] {
+                if let Some(control) = crate::controls::tests::take_at(&node.base, "x").await {
+                    assert_eq!(control.run_id().map(|run| run.as_str()), Some("run-1"));
+                    taken.push(control.control_id().to_string());
+                }
+            }
+            assert!(started.elapsed() < patience(&pair), "{name}: {taken:?}");
+        }
+        taken.sort();
+        taken.dedup();
+        assert_eq!(taken.len(), 2, "{name}: two asks, each delivered once");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

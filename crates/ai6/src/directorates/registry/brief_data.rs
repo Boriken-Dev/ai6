@@ -62,6 +62,10 @@ pub struct BriefData {
     /// What a reviewer's turn reviews.
     #[serde(default, rename = "mission_review")]
     pub panel: Option<PanelTarget>,
+    /// The retakes an operator asked for of the brief's failed Mission, counted apart from
+    /// [`retakes`](Self::retakes), which only the Source's own automatic retakes count.
+    #[serde(default)]
+    pub operator_retakes: Option<OperatorRetakes>,
     /// How often the brief's item was taken up again after it failed.
     #[serde(default)]
     pub retakes: Option<u64>,
@@ -100,6 +104,7 @@ impl Serialize for BriefData {
             self.from_operation.is_some(),
             self.loadouts.is_some(),
             self.panel.is_some(),
+            self.operator_retakes.is_some(),
             self.retakes.is_some(),
             self.review.is_some(),
             self.sleeper.is_some(),
@@ -133,6 +138,7 @@ impl Serialize for BriefData {
         entry!("from_operation", self.from_operation);
         entry!("loadouts", self.loadouts);
         entry!("mission_review", self.panel);
+        entry!("operator_retakes", self.operator_retakes);
         entry!("retakes", self.retakes);
         entry!("review", self.review);
         entry!("sleeper", self.sleeper);
@@ -186,6 +192,26 @@ impl BriefData {
                     .map(|follow_up| follow_up.item.as_str())
             })
     }
+}
+
+/// The operator retakes of a failed source Mission: how many, and the latest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorRetakes {
+    /// How many retakes operators asked for, one per failed Run.
+    pub count: u64,
+    /// The latest, which a second ask for the same failed Run is refused naming.
+    pub last: OperatorRetake,
+}
+
+/// One operator retake of a failed Mission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperatorRetake {
+    /// The failed Run it was for (AI6's Run ID): one retake per failed Run.
+    pub run: String,
+    /// The person who asked.
+    pub by: String,
+    /// When it was asked, as Unix seconds.
+    pub at: i64,
 }
 
 /// The tracker item a brief follows up, as a person asked.

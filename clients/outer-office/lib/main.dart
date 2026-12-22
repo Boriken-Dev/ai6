@@ -1248,7 +1248,10 @@ class MissionBoard extends ChangeNotifier
     if (demo) {
       throw StateError('Mission controls are unavailable in preview.');
     }
-    if (!canControlMission(operationId)) {
+    // A retake is a new run of the Mission's item, so it takes `mission.create`.
+    if (!(action == 'retake'
+        ? canCreateMission(operationId)
+        : canControlMission(operationId))) {
       throw StateError(
         'This account cannot control Missions in this Operation.',
       );

@@ -441,7 +441,7 @@ void main() {
     // The Mission's own menu cannot start another.
     await tester.tap(find.byTooltip('Mission actions').last);
     await tester.pumpAndSettle();
-    expect(find.text('A request is in progress'), findsNWidgets(4));
+    expect(find.text('A request is in progress'), findsNWidgets(5));
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
 

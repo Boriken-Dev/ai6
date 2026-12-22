@@ -8,11 +8,13 @@ use guatiao::library::ProviderError;
 use super::*;
 use crate::directorates::m::reports::ReportSettings;
 use crate::directorates::registry::reports::{ReportFilter, ReportScope, ReportState};
+use crate::directorates::registry::runs::NewRun;
 use crate::directorates::registry::source_items::{
     ITEM_KIND, ItemDecision, ItemVerdict, decide_item,
 };
 use crate::directorates::registry::sources::{SourceBatch, SourceItem};
 use crate::directorates::registry::store::FileRegistry;
+use crate::directorates::registry::suite::{Store, backend_tests};
 
 /// Serves the items it is set to, every poll.
 struct Items(Mutex<Vec<SourceItem>>);
@@ -542,7 +544,7 @@ fn a_poll_that_cannot_deliver_an_item_fails_at_deliver_and_keeps_its_cursor() {
 
 /// Queues `item` (an item with a label), claims its brief and finishes it as `ok` says; the
 /// brief's state is then `done` or `failed`.
-fn run_to_the_end(registry: &FileRegistry, ok: bool) {
+fn run_to_the_end(registry: &dyn RegistryBackend, ok: bool) {
     let lease = registry
         .claim_with_lease(
             None,
@@ -558,7 +560,7 @@ fn run_to_the_end(registry: &FileRegistry, ok: bool) {
         .unwrap();
 }
 
-fn poll_with(registry: &FileRegistry, source: &Items, retakes: u64) -> PollSummary {
+fn poll_with(registry: &dyn RegistryBackend, source: &Items, retakes: u64) -> PollSummary {
     poll_source(
         registry,
         "station-a",
@@ -620,6 +622,155 @@ fn a_done_mission_is_not_retaken() {
     let summary = poll_with(&registry, &source, 5);
     assert_eq!((summary.reopened, summary.skipped), (0, 1));
     assert!(registry.list_new().unwrap().is_empty());
+}
+
+backend_tests!(an_operator_retake_requeues_once_per_failed_run);
+
+/// Opens the `number`th Run of `mission` (`run-<number>`) and fails the Mission's brief; the
+/// Run's ID.
+fn fail_after_run(registry: &dyn RegistryBackend, mission: &str, number: u32) -> String {
+    let run = NewRun::builder(format!("run-{number}"), mission, "station-a")
+        .operation("G")
+        .number(number, (number > 1).then(|| format!("run-{}", number - 1)))
+        .build();
+    let opened = registry
+        .open_run(run, std::time::Duration::from_secs(60))
+        .unwrap();
+    run_to_the_end(registry, false);
+    opened.id
+}
+
+/// A Mission a Source queued in Operation `G` whose first Run failed: its key and that Run's ID.
+pub(crate) fn failed_source_mission(registry: &dyn RegistryBackend) -> (String, String) {
+    let source = Items::of(vec![item("o/r#1", "Fix it.")]);
+    assert_eq!(poll_with(registry, &source, 0).queued, 1);
+    let key = registry.list_new().unwrap()[0].key();
+    let run = fail_after_run(registry, &key, 1);
+    (key, run)
+}
+
+fn retaken(registry: &dyn RegistryBackend, mission: &str, by: &str) -> Result<(), String> {
+    retaken_run(registry, mission, by, None)
+}
+
+fn retaken_run(
+    registry: &dyn RegistryBackend,
+    mission: &str,
+    by: &str,
+    run: Option<&str>,
+) -> Result<(), String> {
+    let ask = RetakeAsk {
+        by,
+        actor: &format!("{by} via key k1"),
+        station: "station-a",
+        run,
+    };
+    retake_by_operator(registry, "G", mission, &ask, false)
+}
+
+fn an_operator_retake_requeues_once_per_failed_run(store: &dyn Store) {
+    let handle = store.handle();
+    let registry: &dyn RegistryBackend = handle.as_ref();
+    let source = Items::of(vec![item("o/r#1", "Fix it.")]);
+    // The Source never retakes by itself here, so every retake below is an operator's.
+    assert_eq!(poll_with(registry, &source, 0).queued, 1);
+    let key = registry.list_new().unwrap()[0].key();
+    let filed = |key: &str| registry.filed_brief(key).unwrap().unwrap();
+
+    // A Mission that has not run is not retaken.
+    let early = retaken(registry, &key, "ada").unwrap_err();
+    assert!(early.contains("no Run"), "{early}");
+
+    let first_run = fail_after_run(registry, &key, 1);
+    retaken(registry, &key, "ada").unwrap();
+    assert_eq!(registry.list_new().unwrap().len(), 1, "queued once");
+    let marked = filed(&key).brief.data;
+    let first = marked.operator_retakes.unwrap();
+    assert_eq!(
+        (first.count, first.last.run.as_str()),
+        (1, first_run.as_str())
+    );
+    assert_eq!(first.last.by, "ada");
+    assert_eq!(
+        marked.retakes, None,
+        "an operator retake is not the Source's own"
+    );
+    let audited: Vec<_> = registry
+        .list_audit(100)
+        .unwrap()
+        .into_iter()
+        .filter(|record| record.action == "mission.retaken")
+        .collect();
+    assert_eq!(audited.len(), 1);
+    assert_eq!(audited[0].actor, "ada via key k1");
+    assert_eq!(
+        audited[0].resource.as_deref(),
+        Some("station:station-a"),
+        "the row names the Station that acted"
+    );
+
+    // The same failed Run again, by someone else or the same person, is refused naming the first.
+    for by in ["grace", "ada"] {
+        let refused = retaken(registry, &key, by).unwrap_err();
+        assert!(
+            refused.contains(&first_run) && refused.contains("already retaken by ada"),
+            "{refused}"
+        );
+    }
+    assert_eq!(registry.list_new().unwrap().len(), 1, "still queued once");
+
+    // The retaken Mission fails in its next Run: that Run may be retaken, once, however many
+    // ask at once.
+    let second_run = fail_after_run(registry, &key, 2);
+    // An ask for the first Run that arrives only now is not one for the second.
+    assert_eq!(
+        retaken_run(registry, &key, "grace", Some(&first_run)).unwrap_err(),
+        crate::wire::controls::ENDED_RUN
+    );
+    assert!(registry.list_new().unwrap().is_empty());
+    let (other, third) = (store.handle(), store.handle());
+    let answers: Vec<Result<(), String>> = std::thread::scope(|scope| {
+        let asking = [(other, "ada"), (third, "grace")]
+            .into_iter()
+            .map(|(registry, by)| {
+                let key = key.clone();
+                let run = second_run.clone();
+                scope.spawn(move || retaken_run(registry.as_ref(), &key, by, Some(&run)))
+            })
+            .collect::<Vec<_>>();
+        asking
+            .into_iter()
+            .map(|asking| asking.join().unwrap())
+            .collect()
+    });
+    let made = answers.iter().filter(|answer| answer.is_ok()).count();
+    assert_eq!(
+        made, 1,
+        "exactly one of two asks at once retakes: {answers:?}"
+    );
+    let refused = answers
+        .iter()
+        .find_map(|answer| answer.as_ref().err())
+        .unwrap();
+    assert!(
+        refused.contains(&second_run) && refused.contains("already retaken by"),
+        "{refused}"
+    );
+    assert_eq!(registry.list_new().unwrap().len(), 1);
+    let second = filed(&key).brief.data.operator_retakes.unwrap();
+    assert_eq!(
+        (second.count, second.last.run.as_str()),
+        (2, second_run.as_str())
+    );
+
+    // The Source's own retakes are counted apart: its one is still there to take, and the
+    // operator's count survives it.
+    fail_after_run(registry, &key, 3);
+    let automatic = poll_with(registry, &source, 1);
+    assert_eq!(automatic.reopened, 1, "{automatic:?}");
+    let after = filed(&key).brief.data;
+    assert_eq!(after.retakes, Some(1));
+    assert_eq!(after.operator_retakes.map(|retakes| retakes.count), Some(2));
 }
 
 /// A notifier that fails while `healthy` is clear, as a charge no Agent can receive for does.

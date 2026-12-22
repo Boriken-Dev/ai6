@@ -1142,6 +1142,163 @@ fn retake_failed(
     )
 }
 
+/// An operator's ask to retake a failed Mission, as the gateway recorded it.
+pub(crate) struct RetakeAsk<'a> {
+    /// The person, whom a refusal to a second ask names.
+    pub by: &'a str,
+    /// Who the audit names: the person, and the key when they asked through one.
+    pub actor: &'a str,
+    /// The Station acting on it.
+    pub station: &'a str,
+    /// The Run it was asked for, by its UID or its provider's ID.
+    pub run: Option<&'a str>,
+}
+
+/// Queues the failed Mission of a Source's item again because an operator asked: one
+/// retake per failed Run, so a second ask for the same Run (two people at once, or one request
+/// sent twice) is refused naming the first, and an ask for a Run a newer one replaced is refused
+/// as any other control for it is. It does not count against `retakes`, which only the
+/// Source's own automatic retakes count; operator retakes are counted apart on the brief. The
+/// retake is audited as `mission.retaken`, on the Station acting, before the Mission is queued.
+///
+/// # Errors
+///
+/// Why nothing was queued, in words for the operator.
+pub(crate) fn retake_by_operator(
+    registry: &dyn RegistryBackend,
+    operation: &str,
+    mission: &str,
+    ask: &RetakeAsk<'_>,
+    pause_lane: bool,
+) -> Result<(), String> {
+    use crate::directorates::registry::brief_data::{OperatorRetake, OperatorRetakes};
+    use crate::directorates::registry::store::{AuditRecord, Reentry};
+    let unreadable = |error: std::io::Error| format!("the Mission could not be read: {error}");
+    let filed = registry
+        .filed_brief(mission)
+        .map_err(unreadable)?
+        .filter(|filed| filed.brief.operation.as_deref() == Some(operation))
+        .ok_or_else(|| "this Station has no such Mission".to_owned())?;
+    let Some(origin) = filed.brief.data.source.clone() else {
+        return Err("only a Mission a Source queued from an item can be retaken".to_owned());
+    };
+    let failed = registry
+        .mission_runs(mission)
+        .map_err(unreadable)?
+        .into_iter()
+        .max_by_key(|run| run.number)
+        .ok_or_else(|| "the Mission has no Run to retake".to_owned())?;
+    let by = ask.by;
+    if ask
+        .run
+        .is_some_and(|run| run != failed.id && failed.provider_id.as_deref() != Some(run))
+    {
+        return Err(crate::wire::controls::ENDED_RUN.to_owned());
+    }
+    let already = |brief: &crate::directorates::registry::store::Brief| {
+        brief
+            .data
+            .operator_retakes
+            .as_ref()
+            .filter(|done| done.last.run == failed.id)
+            .map(|done| {
+                format!(
+                    "Run {} was already retaken by {} at {}",
+                    failed.id, done.last.by, done.last.at
+                )
+            })
+    };
+    if let Some(first) = already(&filed.brief) {
+        return Err(first);
+    }
+    if filed.state != "failed" {
+        return Err(format!(
+            "only a failed Mission can be retaken; this one is {}",
+            filed.state
+        ));
+    }
+    let linked = registry
+        .issue_links(mission)
+        .map_err(unreadable)?
+        .into_iter()
+        .any(|link| {
+            link.relation == LinkRelation::Source
+                && link.state == LinkState::Active
+                && link.tracker == origin.provider
+                && link.item == origin.item
+        });
+    if !linked {
+        return Err("the Mission's item is no longer linked to it".to_owned());
+    }
+    let now = unix_seconds() as f64;
+    if pause_lane && let Some(why) = source_decision_pause(registry, operation, mission, now) {
+        return Err(why);
+    }
+    let audit = AuditRecord {
+        id: format!("source-retaken-{}", uuid::Uuid::new_v4().simple()),
+        actor: ask.actor.to_owned(),
+        action: "mission.retaken".to_owned(),
+        operation: operation.to_owned(),
+        resource: Some(format!("station:{}", ask.station)),
+        target: format!(
+            "{mission} {}:{} run {}",
+            origin.provider, origin.item, failed.id
+        ),
+        at: now,
+    };
+    registry
+        .record_audit(&audit)
+        .map_err(|error| format!("the retake could not be audited: {error}"))?;
+    let (run, asked) = (failed.id.clone(), now as i64);
+    let queued = registry
+        .requeue_failed(mission, &|brief| {
+            let mut again = brief.clone();
+            let count = again
+                .data
+                .operator_retakes
+                .as_ref()
+                .map_or(0, |retakes| retakes.count);
+            again.data.operator_retakes = Some(OperatorRetakes {
+                count: count + 1,
+                last: OperatorRetake {
+                    run: run.clone(),
+                    by: by.to_owned(),
+                    at: asked,
+                },
+            });
+            // Distinguishes the retake from the brief just ended.
+            again.data.asked_at = Some(asked);
+            again
+        })
+        .map_err(|error| format!("the Mission could not be queued again: {error}"))?;
+    match queued {
+        Reentry::Queued(_) => {
+            tracing::info!(
+                "source {}: item {:?} retaken by {by} for Run {}",
+                origin.provider,
+                origin.item,
+                failed.id
+            );
+            let event = TimelineEvent::new("source", "retaken", operation, now)
+                .mission(mission.to_owned())
+                .actor(by)
+                .detail(TimelineDetailKey::Tracker, origin.provider)
+                .detail(TimelineDetailKey::Item, origin.item)
+                .detail(TimelineDetailKey::Reason, format!("Run {run} failed"));
+            let _ = registry.record_event(&event);
+            Ok(())
+        }
+        // Another ask for the same Run won between the read and the requeue.
+        Reentry::Unchanged(now_filed) => Err(already(&now_filed.brief).unwrap_or_else(|| {
+            format!(
+                "the Mission is {} now; nothing was retaken",
+                now_filed.state
+            )
+        })),
+        _ => Err("this Station has no such Mission".to_owned()),
+    }
+}
+
 /// Queues the settled `item` again as its Mission's next run, from the item as it reads now
 /// and the `comments` made on it since, and records `why` on the timeline and in the audit log.
 /// Whether it was queued: a run in flight, or an item that never entered, is left alone.
@@ -1193,6 +1350,12 @@ fn reopen_with(
     );
     if let Some(retakes) = retakes {
         brief.data.retakes = Some(retakes);
+    }
+    // What operators retook stays counted and named across a reopen.
+    if let Ok(Some(mission)) = registry.entered_mission_id(&entry)
+        && let Ok(Some(filed)) = registry.filed_brief(&mission)
+    {
+        brief.data.operator_retakes = filed.brief.data.operator_retakes;
     }
     // Only the item's own brief: a person's Mission created with the issue stays theirs.
     let queued = match registry.reenter_brief(&brief, &entry, &|filed| filed.source == brief.source)
@@ -5727,7 +5890,7 @@ mod reopen_tests {
 }
 
 #[cfg(test)]
-mod intake_tests;
+pub(crate) mod intake_tests;
 
 #[cfg(test)]
 mod event_tests;

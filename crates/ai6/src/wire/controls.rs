@@ -13,7 +13,7 @@ pub struct ControlStatus {
     pub mission_id: String,
     /// The Run expected to be the Mission's current one, when known.
     pub run_id: Option<String>,
-    /// `cancel`, `retry`, `resume` or `interrupt`.
+    /// `cancel`, `retry`, `resume`, `interrupt` or `retake`.
     pub action: String,
     /// The Agent a retry is given to, when one was named.
     pub agent: Option<String>,
