@@ -447,3 +447,104 @@ async fn a_library_a_station_found_is_approved_by_whoever_holds_plugin_manage_an
             .any(|record| record.target.contains(&key))
     );
 }
+
+#[tokio::test]
+async fn an_apply_of_a_global_pin_lists_the_station_records_that_override_it_and_replaces_only_a_reported_one()
+ {
+    let digest = |byte: &str| format!("sha256:{}", byte.repeat(32));
+    let (_directory, source) = source();
+    let own = |station: &str| ConfigScope::Station(station.to_owned());
+    for scope in [ConfigScope::Global, own("worker"), own("silent")] {
+        source
+            .put(
+                ConfigRecord::Plugin,
+                &scope,
+                "x.so",
+                &ai6::StoredRecord::from_serde(&json!({"pin": digest("aa")})).unwrap(),
+            )
+            .unwrap();
+    }
+    let served = served_with_roster(ROLES, Some(source.clone())).await;
+    served
+        .registry
+        .check_in(
+            "worker",
+            serde_json::from_value(
+                json!({"found_libraries": [found("x.so", &digest("bb"), None)]}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let held = |scope: &ConfigScope| {
+        source
+            .definitions(ConfigRecord::Plugin, scope)
+            .unwrap()
+            .records[0]
+            .1
+            .get_str("pin")
+            .map(str::to_owned)
+    };
+    let apply = |more: serde_json::Value| {
+        let mut body = json!({"records": [
+            {"kind": "plugin", "key": "x.so", "definition": {"pin": digest("bb")}}
+        ], "confirm": true});
+        body.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let served = &served;
+        async move {
+            let answer = call(
+                served,
+                &served.operator,
+                reqwest::Method::POST,
+                "resources/apply",
+                Some(body),
+            )
+            .await;
+            let status = answer.status();
+            let answer: serde_json::Value = answer.json().await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            answer["warnings"].to_string()
+        }
+    };
+
+    // The dry run lists both and rewrites none, whatever it is asked to do with them.
+    let said = apply(json!({"dry_run": true, "station_pins": "replace"})).await;
+    assert!(
+        said.contains("station:worker pins x.so") && said.contains("station:silent pins x.so"),
+        "{said}"
+    );
+    assert!(!said.contains("replaced"), "{said}");
+    assert_eq!(held(&own("worker")), Some(digest("aa")));
+
+    // `keep` is what an apply does unless told otherwise.
+    let said = apply(json!({})).await;
+    assert!(said.contains("kept station:worker pins x.so"), "{said}");
+    assert_eq!(held(&ConfigScope::Global), Some(digest("bb")));
+    assert_eq!(held(&own("worker")), Some(digest("aa")));
+
+    let said = apply(json!({"station_pins": "replace"})).await;
+    assert!(said.contains("replaced station:worker pins x.so"), "{said}");
+    assert!(said.contains("kept station:silent pins x.so"), "{said}");
+    assert_eq!(held(&own("worker")), Some(digest("bb")));
+    assert_eq!(
+        held(&own("silent")),
+        Some(digest("aa")),
+        "a Station that did not report the library is left alone"
+    );
+    let rewritten = source
+        .versions(ConfigRecord::Plugin, &own("worker"), "x.so")
+        .unwrap();
+    assert!(
+        rewritten
+            .iter()
+            .any(|version| version.person.contains("operator-007")),
+        "the rewrite names who asked for it"
+    );
+    assert!(
+        audits(&served, "roster.update")
+            .iter()
+            .any(|record| record.target == "plugin x.so (station:worker)"),
+        "and is audited"
+    );
+}

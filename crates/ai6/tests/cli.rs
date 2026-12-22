@@ -73,6 +73,88 @@ fn plugins_pin_prints_an_entry_for_a_provider_library_and_refuses_anything_else(
     assert!(!output.status.success());
 }
 
+/// A global pin says which Stations' own records override it; `--station-pins replace` rewrites the
+/// one whose Station found the new library, and leaves the one that found nothing.
+#[test]
+fn plugins_pin_import_lists_the_station_records_that_override_a_global_one() {
+    use ai6::ConfigProvider as _;
+    use ai6::directorates::registry::backend::*;
+
+    let root = tempfile::tempdir().unwrap();
+    let registry = root.path().join("registry");
+    let config = bootstrap(
+        root.path(),
+        &format!(
+            "[provider]\nlocation = \"sqlite:ai6.db\"\n[registry]\nlocation = {:?}\n",
+            registry.to_str().unwrap()
+        ),
+    );
+    let file = format!("roles.{}", std::env::consts::DLL_EXTENSION);
+    let library = root.path().join(&file);
+    let built = std::fs::read(built_plugin("coqui_roles_plugin")).unwrap();
+    std::fs::write(&library, &built).unwrap();
+    let digest = format!("sha256:{}", hex(&sha256(&built)));
+    let old = format!("sha256:{}", "aa".repeat(32));
+    let sql = ai6::SqlProvider::open(&format!("sqlite:{}", root.path().join("ai6.db").display()))
+        .unwrap();
+    let scope = |station: &str| ai6::ConfigScope::Station(station.to_owned());
+    for station in ["found", "silent"] {
+        sql.put(
+            ai6::ConfigRecord::Plugin,
+            &scope(station),
+            &file,
+            &ai6::StoredRecord::from_serde(&serde_json::json!({"pin": old})).unwrap(),
+        )
+        .unwrap();
+    }
+    ai6::FileRegistry::open(&registry)
+        .check_in(
+            "found",
+            serde_json::from_value(serde_json::json!({"found_libraries": [
+                {"file": file, "digest": digest, "kinds": [], "verdict": "unpinned", "signed": false}
+            ]}))
+            .unwrap(),
+        )
+        .unwrap();
+    let import = |more: &[&str]| {
+        let output = ai6()
+            .args(["plugins", "pin", "--import", "--config"])
+            .arg(&config)
+            .args(more)
+            .arg(&library)
+            .output()
+            .expect("the AI6 command should start");
+        assert!(output.status.success(), "{output:?}");
+        text(&output.stdout).to_string()
+    };
+    let held = |station: &str| {
+        sql.definitions(ai6::ConfigRecord::Plugin, &scope(station))
+            .unwrap()
+            .records[0]
+            .1
+            .get_str("pin")
+            .map(str::to_owned)
+    };
+
+    let said = import(&[]);
+    for station in ["found", "silent"] {
+        assert!(
+            said.contains(&format!("station:{station} pins {file} to {old}")),
+            "{said}"
+        );
+        assert_eq!(held(station), Some(old.clone()), "listed, not changed");
+    }
+
+    let said = import(&["--station-pins", "replace"]);
+    assert!(said.contains("replaced station:found pins"), "{said}");
+    assert_eq!(held("found"), Some(digest));
+    assert_eq!(
+        held("silent"),
+        Some(old),
+        "a Station that did not find the library is left alone"
+    );
+}
+
 #[test]
 fn plugins_pin_import_replaces_a_rebuilt_library_s_record_and_keeps_the_others() {
     use ai6::ConfigProvider as _;

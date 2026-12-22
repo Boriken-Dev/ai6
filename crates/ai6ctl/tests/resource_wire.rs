@@ -67,6 +67,15 @@ async fn gateway(
                 "definition": { "agent": "007", "max_turns_per_hour": 4 }
             }]
         }),
+        ("POST", "/v1/user/resources/apply") if body.contains("\"plugin\"") => json!({
+            "applied": true,
+            "revision": "9",
+            "records": [{
+                "kind": "plugin", "key": "x.so", "change": "changed", "revision": "r2",
+                "changed": ["pin"]
+            }],
+            "warnings": ["kept station:s1 pins x.so to sha256:aa; the global record pins sha256:bb"]
+        }),
         ("POST", "/v1/user/resources/apply") => json!({
             "applied": false,
             "records": [{
@@ -250,6 +259,12 @@ async fn reads_and_writes_keep_the_config_editor_wire_format() {
     let (server, requests) = serve().await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), "[charge.\"operation:G\"]\nagent = \"008\"\n").unwrap();
+    let pins = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        pins.path(),
+        "[[library]]\nfile = \"x.so\"\npin = \"sha256:bb\"\n",
+    )
+    .unwrap();
     let list = || expect(Method::GET, "roster/charge", None, None);
     let changed = "charge/operation:G configured\nrevision\tr2\n";
     for (args, output, expected) in [
@@ -308,6 +323,28 @@ async fn reads_and_writes_keep_the_config_editor_wire_format() {
                 Some(json!({
                     "confirm": false, "dry_run": true,
                     "records": [{"kind": "charge", "key": "operation:G", "definition": {"agent": "008"}}]
+                })),
+            )],
+        ),
+        (
+            vec![
+                "apply",
+                "--format",
+                "toml",
+                "-f",
+                pins.path().to_str().unwrap(),
+                "--yes",
+                "--station-pins",
+                "replace",
+            ],
+            "plugin/x.so changed\n  changes\tpin\nrevision\t9\nwarning\tkept station:s1 pins x.so to sha256:aa; the global record pins sha256:bb\n",
+            vec![expect(
+                Method::POST,
+                "resources/apply",
+                None,
+                Some(json!({
+                    "confirm": true, "dry_run": false, "station_pins": "replace",
+                    "records": [{"kind": "plugin", "key": "x.so", "definition": {"pin": "sha256:bb"}}]
                 })),
             )],
         ),

@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use super::{
     ConfigDefinitions, ConfigProvider, ConfigRecord, ConfigRevision, ConfigScope, ConfigSnapshot,
     Layer, RENAMED_FILES, StoredRecord, assemble, assemble_loading, check_placement, conflict,
-    merged, provider_limits, unknown_table,
+    merged, note_pin_origins, provider_limits, unknown_table,
 };
 use crate::bootstrap::format::{self, EXTENSIONS};
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, error, error_of};
@@ -150,12 +150,25 @@ impl FileProvider {
         // shows up as a change on the next poll rather than being missed.
         let revision = self.digest(station)?;
         let global = self.layer(&ConfigScope::Global)?;
-        let view = if station.is_empty() {
-            global
+        let own = if station.is_empty() {
+            None
         } else {
-            merged(&global, &self.layer(&ConfigScope::of_station(station))?)
+            Some((
+                ConfigScope::of_station(station),
+                self.layer(&ConfigScope::of_station(station))?,
+            ))
         };
-        assemble(revision, &view, &self.root.display())
+        let view = match &own {
+            Some((_, layer)) => merged(&global, layer),
+            None => global.clone(),
+        };
+        let mut snapshot = assemble(revision, &view, &self.root.display())?;
+        note_pin_origins(
+            &mut snapshot,
+            &global,
+            own.as_ref().map(|(scope, layer)| (scope, layer)),
+        );
+        Ok(snapshot)
     }
 
     /// The records of every family file at `scope`.

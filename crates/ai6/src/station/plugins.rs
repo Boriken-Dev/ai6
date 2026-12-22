@@ -30,6 +30,7 @@ use rustls_pki_types::pem::PemObject as _;
 use serde::Serialize;
 use sha2::Digest as _;
 
+use crate::directorates::m::config::PinOrigin;
 use crate::directorates::m::policies::views::PluginScanKeys;
 use crate::directorates::m::policies::{PolicyHandle, SettingFinding};
 #[cfg(test)]
@@ -190,6 +191,7 @@ impl Default for ScanLimits {
 pub struct PluginPolicy {
     profile: PluginProfile,
     pins: PinSet,
+    origins: BTreeMap<String, PinOrigin>,
     source_settings: BTreeMap<String, guatiao::Map>,
     bundle_limits: BundleLimits,
     work_dir: Option<PathBuf>,
@@ -203,6 +205,7 @@ impl Default for PluginPolicy {
         Self {
             profile: PluginProfile::Report,
             pins: PinSet::new(),
+            origins: BTreeMap::new(),
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
             work_dir: None,
@@ -220,6 +223,7 @@ impl PluginPolicy {
         Self {
             profile,
             pins: pins.unwrap_or_default(),
+            origins: BTreeMap::new(),
             source_settings: BTreeMap::new(),
             bundle_limits: BundleLimits::default(),
             work_dir: None,
@@ -326,6 +330,12 @@ impl PluginPolicyBuilder {
     #[must_use]
     pub fn build(self) -> PluginPolicy {
         self.0
+    }
+
+    /// Names, in a refusal, the record each pin came from.
+    pub fn pin_origins(mut self, origins: BTreeMap<String, PinOrigin>) -> Self {
+        self.0.origins = origins;
+        self
     }
 
     /// Sets how much a script library may hold before it is read; each limit raised above its
@@ -479,7 +489,9 @@ impl Plugins {
             ..PluginScanSummary::default()
         };
         let judge = Arc::new(
-            Judge::new(policy.profile, policy.pins.clone()).with_policy(policy.policy.clone()),
+            Judge::new(policy.profile, policy.pins.clone())
+                .with_origins(policy.origins.clone())
+                .with_policy(policy.policy.clone()),
         );
         // Every plugin is loaded verified, whatever the profile: a Windows module answers for the
         // path it was loaded from, so a file loaded unchecked and then replaced could answer for
@@ -1805,6 +1817,7 @@ fn candidates(paths: &[PathBuf], summary: &mut PluginScanSummary) -> Vec<PathBuf
 struct Judge {
     profile: PluginProfile,
     pins: PinSet,
+    origins: BTreeMap<String, PinOrigin>,
     policy: PolicyHandle,
     judged: Mutex<Judged>,
 }
@@ -1839,9 +1852,16 @@ impl Judge {
         Self {
             profile,
             pins,
+            origins: BTreeMap::new(),
             policy: PolicyHandle::default(),
             judged: Mutex::default(),
         }
+    }
+
+    /// This check naming the record each pin came from.
+    fn with_origins(mut self, origins: BTreeMap<String, PinOrigin>) -> Self {
+        self.origins = origins;
+        self
     }
 
     /// This check with `policy`, the effective policy a library the profile lets load is judged
@@ -1895,11 +1915,11 @@ impl Judge {
         judge_bytes(
             self.profile,
             &self.pins,
+            &self.origins,
             &self.policy,
             &mut self.lock().summary,
             path,
-            &bytes,
-            &sha256,
+            (&bytes, &sha256),
         )
         .is_ok()
     }
@@ -1932,11 +1952,11 @@ impl Judge {
         judge_bytes(
             self.profile,
             &self.pins,
+            &self.origins,
             &self.policy,
             &mut judged.summary,
             &named,
-            checked.bytes,
-            checked.sha256,
+            (checked.bytes, checked.sha256),
         )
     }
 }
@@ -1993,17 +2013,25 @@ fn refused_by_policy(policy: &PolicyHandle, keys: &PluginScanKeys) -> Option<Str
         .map(SettingFinding::refusal_line)
 }
 
+/// `why` a pin refused a file, with the record the pin came from when it is known.
+fn named(why: &str, origin: Option<&PinOrigin>) -> String {
+    match origin {
+        Some(origin) => format!("{why} ({origin})"),
+        None => why.to_owned(),
+    }
+}
+
 /// What the pin set and the profile say of the library or source file `path`, which was read as
 /// `bytes` with digest `sha256`, recorded in `summary`. `Ok` when it may load: a pin accepts it,
 /// or the profile only reports.
 fn judge_bytes(
     profile: PluginProfile,
     pins: &PinSet,
+    origins: &BTreeMap<String, PinOrigin>,
     policy: &PolicyHandle,
     summary: &mut PluginScanSummary,
     path: &Path,
-    bytes: &[u8],
-    sha256: &[u8; 32],
+    (bytes, sha256): (&[u8], &[u8; 32]),
 ) -> Result<(), String> {
     let shown = path.display().to_string();
     let file = path
@@ -2016,7 +2044,7 @@ fn judge_bytes(
     let verdict = match &check {
         PinCheck::Accepted(held) => format!("accepted: {held}"),
         PinCheck::Unpinned => "unpinned".to_owned(),
-        PinCheck::Refused(why) => format!("refused: {why}"),
+        PinCheck::Refused(why) => format!("refused: {}", named(why, origins.get(&file))),
     };
     let entry = LibraryCheck {
         path: shown.clone(),
@@ -2045,6 +2073,7 @@ fn judge_bytes(
             Err(why)
         }
         (PluginProfile::Strict, PinCheck::Refused(why)) => {
+            let why = named(&why, origins.get(&file));
             let line = format!("{shown}: {why}");
             if !summary.refused.contains(&line) {
                 summary.refused.push(line);
@@ -2138,11 +2167,11 @@ fn check_candidate(candidate: &Path, policy: &PluginPolicy, summary: &mut Plugin
     let _ = judge_bytes(
         policy.profile,
         &policy.pins,
+        &policy.origins,
         &policy.policy,
         summary,
         candidate,
-        &bytes,
-        &sha256,
+        (&bytes, &sha256),
     );
 }
 
@@ -2306,6 +2335,7 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
     let policy = PluginPolicy {
         profile: PluginProfile::Strict,
         pins: pins.clone(),
+        origins: BTreeMap::new(),
         source_settings: BTreeMap::new(),
         bundle_limits: BundleLimits::default(),
         work_dir: None,
@@ -3222,6 +3252,30 @@ tty = false
             .find(|entry| entry.id == "coqui_roles")
             .expect("the roles plugin is cataloged");
         assert_eq!(roles.library.as_deref(), Some(&*check.digest));
+    }
+
+    #[test]
+    fn a_refusal_names_the_record_that_pinned_the_file() {
+        let (directory, library, bytes) = one_library();
+        let pin = library_pin(&bytes);
+        tamper(&library);
+        let found = library_pin(&std::fs::read(&library).unwrap());
+        let pins = PinSet::new().library(LibraryPin::digest(file_name(), pin));
+        let origin = PinOrigin::new(
+            crate::ConfigScope::of_station("a"),
+            crate::ConfigRevision::new(7),
+            Some(found.to_string()),
+        );
+        let plugins = PluginPolicy::builder(Some(pins))
+            .pin_origins(BTreeMap::from([(file_name(), origin)]))
+            .build()
+            .scan(&[directory.path().to_path_buf()]);
+        let summary = plugins.scan_summary();
+        let named = format!(
+            "expected {pin}, found {found} (pinned by the station:a record, revision 7; the global record pins {found})"
+        );
+        assert!(summary.refused[0].contains(&named), "{summary:?}");
+        assert!(summary.found[0].verdict.contains(&named), "{summary:?}");
     }
 
     #[test]

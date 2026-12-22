@@ -8,7 +8,7 @@ use std::io;
 use super::{
     ConfigDefinitions, ConfigProvider, ConfigRecord, ConfigRevision, ConfigScope, ConfigShow,
     ConfigSnapshot, ConfigVersion, Layer, RENAMED_TABLES, StoredRecord, assemble, assemble_loading,
-    check_placement, conflict, merged,
+    check_placement, conflict, merged, note_pin_origins,
 };
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, error, error_of};
 use crate::directorates::registry::sql::SqlOptions;
@@ -112,12 +112,16 @@ fn snapshot(
         .get(&ConfigScope::Global)
         .cloned()
         .unwrap_or_default();
-    let view = match layers.get(&ConfigScope::of_station(station)) {
-        Some(own) if !station.is_empty() => merged(&global, own),
-        _ => global,
+    let scope = ConfigScope::of_station(station);
+    let own = layers.get(&scope).filter(|_| !station.is_empty());
+    let view = match own {
+        Some(own) => merged(&global, own),
+        None => global.clone(),
     };
     let build = if loading { assemble_loading } else { assemble };
-    build(revision_of(records.revision)?, &view, &SOURCE)
+    let mut snapshot = build(revision_of(records.revision)?, &view, &SOURCE)?;
+    note_pin_origins(&mut snapshot, &global, own.map(|layer| (&scope, layer)));
+    Ok(snapshot)
 }
 
 fn failed(reason: io::Error) -> RosterError {
@@ -702,7 +706,7 @@ impl ConfigProvider for SqlProvider {
 
 #[cfg(test)]
 mod tests {
-    use super::super::references_to;
+    use super::super::{references_to, replace_station_pins, station_pin_conflicts};
     use super::*;
     use crate::directorates::m::config::stored::json;
 
@@ -1075,6 +1079,61 @@ mod tests {
         assert!(refused.to_string().contains("007"), "{refused}");
         assert_eq!(refused.kind(), RosterErrorKind::Invalid);
         assert!(provider.changes_since("", good.revision).unwrap().is_none());
+    }
+
+    fn a_station_pin_shadows_a_new_global_one_and_is_replaced_only_where_reported(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        let digest = |byte: &str| format!("sha256:{}", byte.repeat(32));
+        let pin = |byte: &str| json!({"pin": digest(byte)});
+        for (scope, byte) in [
+            (GLOBAL, "aa"),
+            (ConfigScope::of_station("a"), "aa"),
+            (ConfigScope::of_station("b"), "aa"),
+        ] {
+            provider
+                .put(ConfigRecord::Plugin, &scope, "x.so", &pin(byte))
+                .unwrap();
+        }
+        let new = vec![(
+            "x.so".to_owned(),
+            StoredRecord::from_serde(&pin("bb")).unwrap(),
+        )];
+        provider
+            .put(ConfigRecord::Plugin, &GLOBAL, "x.so", &pin("bb"))
+            .unwrap();
+        // The view of a Station with its own record says so, and names the global pin.
+        let own = provider.load("a").unwrap().settings.pin_origins;
+        assert_eq!(
+            own["x.so"].to_string(),
+            format!(
+                "pinned by the station:a record, revision {}; the global record pins {}",
+                provider.load("a").unwrap().revision.get(),
+                digest("bb")
+            )
+        );
+        let conflicts = station_pin_conflicts(&provider, &new).unwrap();
+        let named: Vec<_> = conflicts.iter().map(|pin| pin.station.as_str()).collect();
+        assert_eq!(named, ["a", "b"]);
+        let reports =
+            std::collections::BTreeSet::from([("a".to_owned(), "x.so".to_owned(), digest("bb"))]);
+        let (replaced, left) = replace_station_pins(&provider, conflicts, &new, &reports).unwrap();
+        assert_eq!(replaced.len(), 1);
+        assert_eq!(left.len(), 1);
+        let held = |station: &str| {
+            provider
+                .definitions(ConfigRecord::Plugin, &ConfigScope::of_station(station))
+                .unwrap()
+                .records[0]
+                .1
+                .get_str("pin")
+                .map(str::to_owned)
+        };
+        assert_eq!(held("a"), Some(digest("bb")));
+        assert_eq!(
+            held("b"),
+            Some(digest("aa")),
+            "a Station that reported nothing is left alone"
+        );
     }
 
     fn a_station_scoped_record_changes_only_that_station(location: &str) {
@@ -1671,6 +1730,11 @@ mod tests {
     #[test]
     fn an_unacceptable_sql_change_is_refused_and_changes_nothing() {
         run(an_unacceptable_change_is_refused_and_changes_nothing);
+    }
+
+    #[test]
+    fn a_sql_station_pin_shadows_a_new_global_one_and_is_replaced_only_where_reported() {
+        run(a_station_pin_shadows_a_new_global_one_and_is_replaced_only_where_reported);
     }
 
     #[test]

@@ -40,7 +40,9 @@ pub fn check_station(
     let bootstrap = BootstrapKeys::of(located);
     let handle = handle_for(located, snapshot.settings.policies.clone());
     let plugins = {
-        let builder = PluginPolicy::builder(snapshot.settings.pins.clone()).policy_handle(handle);
+        let builder = PluginPolicy::builder(snapshot.settings.pins.clone())
+            .pin_origins(snapshot.settings.pin_origins.clone())
+            .policy_handle(handle);
         match located.value.station.plugins.profile {
             Some(profile) => builder.profile(profile),
             None => builder,

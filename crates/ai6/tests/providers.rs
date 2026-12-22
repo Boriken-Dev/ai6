@@ -32,9 +32,15 @@ fn example_documents() -> Vec<(String, serde_json::Value)> {
     documents
 }
 
-/// What a snapshot says, for comparing two: the roster and the settings as they print.
+/// What a snapshot says, for comparing two: the roster and the settings as they print. A pin's
+/// origin is told by its record alone, since each store counts revisions its own way.
 fn shape(snapshot: &ConfigSnapshot) -> String {
-    format!("{:?}\n{:?}", snapshot.roster, snapshot.settings)
+    let mut settings = snapshot.settings.clone();
+    let origins: Vec<_> = std::mem::take(&mut settings.pin_origins)
+        .into_iter()
+        .map(|(file, origin)| (file, origin.scope, origin.global))
+        .collect();
+    format!("{:?}\n{settings:?}\n{origins:?}", snapshot.roster)
 }
 
 /// The example configuration rewritten with every family file in `extension`'s format.
@@ -253,11 +259,11 @@ fn every_family_reads_alike_from_a_directory_and_sqlite() {
         }
     }
     sql.put_all(&ConfigScope::Global, &records).unwrap();
-    // Skill paths and the like resolve beside a directory; these records have none.
-    assert_eq!(
-        format!("{:?}", sql.load("").unwrap().settings),
-        format!("{:?}", file.load("").unwrap().settings)
+    assert!(
+        !sql.load("").unwrap().settings.pin_origins.is_empty(),
+        "the records pin a library"
     );
+    // Skill paths and the like resolve beside a directory; these records have none.
     assert_eq!(
         shape(&sql.load("").unwrap()),
         shape(&file.load("").unwrap())

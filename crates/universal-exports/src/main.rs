@@ -1550,7 +1550,8 @@ fn plugin_policy(
     settings: &Settings,
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
-    let mut policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone());
+    let mut policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
+        .pin_origins(snapshot.settings.pin_origins.clone());
     if let Ok(state_dir) = settings.located.unex_state_dir() {
         policy = policy.work_dir(state_dir.join("plugins"));
     }

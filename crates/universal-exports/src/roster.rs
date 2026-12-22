@@ -1948,7 +1948,23 @@ pub(crate) struct ApplyRequest {
     /// record holds is refused unless it is named here.
     #[serde(default)]
     replace: Vec<String>,
+    /// What to do with a Station's own `plugin` record that pins another digest than a global one
+    /// this writes: `keep` (the default) lists it, `replace` rewrites it where that Station
+    /// reported the new library.
+    #[serde(default)]
+    station_pins: StationPins,
     records: Vec<ApplyRecord>,
+}
+
+/// What an apply of global `plugin` records does with Station records that shadow them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StationPins {
+    /// List them, change none.
+    #[default]
+    Keep,
+    /// Rewrite each where that Station reported the new library's digest.
+    Replace,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2003,6 +2019,59 @@ struct Applied {
     /// that lost the role it asks for); the records are stored all the same.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     warnings: Vec<String>,
+}
+
+/// The lines about the Stations whose own `plugin` record pins another digest than `plugins`, the
+/// global records an apply writes: listed, and under `replace` rewritten where the Station reported
+/// the new library. A Station that reported nothing keeps its record. The second is the records
+/// rewritten, as an audit row names each.
+async fn station_pin_lines(
+    gateway: &Gateway,
+    person: &Person,
+    source: &std::sync::Arc<dyn ai6::ConfigProvider>,
+    plugins: &[(String, StoredRecord)],
+    mode: StationPins,
+) -> Result<(Vec<String>, Vec<String>), ApiError> {
+    if plugins.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let actor = crate::actor_of(person);
+    let registry = gateway.registry.clone();
+    let (source, plugins) = (source.clone(), plugins.to_vec());
+    tokio::task::spawn_blocking(move || -> Result<(Vec<String>, Vec<String>), ApiError> {
+        let _acting = ai6::acting_as(&actor);
+        let conflicts = ai6::station_pin_conflicts(source.as_ref(), &plugins)
+            .map_err(|_| ApiError::unavailable())?;
+        if conflicts.is_empty() {
+            return Ok((Vec::new(), Vec::new()));
+        }
+        let (replaced, left) = match (mode, registry) {
+            (StationPins::Replace, Some(registry)) => {
+                let reports =
+                    ai6::reported_libraries(registry.as_ref()).map_err(|_| ApiError::internal())?;
+                ai6::replace_station_pins(source.as_ref(), conflicts, &plugins, &reports)
+                    .map_err(|_| ApiError::unavailable())?
+            }
+            _ => (Vec::new(), conflicts),
+        };
+        let mut lines: Vec<String> = replaced
+            .iter()
+            .map(|pin| format!("replaced {pin}"))
+            .collect();
+        lines.extend(left.iter().map(|pin| {
+            format!("kept {pin}: the Station's own record keeps overriding the global one")
+        }));
+        let rewritten = replaced
+            .iter()
+            .map(|pin| {
+                let scope = ai6::ConfigScope::Station(pin.station.clone());
+                target_of(ConfigRecord::Plugin, &scope, &pin.file)
+            })
+            .collect();
+        Ok((lines, rewritten))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
 }
 
 /// `POST /v1/user/resources/apply`: stores records of any served families in one transaction,
@@ -2162,6 +2231,16 @@ pub(crate) async fn apply(
         replace.push((family.record, key.to_owned()));
     }
     let registry = gateway.registry.clone();
+    let station_pins = request.station_pins;
+    let plugins: Vec<(String, StoredRecord)> = if scope == ai6::ConfigScope::Global {
+        records
+            .iter()
+            .filter(|(family, _, _)| family.record == ConfigRecord::Plugin)
+            .map(|(_, key, definition)| (key.clone(), definition.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
     // What the policy in force says of the records this would leave, read before anything is asked of a Station:
     // a refusing rule answers 422 (a dry run included), and records held for `confirm` ask nothing. When the
     // apply holds a `policies` record, the others are judged against the policy it makes, and everything stored
@@ -2586,6 +2665,14 @@ pub(crate) async fn apply(
                 &stored_scope,
             )
             .await?;
+            let (shadowed, _) = station_pin_lines(
+                &gateway,
+                &person,
+                &stored_source,
+                &plugins,
+                StationPins::Keep,
+            )
+            .await?;
             said.extend(would);
             Ok(Json(Applied {
                 applied: false,
@@ -2594,7 +2681,7 @@ pub(crate) async fn apply(
                 findings,
                 changes: said,
                 sealed: Vec::new(),
-                warnings: Vec::new(),
+                warnings: shadowed,
             })
             .into_response())
         }
@@ -2610,6 +2697,28 @@ pub(crate) async fn apply(
                         error.message
                     );
                 }
+            }
+            let mut warnings = warnings;
+            match station_pin_lines(&gateway, &person, &stored_source, &plugins, station_pins).await
+            {
+                Ok((lines, rewritten)) => {
+                    warnings.extend(lines);
+                    for target in &rewritten {
+                        if let Err(error) =
+                            audit(&gateway, &person, "config:plugin", "roster.update", target).await
+                        {
+                            eprintln!(
+                                "universal-exports: the audit row of {target} could not be written: {}",
+                                error.message
+                            );
+                        }
+                    }
+                }
+                Err(_) => warnings.push(
+                    "the Stations' own plugin records could not be read, or not all rewritten: \
+                     apply this again to see which override it"
+                        .to_owned(),
+                ),
             }
             let first = targets
                 .iter()

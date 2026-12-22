@@ -437,6 +437,11 @@ enum PluginsCommand {
         /// With --import, `station:<id>` for one Station's own records (default: the global ones).
         #[arg(long, requires = "import")]
         scope: Option<String>,
+        /// With --import at the global scope: `keep` lists the Station records that pin another
+        /// digest and changes none (default); `replace` rewrites those whose Station reported
+        /// the new library's digest.
+        #[arg(long, requires = "import", value_enum, default_value = "keep")]
+        station_pins: StationPins,
         /// How the entries are printed; any of them is a `plugins` file a Station or `--pins` reads.
         #[arg(
             short = 'o',
@@ -638,6 +643,15 @@ enum NodeCommand {
         /// The peer's Bohío id: `sha256:` and 64 hex digits.
         peer: String,
     },
+}
+
+/// What `ai6 plugins pin --import` does with a Station's own record that pins another digest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum StationPins {
+    /// List them and change none.
+    Keep,
+    /// Rewrite each where that Station reported the new library's digest; list the rest.
+    Replace,
 }
 
 /// The formats `ai6 plugins pin` prints entries in.
@@ -1879,6 +1893,7 @@ fn plugin_policy(
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
     let policy = ai6::station::plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
+        .pin_origins(snapshot.settings.pin_origins.clone())
         .work_dir(opened.state_dir.join("plugins"))
         .policy_handle(ai6::station::config_check::handle_for(
             located,
@@ -1946,6 +1961,7 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
             publisher,
             import,
             scope,
+            station_pins,
             output,
             bootstrap,
             paths,
@@ -1970,7 +1986,12 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
             }
             print_pin_findings(&pins);
             if import {
-                return match import_pins(&pins, scope.as_deref().unwrap_or_default(), &bootstrap) {
+                return match import_pins(
+                    &pins,
+                    scope.as_deref().unwrap_or_default(),
+                    station_pins,
+                    &bootstrap,
+                ) {
                     Ok(changes) => {
                         print!("{changes}");
                         ExitCode::SUCCESS
@@ -2027,6 +2048,7 @@ fn print_pin_findings(pins: &ai6::PinSet) {
 fn import_pins(
     pins: &ai6::PinSet,
     scope: &str,
+    station_pins: StationPins,
     bootstrap: &BootstrapArg,
 ) -> Result<String, String> {
     use ai6::{ConfigRecord, ConfigScope};
@@ -2115,6 +2137,59 @@ fn import_pins(
         records.len(),
         pins.libraries.len()
     ));
+    if scope == ConfigScope::Global {
+        report.push_str(&station_pin_report(
+            provider.as_ref(),
+            &located,
+            pins,
+            station_pins,
+        )?);
+    }
+    Ok(report)
+}
+
+/// The Stations whose own `plugin` record for a file of `pins` pins another digest than the global
+/// record just written: listed, and under `replace` rewritten where that Station reported the
+/// new library's digest.
+fn station_pin_report(
+    provider: &dyn ai6::ConfigProvider,
+    located: &Located<Bootstrap>,
+    pins: &ai6::PinSet,
+    mode: StationPins,
+) -> Result<String, String> {
+    let mut new = Vec::new();
+    for library in &pins.libraries {
+        let mut definition = ai6::StoredRecord::from_serde(library)?;
+        definition.remove("file");
+        new.push((library.file.clone(), definition));
+    }
+    let conflicts =
+        ai6::station_pin_conflicts(provider, &new).map_err(|error| error.to_string())?;
+    let mut report = String::new();
+    if conflicts.is_empty() {
+        return Ok(report);
+    }
+    let (replaced, left) = if mode == StationPins::Replace {
+        let registry = open_registry_reading(located).map_err(String::from)?;
+        let reports =
+            ai6::reported_libraries(registry.as_ref()).map_err(|error| error.to_string())?;
+        ai6::replace_station_pins(provider, conflicts, &new, &reports)
+            .map_err(|error| error.to_string())?
+    } else {
+        (Vec::new(), conflicts)
+    };
+    for pin in &replaced {
+        report.push_str(&format!("replaced {pin}\n"));
+    }
+    if !left.is_empty() {
+        report.push_str(
+            "these Stations keep their own pin, which overrides the global one (`--station-pins \
+             replace` rewrites it where the Station reported the new library):\n",
+        );
+        for pin in &left {
+            report.push_str(&format!("  {pin}\n"));
+        }
+    }
     Ok(report)
 }
 

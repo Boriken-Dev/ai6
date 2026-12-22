@@ -1088,6 +1088,7 @@ where
         Some(policy) => policy,
         None => {
             let policy = plugins::PluginPolicy::builder(snapshot.settings.pins.clone())
+                .pin_origins(snapshot.settings.pin_origins.clone())
                 .work_dir(state_dir.join("plugins"));
             match config.plugin_profile {
                 Some(profile) => policy.profile(profile),

@@ -122,6 +122,10 @@ pub(crate) struct Apply {
     /// Store though the records have findings the stored ones do not, without asking.
     #[arg(short = 'y', long)]
     yes: bool,
+    /// For global `plugin` records: `keep` lists each Station record that pins another digest and
+    /// changes none; `replace` rewrites those whose Station reported the new library.
+    #[arg(long, value_enum, default_value = "keep")]
+    station_pins: StationPins,
     #[command(flatten)]
     scope: Scope,
 }
@@ -301,6 +305,8 @@ struct Change {
     findings: Vec<ai6::wire::SettingFinding>,
     #[serde(default)]
     changes: Vec<String>,
+    #[serde(default)]
+    warnings: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -312,6 +318,25 @@ struct ApplyRequest<'a> {
     confirm: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     station: Option<&'a str>,
+    #[serde(skip_serializing_if = "StationPins::is_keep")]
+    station_pins: StationPins,
+}
+
+/// What an apply of global `plugin` records does with a Station's own record of the same file.
+#[derive(Debug, Clone, Copy, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum StationPins {
+    /// List them, change none.
+    Keep,
+    /// Rewrite each where that Station reported the new library's digest.
+    Replace,
+}
+
+impl StationPins {
+    /// Whether this is what the gateway does unasked, so the request need not say it.
+    fn is_keep(&self) -> bool {
+        matches!(self, Self::Keep)
+    }
 }
 
 #[derive(Serialize)]
@@ -513,6 +538,9 @@ fn print_outside(change: &Change) {
     crate::policy::print_findings(&change.findings, "");
     for line in &change.changes {
         println!("change\t{}", plain(line));
+    }
+    for line in &change.warnings {
+        println!("warning\t{}", plain(line));
     }
 }
 
@@ -791,6 +819,7 @@ pub(crate) async fn apply(gateway: &Gateway<'_>, mut command: Apply) -> Result<(
         dry_run: command.dry_run,
         confirm: command.yes,
         station: station_of(&command.scope),
+        station_pins: command.station_pins,
     };
     let mut answer: Applied = gateway
         .send(
@@ -944,6 +973,7 @@ pub(crate) async fn restore(gateway: &Gateway<'_>, command: Restore) -> Result<(
         }],
         replace: vec![format!("{name}/{}", command.key)],
         dry_run: command.dry_run,
+        station_pins: StationPins::Keep,
         confirm: command.yes,
         station,
     };

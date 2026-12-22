@@ -570,6 +570,8 @@ pub struct Settings {
     pub cables: CableConfig,
     /// The accepted provider libraries (`plugin` records); `None` when there are none.
     pub pins: Option<PinSet>,
+    /// The record each pinned file's pin came from, by file name.
+    pub pin_origins: BTreeMap<String, PinOrigin>,
     /// The Station's runtime settings (the `station` record).
     pub station: StationRuntime,
     /// The Station TLS policy (the `tls` record); `None` is the library's default.
@@ -2520,6 +2522,216 @@ pub(crate) fn assemble_loading(
     }
 }
 
+/// Which record a Station's pin of one library file came from.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PinOrigin {
+    /// The scope of the record that pins the file in the Station's view.
+    pub scope: ConfigScope,
+    /// The revision of the configuration the record was read at.
+    pub revision: ConfigRevision,
+    /// What the global record of the same file pins, when the pinning record is a Station's own
+    /// and a global one exists.
+    pub global: Option<String>,
+}
+
+impl PinOrigin {
+    /// The origin of a pin: the record's scope and the revision it was read at, with what the
+    /// global record of the same file pins.
+    pub fn new(scope: ConfigScope, revision: ConfigRevision, global: Option<String>) -> Self {
+        Self {
+            scope,
+            revision,
+            global,
+        }
+    }
+}
+
+impl fmt::Display for PinOrigin {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "pinned by the {} record, revision {}",
+            self.scope,
+            self.revision.get()
+        )?;
+        if let Some(global) = &self.global {
+            write!(formatter, "; the global record pins {global}")?;
+        }
+        Ok(())
+    }
+}
+
+/// The text of what a `plugin` record pins, for a message.
+fn pin_text(file: &str, record: &StoredRecord) -> Option<String> {
+    let set = pin_set([(file.to_owned(), record.clone())]).ok()?;
+    set.libraries
+        .first()
+        .and_then(|library| library.pin.as_ref().map(ToString::to_string))
+}
+
+/// A Station's own `plugin` record for a file whose pin another record is about to change at the
+/// global scope: it keeps overriding the new global pin at that Station.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StationPin {
+    /// The Station's ID.
+    pub station: String,
+    /// The library file the records are keyed by.
+    pub file: String,
+    /// What the Station's record pins (the digest, else `none`).
+    pub held: String,
+    /// What the new global record pins.
+    pub new: String,
+}
+
+impl fmt::Display for StationPin {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "station:{} pins {} to {}; the global record pins {}",
+            self.station, self.file, self.held, self.new
+        )
+    }
+}
+
+/// Every Station record of `provider` for a file of `new` (file name and definition) that pins
+/// another digest than `new` does, in Station then file order.
+///
+/// # Errors
+///
+/// As [`ConfigProvider::scopes`] and [`ConfigProvider::definitions`].
+pub fn station_pin_conflicts(
+    provider: &dyn ConfigProvider,
+    new: &[(String, StoredRecord)],
+) -> Result<Vec<StationPin>, RosterError> {
+    let text = |file: &str, record: &StoredRecord| pin_text(file, record);
+    let mut found = Vec::new();
+    for scope in provider.scopes()? {
+        let ConfigScope::Station(station) = &scope else {
+            continue;
+        };
+        let held = provider.definitions(ConfigRecord::Plugin, &scope)?;
+        for (file, record) in &held.records {
+            let Some((_, fresh)) = new.iter().find(|(name, _)| name == file) else {
+                continue;
+            };
+            let (before, now) = (text(file, record), text(file, fresh));
+            if before != now || (before.is_none() && record != fresh) {
+                found.push(StationPin {
+                    station: station.clone(),
+                    file: file.clone(),
+                    held: before.unwrap_or_else(|| "no digest".to_owned()),
+                    new: now.unwrap_or_else(|| "no digest".to_owned()),
+                });
+            }
+        }
+    }
+    found.sort_by(|a, b| (&a.station, &a.file).cmp(&(&b.station, &b.file)));
+    Ok(found)
+}
+
+/// What each fresh Station reported of the libraries it found: `(station, file, digest)`.
+///
+/// # Errors
+///
+/// When the Registry cannot list its Stations.
+pub fn reported_libraries(
+    registry: &dyn crate::directorates::registry::backend::RegistryBackend,
+) -> io::Result<std::collections::BTreeSet<(String, String, String)>> {
+    let fresh = registry.limits().stations.gone_dark_after.0;
+    let mut reports = std::collections::BTreeSet::new();
+    for station in registry.stations(fresh)? {
+        let id = station.station().to_owned();
+        for library in station.into_check_in().found_libraries {
+            reports.insert((id.clone(), library.file, library.digest));
+        }
+    }
+    Ok(reports)
+}
+
+/// Writes `new` over each Station record of `conflicts` whose Station reported (in `reports`) the
+/// library `new` pins, and leaves the others. Returns `(replaced, left alone)`.
+///
+/// # Errors
+///
+/// As [`ConfigProvider::put_all`].
+pub fn replace_station_pins(
+    provider: &dyn ConfigProvider,
+    conflicts: Vec<StationPin>,
+    new: &[(String, StoredRecord)],
+    reports: &std::collections::BTreeSet<(String, String, String)>,
+) -> Result<(Vec<StationPin>, Vec<StationPin>), RosterError> {
+    let (mut replaced, mut left) = (Vec::new(), Vec::new());
+    for conflict in conflicts {
+        let reported = reports.contains(&(
+            conflict.station.clone(),
+            conflict.file.clone(),
+            conflict.new.clone(),
+        ));
+        let record = new.iter().find(|(file, _)| *file == conflict.file);
+        match record {
+            Some((file, record)) if reported => {
+                provider.put_all(
+                    &ConfigScope::of_station(&conflict.station),
+                    &[(ConfigRecord::Plugin, file.clone(), record.clone())],
+                )?;
+                replaced.push(conflict);
+            }
+            _ => left.push(conflict),
+        }
+    }
+    Ok((replaced, left))
+}
+
+/// The digest `record` pins for `file`, as the Station reports a library's.
+pub fn pinned_digest(file: &str, record: &StoredRecord) -> Option<String> {
+    pin_text(file, record)
+}
+
+/// Records on `snapshot` which record each pin of its view came from: `own` is the Station's
+/// scope and its layer, when it has one.
+pub(crate) fn note_pin_origins(
+    snapshot: &mut ConfigSnapshot,
+    global: &Layer,
+    own: Option<(&ConfigScope, &Layer)>,
+) {
+    let plugins = |layer: &Layer| {
+        layer
+            .get(&ConfigRecord::Plugin)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let revision = snapshot.revision;
+    let mut origins = BTreeMap::new();
+    for file in plugins(global).keys() {
+        origins.insert(
+            file.clone(),
+            PinOrigin {
+                scope: ConfigScope::Global,
+                revision,
+                global: None,
+            },
+        );
+    }
+    if let Some((scope, layer)) = own {
+        for file in plugins(layer).into_keys() {
+            let global = plugins(global)
+                .get(&file)
+                .and_then(|held| pin_text(&file, held));
+            origins.insert(
+                file,
+                PinOrigin {
+                    scope: scope.clone(),
+                    revision,
+                    global,
+                },
+            );
+        }
+    }
+    snapshot.settings.pin_origins = origins;
+}
+
 /// Builds and checks the configuration of one view: the roster, every Agent resolved, and the
 /// settings.
 pub(crate) fn assemble(
@@ -2696,6 +2908,7 @@ pub(crate) fn assemble(
             loadouts,
             cables,
             pins,
+            pin_origins: BTreeMap::new(),
             station,
             #[cfg(feature = "station-tls")]
             tls,

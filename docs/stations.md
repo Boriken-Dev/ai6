@@ -1480,7 +1480,13 @@ ai6 plugins pin --import --scope station:s1 --config ai6.cfg lib/*.dll  # one St
 Each entry replaces the record of its file name, and records for other names stay as they are.
 It prints a line per library, `added`, `changed` (with the old entry and the new) or
 `unchanged`, and how many records it wrote; the change is checked and kept whole, as `ai6ctl
-apply` does. A directory of family files takes no changes, so `--import` is refused
+apply` does. A Station's own record of a file overrides the global one, so writing a global pin
+(`--import`, or `ai6ctl apply` of `plugin` records, its dry run included) lists each Station whose
+own record pins another digest. `--station-pins replace` rewrites those records where that Station
+reported the new library in its check-in, and leaves the others; `keep`, the default, changes none.
+A refusal and the library's verdict in the check-in name the record the pin came from: `pinned by
+the station:s1 record, revision 12; the global record pins sha256:...`, the revision being that of
+the configuration the Station read. A directory of family files takes no changes, so `--import` is refused
 there and writes nothing: add the printed entries to its `plugins` file. A Station applies
 `plugin` records at restart.
 
