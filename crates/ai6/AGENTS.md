@@ -972,8 +972,9 @@ impl AssistantSettings { pub fn pages(&self) -> &AssistantPageLimits;
 pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_timeout, idle_ping,
     idle_release, proof_timeout, code_timeout, refusal_window, token_ttl, page_token_ttl: Seconds, pub links_per_person, frame_bytes, unlinked, unlinked_per_address,
     sockets_per_address, sockets, connections_per_person, pending_permissions, log_rows_per_minute,
-    card_input_bytes, page_tokens: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 600 s, 5 s, 5 s, 60 s, 900 s, 300 s;
-    // 4, 1 MiB, 64, 2, 32 (256 in all), 4, 2, 120, 2048, 4; validate() refuses a zero (card_input_bytes may be 0);
+    card_input_bytes, page_tokens, idle_misses, stream_queue, tool_cards_per_turn, commands: Limit,
+    pub recheck, send_wait: Seconds }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 600 s, 5 s, 5 s, 60 s, 900 s, 300 s;
+    // 4, 1 MiB, 64, 2, 32 (256 in all), 4, 2, 120, 2048, 4, 3, 256, 1024, 256; recheck 1 s, send_wait 30 s; validate() refuses a zero (card_input_bytes may be 0);
     // weakenings() reports every raised bound but idle_ping and refusal_window (pace)
 impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
                          pub fn own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }
@@ -1609,7 +1610,8 @@ pub struct UnexRecord { authenticators: Vec<SignInProvider> /* ordered; each ans
 //   other lookup from `inner`. RegistryPins is the coqui-access-kit PinSource over the same pins. Nothing is cached.
 impl UnexRecord { pub fn weakenings(&self) -> Vec<String>;   // inline credentials, and each looser limit
     pub fn limits(&self) -> UnexLimits; }                   // the five tables together
-pub struct UnexLimits { pub gateway, pub controls, pub timeline, pub login, pub text }
+pub struct UnexLimits { pub gateway, pub controls, pub timeline, pub login, pub text, pub liaison: UnexLiaisonLimits }
+// UnexLiaisonLimits ([unex.liaison]): dial_wait, proof_wait: Seconds (10 s, 10 s); page, max_page: Limit (50, 100)
 impl UnexLimits { pub fn validate(&self) -> Result<(), String>;   // zeros where nothing could pass
     pub fn weakenings(&self) -> Vec<String>; }
 // bootstrap: UnexSettings.proxy_secret_min_bytes (32, DEFAULT_PROXY_SECRET_MIN_BYTES), smaller is a weakening
@@ -6683,6 +6685,7 @@ pub struct AssistantEvent { pub kind: AssistantEventKind, pub text: Option<Strin
     pub cable: Option<AssistantCable> /* default, omitted when None */,
     pub continues: Option<String> /* default, omitted when None: the earlier Run of a `continued` event */,
     pub commands: Vec<AssistantCommand> /* default, omitted when empty: current harness commands */,
+    pub truncated: u64 /* default, omitted when 0: how many announced commands a limit left out */,
     pub shared: Vec<AssistantSharedBase> /* default, omitted when empty: on a `tool` event,
         one per propose_shared_change call, at most shared_bases */ }
 impl AssistantEvent { pub fn new(kind: AssistantEventKind, text: Option<String>) -> Self; } // text as given
