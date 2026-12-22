@@ -138,7 +138,7 @@ pub(in crate::station::server) fn cleared(
             let alive = state.intake.stations(alive_within).ok()?;
             let record = alive.iter().find(|record| record.station() == station)?;
             let check_in = record.check_in();
-            let limits = check_in.resource_limits.clone().unwrap_or_default();
+            let limits = check_in.resource_limits.unwrap_or_default();
             if signal == "memory" {
                 let free = check_in.resources.as_ref()?.memory_available_mb?;
                 (free >= limits.min_free_memory_mb).then(|| {
@@ -161,7 +161,6 @@ pub(in crate::station::server) fn cleared(
                     .then(|| format!("Station {station} no longer reports {kind} as degraded"))
             }
         }
-        _ => None,
     }
 }
 
