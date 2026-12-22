@@ -11907,6 +11907,22 @@
               "title": "Look a Theater over every",
               "description": "Seconds between looks over a Theater for its requirements and ambient credentials.",
               "default": 300.0
+            },
+            "host_probe_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest look at a host's system",
+              "description": "Seconds the `uname` that names a Theater's system may take, more than 0. A Theater that does not answer in time has no known system for now. Read as the Station starts.",
+              "default": 10.0
+            },
+            "node_offers_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest wait for a node's offers",
+              "description": "Seconds a Bohío node is given to say what it offers this Station, more than 0. Read as the Station starts.",
+              "default": 10.0
             }
           },
           "additionalProperties": false,
@@ -11915,7 +11931,9 @@
           "default": {
             "reprobe_after": 60.0,
             "reprobe_max": 600.0,
-            "report_every": 300.0
+            "report_every": 300.0,
+            "host_probe_wait": 10.0,
+            "node_offers_wait": 10.0
           }
         },
         "recovery": {
@@ -12664,6 +12682,63 @@
               "title": "Refusals of one provider call audited one by one",
               "description": "Refused lookups of one call that are audited one by one; the rest are counted in one `account.host.refused.capped` record. `null` audits them all. A weakening past 4.",
               "default": 4
+            },
+            "script_operations": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Operations of one provider call",
+              "description": "Operations one call of an account provider written in a script may run, at least 1. A provider's call reads a plan's usage, not a computation. Read as the Station starts.",
+              "default": 5000000
+            },
+            "script_time": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Longest provider call",
+              "description": "Seconds one call of an account provider written in a script may run, more than 0. Read as the Station starts.",
+              "default": 120.0
+            },
+            "error_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest provider error kept",
+              "description": "Bytes of a provider's error that are kept and shown; a longer one is cut and ends in `...`. `none` keeps it whole.",
+              "default": 512
+            },
+            "usage_result_chars": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Longest usage request result kept",
+              "description": "Characters of the result of a person's request to read an account's usage that are kept; the request says how many were cut. `none` keeps it whole.",
+              "default": 300
             }
           },
           "additionalProperties": false,
@@ -12691,7 +12766,11 @@
             "host_fetch_origins": "account",
             "host_secret_lookups": 8,
             "host_fetches": 16,
-            "host_refusals_audited": 4
+            "host_refusals_audited": 4,
+            "script_operations": 5000000,
+            "script_time": 120.0,
+            "error_bytes": 512,
+            "usage_result_chars": 300
           }
         },
         "approvals": {
@@ -13012,6 +13091,14 @@
               "title": "Largest MCP tool listing",
               "description": "Bytes of one line an MCP server sends while its tools are listed, and of the listing the Station answers with; a longer one is refused with this setting's name.",
               "default": 4194304
+            },
+            "interrupt_grace": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Time to end an interrupted turn",
+              "description": "Seconds an interrupted charge turn has to end before its harness is closed, more than 0.",
+              "default": 10.0
             }
           },
           "additionalProperties": false,
@@ -13032,7 +13119,8 @@
               "PATHEXT"
             ],
             "mcp_tools_timeout": 20.0,
-            "mcp_tools_bytes": 4194304
+            "mcp_tools_bytes": 4194304,
+            "interrupt_grace": 10.0
           }
         },
         "overlays": {
@@ -14461,6 +14549,14 @@
               "title": "Longest provisioning audit target",
               "description": "Bytes of what a provisioning audit record names; longer is cut.",
               "default": 500
+            },
+            "dark_window": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "How far back a dark Station is looked for",
+              "description": "Seconds back from now in which a Station that checked in and has not since is reported gone dark by M's charge, more than 0.",
+              "default": 86400.0
             }
           },
           "additionalProperties": false,
@@ -14470,7 +14566,71 @@
             "listed_changes": 20,
             "survey_entries": 500000,
             "reason_bytes": 2000,
-            "audit_target_bytes": 500
+            "audit_target_bytes": 500,
+            "dark_window": 86400.0
+          }
+        },
+        "charges": {
+          "type": "object",
+          "properties": {
+            "said_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest answer kept of a turn",
+              "description": "Bytes of what a charge said that its logbook keeps of one turn; a longer answer is cut and the entry says how many bytes were left out. `none` keeps it whole.",
+              "default": 1024
+            }
+          },
+          "additionalProperties": false,
+          "title": "Charge logbooks",
+          "description": "`[charges]`: what a charge's logbook keeps of a turn.",
+          "default": {
+            "said_bytes": 1024
+          }
+        },
+        "safehouses": {
+          "type": "object",
+          "properties": {
+            "rollover_reason_chars": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Longest refusal kept in a rollover record",
+              "description": "Characters of a provider's refusal that a rollover record keeps; the record says how many were cut. `none` keeps it whole.",
+              "default": 240
+            }
+          },
+          "additionalProperties": false,
+          "title": "Safe house records",
+          "description": "`[safehouses]`: what a Run's record keeps of a safe house.",
+          "default": {
+            "rollover_reason_chars": 240
           }
         },
         "oversight": {
@@ -14544,6 +14704,14 @@
               "title": "Longest text read or searched",
               "description": "Bytes of a brief, an outcome or a search text; a longer brief or outcome is cut and says so.",
               "default": 16384
+            },
+            "missions_page": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Missions in a compartment listing",
+              "description": "Missions another Operation's list gives a Run with a compartment when it names no number, at least 1; a number it names is held to `max_page`.",
+              "default": 50
             }
           },
           "additionalProperties": false,
@@ -14553,7 +14721,8 @@
             "page": 25,
             "max_page": 200,
             "scan": 20000,
-            "text_bytes": 16384
+            "text_bytes": 16384,
+            "missions_page": 50
           }
         },
         "probes": {
@@ -14990,6 +15159,47 @@
               "title": "Ledger bytes per token",
               "description": "Bytes of ledger text the Station counts as one token when it tells a seeded Run's compaction how large the history is. History text runs about four bytes to a token in English and fewer in other scripts and in code; a smaller value counts a larger history.",
               "default": 4
+            },
+            "subagents": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Subagents kept per turn",
+              "description": "Subagents of one turn the ledger keeps of what the harness reports; the rest are left out and counted in the turn's `truncated`. `none` keeps every one.",
+              "default": 64
+            },
+            "subagent_text_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Longest subagent answer kept",
+              "description": "Bytes of what one subagent answered that the ledger keeps; a longer answer is cut and counted in the turn's `truncated`. `none` keeps it whole.",
+              "default": 2048
             }
           },
           "additionalProperties": false,
@@ -15003,7 +15213,9 @@
             "seed_bytes": 393216,
             "seed_new_runs": true,
             "compact_first": true,
-            "bytes_per_token": 4
+            "bytes_per_token": 4,
+            "subagents": 64,
+            "subagent_text_bytes": 2048
           }
         },
         "peers": {
@@ -15172,6 +15384,14 @@
               "title": "Switch without unreached peers",
               "description": "Whether a Station switches to its successor certificate while a peer it has no address for (and that has not connected to it) has not been handed it. A weakening: that peer then refuses the Station until an operator pairs it again.",
               "default": false
+            },
+            "join_timeout": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A pairing may take",
+              "description": "Seconds a pairing may take as a whole, a joiner's wait for an operator's approval included, more than 0. A longer wait keeps a join open that much longer.",
+              "default": 900.0
             }
           },
           "additionalProperties": false,
@@ -15192,7 +15412,8 @@
             "rotate_check": 3600.0,
             "retire_after": 604800.0,
             "require_approval": false,
-            "switch_without_peers": false
+            "switch_without_peers": false,
+            "join_timeout": 900.0
           }
         },
         "node": {

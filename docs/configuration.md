@@ -1682,6 +1682,8 @@ provider applied before it was a key; the provider's API header lists them with 
 | `reprobe_after` | 60 | **Probe a failed Theater again after.** Seconds before a Theater the Station could not reach, or found with a source unavailable, is probed again; each further miss doubles the wait, up to `reprobe_max`. |
 | `reprobe_max` | 600 | **Longest wait between probes of a failed Theater.** The longest wait, in seconds, between probes of a Theater that stays unreachable. |
 | `report_every` | 300 | **Look a Theater over every.** Seconds between looks over a Theater for its requirements and ambient credentials. |
+| `host_probe_wait` | 10 | **Longest look at a host's system.** Seconds the `uname` that names a Theater's system may take, more than 0. A Theater that does not answer in time has no known system for now. Read as the Station starts. |
+| `node_offers_wait` | 10 | **Longest wait for a node's offers.** Seconds a Bohío node is given to say what it offers this Station, more than 0. Read as the Station starts. |
 <!-- schema:record.station.transports:end -->
 
 `[recovery]`
@@ -1759,6 +1761,10 @@ provider applied before it was a key; the provider's API header lists them with 
 | `host_secret_lookups` | 8 | **Secret lookups of one provider call.** Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers busy. `null` bounds it. A weakening past 8. 0 gives a provider no secret. |
 | `host_fetches` | 16 | **Fetches of one provider call.** Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null` bounds it. A weakening past 16. 0 turns fetches off. |
 | `host_refusals_audited` | 4 | **Refusals of one provider call audited one by one.** Refused lookups of one call that are audited one by one; the rest are counted in one `account.host.refused.capped` record. `null` audits them all. A weakening past 4. |
+| `script_operations` | 5,000,000 | **Operations of one provider call.** Operations one call of an account provider written in a script may run, at least 1. A provider's call reads a plan's usage, not a computation. Read as the Station starts. |
+| `script_time` | 120 | **Longest provider call.** Seconds one call of an account provider written in a script may run, more than 0. Read as the Station starts. |
+| `error_bytes` | 512 | **Longest provider error kept.** Bytes of a provider's error that are kept and shown; a longer one is cut and ends in `...`. `none` keeps it whole. |
+| `usage_result_chars` | 300 | **Longest usage request result kept.** Characters of the result of a person's request to read an account's usage that are kept; the request says how many were cut. `none` keeps it whole. |
 <!-- schema:record.station.accounts:end -->
 
 `[approvals]`: green ink steps.
@@ -1791,6 +1797,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `os_env` | `SystemRoot`, `windir`, `ComSpec`, `PATHEXT` | **Platform variables a harness gets.** Variables of the Station's own environment that every harness gets, none of them secret, unless its roster or loadout `env` sets the name. A harness is started with that `env` alone, and on Windows a process without these cannot start (`SystemRoot` is the one Bun refuses to run without). A name the Station lacks is skipped. Empty passes none. |
 | `mcp_tools_timeout` | 20 | **Longest MCP tool listing.** Seconds a request to list an MCP server's tools may take, from starting the server to its last page; one that takes longer stops the server and answers with the reason. `none` waits for as long as the server runs. |
 | `mcp_tools_bytes` | 4 MiB | **Largest MCP tool listing.** Bytes of one line an MCP server sends while its tools are listed, and of the listing the Station answers with; a longer one is refused with this setting's name. |
+| `interrupt_grace` | 10 | **Time to end an interrupted turn.** Seconds an interrupted charge turn has to end before its harness is closed, more than 0. |
 <!-- schema:record.station.harness:end -->
 
 `[overlays]`: reading the [overlays](agents.md#overlays) loadouts and Operations issue, as `ai6
@@ -1976,7 +1983,24 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | `survey_entries` | 500,000 | **Directory entries one survey walks.** Directory entries one survey of a safe house walks before it reports a partial size. |
 | `reason_bytes` | 2,000 | **Longest reason for a safe house deletion.** Bytes of the reason the charge gives when it asks to delete a safe house; longer is cut. |
 | `audit_target_bytes` | 500 | **Longest provisioning audit target.** Bytes of what a provisioning audit record names; longer is cut. |
+| `dark_window` | 86,400 (a day) | **How far back a dark Station is looked for.** Seconds back from now in which a Station that checked in and has not since is reported gone dark by M's charge, more than 0. |
 <!-- schema:record.station.head_of_station:end -->
+
+`[charges]`: what a charge's logbook keeps of a turn ([Charges](charges.md)).
+
+<!-- schema:record.station.charges:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `said_bytes` | 1 KiB | **Longest answer kept of a turn.** Bytes of what a charge said that its logbook keeps of one turn; a longer answer is cut and the entry says how many bytes were left out. `none` keeps it whole. |
+<!-- schema:record.station.charges:end -->
+
+`[safehouses]`: what a Station keeps when a safe house is rolled over to a new one.
+
+<!-- schema:record.station.safehouses:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `rollover_reason_chars` | 240 | **Longest refusal kept in a rollover record.** Characters of a provider's refusal that a rollover record keeps; the record says how many were cut. `none` keeps it whole. |
+<!-- schema:record.station.safehouses:end -->
 
 `[oversight]`: what an Operation's charge reads of its Operation ([Charges](charges.md#reading-the-operation)).
 
@@ -1987,6 +2011,7 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | `max_page` | 200 | **Most items a page may ask for.** The most items a page may ask for. |
 | `scan` | 20,000 | **Briefs one search reads.** The most briefs one search reads from the Registry; a Mission beyond them is not found. |
 | `text_bytes` | 16 KiB | **Longest text read or searched.** Bytes of a brief, an outcome or a search text; a longer brief or outcome is cut and says so. |
+| `missions_page` | 50 | **Missions in a compartment listing.** Missions another Operation's list gives a Run with a compartment when it names no number, at least 1; a number it names is held to `max_page`. |
 <!-- schema:record.station.oversight:end -->
 
 `[attach]`: people attached to a live Run through [a charge's or a Mission's attach](charges.md#attaching-to-a-charges-run).
@@ -2022,6 +2047,8 @@ Turning `redact_issued_secrets` off is reported as a weakening when the Station 
 | `seed_new_runs` | `true` | **Start new Runs from the ledger.** Whether a Run that continues a lost one, moves to another route or is moved by a person starts from the Mission's ledger. Off, it gets the hand-off note alone. |
 | `compact_first` | `true` | **Compact a seeded Run first.** Whether a Run started from a ledger larger than `seed_bytes` is asked to compact as its first turn, with the harness's own command, before it takes its brief. Off, it starts with the newest turns and the brief at once, and its context says the rest was left out. |
 | `bytes_per_token` | 4 | **Ledger bytes per token.** Bytes of ledger text the Station counts as one token when it tells a seeded Run's compaction how large the history is. History text runs about four bytes to a token in English and fewer in other scripts and in code; a smaller value counts a larger history. |
+| `subagents` | 64 | **Subagents kept per turn.** Subagents of one turn the ledger keeps of what the harness reports; the rest are left out and counted in the turn's `truncated`. `none` keeps every one. |
+| `subagent_text_bytes` | 2 KiB | **Longest subagent answer kept.** Bytes of what one subagent answered that the ledger keeps; a longer answer is cut and counted in the turn's `truncated`. `none` keeps it whole. |
 <!-- schema:record.station.ledger:end -->
 
 `[peers]`: how other Stations pair with this one, and how the peer listener bounds its
@@ -2050,6 +2077,7 @@ Station's peer listener loop itself without restarting the Station.
 | `retire_after` | 604,800 (7 days) | **Old certificate stays accepted.** Seconds a peer's old certificate stays accepted here after its successor is promoted. A longer window is a weakening: a leaked old key works that much longer. |
 | `require_approval` | `false` | **Approve successor certificates.** Whether a peer's successor certificate waits for an operator here before it is accepted, instead of being promoted by the first handshake that proves it. |
 | `switch_without_peers` | `false` | **Switch without unreached peers.** Whether a Station switches to its successor certificate while a peer it has no address for (and that has not connected to it) has not been handed it. A weakening: that peer then refuses the Station until an operator pairs it again. |
+| `join_timeout` | 900 | **A pairing may take.** Seconds a pairing may take as a whole, a joiner's wait for an operator's approval included, more than 0. A longer wait keeps a join open that much longer. |
 <!-- schema:record.station.peers:end -->
 
 `[node]`: the [Bohío node](stations.md#the-stations-bohio-node) this Station's host serves

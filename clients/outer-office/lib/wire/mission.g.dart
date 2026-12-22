@@ -803,6 +803,7 @@ class WireBoardMissionHistoryStartsWorkspaceRolledOver {
     required this.changes,
     required this.kept,
     required this.now,
+    required this.truncated,
   });
 
   /// Why the kept safe house could not be re-attached.
@@ -823,6 +824,9 @@ class WireBoardMissionHistoryStartsWorkspaceRolledOver {
   /// Where the Run works now.
   final String now;
 
+  /// How many characters of the refusal were left out to keep the record within `[safehouses] rollover_reason_chars`; 0 when `reason` is whole.
+  final int truncated;
+
   factory WireBoardMissionHistoryStartsWorkspaceRolledOver.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryStartsWorkspaceRolledOver(
     cause: json['cause'] as String,
     reason: json['reason'] as String,
@@ -830,6 +834,7 @@ class WireBoardMissionHistoryStartsWorkspaceRolledOver {
     changes: (json['changes'] as num).toInt(),
     kept: json['kept'] as bool,
     now: json['now'] as String,
+    truncated: (json['truncated'] as num).toInt(),
   );
 }
 
