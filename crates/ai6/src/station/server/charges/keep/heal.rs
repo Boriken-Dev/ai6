@@ -26,7 +26,7 @@ use crate::station::node::repair::{HEALTH_POLL, MoveReport, Report as NodeReport
 use crate::station::server::DaemonState;
 
 /// The kind of the Report a heal files.
-pub(in crate::station::server) const KIND: &str = "station-dark";
+pub(in crate::station::server) const KIND: &str = super::super::notice::HEAL_KIND;
 
 /// The audit action of a heal beginning.
 const BEGIN: &str = "station.heal.begin";

@@ -792,7 +792,7 @@ impl DecisionDesk {
             ),
             text: why.to_owned(),
             severity: Some("warning".to_owned()),
-            kind: Some("approval-not-enacted".to_owned()),
+            kind: Some(super::notice::NOT_ENACTED_KIND.to_owned()),
             ..ReportFiling::default()
         }
         .into_report(

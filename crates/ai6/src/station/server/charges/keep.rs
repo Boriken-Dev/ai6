@@ -1051,7 +1051,7 @@ impl AreaDesk {
                 reason.trim()
             ),
             severity: Some("warning".to_owned()),
-            kind: Some("charge-proposal".to_owned()),
+            kind: Some(super::notice::PROPOSAL_KIND.to_owned()),
             ..ReportFiling::default()
         };
         self.file(filing, run, "charge.proposed")

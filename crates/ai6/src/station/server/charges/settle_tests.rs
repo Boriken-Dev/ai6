@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::directorates::m::charges::Charge;
 use crate::directorates::m::reports::ReportFiling;
 use crate::directorates::registry::reports::{
     Report, ReportCondition, ReportFiler, ReportScope, ReportState,
@@ -347,4 +348,108 @@ fn a_report_without_a_condition_is_never_closed_by_the_pass() {
         .unwrap();
     assert!(conditions::sweep(&state).is_empty());
     assert_eq!(stored(&state, &placed.id).state, ReportState::Open);
+}
+
+fn m_charge() -> Charge {
+    Charge::new(
+        ChargeScope::M,
+        crate::directorates::m::charges::ChargeDefinition::new("chief"),
+    )
+}
+
+/// A notice of `kind` in M's scope, filed by M's charge, as a tool files it.
+fn notice_of_kind(title: &str, kind: &str, condition: Option<&str>) -> Notice {
+    let filing = ReportFiling {
+        title: title.to_owned(),
+        text: format!("Text of {title}"),
+        severity: Some("warning".to_owned()),
+        kind: Some(kind.to_owned()),
+        ..ReportFiling::default()
+    };
+    Notice::new(filing, None, condition).unwrap()
+}
+
+#[test]
+fn a_notice_tied_to_any_tracked_condition_is_not_open_work_and_one_with_none_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = station(dir.path());
+    let charge = m_charge();
+    let open = |state: &DaemonState| -> Vec<String> {
+        area::own_notices(state, &charge)
+            .into_iter()
+            .map(|notice| notice.id)
+            .collect()
+    };
+    // Each tracked condition closes its notice itself: the charge is not woken for it.
+    for condition in [
+        "station-dark:worker",
+        "charge-lapsed:station:worker",
+        "charge-failed:operation:G",
+        "source-poll-frozen:G/tracker",
+        "station-health:worker:memory",
+    ] {
+        put(
+            &state,
+            ReportScope::M,
+            "m",
+            notice_of_kind(
+                &format!("About {condition}"),
+                "charge-notice",
+                Some(condition),
+            ),
+        );
+        assert!(open(&state).is_empty(), "{condition}");
+    }
+    // A notice that names none is the charge's to settle, and no backlog.
+    let loose = put(
+        &state,
+        ReportScope::M,
+        "m",
+        notice_of_kind("Disk fell", "charge-notice", None),
+    );
+    assert_eq!(open(&state), vec![loose.id.clone()]);
+    assert_eq!(area::unassessed(&state, &ChargeScope::M), 0);
+    // What a person decides, or the Station closes itself, is not it either.
+    for kind in notice::SETTLED_ELSEWHERE {
+        put(
+            &state,
+            ReportScope::M,
+            "m",
+            notice_of_kind(&format!("A {kind}"), kind, None),
+        );
+    }
+    assert_eq!(open(&state), vec![loose.id.clone()]);
+    // Another charge's notice is not this one's.
+    put(
+        &state,
+        ReportScope::Operation("G".to_owned()),
+        "operation:G",
+        notice_of_kind("G's notice", "charge-notice", None),
+    );
+    assert_eq!(open(&state), vec![loose.id.clone()]);
+    // Settled, it is no longer open work.
+    let m = DecisionDesk::for_m(state.clone(), "chief".to_owned(), "m".to_owned());
+    m.assess(close_call(&loose.id)).unwrap();
+    assert!(open(&state).is_empty());
+}
+
+#[test]
+fn an_area_with_only_a_notice_of_its_own_open_has_open_work_and_names_it_for_the_timer() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = station(dir.path());
+    let charge = m_charge();
+    let quiet = area::survey(&state, &charge, &mut Default::default(), 1.0);
+    assert!(!quiet.has_open_work());
+    let placed = put(
+        &state,
+        ReportScope::M,
+        "m",
+        notice_of_kind("Disk fell", "charge-notice", None),
+    );
+    let survey = area::survey(&state, &charge, &mut Default::default(), 1.0);
+    assert_eq!(survey.open_reports, 0, "it is no backlog");
+    assert!(survey.has_open_work());
+    let said = serde_json::to_string(&survey.summary()).unwrap();
+    assert!(said.contains(&placed.id), "{said}");
+    assert!(said.contains("do not file another notice"), "{said}");
 }

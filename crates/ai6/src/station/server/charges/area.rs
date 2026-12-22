@@ -14,7 +14,7 @@ use serde::Serialize;
 use super::super::DaemonState;
 use crate::directorates::m::charges::{Charge, ChargeScope, EVERY_STATION_SCOPE};
 use crate::directorates::registry::reports::{
-    Report, ReportFiler, ReportFilter, ReportScope, ReportState,
+    Report, ReportCondition, ReportFiler, ReportFilter, ReportScope, ReportState,
 };
 use crate::directorates::registry::runs::{RunRecord, RunStatus, heal_superseded};
 use crate::directorates::registry::store::Brief;
@@ -72,13 +72,16 @@ pub(in crate::station::server) struct Survey {
     pub(in crate::station::server) stuck: Vec<Stuck>,
     /// Reports of the area not yet assessed.
     pub(in crate::station::server) open_reports: usize,
+    /// The notices the charge filed itself that it has yet to settle. They are open work for its
+    /// timer, and never part of `open_reports`.
+    pub(in crate::station::server) own_notices: Vec<OwnNotice>,
 }
 
 impl Survey {
     /// Whether the area has work that is open: a Mission that is not over, a Report not yet
-    /// assessed.
+    /// assessed, a notice the charge filed that it has yet to settle.
     pub(in crate::station::server) fn has_open_work(&self) -> bool {
-        !self.missions.is_empty() || self.open_reports > 0
+        !self.missions.is_empty() || self.open_reports > 0 || !self.own_notices.is_empty()
     }
 
     /// A short health summary of the area: counts by state, the oldest Mission that is not over.
@@ -102,6 +105,13 @@ impl Survey {
             }),
             reports_unassessed: self.open_reports,
             stuck_now: self.stuck.len(),
+            notices_to_settle: (!self.own_notices.is_empty()).then(|| NoticesToSettle {
+                notices: self.own_notices.clone(),
+                how: "These are notices you filed that are still open. Look at each: when what it \
+                      told is handled, close it with assess_report and no_action, giving the \
+                      reason. When it still stands, leave it open and do not file another notice \
+                      about it.",
+            }),
         }
     }
 }
@@ -113,6 +123,25 @@ pub(in crate::station::server) struct AreaSummary {
     oldest_open: Option<OldestOpen>,
     reports_unassessed: usize,
     stuck_now: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notices_to_settle: Option<NoticesToSettle>,
+}
+
+/// The notices a charge filed that stay open, which its timer wake names so the turn has the IDs.
+#[derive(Debug, Clone, Serialize)]
+struct NoticesToSettle {
+    notices: Vec<OwnNotice>,
+    how: &'static str,
+}
+
+/// A notice a charge filed and has yet to settle.
+#[derive(Debug, Clone, Serialize)]
+pub(in crate::station::server) struct OwnNotice {
+    /// The Report's ID, which `assess_report` takes; the words are read with `read_report`.
+    pub(in crate::station::server) id: String,
+    pub(in crate::station::server) kind: String,
+    /// When it was filed, as Unix seconds.
+    pub(in crate::station::server) filed_at: f64,
 }
 
 /// The Mission of the area that has stood longest and is not over.
@@ -802,7 +831,56 @@ pub(in crate::station::server) fn survey(
         missions,
         stuck,
         open_reports: unassessed(state, &charge.scope),
+        own_notices: own_notices(state, charge),
     }
+}
+
+/// The open notices `charge` filed itself in its own scope that it has yet to settle, oldest
+/// first. Left out: one tied to a condition AI6 tracks, which closes itself when the condition
+/// clears, and one that waits for a person's decision or that the Station closes on its own, so
+/// the charge is never woken for what it cannot settle. At most `max_reports_per_turn` are
+/// named, as for the Reports it assesses. Blocks.
+pub(in crate::station::server) fn own_notices(
+    state: &DaemonState,
+    charge: &Charge,
+) -> Vec<OwnNotice> {
+    let scope = match &charge.scope {
+        ChargeScope::M => ReportScope::M,
+        ChargeScope::Operation(operation) => ReportScope::Operation(operation.clone()),
+        ChargeScope::Station(station) => ReportScope::Station(station.clone()),
+        ChargeScope::EveryStation => return Vec::new(),
+    };
+    let who = charge.scope.to_string();
+    let filter = ReportFilter::all()
+        .in_scope(scope)
+        .in_state(ReportState::Open);
+    let mut notices: Vec<(f64, OwnNotice)> = state
+        .intake
+        .reports(&filter)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|report| {
+            matches!(&report.filer, ReportFiler::Charge { scope, .. } if *scope == who)
+                && report.condition.is_none()
+                && !super::notice::SETTLED_ELSEWHERE.contains(&report.kind.as_str())
+        })
+        .map(|report| {
+            (
+                report.created,
+                OwnNotice {
+                    id: report.id,
+                    kind: report.kind,
+                    filed_at: report.created,
+                },
+            )
+        })
+        .collect();
+    notices.sort_by(|a, b| a.0.total_cmp(&b.0));
+    notices
+        .into_iter()
+        .map(|(_, notice)| notice)
+        .take(charge.settings.max_reports_per_turn.or_max())
+        .collect()
 }
 
 /// How many Reports wait for the charge `charge` to assess: the open ones of its scope, and for
@@ -843,6 +921,19 @@ pub(in crate::station::server) struct StuckDetail {
     mission: Option<StuckMission>,
     #[serde(skip_serializing_if = "Option::is_none")]
     charge: Option<String>,
+}
+
+impl StuckDetail {
+    /// The condition AI6 tracks that this is, when it is one: a charge whose lease lapsed or
+    /// whose turns fail.
+    pub(in crate::station::server) fn tracked(&self) -> Option<ReportCondition> {
+        let scope = self.charge.clone()?;
+        match self.condition {
+            "charge-lapsed" => Some(ReportCondition::ChargeLapsed { scope }),
+            "charge-failing" => Some(ReportCondition::ChargeFailed { scope }),
+            _ => None,
+        }
+    }
 }
 
 /// Where a stuck Mission stands.

@@ -68,6 +68,7 @@ use crate::directorates::registry::cables::CablePrincipal;
 use crate::directorates::registry::charges::{
     ChargeError, ChargeFailing, ChargeLogEntry, ChargeRecord, ChargeUpdate, TURN_WINDOW_SECS,
 };
+use crate::directorates::registry::reports::ReportCondition;
 use crate::directorates::registry::runs::RunRecord;
 use crate::directorates::section_00::hub::{HubError, RunTarget};
 use crate::station::sources::PollBoard;
@@ -284,6 +285,9 @@ pub(super) struct Live {
     open_work: AtomicBool,
     /// The health summary of its area from the last look, which a timer wake carries.
     summary: Mutex<Option<area::AreaSummary>>,
+    /// The conditions AI6 tracks that the events of the turn under way name; a notice filed in it
+    /// with no condition of its own takes the one it is about from here.
+    woken_by: Mutex<Vec<ReportCondition>>,
     /// When each Mission was first seen blocked or held, which the Registry does not date.
     first_seen: Mutex<BTreeMap<String, f64>>,
     /// When each Sleeper with an unfired window was first seen so, for M's charge.
@@ -443,6 +447,20 @@ impl Live {
         while !bound.allows(waiting.len()) {
             waiting.pop_front();
             self.dropped.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// The conditions the events of the turn under way name, none between turns.
+    fn woken_by(&self) -> Vec<ReportCondition> {
+        self.woken_by
+            .lock()
+            .map(|named| named.clone())
+            .unwrap_or_default()
+    }
+
+    fn set_woken_by(&self, named: Vec<ReportCondition>) {
+        if let Ok(mut slot) = self.woken_by.lock() {
+            *slot = named;
         }
     }
 
@@ -821,6 +839,7 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             busy: AtomicBool::new(false),
             open_work: AtomicBool::new(true),
             summary: Mutex::new(None),
+            woken_by: Mutex::new(Vec::new()),
             first_seen: Mutex::new(BTreeMap::new()),
             sleepers_seen: Mutex::new(BTreeMap::new()),
             approval_wakes: Mutex::new(BTreeMap::new()),
@@ -2004,6 +2023,34 @@ async fn run_wake(
     run_turn(state, live, events, now, escalation).await;
 }
 
+/// The conditions AI6 tracks that `events` name, each once: a Station gone dark, a Source poll
+/// frozen, a charge whose lease lapsed or whose turns fail.
+fn woken_by(events: &[ChargeEvent]) -> Vec<ReportCondition> {
+    let mut named: Vec<ReportCondition> = Vec::new();
+    for event in events {
+        let condition = match &event.detail {
+            Detail::Health(Health::StationDark { station, .. }) => {
+                Some(ReportCondition::StationDark {
+                    station: station.clone(),
+                })
+            }
+            Detail::Health(Health::SourcePollFrozen { source, .. }) => {
+                Some(ReportCondition::SourcePollFrozen {
+                    source: source.clone(),
+                })
+            }
+            Detail::Stuck(stuck) => stuck.tracked(),
+            _ => None,
+        };
+        if let Some(condition) = condition
+            && !named.contains(&condition)
+        {
+            named.push(condition);
+        }
+    }
+    named
+}
+
 /// One turn of `live` with `events`, begun at `now`, and what it leaves on the charge's record.
 async fn run_turn(
     state: &DaemonState,
@@ -2058,6 +2105,7 @@ async fn run_turn(
     let _ = write(state, live, ChargeUpdate::default().running(now)).await;
     let agent = live.settings().settings.agent;
     let prompt = render(&live.scope, &events, &live.settings().settings.orders);
+    live.set_woken_by(woken_by(&events));
     let offered = live.unused_approvals();
     live.room.publish_prompt("station", &prompt);
     live.room.turn(true, "station");
@@ -2075,6 +2123,7 @@ async fn run_turn(
     })
     .await
     .unwrap_or_else(|_| turn::Outcome::refused("the turn's thread failed".to_owned()));
+    live.set_woken_by(Vec::new());
     live.room.turn(false, "station");
     let kinds: Vec<&str> = events.iter().map(|event| event.kind).collect();
     let mut update = ChargeUpdate::default().woke(now, true);
