@@ -2522,9 +2522,9 @@ mod client_certificates {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        assert_eq!(
-            tunnels.load(std::sync::atomic::Ordering::SeqCst),
-            1,
+        // Two requests, liveness and readiness, which may share a tunnel or not.
+        assert!(
+            tunnels.load(std::sync::atomic::Ordering::SeqCst) >= 1,
             "the request did not go through HTTPS_PROXY"
         );
     }
