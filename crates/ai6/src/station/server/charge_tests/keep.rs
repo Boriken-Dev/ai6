@@ -2147,8 +2147,14 @@ async fn a_turn_whose_tool_calls_all_failed_names_the_spawn_error() {
         .unwrap()
         .insert(m_key.clone(), spawn.to_owned());
     seed(&state, "NOCH", "elsewhere", "v-q1", "verifying");
+    // The Station says it degraded just before the record is written: both are waited for.
     headquarters_until(&state, "M's turn fails naming its tools", || {
         !charge_degradations(&state).is_empty()
+            && state
+                .intake
+                .charge("m")
+                .unwrap()
+                .is_some_and(|record| record.failing.is_some())
     })
     .await;
     let found = charge_degradations(&state);
