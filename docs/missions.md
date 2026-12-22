@@ -652,7 +652,7 @@ way as `confirmed` or `failed-verification`; only `verify` redispatches. A stand
 
 ## Green ink
 
-**Who decides.** The Operation's charge decides every kind of step but a change of clearance, by default,
+**Who decides.** The Operation's charge decides every kind of step but a change of clearance and a secret's use, by default,
 and each decision is audited as `charge:operation:CODE` with its reason. A request of such a kind is filed as
 any other and the Mission waits; the charge is woken with a `green_ink` event, reads the Mission and the step
 and answers with `decide_green_ink` (approve, or reject with the reason the Agent is told). A person may still
@@ -668,7 +668,7 @@ person = ["release"]            # kinds a person decides, though the charge coul
 The `attended` [policy](configuration.md) keeps today's behaviour: its rule for `green_ink.charge_decides` is `[]`, so
 the Station routes every request to a person and reports an Operation that lists kinds. An Operation with no
 charge, a step parked or denied by the Operation's `park` and `deny` lists, a request the Station asks always, and
-a `clearance` request are a person's. A request that expires undecided is asked again (`default_on_expiry =
+a `clearance` or `secret-use` request are a person's. A request that expires undecided is asked again (`default_on_expiry =
 re_ask` on the charge, up to `[approvals] re_asks`), and then it is told to the Operation's charge and to M
 as a `green-ink-unanswered` health event: it never parks unseen. Under `attended` it parks, as before.
 

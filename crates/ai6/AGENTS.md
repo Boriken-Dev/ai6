@@ -4128,7 +4128,7 @@ impl ActionScope {
 #[non_exhaustive] pub enum Requirement { NotRequired, GreenInk, Refused }
 #[non_exhaustive] pub enum GreenInkPreset { Strict /* default */, Licensed }   // serde lowercase
 #[non_exhaustive] pub enum GreenInkCoalesce { Incident /* default */, Step }
-pub struct GreenInkPolicy;   // Default = Strict; charge_decides: every built-in kind but `clearance`; person: none
+pub struct GreenInkPolicy;   // Default = Strict; charge_decides: every built-in kind but `clearance` and `secret-use`; person: none
 impl GreenInkPolicy {
     /// The kinds the Operation's charge decides (`charge_decides` less `person`), and whether one is.
     pub fn charge_kinds(&self) -> impl Iterator<Item = &str>;

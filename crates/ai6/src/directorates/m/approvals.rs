@@ -588,7 +588,7 @@ impl GreenInkPolicy {
             rules: Vec::new(),
             charge_decides: BUILTIN_KINDS
                 .into_iter()
-                .filter(|kind| *kind != CLEARANCE)
+                .filter(|kind| ![CLEARANCE, SECRET_USE].contains(kind))
                 .map(str::to_owned)
                 .collect(),
             person: BTreeSet::new(),
