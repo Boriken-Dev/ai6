@@ -248,7 +248,13 @@ the Station counts from when it first saw it; a restarted Station counts again.
 ### The timer
 
 `wake_every` applies while the charge's area has open work: a Mission that is not over, a Report not
-yet assessed or a request waiting. `wake_every_idle` applies while it has none, and by default is
+yet assessed, a request waiting, or a notice the charge filed itself that is still open and that
+only it can settle (not one tied to a [condition](reports.md#what-files-them), which closes itself,
+nor a proposal or an unenacted approval, which a person decides). Its own notices are open work for
+the timer alone: the count of Reports waiting that the health summary and the backlog notice
+report leaves them out. The timer's event lists them (`notices_to_settle`, each with its Report ID
+and kind) so the turn has the IDs: it closes each that is handled with `assess_report` and
+`no_action`, or leaves it open and files no other about it. `wake_every_idle` applies while it has none, and by default is
 `none`: an idle charge takes no timer turn and events still wake it. The timer's event carries a
 short health summary of the area (Missions by state, the oldest one open, Reports waiting), so a
 quiet turn has something to check.
@@ -493,7 +499,8 @@ A charge's tools are its scope's, and their rules are Station code:
   `mission_detail`, `open_reports` and `assess_report` (M has them in its decision tools).
   `notify_person` and `raise_flag` take a `subject` and a `condition`
   ([Reports](reports.md#what-files-them)): one Report per subject, and a notice about a condition
-  AI6 tracks closes itself when it clears.
+  AI6 tracks closes itself when it clears. Given no condition, a notice takes the one tracked
+  condition of the turn's events that it is about, when there is exactly one.
 - **The Station charge's tools**, on a Station's charge: `station_report`, `file_report`,
   `tidy_safe_house`, `provision_theater`, `restart_source`, `surrender_claim` and `answer_request`, each call checking
   that this Station still runs the charge ([Stations](stations.md#chief-of-station)), and

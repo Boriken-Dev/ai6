@@ -7041,6 +7041,11 @@ file through `charges::notice::place`: one Report per subject (the open one of t
 `charges::conditions::sweep` runs on every Station's beat (`assessing::settle`): an open Report whose `condition` cleared
 (Station checked in, lease renewed, turn not failed, poll finished, memory/cpu/degraded signal back inside its limit)
 is closed by `ai6:condition` with the time and reason as its resolution, audited `report.condition_cleared`.
+A notice with no `condition` takes one from the events that woke the turn (`charges::notice::about`: exactly one
+of the turn's Station-dark, Source-poll-frozen, charge-lapsed and charge-failing conditions that the subject, title
+or text names; none or several leave it untied). A charge's own open notices with no condition, other than
+`charges::notice::SETTLED_ELSEWHERE` kinds, are open work for its timer (`charges::area::own_notices`, never in the
+count of unassessed Reports) and the timer's event lists them as `area.notices_to_settle`.
 Each is audited before it acts with
 `charge:<scope>` as the actor and checks the charge's lease. A Run lost with its Station reports
 `queued` (then `failed` once `on_lost` files it), and `RunStore::settle_results` ends the results of

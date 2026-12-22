@@ -525,10 +525,24 @@ now: the Station checked in again, the lease was renewed, a turn did not fail, t
 signal is back inside the Station's limit. A Report whose condition cleared is closed with the time
 and the reason as its resolution (by `ai6:condition`), audited as `report.condition_cleared`. A
 condition AI6 cannot judge from where it runs (a Source another Station polls, a Station with no
-check-in) stays open, and so does anything that names none. What still reaches a person is an
+check-in) stays open, and so does anything that names none. A notice that names none, filed in
+a turn the events of a wake started, takes a condition from them: when exactly one tracked
+condition among the events that woke the turn (a Station dark, a charge lapsed or failing, a Source
+poll frozen) is what the notice is about (the same Station, charge or Source named in its subject,
+title or text), the Station ties the notice to it; with none or several, it stays untied. A
+condition the charge gave always wins. What still reaches a person is an
 escalation a charge could not settle, and what needs power, an account, or what the profile in
 force holds. Disk is not sampled by a Station, so a disk notice is closed by a charge, not by a
 condition.
+
+**A charge settles the notices it filed.** A charge's open notice that names no condition counts
+as open work for its timer (`wake_every`, never a shorter one), so the charge is woken to look at
+it: the timer's event lists those notices by ID, and the charge closes each that is handled with
+`assess_report` and `no_action`, giving the reason, or leaves it open and files no other about it.
+They stay out of the count of unassessed Reports that its health summary and the backlog notice
+report. A notice tied to a condition (it closes itself), a proposal or an unenacted approval (a
+person decides it) and M's own `station-dark` heal Report (closed when the Station checks in) do
+not wake it. A notice filed before a condition could be taken from the wake is settled the same way.
 
 A producer files beside the record it already keeps (the evidence on the run, the hold on the
 brief, the green ink request), not in place of it, and files again for the same thing as an
