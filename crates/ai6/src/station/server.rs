@@ -2465,6 +2465,7 @@ async fn scheduler_loop(base: DaemonState) {
             verdicts::settle_ended_claims(&tick);
             assessing::settle(&tick);
             verification::answer_probe_requests(&tick);
+            verification::retry_unknown_probes(&tick);
         })
         .await;
         // A renewal runs a harness's command: it never holds up the beat.
@@ -11064,10 +11065,12 @@ fn publish_finished_event(
             telemetry.publish_lifecycle_for(name, reason);
         }
     }
-    apply_event_state(state, mission_id, &settled);
+    // What the Mission owes is recorded, and its probes started, before it stands `verifying`, so
+    // whoever sees it there sees a run that is already being read back.
     if settled.kind == verification::VERIFYING_EVENT {
         verification::begin(state, mission_id);
     }
+    apply_event_state(state, mission_id, &settled);
     queue_event(state, mission_id, event);
     if cover_blown {
         medical::report_incident(state, mission_id, IncidentKind::Blown);

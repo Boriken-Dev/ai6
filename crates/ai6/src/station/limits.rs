@@ -2238,6 +2238,12 @@ pub struct ProbeLimits {
     #[schema(title = "Comments a probe reads")]
     #[map(default = ProbeLimits::default().comments)]
     pub comments: Limit,
+    /// Seconds before a probe that could not run (a remote that did not answer, a tracker with no
+    /// credential) is tried again while its Mission is verifying. Such a finding is `unknown`: it
+    /// is never taken for a deliverable that is missing.
+    #[schema(title = "Probe retried after")]
+    #[map(default = ProbeLimits::default().retry_after)]
+    pub retry_after: Seconds,
 }
 
 impl Default for ProbeLimits {
@@ -2248,6 +2254,7 @@ impl Default for ProbeLimits {
             tracker_timeout: Seconds::new(30),
             file_timeout: Seconds::new(5),
             comments: Limit::at(100),
+            retry_after: Seconds::new(60),
         }
     }
 }

@@ -146,7 +146,14 @@ pub(in crate::station::server) struct RunDetail {
     pub(super) brief: Option<BriefText>,
     pub(super) final_report: Option<String>,
     pub(super) deliverables: Vec<Deliverable>,
+    /// What the Station derived the Mission to owe from what it did, apart from what was declared.
+    pub(super) derived: Vec<Deliverable>,
+    /// What the Run's report said it did and the Station read back.
+    pub(super) claimed: Vec<Deliverable>,
     pub(super) evidence: Vec<Evidence>,
+    /// What was found of each thing owed, from the latest look at it for this Run: `missing` is a
+    /// thing the evidence does not bear out, `unknown` a look that could not be made.
+    pub(super) findings: Vec<super::super::verification::Finding>,
     pub(super) verdict: Option<MissionVerdict>,
     pub(super) recommendation: Option<MissionVerdict>,
 }

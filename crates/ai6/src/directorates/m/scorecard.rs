@@ -660,6 +660,8 @@ mod tests {
             window: None,
             verdict: None,
             deliverables: Vec::new(),
+            derived: Vec::new(),
+            claimed: Vec::new(),
             evidence: Vec::new(),
             probe_requested: None,
             comments_through: None,

@@ -15,7 +15,9 @@ use super::super::compartments::Reader;
 use super::super::reports::{AssessCall, ReportDesk};
 use super::super::{DaemonState, agents, verification};
 use super::detail::reply;
+use super::unowned;
 use crate::directorates::m::approvals::DEFAULT_REQUEST_TTL;
+use crate::directorates::m::charges::ChargeScope;
 use crate::directorates::m::deliverables::Deliverable;
 use crate::directorates::m::knowledge::fenced;
 use crate::directorates::m::mission::MissionState;
@@ -100,10 +102,8 @@ impl DecisionDesk {
     /// The Operation a decision on `record` is made in.
     fn operation_of(&self, record: &RunRecord) -> Result<String, String> {
         if self.any {
-            record
-                .operation
-                .clone()
-                .ok_or_else(|| "that Mission belongs to no Operation".to_owned())
+            // A Mission with no Operation is decided under no Operation's name.
+            Ok(record.operation.clone().unwrap_or_default())
         } else {
             Ok(self.operation.clone())
         }
@@ -226,6 +226,7 @@ impl DecisionDesk {
         decisions::check_verifying(&Some(record.clone()), &operation)
             .map_err(|error| error.to_string())?;
         let now = unix_seconds();
+        self.may_act(&record, now)?;
         let audit = AuditRecord {
             id: uuid::Uuid::new_v4().to_string(),
             actor: self.by(),
@@ -275,7 +276,20 @@ impl DecisionDesk {
     /// whose look failed, holds the Mission for a person or a redispatch. A kind this Station
     /// cannot look at does not hold it.
     fn hold_unless_delivered(&self, record: &RunRecord, operation: &str) -> Result<(), String> {
-        if record.deliverables.is_empty() {
+        // What was declared, and what the Run's report claimed that was not.
+        let owed: Vec<(Deliverable, bool)> = record
+            .deliverables
+            .iter()
+            .map(|wanted| (wanted.clone(), false))
+            .chain(
+                record
+                    .claimed
+                    .iter()
+                    .filter(|claim| !record.deliverables.contains(claim))
+                    .map(|claim| (claim.clone(), true)),
+            )
+            .collect();
+        if owed.is_empty() {
             return Ok(());
         }
         let here = self.state.missions.lock().ok().and_then(|missions| {
@@ -301,7 +315,7 @@ impl DecisionDesk {
         // What the charge already read back and found for this Run stands; anything else is read
         // now.
         if here
-            && record.deliverables.iter().any(|wanted| {
+            && owed.iter().any(|(wanted, _)| {
                 !matches!(
                     latest(&evidence, wanted),
                     Some((ProbeResult::Found | ProbeResult::Unprobed, true))
@@ -312,7 +326,12 @@ impl DecisionDesk {
             evidence = self.latest(&record.mission_id)?.evidence;
         }
         let mut open = Vec::new();
-        for wanted in &record.deliverables {
+        for (wanted, claimed) in &owed {
+            let says = if *claimed {
+                "claimed in its report"
+            } else {
+                "declared"
+            };
             match evidence
                 .iter()
                 .rev()
@@ -328,13 +347,17 @@ impl DecisionDesk {
                             freshness.says(),
                             ai6_diptel::word_of(&found.result)
                         ));
-                    } else if matches!(found.result, ProbeResult::Missing | ProbeResult::Failed) {
+                    } else if found.result == ProbeResult::Missing
+                        || (found.result == ProbeResult::Failed && !claimed)
+                    {
                         open.push(format!(
-                            "{wanted}: {} ({})",
+                            "{wanted} ({says}): {} ({})",
                             ai6_diptel::word_of(&found.result),
                             found.detail
                         ));
                     }
+                    // A claim whose look could not be made is unknown, not missing: it is
+                    // looked at again, and does not hold a `done`.
                 }
             }
         }
@@ -364,6 +387,49 @@ impl DecisionDesk {
         ))
     }
 
+    /// Whether this charge may act on the verifying run now: a person's decision is awaited
+    /// when the Mission was sent up to one, and M decides only what no Operation charge covers.
+    fn may_act(&self, record: &RunRecord, now: f64) -> Result<(), String> {
+        if self.any {
+            return unowned::m_may_decide(&self.state, record, now);
+        }
+        if unowned::handed_to(&self.state, record, unowned::Handoff::Person) {
+            return Err("it was sent up to a person, who decides it".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Refuses a redispatch past this charge's `max_redispatches` of one Mission, sending the
+    /// Mission up instead: an Operation's charge to M, M to a person.
+    fn within_redispatch_limit(&self, record: &RunRecord) -> Result<(), String> {
+        let scope = if self.any {
+            ChargeScope::M
+        } else {
+            ChargeScope::Operation(self.operation.clone())
+        };
+        let used = unowned::redispatches(&self.state, &record.mission_id, &self.by());
+        let Some(most) = unowned::redispatch_limit(&self.state, &scope) else {
+            return Ok(());
+        };
+        if used < most {
+            return Ok(());
+        }
+        let to = if self.any {
+            unowned::Handoff::Person
+        } else {
+            unowned::Handoff::M
+        };
+        unowned::hand_off(&self.state, record, to, &self.by(), used)?;
+        Err(format!(
+            "you have redispatched this Mission {used} times, as often as your charge allows; it \
+             has gone to {}. Decide it done or failed, or leave it",
+            match to {
+                unowned::Handoff::M => "M's charge",
+                unowned::Handoff::Person => "a person",
+            }
+        ))
+    }
+
     /// Decides the verifying Mission `done` or `failed`, or redispatches it with `amendment`.
     /// Held at `desk` clearance, the charge records a recommendation a person confirms instead.
     pub(in crate::station::server) fn decide(
@@ -386,11 +452,15 @@ impl DecisionDesk {
             .verdict
             .as_ref()
             .map(|given| given.by.as_str())
-            .filter(|by| !by.starts_with("charge:"))
+            .filter(|by| !by.starts_with("charge:") || *by != self.by())
         {
             return Err(format!("{by} has already decided this Mission"));
         }
         let operation = self.operation_of(&record)?;
+        self.may_act(&record, unix_seconds())?;
+        if verdict == OutcomeVerdict::Redispatch {
+            self.within_redispatch_limit(&record)?;
+        }
         if verdict == OutcomeVerdict::Confirmed {
             self.hold_unless_delivered(&record, &operation)?;
         }

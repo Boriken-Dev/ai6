@@ -274,6 +274,13 @@ pub struct ChargeDefinition {
     #[schema(title = "Failed turns before degraded")]
     #[map(default = ChargeDefinition::DEFAULTS.failing_after)]
     pub failing_after: Limit,
+    /// Times the charge may redispatch one Mission for another run, as its own decisions: past it
+    /// the Mission goes to M's charge, and when M's own count is reached, to a person. A Mission
+    /// sent back for a claim its report made and the evidence does not bear out does not go round
+    /// for ever. `none` lifts the bound.
+    #[schema(title = "Redispatches of one Mission")]
+    #[map(default = ChargeDefinition::DEFAULTS.max_redispatches)]
+    pub max_redispatches: Limit,
     /// Characters of text one of the charge's acts records in the audit log and on the timeline
     /// (a target, a reason); the rest is cut. `none` records it whole.
     #[schema(title = "Text one act records")]
@@ -314,6 +321,7 @@ impl ChargeDefinition {
         default_on_expiry: OnExpiry::ReAsk,
         max_reports_per_turn: Limit::at(10),
         failing_after: Limit::at(3),
+        max_redispatches: Limit::at(3),
         max_text_chars: Limit::at(500),
     };
 

@@ -6,9 +6,11 @@
 //! is audited and timelined the same way and settles nothing.
 
 use super::backend::RegistryBackend;
-use super::runs::{Judging, MissionVerdict, OutcomeVerdict, RunError, RunRecord, judged_run};
+use super::runs::{
+    Judging, MissionVerdict, NO_OPERATION, OutcomeVerdict, RunError, RunRecord, judged_run,
+};
 use super::store::AuditRecord;
-use super::timeline::TimelineEvent;
+use super::timeline::{TimelineDetailKey, TimelineEvent};
 
 /// What `by` found of the Mission's verifying run.
 #[non_exhaustive]
@@ -103,7 +105,7 @@ impl<'a> VerifyingDecision<'a> {
 /// `NotFound` for no run or another Operation's; `Unsettled` with its state otherwise.
 pub fn check_verifying(latest: &Option<RunRecord>, operation: &str) -> Result<(), RunError> {
     match latest {
-        Some(record) if record.operation.as_deref() == Some(operation) => {
+        Some(record) if record.operation.as_deref().unwrap_or(NO_OPERATION) == operation => {
             let state = record
                 .result
                 .as_ref()
@@ -160,10 +162,20 @@ fn timeline(
     kind: &str,
     record: &RunRecord,
 ) {
-    let event = TimelineEvent::new(kind, decision.word(), decision.operation, decision.at)
+    let mut event = TimelineEvent::new(kind, decision.word(), decision.operation, decision.at)
         .mission(record.mission_id.clone())
         .run(record.id.clone())
         .actor(decision.by);
+    // The reason names what the decision found, such as the branch that is missing.
+    let reason: String = decision
+        .reason
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(500)
+        .collect();
+    if !reason.trim().is_empty() {
+        event = event.detail(TimelineDetailKey::Reason, reason.trim());
+    }
     let _ = store.record_event(&event);
 }
 

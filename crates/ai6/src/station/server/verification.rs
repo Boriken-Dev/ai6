@@ -11,16 +11,21 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use coqui_acp_provider::AgentEvent;
+use serde::Serialize;
 
 use super::{DaemonState, agents, observations, publish_lifecycle, run_hold, vetting};
+use crate::directorates::m::charges::M_SCOPE;
+use crate::directorates::m::claims::Claims;
 use crate::directorates::m::deliverables::{self, Deliverable, DeliverableKind};
 use crate::directorates::m::mission::{Mission, MissionState, RunHold};
 use crate::directorates::m::theaters::{LOCAL_THEATER, TheaterAccess};
 use crate::directorates::registry::logbook::Severity;
+use crate::directorates::registry::mission_issues::LinkState;
 use crate::directorates::registry::reports::ReportFiler;
 use crate::directorates::registry::runs::{
-    Evidence, MissionVerdict, ProbeResult, RunResult, RunStatus, RunUpdate,
+    Evidence, MissionVerdict, ProbeResult, RunRecord, RunResult, RunStatus, RunUpdate,
 };
+use crate::directorates::registry::timeline::{TimelineDetailKey, TimelineEvent};
 use crate::directorates::registry::tracker::SourceRead;
 use crate::station::probes;
 use crate::station::sources::{build_source, build_tracker};
@@ -32,13 +37,50 @@ pub(super) const VERIFYING_EVENT: &str = "verifying";
 /// start a second one.
 static PROBING: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Takes the right to probe the run `run`: false when a probe of it is already running.
+fn claim_probe(run: &str) -> bool {
+    PROBING.lock().is_ok_and(|mut running| {
+        let fresh = !running.iter().any(|id| id == run);
+        if fresh {
+            running.push(run.to_owned());
+        }
+        fresh
+    })
+}
+
+fn release_probe(run: &str) {
+    if let Ok(mut running) = PROBING.lock() {
+        running.retain(|id| id != run);
+    }
+}
+
+/// Whether a probe of the run `run` is running, so its charge is told of the Mission once the
+/// probe has said what it found.
+pub(super) fn is_probing(run: &str) -> bool {
+    PROBING
+        .lock()
+        .is_ok_and(|running| running.iter().any(|id| id == run))
+}
+
+/// Whether the effective policy accepts the Station taking up `what` by itself: the kinds
+/// `probe-on-entry`, `derived-deliverables`, `claims` and `unowned`. A profile that leaves the
+/// checking to a person (`attended`) does not, and the Station does as it did before.
+fn takes_up(state: &DaemonState, what: &str) -> bool {
+    state.config.effective_policy().accepts_verification(what)
+}
+
 /// Whether a Mission's `done` waits to be verified. The Missions that supervise others' work
-/// (reviews, panels) and Missions with no Operation, whose outcome is nobody's to answer for,
-/// do not.
-fn owes_verification(mission: &Mission) -> bool {
-    mission.operation_id.is_some()
-        && mission.trial.is_none()
+/// (reviews, panels) do not. A Mission with no Operation is M's to verify, when the Station has
+/// M's charge and the profile in use accepts that.
+fn owes_verification(state: &DaemonState, mission: &Mission) -> bool {
+    mission.trial.is_none()
         && !vetting::is_review_mission(mission)
+        && (mission.operation_id.is_some() || unowned_is_ms(state))
+}
+
+/// Whether M's charge verifies what no Operation charge covers here.
+pub(super) fn unowned_is_ms(state: &DaemonState) -> bool {
+    state.roster.charges().contains_key(M_SCOPE) && takes_up(state, "unowned")
 }
 
 /// `event`, or for a `completed` whose Mission owes verification, the event that leaves it
@@ -54,7 +96,7 @@ pub(super) fn verify_done(
     let owes = state.missions.lock().ok().is_some_and(|missions| {
         missions.get(mission_id).is_some_and(|mission| {
             !matches!(mission.state, MissionState::Held | MissionState::Verifying)
-                && owes_verification(mission)
+                && owes_verification(state, mission)
         })
     });
     if owes {
@@ -73,13 +115,282 @@ pub(super) fn begin(state: &DaemonState, mission_id: &str) {
         tracing::warn!(%error, "Mission {mission_id:?}: its deliverables were not read");
         Vec::new()
     });
-    let update = RunUpdate::default().deliverables(declared);
+    let mission = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|missions| missions.get(mission_id).cloned());
+    // The report is the Agent's word: it names what to look for and is never obeyed.
+    let claims = state
+        .intake
+        .final_report(&hold.id)
+        .ok()
+        .flatten()
+        .map(|report| Claims::read(&report.text))
+        .unwrap_or_default();
+    let derived = match &mission {
+        Some(mission) if takes_up(state, "derived-deliverables") => {
+            derive(state, mission, &hold.id, &claims, &declared)
+        }
+        _ => Vec::new(),
+    };
+    let claimed = if takes_up(state, "claims") {
+        claims
+            .deliverables()
+            .into_iter()
+            .filter(|claim| !declared.contains(claim))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let update = RunUpdate::default()
+        .deliverables(declared)
+        .derived(derived)
+        .claimed(claimed);
     if let Err(error) = state
         .intake
         .update_run(&hold.id, &state.station_id, hold.fence, update)
     {
         tracing::warn!(%error, "Mission {mission_id:?}: its deliverables were not recorded");
     }
+    if takes_up(state, "probe-on-entry") {
+        probe_in_background(state, mission_id, &hold.id);
+    }
+}
+
+/// What a Mission owes that its role and brief did not declare, read from what it did: its own
+/// branch when its safe house reported changes, the base of a merge its report names, a comment
+/// when a tracker item is linked, and each file its report names. The ones already declared are
+/// left to `declared`.
+fn derive(
+    state: &DaemonState,
+    mission: &Mission,
+    run: &str,
+    claims: &Claims,
+    declared: &[Deliverable],
+) -> Vec<Deliverable> {
+    let mut owed = Vec::new();
+    let made_commits = state
+        .intake
+        .run(run)
+        .ok()
+        .flatten()
+        .and_then(|record| record.result.and_then(|result| result.changes))
+        .is_some_and(|changes| changes > 0);
+    if made_commits
+        && mission
+            .safe_house
+            .as_ref()
+            .is_some_and(|house| house.branch.is_some())
+    {
+        owed.push(Deliverable::new(DeliverableKind::Branch, None));
+    }
+    for base in &claims.merged_into {
+        owed.push(Deliverable::new(
+            DeliverableKind::CommitOn,
+            Some(base.clone()),
+        ));
+    }
+    let linked = state
+        .intake
+        .issue_links(mission.mission_id.as_str())
+        .is_ok_and(|links| links.iter().any(|link| link.state == LinkState::Active));
+    if linked {
+        owed.push(Deliverable::new(DeliverableKind::Comment, None));
+    }
+    for file in &claims.files {
+        owed.push(Deliverable::new(DeliverableKind::File, Some(file.clone())));
+    }
+    let mut kept: Vec<Deliverable> = Vec::new();
+    for deliverable in owed {
+        if !declared.contains(&deliverable) && !kept.contains(&deliverable) {
+            kept.push(deliverable);
+        }
+    }
+    kept
+}
+
+/// Everything a run is to be probed for: what was declared, what the Station derived and what
+/// the report claimed, each once.
+pub(super) fn owed(record: &RunRecord) -> Vec<Deliverable> {
+    let mut all: Vec<Deliverable> = Vec::new();
+    for deliverable in record
+        .deliverables
+        .iter()
+        .chain(&record.derived)
+        .chain(&record.claimed)
+    {
+        if !all.contains(deliverable) {
+            all.push(deliverable.clone());
+        }
+    }
+    all
+}
+
+/// Where a thing a Mission owes came from.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
+#[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
+pub(super) enum Owed {
+    /// Its role or brief declared it.
+    Declared,
+    /// The Station derived it from what the Mission did.
+    Derived,
+    /// The Run's report claimed it.
+    Claimed,
+}
+
+/// What the latest fresh look at a deliverable says.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
+#[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
+pub(super) enum Status {
+    /// It is there.
+    Found,
+    /// The place it should be was read, and it is not there.
+    Missing,
+    /// The look could not be made or failed, so nothing is known: not a missing deliverable.
+    Unknown,
+    /// No look has been made for this Run yet.
+    NotRead,
+}
+
+/// One thing a Mission owes and what the Station found of it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(super) struct Finding {
+    pub(super) deliverable: String,
+    pub(super) from: Owed,
+    pub(super) status: Status,
+    pub(super) detail: String,
+}
+
+/// What the Station found of each thing the run owes: the latest look read for this Run. A claim
+/// the evidence does not bear out is `missing`, by name; one that could not be looked at is
+/// `unknown`, and is looked at again.
+pub(super) fn findings(record: &RunRecord) -> Vec<Finding> {
+    let mut found: Vec<Finding> = Vec::new();
+    for (from, list) in [
+        (Owed::Declared, &record.deliverables),
+        (Owed::Derived, &record.derived),
+        (Owed::Claimed, &record.claimed),
+    ] {
+        for wanted in list {
+            let latest = record.evidence.iter().rev().find(|look| {
+                &look.deliverable == wanted && look.freshness(record).counts(wanted.accepts_prior)
+            });
+            let (status, detail) = match latest {
+                None => (Status::NotRead, String::new()),
+                Some(look) => (
+                    match look.result {
+                        ProbeResult::Found => Status::Found,
+                        ProbeResult::Missing => Status::Missing,
+                        ProbeResult::Failed | ProbeResult::Unprobed => Status::Unknown,
+                    },
+                    look.detail.clone(),
+                ),
+            };
+            found.push(Finding {
+                deliverable: wanted.to_string(),
+                from,
+                status,
+                detail,
+            });
+        }
+    }
+    found
+}
+
+/// Probes the run's deliverables on a thread of its own, so a slow remote never holds up the
+/// Station, and keeps the run marked as being probed until it has said what it found.
+fn probe_in_background(state: &DaemonState, mission_id: &str, run: &str) {
+    if !claim_probe(run) {
+        return;
+    }
+    let (worker, mission_id, run) = (state.clone(), mission_id.to_owned(), run.to_owned());
+    std::thread::spawn(move || {
+        if let Err(error) = probe_and_record(&worker, &mission_id) {
+            tracing::warn!(%error, "Mission {mission_id:?}: its deliverables were not probed");
+        }
+        release_probe(&run);
+    });
+}
+
+/// Looks again at the verifying Missions of this Station whose last look at something could not
+/// be made, after `[probes] retry_after`: a remote that did not answer or a tracker with no
+/// credential says nothing about the work, so it is asked again and never taken for missing.
+pub(super) fn retry_unknown_probes(state: &DaemonState) {
+    if !takes_up(state, "probe-on-entry") {
+        return;
+    }
+    let after = state.station.limits().probes.retry_after.0.as_secs_f64();
+    let now = state.clock.now() as f64;
+    let verifying: Vec<String> = state
+        .missions
+        .lock()
+        .map(|missions| {
+            missions
+                .list()
+                .into_iter()
+                .filter(|mission| mission.state == MissionState::Verifying)
+                .map(|mission| mission.mission_id.to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    for mission_id in verifying {
+        let Some(hold) = run_hold(state, &mission_id) else {
+            continue;
+        };
+        let Some(record) = state.intake.run(&hold.id).ok().flatten() else {
+            continue;
+        };
+        if needs_retry(&record, now, after) {
+            probe_in_background(state, &mission_id, &hold.id);
+        }
+    }
+}
+
+/// Whether a Run still awaiting a decision has a look that failed at least `after` seconds before
+/// `now`: nothing is known of it, so it is looked at again.
+fn needs_retry(record: &RunRecord, now: f64, after: f64) -> bool {
+    // The latest look at each thing owed, when that look failed.
+    let failed_at = owed(record)
+        .iter()
+        .filter_map(|wanted| {
+            record
+                .evidence
+                .iter()
+                .rev()
+                .find(|look| {
+                    &look.deliverable == wanted
+                        && look.freshness(record).counts(wanted.accepts_prior)
+                })
+                .filter(|look| look.result == ProbeResult::Failed)
+                .map(|look| look.at)
+        })
+        .fold(None, |latest: Option<f64>, at| {
+            Some(latest.map_or(at, |held| held.max(at)))
+        });
+    record.verdict.is_none() && failed_at.is_some_and(|at| now - at >= after)
 }
 
 fn declared_by(state: &DaemonState, mission_id: &str) -> Result<Vec<Deliverable>, String> {
@@ -369,7 +680,7 @@ fn probe_run(
         .run(&hold.id)
         .map_err(|error| error.to_string())?
         .ok_or("the Run record is gone")?;
-    let evidence = probe(state, &mission, &record.deliverables)?;
+    let evidence = probe(state, &mission, &owed(&record))?;
     let found = evidence.len();
     let readback = evidence.clone();
     let update = RunUpdate::default().evidence(evidence).probed();
@@ -378,7 +689,50 @@ fn probe_run(
         .update_run(&hold.id, &state.station_id, hold.fence, update)
         .map_err(|error| error.to_string())?;
     report_readback(state, &mission, &hold.id, &readback);
+    note_missing_claims(state, &mission, &record, &readback);
     Ok(found)
+}
+
+/// Puts each claim of the Run's report that a look found missing on the Operation's timeline,
+/// by name, the first time it is found so. A claim that could not be looked at is not noted: it
+/// is looked at again.
+fn note_missing_claims(
+    state: &DaemonState,
+    mission: &Mission,
+    record: &RunRecord,
+    now: &[Evidence],
+) {
+    let Some(operation) = mission.operation_id.as_deref() else {
+        return;
+    };
+    for look in now.iter().filter(|look| {
+        look.result == ProbeResult::Missing
+            && record.claimed.contains(&look.deliverable)
+            && !record.deliverables.contains(&look.deliverable)
+    }) {
+        let noted_before = record.evidence.iter().rev().find(|earlier| {
+            earlier.deliverable == look.deliverable
+                && earlier
+                    .freshness(record)
+                    .counts(look.deliverable.accepts_prior)
+        });
+        if noted_before.is_some_and(|earlier| earlier.result == ProbeResult::Missing) {
+            continue;
+        }
+        let said: String = format!("{}: {}", look.deliverable, look.detail)
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(500)
+            .collect();
+        let event = TimelineEvent::new("verify", "claim-missing", operation, look.at.max(1.0))
+            .mission(mission.mission_id.to_string())
+            .run(record.id.clone())
+            .actor(format!("station:{}", state.station_id))
+            .detail(TimelineDetailKey::Reason, said);
+        if let Err(error) = state.intake.record_event(&event) {
+            tracing::warn!(%error, "Mission {:?}: a missing claim was not noted", mission.mission_id);
+        }
+    }
 }
 
 /// Keeps a probe's failure on the Run as evidence of the first deliverable it was to read and
@@ -389,7 +743,7 @@ fn record_failed_probe(state: &DaemonState, mission_id: &str, hold: &RunHold, wh
         .run(&hold.id)
         .ok()
         .flatten()
-        .and_then(|record| record.deliverables.first().cloned())
+        .and_then(|record| owed(&record).first().cloned())
         .or_else(|| Deliverable::parse("branch").ok());
     let Some(deliverable) = deliverable else {
         return;
@@ -495,25 +849,7 @@ pub(super) fn answer_probe_requests(state: &DaemonState) {
         if !asked {
             continue;
         }
-        let claimed = PROBING.lock().is_ok_and(|mut running| {
-            let fresh = !running.contains(&hold.id);
-            if fresh {
-                running.push(hold.id.clone());
-            }
-            fresh
-        });
-        if !claimed {
-            continue;
-        }
-        let worker = state.clone();
-        std::thread::spawn(move || {
-            if let Err(error) = probe_and_record(&worker, &mission_id) {
-                tracing::warn!(%error, "Mission {mission_id:?}: its deliverables were not probed");
-            }
-            if let Ok(mut running) = PROBING.lock() {
-                running.retain(|id| *id != hold.id);
-            }
-        });
+        probe_in_background(state, &mission_id, &hold.id);
     }
 }
 
@@ -1010,6 +1346,549 @@ mod tests {
             VERIFYING_EVENT
         );
         assert_eq!(verify_done(&state, &owing, event("failed")).kind, "failed");
+        stop(&state);
+    }
+}
+
+/// What a Mission owes by default: probes at entry, derived deliverables, the claims of its
+/// report against the evidence, M for what no Operation charge covers, and where each stops.
+#[cfg(all(test, feature = "cables-mcp"))]
+mod by_default {
+    use std::path::Path;
+    use std::process::Command;
+    use std::sync::Arc;
+
+    use super::super::charges::decide::DecisionDesk;
+    use super::super::tests::{
+        start_mission_by_id, test_state, wait_for_state, wait_for_verifying,
+    };
+    use super::*;
+    use crate::directorates::m::identity::MissionId;
+    use crate::directorates::m::policies::{PoliciesRecord, PolicyLayers};
+    use crate::directorates::m::roster::Roster;
+    use crate::directorates::registry::runs::FinalReport;
+
+    const AGENTS: &str = "[role.plain]\npurpose = \"Writes\"\npolicy = \"Write it.\"\n\
+         [role.shipper]\npurpose = \"Ships\"\npolicy = \"Ship it.\"\n\
+         deliverables = [\"file:out.txt\"]\n\
+         [agent.007]\nhandler = \"mock-verdict\"\nmodel = \"clear\"\n\
+         roles = [\"plain\", \"shipper\"]\nclearance = \"field\"\n\
+         [agent.chief]\nhandler = \"mock-recorder\"\nclearance = \"00\"\n\
+         [agent.ghost]\nhandler = \"no-such-handler\"\nclearance = \"00\"\n";
+
+    fn station(root: &Path, charges: &str, profile: &str) -> DaemonState {
+        let mut state = test_state(root, "clearance = \"00\"\n", AGENTS);
+        if !charges.is_empty() {
+            std::fs::write(root.join("charges.toml"), charges).unwrap();
+            state.roster = Arc::new(Roster::read_dir(root).unwrap());
+        }
+        state.config.use_policy(
+            PolicyLayers::fresh()
+                .unwrap()
+                .with_record(PoliciesRecord {
+                    using: profile.to_owned(),
+                    ..PoliciesRecord::default()
+                })
+                .unwrap()
+                .effective()
+                .unwrap(),
+        );
+        state
+    }
+
+    const OPERATION_CHARGE: &str =
+        "[charge.\"operation:G\"]\nagent = \"chief\"\nwake_every = \"none\"\n";
+    const M_CHARGE: &str = "[charge.m]\nagent = \"chief\"\nwake_every = \"none\"\n";
+
+    fn create(
+        state: &DaemonState,
+        name: &str,
+        operation: Option<&str>,
+        role: Option<&str>,
+    ) -> String {
+        let id = format!("by-default-{name}-{}", std::process::id());
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .create(
+                MissionId::try_new(&id).unwrap(),
+                operation.map(str::to_owned),
+                "do the work".to_owned(),
+                Some("007".to_owned()),
+                role.map(str::to_owned),
+            )
+            .unwrap();
+        id
+    }
+
+    fn git(dir: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {output:?}");
+    }
+
+    /// The Operation's checkout with a pushed `main` on a bare `origin`, made once the Mission's
+    /// Run is done.
+    fn remote(root: &Path) {
+        let (bare, work) = (root.join("origin.git"), root.join("checkout"));
+        std::fs::create_dir_all(&bare).unwrap();
+        git(&bare, &["init", "--bare", "--initial-branch=main"]);
+        git(&work, &["init", "--initial-branch=main"]);
+        git(&work, &["remote", "add", "origin", bare.to_str().unwrap()]);
+        std::fs::write(work.join("a.txt"), "one").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-m", "one"]);
+        git(&work, &["push", "origin", "main"]);
+    }
+
+    fn latest(state: &DaemonState, mission: &str) -> RunRecord {
+        state.intake.latest_run(mission).unwrap().unwrap()
+    }
+
+    /// Waits until no probe of the Mission's run is running.
+    async fn idle(state: &DaemonState, mission: &str) {
+        let run = run_hold(state, mission).unwrap().id;
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while is_probing(&run) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the probe ended");
+    }
+
+    async fn verifying(state: &DaemonState, mission: &str) {
+        start_mission_by_id(state, mission).await;
+        wait_for_verifying(state, mission).await;
+        idle(state, mission).await;
+    }
+
+    /// Files `text` as the Run's report and reads the Mission's deliverables and claims again,
+    /// as the Station does when it goes `verifying`.
+    async fn reported(state: &DaemonState, mission: &str, text: &str) {
+        let hold = run_hold(state, mission).unwrap();
+        let report = FinalReport::new(
+            hold.id.clone(),
+            mission,
+            text,
+            state.clock.now() as f64,
+            state.intake.limits().runs.final_report_bytes,
+        );
+        state.intake.file_final_report(&report).unwrap();
+        begin(state, mission);
+        idle(state, mission).await;
+    }
+
+    fn operation_desk(state: &DaemonState) -> DecisionDesk {
+        DecisionDesk::new(
+            state.clone(),
+            "G".to_owned(),
+            "chief".to_owned(),
+            "k".to_owned(),
+        )
+    }
+
+    fn m_desk(state: &DaemonState) -> DecisionDesk {
+        DecisionDesk::for_m(state.clone(), "chief".to_owned(), "k-m".to_owned())
+    }
+
+    fn status_of(record: &RunRecord, from: Owed, wanted: &str) -> Status {
+        findings(record)
+            .into_iter()
+            .find(|found| found.from == from && found.deliverable == wanted)
+            .unwrap_or_else(|| panic!("no finding for {wanted}: {:?}", findings(record)))
+            .status
+    }
+
+    fn stop(state: &DaemonState) {
+        state
+            .stopping
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    #[tokio::test]
+    async fn a_run_that_goes_verifying_is_probed_with_no_one_asking() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), "", "default");
+        let mission = create(&state, "entry", Some("G"), Some("shipper"));
+        verifying(&state, &mission).await;
+        let record = latest(&state, &mission);
+        assert_eq!(record.probe_requested, None, "nobody asked");
+        let looked: Vec<_> = record
+            .evidence
+            .iter()
+            .map(|look| look.deliverable.to_string())
+            .collect();
+        assert_eq!(looked, ["file:out.txt"], "{:?}", record.evidence);
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn the_attended_profile_probes_nothing_until_asked() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), "", "attended");
+        let mission = create(&state, "attended-entry", Some("G"), Some("shipper"));
+        verifying(&state, &mission).await;
+        assert!(latest(&state, &mission).evidence.is_empty());
+        reported(
+            &state,
+            &mission,
+            "I pushed `somewhere` and wrote `out.txt`.",
+        )
+        .await;
+        let record = latest(&state, &mission);
+        assert!(
+            record.claimed.is_empty() && record.derived.is_empty() && record.evidence.is_empty()
+        );
+        stop(&state);
+    }
+
+    #[test]
+    fn the_profiles_accept_what_the_station_takes_up_by_itself() {
+        for (profile, accepted) in [("default", true), ("open", true), ("attended", false)] {
+            let layers = PolicyLayers::fresh()
+                .unwrap()
+                .with_record(PoliciesRecord {
+                    using: profile.to_owned(),
+                    ..PoliciesRecord::default()
+                })
+                .unwrap()
+                .effective()
+                .unwrap();
+            for what in [
+                "probe-on-entry",
+                "derived-deliverables",
+                "claims",
+                "unowned",
+            ] {
+                assert_eq!(
+                    layers.accepts_verification(what),
+                    accepted,
+                    "{profile} {what}"
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_claimed_branch_the_remote_lacks_is_missing_by_name_and_done_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), OPERATION_CHARGE, "default");
+        let mission = create(&state, "ghost", Some("G"), Some("plain"));
+        verifying(&state, &mission).await;
+        remote(root.path());
+        reported(&state, &mission, "Done. I pushed `ghost-branch` to origin.").await;
+        let record = latest(&state, &mission);
+        assert_eq!(
+            record
+                .claimed
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>(),
+            ["branch:ghost-branch"]
+        );
+        assert_eq!(
+            status_of(&record, Owed::Claimed, "branch:ghost-branch"),
+            Status::Missing
+        );
+        let desk = operation_desk(&state);
+        let refused = desk
+            .decide(&mission, "done", "looks fine", None)
+            .unwrap_err();
+        assert!(refused.contains("ghost-branch"), "{refused}");
+        // The timeline names the branch, with no one's word for it.
+        let events = state.intake.timeline_events("G").unwrap();
+        assert!(
+            events.iter().any(|event| event.action == "claim-missing"
+                && event
+                    .detail
+                    .iter()
+                    .any(|(_, said)| said.contains("ghost-branch"))),
+            "{events:?}"
+        );
+        // The charge redispatches it, naming the branch, with no person.
+        desk.decide(
+            &mission,
+            "redispatch",
+            "ghost-branch is not on the remote",
+            Some("Push ghost-branch."),
+        )
+        .unwrap();
+        super::super::verdicts::settle_held(&state);
+        wait_for_state(&state, &mission, MissionState::Queued).await;
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn a_claim_the_evidence_bears_out_lets_the_charge_decide_done() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), OPERATION_CHARGE, "default");
+        let mission = create(&state, "honest", Some("G"), Some("plain"));
+        verifying(&state, &mission).await;
+        remote(root.path());
+        let work = root.path().join("checkout");
+        git(&work, &["branch", "real-branch"]);
+        git(&work, &["push", "origin", "real-branch"]);
+        reported(&state, &mission, "I pushed `real-branch`.").await;
+        assert_eq!(
+            status_of(
+                &latest(&state, &mission),
+                Owed::Claimed,
+                "branch:real-branch"
+            ),
+            Status::Found
+        );
+        operation_desk(&state)
+            .decide(&mission, "done", "the branch is there", None)
+            .unwrap();
+        super::super::verdicts::settle_held(&state);
+        wait_for_state(&state, &mission, MissionState::Done).await;
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn a_probe_that_cannot_run_is_unknown_never_missing_and_is_asked_again() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), OPERATION_CHARGE, "default");
+        let mission = create(&state, "unreachable", Some("G"), Some("plain"));
+        verifying(&state, &mission).await;
+        remote(root.path());
+        // The remote no longer answers.
+        git(
+            &root.path().join("checkout"),
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                root.path().join("gone.git").to_str().unwrap(),
+            ],
+        );
+        reported(&state, &mission, "I pushed `some-branch`.").await;
+        let record = latest(&state, &mission);
+        assert_eq!(
+            status_of(&record, Owed::Claimed, "branch:some-branch"),
+            Status::Unknown
+        );
+        // Nothing is noted as missing, and the claim does not hold a `done`.
+        assert!(
+            !state
+                .intake
+                .timeline_events("G")
+                .unwrap()
+                .iter()
+                .any(|event| event.action == "claim-missing")
+        );
+        assert!(needs_retry(
+            &record,
+            record.evidence.last().unwrap().at + 120.0,
+            60.0
+        ));
+        assert!(!needs_retry(
+            &record,
+            record.evidence.last().unwrap().at + 10.0,
+            60.0
+        ));
+        operation_desk(&state)
+            .decide(&mission, "done", "the work is in the report", None)
+            .unwrap();
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn the_things_a_mission_did_are_derived_apart_from_what_was_declared() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), OPERATION_CHARGE, "default");
+        let mission = create(&state, "derive", Some("G"), Some("shipper"));
+        verifying(&state, &mission).await;
+        reported(
+            &state,
+            &mission,
+            "Merged `topic` into main. I wrote `docs/note.md` and `out.txt`.",
+        )
+        .await;
+        let record = latest(&state, &mission);
+        let words = |list: &[Deliverable]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(words(&record.deliverables), ["file:out.txt"]);
+        // `out.txt` is declared already, so it is not derived again.
+        assert_eq!(
+            words(&record.derived),
+            ["commit_on:main", "file:docs/note.md"]
+        );
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn a_mission_with_no_operation_is_verified_by_m_and_settles_done_as_before_under_attended()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), M_CHARGE, "default");
+        let free = create(&state, "free", None, None);
+        verifying(&state, &free).await;
+        m_desk(&state)
+            .decide(&free, "done", "nothing to check", None)
+            .unwrap();
+        super::super::verdicts::settle_held(&state);
+        wait_for_state(&state, &free, MissionState::Done).await;
+        stop(&state);
+
+        let attended = tempfile::tempdir().unwrap();
+        let state = station(attended.path(), M_CHARGE, "attended");
+        let free = create(&state, "free-attended", None, None);
+        start_mission_by_id(&state, &free).await;
+        wait_for_state(&state, &free, MissionState::Done).await;
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn m_decides_an_operations_mission_only_while_its_charge_is_missing_or_cannot_be_started()
+    {
+        let both = format!("{OPERATION_CHARGE}{M_CHARGE}stuck_verifying_after = 0\n");
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), &both, "default");
+        let covered = create(&state, "covered", Some("G"), Some("plain"));
+        verifying(&state, &covered).await;
+        let refused = m_desk(&state)
+            .decide(&covered, "done", "ok", None)
+            .unwrap_err();
+        assert!(refused.contains("covers this Mission"), "{refused}");
+        stop(&state);
+
+        // Its Agent cannot be started: M decides once the Mission has waited its time.
+        let ghost = tempfile::tempdir().unwrap();
+        let charges = "[charge.\"operation:G\"]\nagent = \"ghost\"\nwake_every = \"none\"\n[charge.m]\nagent = \"chief\"\nwake_every = \"none\"\nstuck_verifying_after = 600\n";
+        let state = station(ghost.path(), charges, "default");
+        let orphan = create(&state, "orphan", Some("G"), Some("plain"));
+        verifying(&state, &orphan).await;
+        let early = m_desk(&state)
+            .decide(&orphan, "done", "ok", None)
+            .unwrap_err();
+        assert!(early.contains("stuck_verifying_after"), "{early}");
+        stop(&state);
+
+        let waited = tempfile::tempdir().unwrap();
+        let charges = "[charge.\"operation:G\"]\nagent = \"ghost\"\nwake_every = \"none\"\n[charge.m]\nagent = \"chief\"\nwake_every = \"none\"\nstuck_verifying_after = 0\n";
+        let state = station(waited.path(), charges, "default");
+        let orphan = create(&state, "orphan-waited", Some("G"), Some("plain"));
+        verifying(&state, &orphan).await;
+        m_desk(&state)
+            .decide(&orphan, "done", "its charge cannot run", None)
+            .unwrap();
+        let by = latest(&state, &orphan).verdict.unwrap().by;
+        assert_eq!(by, "charge:m");
+        stop(&state);
+
+        // Under attended, M acts as it always did.
+        let attended = tempfile::tempdir().unwrap();
+        let state = station(attended.path(), &both, "attended");
+        let covered = create(&state, "covered-attended", Some("G"), Some("plain"));
+        verifying(&state, &covered).await;
+        m_desk(&state).decide(&covered, "done", "ok", None).unwrap();
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn two_deciders_at_once_give_one_decision() {
+        let charges = "[charge.\"operation:G\"]\nagent = \"chief\"\nwake_every = \"none\"\n[charge.m]\nagent = \"chief\"\nwake_every = \"none\"\nstuck_verifying_after = 0\n";
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), charges, "attended");
+        let mission = create(&state, "race", Some("G"), Some("plain"));
+        verifying(&state, &mission).await;
+        let (a, b) = (operation_desk(&state), m_desk(&state));
+        let (one, two) = (mission.clone(), mission.clone());
+        let first = std::thread::spawn(move || a.decide(&one, "done", "by the Operation", None));
+        let second = std::thread::spawn(move || b.decide(&two, "failed", "by M", None));
+        let answers = [first.join().unwrap(), second.join().unwrap()];
+        assert_eq!(
+            answers.iter().filter(|answer| answer.is_ok()).count(),
+            1,
+            "{answers:?}"
+        );
+        let by = latest(&state, &mission).verdict.unwrap().by;
+        assert!(by == "charge:operation:G" || by == "charge:m", "{by}");
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn a_mission_sent_back_for_a_claim_goes_up_to_m_and_then_to_a_person_not_round_for_ever()
+    {
+        let charges = "[charge.\"operation:G\"]\nagent = \"chief\"\nwake_every = \"none\"\nmax_redispatches = 1\n[charge.m]\nagent = \"chief\"\nwake_every = \"none\"\nmax_redispatches = 1\n";
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), charges, "default");
+        let mission = create(&state, "loop", Some("G"), Some("plain"));
+        verifying(&state, &mission).await;
+
+        // The Operation's charge redispatches once, and the next run is verifying again.
+        operation_desk(&state)
+            .decide(
+                &mission,
+                "redispatch",
+                "ghost is missing",
+                Some("Push ghost."),
+            )
+            .unwrap();
+        super::super::verdicts::settle_held(&state);
+        wait_for_state(&state, &mission, MissionState::Queued).await;
+        super::super::schedule_queued_once(&state).await;
+        wait_for_verifying(&state, &mission).await;
+        assert_eq!(latest(&state, &mission).number, 2);
+
+        // The second is refused: it has gone to M, which may now decide it.
+        let gone = operation_desk(&state)
+            .decide(
+                &mission,
+                "redispatch",
+                "ghost is still missing",
+                Some("Push."),
+            )
+            .unwrap_err();
+        assert!(gone.contains("gone to M's charge"), "{gone}");
+        m_desk(&state)
+            .decide(
+                &mission,
+                "redispatch",
+                "ghost is still missing",
+                Some("Push ghost."),
+            )
+            .unwrap();
+        super::super::verdicts::settle_held(&state);
+        wait_for_state(&state, &mission, MissionState::Queued).await;
+        super::super::schedule_queued_once(&state).await;
+        wait_for_verifying(&state, &mission).await;
+        assert_eq!(latest(&state, &mission).number, 3);
+
+        // Run 3: the Operation's charge sends it to M again, and M, past its own limit, to a person.
+        assert!(
+            operation_desk(&state)
+                .decide(&mission, "redispatch", "again", Some("Push."))
+                .is_err()
+        );
+        let up = m_desk(&state)
+            .decide(&mission, "redispatch", "again", Some("Push."))
+            .unwrap_err();
+        assert!(up.contains("gone to a person"), "{up}");
+        for desk in [operation_desk(&state), m_desk(&state)] {
+            let waits = desk.decide(&mission, "done", "ok", None).unwrap_err();
+            assert!(waits.contains("a person"), "{waits}");
+        }
+        assert_eq!(
+            state
+                .intake
+                .reports(&crate::directorates::registry::reports::ReportFilter::all())
+                .unwrap()
+                .iter()
+                .filter(|report| report.kind == "verification-limit")
+                .count(),
+            1
+        );
         stop(&state);
     }
 }

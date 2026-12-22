@@ -25,8 +25,8 @@ pub enum DeliverableKind {
     /// `BRANCH@COMMIT` for a commit named outright; without a commit, the Mission's own branch
     /// must be in that branch's history.
     CommitOn,
-    /// A comment on a tracker item the Mission is linked to. The target is text the comment
-    /// carries.
+    /// A comment on a tracker item the Mission is linked to. The target, when given, is text the
+    /// comment carries; without one, any comment will do.
     Comment,
     /// A page or file served over HTTP. The target is its URL.
     Artifact,
@@ -50,10 +50,7 @@ impl DeliverableKind {
 
     /// Whether a deliverable of this kind must name its target.
     const fn needs_target(self) -> bool {
-        matches!(
-            self,
-            Self::CommitOn | Self::Comment | Self::Artifact | Self::File
-        )
+        matches!(self, Self::CommitOn | Self::Artifact | Self::File)
     }
 }
 
@@ -207,6 +204,8 @@ mod tests {
         for text in [
             "branch",
             "branch:fix-1",
+            "comment",
+            "comment:done",
             "commit_on:main@abc",
             "file:a/b.md",
             "approval",
@@ -233,15 +232,7 @@ mod tests {
 
     #[test]
     fn a_malformed_deliverable_is_refused_by_name() {
-        for text in [
-            "",
-            "tag:v1",
-            "branch:",
-            "file",
-            "artifact",
-            "comment",
-            "file:a\nb",
-        ] {
+        for text in ["", "tag:v1", "branch:", "file", "artifact", "file:a\nb"] {
             assert!(Deliverable::parse(text).is_err(), "{text:?}");
         }
         assert!(

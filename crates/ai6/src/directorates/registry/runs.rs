@@ -621,6 +621,16 @@ pub struct RunRecord {
     /// What its Mission was to deliver, when the run ended done and went to be checked.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub deliverables: Vec<Deliverable>,
+    /// What the Station derived the Mission to owe from what it did, apart from what its role and
+    /// brief declared: its own branch when the safe house made commits, the base of a merge the
+    /// report names, a comment where a tracker item is linked, the files the report names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derived: Vec<Deliverable>,
+    /// What the Run's report said it did and the Station can read back: branches pushed, files
+    /// written, comments posted. The report is the Agent's word, so each is a thing to check, never
+    /// an instruction.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub claimed: Vec<Deliverable>,
     /// What the Station's probes found of those, oldest first and bounded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
@@ -1367,6 +1377,8 @@ pub struct RunUpdate {
     account: Option<AccountRef>,
     result: Option<RunResult>,
     deliverables: Option<Vec<Deliverable>>,
+    derived: Option<Vec<Deliverable>>,
+    claimed: Option<Vec<Deliverable>>,
     evidence: Vec<Evidence>,
     probed: bool,
     start: Option<RunStart>,
@@ -1408,6 +1420,18 @@ impl RunUpdate {
     /// Records what the Mission was to deliver, replacing the earlier list.
     pub fn deliverables(mut self, deliverables: Vec<Deliverable>) -> Self {
         self.deliverables = Some(deliverables);
+        self
+    }
+
+    /// Records what the Station derived the Mission to owe, replacing the earlier list.
+    pub fn derived(mut self, derived: Vec<Deliverable>) -> Self {
+        self.derived = Some(derived);
+        self
+    }
+
+    /// Records what the Run's report claimed, replacing the earlier list.
+    pub fn claimed(mut self, claimed: Vec<Deliverable>) -> Self {
+        self.claimed = Some(claimed);
         self
     }
 
@@ -1764,6 +1788,8 @@ pub(super) fn opened(new: NewRun, ttl: Duration, now: f64, term: u64) -> RunReco
         window: new.window,
         verdict: None,
         deliverables: Vec::new(),
+        derived: Vec::new(),
+        claimed: Vec::new(),
         evidence: Vec::new(),
         probe_requested: None,
         comments_through: new.comments_through,
@@ -1892,6 +1918,15 @@ pub(super) fn apply_fenced(
             .len()
             .saturating_sub(limits.deliverables.or_max());
         record.deliverables = deliverables.into_iter().skip(skip).collect();
+    }
+    for (kept, given) in [
+        (&mut record.derived, update.derived),
+        (&mut record.claimed, update.claimed),
+    ] {
+        if let Some(list) = given {
+            let skip = list.len().saturating_sub(limits.deliverables.or_max());
+            *kept = list.into_iter().skip(skip).collect();
+        }
     }
     if !update.evidence.is_empty() {
         let detail = limits.evidence_detail_chars.or_max();
@@ -2164,12 +2199,31 @@ pub(super) fn validate_verdict(verdict: &MissionVerdict, limits: &RunLimits) -> 
     Ok(())
 }
 
-/// Puts `verdict` on the run that ended done or held; a verdict already there is replaced.
+/// What a decision names as its Operation when the Mission has none.
+pub const NO_OPERATION: &str = "";
+
+/// Whether `by` is a charge: a decision of a charge is one decision, a person's replaces it.
+fn is_charge(by: &str) -> bool {
+    by.starts_with("charge:")
+}
+
+/// Puts `verdict` on the run that ended done or held. A person's verdict replaces any there; a
+/// charge's replaces a person's never and another charge's never, so two charges that decide at
+/// once give one decision: the first.
 pub(super) fn apply_verdict(
     record: &mut RunRecord,
     verdict: MissionVerdict,
 ) -> Result<(), RunError> {
     record.takes_verdict()?;
+    if let Some(held) = &record.verdict
+        && is_charge(&verdict.by)
+        && held.by != verdict.by
+    {
+        return Err(RunError::Io(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} has already decided this Mission", held.by),
+        )));
+    }
     record.verdict = Some(verdict);
     Ok(())
 }
@@ -2295,7 +2349,7 @@ pub fn judged_run(
 ) -> Result<RunRecord, RunError> {
     let records: Vec<RunRecord> = records
         .into_iter()
-        .filter(|record| record.operation.as_deref() == Some(operation))
+        .filter(|record| record.operation.as_deref().unwrap_or(NO_OPERATION) == operation)
         .collect();
     let verifying = latest(records.iter().filter(|r| holds_verification(r)).cloned());
     let target = match named {
@@ -2906,6 +2960,9 @@ mod tests {
         a_verdict_lands_on_the_latest_run_that_ended,
         a_verdict_is_refused_on_an_run_with_no_outcome,
         a_verdict_names_the_run_it_judges_behind_a_newer_lost_attempt,
+        two_charges_that_decide_one_verifying_run_give_one_decision,
+        a_mission_with_no_operation_is_decided_under_no_operation,
+        what_a_run_derived_and_its_report_claimed_is_kept_apart_from_what_was_declared,
         a_probe_and_a_recommendation_name_the_run_they_judge,
         a_word_on_a_run_whose_brief_moved_is_refused,
         an_outcome_is_filed_only_for_a_run_of_the_window_the_brief_is_queued_for,
@@ -3249,6 +3306,88 @@ mod tests {
             .lose_run_at("m-1-2", "Station station-a went dark", NOW + 120.0)
             .unwrap();
         registry
+    }
+
+    fn two_charges_that_decide_one_verifying_run_give_one_decision(store: &dyn Store) {
+        let registry = store.handle();
+        run_in(store, "m-1", 1, "verifying");
+        let said =
+            |by: &str, verdict| MissionVerdict::new(verdict, by, NOW, Some("why".to_owned()));
+        registry
+            .record_verdict(
+                "G",
+                "m-1",
+                &said("charge:operation:G", OutcomeVerdict::Redispatch),
+            )
+            .unwrap();
+        // The other charge's decision is refused, whatever it says; the first stands.
+        let refused =
+            registry.record_verdict("G", "m-1", &said("charge:m", OutcomeVerdict::Confirmed));
+        assert!(
+            matches!(&refused, Err(RunError::Io(error)) if error.kind() == io::ErrorKind::AlreadyExists),
+            "{refused:?}"
+        );
+        // The same charge may change its mind, and a person's word replaces any charge's.
+        registry
+            .record_verdict(
+                "G",
+                "m-1",
+                &said("charge:operation:G", OutcomeVerdict::Confirmed),
+            )
+            .unwrap();
+        let judged = registry
+            .record_verdict("G", "m-1", &said("person-1", OutcomeVerdict::Disputed))
+            .unwrap();
+        assert_eq!(judged.verdict.unwrap().by, "person-1");
+    }
+
+    fn a_mission_with_no_operation_is_decided_under_no_operation(store: &dyn Store) {
+        let registry = store.handle();
+        let new = NewRun::builder("free-1", "free", "station-a").build();
+        let opened = registry.open_run_at(new, TTL, NOW).unwrap();
+        registry
+            .write_fenced(
+                &opened.id,
+                "station-a",
+                opened.fence,
+                NOW,
+                None,
+                RunUpdate::default().result(RunResult::new("verifying")),
+            )
+            .unwrap();
+        let verdict = MissionVerdict::new(OutcomeVerdict::Confirmed, "charge:m", NOW, None);
+        // A named Operation does not own it.
+        assert!(registry.record_verdict("G", "free", &verdict).is_err());
+        let judged = registry
+            .record_verdict(NO_OPERATION, "free", &verdict)
+            .unwrap();
+        assert_eq!(judged.verdict.unwrap().by, "charge:m");
+    }
+
+    fn what_a_run_derived_and_its_report_claimed_is_kept_apart_from_what_was_declared(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        let opened = run_in(store, "m-1", 1, "verifying");
+        let parse = |text: &str| Deliverable::parse(text).unwrap();
+        registry
+            .write_fenced(
+                &opened.id,
+                "station-a",
+                opened.fence,
+                NOW,
+                None,
+                RunUpdate::default()
+                    .deliverables(vec![parse("file:a.txt")])
+                    .derived(vec![parse("branch"), parse("comment")])
+                    .claimed(vec![parse("branch:feature-x")]),
+            )
+            .unwrap();
+        let kept = registry.run(&opened.id).unwrap().unwrap();
+        let words = |list: &[Deliverable]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(words(&kept.deliverables), ["file:a.txt"]);
+        assert_eq!(words(&kept.derived), ["branch", "comment"]);
+        assert_eq!(words(&kept.claimed), ["branch:feature-x"]);
     }
 
     fn a_verdict_names_the_run_it_judges_behind_a_newer_lost_attempt(store: &dyn Store) {

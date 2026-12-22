@@ -2134,6 +2134,17 @@ impl EffectivePolicy {
         }
     }
 
+    /// Whether the effective policy accepts the Station taking up `what` by itself when a Mission
+    /// enters `verifying` (`facts.charge.verifies`): `probe-on-entry`, `derived-deliverables`,
+    /// `claims` or `unowned`. A profile that asks for a person in each case answers no, and the
+    /// Station then does only what it did before.
+    #[must_use]
+    pub fn accepts_verification(&self, what: &str) -> bool {
+        let mut facts = facts::StationFacts::default();
+        facts.charge.verifies = vec![what.to_owned()];
+        self.judge_moment("charge.verifies", &facts).is_none()
+    }
+
     /// Moment check: a runner of another build than this Station's own, on the same wire
     /// (`facts.runner.other_build`). `what` names the runner and the Station's build. The shipped
     /// `default` reports it; a profile that refuses it makes the answer an error.

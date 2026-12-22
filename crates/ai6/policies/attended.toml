@@ -3,6 +3,7 @@ description = "Today's stricter choices, for a person who wants to be asked: the
 
 [rules.facts]
 "assistant.beside_local_missions" = { expect = "equal", value = "false", on_unmet = "refuse", note = "Missions' Agents run on this Station's own host as the same OS user and can read her tokens and act as the person she serves" }
+"charge.verifies" = { expect = "items_equal", values = [], note = "the Station probes a Mission's deliverables when it enters verifying, derives deliverables, reads its report's claims against the evidence and has M verify what no Operation charge covers, where this profile leaves the checking to a person who asks for it" }
 
 [rules.operation]
 "green_ink.charge_decides" = { expect = "items_equal", values = [], note = "an Operation's charge decides these kinds of green ink step without a person, where this profile has every request wait for one" }

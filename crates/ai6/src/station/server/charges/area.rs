@@ -510,7 +510,7 @@ fn gap_since(
 }
 
 /// The charge `scope` as the roster keeps it: its own record, or for a Station the template.
-fn charge_in_force(state: &DaemonState, scope: &str) -> Option<Charge> {
+pub(super) fn charge_in_force(state: &DaemonState, scope: &str) -> Option<Charge> {
     let current = state.current();
     let roster = &current.roster;
     roster.charges().get(scope).cloned().or_else(|| {

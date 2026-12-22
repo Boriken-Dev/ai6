@@ -349,6 +349,7 @@ fn full_example(record: ConfigRecord) -> Value {
             "default_on_expiry": "park",
             "max_reports_per_turn": 5,
             "failing_after": 2,
+            "max_redispatches": 5,
             "max_text_chars": 200
         }),
         ConfigRecord::Compartment => json!({

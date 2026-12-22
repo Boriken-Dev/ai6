@@ -42,6 +42,7 @@ pub(super) mod oversight;
 pub(super) mod settle;
 pub(super) mod triage;
 mod turn;
+pub(super) mod unowned;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -56,7 +57,7 @@ use self::detail::{
     Lane, Retry, RunDetail, Timer, Triage,
 };
 use super::attach::{self, RunPort};
-use super::{DaemonState, StationRole, unix_now};
+use super::{DaemonState, StationRole, unix_now, verification};
 use crate::directorates::m::charges::{
     Charge, ChargeScope, EVERY_STATION_SCOPE, M_SCOPE, STATION_PREFIX,
 };
@@ -1154,6 +1155,9 @@ fn run_detail(state: &DaemonState, record: &RunRecord) -> RunDetail {
         brief,
         final_report: report,
         deliverables: record.deliverables.clone(),
+        derived: record.derived.clone(),
+        claimed: record.claimed.clone(),
+        findings: verification::findings(record),
         evidence: record.evidence.clone(),
         verdict: record.verdict.clone(),
         recommendation: record.recommendation.clone(),
@@ -1651,31 +1655,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         found.extend(stalled_runs(state, live));
         found.extend(failing_writes(state));
     }
-    if let ChargeScope::Operation(operation) = &live.scope {
-        match state.intake.runs() {
-            Ok(runs) => {
-                for run in runs.into_iter().filter(|run| {
-                    run.operation.as_deref() == Some(operation.as_str())
-                        && !run.status.is_closed()
-                        && run
-                            .result
-                            .as_ref()
-                            .is_some_and(|result| result.state == "verifying")
-                }) {
-                    // The final report and the brief are text written outside AI6.
-                    found.push(
-                        ChargeEvent::new(
-                            "verifying",
-                            true,
-                            Detail::Verifying(run_detail(state, &run)),
-                        )
-                        .keyed(format!("verifying:{}", run.id)),
-                    );
-                }
-            }
-            Err(error) => tracing::warn!("charge {}: Run records unreadable: {error}", live.scope),
-        }
-    }
+    found.extend(verifying_runs(state, live));
     found.extend(look_at_area(state, live));
     if let ChargeScope::Operation(operation) = &live.scope {
         if refresh_approvals(state, live, operation) {
@@ -2773,4 +2753,48 @@ mod unacted_words {
             "completed with 2 of its tool calls failing and none answering; the first said: no host"
         );
     }
+}
+
+/// The Missions of the charge's area that wait to be verified and that it is to decide: an
+/// Operation's charge its Operation's, M's charge those no Operation charge covers (a Mission
+/// with no Operation, an Operation's whose charge is missing or cannot be started past
+/// `stuck_verifying_after`, or that its charge sent up). A Mission whose deliverables are being
+/// probed is told once the probe has found what it found, so the charge's first turn has it.
+fn verifying_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
+    let own = match &live.scope {
+        ChargeScope::Operation(operation) => Some(operation.as_str()),
+        ChargeScope::M => None,
+        _ => return Vec::new(),
+    };
+    let runs = match state.intake.runs() {
+        Ok(runs) => runs,
+        Err(error) => {
+            tracing::warn!("charge {}: Run records unreadable: {error}", live.scope);
+            return Vec::new();
+        }
+    };
+    let now = unix_now();
+    runs.into_iter()
+        .filter(|run| {
+            !run.status.is_closed()
+                && run
+                    .result
+                    .as_ref()
+                    .is_some_and(|result| result.state == "verifying")
+                && !verification::is_probing(&run.id)
+        })
+        .filter(|run| match own {
+            Some(operation) => run.operation.as_deref() == Some(operation),
+            None => unowned::for_m(state, run, now),
+        })
+        .map(|run| {
+            // The final report and the brief are text written outside AI6.
+            ChargeEvent::new(
+                "verifying",
+                true,
+                Detail::Verifying(run_detail(state, &run)),
+            )
+            .keyed(format!("verifying:{}", run.id))
+        })
+        .collect()
 }
