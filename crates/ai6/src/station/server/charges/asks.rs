@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+// typed-boundary: free-form ACP's rawInput is the harness's own tool input, with no schema
 use serde_json::Value;
 
 use super::super::DaemonState;
@@ -106,9 +107,11 @@ impl Asked {
 }
 
 /// The path a file tool's input names.
+// typed-boundary: free-form ACP's rawInput is the harness's own tool input, with no schema
 fn path_of(input: &Value) -> Option<String> {
     ["file_path", "path", "notebook_path"]
         .iter()
+        // typed-boundary: free-form ACP's rawInput is the harness's own tool input, with no schema
         .find_map(|key| input.get(key).and_then(Value::as_str))
         .map(str::to_owned)
 }

@@ -416,11 +416,7 @@ impl AreaDesk {
             subject: Some(format!("{KIND}|{}|{station}", ReportScope::M)),
             condition: None,
         };
-        let filed = self.notify(notice, None)?;
-        serde_json::from_str::<serde_json::Value>(&filed)
-            .ok()
-            .and_then(|value| value["id"].as_str().map(str::to_owned))
-            .ok_or_else(|| "the Report was filed, but its ID was not read".to_owned())
+        Ok(self.place_notice(notice, None)?.id)
     }
 }
 

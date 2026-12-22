@@ -1065,9 +1065,26 @@ impl AreaDesk {
         notice: Notice,
         run: Option<String>,
     ) -> Result<String, String> {
+        let placed = self.place_notice(notice, run)?;
+        reply(&Noticed {
+            filed: !placed.updated,
+            updated: placed.updated,
+            id: &placed.id,
+            scope: placed.scope.clone(),
+            occurrences: placed.occurrences,
+            subject: &placed.subject,
+        })
+    }
+
+    /// As [`Self::notify`], answering with the Report it filed or updated.
+    pub(in crate::station::server) fn place_notice(
+        &self,
+        notice: Notice,
+        run: Option<String>,
+    ) -> Result<notice::Placed, String> {
         self.admit()?;
         let scope = self.scope.to_string();
-        let placed = notice::place(
+        notice::place(
             &self.state,
             self.report_scope(),
             ReportFiler::Charge {
@@ -1087,15 +1104,7 @@ impl AreaDesk {
                     id,
                 )
             },
-        )?;
-        reply(&Noticed {
-            filed: !placed.updated,
-            updated: placed.updated,
-            id: &placed.id,
-            scope: placed.scope.clone(),
-            occurrences: placed.occurrences,
-            subject: &placed.subject,
-        })
+        )
     }
 
     /// The Report scope the charge files its notices in.
