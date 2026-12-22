@@ -892,6 +892,51 @@ impl Default for UnexSecretPromptLimits {
     }
 }
 
+/// The fewest frames of a stream that `[relay] frames_rows` may be written as.
+pub const FRAMES_ROWS_LEAST: u64 = 16;
+
+/// The most frames of a stream that `[relay] frames_rows` may be written as: a gateway holds that
+/// many for each stream it watches.
+pub const FRAMES_ROWS_MOST: u64 = 65_536;
+
+/// `[relay] frames_rows`: a whole number from [`FRAMES_ROWS_LEAST`] to [`FRAMES_ROWS_MOST`] in the
+/// record's schema, so a write outside it is refused naming the bound. A read takes the number as
+/// stored, whatever it is: a record an earlier build wrote with another one still reads, and the
+/// gateway still starts.
+mod frames_rows {
+    use coqui_builder::describe::LeafError;
+    use guatiao::schema::KindBuilder;
+    use guatiao::{Alloc, FromValue, MapError, ToValue, Value, ValueError};
+
+    pub(super) const TYPE: &str = "u64";
+
+    pub(super) fn to_value_in(value: &u64, alloc: Alloc) -> Result<Value, ValueError> {
+        value.to_value_in(alloc)
+    }
+
+    pub(super) fn from_value(value: &Value) -> Result<u64, MapError> {
+        u64::from_value(value)
+    }
+
+    pub(super) fn kind(alloc: Alloc) -> KindBuilder {
+        KindBuilder::int_bounds_in(
+            alloc,
+            i64::try_from(super::FRAMES_ROWS_LEAST).ok(),
+            i64::try_from(super::FRAMES_ROWS_MOST).ok(),
+        )
+    }
+
+    pub(super) fn to_text(value: &u64) -> String {
+        value.to_string()
+    }
+
+    pub(super) fn from_text(text: &str) -> Result<u64, LeafError> {
+        text.trim()
+            .parse()
+            .map_err(|_| LeafError::Invalid { type_name: TYPE })
+    }
+}
+
 /// `[relay]`: how the gateways that share a Registry send each other mail and frames through it.
 ///
 /// Every key but `mail_ttl` paces the relay or bounds what one gateway holds for it, so none of
@@ -941,9 +986,10 @@ pub struct UnexRelayLimits {
     #[map(default = UnexRelayLimits::default().frames_flush)]
     pub frames_flush: Seconds,
     /// Frames the Registry keeps of one stream, and a gateway keeps to write when another starts
-    /// to watch, at least 1.
+    /// to watch, from 16 to 65,536 when written. A number an earlier build stored outside that
+    /// still reads: the gateway starts, says so, and holds a watcher's buffer to those bounds.
     #[schema(title = "Frames kept per stream")]
-    #[map(default = UnexRelayLimits::default().frames_rows)]
+    #[map(with = frames_rows, default = UnexRelayLimits::default().frames_rows)]
     pub frames_rows: u64,
     /// Bytes of frames kept of one stream, in the Registry and in the gateway, at least 1.
     #[schema(title = "Frame bytes kept per stream", format = "bytes")]
@@ -1027,6 +1073,22 @@ impl Default for UnexMovedCredentialLimits {
 }
 
 impl UnexRelayLimits {
+    /// Checks what a write of the record may hold that a stored one may not have been held to:
+    /// `frames_rows` within [`FRAMES_ROWS_LEAST`] and [`FRAMES_ROWS_MOST`].
+    ///
+    /// # Errors
+    ///
+    /// Names the key and the bounds.
+    pub fn check_written(&self) -> Result<(), String> {
+        if (FRAMES_ROWS_LEAST..=FRAMES_ROWS_MOST).contains(&self.frames_rows) {
+            return Ok(());
+        }
+        Err(format!(
+            "relay.frames_rows is {}: a write takes {FRAMES_ROWS_LEAST} to {FRAMES_ROWS_MOST}",
+            self.frames_rows
+        ))
+    }
+
     /// Checks what cannot work: a zero where nothing could pass or fit, a zero pace, a presence that
     /// lapses before it is renewed.
     ///

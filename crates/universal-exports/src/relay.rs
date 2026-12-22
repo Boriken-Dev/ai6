@@ -696,6 +696,30 @@ pub(crate) fn unix_now() -> f64 {
         .map_or(0.0, |elapsed| elapsed.as_secs_f64())
 }
 
+/// How many frames a watcher may fall behind before it misses one: `[relay] frames_rows`, within
+/// what a write of it accepts. The buffer is made whole when a watch starts, so a larger number an
+/// earlier build stored would take its memory for every stream watched; `frames_rows_notice` says
+/// what is used instead.
+fn watch_slots(frames_rows: u64) -> usize {
+    use ai6::directorates::m::unex_limits::{FRAMES_ROWS_LEAST, FRAMES_ROWS_MOST};
+    usize::try_from(frames_rows.clamp(FRAMES_ROWS_LEAST, FRAMES_ROWS_MOST)).unwrap_or(usize::MAX)
+}
+
+/// What a person is told when the `[relay] frames_rows` in force is one a write would refuse, so
+/// an earlier build stored it: what it still does, and what a watcher's buffer holds instead.
+#[must_use]
+pub fn frames_rows_notice(frames_rows: u64) -> Option<String> {
+    use ai6::directorates::m::unex_limits::{FRAMES_ROWS_LEAST, FRAMES_ROWS_MOST};
+    (!(FRAMES_ROWS_LEAST..=FRAMES_ROWS_MOST).contains(&frames_rows)).then(|| {
+        format!(
+            "unex.relay.frames_rows is {frames_rows}, stored by an earlier build: the Registry \
+             keeps that many frames of a stream, a watcher's buffer holds {}, and a write of \
+             another number takes {FRAMES_ROWS_LEAST} to {FRAMES_ROWS_MOST}",
+            watch_slots(frames_rows)
+        )
+    })
+}
+
 fn stream_digest(stream: &str) -> String {
     Sha256::digest(stream.as_bytes())
         .iter()
@@ -2092,10 +2116,7 @@ impl Relay {
     /// stream and sequence number are dropped. Dropping the guard ends the watch.
     #[must_use]
     pub fn watch(self: &Arc<Self>, stream: &str) -> WatchGuard {
-        let capacity = usize::try_from(self.limits().relay.frames_rows)
-            .unwrap_or(usize::MAX)
-            .clamp(16, 1 << 16);
-        let (sender, receiver) = broadcast::channel(capacity);
+        let (sender, receiver) = broadcast::channel(watch_slots(self.limits().relay.frames_rows));
         WatchGuard {
             guard: self.subscribe(stream, None, FrameSender::Run(sender)),
             receiver,
@@ -3092,6 +3113,25 @@ pub(crate) mod tests {
 
     fn key(byte: u8) -> RelayKey {
         RelayKey::parse(&URL_SAFE_NO_PAD.encode([byte; 32])).unwrap()
+    }
+
+    #[test]
+    fn a_frames_rows_an_earlier_build_stored_makes_a_buffer_a_write_would_accept_and_is_told() {
+        for (stored, slots, told) in [
+            (2_000, 2_000, false),
+            (16, 16, false),
+            (65_536, 65_536, false),
+            (4, 16, true),
+            (100_000, 65_536, true),
+            (i64::MAX as u64, 65_536, true),
+        ] {
+            assert_eq!(watch_slots(stored), slots, "{stored}");
+            let notice = frames_rows_notice(stored);
+            assert_eq!(notice.is_some(), told, "{notice:?}");
+            // The channel is made: a number past what it can hold would end the process.
+            drop(broadcast::channel::<u8>(watch_slots(stored)));
+        }
+        assert!(frames_rows_notice(100_000).unwrap().contains("100000"));
     }
 
     #[test]

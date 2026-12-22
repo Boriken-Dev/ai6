@@ -1166,3 +1166,29 @@ fn a_credential_written_inline_in_a_sign_in_policys_configuration_is_a_fact() {
 fn schema_json(form: &RecordForm) -> Value {
     to_plain(&form.schema.to_value().unwrap())
 }
+
+/// `[relay] frames_rows` is written from 16 to 65536 frames: a write outside it is refused by the
+/// record's schema naming the bound, and a record an earlier build stored with another number still
+/// reads, so the gateway still starts on it.
+#[test]
+fn a_write_of_frames_rows_outside_its_bounds_is_refused_and_a_stored_one_still_reads() {
+    let form = ConfigRecord::Unex.form().unwrap().unwrap();
+    let schema_value = from_serde(&schema_json(&form)).unwrap();
+    let schema = SchemaRef::new(&schema_value).unwrap();
+    let written = |rows: u64| json!({"relay": {"frames_rows": rows}});
+    for rows in [16, 2_000, 65_536] {
+        let value = from_serde(&written(rows)).unwrap();
+        validate_map(schema, &value).unwrap_or_else(|error| panic!("{rows} is refused: {error}"));
+    }
+    for (rows, named) in [(100_000, "65536"), (65_537, "65536"), (15, "16"), (0, "16")] {
+        let value = from_serde(&written(rows)).unwrap();
+        let refused = validate_map(schema, &value)
+            .expect_err(&format!("{rows} frames are written"))
+            .to_string();
+        assert!(refused.contains(named), "{rows}: {refused}");
+    }
+    for rows in [100_000, 7] {
+        let stored = from_json::<UnexRecord>(&written(rows)).unwrap();
+        assert_eq!(stored.relay.frames_rows, rows);
+    }
+}

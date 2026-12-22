@@ -9,7 +9,7 @@ use guatiao::value::convert::{FromValue, MapError, ToValue};
 use guatiao::{Alloc, Schema, Value, ValueError};
 
 /// The largest accepted Mission or Run identity, in UTF-8 bytes.
-pub const MAX_ID_BYTES: usize = 256;
+pub use ai6_diptel::MAX_ID_BYTES;
 
 /// A Mission or Run identifier is empty, over limit, or contains a control character.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

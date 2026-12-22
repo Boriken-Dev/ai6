@@ -485,6 +485,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         .limits()
         .validate()
         .map_err(|error| format!("unex.{error}"))?;
+    if let Some(notice) = universal_exports::relay::frames_rows_notice(record.relay.frames_rows) {
+        eprintln!("universal-exports: {notice}");
+    }
     let config = GatewayConfig::new(
         public_origin,
         station_token,

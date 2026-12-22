@@ -75,6 +75,39 @@ fn records(tx: &mut Tx<'_>) -> io::Result<Records> {
     Ok(Records { revision, rows })
 }
 
+/// Refuses a write of a value outside what the record's schema takes for it, where one an earlier
+/// build stored still reads: what is stored already may be written back, so the rest of its record
+/// can be changed.
+fn check_written(
+    tx: &mut Tx<'_>,
+    (record, scope, key): (ConfigRecord, &str, &str),
+    definition: &StoredRecord,
+) -> io::Result<()> {
+    use crate::UnexRecord;
+    // What does not read is refused by the load that follows every write, naming it.
+    let relay = |definition: &StoredRecord| {
+        let unex = definition.read::<UnexRecord>().ok();
+        unex.map(|unex| unex.relay)
+    };
+    if record != ConfigRecord::Unex {
+        return Ok(());
+    }
+    let Some(Err(refused)) = relay(definition).map(|relay| relay.check_written()) else {
+        return Ok(());
+    };
+    let stored = family(tx, record)?
+        .into_iter()
+        .find(|(row_scope, row_key, _)| row_scope == scope && row_key == key)
+        .and_then(|(_, _, text)| relay(&StoredRecord::from_text(&text).ok()?));
+    if stored.map(|relay| relay.frames_rows) == relay(definition).map(|relay| relay.frames_rows) {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("{SOURCE}: unex: {refused}"),
+    ))
+}
+
 /// The records by scope.
 fn layers(records: &Records) -> Result<BTreeMap<ConfigScope, Layer>, RosterError> {
     let mut layers: BTreeMap<ConfigScope, Layer> = BTreeMap::new();
@@ -392,6 +425,7 @@ impl SqlProvider {
             }
             let mut changed = false;
             for (record, key, definition) in records {
+                check_written(tx, (*record, &scope_text, key), definition)?;
                 if keep && let Some(history) = &history {
                     archive(
                         tx,
@@ -517,6 +551,7 @@ impl ConfigProvider for SqlProvider {
         let (history, actor) = (self.history_now(), super::actor());
         let kept = definition.clone();
         self.change(scope, move |tx, revision| {
+            check_written(tx, (record, &scope_text, key), &kept)?;
             if let Some(history) = &history {
                 archive(
                     tx,
@@ -571,6 +606,7 @@ impl ConfigProvider for SqlProvider {
             if stored.as_ref() != expected {
                 return Err(io::Error::new(io::ErrorKind::AlreadyExists, "changed"));
             }
+            check_written(tx, (record, &scope_text, key), &kept)?;
             if let Some(history) = &history {
                 archive(
                     tx,
@@ -1882,6 +1918,58 @@ mod tests {
             provider.load("").unwrap().settings.limits,
             crate::ConfigLimits::default()
         );
+    }
+
+    /// A `frames_rows` an earlier build stored outside what a write accepts now still loads, and the
+    /// gateway's own check of the record lets it start.
+    fn a_stored_frames_rows_outside_its_bounds_still_loads(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        for rows in [7_u64, 100_000] {
+            store_raw(
+                &provider,
+                &table(ConfigRecord::Unex),
+                ConfigRecord::SINGLETON_KEY,
+                &json!({"relay": {"frames_rows": rows}}).to_string(),
+            );
+            let unex = provider.load("").unwrap().settings.unex;
+            assert_eq!(unex.relay.frames_rows, rows);
+            assert_eq!(unex.limits().validate(), Ok(()));
+        }
+        // The rest of that record can be changed; another number outside the bounds is refused.
+        let write = |rows: u64, gap_wait: u64| {
+            provider.put(
+                ConfigRecord::Unex,
+                &GLOBAL,
+                ConfigRecord::SINGLETON_KEY,
+                &json!({"relay": {"frames_rows": rows, "gap_wait": gap_wait}}),
+            )
+        };
+        write(100_000, 7).unwrap();
+        for (rows, named) in [(100_001, "65536"), (15, "16")] {
+            let refused = write(rows, 7).unwrap_err().to_string();
+            assert!(
+                refused.contains(named) && refused.contains("frames_rows"),
+                "{refused}"
+            );
+        }
+        write(65_536, 7).unwrap();
+        let refused = provider
+            .put_all(
+                &GLOBAL,
+                &[(
+                    ConfigRecord::Unex,
+                    ConfigRecord::SINGLETON_KEY.to_owned(),
+                    json!({"relay": {"frames_rows": 100_000}}),
+                )],
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("65536"), "{refused}");
+    }
+
+    #[test]
+    fn a_stored_frames_rows_outside_its_bounds_still_loads_on_every_database() {
+        run(a_stored_frames_rows_outside_its_bounds_still_loads);
     }
 
     /// The `policies` record is one global row, checked against the install when it is written.
