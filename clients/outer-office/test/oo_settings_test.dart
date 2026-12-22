@@ -453,5 +453,19 @@ cdn = "fonts"
       );
       expect(find.textContaining('cannot be shown'), findsOneWidget);
     });
+
+    testWidgets('the editor refuses a key outside the settings schema', (
+      tester,
+    ) async {
+      await show(
+        tester,
+        OoSettingsSection(read: () => '[oo.chat]\nunknown_setting = 1\n'),
+      );
+      expect(
+        find.textContaining('unknown key oo.chat.unknown_setting'),
+        findsOneWidget,
+      );
+      expect(find.text('Save settings'), findsNothing);
+    });
   });
 }

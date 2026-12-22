@@ -57,16 +57,16 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
     try {
       final load = widget.loadPreferences;
       final text = widget.read?.call();
-      final oo = load != null
-          ? await load()
+      final config = load != null
+          ? OoConfig.fromDocument({'oo': await load()})
           : text == null
-          ? null
-          : readConfig(text, path: widget.path)['oo'];
+          ? OoConfig.none
+          : OoConfig.parse(text, path: widget.path);
       if (!mounted) return;
       final model = ooFormModel(
         schema: OoSchema.schema,
         form: OoSchema.form,
-        value: oo is Map ? oo.cast<String, Object?>() : const {},
+        value: config.settings,
       );
       setState(() => _model = model);
     } on Object catch (error) {
