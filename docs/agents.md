@@ -1494,6 +1494,14 @@ loadouts = ["read-only", "review-tools"]    # the entries its Agents may be assi
   when no charge decides. A choice that differs from the request is written on the Mission's
   timeline as `loadouts-assigned`. The Mission keeps the assigned list for every Run, a retry and a
   resume included.
+- **A Sleeper may name them.** `loadouts` on a [Sleeper](missions.md#sleepers) is the same request, made
+  by a standing order: each brief it queues carries the list, and the Mission and its Run are handed
+  them as a person's would be. One check decides it for a person's Mission, the preview
+  (`/v1/loadouts/preview`, `ai6ctl loadouts preview`) and a Sleeper's order, when it is authorized, listed,
+  run now, and at each window or event: whether the author may read the entries, whether the role
+  accepts them, whether the Station's catalog declares and combines them, and what the Agent is
+  handed at its clearance and exposure. A window it refuses is not queued; the reason is on the
+  timeline as `skipped`.
 - **Several loadouts combine in the order listed.** Their MCP servers, overlays, secret references
   and accepted parts are joined, each once, in that order, and their `env` is laid together. Two
   that give one variable different values (in the same Operation, when it is an Operation's) or

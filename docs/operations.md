@@ -535,7 +535,15 @@ title = "Update dependencies"
 prompt = "Update the lockfile and run the tests."
 standing = true   # optional: one Mission, each window a run of it
 resume = true     # optional, needs standing: resume the last run's Run
+loadouts = ["read-only"]   # optional: the catalog loadouts each brief asks for, in order
 ```
+
+`loadouts` names catalog entries (`[loadout.<id>]`) exactly as a person names them for a Mission, and
+they are checked the same way: the order's role must accept them, the Station's catalog must declare
+and combine them, and the person who authorizes the order must be able to read them (`config.read` on
+`config:loadout`). Naming one is an edit, so it withdraws the authorization like a new schedule does;
+an order with none keeps the authorization it has. A window whose loadouts are refused is not
+queued and is on the timeline as `skipped` with the reason. See [Sleepers](missions.md#sleepers).
 
 A failed run leaves a standing order standing; a stalled one is superseded by the next window;
 one late firing follows a missed window, within `[registry.limits.sleepers] catch_up`; and every

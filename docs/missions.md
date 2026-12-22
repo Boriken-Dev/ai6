@@ -1826,8 +1826,9 @@ Outer Office's Sleepers page, `ai6ctl sleeper list|authorize|revoke|fire|disable
 and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a Station is needed.
 
 - **Authorization.** `authorize` approves the sleeper exactly as written. Editing its
-  schedule, title, prompt or assignment withdraws the approval until it is authorized
-  again. Windows at or before the approval never fire.
+  schedule, title, prompt, assignment or `loadouts` withdraws the approval until it is authorized
+  again. Windows at or before the approval never fire. A Sleeper that names no loadouts is
+  fingerprinted as it was before `loadouts` existed, so an approval given then still holds.
 - **Disable and enable.** `ai6ctl sleeper disable G nightly-deps` stops it minting briefs while
   keeping its definition and authorization; windows that pass are on the timeline as skipped
   ("disabled by an operator"), and authorizing it again keeps it stopped. `ai6ctl sleeper enable G
@@ -1837,7 +1838,8 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   stopped it, whether its current definition is authorized, its next scheduled window, the last window
   that fired with its Mission and how that ended, why the latest window has not fired when it has
   not (a Run whose outcome is being verified is named as such, with when), and why the Agent it is pinned to
-  cannot take its briefs when that is so. `ai6 sleeper list` and `ai6ctl sleeper list` print both. Outer Office shows it as the Sleepers page, with a Mission's Sleeper origin linking there.
+  cannot take its briefs when that is so, with its `loadouts` and why they are refused when they are
+  (`loadout_problem`). `ai6 sleeper list` and `ai6ctl sleeper list` print them. Outer Office shows it as the Sleepers page, with a Mission's Sleeper origin linking there.
 - **Run it now.** `ai6 sleeper fire`, `ai6ctl sleeper fire` and the page's **Run now** (`POST
   .../sleepers/{name}/fire`, `mission.control`, audited as `sleeper.fire`) run the Sleeper outside its
   schedule, as its current definition only and only while it is authorized: an edited or revoked one is
@@ -1850,7 +1852,28 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
 - **Authorize and revoke from the gateway.** `POST .../sleepers/{name}/authorize` approves the Sleeper as
   the roster defines it now, and `.../revoke` withdraws the approval (`mission.control`, audited as
   `sleeper.authorize` and `sleeper.revoke`). A Sleeper whose pinned Agent is retired, not posted to the
-  Operation or without the role it asks for is refused with 422 and the reason, as `ai6 sleeper authorize` does.
+  Operation or without the role it asks for is refused with 422 and the reason, as `ai6 sleeper authorize` does,
+  and so is one whose `loadouts` are refused (below); a run now of such a Sleeper is refused with 409.
+- **Loadouts.** `loadouts = ["read-only", "review-tools"]` asks for catalog entries (`[loadout.<id>]`) for every
+  brief the Sleeper queues, in the order they combine, and the brief carries them as a person's request
+  for a Mission does. The check is the one a person's Mission, the loadout preview and the Sleeper share
+  ([Loadouts](agents.md#loadouts-are-catalog-entries-the-charge-assigns)): the person who authorizes
+  the Sleeper needs `config.read` on `config:loadout`, the role it asks for (else the Operation's intake
+  role) must accept each entry, and the catalog of the Station its briefs are limited to (the global one
+  when `stations` is empty; a Sleeper limited to several Stations is left to the one that claims the
+  brief) must declare and combine them. The gateway refuses to authorize or run a Sleeper whose loadouts
+  fail it; the Station, at every scheduled window, event and hand-run window, skips one whose loadouts
+  fail it, writing the reason on the timeline as `skipped` (`its loadouts are refused: ...`), once per
+  window. An edit of the list reaches the queued run of a standing Sleeper, as an edit of its pin does.
+  At the Station the approval stands for the author's right to read, which the gateway checked when it
+  was given: a Station cannot ask again, because who is always chief is in the gateway's own file, an
+  authorizer plugin may decide, and a person's groups are known only as of their last sign-in. A right taken
+  away later refuses that person's next authorization (`422`) and run now (`409`); windows already
+  authorized go on firing until the Sleeper is edited, disabled or its authorization revoked.
+  An older build reading an Operation record that has `loadouts` on a Sleeper refuses it: the
+  Sleeper's record names its fields, so the key is unknown. A running older Station keeps the
+  revision it runs and takes none of the edit, and one started on it comes up degraded with that
+  record left out and named as refused.
 - **One brief per window.** The Station holding the Headquarters lease checks the clock
   every 20 seconds and queues the brief for the latest scheduled minute. The brief's key
   comes from the Operation, the sleeper and that minute, so a Station that takes over the
