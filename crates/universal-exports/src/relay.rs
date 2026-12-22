@@ -21,7 +21,11 @@
 //!   while another gateway watches, and a gateway alone writes none.
 //! - **Mirrors** ([`Relay::mirror`]): a typed copy of a family of documents, kept current by delta
 //!   reads and replaced whole at each resync.
-//! - **Presence**: each gateway writes `gateway-presence/<instance>` every `presence_every`.
+//! - **Presence**: each gateway writes `gateway-presence/<instance>` every `presence_every`. A
+//!   gateway that has just started has read none of it, so [`Relay::is_up`] saying no is not
+//!   proof that a gateway is down: before a gateway takes or deletes what another holds on the
+//!   ground that it is not up, it reads that gateway's document (`Relay::up_in_registry`), and
+//!   never inside a step that runs under the Registry's lock.
 //!
 //! Times in a document are the writer's wall clock, so gateways need synchronized clocks to the
 //! extent of `presence_ttl` and `watch_ttl`, as Stations do for leases.
@@ -1056,6 +1060,12 @@ pub struct Relay {
     refused_at: Mutex<Option<Instant>>,
     #[cfg(test)]
     pub(crate) pause_lease_take: Mutex<Option<PauseLeaseTake>>,
+    /// Stops the poller reading presence, for a test of a gateway that has just started.
+    #[cfg(test)]
+    presence_frozen: AtomicBool,
+    /// Stops this gateway saying it is up, for a test of one that stopped.
+    #[cfg(test)]
+    presence_silent: AtomicBool,
     /// Makes every document change fail as an unwritable Registry would, for a test.
     #[cfg(test)]
     pub(crate) writes_fail: AtomicBool,
@@ -1133,6 +1143,10 @@ impl Relay {
             refused_at: Mutex::new(None),
             #[cfg(test)]
             pause_lease_take: Mutex::new(None),
+            #[cfg(test)]
+            presence_frozen: AtomicBool::new(false),
+            #[cfg(test)]
+            presence_silent: AtomicBool::new(false),
             #[cfg(test)]
             writes_fail: AtomicBool::new(false),
             #[cfg(test)]
@@ -1983,6 +1997,47 @@ impl Relay {
             .is_some_and(|presence| unix_now() - presence.seen <= ttl)
     }
 
+    /// Whether the Registry holds a presence document of the gateway `instance` that is within
+    /// `presence_ttl`: the answer for a gateway the mirror does not say is up, which may be only
+    /// because this gateway has not read its presence yet. Reads the Registry, so it is not called
+    /// inside a step that runs under the Registry's lock.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub(crate) fn up_in_registry(&self, instance: &str) -> Result<bool, RelayError> {
+        if instance == self.instance {
+            return Ok(true);
+        }
+        self.stats.read();
+        let ttl = self.limits().relay.presence_ttl.0.as_secs_f64();
+        Ok(self
+            .registry
+            .factor_get(PRESENCE_FAMILY, instance)?
+            .and_then(|text| serde_json::from_str::<Presence>(&text).ok())
+            .is_some_and(|presence| unix_now() - presence.seen <= ttl))
+    }
+
+    /// Makes this gateway stop saying it is up, as one that stopped does, for a test.
+    #[cfg(test)]
+    pub(crate) fn go_silent_for_test(&self) {
+        self.presence_silent.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether `driver` is the presence copy and a test stopped it reading.
+    #[cfg(test)]
+    fn presence_held(&self, driver: &Arc<dyn Driver>) -> bool {
+        self.presence_frozen.load(Ordering::SeqCst)
+            && std::ptr::addr_eq(Arc::as_ptr(driver), Arc::as_ptr(&self.presence.inner))
+    }
+
+    /// Makes this gateway as one that has read no presence yet, and keeps it so, for a test.
+    #[cfg(test)]
+    pub(crate) fn forget_presence_for_test(&self) {
+        self.presence_frozen.store(true, Ordering::SeqCst);
+        locked(&self.presence.inner.map).clear();
+    }
+
     /// How many gateways other than this one said they were up within `presence_ttl`.
     #[must_use]
     pub fn others_up(&self) -> usize {
@@ -2509,6 +2564,10 @@ impl Relay {
     }
 
     fn write_presence(&self) {
+        #[cfg(test)]
+        if self.presence_silent.load(Ordering::SeqCst) {
+            return;
+        }
         let now = unix_now();
         let Ok(text) = serde_json::to_string(&self.own_presence(now)) else {
             return;
@@ -2529,6 +2588,10 @@ impl Relay {
         let page = usize::try_from(limits.mail_page).unwrap_or(usize::MAX);
         let now = Instant::now();
         for driver in drivers {
+            #[cfg(test)]
+            if self.presence_held(&driver) {
+                continue;
+            }
             let every = driver.every(limits);
             {
                 let mut due = locked(driver.due());
@@ -2559,6 +2622,10 @@ impl Relay {
     pub(crate) fn resync(&self, limits: &UnexRelayLimits) {
         let drivers: Vec<Arc<dyn Driver>> = locked(&self.drivers).clone();
         for driver in drivers {
+            #[cfg(test)]
+            if self.presence_held(&driver) {
+                continue;
+            }
             self.stats.read();
             if let Err(error) = driver.resync(self.registry.as_ref()) {
                 self.say("reading a mirrored family in full", &error);

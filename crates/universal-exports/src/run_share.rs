@@ -108,6 +108,10 @@ fn write_lease_holder(
     Ok(format!("{connection}@{gateway}~{expires}~{seal}"))
 }
 
+/// How many times a take of the write lease asks the Registry about the gateway that holds it,
+/// when the holder changes between the asking and the take.
+const LEASE_TRIES: usize = 3;
+
 /// The kind of mail that asks a gateway for the frames it holds of a Run.
 const WANTED_KIND: &str = "run_wanted";
 
@@ -977,11 +981,43 @@ impl Gateway {
             }
         }
         if let Some((relay, share)) = self.sharing() {
+            // A Run none of whose gateways the copy of presence says is up may name a gateway this
+            // one has not read yet: the Registry is asked, and a Registry that does not answer
+            // leaves the claim standing.
+            let mut unsure: Vec<(String, Vec<String>)> = Vec::new();
             share.runs.visit(|_, doc| {
-                if doc.mission == mission && doc.ended_at.is_none() && run_lives(relay, doc) {
+                if doc.mission != mission || doc.ended_at.is_some() {
+                    return;
+                }
+                if run_lives(relay, doc) {
                     by_run.push(doc.operation.clone());
+                } else {
+                    let gateways = (!doc.registered_by.is_empty())
+                        .then_some(doc.registered_by.as_str())
+                        .into_iter()
+                        .chain(doc.ingest.iter().map(String::as_str))
+                        .map(str::to_owned)
+                        .collect();
+                    unsure.push((doc.operation.clone(), gateways));
                 }
             });
+            if !unsure.is_empty() {
+                let relay = Arc::clone(relay);
+                let found = tokio::task::spawn_blocking(move || {
+                    unsure
+                        .into_iter()
+                        .filter(|(_, gateways)| {
+                            gateways
+                                .iter()
+                                .any(|gateway| relay.up_in_registry(gateway).unwrap_or(true))
+                        })
+                        .map(|(operation, _)| operation)
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_default();
+                by_run.extend(found);
+            }
             share.briefs.visit(|key, doc| {
                 if doc.brief.is_some()
                     && let Some((operation, held)) = key.split_once('~')
@@ -1180,7 +1216,9 @@ impl Gateway {
 
     /// Takes the write lease of the Run for the connection: refused while a connection of another
     /// gateway holds it, and the gateway that holds it is up. A lease of this gateway is the gateway's
-    /// own to judge, from what it holds.
+    /// own to judge, from what it holds. A holder whose gateway the copy of presence does not say
+    /// is up is held for the take; the Registry is then asked about that gateway, outside the take,
+    /// and the take is tried again with the answer (a few times, then refused).
     async fn take_lease_shared(
         &self,
         run_id: &RunId,
@@ -1198,29 +1236,57 @@ impl Gateway {
             let holder = write_lease_holder(&relay, &name, &connection, lasts)
                 .map_err(|error| unsaid(&error))?;
             let me = relay.instance();
-            // What is held is gone when no gateway of this Registry sealed it (text a writer of
-            // the database planted, or a holder that was changed) or when it names a gateway that
-            // is not up; this connection asking again is the same holder. Another connection of
-            // this gateway, and one of a gateway that is up, hold it against this one.
-            let gone = |held: &str| {
-                let Some(parsed) =
-                    WriteHolder::parse(held).filter(|parsed| parsed.verifies(&relay, &name))
-                else {
-                    tracing::warn!(
-                        "the write lease {name} was held by text no gateway sealed: taken over"
-                    );
-                    return true;
+            // The gateway whose presence the Registry was asked for, and what it said.
+            let mut looked: Option<(String, bool)> = None;
+            for _ in 0..LEASE_TRIES {
+                // A gateway the copy of presence does not say is up: asked about after this try, so
+                // the Registry is not read inside the take, which runs under its lock.
+                let unknown = Mutex::new(None::<String>);
+                // What is held is gone when no gateway of this Registry sealed it (text a writer of
+                // the database planted, or a holder that was changed) or when it names a gateway that
+                // is not up; this connection asking again is the same holder. Another connection of
+                // this gateway, and one of a gateway that is up, hold it against this one.
+                let gone = |held: &str| {
+                    let Some(parsed) =
+                        WriteHolder::parse(held).filter(|parsed| parsed.verifies(&relay, &name))
+                    else {
+                        tracing::warn!(
+                            "the write lease {name} was held by text no gateway sealed: taken over"
+                        );
+                        return true;
+                    };
+                    if parsed.gateway == me {
+                        return parsed.connection == connection;
+                    }
+                    if let Some((gateway, up)) = &looked
+                        && gateway.as_str() == parsed.gateway
+                    {
+                        return !up;
+                    }
+                    if !relay.is_up(parsed.gateway) {
+                        // Not up as far as this gateway has read, which a gateway that has just
+                        // started has not read far: held for now, and asked about next.
+                        *locked(&unknown) = Some(parsed.gateway.to_owned());
+                    }
+                    false
                 };
-                if parsed.gateway == me {
-                    parsed.connection == connection
-                } else {
-                    !relay.is_up(parsed.gateway)
+                let taken = relay
+                    .lease_acquire(&name, &holder, lasts, &gone)
+                    .map_err(|error| unsaid(&error))?;
+                if taken.is_some() {
+                    return Ok(false);
                 }
-            };
-            relay
-                .lease_acquire(&name, &holder, lasts, &gone)
-                .map(|lease| lease.is_none())
-                .map_err(|error| unsaid(&error))
+                let asked = unknown.into_inner().unwrap_or_else(PoisonError::into_inner);
+                let Some(gateway) = asked else {
+                    return Ok(true);
+                };
+                let up = relay
+                    .up_in_registry(&gateway)
+                    .map_err(|error| unsaid(&error))?;
+                looked = Some((gateway, up));
+            }
+            // The holder changed under every try: it is held.
+            Ok(true)
         });
         // Cleanup keeps the blocking take's handle until the Registry has answered.
         reservation.leased = true;

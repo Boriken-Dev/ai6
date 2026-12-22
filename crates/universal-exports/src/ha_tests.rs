@@ -4365,6 +4365,99 @@ async fn ha_run_a_write_lease_holder_that_was_changed_holds_nobody_out() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_gateway_that_has_read_no_presence_yet_does_not_take_a_live_writers_lease() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-np", Some("x")).await.status(), 201);
+        let writer = attach_at(b, b, b, "run-np", AttachMode::Write)
+            .await
+            .unwrap();
+        // A has not read B's presence: its copy has no entry for B, which is up.
+        a.relay().forget_presence_for_test();
+        assert!(!a.relay().is_up(b.relay().instance()), "{name}");
+        let refused = attach_at(a, a, a, "run-np", AttachMode::Write).await;
+        assert_eq!(
+            refused.unwrap_err(),
+            crate::GatewayError::Conflict,
+            "{name}: B is up and holds the lease"
+        );
+        let lease = crate::run_share::write_lease_name("run-np");
+        let held = pair.registry.lease_current(&lease).unwrap().unwrap();
+        assert!(
+            held.holder.contains(&format!("@{}~", b.relay().instance())),
+            "{name}: {held:?}"
+        );
+        b.gateway.disconnect(writer).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_gateway_that_stopped_loses_its_write_lease_though_the_taker_read_no_presence() {
+    let limits = test_limits();
+    let ttl = limits.relay.presence_ttl.0;
+    for pair in pairs(limits.clone()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-sp", Some("x")).await.status(), 201);
+        let _writer = attach_at(b, b, b, "run-sp", AttachMode::Write)
+            .await
+            .unwrap();
+        // B stops saying it is up, and A reads nothing about it.
+        b.relay().go_silent_for_test();
+        a.relay().forget_presence_for_test();
+        let held_out = attach_at(a, a, a, "run-sp", AttachMode::Write).await;
+        assert_eq!(
+            held_out.unwrap_err(),
+            crate::GatewayError::Conflict,
+            "{name}: B said it was up a moment ago"
+        );
+        tokio::time::sleep(ttl + Duration::from_millis(300)).await;
+        let granted = attach_at(a, a, a, "run-sp", AttachMode::Write).await;
+        assert!(granted.is_ok(), "{name}: {:?}", granted.err());
+        let lease = crate::run_share::write_lease_name("run-sp");
+        let held = pair.registry.lease_current(&lease).unwrap().unwrap();
+        assert!(
+            held.holder.contains(&format!("@{}~", a.relay().instance())),
+            "{name}: {held:?}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_mission_is_claimed_by_a_run_of_a_gateway_that_is_up_though_the_asker_read_no_presence()
+ {
+    let limits = test_limits();
+    let ttl = limits.relay.presence_ttl.0;
+    for pair in pairs(limits).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(b, "run-mc", Some("x")).await.status(), 201);
+        let started = Instant::now();
+        while a.gateway.mission_claims("mission-g").await.0.is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(10),
+                "{name}: A never listed B's Run"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        // A has read nothing of B, which is up: its Run still names the Mission.
+        a.relay().forget_presence_for_test();
+        assert!(!a.relay().is_up(b.relay().instance()), "{name}");
+        let (by_run, _) = a.gateway.mission_claims("mission-g").await;
+        assert_eq!(by_run, vec!["G".to_owned()], "{name}: a gateway that is up");
+        // Once B stops saying it is up, its Run names nothing.
+        b.relay().go_silent_for_test();
+        tokio::time::sleep(ttl + Duration::from_millis(300)).await;
+        let (by_run, _) = a.gateway.mission_claims("mission-g").await;
+        assert!(
+            by_run.is_empty(),
+            "{name}: a gateway that stopped: {by_run:?}"
+        );
+    }
+}
+
 fn far_future_ttl() -> Duration {
     Duration::from_secs(3_600)
 }

@@ -35,6 +35,39 @@ pub(crate) const CARRY_FAMILY: &str = "liaison-carry";
 /// The family of the notes a gateway leaves while a peer holds a link open to it.
 pub(crate) const LINK_FAMILY: &str = "liaison-link";
 
+/// How many times a claim on a Cable asks the Registry about the gateway that holds it, when the
+/// holder changes between the asking and the claim.
+const CLAIM_TRIES: usize = 3;
+
+/// What a claim step learned of the gateway that holds a claim: the answer the Registry gave for
+/// one, and the one it could not judge from the copy of presence.
+#[derive(Default)]
+struct Asked {
+    looked: Option<(String, bool)>,
+    unknown: Mutex<Option<String>>,
+}
+
+impl Asked {
+    /// Whether `gateway` is up as the Registry said, when it was asked about; otherwise it is noted
+    /// as one to ask about and counted up for now.
+    fn says_up(&self, gateway: &str) -> bool {
+        if let Some((asked, up)) = &self.looked
+            && asked == gateway
+        {
+            return *up;
+        }
+        *self.unknown.lock().unwrap_or_else(PoisonError::into_inner) = Some(gateway.to_owned());
+        true
+    }
+
+    fn take_unknown(&self) -> Option<String> {
+        self.unknown
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+}
+
 /// A gateway's claim on carrying one Cable, kept until `expires`.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct CarryDoc {
@@ -171,18 +204,30 @@ impl Outbound {
     }
 
     /// Whether another gateway's claim, or this gateway's, stands at `at` (the Registry's time): it
-    /// has not lapsed and its gateway is up. A claimer that died holds nothing.
-    fn claim_stands(relay: &Relay, text: &str, at: f64) -> bool {
-        serde_json::from_str::<CarryDoc>(text)
-            .is_ok_and(|doc| doc.expires > at && relay.is_up(&doc.gateway))
+    /// has not lapsed and its gateway is up. A claimer that died holds nothing. A gateway the
+    /// copy of presence does not say is up stands unless `asked` says it is not: this runs under the
+    /// Registry's lock, so the Registry is not read here, and the gateway is noted in `asked` for
+    /// the caller to ask about and try again.
+    fn claim_stands(relay: &Relay, text: &str, at: f64, asked: &Asked) -> bool {
+        serde_json::from_str::<CarryDoc>(text).is_ok_and(|doc| {
+            doc.expires > at && (relay.is_up(&doc.gateway) || asked.says_up(&doc.gateway))
+        })
     }
 
-    /// Whether a claim on the Cable under `key` stands now.
+    /// Whether a claim on the Cable under `key` stands now: a claim of a gateway the copy of
+    /// presence does not say is up is asked about in the Registry.
     fn held_claim(relay: &Relay, key: &str) -> Result<bool, RelayError> {
         let Some(held) = relay.doc_get(CARRY_FAMILY, key)? else {
             return Ok(false);
         };
-        Ok(Self::claim_stands(relay, &held, relay.store_now()?))
+        let at = relay.store_now()?;
+        let Ok(doc) = serde_json::from_str::<CarryDoc>(&held) else {
+            return Ok(false);
+        };
+        Ok(
+            doc.expires > at
+                && (relay.is_up(&doc.gateway) || relay.up_in_registry(&doc.gateway)?),
+        )
     }
 
     /// Takes the claim on carrying `delivery` to `peer`, so that of the gateways sharing a
@@ -211,32 +256,46 @@ impl Outbound {
         }
         let left = (delivery.expires_at - now()).max(0.0);
         let own = relay.instance().to_owned();
-        let mut won = false;
-        let result = relay.doc_update_timed(CARRY_FAMILY, &key, &mut |held, at| {
-            won = !held.is_some_and(|text| Self::claim_stands(&relay, text, at));
-            if !won {
-                return Ok(FactorChange::Keep);
-            }
-            serde_json::to_string(&CarryDoc {
-                gateway: own.clone(),
-                expires: at + DIAL_WAIT.as_secs_f64() + left,
-            })
-            .map(FactorChange::Put)
-            .map_err(std::io::Error::other)
-        });
-        match result {
-            Ok(()) => {
-                self.said.well("claim");
-                won
-            }
-            Err(error) => {
-                self.said.failed(
-                    "claim",
-                    &format!("Liaison cannot claim a Cable to carry: {error}"),
-                );
-                false
+        let mut asked = Asked::default();
+        for _ in 0..CLAIM_TRIES {
+            let mut won = false;
+            let result = relay.doc_update_timed(CARRY_FAMILY, &key, &mut |held, at| {
+                won = !held.is_some_and(|text| Self::claim_stands(&relay, text, at, &asked));
+                if !won {
+                    return Ok(FactorChange::Keep);
+                }
+                serde_json::to_string(&CarryDoc {
+                    gateway: own.clone(),
+                    expires: at + DIAL_WAIT.as_secs_f64() + left,
+                })
+                .map(FactorChange::Put)
+                .map_err(std::io::Error::other)
+            });
+            let outcome = result.and_then(|()| match (won, asked.take_unknown()) {
+                (false, Some(gateway)) => {
+                    let up = relay.up_in_registry(&gateway)?;
+                    asked.looked = Some((gateway, up));
+                    Ok(None)
+                }
+                _ => Ok(Some(won)),
+            });
+            match outcome {
+                Ok(Some(won)) => {
+                    self.said.well("claim");
+                    return won;
+                }
+                // A claim of a gateway that was asked about: try again with the answer.
+                Ok(None) => {}
+                Err(error) => {
+                    self.said.failed(
+                        "claim",
+                        &format!("Liaison cannot claim a Cable to carry: {error}"),
+                    );
+                    return false;
+                }
             }
         }
+        false
     }
 
     /// Says in the Registry that `peer`'s link is up here and that its Cables were just listed,

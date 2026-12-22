@@ -1843,6 +1843,34 @@ async fn ha_liaison_a_claim_of_a_gateway_that_is_gone_does_not_hold_the_cable() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ha_liaison_a_claim_of_a_gateway_that_is_up_holds_the_cable_from_one_that_read_no_presence()
+{
+    for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
+        let name = format!("{:?}", pair.backing);
+        let site = Site::new(&pair, Duration::ZERO, Duration::from_secs(1));
+        // A has read nothing of B, which is up and holds the claim.
+        site.a.relay().unwrap().forget_presence_for_test();
+        let sent = site.send();
+        let relay = site.b.relay().unwrap();
+        let far = relay.store_now().unwrap() + 3_600.0;
+        let key = crate::run_share::digest(&format!("{}|acme", sent.id));
+        let holder = relay.instance();
+        relay
+            .doc_update(super::CARRY_FAMILY, &key, &mut |_| {
+                Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                    format!(r#"{{"gateway":"{holder}","expires":{far}}}"#),
+                ))
+            })
+            .unwrap();
+        assert!(
+            !site.replied(&sent, 3),
+            "{name}: a gateway that is up holds its claim"
+        );
+        assert_eq!(site.sent_to_peer(), 0, "{name}: nothing was carried");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ha_liaison_an_answer_that_could_not_be_written_is_written_again_and_the_cable_is_not_sent_again()
  {
     for pair in crate::ha_tests::pairs(crate::ha_tests::test_limits()).await {
