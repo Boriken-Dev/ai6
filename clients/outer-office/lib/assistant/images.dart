@@ -54,11 +54,13 @@ abstract interface class ImageInput {
   /// Whether [pick] can offer a file.
   bool get canPick;
 
-  /// Asks the person for image files; empty when they chose none.
-  Future<List<OutgoingImage>> pick();
+  /// Asks the person for image files; empty when they chose none. [document] is the one of the
+  /// view the person is in (`viewDocument`): the dialog belongs to that window. Null is the page's.
+  Future<List<OutgoingImage>> pick({Object? document});
 
-  /// Images pasted into the page, as they come.
-  Stream<OutgoingImage> get pasted;
+  /// Images pasted into [document], the one of the view the person is in, as they come. Null is the
+  /// page's own.
+  Stream<OutgoingImage> pasted({Object? document});
 }
 
 /// The platform's [ImageInput].

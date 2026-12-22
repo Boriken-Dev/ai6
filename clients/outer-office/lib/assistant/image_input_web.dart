@@ -6,20 +6,28 @@ import 'package:web/web.dart' as web;
 
 import 'images.dart';
 
-/// The browser's: images pasted anywhere in the page, and files picked with its own dialog.
+/// The browser's: images pasted into the document of the window the person is in, and files picked
+/// with a dialog of that window. A browser window of the app is its own document, which a listener
+/// on the page's `web.document` does not hear.
 ImageInput imageInput() => _Browser();
+
+/// [document] as the browser's, which is the page's when null. A window's document is of another
+/// realm, so `is` does not know it: a plain cast.
+web.Document _documentOf(Object? document) =>
+    document == null ? web.document : document as web.Document;
 
 class _Browser implements ImageInput {
   @override
   bool get canPick => true;
 
   @override
-  Future<List<OutgoingImage>> pick() {
+  Future<List<OutgoingImage>> pick({Object? document}) {
     final done = Completer<List<OutgoingImage>>();
-    final input = web.HTMLInputElement()
-      ..type = 'file'
-      ..accept = 'image/png,image/jpeg,image/webp,image/gif'
-      ..multiple = true;
+    final input =
+        _documentOf(document).createElement('input') as web.HTMLInputElement
+          ..type = 'file'
+          ..accept = 'image/png,image/jpeg,image/webp,image/gif'
+          ..multiple = true;
     input.onchange = ((web.Event _) {
       unawaited(_read(input.files).then(done.complete));
     }).toJS;
@@ -31,7 +39,8 @@ class _Browser implements ImageInput {
   }
 
   @override
-  Stream<OutgoingImage> get pasted {
+  Stream<OutgoingImage> pasted({Object? document}) {
+    final target = _documentOf(document);
     late final StreamController<OutgoingImage> images;
     JSFunction? listener;
     images = StreamController<OutgoingImage>(
@@ -40,16 +49,16 @@ class _Browser implements ImageInput {
           unawaited(
             _read(event.clipboardData?.files).then((found) {
               for (final image in found) {
-                images.add(image);
+                if (!images.isClosed) images.add(image);
               }
             }),
           );
         }).toJS;
-        web.document.addEventListener('paste', listener);
+        target.addEventListener('paste', listener);
       },
       onCancel: () {
         if (listener case final listener?) {
-          web.document.removeEventListener('paste', listener);
+          target.removeEventListener('paste', listener);
         }
       },
     );

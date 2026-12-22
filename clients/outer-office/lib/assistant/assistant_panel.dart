@@ -13,6 +13,7 @@ import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
         DiffView,
         MessageBox,
         patchLines;
+import 'package:caney/web.dart' as caney;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -67,6 +68,7 @@ class AssistantPanel extends StatefulWidget {
     this.transcripts,
     this.saveText = exporting.saveText,
     this.imageInput,
+    this.documentOf = caney.viewDocument,
     this.imageLoader,
     this.commands,
     this.onCommandMenu,
@@ -138,6 +140,10 @@ class AssistantPanel extends StatefulWidget {
   /// neither, the composer takes none.
   final ImageInput? imageInput;
 
+  /// The browser document of the view [context] is in, which the paste listener and the file
+  /// dialog belong to; null off the web. A test gives its own.
+  final Object? Function(BuildContext context) documentOf;
+
   /// Reads the images of the conversation, the person's and hers; without it they show as
   /// their names.
   final ImageLoader? imageLoader;
@@ -192,12 +198,26 @@ class _AssistantPanelState extends State<AssistantPanel> {
     widget.controller.addListener(_showReveal);
     widget.controller.open();
     unawaited(widget.ownAgents?.refresh());
-    _pasting = widget.imageInput?.pasted.listen(_add);
     _message.addListener(_edited);
     // The field's own node hears a key before the text field's shortcuts do, so the arrow
     // keys and Escape move the menu instead of the caret.
     _composer = widget.composerFocus ?? (_ownComposer = FocusNode());
     _composer.onKeyEvent = _composerKey;
+  }
+
+  /// The document the paste listener is on: the view this panel is in, which a chat that moves
+  /// between the page and its window changes.
+  Object? _document;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final document = widget.documentOf(context);
+    if (_pasting != null && document == _document) return;
+    _document = document;
+    // The old listener goes before the new one comes, so a paste in either is heard once.
+    unawaited(_pasting?.cancel());
+    _pasting = widget.imageInput?.pasted(document: document).listen(_add);
   }
 
   late FocusNode _composer;
@@ -263,7 +283,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   Future<void> _pick() async {
-    for (final image in await widget.imageInput?.pick() ?? const []) {
+    for (final image
+        in await widget.imageInput?.pick(
+              document: widget.documentOf(context),
+            ) ??
+            const []) {
       _add(image);
     }
   }

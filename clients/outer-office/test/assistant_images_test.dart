@@ -19,21 +19,50 @@ final Uint8List png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
 );
 
-/// Images the test pastes, and files it offers to pick.
+/// Images the test pastes, and files it offers to pick. A [document] is any object that stands
+/// for a browser window's document: a paste goes to the listeners of that one only.
 class FakeImages implements ImageInput {
-  final _pasted = StreamController<OutgoingImage>.broadcast();
+  final _pasted = <Object?, StreamController<OutgoingImage>>{};
   List<OutgoingImage> picked = const [];
 
-  void paste(Uint8List bytes) => _pasted.add(OutgoingImage.sniff(bytes)!);
+  /// The documents a file dialog was asked in, in order.
+  final picks = <Object?>[];
+
+  StreamController<OutgoingImage> _in(Object? document) => _pasted.putIfAbsent(
+    document,
+    () => StreamController<OutgoingImage>.broadcast(),
+  );
+
+  void paste(Uint8List bytes, {Object? document}) =>
+      _in(document).add(OutgoingImage.sniff(bytes)!);
+
+  /// How many listeners [document] has.
+  bool listening(Object? document) => _in(document).hasListener;
 
   @override
   bool get canPick => true;
 
   @override
-  Future<List<OutgoingImage>> pick() async => picked;
+  Future<List<OutgoingImage>> pick({Object? document}) async {
+    picks.add(document);
+    return picked;
+  }
 
   @override
-  Stream<OutgoingImage> get pasted => _pasted.stream;
+  Stream<OutgoingImage> pasted({Object? document}) => _in(document).stream;
+}
+
+/// The document the views of a test show, which a test changes to move a chat to another window.
+class DocumentScope extends InheritedWidget {
+  const DocumentScope(this.document, {required super.child, super.key});
+
+  final Object? document;
+
+  static Object? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<DocumentScope>()?.document;
+
+  @override
+  bool updateShouldNotify(DocumentScope old) => old.document != document;
 }
 
 Future<(FakeChannel, FakeImages)> showPanel(
@@ -169,4 +198,124 @@ void main() {
       expect(find.byKey(const ValueKey('image-viewer')), findsOneWidget);
     },
   );
+
+  group('in a window of its own', () {
+    const page = 'page';
+    const window = 'window';
+
+    Widget panelIn(
+      Object? document,
+      AssistantController controller,
+      FakeImages images,
+    ) => MaterialApp(
+      localizationsDelegates: const [flutterMaterialLocalizations],
+      home: DocumentScope(
+        document,
+        child: Scaffold(
+          body: AssistantPanel(
+            controller: controller,
+            imageInput: images,
+            documentOf: DocumentScope.of,
+          ),
+        ),
+      ),
+    );
+
+    Future<(AssistantController, FakeImages)> show(
+      WidgetTester tester,
+      Object? document,
+    ) async {
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final channel = FakeChannel();
+      final images = FakeImages();
+      final controller = AssistantController(
+        token: 'user-token',
+        connect: () => channel,
+      );
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(panelIn(document, controller, images));
+      channel.answer({'type': 'ready', 'conversation': 'c-1', 'entries': []});
+      await tester.pumpAndSettle();
+      return (controller, images);
+    }
+
+    testWidgets('a paste in the view\'s own document arrives once', (
+      tester,
+    ) async {
+      final (_, images) = await show(tester, window);
+      expect(images.listening(window), isTrue);
+      // The page's document is not the one this chat is in.
+      expect(images.listening(page), isFalse);
+      images.paste(png, document: window);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-image-1')), findsNothing);
+    });
+
+    testWidgets('a chat that moves to another view listens there only', (
+      tester,
+    ) async {
+      final (controller, images) = await show(tester, page);
+      expect(images.listening(page), isTrue);
+
+      // The same state, now in the window.
+      await tester.pumpWidget(panelIn(window, controller, images));
+      await tester.pumpAndSettle();
+      expect(images.listening(page), isFalse);
+      expect(images.listening(window), isTrue);
+      images.paste(png, document: page);
+      images.paste(png, document: window);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-image-1')), findsNothing);
+
+      // And back to the page: the window's listener is gone.
+      await tester.pumpWidget(panelIn(page, controller, images));
+      await tester.pumpAndSettle();
+      expect(images.listening(window), isFalse);
+      expect(images.listening(page), isTrue);
+      images.paste(png, document: window);
+      images.paste(png, document: page);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-image-2')), findsNothing);
+    });
+
+    testWidgets('a rebuild in the same view does not listen twice', (
+      tester,
+    ) async {
+      final (controller, images) = await show(tester, window);
+      await tester.pumpWidget(panelIn(window, controller, images));
+      await tester.pumpAndSettle();
+      images.paste(png, document: window);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-image-1')), findsNothing);
+    });
+
+    testWidgets('a closed window leaves no listener behind', (tester) async {
+      final (_, images) = await show(tester, window);
+      await tester.pumpWidget(const SizedBox());
+      expect(images.listening(window), isFalse);
+      expect(images.listening(page), isFalse);
+    });
+
+    testWidgets('the file dialog opens in the view the person is in', (
+      tester,
+    ) async {
+      final (controller, images) = await show(tester, page);
+      images.picked = [OutgoingImage.sniff(png)!];
+      await tester.pumpWidget(panelIn(window, controller, images));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('composer-plus')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add an image'));
+      await tester.pumpAndSettle();
+      expect(images.picks, [window]);
+      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+    });
+  });
 }

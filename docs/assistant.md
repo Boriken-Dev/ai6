@@ -2033,7 +2033,7 @@ conversation then shows "You stopped Moneypenny's answer.", her harness stays up
 message, and she is told with that message that she was stopped. Stop with nothing being
 answered does nothing.
 
-**Images.** In a browser, a screenshot pasted anywhere in the app, or picked with **Add an
+**Images.** In a browser, a screenshot pasted anywhere in the app, in the page or in her window of her own, or picked with **Add an
 image**, goes with the next message: PNG, JPEG, WebP or GIF, told apart by their bytes, at most
 `[assistant.limits] images` (4) of at most `image_bytes` (5 MiB) each. The composer shows them
 as thumbnails, each with a control that takes it away. The desktop app has no clipboard or file

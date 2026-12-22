@@ -10,8 +10,8 @@ class _None implements ImageInput {
   bool get canPick => false;
 
   @override
-  Future<List<OutgoingImage>> pick() async => const [];
+  Future<List<OutgoingImage>> pick({Object? document}) async => const [];
 
   @override
-  Stream<OutgoingImage> get pasted => const Stream.empty();
+  Stream<OutgoingImage> pasted({Object? document}) => const Stream.empty();
 }
