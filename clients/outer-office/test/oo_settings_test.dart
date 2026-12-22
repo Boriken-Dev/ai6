@@ -40,6 +40,12 @@ Map<String, Object?> _held(OoConfig config) {
     'chat.last_conversation': chat.lastConversation,
     'chat.min_width': chat.minWidth,
     'chat.max_width': chat.maxWidth,
+    'chat.side': chat.side,
+    'chat.float_left': chat.floatLeft,
+    'chat.float_top': chat.floatTop,
+    'chat.float_width': chat.floatWidth,
+    'chat.float_height': chat.floatHeight,
+    'chat.min_height': chat.minHeight,
     'chat.width': chat.width,
     'chat.width_step': chat.widthStep,
     'chat.min_page_width': chat.minPageWidth,
@@ -529,11 +535,18 @@ cdn = "fonts"
           (_) => reloaded.personalChatSettings!,
           (_, changes) => reloaded.changeOoPreferences(changes),
         );
-        expect(await chat.read('carol'), (
-          layout: ChatLayout.expanded,
-          width: 500.0,
-        ));
-        await chat.write('carol', ChatLayout.docked, 460);
+        final held = await chat.read('carol');
+        expect(held?.layout, ChatLayout.expanded);
+        expect(held?.width, 500.0);
+        await chat.write(
+          'carol',
+          ChatPlace(
+            layout: ChatLayout.docked,
+            width: 460,
+            side: held!.side,
+            float: held.float,
+          ),
+        );
         await chat.writeFollow('carol', false);
         await chat.writeConversation('carol', 'new-conversation');
         await OoTablePreferences.choose(OoDensity.comfortable);

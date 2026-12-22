@@ -12,6 +12,7 @@ import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'assistant_panel.dart';
+import 'chat_float.dart';
 import 'chat_layout.dart';
 import 'chat_scope.dart';
 import 'chat_talk.dart';
@@ -127,6 +128,10 @@ class _ChatShellState extends State<ChatShell> {
     unawaited(_arrivals?.cancel());
     HardwareKeyboard.instance.removeHandler(_key);
     widget.chat?.removeListener(_changed);
+    final chat = widget.chat;
+    if (chat != null && chat.windowContext == context) {
+      chat.windowContext = null;
+    }
     super.dispose();
   }
 
@@ -138,6 +143,7 @@ class _ChatShellState extends State<ChatShell> {
       ..onMemory = widget.onMemory
       ..onOwnAgent = widget.onOwnAgent
       ..operations = widget.operations;
+    chat.windowContext = context;
     final route = widget.route;
     final person = widget.personId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -237,12 +243,14 @@ class ChatRegion extends StatelessWidget {
             );
             final width = chat.width.clamp(settings.minWidth, widest);
             final side = placement == ChatPlacement.side;
+            final onLeft = chat.side == ChatSide.left;
             final centre = placement == ChatPlacement.centre;
             return Stack(
               children: [
                 Positioned.fill(
                   key: const ValueKey('app-page'),
-                  right: side ? width + _ResizeHandle.width : 0,
+                  left: side && onLeft ? width + _ResizeHandle.width : 0,
+                  right: side && !onLeft ? width + _ResizeHandle.width : 0,
                   child: Offstage(
                     offstage: centre,
                     child: TickerMode(enabled: !centre, child: child),
@@ -253,15 +261,17 @@ class ChatRegion extends StatelessWidget {
                     key: const ValueKey('chat-side'),
                     top: 0,
                     bottom: 0,
-                    right: 0,
+                    left: onLeft ? 0 : null,
+                    right: onLeft ? null : 0,
                     width: width + _ResizeHandle.width,
                     child: _Entrance(
                       chat: chat,
-                      from: const Offset(0.08, 0),
+                      from: Offset(onLeft ? -0.08 : 0.08, 0),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _ResizeHandle(chat: chat, widest: widest),
+                          if (!onLeft)
+                            _ResizeHandle(chat: chat, widest: widest),
                           Expanded(
                             child: Material(
                               color: OoTokens.of(context).surface,
@@ -271,6 +281,12 @@ class ChatRegion extends StatelessWidget {
                               ),
                             ),
                           ),
+                          if (onLeft)
+                            _ResizeHandle(
+                              chat: chat,
+                              widest: widest,
+                              fromLeft: true,
+                            ),
                         ],
                       ),
                     ),
@@ -318,6 +334,15 @@ class ChatRegion extends StatelessWidget {
                           pageLabel: pageLabel,
                         ),
                       ),
+                    ),
+                  ),
+                if (placement == ChatPlacement.floating)
+                  Positioned.fill(
+                    key: const ValueKey('chat-float-area'),
+                    child: FloatingChat(
+                      chat: chat,
+                      area: constraints.biggest,
+                      child: ChatPanel(chat: chat, placement: placement),
                     ),
                   ),
                 if (placement == ChatPlacement.away)
@@ -523,6 +548,23 @@ class ChatPanel extends StatelessWidget {
             Icons.open_in_full,
             chat.toggleExpanded,
           ),
+        if (placement == ChatPlacement.side)
+          button(
+            chat.side == ChatSide.left
+                ? 'Dock on the right'
+                : 'Dock on the left',
+            chat.side == ChatSide.left
+                ? Icons.align_horizontal_right
+                : Icons.align_horizontal_left,
+            () => chat.dock(
+              to: chat.side == ChatSide.left ? ChatSide.right : ChatSide.left,
+            ),
+          ),
+        if (placement == ChatPlacement.floating)
+          button('Back beside the page', Icons.dock, chat.dock)
+        else if (placement == ChatPlacement.side ||
+            placement == ChatPlacement.centre)
+          button('Float over the page', Icons.filter_none, chat.toggleFloating),
         if (chat.canPopOut)
           button(
             withShortcut('Pop out', ChatShortcut.popOut),
@@ -663,13 +705,20 @@ class _AwayNote extends StatelessWidget {
 /// The handle between the page and the docked chat: dragged, or moved with the arrow keys
 /// [ChatSettings.widthStep] at a time, it sets the chat's width up to [widest].
 class _ResizeHandle extends StatefulWidget {
-  const _ResizeHandle({required this.chat, required this.widest});
+  const _ResizeHandle({
+    required this.chat,
+    required this.widest,
+    this.fromLeft = false,
+  });
 
   /// Its own width, in logical pixels.
   static const double width = 8;
 
   final MoneypennyChat chat;
   final double widest;
+
+  /// The chat is on the left, so the handle on its right edge widens it moving right.
+  final bool fromLeft;
 
   @override
   State<_ResizeHandle> createState() => _ResizeHandleState();
@@ -691,10 +740,16 @@ class _ResizeHandleState extends State<_ResizeHandle> {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
     }
-    // The chat is on the right: the handle moving left widens it.
-    if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+    // On the right the handle moving left widens the chat; on the left, moving right does.
+    final wider = widget.fromLeft
+        ? LogicalKeyboardKey.arrowRight
+        : LogicalKeyboardKey.arrowLeft;
+    final narrower = widget.fromLeft
+        ? LogicalKeyboardKey.arrowLeft
+        : LogicalKeyboardKey.arrowRight;
+    if (event.logicalKey == wider) {
       _resize(_width + widget.chat.settings.widthStep);
-    } else if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+    } else if (event.logicalKey == narrower) {
       _resize(_width - widget.chat.settings.widthStep);
     } else {
       return KeyEventResult.ignored;
@@ -729,8 +784,10 @@ class _ResizeHandleState extends State<_ResizeHandle> {
             // The window's text selection competes for the drag; from the touch-down point
             // the edge still follows the pointer the whole way.
             dragStartBehavior: DragStartBehavior.down,
-            onHorizontalDragUpdate: (details) =>
-                _resize(_width - details.delta.dx, save: false),
+            onHorizontalDragUpdate: (details) => _resize(
+              _width + (widget.fromLeft ? details.delta.dx : -details.delta.dx),
+              save: false,
+            ),
             onHorizontalDragEnd: (_) => _resize(_width),
             child: SizedBox(
               width: _ResizeHandle.width,

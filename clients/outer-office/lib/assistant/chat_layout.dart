@@ -17,7 +17,6 @@ import 'chat_scope.dart';
 import 'chat_commands.dart' show ChatCommands;
 import 'chat_talk.dart';
 import 'own_agent_chat.dart' show OwnAgentLinks;
-import 'chat_popout.dart' show ChatWindowBlocked;
 
 /// Where Moneypenny's chat is, as the person chose it.
 enum ChatLayout {
@@ -32,7 +31,12 @@ enum ChatLayout {
   /// [docked] below [OoBreakpoints.compact].
   expanded,
 
-  /// In her own window: a native one on the desktop, a browser window on the web.
+  /// A panel floating over the page, moved and resized by the person, and docked left or right
+  /// from its header.
+  floating,
+
+  /// In her own window: a native one on the desktop, a browser window that is another view of
+  /// the running app on the web. Where a window cannot open she floats instead.
   popped;
 
   static ChatLayout? byName(Object? name) {
@@ -41,6 +45,73 @@ enum ChatLayout {
     }
     return null;
   }
+}
+
+/// The side of the window the docked chat sits on.
+enum ChatSide {
+  left,
+  right;
+
+  static ChatSide? byName(Object? name) {
+    for (final side in values) {
+      if (side.name == name) return side;
+    }
+    return null;
+  }
+}
+
+/// Where the floating chat is and how big, as the person left it: a null corner is the lower
+/// right of the page.
+@immutable
+class ChatFloat {
+  const ChatFloat({
+    this.left,
+    this.top,
+    required this.width,
+    required this.height,
+  });
+
+  final double? left;
+  final double? top;
+  final double width;
+  final double height;
+
+  /// The panel inside [area] (the page's size): its size kept between the settings' bounds and
+  /// the area, its corner kept inside it, [margin] from the lower right when it was never moved.
+  Rect place(Size area, ChatSettings settings, {double margin = 16}) {
+    double fit(double value, double low, double high) =>
+        value.clamp(low < high ? low : high, high).toDouble();
+    final w = fit(
+      width,
+      settings.minWidth,
+      settings.maxWidth.clamp(0, area.width).toDouble(),
+    );
+    final h = fit(height, settings.minHeight, area.height);
+    final l = fit(left ?? area.width - w - margin, 0, area.width - w);
+    final t = fit(top ?? area.height - h - margin, 0, area.height - h);
+    return Rect.fromLTWH(l, t, w, h);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChatFloat &&
+      other.left == left &&
+      other.top == top &&
+      other.width == width &&
+      other.height == height;
+
+  @override
+  int get hashCode => Object.hash(left, top, width, height);
+}
+
+/// Her own window did not open: [message] says why, and she floats in the page instead.
+class ChatWindowRefused implements Exception {
+  const ChatWindowRefused(this.message, {this.once = false});
+
+  final String message;
+
+  /// Said the first time only: nothing the person does changes it.
+  final bool once;
 }
 
 /// How the chat is drawn for a [ChatLayout] at a window width.
@@ -60,6 +131,9 @@ enum ChatPlacement {
   /// The centre area, the page out of sight.
   centre,
 
+  /// A movable, resizable panel over the page.
+  floating,
+
   /// In another window; this one says so.
   away;
 
@@ -73,6 +147,7 @@ ChatPlacement chatPlacement(ChatLayout layout, double width) =>
       ChatLayout.collapsed => ChatPlacement.hidden,
       ChatLayout.popped => ChatPlacement.away,
       _ when width < OoBreakpoints.compact => ChatPlacement.fullScreen,
+      ChatLayout.floating => ChatPlacement.floating,
       ChatLayout.expanded => ChatPlacement.centre,
       ChatLayout.docked when width < OoBreakpoints.wide => ChatPlacement.sheet,
       ChatLayout.docked => ChatPlacement.side,
@@ -111,6 +186,22 @@ typedef ChatWindowOpener = AppWindow Function(
   VoidCallback onClosed,
 );
 
+/// What the person chose of where the chat is, saved in their settings record.
+@immutable
+class ChatPlace {
+  const ChatPlace({
+    required this.layout,
+    required this.width,
+    required this.side,
+    required this.float,
+  });
+
+  final ChatLayout layout;
+  final double width;
+  final ChatSide side;
+  final ChatFloat float;
+}
+
 /// The person's chat choices read and saved through their settings record.
 class ChatPreferences {
   const ChatPreferences(this._settings, this._save);
@@ -119,18 +210,32 @@ class ChatPreferences {
   final Future<void> Function(String person, Map<String, Object?> changes)
   _save;
 
-  Future<({ChatLayout layout, double? width})?> read(String personId) async {
+  Future<ChatPlace?> read(String personId) async {
     final held = _settings(personId);
-    return (
+    return ChatPlace(
       layout: ChatLayout.byName(held.layout) ?? ChatLayout.collapsed,
       width: held.width,
+      side: ChatSide.byName(held.side) ?? ChatSide.right,
+      float: ChatFloat(
+        left: held.floatLeft,
+        top: held.floatTop,
+        width: held.floatWidth,
+        height: held.floatHeight,
+      ),
     );
   }
 
-  Future<void> write(String personId, ChatLayout layout, double width) =>
-      _save(personId, {
-        'chat': {'layout': layout.name, 'width': width},
-      });
+  Future<void> write(String personId, ChatPlace place) => _save(personId, {
+    'chat': {
+      'layout': place.layout.name,
+      'width': place.width,
+      'side': place.side.name,
+      if (place.float.left != null) 'float_left': place.float.left,
+      if (place.float.top != null) 'float_top': place.float.top,
+      'float_width': place.float.width,
+      'float_height': place.float.height,
+    },
+  });
 
   Future<bool> readFollow(String personId) async =>
       _settings(personId).followAtOnce;
@@ -250,6 +355,10 @@ class MoneypennyChat extends ChangeNotifier {
 
   bool get canPopOut => openWindow != null;
 
+  /// The page the chat is shown in: the person's click on Pop out opens her window from it,
+  /// inside the click, because a browser blocks a window that opens later.
+  BuildContext? windowContext;
+
   ChatLayout _layout = ChatLayout.collapsed;
   ChatLayout get layout => _layout;
 
@@ -258,6 +367,23 @@ class MoneypennyChat extends ChangeNotifier {
   ChatLayout get lastOpen => _lastOpen;
 
   double _width;
+  ChatSide _side = ChatSide.right;
+  late ChatFloat _float = ChatFloat(
+    left: settings.floatLeft,
+    top: settings.floatTop,
+    width: settings.floatWidth,
+    height: settings.floatHeight,
+  );
+
+  /// The layout the chat returns to when her window closes.
+  ChatLayout _poppedFrom = ChatLayout.docked;
+  final _said = <String>{};
+
+  /// Which side of the window the docked chat sits on.
+  ChatSide get side => _side;
+
+  /// Where the floating panel is and how big.
+  ChatFloat get floatPlace => _float;
 
   /// The side panel's width, between [ChatSettings.minWidth] and [ChatSettings.maxWidth].
   double get width => _width;
@@ -375,7 +501,7 @@ class MoneypennyChat extends ChangeNotifier {
   Future<void> restore(String personId, {required bool narrow}) async {
     if (_person == personId) return;
     _person = personId;
-    final ({ChatLayout layout, double? width})? saved;
+    final ChatPlace? saved;
     final bool follow;
     try {
       saved = await preferences?.read(personId);
@@ -389,11 +515,13 @@ class MoneypennyChat extends ChangeNotifier {
       notifyListeners();
     }
     if (saved == null || _disposed || _person != personId) return;
-    _width = settings.clamp(saved.width ?? settings.width);
+    _width = settings.clamp(saved.width);
+    _side = saved.side;
+    _float = saved.float;
     if (!_changedBeforeRestore) {
       var layout = saved.layout;
       if (layout == ChatLayout.popped && (!canPopOut || !windowOutlivesPage)) {
-        layout = ChatLayout.docked;
+        layout = ChatLayout.floating;
       }
       if (layout != ChatLayout.collapsed) _lastOpen = layout;
       if (narrow && layout != ChatLayout.popped) layout = ChatLayout.collapsed;
@@ -403,7 +531,7 @@ class MoneypennyChat extends ChangeNotifier {
   }
 
   void _set(ChatLayout layout) {
-    if (layout == ChatLayout.popped && !canPopOut) layout = ChatLayout.docked;
+    if (layout == ChatLayout.popped && !canPopOut) layout = ChatLayout.floating;
     if (_layout == layout) return;
     _changedBeforeRestore = true;
     _layout = layout;
@@ -421,7 +549,17 @@ class MoneypennyChat extends ChangeNotifier {
     final person = _person;
     if (person == null) return;
     unawaited(
-      preferences?.write(person, _layout, _width).catchError((Object _) {}),
+      preferences
+          ?.write(
+            person,
+            ChatPlace(
+              layout: _layout,
+              width: _width,
+              side: _side,
+              float: _float,
+            ),
+          )
+          .catchError((Object _) {}),
     );
   }
 
@@ -448,21 +586,56 @@ class MoneypennyChat extends ChangeNotifier {
     ChatLayout.expanded => _set(ChatLayout.docked),
     ChatLayout.popped => null,
     ChatLayout.collapsed => open(to: ChatLayout.expanded),
-    ChatLayout.docked => _set(ChatLayout.expanded),
+    ChatLayout.docked || ChatLayout.floating => _set(ChatLayout.expanded),
   };
 
-  /// Back beside the page, from the centre or her own window.
-  void dock() => _set(ChatLayout.docked);
+  /// Back beside the page, from the centre, the floating panel or her own window; [to] picks
+  /// the side, the one it was on by default.
+  void dock({ChatSide? to}) {
+    if (to != null && to != _side) {
+      _side = to;
+      _changedBeforeRestore = true;
+    }
+    if (_layout == ChatLayout.docked) {
+      _save();
+      notifyListeners();
+    } else {
+      _set(ChatLayout.docked);
+    }
+  }
+
+  /// Into the floating panel, or back beside the page from it.
+  void toggleFloating() => _layout == ChatLayout.floating
+      ? dock()
+      : open(to: ChatLayout.floating, focus: false);
+
+  /// Moves or resizes the floating panel; [save] stores it (at the end of a drag).
+  void setFloat(ChatFloat place, {bool save = true}) {
+    if (place == _float) {
+      if (save) _save();
+      return;
+    }
+    _float = place;
+    if (save) _save();
+    notifyListeners();
+  }
 
   /// Into her own window, or back from it.
   void togglePopOut() {
     if (!canPopOut) return;
     if (_layout == ChatLayout.popped) {
-      _set(ChatLayout.docked);
+      _set(_poppedFrom);
     } else {
       if (_layout == ChatLayout.collapsed) _remember();
+      _poppedFrom = switch (_layout) {
+        ChatLayout.collapsed || ChatLayout.popped =>
+          _lastOpen == ChatLayout.popped ? ChatLayout.docked : _lastOpen,
+        final other => other,
+      };
       _windowNotice = null;
       _set(ChatLayout.popped);
+      final page = windowContext;
+      if (page != null && page.mounted) syncWindow(page);
     }
   }
 
@@ -551,9 +724,11 @@ class MoneypennyChat extends ChangeNotifier {
     if (_layout == ChatLayout.popped && _window == null && opener != null) {
       try {
         _window = opener(context, this, _windowClosed);
-      } on ChatWindowBlocked {
-        _windowNotice = ChatWindowBlocked.message;
-        _set(ChatLayout.docked);
+      } on ChatWindowRefused catch (refused) {
+        if (!refused.once || _said.add(refused.message)) {
+          _windowNotice = refused.message;
+        }
+        _set(ChatLayout.floating);
       }
     } else if (_layout != ChatLayout.popped && _window != null) {
       final window = _window!;
@@ -565,7 +740,7 @@ class MoneypennyChat extends ChangeNotifier {
   void _windowClosed() {
     if (_window == null) return;
     _window = null;
-    if (!_disposed && _layout == ChatLayout.popped) _set(ChatLayout.docked);
+    if (!_disposed && _layout == ChatLayout.popped) _set(_poppedFrom);
   }
 
   /// Applies a chat shortcut in a window [width] logical pixels wide; true when it was one.

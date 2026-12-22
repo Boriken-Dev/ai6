@@ -1,22 +1,13 @@
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:outer_office/assistant/assistant_controller.dart';
-import 'package:outer_office/assistant/chat_layout.dart';
-import 'package:outer_office/assistant/chat_popout.dart';
 import 'package:outer_office/shell/oo_freshness.dart' show ooClock;
 import 'package:outer_office/shell/runs_page.dart';
 import 'package:outer_office/shell/sign_in_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'chat_popout_test.dart' show FakePopups;
-import 'session_renewal_test.dart'
-    show FakeChannel, FakeGateway, close, settle, signedIn;
+import 'session_renewal_test.dart' show FakeGateway, close, settle, signedIn;
 import 'shell_navigation.dart';
-
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 
 /// The gateway's idle limit, and what the tests count the token's life by.
 const _idle = Duration(minutes: 30);
@@ -151,74 +142,6 @@ void main() {
     expect(board.accessToken, 'token-2');
     expect(find.byType(RunsPage), findsOneWidget);
     await close(tester, board);
-  });
-
-  testWidgets(
-    "a pop-out's input keeps the opener signed in, once per renewal",
-    (tester) async {
-      final gateway = _gateway();
-      final board = await signedIn(tester, gateway);
-      final popups = FakePopups();
-      final chat = MoneypennyChat(
-        controller: AssistantController(token: 't', connect: FakeChannel.new),
-        windowOutlivesPage: false,
-        openWindow: popupChatWindowOpener(
-          popups,
-          onActivity: board.markActive,
-          renewals: board.renewals,
-        ),
-      );
-      addTearDown(chat.dispose);
-      late BuildContext context;
-      await tester.pumpWidget(
-        MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
-          home: Builder(
-            builder: (c) {
-              context = c;
-              return const SizedBox();
-            },
-          ),
-        ),
-      );
-      chat.open(focus: false);
-      chat.togglePopOut();
-      chat.syncWindow(context);
-      final link = popups.links.single;
-
-      await _toDue(tester);
-      expect(gateway.renewals, hasLength(1));
-      expect(
-        link.sent.where((m) => m['t'] == 'renewed'),
-        hasLength(1),
-        reason: 'the pop-out is told it may report again',
-      );
-
-      link.hear({'t': 'active'});
-      await _toDue(tester);
-      expect(gateway.renewals, hasLength(2), reason: 'the pop-out was used');
-      expect(board.idleEnds, isNull);
-
-      await tester.pump(_wait);
-      expect(board.idleEnds, isNotNull, reason: 'nobody used anything');
-      expect(gateway.renewals, hasLength(2));
-      await close(tester, board);
-    },
-  );
-
-  test('a pop-out reports input once until its opener says it renewed', () {
-    final popups = FakePopups();
-    final session = PopoutSession(popups, person: 'ana');
-    addTearDown(session.dispose);
-    final link = popups.links.single;
-    int reports() => link.sent.where((m) => m['t'] == 'active').length;
-
-    session.activity();
-    session.activity();
-    expect(reports(), 1);
-    link.hear({'t': 'renewed'});
-    session.activity();
-    expect(reports(), 2);
   });
 
   testWidgets('a fixed end still shows the end-of-sign-in message, not the '

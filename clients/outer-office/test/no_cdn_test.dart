@@ -53,7 +53,7 @@ void main() {
     );
     expect(bootstrap, contains('config: ooOrigins[cdn]'));
     // The engine takes the fallback font base only from initializeEngine.
-    expect(bootstrap, contains('initializeEngine(ooOrigins[cdn])'));
+    expect(bootstrap, contains('initializeEngine({...ooOrigins[cdn]'));
     expect(none['fontFallbackBaseUrl'], fallbackBase);
   });
 
@@ -189,7 +189,7 @@ void main() {
       final output = built.readAsStringSync();
       expect(origins(output), origins(bootstrap));
       expect(output, contains('config: ooOrigins[cdn]'));
-      expect(output, contains('initializeEngine(ooOrigins[cdn])'));
+      expect(output, contains('initializeEngine({...ooOrigins[cdn]'));
       expect(File('build/web/canvaskit/canvaskit.wasm').existsSync(), isTrue);
       expect(File('build/web/canvaskit/skwasm.wasm').existsSync(), isTrue);
       final index = File('build/web/index.html').readAsStringSync();

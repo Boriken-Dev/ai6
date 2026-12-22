@@ -12,12 +12,16 @@ abstract final class OoDefaults {
   static const chatFollowAtOnce = false;
   static const chatMinWidth = 320.0;
   static const chatMaxWidth = 720.0;
+  static const chatSide = 'right';
   static const chatWidth = 400.0;
   static const chatWidthStep = 16.0;
   static const chatMinPageWidth = 360.0;
   static const chatTextWidth = 960.0;
   static const chatWindowWidth = 520.0;
   static const chatWindowHeight = 760.0;
+  static const chatFloatWidth = 420.0;
+  static const chatFloatHeight = 560.0;
+  static const chatMinHeight = 240.0;
   static const chatTransitionMs = 200;
   static const chatConnectTimeout = Duration(seconds: 10);
   static const chatRetryDelay = Duration(seconds: 1);
@@ -93,6 +97,10 @@ const ooSettingsJson = r'''
               "compact",
               "comfortable"
             ],
+            "x-enum-labels": {
+              "compact": "One line per row.",
+              "comfortable": "More space for a second line."
+            },
             "title": "Table density",
             "description": "How much space rows in a table occupy.",
             "default": "comfortable"
@@ -122,8 +130,16 @@ const ooSettingsJson = r'''
               "collapsed",
               "docked",
               "expanded",
+              "floating",
               "popped"
             ],
+            "x-enum-labels": {
+              "collapsed": "Hidden.",
+              "docked": "Beside the page.",
+              "expanded": "In the centre area.",
+              "floating": "A panel floating over the page, moved and resized by the person.",
+              "popped": "In her own window."
+            },
             "title": "Chat layout",
             "description": "Where the chat is shown when the person signs in.",
             "default": "collapsed"
@@ -145,59 +161,110 @@ const ooSettingsJson = r'''
           },
           "min_width": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "title": "Narrowest docked chat",
             "description": "How narrow the docked chat may be dragged.",
             "default": 320
           },
           "max_width": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "title": "Widest docked chat",
             "description": "How wide the docked chat may be dragged.",
             "default": 720
           },
+          "side": {
+            "type": "string",
+            "enum": [
+              "left",
+              "right"
+            ],
+            "x-enum-labels": {
+              "left": "Left of the page.",
+              "right": "Right of the page."
+            },
+            "title": "Side of the docked chat",
+            "description": "Which side of the window the docked chat sits on.",
+            "default": "right"
+          },
           "width": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "title": "Width of the docked chat",
             "description": "The docked chat's width until the person drags it; what they drag to wins.",
             "default": 400
           },
           "width_step": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "title": "An arrow key moves it",
             "description": "How far an arrow key moves the drag handle.",
             "default": 16
           },
           "min_page_width": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "title": "Page kept beside the chat",
             "description": "The page keeps at least this much beside the docked chat.",
             "default": 360
           },
           "text_width": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "title": "Widest column of her text",
             "description": "The widest column her text keeps to when expanded.",
             "default": 960
           },
           "window_width": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "title": "Width of her own window",
             "description": "The width her own window opens at (desktop).",
             "default": 520
           },
           "window_height": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "title": "Height of her own window",
             "description": "The height her own window opens at (desktop).",
             "default": 760
+          },
+          "float_left": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "title": "Floating chat, from the left",
+            "description": "The floating chat's distance from the page's left edge, until the person moves it. Default: none, the lower right corner."
+          },
+          "float_top": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "title": "Floating chat, from the top",
+            "description": "The floating chat's distance from the page's top edge, until the person moves it. Default: none, the lower right corner."
+          },
+          "float_width": {
+            "type": "number",
+            "minimum": 1e-6,
+            "title": "Width of the floating chat",
+            "description": "The floating chat's width until the person resizes it; it stays inside the window.",
+            "default": 420
+          },
+          "float_height": {
+            "type": "number",
+            "minimum": 1e-6,
+            "title": "Height of the floating chat",
+            "description": "The floating chat's height until the person resizes it; it stays inside the window.",
+            "default": 560
+          },
+          "min_height": {
+            "type": "number",
+            "minimum": 1e-6,
+            "title": "Shortest floating chat",
+            "description": "How short the floating chat may be made.",
+            "default": 240
           },
           "transition_ms": {
             "type": "integer",
@@ -209,7 +276,7 @@ const ooSettingsJson = r'''
           },
           "connect_timeout": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "format": "seconds",
             "title": "Her socket says it is ready within",
             "description": "Seconds her socket may take to say it is ready before it counts as failed.",
@@ -217,7 +284,7 @@ const ooSettingsJson = r'''
           },
           "retry_delay": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "format": "seconds",
             "title": "First reconnect after",
             "description": "Seconds before her socket's first reconnect; each next one doubles, up to `retry_max_delay`.",
@@ -225,7 +292,7 @@ const ooSettingsJson = r'''
           },
           "retry_max_delay": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "format": "seconds",
             "title": "Longest wait between reconnects",
             "description": "The longest wait between reconnects.",
@@ -240,12 +307,16 @@ const ooSettingsJson = r'''
           "follow_at_once": false,
           "min_width": 320,
           "max_width": 720,
+          "side": "right",
           "width": 400,
           "width_step": 16,
           "min_page_width": 360,
           "text_width": 960,
           "window_width": 520,
           "window_height": 760,
+          "float_width": 420,
+          "float_height": 560,
+          "min_height": 240,
           "transition_ms": 200,
           "connect_timeout": 10,
           "retry_delay": 1,
@@ -365,7 +436,7 @@ const ooSettingsJson = r'''
           },
           "renew_retry": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "format": "seconds",
             "title": "Retry a failed renewal after",
             "description": "How soon a failed renewal is tried again when `runs` is off; else it is tried again at `runs`.",
@@ -401,7 +472,7 @@ const ooSettingsJson = r'''
           },
           "poll": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "format": "seconds",
             "title": "Ask for its status every",
             "description": "How often to ask for its status meanwhile.",
@@ -409,7 +480,7 @@ const ooSettingsJson = r'''
           },
           "confirming": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "format": "seconds",
             "title": "A proposal may stay applying",
             "description": "How long a proposal of Moneypenny's may stay applying before its card says the outcome is unknown.",
@@ -479,7 +550,7 @@ const ooSettingsJson = r'''
           },
           "connect_timeout": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "format": "seconds",
             "title": "The socket opens within",
             "description": "How long the socket may take to open.",
@@ -487,7 +558,7 @@ const ooSettingsJson = r'''
           },
           "retry_delay": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "format": "seconds",
             "title": "First reconnect after",
             "description": "The wait before the first reconnect; each next one doubles, up to `retry_max_delay`.",
@@ -495,7 +566,7 @@ const ooSettingsJson = r'''
           },
           "retry_max_delay": {
             "type": "number",
-            "minimum": 1e-06,
+            "minimum": 1e-6,
             "format": "seconds",
             "title": "Longest wait between reconnects",
             "description": "The longest wait between reconnects.",
@@ -782,12 +853,18 @@ class OoSettingsChat {
     this.lastConversation,
     this.minWidth,
     this.maxWidth,
+    this.side,
     this.width,
     this.widthStep,
     this.minPageWidth,
     this.textWidth,
     this.windowWidth,
     this.windowHeight,
+    this.floatLeft,
+    this.floatTop,
+    this.floatWidth,
+    this.floatHeight,
+    this.minHeight,
     this.transitionMs,
     this.connectTimeout,
     this.retryDelay,
@@ -804,6 +881,8 @@ class OoSettingsChat {
 
   final double? maxWidth;
 
+  final String? side;
+
   final double? width;
 
   final double? widthStep;
@@ -815,6 +894,16 @@ class OoSettingsChat {
   final double? windowWidth;
 
   final double? windowHeight;
+
+  final double? floatLeft;
+
+  final double? floatTop;
+
+  final double? floatWidth;
+
+  final double? floatHeight;
+
+  final double? minHeight;
 
   final int? transitionMs;
 
@@ -830,12 +919,18 @@ class OoSettingsChat {
     lastConversation: json['last_conversation'] == null ? null : json['last_conversation'] as String,
     minWidth: json['min_width'] == null ? null : (json['min_width'] as num).toDouble(),
     maxWidth: json['max_width'] == null ? null : (json['max_width'] as num).toDouble(),
+    side: json['side'] == null ? null : json['side'] as String,
     width: json['width'] == null ? null : (json['width'] as num).toDouble(),
     widthStep: json['width_step'] == null ? null : (json['width_step'] as num).toDouble(),
     minPageWidth: json['min_page_width'] == null ? null : (json['min_page_width'] as num).toDouble(),
     textWidth: json['text_width'] == null ? null : (json['text_width'] as num).toDouble(),
     windowWidth: json['window_width'] == null ? null : (json['window_width'] as num).toDouble(),
     windowHeight: json['window_height'] == null ? null : (json['window_height'] as num).toDouble(),
+    floatLeft: json['float_left'] == null ? null : (json['float_left'] as num).toDouble(),
+    floatTop: json['float_top'] == null ? null : (json['float_top'] as num).toDouble(),
+    floatWidth: json['float_width'] == null ? null : (json['float_width'] as num).toDouble(),
+    floatHeight: json['float_height'] == null ? null : (json['float_height'] as num).toDouble(),
+    minHeight: json['min_height'] == null ? null : (json['min_height'] as num).toDouble(),
     transitionMs: json['transition_ms'] == null ? null : (json['transition_ms'] as num).toInt(),
     connectTimeout: json['connect_timeout'] == null ? null : (json['connect_timeout'] as num).toDouble(),
     retryDelay: json['retry_delay'] == null ? null : (json['retry_delay'] as num).toDouble(),

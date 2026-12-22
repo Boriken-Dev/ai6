@@ -894,6 +894,9 @@ build; the values above are their defaults, which a test holds them to.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `theme` | `night-ops` | **Theme.** The theme a person who has chosen none starts with, or `system`; what a person chooses wins. |
+| `backdrop` | `true` | **Wallpaper.** Whether the wallpaper is painted where one may be. |
+| `table_density` | `comfortable` | **Table density.** How much space rows in a table occupy. |
+| `missions_as_table` | `false` | **Missions table.** Whether the Missions queue is shown as a table on a wide page. |
 <!-- schema:oo.appearance:end -->
 
 `[oo.chat]`
@@ -901,14 +904,23 @@ build; the values above are their defaults, which a test holds them to.
 <!-- schema:oo.chat:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `layout` | `collapsed` | **Chat layout.** Where the chat is shown when the person signs in. |
+| `follow_at_once` | `false` | **Open Moneypenny's links at once.** Whether pages Moneypenny offers open without a click. |
+| `last_conversation` | none | **Last conversation.** The conversation the person last opened. |
 | `min_width` | 320 | **Narrowest docked chat.** How narrow the docked chat may be dragged. |
 | `max_width` | 720 | **Widest docked chat.** How wide the docked chat may be dragged. |
+| `side` | `right` | **Side of the docked chat.** Which side of the window the docked chat sits on. |
 | `width` | 400 | **Width of the docked chat.** The docked chat's width until the person drags it; what they drag to wins. |
 | `width_step` | 16 | **An arrow key moves it.** How far an arrow key moves the drag handle. |
 | `min_page_width` | 360 | **Page kept beside the chat.** The page keeps at least this much beside the docked chat. |
 | `text_width` | 960 | **Widest column of her text.** The widest column her text keeps to when expanded. |
 | `window_width` | 520 | **Width of her own window.** The width her own window opens at (desktop). |
 | `window_height` | 760 | **Height of her own window.** The height her own window opens at (desktop). |
+| `float_left` | see meaning | **Floating chat, from the left.** The floating chat's distance from the page's left edge, until the person moves it. Default: none, the lower right corner. |
+| `float_top` | see meaning | **Floating chat, from the top.** The floating chat's distance from the page's top edge, until the person moves it. Default: none, the lower right corner. |
+| `float_width` | 420 | **Width of the floating chat.** The floating chat's width until the person resizes it; it stays inside the window. |
+| `float_height` | 560 | **Height of the floating chat.** The floating chat's height until the person resizes it; it stays inside the window. |
+| `min_height` | 240 | **Shortest floating chat.** How short the floating chat may be made. |
 | `transition_ms` | 200 | **The chat moves in.** Milliseconds the chat takes to move; none when the system asks for no animations. |
 | `connect_timeout` | 10 | **Her socket says it is ready within.** Seconds her socket may take to say it is ready before it counts as failed. |
 | `retry_delay` | 1 | **First reconnect after.** Seconds before her socket's first reconnect; each next one doubles, up to `retry_max_delay`. |

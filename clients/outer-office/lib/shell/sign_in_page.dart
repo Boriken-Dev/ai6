@@ -188,7 +188,7 @@ class _SignInPageState extends State<SignInPage> {
       strings: _strings,
       // The account is a directory name or an e-mail address.
       accountHints: const [AutofillHints.username, AutofillHints.email],
-      notice: _reason,
+      notice: _reason == null ? null : SignInNotice(message: _reason!),
       passkeys: _BoardPasskeys(widget.board.passkeyCredentials),
     );
   }

@@ -347,9 +347,13 @@ void main() {
     ]) {
       expect(find.byTooltip(tooltip), findsWidgets, reason: tooltip);
     }
-    expect(find.byTooltip('Pop out (Ctrl+Alt+O)'), findsNothing);
-    // Without her own window Ctrl+Alt+O is not hers.
+    expect(find.byTooltip('Pop out (Ctrl+Alt+O)'), findsWidgets);
+    // Where no window can open (the test has none), Ctrl+Alt+O floats her and says why.
     await chord(tester, LogicalKeyboardKey.keyO);
+    expect(chat.layout, ChatLayout.floating);
+    expect(chat.windowNotice, isNotNull);
+    chat.dock();
+    await tester.pumpAndSettle();
     expect(chat.layout, ChatLayout.docked);
 
     // Esc in a modal sheet closes it.
@@ -481,7 +485,13 @@ void main() {
     benChat.resize(608);
     await tester.pumpAndSettle();
 
-    expect(fixture.records['ben']?['chat'], {'layout': 'docked', 'width': 608});
+    expect(fixture.records['ben']?['chat'], {
+      'layout': 'docked',
+      'width': 608,
+      'side': 'right',
+      'float_width': 420,
+      'float_height': 560,
+    });
     expect(fixture.records['ana']?['chat'], {
       'layout': 'expanded',
       'width': 400,

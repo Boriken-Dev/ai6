@@ -513,15 +513,20 @@ to 720 px wide; `ai6.cfg`'s `[oo.chat]` changes these and its other sizes, see
 [Configuration](https://boriken-dev.github.io/ai6/configuration/)), is a modal sheet over the
 page from 900 px, and fills the screen below
 that. Expanded, it takes the centre, the rail stays, and the page keeps its scroll and
-filters for **Back to …**; below 900 px it is the same as docked. On desktop **Pop out**
-moves her into her own window, "Moneypenny | Outer Office"; closing that window brings her
+filters for **Back to …**; below 900 px it is the same as docked. **Float over the page** makes
+her a panel over the page that is moved by its bar, resized by its edges and docked left or right
+(its place and size are kept in `[oo.chat]`, and stay inside a smaller window). **Pop out** moves
+her into a window of her own, "Moneypenny | Outer Office": a native window on desktop, a browser
+window on the web that is another view of the running app (no second sign-in, copy or draft);
+closing it brings her back where she was, and where no window can open she floats and says why
+once. Every layout shows the same conversation.| Outer Office"; closing that window brings her
 back. Every layout shows the same conversation.
 
 | Keys (macOS) | Effect |
 | --- | --- |
 | Ctrl+Alt+I (⌃⌘I) | Open the chat where it was last open and focus the composer; focus it if open; hide it if it has focus |
 | Ctrl+Alt+Shift+I (⌃⌘⇧I) | Expanded or docked |
-| Ctrl+Alt+O (⌃⌘O) | Desktop: pop out, or bring back |
+| Ctrl+Alt+O (⌃⌘O) | Pop out, or bring back |
 | Esc | In the composer: back to the page; expanded: docked; sheet or full screen: hide |
 | Enter, Shift+Enter | Send; a new line |
 
@@ -536,9 +541,10 @@ them. Desktop and web both save the record at `/v1/user/oo-preferences`. The fir
 sign-in after an upgrade moves the earlier appearance, table and chat choices into that record,
 preserving fields already set there.
 
-Web is one Flutter app view: wide windows keep the board beside the selected Run,
-narrow windows navigate to it in-page with browser back. It opens no browser popups and
-no embedded Flutter views. Native desktop opens each Run, and Moneypenny when popped
+Web starts the engine in multi-view mode where the browser can (`web/flutter_bootstrap.js`, from
+caney's), with the page as the first view: wide windows keep the board beside the selected Run,
+narrow windows navigate to it in-page with browser back, and Moneypenny's window, when popped out,
+is another view of the running app. Native desktop opens each Run, and Moneypenny when popped
 out, in its own window sharing the board's state.
 
 ## Development

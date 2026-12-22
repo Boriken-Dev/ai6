@@ -54,7 +54,7 @@ native windows build their app with `boardThemedApp`.
 
 ## The shared chat
 
-Moneypenny's chat (`lib/assistant/assistant_panel.dart`, and so every placement and the web pop-out)
+Moneypenny's chat (`lib/assistant/assistant_panel.dart`, and so every placement and her window)
 and the Run attach view (`lib/charges/attach_view.dart`) draw through `coqui_acp_chat_ui`'s
 `ChatTranscript` and `Composer`, pinned by one coqui-acp commit for `coqui_acp`, `coqui_acp_chat` and
 `coqui_acp_chat_ui`. Outer Office keeps its own conversation and socket: `lib/assistant/chat_entries.dart`
@@ -74,15 +74,17 @@ The package's Copied note is a Flutter snack bar, which this app has no scaffold
 - Stable Flutter lacks the first-party Desktop Windowing API; use the Flutter `main` commit `tools/sdk/sdk.lock` names, installed as `README.md` describes.
 - `env.sh` and `env.ps1` under the SDK prefix set `FLUTTER_WINDOWING`; any other Flutter needs `enable-windowing` before running or building a desktop client.
 - The API is experimental and internal in this Flutter revision; keep its use isolated in this package and do not describe it as production-stable.
-- Web uses one ordinary Flutter app view. Run details navigate inside that page;
-  do not enable Flutter multi-view: a view added to a `window.open`ed window draws but takes
-  no typing (measured, `docs/assistant.md` "Her own window on the web"). Moneypenny's web
-  pop-out is a second copy of the app at `?oo_window=chat` (`lib/assistant/chat_popout*.dart`),
-  tied to the page by a `BroadcastChannel`; both sockets are on one conversation.
+- Web starts in multi-view mode where the browser can (`web/flutter_bootstrap.js`, caney's start
+  with this app's `ai6.cfg` engine origins; `WindowsHost.run` in `lib/main.dart`);
+  elsewhere it is one view as before. Run details navigate inside the page. Moneypenny's window is
+  a view of the running app (`chatWindowOpener`, `lib/assistant/chat_window.dart`, over caney's
+  `AppWindows.open`) that reads the page's own `MoneypennyChat`: never a second copy of the app,
+  never a second sign-in, a channel, or a copied draft or theme. Where `open` returns null she
+  floats (`ChatLayout.floating`, `lib/assistant/chat_float.dart`) and says why once.
 - Native desktop windows are a separate, experimental Flutter feature. Opening or closing
   a Run window must not start, resume or stop its Run.
-- Every native window (a Run's, Moneypenny's popped-out chat) opens through
-  `openAppWindow` (`lib/shell/app_window.dart`). Moneypenny's conversation and layout live
+- A Run's window opens through `openAppWindow` (`lib/shell/app_window.dart`), Moneypenny's through
+  caney's `AppWindows`. Moneypenny's conversation and layout live
   in one `MoneypennyChat` per sign-in (`lib/assistant/chat_layout.dart`), so every layout
   and window shows the same conversation and only one `AssistantPanel` is mounted at a time.
   Her shortcuts are one `HardwareKeyboard` handler in `ChatShell`, which also serves her
@@ -122,9 +124,9 @@ person's API keys through `/v1/user/keys` (`?all=true` for an administrator with
 A new key's secret is shown once in a dialog and held nowhere else; a revoke asks first.
 
 A sign-in lasts while it is used. `MissionBoard` renews the token `renew_before` ahead of its end
-when input (a key, pointer or scroll, seen by `OoActivity` at the app root and reported by a
-pop-out over its `BroadcastChannel`) came since the last renewal. With none it asks "Stay signed
+when input (a key, pointer or scroll, seen by `OoActivity` at the app root and reported by her
+window) came since the last renewal. With none it asks "Stay signed
 in?" (`lib/shell/stay_signed_in.dart`), counting down to the answer's `idle_ends_at` (the token's
 end when null), and signs out when the countdown ends, keeping the route. Every time comes from
 the gateway's `expires_in` and `idle_ends_at` on `ooClock`, never the device clock. A non-null
-`ends_at` keeps the old "Your sign-in ends at" strip. A pop-out never asks (`idlePrompts`).
+`ends_at` keeps the old "Your sign-in ends at" strip.

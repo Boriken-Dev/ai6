@@ -38,6 +38,9 @@ migrate_working_dir/
 /web/coqui_peer_noise.js
 /coverage/
 
+# What a golden test that fails writes beside itself.
+/test/failures/
+
 # Symbolication related
 app.*.symbols
 

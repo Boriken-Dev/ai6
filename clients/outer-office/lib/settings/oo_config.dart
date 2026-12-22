@@ -290,12 +290,18 @@ class OoConfig {
       lastConversation: held.lastConversation,
       minWidth: held.minWidth ?? defaults.minWidth,
       maxWidth: held.maxWidth ?? defaults.maxWidth,
+      side: held.side ?? defaults.side,
       width: held.width ?? defaults.width,
       widthStep: held.widthStep ?? defaults.widthStep,
       minPageWidth: held.minPageWidth ?? defaults.minPageWidth,
       textWidth: held.textWidth ?? defaults.textWidth,
       windowWidth: held.windowWidth ?? defaults.windowWidth,
       windowHeight: held.windowHeight ?? defaults.windowHeight,
+      floatLeft: held.floatLeft,
+      floatTop: held.floatTop,
+      floatWidth: held.floatWidth ?? defaults.floatWidth,
+      floatHeight: held.floatHeight ?? defaults.floatHeight,
+      minHeight: held.minHeight ?? defaults.minHeight,
       transitionMs: held.transitionMs ?? defaults.transitionMs,
       connectTimeout: _duration(held.connectTimeout, defaults.connectTimeout),
       retryDelay: _duration(held.retryDelay, defaults.retryDelay),
@@ -647,12 +653,18 @@ class ChatSettings {
     this.lastConversation,
     this.minWidth = OoDefaults.chatMinWidth,
     this.maxWidth = OoDefaults.chatMaxWidth,
+    this.side = OoDefaults.chatSide,
     this.width = OoDefaults.chatWidth,
     this.widthStep = OoDefaults.chatWidthStep,
     this.minPageWidth = OoDefaults.chatMinPageWidth,
     this.textWidth = OoDefaults.chatTextWidth,
     this.windowWidth = OoDefaults.chatWindowWidth,
     this.windowHeight = OoDefaults.chatWindowHeight,
+    this.floatLeft,
+    this.floatTop,
+    this.floatWidth = OoDefaults.chatFloatWidth,
+    this.floatHeight = OoDefaults.chatFloatHeight,
+    this.minHeight = OoDefaults.chatMinHeight,
     this.transitionMs = OoDefaults.chatTransitionMs,
     this.connectTimeout = defaultConnectTimeout,
     this.retryDelay = defaultRetryDelay,
@@ -677,6 +689,20 @@ class ChatSettings {
   /// `min_width`, `max_width`: how narrow and wide the docked chat may be dragged.
   final double minWidth;
   final double maxWidth;
+
+  /// `side`: `left` or `right`, which side of the window the docked chat sits on.
+  final String side;
+
+  /// `float_left`, `float_top`: where the floating chat's corner is, until the person moves it;
+  /// null puts it at the lower right.
+  final double? floatLeft;
+  final double? floatTop;
+
+  /// `float_width`, `float_height`: the floating chat's size until the person resizes it, and
+  /// `min_height` the shortest it may be made.
+  final double floatWidth;
+  final double floatHeight;
+  final double minHeight;
 
   /// `width`: the docked chat's width until the person drags it.
   final double width;

@@ -70,15 +70,52 @@ async function ooCdn() {
   return 'none';
 }
 
+// Why this page starts no views, or null when it does (caney's start): the browser's windows are
+// then views of the running app, which caney's WindowsHost.run reads from `window`. The shims a
+// pop-up view needs were measured in Chromium (Chrome, Edge) and Gecko (Firefox), so another browser
+// (Safari), a frame or a page without `window.open` is one view, as it always was, and Moneypenny
+// floats in the page. Chromium names itself in `navigator.userAgentData`; Gecko, which has none, is
+// known by its own `window.mozInnerScreenX` and `-moz-orient`.
+// `?caney_windows=views` asks for views anyway. The reason is left for the app as
+// `window.caneyViewsReason` (caney's WebWindowFallback): "frame", "engine", else "views".
+const measuredEngines = ['Chromium', 'Gecko'];
+
+function viewsReason() {
+  if (window.top !== window) return 'frame';
+  if (typeof window.open !== 'function') return 'engine';
+  if (new URLSearchParams(location.search).get('caney_windows') === 'views') return null;
+  const engines = Array.isArray(window.caneyViewEngines) ? window.caneyViewEngines : measuredEngines;
+  const brands = (navigator.userAgentData?.brands ?? []).map((each) => each.brand);
+  if (typeof window.mozInnerScreenX === 'number' && CSS?.supports?.('-moz-orient', 'vertical')) {
+    brands.push('Gecko');
+  }
+  return brands.some((each) => engines.includes(each)) ? null : 'engine';
+}
+
 // The loader reads the CanvasKit base itself; the engine reads the rest only from
 // initializeEngine, which onEntrypointLoaded must therefore pass the same config.
 ooCdn().then((cdn) => _flutter.loader.load({
   config: ooOrigins[cdn],
   onEntrypointLoaded: async function (engineInitializer) {
     try {
-      const engine = await engineInitializer.initializeEngine(ooOrigins[cdn]);
-      await engine.runApp();
-      document.querySelector('#startup')?.remove();
+      const reason = viewsReason();
+      const views = reason === null;
+      window.caneyViewsReason = reason ?? 'views';
+      // The first frame, in either mode, takes the start-up page away.
+      window.addEventListener('flutter-first-frame', () => document.querySelector('#startup')?.remove(),
+        {capture: true, once: true});
+      const engine = await engineInitializer.initializeEngine({...ooOrigins[cdn], multiViewEnabled: views});
+      // The app's main() runs inside runApp() and reads this.
+      window.caneyMultiView = views;
+      const app = await engine.runApp();
+      if (!views) return;
+      // The page's own view fills the window; the app's windows are views added to the documents
+      // of the browser windows it opens.
+      const host = document.createElement('div');
+      host.style.cssText = 'position:fixed;inset:0';
+      document.body.append(host);
+      window.caneyMainView = app.addView({hostElement: host});
+      window.caneyApp = app;
     } catch (_) {
       const startup = document.querySelector('#startup');
       if (startup) {

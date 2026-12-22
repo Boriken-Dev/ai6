@@ -5,11 +5,10 @@ import 'shell/operation_names.dart';
 
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui' show AppExitType;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/src/widgets/_window.dart';
+import 'package:caney/windows.dart' show MainWindow, WindowsHost;
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -30,8 +29,6 @@ import 'assistant/assistant_controller.dart';
 import 'assistant/chat_commands.dart';
 import 'assistant/chat_layout.dart';
 import 'assistant/chat_talk.dart';
-import 'assistant/chat_popout.dart';
-import 'assistant/chat_popout_app.dart';
 import 'assistant/chat_region.dart';
 import 'assistant/chat_window.dart';
 import 'assistant/demo_conversation.dart';
@@ -84,7 +81,6 @@ import 'settings/oo_config.dart';
 import 'settings/oo_schema.dart';
 import 'widgets/oo_data_table.dart' show OoDensity, OoTablePreferences;
 import 'settings/oo_config_file.dart';
-import 'shell/app_window.dart';
 import 'shell/demo_documents.dart';
 import 'shell/oo_markdown.dart' show OoDocument;
 import 'shell/attention_summary.dart';
@@ -178,15 +174,9 @@ Future<void> _startWeb() async {
   }
   // The session cookie is a browser's, and the desktop app's sign-in stays in memory.
   unawaited(board.resumeSignIn());
-  final popups = browserPopups();
-  if (popups != null && startedAsPopout(Uri.base)) {
-    board.idlePrompts = false;
-    runApp(
-      ChatPopoutApp(board: board, chatSettings: config.chat, popups: popups),
-    );
-    return;
-  }
-  runApp(
+  // Another window of the app is a view of this one where the browser starts in views mode
+  // (web/flutter_bootstrap.js); elsewhere the page is one view and she floats in it.
+  WindowsHost.run(
     OuterOfficeApp(
       board: board,
       desktopWindows: false,
@@ -226,7 +216,17 @@ Future<void> _startDesktop() async {
   } on Object {
     // Device storage unavailable: the deployment defaults stand.
   }
-  runWidget(_DesktopWindowHost(board: board, chatSettings: config.chat));
+  WindowsHost.run(
+    OuterOfficeApp(
+      board: board,
+      desktopWindows: true,
+      chatSettings: config.chat,
+    ),
+    mainWindow: const MainWindow(
+      size: Size(1280, 820),
+      title: 'Outer Office | AI6',
+    ),
+  );
 }
 
 /// Now in Unix seconds, from which the sample data's times are measured.
@@ -899,10 +899,6 @@ class MissionBoard extends ChangeNotifier
   /// none asks the person first ([idleEnds]); signing in counts as input.
   bool _active = false;
 
-  /// Whether a renewal due with no input asks the person; a pop-out never does, since the page
-  /// that opened it asks.
-  bool idlePrompts = true;
-
   /// While the "Stay signed in?" question is up: when the sign-in ends if nobody answers.
   DateTime? idleEnds;
 
@@ -912,10 +908,7 @@ class MissionBoard extends ChangeNotifier
   /// When the gateway's idle limit ends the token, or the token's end when it has none.
   DateTime? _idleDeadline;
 
-  /// Counts renewals, so a pop-out is told it may report input again.
-  final renewals = ValueNotifier<int>(0);
-
-  /// Notes input: a key, a pointer or a scroll, in this page or in a pop-out of it.
+  /// Notes input: a key, a pointer or a scroll, in this page or in her window.
   void markActive() => _active = true;
 
   /// The person answered "Stay signed in": renews at once and closes the question.
@@ -935,7 +928,7 @@ class MissionBoard extends ChangeNotifier
   /// The renewal is due: silently when there was input, else the question.
   void _renewDue() {
     final deadline = _idleDeadline;
-    if (_active || !idlePrompts || deadline == null) {
+    if (_active || deadline == null) {
       _active = false;
       unawaited(_renewToken());
       return;
@@ -6236,7 +6229,6 @@ class MissionBoard extends ChangeNotifier
     if (response?.statusCode == 200) {
       try {
         _tokenTimes(jsonDecode(response!.body) as Map<String, dynamic>);
-        renewals.value++;
         return;
       } on Object {
         // An unreadable answer counts as a failed one.
@@ -6370,7 +6362,6 @@ class MissionBoard extends ChangeNotifier
     browserLinks.reset();
     _tokenTimer?.cancel();
     _idleTimer?.cancel();
-    renewals.dispose();
     _client.close();
     super.dispose();
   }
@@ -7489,58 +7480,6 @@ class AgentRoleSummary {
   };
 }
 
-class _DesktopWindowHost extends StatefulWidget {
-  const _DesktopWindowHost({required this.board, required this.chatSettings});
-
-  final MissionBoard board;
-  final ChatSettings chatSettings;
-
-  @override
-  State<_DesktopWindowHost> createState() => _DesktopWindowHostState();
-}
-
-class _DesktopWindowHostState extends State<_DesktopWindowHost> {
-  late final WindowController _mainWindow;
-
-  @override
-  void initState() {
-    super.initState();
-    _mainWindow = WindowController(
-      size: const Size(1280, 820),
-      title: 'Outer Office | AI6',
-      delegate: _MainWindowDelegate(),
-    );
-  }
-
-  @override
-  void dispose() {
-    _mainWindow.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => WindowManager(
-    initialWindows: [
-      WindowEntry(
-        controller: _mainWindow,
-        builder: (_) => OuterOfficeApp(
-          board: widget.board,
-          desktopWindows: true,
-          chatSettings: widget.chatSettings,
-        ),
-      ),
-    ],
-  );
-}
-
-class _MainWindowDelegate with WindowControllerDelegate {
-  @override
-  void onWindowDestroyed() {
-    super.onWindowDestroyed();
-    ServicesBinding.instance.exitApplication(AppExitType.required);
-  }
-}
-
 @immutable
 class RunSummary {
   const RunSummary({
@@ -8232,25 +8171,19 @@ class _AccessGateState extends State<_AccessGate> {
     }
     if (_chat case final chat? when chat.controller.token == token) return chat;
     _drop();
-    final popups = widget.desktopWindows ? null : browserPopups();
     final chat = _chat = moneypennyChatFor(
       board,
       board.personalChatSettings ?? widget.chatSettings,
-      openWindow: widget.desktopWindows
-          ? (context, chat, onClosed) =>
-                _openChatWindow(context, chat, onClosed, board)
-          : popups == null
-          ? null
-          : popupChatWindowOpener(
-              popups,
-              appearance: board,
-              appearanceNow: () => {
-                'theme': board.themeId,
-                'backdrop': board.backdrop,
-              },
-              onActivity: board.markActive,
-              renewals: board.renewals,
-            ),
+      openWindow: chatWindowOpener(
+        app: (home) => boardThemedApp(
+          board,
+          title: chatWindowTitle,
+          home: home,
+          // Input in her window keeps the sign-in alive, as input in the page does.
+          around: (child) =>
+              OoActivity(onActivity: board.markActive, child: child),
+        ),
+      ),
       windowOutlivesPage: widget.desktopWindows,
     );
     // Connected from sign-in, not from the first time the chat is shown, so the stored
@@ -8374,19 +8307,6 @@ MoneypennyChat moneypennyChatFor(
     windowOutlivesPage: windowOutlivesPage,
   );
 }
-
-/// Moneypenny's own window, themed like the app.
-AppWindow _openChatWindow(
-  BuildContext context,
-  MoneypennyChat chat,
-  VoidCallback onClosed,
-  MissionBoard board,
-) => openChatWindow(
-  context,
-  chat: chat,
-  onClosed: onClosed,
-  app: (home) => boardThemedApp(board, title: chatWindowTitle, home: home),
-);
 
 /// The app of a native window: [home] in the board's theme and wallpaper, following
 /// every change the person makes in the main window.

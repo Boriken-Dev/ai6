@@ -145,9 +145,25 @@ pub enum OoChatLayout {
     /// In the centre area.
     #[map(rename = "expanded")]
     Expanded,
+    /// A panel floating over the page, moved and resized by the person.
+    #[map(rename = "floating")]
+    Floating,
     /// In her own window.
     #[map(rename = "popped")]
     Popped,
+}
+
+/// The side of the window the docked chat sits on.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub enum OoChatSide {
+    /// Left of the page.
+    #[map(rename = "left")]
+    Left,
+    /// Right of the page.
+    #[default]
+    #[map(rename = "right")]
+    Right,
 }
 
 /// `[oo.chat]`: Moneypenny's chat, in logical pixels. `width` lies between `min_width` and
@@ -175,6 +191,10 @@ pub struct OoChat {
     #[schema(title = "Widest docked chat")]
     #[map(with = more_than_zero, default = OoChat::default().max_width)]
     pub max_width: f64,
+    /// Which side of the window the docked chat sits on.
+    #[schema(title = "Side of the docked chat")]
+    #[map(default)]
+    pub side: OoChatSide,
     /// The docked chat's width until the person drags it; what they drag to wins.
     #[schema(title = "Width of the docked chat")]
     #[map(with = more_than_zero, default = OoChat::default().width)]
@@ -199,6 +219,24 @@ pub struct OoChat {
     #[schema(title = "Height of her own window")]
     #[map(with = more_than_zero, default = OoChat::default().window_height)]
     pub window_height: f64,
+    /// The floating chat's distance from the page's left edge, until the person moves it. Default: none, the lower right corner.
+    #[schema(title = "Floating chat, from the left")]
+    pub float_left: Option<f64>,
+    /// The floating chat's distance from the page's top edge, until the person moves it. Default: none, the lower right corner.
+    #[schema(title = "Floating chat, from the top")]
+    pub float_top: Option<f64>,
+    /// The floating chat's width until the person resizes it; it stays inside the window.
+    #[schema(title = "Width of the floating chat")]
+    #[map(with = more_than_zero, default = OoChat::default().float_width)]
+    pub float_width: f64,
+    /// The floating chat's height until the person resizes it; it stays inside the window.
+    #[schema(title = "Height of the floating chat")]
+    #[map(with = more_than_zero, default = OoChat::default().float_height)]
+    pub float_height: f64,
+    /// How short the floating chat may be made.
+    #[schema(title = "Shortest floating chat")]
+    #[map(with = more_than_zero, default = OoChat::default().min_height)]
+    pub min_height: f64,
     /// Milliseconds the chat takes to move; none when the system asks for no animations.
     #[schema(title = "The chat moves in")]
     #[map(default = OoChat::default().transition_ms)]
@@ -226,12 +264,18 @@ impl Default for OoChat {
             last_conversation: None,
             min_width: 320.0,
             max_width: 720.0,
+            side: OoChatSide::default(),
             width: 400.0,
             width_step: 16.0,
             min_page_width: 360.0,
             text_width: 960.0,
             window_width: 520.0,
             window_height: 760.0,
+            float_left: None,
+            float_top: None,
+            float_width: 420.0,
+            float_height: 560.0,
+            min_height: 240.0,
             transition_ms: 200,
             connect_timeout: 10.0,
             retry_delay: 1.0,
