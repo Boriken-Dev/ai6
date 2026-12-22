@@ -161,7 +161,6 @@ void main() {
       final popups = FakePopups();
       final chat = MoneypennyChat(
         controller: AssistantController(token: 't', connect: FakeChannel.new),
-        preferences: ChatPreferences(SharedPreferences.getInstance()),
         windowOutlivesPage: false,
         openWindow: popupChatWindowOpener(
           popups,

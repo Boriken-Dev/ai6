@@ -173,7 +173,6 @@ class _MissionsPageState extends State<MissionsPage> {
   @override
   void initState() {
     super.initState();
-    unawaited(OoTablePreferences.load());
     if (route['compartment'] != null) unawaited(_readCompartment());
     if (throughQuery(route) != null) unawaited(_readThrough());
   }

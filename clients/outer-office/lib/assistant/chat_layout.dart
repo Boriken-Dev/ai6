@@ -1,10 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../routes/oo_route.dart';
 import '../settings/oo_config.dart';
@@ -113,66 +111,41 @@ typedef ChatWindowOpener = AppWindow Function(
   VoidCallback onClosed,
 );
 
-/// The layout and panel width one person chose on this device, kept under
-/// `oo.chat.<personId>` as `{"layout": …, "width": …}`. Not synced across devices.
+/// The person's chat choices read and saved through their settings record.
 class ChatPreferences {
-  ChatPreferences(this._preferences);
+  const ChatPreferences(this._settings, this._save);
 
-  final Future<SharedPreferences> _preferences;
+  final ChatSettings Function(String person) _settings;
+  final Future<void> Function(String person, Map<String, Object?> changes)
+  _save;
 
-  static String key(String personId) => 'oo.chat.$personId';
-
-  /// The stored choice, or null when there is none or it does not parse. A missing width is
-  /// null; the caller keeps it within its limits.
   Future<({ChatLayout layout, double? width})?> read(String personId) async {
-    final text = (await _preferences).getString(key(personId));
-    if (text == null) return null;
-    try {
-      final json = jsonDecode(text);
-      if (json is! Map) return null;
-      final layout = ChatLayout.byName(json['layout']);
-      if (layout == null) return null;
-      final width = json['width'];
-      return (
-        layout: layout,
-        width: width is num && width.isFinite ? width.toDouble() : null,
-      );
-    } on FormatException {
-      return null;
-    }
-  }
-
-  Future<void> write(String personId, ChatLayout layout, double width) async {
-    await (await _preferences).setString(
-      key(personId),
-      jsonEncode({'layout': layout.name, 'width': width}),
+    final held = _settings(personId);
+    return (
+      layout: ChatLayout.byName(held.layout) ?? ChatLayout.collapsed,
+      width: held.width,
     );
   }
 
-  /// Where [personId]'s "Open Moneypenny's links at once" is kept.
-  static String followKey(String personId) => 'oo.chat.$personId.follow';
+  Future<void> write(String personId, ChatLayout layout, double width) =>
+      _save(personId, {
+        'chat': {'layout': layout.name, 'width': width},
+      });
 
-  /// Whether [personId] chose to open her links at once; off unless they did.
   Future<bool> readFollow(String personId) async =>
-      (await _preferences).getBool(followKey(personId)) ?? false;
+      _settings(personId).followAtOnce;
 
-  Future<void> writeFollow(String personId, bool follow) async {
-    await (await _preferences).setBool(followKey(personId), follow);
-  }
-
-  /// Where [personId]'s last conversation on this device is kept, for the next sign-in.
-  static String conversationKey(String personId) =>
-      'oo.chat.$personId.conversation';
+  Future<void> writeFollow(String personId, bool follow) => _save(personId, {
+    'chat': {'follow_at_once': follow},
+  });
 
   Future<String?> readConversation(String personId) async =>
-      (await _preferences).getString(conversationKey(personId));
+      _settings(personId).lastConversation;
 
-  Future<void> writeConversation(String personId, String conversation) async {
-    await (await _preferences).setString(
-      conversationKey(personId),
-      conversation,
-    );
-  }
+  Future<void> writeConversation(String personId, String conversation) =>
+      _save(personId, {
+        'chat': {'last_conversation': conversation},
+      });
 }
 
 /// The person's conversation with Moneypenny and where it is shown: one per sign-in,

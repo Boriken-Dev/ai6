@@ -1,6 +1,15 @@
 import 'package:guatiao_serde/guatiao_serde.dart' as serde;
+import 'package:flutter/foundation.dart' show listEquals;
 
 import 'oo_settings.g.dart';
+
+class OoPreferencesChanged implements Exception {
+  const OoPreferencesChanged();
+
+  @override
+  String toString() =>
+      'Your settings changed elsewhere. Reload the settings and try again.';
+}
 
 /// `[oo]` as its declaration states it ([ooSettingsJson]): which tables and keys there are, what
 /// each holds, and its default. The Guatiao binding reads the same declaration for the
@@ -116,20 +125,48 @@ abstract final class OoSchema {
     }
   }
 
-  /// [oo] without what its default says already, or an empty table: what a file need hold.
-  static Map<String, Object?> withoutDefaults(Map<String, Object?> oo) => {
+  /// The deployment's settings with the person's explicit fields applied over them.
+  static Map<String, Object?> overlay(
+    Map<String, Object?> base,
+    Map<String, Object?> overrides,
+  ) => {
+    ...base,
+    for (final MapEntry(key: table, value: held) in overrides.entries)
+      table: held is Map
+          ? {
+              ...?(base[table] as Map?)?.cast<String, Object?>(),
+              ...held.cast<String, Object?>(),
+            }
+          : held,
+  };
+
+  /// The settings that differ from the deployment's defaults, or the schema's defaults.
+  static Map<String, Object?> withoutDefaults(
+    Map<String, Object?> oo, {
+    Map<String, Object?> baseline = const {},
+  }) => {
     for (final MapEntry(key: table, value: keys) in oo.entries)
       if (keys is Map && tables.contains(table))
-        if (_changed(table, keys.cast<String, Object?>()) case final kept
-            when kept.isNotEmpty)
+        if (_changed(
+              table,
+              keys.cast<String, Object?>(),
+              baseline[table] as Map?,
+            )
+            case final kept when kept.isNotEmpty)
           table: kept,
   };
 
   static Map<String, Object?> _changed(
     String table,
     Map<String, Object?> keys,
+    Map? baseline,
   ) => {
     for (final MapEntry(:key, :value) in keys.entries)
-      if (value != null && value != defaultOf(table, key)) key: value,
+      if (value != null &&
+          !_same(value, baseline?[key] ?? defaultOf(table, key)))
+        key: value,
   };
+
+  static bool _same(Object? left, Object? right) =>
+      left is List && right is List ? listEquals(left, right) : left == right;
 }

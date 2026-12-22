@@ -14,6 +14,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:guatiao/guatiao.dart' as guatiao;
+import 'package:guatiao_serde/guatiao_serde.dart' as serde;
 
 import 'access/access_page.dart';
 import 'compartments/compartments_page.dart';
@@ -80,6 +81,8 @@ import 'routes/oo_router.dart';
 import 'stations/station_host.dart';
 import 'stations/station_hub.dart';
 import 'settings/oo_config.dart';
+import 'settings/oo_schema.dart';
+import 'widgets/oo_data_table.dart' show OoDensity, OoTablePreferences;
 import 'settings/oo_config_file.dart';
 import 'shell/app_window.dart';
 import 'shell/demo_documents.dart';
@@ -128,7 +131,7 @@ void main() {
     unawaited(_startWeb());
     return;
   }
-  _startDesktop();
+  unawaited(_startDesktop());
 }
 
 /// The licences of the fonts the app ships, for its licence page: Roboto and Cinzel
@@ -161,24 +164,20 @@ Future<void> _startWeb() async {
     apiOrigin: _apiOrigin(config),
     demo: _demoMode,
     themeId: config.defaultTheme(warn: debugPrint),
-    onThemeChanged: _demoMode ? appearance.saveTheme : null,
-    onBackdropChanged: _demoMode ? appearance.saveBackdrop : null,
-    webConfig: _demoMode ? null : config,
-    webAppearance: _demoMode ? null : appearance,
+    backdrop: config.backdrop,
+    deploymentConfig: _demoMode ? null : config,
+    appearance: appearance,
     pollInterval: config.limits.refresh.runs,
     limits: config.limits,
   );
   board.followRuntime(runtime);
-  // Only here: the session cookie is a browser's, and the desktop app's sign-in stays in memory.
-  unawaited(board.resumeSignIn());
-  if (_demoMode) {
-    try {
-      await appearance.restore(board);
-    } on Object {
-      // Browser storage unavailable: the defaults stand.
-    }
+  try {
+    await appearance.restore(board);
+  } on Object {
+    // Browser storage unavailable: the deployment defaults stand.
   }
-
+  // The session cookie is a browser's, and the desktop app's sign-in stays in memory.
+  unawaited(board.resumeSignIn());
   final popups = browserPopups();
   if (popups != null && startedAsPopout(Uri.base)) {
     board.idlePrompts = false;
@@ -206,7 +205,7 @@ Future<String?> _loadTerminalRuntime() async {
   }
 }
 
-void _startDesktop() {
+Future<void> _startDesktop() async {
   final config = loadDesktopConfig();
   trustDesktopCa(config);
   OoRouteLimits.current = config.routeLimits;
@@ -216,58 +215,116 @@ void _startDesktop() {
     apiOrigin: _apiOrigin(config),
     demo: _demoMode,
     themeId: config.defaultTheme(warn: debugPrint),
-    onThemeChanged: appearance.saveTheme,
-    onBackdropChanged: appearance.saveBackdrop,
+    backdrop: config.backdrop,
+    deploymentConfig: _demoMode ? null : config,
+    appearance: appearance,
     pollInterval: config.limits.refresh.runs,
     limits: config.limits,
   );
+  try {
+    await appearance.restore(board);
+  } on Object {
+    // Device storage unavailable: the deployment defaults stand.
+  }
   runWidget(_DesktopWindowHost(board: board, chatSettings: config.chat));
-  unawaited(appearance.restore(board).catchError((Object _) {}));
 }
 
-/// The person's appearance choices on this device: `oo.theme` holds a theme id or
-/// `system`, `oo.backdrop` whether the wallpaper is painted.
 /// Now in Unix seconds, from which the sample data's times are measured.
 double _demoNow() => ooClock().millisecondsSinceEpoch / 1000;
 
+/// The last theme is needed before the gateway knows who's signing in. Older versions also
+/// kept personal choices here. Their keys are consumed once a sign-in has read and saved them.
 class AppearancePreferences {
   AppearancePreferences(Future<SharedPreferences> preferences)
-    : this._scoped(() => preferences, null);
-  AppearancePreferences.browser()
-    : this._scoped(SharedPreferences.getInstance, null);
-  AppearancePreferences._scoped(this._load, this._scope);
+    : _load = (() => preferences);
+  AppearancePreferences.browser() : _load = SharedPreferences.getInstance;
 
   final Future<SharedPreferences> Function() _load;
-  final String? _scope;
-
-  static const themeKey = 'oo.theme';
-  static const backdropKey = 'oo.backdrop';
-
-  AppearancePreferences forPerson(Uri origin, String person) =>
-      AppearancePreferences._scoped(_load, '${origin.origin}|$person');
-
-  String _key(String key) => _scope == null ? key : '$key.$_scope';
+  static const themeKey = 'oo.pre_sign_in_theme';
+  static const _legacyThemeKey = 'oo.theme';
+  static const _legacyBackdropKey = 'oo.backdrop';
+  static const _legacyDensityKey = 'oo.table_density';
+  static const _legacyMissionsKey = 'oo.missions_table';
 
   Future<void> saveTheme(String themeId) async {
-    await (await _load()).setString(_key(themeKey), themeId);
+    await (await _load()).setString(themeKey, themeId);
   }
 
-  Future<void> saveBackdrop(bool backdrop) async {
-    await (await _load()).setBool(_key(backdropKey), backdrop);
-  }
-
-  Future<void> forgetTheme() async {
-    await (await _load()).remove(_key(themeKey));
-  }
-
-  /// Applies the stored choices to [board]: a stored theme wins over the one it started
-  /// with (`ai6.cfg`'s default), and an unknown one is Night Ops.
-  Future<void> restore(MissionBoard board, {String? token}) async {
+  Future<void> restore(MissionBoard board) async {
     final preferences = await _load();
-    if (token != null && board.accessToken != token) return;
-    final theme = preferences.getString(_key(themeKey));
+    if (board.accessToken != null) return;
+    final theme =
+        preferences.getString(themeKey) ??
+        preferences.getString(_legacyThemeKey);
     if (theme != null) board.restoreThemeId(theme);
-    board.restoreBackdrop(preferences.getBool(_key(backdropKey)));
+  }
+
+  /// The former device and browser settings, with person-scoped choices taking precedence.
+  Future<({Map<String, Object?> values, List<String> keys})> legacy(
+    Uri origin,
+    String person,
+    ChatSettings chat,
+  ) async {
+    final preferences = await _load();
+    final keys = <String>[];
+    Object? held(String key, {bool scoped = false}) {
+      final personKey = '$key.${origin.origin}|$person';
+      if (scoped && preferences.containsKey(personKey)) keys.add(personKey);
+      if (preferences.containsKey(key)) keys.add(key);
+      return (scoped ? preferences.get(personKey) : null) ??
+          preferences.get(key);
+    }
+
+    final theme = held(_legacyThemeKey, scoped: true);
+    final backdrop = held(_legacyBackdropKey, scoped: true);
+    final density = held(_legacyDensityKey);
+    final missions = held(_legacyMissionsKey);
+    final appearance = <String, Object?>{
+      if (theme is String) 'theme': ooThemePreference(theme),
+      if (backdrop is bool) 'backdrop': backdrop,
+      if (OoDensity.values.any((one) => one.name == density))
+        'table_density': density,
+      if (missions is bool) 'missions_as_table': missions,
+    };
+    final chatKey = 'oo.chat.$person';
+    final storedChat = held(chatKey);
+    final follow = held('$chatKey.follow');
+    final conversation = held('$chatKey.conversation');
+    final savedChat = <String, Object?>{
+      if (follow is bool) 'follow_at_once': follow,
+      if (conversation is String && conversation.isNotEmpty)
+        'last_conversation': conversation,
+    };
+    if (storedChat is String) {
+      try {
+        final decoded = serde.parse(storedChat);
+        if (decoded is Map) {
+          if (ChatLayout.byName(decoded['layout']) case final layout?) {
+            savedChat['layout'] = layout.name;
+          }
+          final width = decoded['width'];
+          if (width is num && width.isFinite) {
+            savedChat['width'] = chat.clamp(width.toDouble());
+          }
+        }
+      } on Object {
+        // An unreadable historical choice leaves the deployment default.
+      }
+    }
+    return (
+      values: {
+        if (appearance.isNotEmpty) 'appearance': appearance,
+        if (savedChat.isNotEmpty) 'chat': savedChat,
+      },
+      keys: keys,
+    );
+  }
+
+  Future<void> forgetLegacy(List<String> keys) async {
+    final preferences = await _load();
+    for (final key in keys) {
+      await preferences.remove(key);
+    }
   }
 }
 
@@ -286,10 +343,11 @@ class MissionBoard extends ChangeNotifier
     String themeId = 'night-ops',
     this.backdrop = true,
     this.onThemeChanged,
-    this.onBackdropChanged,
-    this.webConfig,
-    this.webAppearance,
+
+    this.deploymentConfig,
+    this.appearance,
     this.assistantChannel,
+    this.chatPreferences,
     this.attachChannel,
     http.Client? client,
     Duration? pollInterval = RefreshSettings.defaultRuns,
@@ -538,12 +596,16 @@ class MissionBoard extends ChangeNotifier
   OoLimits get limits => _personalConfig?.limits ?? _defaultLimits;
   final OoLimits _defaultLimits;
 
-  /// Public settings at web startup. The signed-in person's record takes over when available.
-  final OoConfig? webConfig;
-  final AppearancePreferences? webAppearance;
+  /// The public configuration at startup. The signed-in person's record takes over when available.
+  final OoConfig? deploymentConfig;
+  final AppearancePreferences? appearance;
+  final ChatPreferences? chatPreferences;
   OoConfig? _personalConfig;
 
-  ChatSettings? get webChatSettings => (_personalConfig ?? webConfig)?.chat;
+  ChatSettings? get personalChatSettings =>
+      (_personalConfig ?? deploymentConfig)?.chat;
+  bool get personalPreferencesReady =>
+      deploymentConfig == null || _preferencesReady;
   String? terminalRuntimeError;
 
   /// Completes once the module the terminals and forms need has loaded or failed; a sign-in waits
@@ -560,7 +622,6 @@ class MissionBoard extends ChangeNotifier
   }
 
   final Future<void> Function(String themeId)? onThemeChanged;
-  final Future<void> Function(bool backdrop)? onBackdropChanged;
 
   /// Opens the channel to Moneypenny; without one, her socket on [apiOrigin]. Tests give a
   /// fake one.
@@ -917,14 +978,22 @@ class MissionBoard extends ChangeNotifier
   /// Switches to a theme id or `system` and stores the choice.
   void setThemeId(String themeId) {
     restoreThemeId(themeId);
-    final persist = _personAppearance?.saveTheme ?? onThemeChanged;
-    if (persist != null) {
-      unawaited(persist(this.themeId).catchError((Object _) {}));
+    _cacheTheme();
+    if (deploymentConfig != null && accessToken != null) {
+      _storeChoice({
+        'appearance': {'theme': this.themeId},
+      });
     }
   }
 
-  /// Applies a stored theme preference without storing it again; absent or unknown is
-  /// Night Ops.
+  void _cacheTheme() {
+    final persist = appearance?.saveTheme ?? onThemeChanged;
+    if (persist != null) {
+      unawaited(persist(themeId).catchError((Object _) {}));
+    }
+  }
+
+  /// Applies a stored theme preference without storing it again.
   void restoreThemeId(String? themeId) {
     final theme = ooThemePreference(themeId);
     if (theme == this.themeId) return;
@@ -932,41 +1001,65 @@ class MissionBoard extends ChangeNotifier
     notifyListeners();
   }
 
-  /// Turns the wallpaper on or off and stores the choice.
+  /// Turns the wallpaper on or off and stores the choice for the person.
   void setBackdrop(bool backdrop) {
     restoreBackdrop(backdrop);
-    final persist = _personAppearance?.saveBackdrop ?? onBackdropChanged;
-    if (persist != null) {
-      unawaited(persist(backdrop).catchError((Object _) {}));
+    if (deploymentConfig != null && accessToken != null) {
+      _storeChoice({
+        'appearance': {'backdrop': backdrop},
+      });
     }
   }
 
-  /// Applies a stored wallpaper preference without storing it again; absent is on.
+  /// Applies a stored wallpaper preference without storing it again.
   void restoreBackdrop(bool? backdrop) {
     if ((backdrop ?? true) == this.backdrop) return;
     this.backdrop = backdrop ?? true;
     notifyListeners();
   }
 
-  AppearancePreferences? get _personAppearance {
-    final id = userSession?.personId;
-    return id == null ? null : webAppearance?.forPerson(apiOrigin, id);
-  }
-
-  /// Loads the person's settings, or the public deployment settings before their first save.
-  Future<Map<String, Object?>> loadOoPreferences() async {
-    final deployment = webConfig!;
-    final saved = await _readOoPreferences();
-    return {
-      ...(saved ?? deployment.settings),
-      'assets': ?deployment.settings['assets'],
-    };
-  }
-
   static const _ooPreferencesPath = '/v1/user/oo-preferences';
   static const _ooPreferencesTimeout = Duration(seconds: 10);
+  Future<void> _preferenceWrites = Future.value();
+  String? _editorVersion;
+  String? appearanceError;
+  bool _preferencesReady = false;
 
-  Future<Map<String, Object?>?> _readOoPreferences() async {
+  /// Reads the deployment defaults with the person's settings applied for both app targets.
+  Map<String, Object?> _effectivePreferences(Map<String, Object?>? saved) {
+    final personal = {...?saved}..remove('assets');
+    return OoSchema.overlay(deploymentConfig?.settings ?? const {}, personal);
+  }
+
+  OoConfig _readPersonalConfig(Map<String, Object?>? saved) {
+    final effective = _effectivePreferences(saved);
+    try {
+      return OoConfig.fromDocument({'oo': effective});
+    } on FormatException {
+      if (saved == null || !saved.containsKey('chat')) rethrow;
+      // A record saved against older defaults can have a valid chat width that no longer
+      // fits the deployment's range. Keep its previous valid range and the other defaults.
+      final previous = OoConfig.fromDocument({'oo': saved}).chat;
+      return OoConfig.fromDocument({
+        'oo': OoSchema.overlay(effective, {
+          'chat': {
+            'min_width': previous.minWidth,
+            'max_width': previous.maxWidth,
+            'width': previous.width,
+          },
+        }),
+      });
+    }
+  }
+
+  Future<Map<String, Object?>> loadOoPreferences() async {
+    final saved = await _readOoPreferences();
+    _editorVersion = saved.version;
+    return _readPersonalConfig(saved.settings).settings;
+  }
+
+  Future<({Map<String, Object?>? settings, String? version})>
+  _readOoPreferences() async {
     final token = accessToken;
     if (token == null) throw StateError('Sign in to read your settings.');
     final response = await _client
@@ -981,52 +1074,211 @@ class MissionBoard extends ChangeNotifier
         'The gateway could not load your settings (${response.statusCode}).',
       );
     }
-    final value =
-        (jsonDecode(response.body) as Map<String, Object?>)['settings'];
-    return value as Map<String, Object?>?;
+    return _preferencesAnswer(response);
   }
 
-  /// Saves the web settings through Universal Exports for the current sign-in.
-  Future<void> saveOoPreferences(Map<String, Object?> settings) async {
-    final token = accessToken;
-    if (token == null) throw StateError('Sign in to save your settings.');
-    final saved = OoConfig.fromDocument({'oo': settings});
+  ({Map<String, Object?>? settings, String? version}) _preferencesAnswer(
+    http.Response response,
+  ) {
+    final value = (serde.parse(response.body) as Map)['settings'];
+    return (
+      settings: value == null ? null : (value as Map).cast<String, Object?>(),
+      version: response.headers['etag'],
+    );
+  }
+
+  Future<({Map<String, Object?>? settings, String? version})>
+  _replaceOoPreferences(
+    Map<String, Object?> settings,
+    String? version,
+    String token,
+  ) async {
+    if (accessToken != token) throw StateError('Sign-in changed.');
+    final effective = _readPersonalConfig(settings);
+    // The gateway also validates a record independently of a device's deployment defaults.
+    // Keep the effective chat limits with a choice that needs them to remain valid there.
+    if (settings['chat'] case final Map written) {
+      const defaults = ChatSettings();
+      final min = written['min_width'] == null
+          ? defaults.minWidth
+          : effective.chat.minWidth;
+      final max = written['max_width'] == null
+          ? defaults.maxWidth
+          : effective.chat.maxWidth;
+      final width = written['width'] == null
+          ? defaults.width
+          : effective.chat.width;
+      if (width < min || width > max) {
+        settings = OoSchema.overlay(settings, {
+          'chat': {
+            'min_width': effective.chat.minWidth,
+            'max_width': effective.chat.maxWidth,
+            'width': effective.chat.width,
+          },
+        });
+      }
+    }
     final response = await _client
         .put(
           apiOrigin.resolve(_ooPreferencesPath),
           headers: {
             'authorization': 'Bearer $token',
             'content-type': 'application/json',
+            // A gateway of the previous version sends no version and saves unconditionally.
+            'if-match': ?version,
           },
-          body: jsonEncode(settings),
+          body: serde.render(settings),
         )
         .timeout(_ooPreferencesTimeout);
     if (accessToken != token) throw StateError('Sign-in changed.');
+    if (response.statusCode == 412) throw const OoPreferencesChanged();
     if (response.statusCode != 200) {
       final reason = response.statusCode == 400 && response.body.length < 512
           ? response.body
           : 'The gateway refused your settings (${response.statusCode}).';
       throw FormatException(reason);
     }
-    if (saved.theme != (_personalConfig ?? webConfig)?.theme) {
-      try {
-        await _personAppearance?.forgetTheme();
-      } on Object {
-        // The gateway has saved the settings even if local storage is unavailable.
-      }
-    }
+    return _preferencesAnswer(response);
   }
 
-  void _applyWebConfig(OoConfig? personal) {
-    final deployment = webConfig;
+  /// Serializes the writes of one sign-in, including the writes of an open settings form.
+  Future<void> _queuePreferenceWrite(
+    Future<void> Function(String token) write,
+  ) {
+    final token = accessToken;
+    if (token == null) {
+      return Future.error(StateError('Sign in to save your settings.'));
+    }
+    final next = _preferenceWrites.then((_) {
+      if (accessToken != token) throw StateError('Sign-in changed.');
+      return write(token);
+    });
+    _preferenceWrites = next.catchError((Object _) {});
+    return next;
+  }
+
+  /// Updates the selected fields over the latest record. A concurrent save causes another read.
+  Future<void> changeOoPreferences(Map<String, Object?> changes) =>
+      _queuePreferenceWrite((token) async {
+        for (var attempt = 0; ; attempt++) {
+          final current = await _readOoPreferences();
+          final settings = OoSchema.overlay(
+            current.settings ?? const {},
+            changes,
+          );
+          try {
+            final saved = await _replaceOoPreferences(
+              settings,
+              current.version,
+              token,
+            );
+            _applyPersonalConfig(saved.settings, showChoices: false);
+            return;
+          } on OoPreferencesChanged {
+            if (attempt >= 2) rethrow;
+          }
+        }
+      });
+
+  void _storeChoice(Map<String, Object?> changes) {
+    final token = accessToken;
+    appearanceError = null;
+    unawaited(
+      changeOoPreferences(changes).catchError((Object error) {
+        if (accessToken != token) return;
+        appearanceError = error.toString();
+        notifyListeners();
+      }),
+    );
+  }
+
+  /// Saves the form against the record it opened. A newer edit is reported so it can be reopened.
+  Future<void> saveOoPreferences(Map<String, Object?> settings) =>
+      _queuePreferenceWrite((token) async {
+        OoConfig.fromDocument({'oo': settings});
+        final personal = OoSchema.withoutDefaults(
+          settings,
+          baseline: deploymentConfig?.settings ?? const {},
+        );
+        personal.remove('assets');
+        final saved = await _replaceOoPreferences(
+          personal,
+          _editorVersion,
+          token,
+        );
+        _editorVersion = saved.version;
+        _applyPersonalConfig(saved.settings);
+        _cacheTheme();
+        notifyListeners();
+      });
+
+  /// Transfers any historical choices that the gateway does not already hold. The old keys are
+  /// removed only after a successful read and, when needed, a conditional save.
+  Future<void> _migrateOoPreferences(String token) async {
+    final person = userSession?.personId;
+    final device = appearance;
+    if (person == null || device == null) return;
+    final legacy = await device.legacy(
+      apiOrigin,
+      person,
+      personalChatSettings ?? const ChatSettings(),
+    );
+    if (legacy.keys.isEmpty || accessToken != token) return;
+    await _queuePreferenceWrite((token) async {
+      for (var attempt = 0; ; attempt++) {
+        final current = await _readOoPreferences();
+        final saved = current.settings ?? const <String, Object?>{};
+        final merged = OoSchema.overlay(legacy.values, saved);
+        final needsSave = legacy.values.entries.any((entry) {
+          final known = saved[entry.key] as Map?;
+          return (entry.value as Map).keys.any(
+            (key) => known == null || !known.containsKey(key),
+          );
+        });
+        try {
+          final stored = needsSave
+              ? (await _replaceOoPreferences(
+                  merged,
+                  current.version,
+                  token,
+                )).settings
+              : current.settings;
+          if (accessToken != token) return;
+          _applyPersonalConfig(stored);
+          await device.saveTheme(themeId);
+          await device.forgetLegacy(legacy.keys);
+          return;
+        } on OoPreferencesChanged {
+          if (attempt >= 2) rethrow;
+        }
+      }
+    });
+  }
+
+  void _applyPersonalConfig(
+    Map<String, Object?>? personal, {
+    bool showChoices = true,
+  }) {
+    final deployment = deploymentConfig;
     if (deployment == null) return;
-    _personalConfig = personal;
-    final effective = personal ?? deployment;
-    themeId = effective.defaultTheme();
-    backdrop = true;
+    final previousInterval = pollInterval;
+    final effective = _readPersonalConfig(personal);
+    _personalConfig = personal == null ? null : effective;
+    if (showChoices) {
+      themeId = effective.defaultTheme();
+      backdrop = effective.backdrop;
+      if (accessToken != null) {
+        OoTablePreferences.bind(
+          this,
+          density: OoDensity.values.byName(effective.tableDensity),
+          missions: effective.missionsAsTable,
+          save: _storeChoice,
+        );
+      }
+    }
     OoRouteLimits.current = effective.routeLimits;
     OoArtLimits.current = effective.art;
-    _startPolling();
+    if (showChoices || previousInterval != pollInterval) _startPolling();
   }
 
   Future<UserSessionSummary> loadUserSession() async {
@@ -5232,7 +5484,13 @@ class MissionBoard extends ChangeNotifier
     pendingMethods = const [];
     pendingEnds = null;
     accessToken = null;
-    _applyWebConfig(null);
+    final priorTheme = themeId;
+    _applyPersonalConfig(null);
+    themeId = priorTheme;
+    _preferencesReady = false;
+    _editorVersion = null;
+    appearanceError = null;
+    OoTablePreferences.release(this);
     _tokenTimer?.cancel();
     _tokenTimer = null;
     _tokenExpiresAt = null;
@@ -5883,28 +6141,34 @@ class MissionBoard extends ChangeNotifier
   Future<void> _signedIn(Map<String, dynamic> body) async {
     await runtimeReady;
     final token = accessToken = body['token'] as String;
-    if (webConfig != null) {
+    _preferencesReady = false;
+    if (deploymentConfig != null) {
       _poll?.cancel();
-      OoConfig? personal;
       try {
         final saved = await _readOoPreferences();
-        if (saved != null) personal = OoConfig.fromDocument({'oo': saved});
+        if (accessToken != token) return;
+        _applyPersonalConfig(saved.settings);
       } on Object {
-        // Public settings keep the app available. The editor surfaces the read error and can retry.
+        if (accessToken != token) return;
+        _applyPersonalConfig(null);
       }
-      if (accessToken != token) return;
-      _applyWebConfig(personal);
     }
     _active = true;
     _tokenTimes(body);
     loading = true;
     await refresh();
     if (accessToken != token) return;
-    try {
-      await _personAppearance?.restore(this, token: token);
-    } on Object {
-      // Browser storage unavailable: the account settings stand.
+    if (deploymentConfig != null) {
+      try {
+        await _migrateOoPreferences(token);
+      } on Object {
+        // Keep the historical keys for the next successful sign-in.
+      }
+      if (accessToken != token) return;
+      _cacheTheme();
     }
+    _preferencesReady = true;
+    notifyListeners();
   }
 
   /// Takes the token's times from a gateway's answer and sets its next step.
@@ -6100,6 +6364,8 @@ class MissionBoard extends ChangeNotifier
 
   @override
   void dispose() {
+    accessToken = null;
+    OoTablePreferences.release(this);
     _poll?.cancel();
     browserLinks.reset();
     _tokenTimer?.cancel();
@@ -7958,7 +8224,9 @@ class _AccessGateState extends State<_AccessGate> {
   /// the scripted sample conversation, which reaches no network, and nothing else does.
   MoneypennyChat? _chatFor(MissionBoard board) {
     final token = board.demo ? 'demo' : board.accessToken;
-    if (token == null || !board.moneypennyServed) {
+    if (token == null ||
+        !board.moneypennyServed ||
+        !board.personalPreferencesReady) {
       _drop();
       return null;
     }
@@ -7967,7 +8235,7 @@ class _AccessGateState extends State<_AccessGate> {
     final popups = widget.desktopWindows ? null : browserPopups();
     final chat = _chat = moneypennyChatFor(
       board,
-      board.webChatSettings ?? widget.chatSettings,
+      board.personalChatSettings ?? widget.chatSettings,
       openWindow: widget.desktopWindows
           ? (context, chat, onClosed) =>
                 _openChatWindow(context, chat, onClosed, board)
@@ -8028,7 +8296,7 @@ class _AccessGateState extends State<_AccessGate> {
 }
 
 /// The person's conversation with Moneypenny on [board]'s sign-in. The app remembers the
-/// layout and the last conversation in the browser's or the device's storage; a pop-out is
+/// layout and the last conversation in the person's settings record; a pop-out is
 /// given [conversation] instead and remembers nothing.
 MoneypennyChat moneypennyChatFor(
   MissionBoard board,
@@ -8038,12 +8306,24 @@ MoneypennyChat moneypennyChatFor(
   Future<String?>? conversation,
   bool remember = true,
 }) {
-  final preferences = remember
-      ? ChatPreferences(SharedPreferences.getInstance())
-      : null;
   // The preview's sample conversation is nobody's to go back to.
   final person = board.demo ? null : board.userSession?.personId;
-  // The agents a provider offers and the ones added by hand: none in the preview.
+  final preferences = !remember
+      ? null
+      : board.chatPreferences ??
+            (board.deploymentConfig == null
+                ? null
+                : ChatPreferences(
+                    (owner) => board.userSession?.personId == owner
+                        ? board.personalChatSettings ?? settings
+                        : settings,
+                    (owner, changes) {
+                      if (board.userSession?.personId != owner) {
+                        return Future.error(StateError('Sign-in changed.'));
+                      }
+                      return board.changeOoPreferences(changes);
+                    },
+                  )); // The agents a provider offers and the ones added by hand: none in the preview.
   final providers = board.demo
       ? null
       : ProviderChats(

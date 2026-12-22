@@ -10,6 +10,8 @@ import 'package:outer_office/assistant/chat_popout.dart';
 import 'package:outer_office/assistant/chat_region.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'chat_settings_fixture.dart';
+
 import 'polish_test.dart' show FakeChannel;
 
 import 'package:outer_office/forms/form_host.dart'
@@ -92,10 +94,11 @@ MoneypennyChat chatWith(
   bool outlives = false,
   Listenable? appearance,
   Map<String, Object?> Function()? look,
+  ChatPreferences? preferences,
 }) {
   final chat = MoneypennyChat(
     controller: AssistantController(token: 't', connect: FakeChannel.new),
-    preferences: ChatPreferences(SharedPreferences.getInstance()),
+    preferences: preferences,
     windowOutlivesPage: outlives,
     openWindow: popupChatWindowOpener(
       popups,
@@ -230,16 +233,22 @@ void main() {
   testWidgets('a page that reloads comes back with the chat in the page', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({
-      ChatPreferences.key('ana'): '{"layout":"popped","width":420}',
+    final fixture = ChatSettingsFixture({
+      'ana': {
+        'chat': {'layout': 'popped', 'width': 420},
+      },
     });
     final popups = FakePopups();
-    final gone = chatWith(popups);
+    final gone = chatWith(popups, preferences: fixture.preferences);
     await gone.restore('ana', narrow: false);
     expect(gone.layout, ChatLayout.docked);
 
     // A native window outlives the page, so there it is kept.
-    final native = chatWith(popups, outlives: true);
+    final native = chatWith(
+      popups,
+      outlives: true,
+      preferences: fixture.preferences,
+    );
     await native.restore('ana', narrow: false);
     expect(native.layout, ChatLayout.popped);
   });

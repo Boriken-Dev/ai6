@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../routes/oo_filters.dart' show routeFieldLabel;
 import '../routes/oo_route.dart';
@@ -18,57 +17,45 @@ enum OoDensity {
   comfortable,
 }
 
-/// The density a person chose, kept for every table of this device.
+/// The signed-in person's choices for the density and view of tables.
 abstract final class OoTablePreferences {
-  static const _key = 'oo.table_density';
-  static const _missionsKey = 'oo.missions_table';
-
-  /// Whether a wide Missions queue is the table rather than the cards, which show each Mission's
-  /// Runs.
   static final missionsAsTable = ValueNotifier<bool>(false);
+  static final density = ValueNotifier<OoDensity>(OoDensity.comfortable);
+  static Object? _owner;
+  static void Function(Map<String, Object?>)? _save;
+
+  static void bind(
+    Object owner, {
+    required OoDensity density,
+    required bool missions,
+    required void Function(Map<String, Object?>) save,
+  }) {
+    _owner = owner;
+    _save = save;
+    OoTablePreferences.density.value = density;
+    missionsAsTable.value = missions;
+  }
+
+  static void release(Object owner) {
+    if (!identical(_owner, owner)) return;
+    _owner = null;
+    _save = null;
+    missionsAsTable.value = false;
+    density.value = OoDensity.comfortable;
+  }
 
   static Future<void> chooseMissionsView({required bool table}) async {
     missionsAsTable.value = table;
-    try {
-      await (await SharedPreferences.getInstance()).setBool(
-        _missionsKey,
-        table,
-      );
-    } on Object {
-      // Kept for this run only.
-    }
-  }
-
-  /// The density in force; changes are stored.
-  static final density = ValueNotifier<OoDensity>(OoDensity.comfortable);
-  static bool _loaded = false;
-
-  /// Reads the stored density once; a device that cannot store keeps the default.
-  static Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
-    try {
-      final preferences = await SharedPreferences.getInstance();
-      final stored = preferences.getString(_key);
-      for (final value in OoDensity.values) {
-        if (value.name == stored) density.value = value;
-      }
-      missionsAsTable.value = preferences.getBool(_missionsKey) ?? false;
-    } on Object {
-      // Not stored: the default stands.
-    }
+    _save?.call({
+      'appearance': {'missions_as_table': table},
+    });
   }
 
   static Future<void> choose(OoDensity chosen) async {
     density.value = chosen;
-    try {
-      await (await SharedPreferences.getInstance()).setString(
-        _key,
-        chosen.name,
-      );
-    } on Object {
-      // Kept for this run only.
-    }
+    _save?.call({
+      'appearance': {'table_density': chosen.name},
+    });
   }
 }
 
@@ -379,7 +366,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       for (final column in widget.columns)
         if (!column.defaultVisible) column.id,
     ]);
-    unawaited(OoTablePreferences.load());
     OoTablePreferences.density.addListener(_changed);
     HardwareKeyboard.instance.addHandler(_slash);
   }

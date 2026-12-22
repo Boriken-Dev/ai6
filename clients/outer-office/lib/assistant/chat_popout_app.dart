@@ -35,11 +35,12 @@ class ChatPopoutApp extends StatelessWidget {
             board.demo ||
             (board.accessToken != null &&
                 board.moneypennyServed &&
+                board.personalPreferencesReady &&
                 board.userSession != null);
         if (ready) {
           return _PopoutChat(
             board: board,
-            chatSettings: board.webChatSettings ?? chatSettings,
+            chatSettings: board.personalChatSettings ?? chatSettings,
             popups: popups,
           );
         }

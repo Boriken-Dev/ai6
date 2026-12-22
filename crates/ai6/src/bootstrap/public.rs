@@ -3,11 +3,13 @@
 //! A page can fetch only what is served, and a host's file names files and addresses that are not
 //! the public's business. So this is an allow list, and a new key is private until it is named
 //! here: the gateway's address, and of `[oo]` its tables' numbers and booleans and the text settings
-//! `PUBLIC_TEXT` names, and the lists of origins `PUBLIC_ORIGINS` names. Every other value a person writes under `[oo]` is left out, so a secret
+//! `PUBLIC_TEXT` names, the declared choices of table density and chat layout, and the lists of
+//! origins `PUBLIC_ORIGINS` names. Every other value a person writes under `[oo]` is left out, so a secret
 //! filed there by mistake goes no further.
 
 use std::fmt;
 
+use guatiao::{FromValue, Value};
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -166,7 +168,15 @@ fn public_table(
     for (key, setting) in table.0 {
         let allowed = match &setting {
             Setting::Number(_) | Setting::Flag(_) => true,
-            Setting::Text(text) => PUBLIC_TEXT.contains(&(name, key.as_str())) && is_word(text),
+            Setting::Text(text) => match (name, key.as_str()) {
+                ("appearance", "table_density") => {
+                    super::oo::OoTableDensity::from_value(&Value::from(text.as_str())).is_ok()
+                }
+                ("chat", "layout") => {
+                    super::oo::OoChatLayout::from_value(&Value::from(text.as_str())).is_ok()
+                }
+                _ => PUBLIC_TEXT.contains(&(name, key.as_str())) && is_word(text),
+            },
             Setting::Texts(origins) => {
                 PUBLIC_ORIGINS.contains(&(name, key.as_str()))
                     && origins.iter().all(|origin| is_plain_origin(origin))
@@ -381,6 +391,28 @@ reason_chars = 512
         .unwrap();
         assert!(!public.text.contains(PLANTED), "{}", public.text);
         assert_eq!(public.left_out, ["oo.appearance.theme"]);
+    }
+
+    #[test]
+    fn public_chat_layout_and_table_density_keep_only_declared_choices() {
+        let public = public_file(&bootstrap(&format!(
+            "[oo.appearance]\ntable_density = \"compact\"\n[oo.chat]\nlayout = \"docked\"\nlast_conversation = \"{PLANTED}\"\n"
+        )))
+        .unwrap();
+        assert!(!public.text.contains(PLANTED));
+        assert_eq!(public.left_out, ["oo.chat.last_conversation"]);
+        let read = bootstrap(&public.text);
+        assert_eq!(read.oo["appearance"]["table_density"], "compact");
+        assert_eq!(read.oo["chat"]["layout"], "docked");
+        let invalid = public_file(&bootstrap(&format!(
+            "[oo.appearance]\ntable_density = \"{PLANTED}\"\n[oo.chat]\nlayout = \"{PLANTED}\"\n"
+        )))
+        .unwrap();
+        assert!(!invalid.text.contains(PLANTED));
+        assert_eq!(
+            invalid.left_out,
+            ["oo.appearance.table_density", "oo.chat.layout"]
+        );
     }
 
     #[test]

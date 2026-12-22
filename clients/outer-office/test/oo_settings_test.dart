@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/access/operator_preferences.dart';
+import 'package:outer_office/assistant/chat_layout.dart';
 import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
@@ -17,6 +18,7 @@ import 'package:outer_office/settings/oo_schema.dart';
 import 'package:outer_office/settings/oo_settings_section.dart';
 import 'package:outer_office/theme/oo_art.dart';
 import 'package:outer_office/theme/oo_tokens.dart';
+import 'package:outer_office/widgets/oo_data_table.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// How the app holds each `[oo.table] key`, read back from a file with nothing in it.
@@ -30,6 +32,12 @@ Map<String, Object?> _held(OoConfig config) {
   final inputs = limits.inputs;
   return {
     'appearance.theme': config.theme,
+    'appearance.backdrop': config.backdrop,
+    'appearance.table_density': config.tableDensity,
+    'appearance.missions_as_table': config.missionsAsTable,
+    'chat.layout': chat.layout,
+    'chat.follow_at_once': chat.followAtOnce,
+    'chat.last_conversation': chat.lastConversation,
     'chat.min_width': chat.minWidth,
     'chat.max_width': chat.maxWidth,
     'chat.width': chat.width,
@@ -170,56 +178,7 @@ void main() {
     });
   });
 
-  group('writing [oo] back', () {
-    const others =
-        '[provider]\npassword = { file = "pass" } # keep me\n'
-        '[unex]\nurl = "https://ai6.example"\n';
-    final oo = {
-      'chat': {'width': 500.0},
-      'pages': {'audit': 40},
-    };
-
-    test('TOML keeps every other section and its comments', () {
-      final written = withOoSettings(
-        '$others[oo.chat]\nmax_width = 800 # gone with the table\n[station]\nid = "a"\n',
-        oo,
-        path: 'ai6.cfg',
-      );
-      expect(written, contains('# keep me'));
-      expect(written, contains('[station]\nid = "a"'));
-      expect(written, isNot(contains('max_width')));
-      final read = OoConfig.parse(written, path: 'ai6.cfg');
-      expect(read.chat.width, 500);
-      expect(read.limits.pages.audit, 40);
-      expect(read.unexUrl.toString(), 'https://ai6.example');
-    });
-
-    test('JSON and YAML say the same, and nothing left removes the table', () {
-      for (final (text, path) in [
-        (
-          '{"unex": {"url": "https://a.example"}, "oo": {"pages": {"audit": 7}}}',
-          'a.json',
-        ),
-        (
-          '# keep me\nunex:\n  url: https://a.example\noo:\n  pages:\n    audit: 7\n',
-          'a.yaml',
-        ),
-      ]) {
-        final written = withOoSettings(text, oo, path: path);
-        expect(readConfig(written, path: path)['oo'], oo, reason: path);
-        final emptied = withOoSettings(text, const {}, path: path);
-        expect(readConfig(emptied, path: path).containsKey('oo'), isFalse);
-        expect(
-          OoConfig.parse(emptied, path: path).unexUrl.toString(),
-          'https://a.example',
-        );
-      }
-      expect(
-        withOoSettings(others, const {}, path: 'ai6.cfg'),
-        contains('# keep me'),
-      );
-    });
-
+  group('saving personal settings', () {
     test('only what differs from its default is kept', () {
       expect(
         OoSchema.withoutDefaults({
@@ -265,17 +224,17 @@ void main() {
       expect(fields, containsAll(OoSchema.tables));
     });
 
-    testWidgets('shows what the file says, and saves a change to it', (
+    testWidgets('shows the account settings and saves the form value', (
       tester,
     ) async {
-      var file =
-          '[unex]\nurl = "https://ai6.example"\n[oo.pages]\naudit = 40\n';
+      var value = <String, Object?>{
+        'pages': {'audit': 40},
+      };
       await show(
         tester,
         OoSettingsSection(
-          read: () => file,
-          write: (text) async => file = text,
-          path: 'ai6.cfg',
+          load: () async => value,
+          save: (settings) async => value = settings,
         ),
       );
       expect(find.text('How much a page asks for'), findsWidgets);
@@ -283,29 +242,71 @@ void main() {
       await tester.tap(find.text('Save settings'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Saved.'), findsOneWidget);
-      expect(file, contains('url = "https://ai6.example"'));
-      final read = OoConfig.parse(file, path: 'ai6.cfg');
+      final read = OoConfig.fromDocument({'oo': value});
       expect(read.limits.pages.audit, 40);
       expect(read.limits.pages.search, const PageSettings().search);
     });
 
-    testWidgets('changes nothing where the file is the deployment\'s', (
+    testWidgets('deployment asset choices are shown as unavailable', (
       tester,
     ) async {
       await show(
         tester,
-        OoSettingsSection(read: () => '[oo.pages]\naudit = 40\n'),
+        OoSettingsSection(
+          load: () async => {
+            'assets': {'cdn': 'fonts'},
+          },
+          save: (_) async {},
+        ),
       );
-      expect(find.textContaining("this deployment's"), findsOneWidget);
-      expect(find.text('Save settings'), findsNothing);
+      expect(
+        find.textContaining('Set by the deployment before sign-in'),
+        findsOneWidget,
+      );
+      expect(find.text('Save settings'), findsOneWidget);
+    });
+
+    testWidgets('a concurrent save can reload the latest settings', (
+      tester,
+    ) async {
+      var value = <String, Object?>{
+        'pages': {'audit': 40},
+      };
+      await show(
+        tester,
+        OoSettingsSection(
+          load: () async => value,
+          save: (_) async {
+            value = {
+              'pages': {'audit': 55},
+            };
+            throw const OoPreferencesChanged();
+          },
+        ),
+      );
+      await tester.ensureVisible(find.text('Save settings'));
+      await tester.tap(find.text('Save settings'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Your settings changed elsewhere'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('Reload settings'));
+      await tester.tap(find.text('Reload settings'));
+      await tester.pumpAndSettle();
+      expect(find.text('55'), findsOneWidget);
+      expect(find.text('Save settings'), findsOneWidget);
     });
 
     testWidgets(
-      'web settings save, reload and stay with the signed-in person',
+      'settings follow the person to a second sign-in on either device',
       (tester) async {
         var signedIn = 'alice';
         final records = <String, Object?>{};
+        final versions = <String, int>{};
         var refuseWrite = false;
+        var race = false;
+        var writes = 0;
         SharedPreferences.setMockInitialValues({});
         final appearance = AppearancePreferences.browser();
         final deployment = OoConfig.parse('''
@@ -346,16 +347,33 @@ cdn = "fonts"
               expectSync(request.url.query, isEmpty);
               expectSync(token, 'Bearer $signedIn');
               if (request.method == 'PUT') {
+                if (race) {
+                  race = false;
+                  records[signedIn] = {
+                    'appearance': {'theme': 'classic'},
+                    'chat': {'width': 500},
+                  };
+                  versions[signedIn] = (versions[signedIn] ?? 0) + 1;
+                  return http.Response('', 412);
+                }
+                expectSync(
+                  request.headers['if-match'],
+                  '"${versions[signedIn] ?? 0}"',
+                );
                 if (refuseWrite) {
                   return http.Response('Preferences unavailable', 503);
                 }
                 final settings = jsonDecode(request.body) as Map;
                 expectSync(settings, isNot(contains('assets')));
+                OoConfig.fromDocument({'oo': settings});
                 records[signedIn] = settings;
+                versions[signedIn] = (versions[signedIn] ?? 0) + 1;
+                writes++;
               }
               return http.Response(
                 jsonEncode({'settings': records[signedIn]}),
                 200,
+                headers: {'etag': '"${versions[signedIn] ?? 0}"'},
               );
             default:
               return http.Response('', 403);
@@ -366,14 +384,18 @@ cdn = "fonts"
           OoArtLimits.current = const OoArtLimits();
         });
 
-        MissionBoard newBoard() => MissionBoard(
-          apiOrigin: Uri.parse('https://gateway.example'),
-          client: client,
-          webConfig: deployment,
-          webAppearance: appearance,
-          pollInterval: deployment.limits.refresh.runs,
-          limits: deployment.limits,
-        );
+        MissionBoard newBoard([OoConfig? defaults]) {
+          final config = defaults ?? deployment;
+          return MissionBoard(
+            apiOrigin: Uri.parse('https://gateway.example'),
+            client: client,
+            deploymentConfig: config,
+            appearance: appearance,
+            pollInterval: config.limits.refresh.runs,
+            limits: config.limits,
+          );
+        }
+
         Future<void> resume(MissionBoard board) async {
           unawaited(board.resumeSignIn());
           await tester.pumpAndSettle();
@@ -402,19 +424,35 @@ cdn = "fonts"
         expect(first.limits.pages.audit, 40);
         first.setThemeId('black-ops');
         first.setBackdrop(false);
+        await tester.pumpAndSettle();
+        SharedPreferences.setMockInitialValues({});
+        final secondDevice = newBoard();
+        addTearDown(secondDevice.dispose);
+        await resume(secondDevice);
+        expect(secondDevice.themeId, 'black-ops');
+        expect(secondDevice.backdrop, isFalse);
+        expect((await SharedPreferences.getInstance()).getKeys(), {
+          AppearancePreferences.themeKey,
+        });
         await show(tester, OperatorPreferences(board: first));
         await changeField('Theme', 'red-file');
         await changeField('Audit records shown', '55');
         refuseWrite = true;
         await save();
         expect(find.textContaining('Not saved'), findsOneWidget);
-        expect(records, isEmpty);
+        expect((records['alice'] as Map)['appearance'], {
+          'theme': 'black-ops',
+          'backdrop': false,
+        });
         refuseWrite = false;
         await save();
-        expect(find.textContaining('Reload Outer Office'), findsOneWidget);
-        expect((records['alice'] as Map)['appearance'], {'theme': 'red-file'});
+        expect(find.textContaining('Saved.'), findsOneWidget);
+        expect((records['alice'] as Map)['appearance'], {
+          'theme': 'red-file',
+          'backdrop': false,
+        });
         expect((records['alice'] as Map)['pages'], {'audit': 55});
-        expect(first.themeId, 'black-ops');
+        expect(first.themeId, 'red-file');
 
         await tester.pumpWidget(const SizedBox.shrink());
         final reloaded = newBoard();
@@ -423,7 +461,7 @@ cdn = "fonts"
         expect(reloaded.themeId, 'red-file');
         expect(reloaded.backdrop, isFalse);
         expect(reloaded.limits.pages.audit, 55);
-        expect(reloaded.webChatSettings?.width, 430);
+        expect(reloaded.personalChatSettings?.width, 430);
         expect(reloaded.pollInterval, isNull);
         expect(OoRouteLimits.current.textBytes, 512);
         expect(OoArtLimits.current.maxWidth, 400);
@@ -432,24 +470,210 @@ cdn = "fonts"
 
         await tester.pumpWidget(const SizedBox.shrink());
         await reloaded.logout();
-        expect(reloaded.themeId, 'dusk');
+        expect(reloaded.themeId, 'red-file');
         signedIn = 'bob';
         await resume(reloaded);
         expect(reloaded.themeId, 'dusk');
         expect(reloaded.limits.pages.audit, 40);
         expect(reloaded.backdrop, isTrue);
         await show(tester, OperatorPreferences(board: reloaded));
+        await changeField('Theme', 'night-ops');
         await changeField('Audit records shown', '60');
         await save();
         expect((records['alice'] as Map)['pages'], {'audit': 55});
         expect((records['bob'] as Map)['pages'], {'audit': 60});
+        expect((records['bob'] as Map)['appearance'], {'theme': 'night-ops'});
+
+        // A browser's prior per-person choices and the old desktop choices are transferred
+        // once. A concurrent write on another device wins for the fields it supplied.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await reloaded.logout();
+        signedIn = 'carol';
+        SharedPreferences.setMockInitialValues({
+          'oo.theme': 'light',
+          'oo.theme.https://gateway.example|carol': 'red-file',
+          'oo.backdrop.https://gateway.example|carol': false,
+          'oo.chat.carol': '{"layout":"expanded","width":440}',
+          'oo.chat.carol.follow': true,
+          'oo.chat.carol.conversation': 'previous',
+          'oo.table_density': 'compact',
+          'oo.missions_table': true,
+        });
+        race = true;
+        final priorWrites = writes;
+        await resume(reloaded);
+        expect(reloaded.themeId, 'classic');
+        expect(reloaded.backdrop, isFalse);
+        expect(reloaded.personalChatSettings?.width, 500);
+        expect(reloaded.personalChatSettings?.layout, 'expanded');
+        expect(reloaded.personalChatSettings?.followAtOnce, isTrue);
+        expect(reloaded.personalChatSettings?.lastConversation, 'previous');
+        expect(OoTablePreferences.density.value, OoDensity.compact);
+        expect(OoTablePreferences.missionsAsTable.value, isTrue);
+        expect((records['carol'] as Map)['appearance'], {
+          'theme': 'classic',
+          'backdrop': false,
+          'table_density': 'compact',
+          'missions_as_table': true,
+        });
+        expect(writes, priorWrites + 1);
+        expect((await SharedPreferences.getInstance()).getKeys(), {
+          AppearancePreferences.themeKey,
+        });
+        await reloaded.logout();
+        await resume(reloaded);
+        expect(writes, priorWrites + 1);
+        expect(reloaded.themeId, 'classic');
+
+        final chat = ChatPreferences(
+          (_) => reloaded.personalChatSettings!,
+          (_, changes) => reloaded.changeOoPreferences(changes),
+        );
+        expect(await chat.read('carol'), (
+          layout: ChatLayout.expanded,
+          width: 500.0,
+        ));
+        await chat.write('carol', ChatLayout.docked, 460);
+        await chat.writeFollow('carol', false);
+        await chat.writeConversation('carol', 'new-conversation');
+        await OoTablePreferences.choose(OoDensity.comfortable);
+        await OoTablePreferences.chooseMissionsView(table: false);
+        await tester.pumpAndSettle();
+        await reloaded.logout();
+        await resume(reloaded);
+        expect(reloaded.personalChatSettings?.layout, 'docked');
+        expect(reloaded.personalChatSettings?.width, 460);
+        expect(reloaded.personalChatSettings?.followAtOnce, isFalse);
+        expect(
+          reloaded.personalChatSettings?.lastConversation,
+          'new-conversation',
+        );
+        expect(OoTablePreferences.density.value, OoDensity.comfortable);
+        expect(OoTablePreferences.missionsAsTable.value, isFalse);
+
+        // A failed transfer preserves the old settings for another sign-in.
+        await reloaded.logout();
+        signedIn = 'dave';
+        SharedPreferences.setMockInitialValues({
+          'oo.theme': 'light',
+          'oo.backdrop': false,
+        });
+        refuseWrite = true;
+        await resume(reloaded);
+        expect(records['dave'], isNull);
+        expect(
+          (await SharedPreferences.getInstance()).getString('oo.theme'),
+          'light',
+        );
+        await reloaded.logout();
+        refuseWrite = false;
+        await resume(reloaded);
+        expect(reloaded.themeId, 'light');
+        expect(reloaded.backdrop, isFalse);
+        expect((await SharedPreferences.getInstance()).getKeys(), {
+          AppearancePreferences.themeKey,
+        });
+
+        await reloaded.logout();
+        signedIn = 'eve';
+        SharedPreferences.setMockInitialValues({});
+        final wide = OoConfig.parse(
+          '[oo.chat]\nmin_width = 900\nmax_width = 1200\nwidth = 1000\n[oo.refresh]\nruns = 0\n',
+        );
+        final custom = newBoard(wide);
+        addTearDown(custom.dispose);
+        await resume(custom);
+        await custom.changeOoPreferences({
+          'chat': {'width': 1050},
+        });
+        expect((records['eve'] as Map)['chat'], {
+          'min_width': 900,
+          'max_width': 1200,
+          'width': 1050,
+        });
+        final another = newBoard(wide);
+        addTearDown(another.dispose);
+        await resume(another);
+        expect(another.personalChatSettings?.width, 1050);
+
+        await another.logout();
+        signedIn = 'frank';
+        records['frank'] = {
+          'appearance': {'theme': 'classic'},
+          'chat': {'width': 500},
+        };
+        await resume(another);
+        expect(another.themeId, 'classic');
+        expect(another.personalChatSettings?.width, 500);
+        another.setBackdrop(false);
+        await tester.pumpAndSettle();
+        expect((records['frank'] as Map)['appearance'], {
+          'theme': 'classic',
+          'backdrop': false,
+        });
+        expect((records['frank'] as Map)['chat'], {'width': 500});
       },
     );
 
-    testWidgets('says so when a file cannot be read', (tester) async {
+    testWidgets('a gateway that sends no version still saves the settings', (
+      tester,
+    ) async {
+      Object? record;
+      final conditional = <String?>[];
+      SharedPreferences.setMockInitialValues({});
+      final client = MockClient((request) async {
+        switch (request.url.path) {
+          case '/v1/auth/resume':
+            return http.Response(jsonEncode({'token': 'gina'}), 201);
+          case '/v1/user/profile':
+            return http.Response(
+              jsonEncode({
+                'person_id': 'gina',
+                'name': 'gina',
+                'groups': [],
+                'operations': [],
+                'expires_at': 0,
+              }),
+              200,
+            );
+          case '/v1/user/oo-preferences':
+            if (request.method == 'PUT') {
+              conditional.add(request.headers['if-match']);
+              record = jsonDecode(request.body);
+            }
+            return http.Response(jsonEncode({'settings': record}), 200);
+          default:
+            return http.Response('', 403);
+        }
+      });
+      final config = OoConfig.parse('[oo.refresh]\nruns = 0\n');
+      final board = MissionBoard(
+        apiOrigin: Uri.parse('https://gateway.example'),
+        client: client,
+        deploymentConfig: config,
+        appearance: AppearancePreferences.browser(),
+        pollInterval: config.limits.refresh.runs,
+        limits: config.limits,
+      );
+      addTearDown(board.dispose);
+      unawaited(board.resumeSignIn());
+      await tester.pumpAndSettle();
+      await board.changeOoPreferences({
+        'appearance': {'theme': 'classic'},
+      });
+      expect(conditional, [null]);
+      expect(record, {
+        'appearance': {'theme': 'classic'},
+      });
+    });
+
+    testWidgets('says so when account settings cannot be read', (tester) async {
       await show(
         tester,
-        OoSettingsSection(read: () => '[oo\n', path: 'ai6.cfg'),
+        OoSettingsSection(
+          load: () async => throw StateError('Unavailable'),
+          save: (_) async {},
+        ),
       );
       expect(find.textContaining('cannot be shown'), findsOneWidget);
     });
@@ -459,7 +683,12 @@ cdn = "fonts"
     ) async {
       await show(
         tester,
-        OoSettingsSection(read: () => '[oo.chat]\nunknown_setting = 1\n'),
+        OoSettingsSection(
+          load: () async => {
+            'chat': {'unknown_setting': 1},
+          },
+          save: (_) async {},
+        ),
       );
       expect(
         find.textContaining('unknown key oo.chat.unknown_setting'),

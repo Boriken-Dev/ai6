@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
+import 'package:outer_office/assistant/chat_layout.dart';
 import 'package:outer_office/assistant/chat_region.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
@@ -40,11 +41,12 @@ class FakeChannel implements AssistantChannel {
 }
 
 /// A signed-in board whose person may only read Missions, talking to [channel].
-MissionBoard signedIn(FakeChannel channel) {
+MissionBoard signedIn(FakeChannel channel, {ChatPreferences? chatPreferences}) {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
     pollInterval: null,
     assistantChannel: () => channel,
+    chatPreferences: chatPreferences,
     client: MockClient((request) async => http.Response('[]', 404)),
   );
   board.accessToken = 'user-token';

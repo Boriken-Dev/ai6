@@ -2,7 +2,36 @@ use ai6::directorates::registry::backend::AuditStore;
 use reqwest::{Client, Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::controls::tests::served_with;
+use crate::controls::tests::{served, served_with};
+
+#[tokio::test]
+async fn a_stale_oo_preferences_write_cannot_replace_a_persons_choices() {
+    let served = served().await;
+    let client = Client::new();
+    let url = format!("{}/v1/user/oo-preferences", served.base);
+    let get = || client.get(&url).bearer_auth(&served.viewer);
+    let put = |settings: Value| client.put(&url).bearer_auth(&served.viewer).json(&settings);
+    let initial = get().send().await.unwrap();
+    let tag = initial.headers()["etag"].clone();
+    let saved = json!({"appearance": {"theme": "light", "backdrop": false}});
+    let first = put(saved.clone())
+        .header("if-match", tag.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_ne!(first.headers()["etag"], tag);
+    let stale = put(json!({"appearance": {"theme": "dusk"}}))
+        .header("if-match", tag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale.status(), StatusCode::PRECONDITION_FAILED);
+    assert_eq!(
+        get().send().await.unwrap().json::<Value>().await.unwrap(),
+        json!({"settings": saved})
+    );
+}
 
 #[tokio::test]
 async fn oo_preferences_are_private_validated_and_audited() {

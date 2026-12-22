@@ -317,7 +317,6 @@ void main() {
         apiOrigin: Uri.parse('https://oo.example'),
         pollInterval: null,
         onThemeChanged: before.saveTheme,
-        onBackdropChanged: before.saveBackdrop,
       );
       addTearDown(first.dispose);
       await before.restore(first);
@@ -327,9 +326,8 @@ void main() {
       first.setBackdrop(false);
       await tester.pump();
       final stored = await SharedPreferences.getInstance();
-      expect(stored.getString('oo.theme'), 'red-file');
-      expect(stored.getBool('oo.backdrop'), isFalse);
-      expect(stored.getKeys(), {'oo.theme', 'oo.backdrop'});
+      expect(stored.getString(AppearancePreferences.themeKey), 'red-file');
+      expect(stored.getKeys(), {AppearancePreferences.themeKey});
 
       final restarted = MissionBoard(
         apiOrigin: Uri.parse('https://oo.example'),
@@ -339,7 +337,7 @@ void main() {
       await AppearancePreferences(SharedPreferences.getInstance())
           .restore(restarted);
       expect(restarted.themeId, 'red-file');
-      expect(restarted.backdrop, isFalse);
+      expect(restarted.backdrop, isTrue);
 
       SharedPreferences.setMockInitialValues({'oo.theme': 'dusk-x'});
       final unknown = MissionBoard(
@@ -520,7 +518,6 @@ void main() {
         apiOrigin: Uri.parse('https://oo.example'),
         pollInterval: null,
         onThemeChanged: preferences.saveTheme,
-        onBackdropChanged: preferences.saveBackdrop,
       );
       addTearDown(board.dispose);
       await tester.pumpWidget(
@@ -549,7 +546,7 @@ void main() {
       await AppearancePreferences(SharedPreferences.getInstance())
           .restore(restarted);
       expect(restarted.themeId, 'classic');
-      expect(restarted.backdrop, isFalse);
+      expect(restarted.backdrop, isTrue);
     });
 
     testWidgets('an open native window follows the choice', (tester) async {

@@ -12,16 +12,22 @@ import 'package:outer_office/shell/overview_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'demo_conversation_test.dart' show askMoneypenny;
+import 'chat_settings_fixture.dart';
 import 'polish_test.dart' show FakeChannel, atSize;
 import 'routes_test.dart' show locations;
 
 /// The board of a person who may read G's Missions and audit log, talking to [channel];
 /// every request it sends is kept in [requests].
-MissionBoard _board(FakeChannel channel, List<http.BaseRequest> requests) {
+MissionBoard _board(
+  FakeChannel channel,
+  List<http.BaseRequest> requests, {
+  ChatPreferences? chatPreferences,
+}) {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
     pollInterval: null,
     assistantChannel: () => channel,
+    chatPreferences: chatPreferences,
     client: MockClient((request) async {
       requests.add(request);
       return http.Response(
@@ -210,9 +216,13 @@ void main() {
 
   testWidgets('with the follow preference on, a card opens at once; one over a '
       'dialog waits for Open', (tester) async {
-    SharedPreferences.setMockInitialValues({'oo.chat.ana.follow': true});
+    final fixture = ChatSettingsFixture({
+      'ana': {
+        'chat': {'follow_at_once': true},
+      },
+    });
     final channel = FakeChannel();
-    final board = _board(channel, []);
+    final board = _board(channel, [], chatPreferences: fixture.preferences);
     addTearDown(board.dispose);
     final (chat, reported) = await _open(tester, board, channel);
     expect(chat.followAtOnce, isTrue);
@@ -250,9 +260,13 @@ void main() {
     'a card offered after she read an exposed Run\'s writing waits for '
     'Open even with the follow preference on',
     (tester) async {
-      SharedPreferences.setMockInitialValues({'oo.chat.ana.follow': true});
+      final fixture = ChatSettingsFixture({
+        'ana': {
+          'chat': {'follow_at_once': true},
+        },
+      });
       final channel = FakeChannel();
-      final board = _board(channel, []);
+      final board = _board(channel, [], chatPreferences: fixture.preferences);
       addTearDown(board.dispose);
       final (chat, reported) = await _open(tester, board, channel);
       expect(chat.followAtOnce, isTrue);
@@ -287,7 +301,8 @@ void main() {
     tester,
   ) async {
     final channel = FakeChannel();
-    final board = _board(channel, []);
+    final fixture = ChatSettingsFixture();
+    final board = _board(channel, [], chatPreferences: fixture.preferences);
     addTearDown(board.dispose);
     final (chat, reported) = await _open(tester, board, channel);
     expect(chat.followAtOnce, isFalse, reason: 'off by default');
@@ -304,8 +319,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(chat.followAtOnce, isTrue);
-    final preferences = await SharedPreferences.getInstance();
-    expect(preferences.getBool('oo.chat.ana.follow'), isTrue);
+    expect(await fixture.preferences.readFollow('ana'), isTrue);
 
     await _offer(tester, channel, {'page': 'runs'});
     expect(locations(reported).last, ('/runs', false));

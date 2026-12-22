@@ -5,6 +5,11 @@ import 'package:guatiao/guatiao.dart' as guatiao;
 
 /// `[oo]`'s defaults, by table and key.
 abstract final class OoDefaults {
+  static const appearanceBackdrop = true;
+  static const appearanceTableDensity = 'comfortable';
+  static const appearanceMissionsAsTable = false;
+  static const chatLayout = 'collapsed';
+  static const chatFollowAtOnce = false;
   static const chatMinWidth = 320.0;
   static const chatMaxWidth = 720.0;
   static const chatWidth = 400.0;
@@ -45,6 +50,8 @@ abstract final class OoDefaults {
   static const limitsReasonChars = 512;
   static const limitsNoteBytes = 1024;
   static const assetsCdn = 'none';
+  static const agentsUnverified = false;
+  static const agentsAi6ctlFromPath = false;
 }
 
 /// `[oo]`'s schema and form, as `ai6 config schema oo` states them.
@@ -73,68 +80,121 @@ const ooSettingsJson = r'''
               "red-file",
               "system"
             ]
+          },
+          "backdrop": {
+            "type": "boolean",
+            "title": "Wallpaper",
+            "description": "Whether the wallpaper is painted where one may be.",
+            "default": true
+          },
+          "table_density": {
+            "type": "string",
+            "enum": [
+              "compact",
+              "comfortable"
+            ],
+            "title": "Table density",
+            "description": "How much space rows in a table occupy.",
+            "default": "comfortable"
+          },
+          "missions_as_table": {
+            "type": "boolean",
+            "title": "Missions table",
+            "description": "Whether the Missions queue is shown as a table on a wide page.",
+            "default": false
           }
         },
         "additionalProperties": false,
         "title": "Appearance",
         "description": "`[oo.appearance]`.",
-        "default": {}
+        "default": {
+          "backdrop": true,
+          "table_density": "comfortable",
+          "missions_as_table": false
+        }
       },
       "chat": {
         "type": "object",
         "properties": {
+          "layout": {
+            "type": "string",
+            "enum": [
+              "collapsed",
+              "docked",
+              "expanded",
+              "popped"
+            ],
+            "title": "Chat layout",
+            "description": "Where the chat is shown when the person signs in.",
+            "default": "collapsed"
+          },
+          "follow_at_once": {
+            "type": "boolean",
+            "title": "Open Moneypenny's links at once",
+            "description": "Whether pages Moneypenny offers open without a click.",
+            "default": false
+          },
+          "last_conversation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "title": "Last conversation",
+            "description": "The conversation the person last opened. Default: none.",
+            "x-advanced": true
+          },
           "min_width": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "title": "Narrowest docked chat",
             "description": "How narrow the docked chat may be dragged.",
             "default": 320
           },
           "max_width": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "title": "Widest docked chat",
             "description": "How wide the docked chat may be dragged.",
             "default": 720
           },
           "width": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "title": "Width of the docked chat",
             "description": "The docked chat's width until the person drags it; what they drag to wins.",
             "default": 400
           },
           "width_step": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "title": "An arrow key moves it",
             "description": "How far an arrow key moves the drag handle.",
             "default": 16
           },
           "min_page_width": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "title": "Page kept beside the chat",
             "description": "The page keeps at least this much beside the docked chat.",
             "default": 360
           },
           "text_width": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "title": "Widest column of her text",
             "description": "The widest column her text keeps to when expanded.",
             "default": 960
           },
           "window_width": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "title": "Width of her own window",
             "description": "The width her own window opens at (desktop).",
             "default": 520
           },
           "window_height": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "title": "Height of her own window",
             "description": "The height her own window opens at (desktop).",
             "default": 760
@@ -149,7 +209,7 @@ const ooSettingsJson = r'''
           },
           "connect_timeout": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "format": "seconds",
             "title": "Her socket says it is ready within",
             "description": "Seconds her socket may take to say it is ready before it counts as failed.",
@@ -157,7 +217,7 @@ const ooSettingsJson = r'''
           },
           "retry_delay": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "format": "seconds",
             "title": "First reconnect after",
             "description": "Seconds before her socket's first reconnect; each next one doubles, up to `retry_max_delay`.",
@@ -165,7 +225,7 @@ const ooSettingsJson = r'''
           },
           "retry_max_delay": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "format": "seconds",
             "title": "Longest wait between reconnects",
             "description": "The longest wait between reconnects.",
@@ -176,6 +236,8 @@ const ooSettingsJson = r'''
         "title": "Moneypenny's chat",
         "description": "`[oo.chat]`: Moneypenny's chat, in logical pixels.",
         "default": {
+          "layout": "collapsed",
+          "follow_at_once": false,
           "min_width": 320,
           "max_width": 720,
           "width": 400,
@@ -303,7 +365,7 @@ const ooSettingsJson = r'''
           },
           "renew_retry": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "format": "seconds",
             "title": "Retry a failed renewal after",
             "description": "How soon a failed renewal is tried again when `runs` is off; else it is tried again at `runs`.",
@@ -339,7 +401,7 @@ const ooSettingsJson = r'''
           },
           "poll": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "format": "seconds",
             "title": "Ask for its status every",
             "description": "How often to ask for its status meanwhile.",
@@ -347,7 +409,7 @@ const ooSettingsJson = r'''
           },
           "confirming": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "format": "seconds",
             "title": "A proposal may stay applying",
             "description": "How long a proposal of Moneypenny's may stay applying before its card says the outcome is unknown.",
@@ -417,7 +479,7 @@ const ooSettingsJson = r'''
           },
           "connect_timeout": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "format": "seconds",
             "title": "The socket opens within",
             "description": "How long the socket may take to open.",
@@ -425,7 +487,7 @@ const ooSettingsJson = r'''
           },
           "retry_delay": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "format": "seconds",
             "title": "First reconnect after",
             "description": "The wait before the first reconnect; each next one doubles, up to `retry_max_delay`.",
@@ -433,7 +495,7 @@ const ooSettingsJson = r'''
           },
           "retry_max_delay": {
             "type": "number",
-            "minimum": 1e-6,
+            "minimum": 1e-06,
             "format": "seconds",
             "title": "Longest wait between reconnects",
             "description": "The longest wait between reconnects.",
@@ -692,17 +754,32 @@ class OoSettings {
 class OoSettingsAppearance {
   const OoSettingsAppearance({
     this.theme,
+    this.backdrop,
+    this.tableDensity,
+    this.missionsAsTable,
   });
 
   final String? theme;
 
+  final bool? backdrop;
+
+  final String? tableDensity;
+
+  final bool? missionsAsTable;
+
   factory OoSettingsAppearance.fromJson(Map<String, dynamic> json) => OoSettingsAppearance(
     theme: json['theme'] == null ? null : json['theme'] as String,
+    backdrop: json['backdrop'] == null ? null : json['backdrop'] as bool,
+    tableDensity: json['table_density'] == null ? null : json['table_density'] as String,
+    missionsAsTable: json['missions_as_table'] == null ? null : json['missions_as_table'] as bool,
   );
 }
 
 class OoSettingsChat {
   const OoSettingsChat({
+    this.layout,
+    this.followAtOnce,
+    this.lastConversation,
     this.minWidth,
     this.maxWidth,
     this.width,
@@ -716,6 +793,12 @@ class OoSettingsChat {
     this.retryDelay,
     this.retryMaxDelay,
   });
+
+  final String? layout;
+
+  final bool? followAtOnce;
+
+  final String? lastConversation;
 
   final double? minWidth;
 
@@ -742,6 +825,9 @@ class OoSettingsChat {
   final double? retryMaxDelay;
 
   factory OoSettingsChat.fromJson(Map<String, dynamic> json) => OoSettingsChat(
+    layout: json['layout'] == null ? null : json['layout'] as String,
+    followAtOnce: json['follow_at_once'] == null ? null : json['follow_at_once'] as bool,
+    lastConversation: json['last_conversation'] == null ? null : json['last_conversation'] as String,
     minWidth: json['min_width'] == null ? null : (json['min_width'] as num).toDouble(),
     maxWidth: json['max_width'] == null ? null : (json['max_width'] as num).toDouble(),
     width: json['width'] == null ? null : (json['width'] as num).toDouble(),

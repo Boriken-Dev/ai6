@@ -6,9 +6,13 @@ use ai6::wire::OpaqueJson;
 use ai6::{CONFIG_ACCOUNTS, Person};
 use axum::Json;
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, header::CACHE_CONTROL};
+use axum::http::{
+    HeaderMap, StatusCode,
+    header::{CACHE_CONTROL, ETAG, IF_MATCH},
+};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_signed_in, roster};
 
@@ -56,10 +60,25 @@ struct Saved {
     settings: Option<OpaqueJson>,
 }
 
+fn version(settings: Option<&OpaqueJson>) -> String {
+    let text = settings
+        .map(OpaqueJson::canonical)
+        .unwrap_or_else(|| "null".to_owned());
+    let digest: String = Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("\"{digest}\"")
+}
+
 fn response(preferences: Option<OoPreferences>) -> Response {
-    let settings =
-        preferences.and_then(|preferences| OpaqueJson::capture(preferences.into_json()).ok());
-    ([(CACHE_CONTROL, "no-store")], Json(Saved { settings })).into_response()
+    let settings = preferences.map(OoPreferences::into_json);
+    let etag = version(settings.as_ref());
+    (
+        [(CACHE_CONTROL, "no-store".to_owned()), (ETAG, etag)],
+        Json(Saved { settings }),
+    )
+        .into_response()
 }
 
 pub(crate) async fn read(
@@ -85,6 +104,11 @@ pub(crate) async fn write(
     let (actor, owner) = owner(&gateway, &headers, target).await?;
     let preferences = OoPreferences::from_json(definition).map_err(ApiError::invalid)?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let expected = headers
+        .get(IF_MATCH)
+        .map(|header| header.to_str().map(str::to_owned))
+        .transpose()
+        .map_err(|_| ApiError::bad_request())?;
     roster::audit(
         &gateway,
         &actor,
@@ -94,11 +118,26 @@ pub(crate) async fn write(
     )
     .await?;
     let saved = tokio::task::spawn_blocking(move || {
-        registry.put_oo_preferences(&owner, &preferences)?;
-        Ok::<_, std::io::Error>(preferences)
+        if let Some(expected) = expected {
+            let current = registry.oo_preferences(&owner)?;
+            let definition = current.clone().map(OoPreferences::into_json);
+            if version(definition.as_ref()) != expected
+                || !registry.compare_oo_preferences(&owner, current.as_ref(), &preferences)?
+            {
+                return Ok(None);
+            }
+        } else {
+            registry.put_oo_preferences(&owner, &preferences)?;
+        }
+        Ok::<_, std::io::Error>(Some(preferences))
     })
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::internal())?;
-    Ok(response(Some(saved)))
+    saved.map(|saved| response(Some(saved))).ok_or_else(|| {
+        ApiError::refused(
+            StatusCode::PRECONDITION_FAILED,
+            "Outer Office settings changed; read them again".to_owned(),
+        )
+    })
 }

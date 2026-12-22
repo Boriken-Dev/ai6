@@ -174,8 +174,8 @@ int _removedLines(String text, String body) =>
 
 /// What Outer Office reads of `ai6.cfg`, the one bootstrap file of a host or a user: where
 /// Universal Exports is, and `[oo]`: the deployment's default theme, Moneypenny's chat sizes and
-/// the bounds of routes. The person's own choices (`oo.theme`, the chat width they drag to) win
-/// over it. The file's other sections are other programs', and are left alone.
+/// the bounds of routes. The person's gateway record supplies their choices over the defaults.
+/// The file's other sections belong to other programs.
 ///
 /// The file is read by [readConfig], which names its format by extension or first line. Unknown
 /// sections, and unknown tables and keys of `[oo]`, are refused, by name and never quoting a
@@ -185,6 +185,9 @@ class OoConfig {
     this.unexUrl,
     this.caFile,
     this.theme,
+    this.backdrop = OoDefaults.appearanceBackdrop,
+    this.tableDensity = OoDefaults.appearanceTableDensity,
+    this.missionsAsTable = OoDefaults.appearanceMissionsAsTable,
     this.chat = const ChatSettings(),
     this.routeTextBytes,
     this.limits = const OoLimits(),
@@ -201,6 +204,10 @@ class OoConfig {
 
   /// `[oo.appearance] theme`: a theme id or `system`, the default under the person's choice.
   final String? theme;
+
+  final bool backdrop;
+  final String tableDensity;
+  final bool missionsAsTable;
 
   /// `[oo.chat]`: Moneypenny's chat sizes and timing.
   final ChatSettings chat;
@@ -278,6 +285,9 @@ class OoConfig {
     final held = settings.chat ?? const OoSettingsChat();
     const defaults = ChatSettings();
     final chat = ChatSettings(
+      layout: held.layout ?? defaults.layout,
+      followAtOnce: held.followAtOnce ?? defaults.followAtOnce,
+      lastConversation: held.lastConversation,
       minWidth: held.minWidth ?? defaults.minWidth,
       maxWidth: held.maxWidth ?? defaults.maxWidth,
       width: held.width ?? defaults.width,
@@ -318,6 +328,13 @@ class OoConfig {
       unexUrl: origin,
       caFile: text('ca_file'),
       theme: settings.appearance?.theme,
+      backdrop: settings.appearance?.backdrop ?? OoDefaults.appearanceBackdrop,
+      tableDensity:
+          settings.appearance?.tableDensity ??
+          OoDefaults.appearanceTableDensity,
+      missionsAsTable:
+          settings.appearance?.missionsAsTable ??
+          OoDefaults.appearanceMissionsAsTable,
       chat: chat,
       routeTextBytes: settings.routes?.textBytes,
       limits: OoLimits._fromSettings(settings),
@@ -625,6 +642,9 @@ class OoLimits {
 /// the one here. Widths are logical pixels.
 class ChatSettings {
   const ChatSettings({
+    this.layout = OoDefaults.chatLayout,
+    this.followAtOnce = OoDefaults.chatFollowAtOnce,
+    this.lastConversation,
     this.minWidth = OoDefaults.chatMinWidth,
     this.maxWidth = OoDefaults.chatMaxWidth,
     this.width = OoDefaults.chatWidth,
@@ -642,6 +662,10 @@ class ChatSettings {
   static const defaultConnectTimeout = OoDefaults.chatConnectTimeout;
   static const defaultRetryDelay = OoDefaults.chatRetryDelay;
   static const defaultRetryMaxDelay = OoDefaults.chatRetryMaxDelay;
+
+  final String layout;
+  final bool followAtOnce;
+  final String? lastConversation;
 
   /// `retry_delay`: the wait before her socket's first reconnect; each next one doubles, up to
   /// [retryMaxDelay].
@@ -746,62 +770,6 @@ String _tomlWithUnexUrl(String body, String origin) {
   return lines.join('\n');
 }
 
-/// `text` with its `[oo]` replaced by [oo] (`table` to `key` to value), in the format it declares,
-/// keeping its `#!` line and every other program's section; a table of `[oo]` left out is gone, with
-/// any comment inside it. YAML and TOML keep the comments outside `[oo]`; JSON is written anew.
-///
-/// Throws a [FormatException], rather than risk another program's settings, when the edit would
-/// change anything else; such a file is edited by hand.
-String withOoSettings(String text, Map<String, Object?> oo, {String? path}) {
-  final format = declaredConfigFormat(text, path: path);
-  final header = configHeader(text, path: path);
-  final body = configBody(text, path);
-  final before = readConfig(text, path: path);
-  final String written;
-  switch (format) {
-    case ConfigFormat.toml:
-      written = '$header${_tomlWithOo(body, oo)}';
-    case ConfigFormat.json || ConfigFormat.yaml:
-      final document = Map<String, Object?>.of(before)..remove('oo');
-      if (oo.isNotEmpty) document['oo'] = oo;
-      written = '$header${writeConfig(document, format)}';
-  }
-  final after = readConfig(written, path: path);
-  Object? others(Map<String, Object?> document) =>
-      jsonEncode({...document}..remove('oo'));
-  if (others(before) != others(after) ||
-      jsonEncode(after['oo'] ?? const {}) != jsonEncode(oo)) {
-    throw const FormatException(
-      'ai6.cfg: these settings cannot be written here; edit the file by hand',
-    );
-  }
-  return written;
-}
-
-/// The TOML [body] without its `[oo]` tables, with [oo] written after what remains.
-String _tomlWithOo(String body, Map<String, Object?> oo) {
-  final header = RegExp(r'^\s*\[');
-  final ours = RegExp(r'^\s*\[\s*oo\s*(\.[^\]]*)?\]');
-  final kept = <String>[];
-  var inside = false;
-  for (final line in body.split('\n')) {
-    if (header.hasMatch(line)) inside = ours.hasMatch(line);
-    if (!inside) kept.add(line);
-  }
-  var out = kept.join('\n').trimRight();
-  if (out.isNotEmpty) out = '$out\n';
-  for (final MapEntry(key: table, value: keys) in oo.entries) {
-    final keyLines = serde.render(
-      (keys as Map).cast<String, Object?>(),
-      format: ConfigFormat.toml,
-    );
-    out =
-        '$out${out.isEmpty ? '' : '\n'}[oo.$table]\n'
-        '${keyLines.endsWith('\n') ? keyLines : '$keyLines\n'}';
-  }
-  return out;
-}
-
 /// Where a web page may dial an agent a person added by hand, and whether an agent that cannot
 /// prove who it is may connect: `ai6.cfg`'s `[oo.agents]` table. A web page's `connect-src` is
 /// its own origin, so the deployment names the others here and in its proxy's policy; the
@@ -809,8 +777,8 @@ String _tomlWithOo(String body, Map<String, Object?> oo) {
 class AgentSettings {
   const AgentSettings({
     this.origins = const [],
-    this.unverified = false,
-    this.ai6ctlFromPath = false,
+    this.unverified = OoDefaults.agentsUnverified,
+    this.ai6ctlFromPath = OoDefaults.agentsAi6ctlFromPath,
   });
 
   /// `origins`: each `wss://host[:port]` or `ws://host[:port]` an agent may be dialed at; a bare
@@ -835,8 +803,9 @@ class AgentSettings {
     }
     return AgentSettings(
       origins: List.unmodifiable(settings.origins),
-      unverified: settings.unverified ?? false,
-      ai6ctlFromPath: settings.ai6ctlFromPath ?? false,
+      unverified: settings.unverified ?? OoDefaults.agentsUnverified,
+      ai6ctlFromPath:
+          settings.ai6ctlFromPath ?? OoDefaults.agentsAi6ctlFromPath,
     );
   }
   static final _agentOrigin = RegExp(

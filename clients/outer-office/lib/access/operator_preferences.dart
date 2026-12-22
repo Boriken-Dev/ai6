@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../settings/connection_settings.dart';
-import '../settings/oo_config_file.dart';
 import '../settings/oo_settings_section.dart';
 import '../theme/oo_appearance.dart';
 import '../theme/oo_tokens.dart';
@@ -26,6 +25,7 @@ class OperatorAppearance extends StatelessWidget {
         onTheme: board.setThemeId,
         onBackdrop: board.setBackdrop,
       ),
+      if (board.appearanceError case final error?) Text(error),
       if (board.userSession != null && !board.moneypennyServed) ...[
         const SizedBox(height: 18),
         Text(
@@ -50,23 +50,17 @@ class OperatorPreferences extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       OperatorAppearance(board: board),
-      if (!kIsWeb && board.webConfig == null && !board.demo) ...[
+      if (!kIsWeb && !board.demo) ...[
         const SizedBox(height: 18),
         ConnectionSettings(),
       ],
       if (!board.demo) ...[
         const SizedBox(height: 18),
-        board.webConfig != null
-            ? OoSettingsSection.web(
-                key: ValueKey(board.userSession?.personId),
-                load: board.loadOoPreferences,
-                save: board.saveOoPreferences,
-              )
-            : OoSettingsSection(
-                read: readDesktopConfig,
-                write: writeDesktopConfig,
-                path: desktopConfigPath(),
-              ),
+        OoSettingsSection(
+          key: ValueKey(board.userSession?.personId),
+          load: board.loadOoPreferences,
+          save: board.saveOoPreferences,
+        ),
       ],
     ],
   );

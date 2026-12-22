@@ -4,38 +4,17 @@ import '../forms/form_host.dart';
 import 'oo_config.dart';
 import 'oo_schema.dart';
 
-/// `[oo]` as a form, from its declaration. Desktop saves to its file and web saves to the
-/// signed-in person's record. Settings apply at the next start.
+/// `[oo]` as a form, from its declaration. The person's record supplies and saves the settings.
 class OoSettingsSection extends StatefulWidget {
   const OoSettingsSection({
-    required this.read,
-    this.write,
-    this.path,
-    super.key,
-  }) : loadPreferences = null,
-       savePreferences = null;
-
-  const OoSettingsSection.web({
     required Future<Map<String, Object?>> Function() load,
     required Future<void> Function(Map<String, Object?>) save,
     super.key,
-  }) : read = null,
-       write = null,
-       path = null,
-       loadPreferences = load,
+  }) : loadPreferences = load,
        savePreferences = save;
 
-  /// The current `ai6.cfg` text, `null` when there is none.
-  final String? Function()? read;
-
-  /// Replaces the `ai6.cfg` text; `null` where it cannot be changed from here.
-  final Future<void> Function(String text)? write;
-
-  /// Where `ai6.cfg` is.
-  final String? path;
-
-  final Future<Map<String, Object?>> Function()? loadPreferences;
-  final Future<void> Function(Map<String, Object?>)? savePreferences;
+  final Future<Map<String, Object?>> Function() loadPreferences;
+  final Future<void> Function(Map<String, Object?>) savePreferences;
 
   @override
   State<OoSettingsSection> createState() => _OoSettingsSectionState();
@@ -47,21 +26,19 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
   String? _message;
   bool _loading = false;
   bool _saving = false;
+  bool _stale = false;
 
   Future<void> _open() async {
     if (_model != null || _loading) return;
     setState(() {
       _loading = true;
       _message = null;
+      _stale = false;
     });
     try {
-      final load = widget.loadPreferences;
-      final text = widget.read?.call();
-      final config = load != null
-          ? OoConfig.fromDocument({'oo': await load()})
-          : text == null
-          ? OoConfig.none
-          : OoConfig.parse(text, path: widget.path);
+      final config = OoConfig.fromDocument({
+        'oo': await widget.loadPreferences(),
+      });
       if (!mounted) return;
       final model = ooFormModel(
         schema: OoSchema.schema,
@@ -97,24 +74,15 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
       _message = null;
     });
     String message;
+    var stale = false;
     try {
-      final settings = OoSchema.withoutDefaults(value);
-      if (widget.savePreferences case final save?) {
-        settings.remove('assets');
-        await save(settings);
-        message = 'Saved. Reload Outer Office to apply your settings.';
-      } else {
-        final text = withOoSettings(
-          widget.read?.call() ?? '',
-          settings,
-          path: widget.path,
-        );
-        OoConfig.parse(text, path: widget.path);
-        await widget.write!(text);
-        message = 'Saved. Outer Office uses it from its next start.';
-      }
+      await widget.savePreferences(value);
+      message = 'Saved. Sign in again to apply all settings.';
     } on FormatException catch (error) {
       message = 'Not saved: ${error.message}';
+    } on OoPreferencesChanged catch (error) {
+      message = 'Not saved: $error';
+      stale = true;
     } on Object catch (error) {
       message = 'Not saved: $error';
     }
@@ -122,24 +90,17 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
     setState(() {
       _saving = false;
       _message = message;
+      _stale = stale;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final model = _model;
-    final web = widget.savePreferences != null;
-    final writable = web || widget.write != null;
     return ExpansionTile(
       tilePadding: EdgeInsets.zero,
       title: const Text('Outer Office settings'),
-      subtitle: Text(
-        web
-            ? 'Saved to your account.'
-            : writable
-            ? 'Defaults of this app, kept in ai6.cfg.'
-            : "Set by this deployment's ai6.cfg.",
-      ),
+      subtitle: const Text('Saved to your account.'),
       onExpansionChanged: (open) {
         if (open) _open();
       },
@@ -150,19 +111,28 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
             key: ObjectKey(model),
             model: model,
             problems: _problems,
-            enabled: writable && !_saving,
-            unavailable: web
-                ? const {'assets.cdn': 'Set by the deployment before sign-in.'}
-                : const {},
+            enabled: !_saving,
+            unavailable: const {
+              'assets.cdn': 'Set by the deployment before sign-in.',
+            },
           ),
         if (_message case final message?)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(message),
           ),
-        if (web && !_loading && model == null && _message != null)
+        if (!_loading && model == null && _message != null)
           TextButton(onPressed: _open, child: const Text('Retry')),
-        if (model != null && writable)
+        if (_stale)
+          TextButton(
+            onPressed: () {
+              _model?.close();
+              setState(() => _model = null);
+              _open();
+            },
+            child: const Text('Reload settings'),
+          ),
+        if (model != null && !_stale)
           Align(
             alignment: Alignment.centerRight,
             child: FilledButton(

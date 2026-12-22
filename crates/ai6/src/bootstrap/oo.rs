@@ -1,5 +1,5 @@
 //! `[oo]`: Outer Office's settings, declared here for the app, its settings page and the docs.
-//! Universal Exports validates personal web preferences against this declaration. The app takes
+//! Universal Exports validates personal preferences against this declaration. The app takes
 //! this schema with its build (`clients/outer-office/lib/settings/oo_settings.g.dart`).
 //!
 //! Each default is the value the app applies when the file says nothing. What a bound below says
@@ -75,7 +75,7 @@ mod one_or_more {
 
 /// `[oo.appearance]`.
 #[non_exhaustive]
-#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
 pub struct OoAppearance {
     /// The theme a person who has chosen none starts with, or `system`; what a person chooses
@@ -93,6 +93,61 @@ pub struct OoAppearance {
         )
     )]
     pub theme: Option<String>,
+    /// Whether the wallpaper is painted where one may be.
+    #[schema(title = "Wallpaper")]
+    #[map(default = OoAppearance::default().backdrop)]
+    pub backdrop: bool,
+    /// How much space rows in a table occupy.
+    #[schema(title = "Table density")]
+    #[map(default)]
+    pub table_density: OoTableDensity,
+    /// Whether the Missions queue is shown as a table on a wide page.
+    #[schema(title = "Missions table")]
+    #[map(default)]
+    pub missions_as_table: bool,
+}
+
+impl Default for OoAppearance {
+    fn default() -> Self {
+        Self {
+            theme: None,
+            backdrop: true,
+            table_density: OoTableDensity::default(),
+            missions_as_table: false,
+        }
+    }
+}
+
+/// The row density a person chooses for tables.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub enum OoTableDensity {
+    /// One line per row.
+    #[map(rename = "compact")]
+    Compact,
+    /// More space for a second line.
+    #[default]
+    #[map(rename = "comfortable")]
+    Comfortable,
+}
+
+/// Where Moneypenny's chat opens.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub enum OoChatLayout {
+    /// Hidden.
+    #[default]
+    #[map(rename = "collapsed")]
+    Collapsed,
+    /// Beside the page.
+    #[map(rename = "docked")]
+    Docked,
+    /// In the centre area.
+    #[map(rename = "expanded")]
+    Expanded,
+    /// In her own window.
+    #[map(rename = "popped")]
+    Popped,
 }
 
 /// `[oo.chat]`: Moneypenny's chat, in logical pixels. `width` lies between `min_width` and
@@ -101,6 +156,17 @@ pub struct OoAppearance {
 #[derive(Debug, Clone, PartialEq, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
 pub struct OoChat {
+    /// Where the chat is shown when the person signs in.
+    #[schema(title = "Chat layout")]
+    #[map(default)]
+    pub layout: OoChatLayout,
+    /// Whether pages Moneypenny offers open without a click.
+    #[schema(title = "Open Moneypenny's links at once")]
+    #[map(default)]
+    pub follow_at_once: bool,
+    /// The conversation the person last opened. Default: none.
+    #[schema(title = "Last conversation", advanced)]
+    pub last_conversation: Option<String>,
     /// How narrow the docked chat may be dragged.
     #[schema(title = "Narrowest docked chat")]
     #[map(with = more_than_zero, default = OoChat::default().min_width)]
@@ -155,6 +221,9 @@ pub struct OoChat {
 impl Default for OoChat {
     fn default() -> Self {
         Self {
+            layout: OoChatLayout::default(),
+            follow_at_once: false,
+            last_conversation: None,
             min_width: 320.0,
             max_width: 720.0,
             width: 400.0,

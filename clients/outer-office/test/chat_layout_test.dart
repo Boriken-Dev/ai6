@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
@@ -16,6 +14,7 @@ import 'package:outer_office/shell/overview_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'polish_test.dart' show FakeChannel, atSize, signedIn;
+import 'chat_settings_fixture.dart';
 import 'shell_navigation.dart';
 
 import 'package:outer_office/forms/form_host.dart'
@@ -447,19 +446,17 @@ void main() {
   testWidgets('each person\'s layout and width are restored separately', (
     tester,
   ) async {
-    SharedPreferences.setMockInitialValues({
-      ChatPreferences.key('ana'): jsonEncode({
-        'layout': 'expanded',
-        'width': 400,
-      }),
-      ChatPreferences.key('ben'): jsonEncode({
-        'layout': 'docked',
-        'width': 560,
-      }),
+    final fixture = ChatSettingsFixture({
+      'ana': {
+        'chat': {'layout': 'expanded', 'width': 400},
+      },
+      'ben': {
+        'chat': {'layout': 'docked', 'width': 560},
+      },
     });
     await atSize(tester, const Size(1400, 900));
     final anaChannel = FakeChannel();
-    final ana = signedIn(anaChannel);
+    final ana = signedIn(anaChannel, chatPreferences: fixture.preferences);
     addTearDown(ana.dispose);
     final anaChat = await signIn(tester, ana, anaChannel);
     expect(anaChat.layout, ChatLayout.expanded);
@@ -467,7 +464,7 @@ void main() {
 
     // Ben changes his width; Ana's stays.
     final benChannel = FakeChannel();
-    final ben = signedIn(benChannel)
+    final ben = signedIn(benChannel, chatPreferences: fixture.preferences)
       ..userSession = const UserSessionSummary(
         personId: 'ben',
         moneypenny: true,
@@ -484,12 +481,8 @@ void main() {
     benChat.resize(608);
     await tester.pumpAndSettle();
 
-    final preferences = await SharedPreferences.getInstance();
-    expect(jsonDecode(preferences.getString(ChatPreferences.key('ben'))!), {
-      'layout': 'docked',
-      'width': 608,
-    });
-    expect(jsonDecode(preferences.getString(ChatPreferences.key('ana'))!), {
+    expect(fixture.records['ben']?['chat'], {'layout': 'docked', 'width': 608});
+    expect(fixture.records['ana']?['chat'], {
       'layout': 'expanded',
       'width': 400,
     });
@@ -497,7 +490,7 @@ void main() {
     // Narrow, a remembered docked or expanded chat starts hidden.
     final narrow = MoneypennyChat(
       controller: AssistantController(token: 't', connect: FakeChannel.new),
-      preferences: ChatPreferences(SharedPreferences.getInstance()),
+      preferences: fixture.preferences,
     );
     addTearDown(narrow.dispose);
     await narrow.restore('ana', narrow: true);

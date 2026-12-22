@@ -262,6 +262,9 @@ fn dart_name(table: &str, key: &str) -> String {
 /// A schema's default as a Dart constant: a number of seconds is a `Duration`, as the app holds it.
 fn dart_constant(field: &FieldRef<'_>) -> Option<String> {
     let default = field.default()?;
+    if let Ok(flag) = bool::try_from(default) {
+        return Some(flag.to_string());
+    }
     if format_of(field).as_deref() == Some("seconds") {
         let micros = (number_text(default)?.parse::<f64>().ok()? * 1_000_000.0).round() as u64;
         return Some(if micros.is_multiple_of(1_000_000) {

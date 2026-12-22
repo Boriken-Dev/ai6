@@ -379,6 +379,15 @@ void main() {
   testWidgets('density, columns and the view are the person\'s to change', (
     tester,
   ) async {
+    final owner = Object();
+    final saved = <Map<String, Object?>>[];
+    OoTablePreferences.bind(
+      owner,
+      density: OoDensity.comfortable,
+      missions: false,
+      save: saved.add,
+    );
+    addTearDown(() => OoTablePreferences.release(owner));
     await _show(tester, const _Harness());
     expect(
       find.text('case-officer'),
@@ -394,8 +403,11 @@ void main() {
     await tester.tap(find.text('Compact'));
     await tester.pumpAndSettle();
     expect(OoTablePreferences.density.value, OoDensity.compact);
-    final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString('oo.table_density'), 'compact');
+    expect(saved, [
+      {
+        'appearance': {'table_density': 'compact'},
+      },
+    ]);
 
     await tester.tap(find.byKey(const ValueKey('view-mode')));
     await tester.pumpAndSettle();

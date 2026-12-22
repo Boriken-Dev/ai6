@@ -73,6 +73,8 @@ class FakeGateway {
   var person = 'ana';
   var moneypenny = false;
   var signIns = 0;
+  final preferences = <String, Object?>{};
+  final preferenceVersions = <String, int>{};
 
   /// The browser holds a session cookie, as far as this gateway can tell.
   var hasCookie = true;
@@ -142,6 +144,20 @@ class FakeGateway {
           200,
           headers: _json,
         );
+      case '/v1/user/oo-preferences':
+        var version = preferenceVersions[person] ?? 0;
+        if (request.method == 'PUT') {
+          if (request.headers['if-match'] != '"$version"') {
+            return http.Response('', 412);
+          }
+          preferences[person] = jsonDecode(request.body);
+          preferenceVersions[person] = ++version;
+        }
+        return http.Response(
+          jsonEncode({'settings': preferences[person]}),
+          200,
+          headers: {..._json, 'etag': '"$version"'},
+        );
       case '/v1/stations':
         return http.Response(
           jsonEncode({'headquarters_station': null, 'stations': []}),
@@ -159,6 +175,7 @@ Future<MissionBoard> signedIn(
   FakeGateway gateway, {
   AssistantChannel Function()? channel,
   RefreshSettings refresh = const RefreshSettings(),
+  bool storePreferences = false,
 }) async {
   tester.view.physicalSize = const Size(1400, 1000);
   tester.view.devicePixelRatio = 1;
@@ -173,6 +190,9 @@ Future<MissionBoard> signedIn(
     client: gateway.client,
     limits: OoLimits(refresh: refresh),
     assistantChannel: channel,
+    deploymentConfig: storePreferences
+        ? OoConfig.parse('[oo.refresh]\nruns = 0\n')
+        : null,
   );
   await tester.pumpWidget(app(board));
   await board.login('ana', 'secret');
@@ -186,12 +206,16 @@ Future<MissionBoard> reloaded(
   WidgetTester tester,
   FakeGateway gateway, {
   AssistantChannel Function()? channel,
+  bool storePreferences = false,
 }) async {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
     pollInterval: null,
     client: gateway.client,
     assistantChannel: channel,
+    deploymentConfig: storePreferences
+        ? OoConfig.parse('[oo.refresh]\nruns = 0\n')
+        : null,
   );
   unawaited(board.resumeSignIn());
   await tester.pumpWidget(app(board));
@@ -447,7 +471,12 @@ void main() {
       }
 
       final gateway = FakeGateway()..moneypenny = true;
-      final first = await signedIn(tester, gateway, channel: channel);
+      final first = await signedIn(
+        tester,
+        gateway,
+        channel: channel,
+        storePreferences: true,
+      );
       await settle(tester);
       expect(gateway.resumes, 0, reason: 'signing in does not ask');
       channels.last.ready();
@@ -455,7 +484,12 @@ void main() {
       await close(tester, first);
 
       gateway.resumeHeld = Completer();
-      final board = await reloaded(tester, gateway, channel: channel);
+      final board = await reloaded(
+        tester,
+        gateway,
+        channel: channel,
+        storePreferences: true,
+      );
       await tester.pump();
       expect(board.resuming, isTrue);
       expect(
@@ -560,6 +594,7 @@ void main() {
     final board = await signedIn(
       tester,
       gateway,
+      storePreferences: true,
       channel: () {
         final channel = FakeChannel();
         channels.add(channel);

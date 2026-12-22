@@ -94,6 +94,18 @@ pub trait OoPreferenceStore {
     ///
     /// I/O errors.
     fn put_oo_preferences(&self, person: &str, preferences: &OoPreferences) -> io::Result<()>;
+
+    /// Replaces the preferences only when they still equal `expected` (including no record).
+    ///
+    /// # Errors
+    ///
+    /// I/O errors or an invalid stored record.
+    fn compare_oo_preferences(
+        &self,
+        person: &str,
+        expected: Option<&OoPreferences>,
+        preferences: &OoPreferences,
+    ) -> io::Result<bool>;
 }
 
 impl FileRegistry {
@@ -119,6 +131,23 @@ impl OoPreferenceStore for FileRegistry {
             &self.oo_preferences_path(person),
             preferences.text().as_bytes(),
         )
+    }
+
+    fn compare_oo_preferences(
+        &self,
+        person: &str,
+        expected: Option<&OoPreferences>,
+        preferences: &OoPreferences,
+    ) -> io::Result<bool> {
+        let _lock = self.lock()?;
+        if self.oo_preferences(person)?.as_ref() != expected {
+            return Ok(false);
+        }
+        self.write_atomic(
+            &self.oo_preferences_path(person),
+            preferences.text().as_bytes(),
+        )?;
+        Ok(true)
     }
 }
 
@@ -154,7 +183,36 @@ mod tests {
         assert!(old.oo_preferences("other").unwrap().is_none());
     }
 
-    backend_tests!(oo_preferences_survive_reopen_and_stay_with_their_person);
+    fn oo_preferences_compare_and_replace(store: &dyn Store) {
+        let first = store.handle();
+        let other = store.handle();
+        let light =
+            OoPreferences::read(r#"{"appearance":{"theme":"light","backdrop":false}}"#).unwrap();
+        let dusk = OoPreferences::read(r#"{"appearance":{"theme":"dusk"}}"#).unwrap();
+        assert!(
+            first
+                .compare_oo_preferences("person", None, &light)
+                .unwrap()
+        );
+        assert!(!other.compare_oo_preferences("person", None, &dusk).unwrap());
+        assert_eq!(other.oo_preferences("person").unwrap(), Some(light.clone()));
+        assert!(
+            other
+                .compare_oo_preferences("person", Some(&light), &dusk)
+                .unwrap()
+        );
+        assert!(
+            !first
+                .compare_oo_preferences("person", Some(&light), &light)
+                .unwrap()
+        );
+        assert_eq!(first.oo_preferences("person").unwrap(), Some(dusk));
+    }
+
+    backend_tests!(
+        oo_preferences_survive_reopen_and_stay_with_their_person,
+        oo_preferences_compare_and_replace
+    );
 
     #[test]
     fn preferences_keep_their_keys_in_the_order_written_and_refuse_as_recorded() {
