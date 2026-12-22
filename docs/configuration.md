@@ -2413,12 +2413,19 @@ ai6ctl apply -f ./config/                   # every document of a directory (but
 ai6ctl apply -f agents.cfg -f charges.yaml  # any documents, each with any kinds' tables
 ai6 config public | ai6ctl apply -f -       # standard input, read as a .cfg is
 ai6ctl apply --dry-run -f agents.cfg        # check against the stored records; store nothing
+ai6ctl apply --replace -f agents.cfg        # store records that leave out fields the stored ones hold
+ai6ctl history agent 007                   # the last definitions the store kept, newest first
+ai6ctl restore agent 007 --revision 41      # store one of them again (an ordinary apply, audited)
 ai6ctl set charge operation:G max_turns_per_hour=4   # fields of the stored record, values by their type
 ai6ctl unset charge operation:G max_turns_per_hour   # back to the default
 ai6ctl edit agent 007                       # the record in $EDITOR, stored on save
 ai6ctl delete agent 007                     # refused while another record names it
 ai6ctl apply --station hq-1 -f hq-1.cfg     # a Station's own records (--station on every verb)
 ```
+
+An apply stores each record whole, as the document gives it, so a document that leaves out a field the stored record holds would drop it. The answer (and `--dry-run`) lists, for each changed record, the fields it `removes` and `changes`, and for an Operation the Sources and Sleepers it loses and the open standing Missions those Sleepers feed. An apply that removes a field is refused, naming the fields, unless `--replace` is given (for the named `KIND/KEY` records, or for every record of the documents when it names none): add the missing fields to the document, or replace on purpose. Adding and changing fields needs nothing new. `ai6ctl get` writes each record with the revision it was read at (`_revision`); `apply` sends it back, and stores nothing of the apply, answering 409 with the revision now stored, when a record is no longer at it.
+
+The store keeps the last `[text] roster_history` (default 10) definitions of each record, with the revision, time and person that stored them: `ai6ctl history KIND KEY` lists them and `ai6ctl restore KIND KEY --revision R` stores one again as an ordinary apply that replaces the record. A credential in a kept definition is `<redacted>` as a read of the record shows it, so a version never holds a secret the live record has since lost; restoring a version keeps the credential the stored record holds. Only a SQL configuration provider keeps history; the files provider takes no edits through the gateway.
 
 A document is read by extension (`.cfg` and `.toml` are TOML, `.json`, `.yaml`, `.yml`), a `.cfg`
 may name another format on its first line (`#!yaml`), and `--format` overrides both. Its top-level

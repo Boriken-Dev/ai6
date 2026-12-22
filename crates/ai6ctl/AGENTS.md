@@ -269,7 +269,8 @@ plural (`charge`, `agents`); every verb takes `--station ID` for a Station's own
   document `apply` reads (`[kind.KEY]` tables), or FIELD (dotted) of one record: a string or
   number on a line, a table or list in the format. `--revisions` prints `KEY<TAB>REVISION`.
   A singleton's key is `settings`.
-- `ai6ctl apply -f FILE|DIR|- ... [--format toml|json|yaml] [--dry-run] [-y] [--station ID]`
+- `ai6ctl apply -f FILE|DIR|- ... [--format toml|json|yaml] [--dry-run] [--replace [KIND/KEY...]] [-y] [--station ID]`
+  An apply that removes a field the stored record holds is refused, naming them, unless `--replace` names the record (none named: every record). The answer lists each record's `removes`, `changes` and, for an Operation, what it loses; a `_revision` key (written by `get`) is the revision the record was read at, and a stale one stores nothing (409 `stale`, `changed`). `history KIND KEY [--show] [-o FORMAT]` lists the kept versions (`REVISION<TAB>TIME<TAB>PERSON`); `restore KIND KEY --revision R [--dry-run] [-y]` applies one with `replace`.
   reads every document (a directory's, but `ai6.cfg`; `-` is standard input named `stdin.cfg`)
   with `ai6::config::parse_document`, sends them to `POST /v1/user/resources/apply` and prints
   `KIND/KEY created|changed|unchanged` (`would be` for a dry run), then `revision` and each
