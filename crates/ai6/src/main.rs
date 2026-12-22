@@ -4141,7 +4141,12 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
                         "--pin needs the Station's address: ai6 peer join --pin PIN ADDRESS",
                     )?;
                     let joined = ai6::station::pairing::join_with_pin(
-                        &identity, &peers, &policy, &address, &pin,
+                        &identity,
+                        &peers,
+                        &policy,
+                        &address,
+                        &pin,
+                        peers_limits.join_timeout.0,
                     )
                     .await;
                     (joined, address)
@@ -4167,6 +4172,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
                             );
                         },
                         &effective,
+                        peers_limits.join_timeout.0,
                     )
                     .await;
                     (joined, address)

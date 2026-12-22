@@ -218,9 +218,6 @@ fn pair_config(policy: &Policy, timeout: Option<Duration>) -> PairConfig {
     config
 }
 
-/// How long a joiner waits for the whole exchange, the operator's approval included.
-const JOIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
-
 /// What a joiner learned from pairing: the Station it now pins.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Joined {
@@ -243,7 +240,8 @@ fn mode_word(mode: Mode) -> &'static str {
 /// the device flow when it holds none. The inviter's certificate must be the one the link names
 /// (it is pinned before anything is sent), and it is accepted in `store` when the pairing ends.
 /// `show` is told what to show the person at this end (the device flow's code) as soon as there
-/// is one, before the wait for the operator at the other end.
+/// is one, before the wait for the operator at the other end. The whole exchange, that wait
+/// included, takes at most `timeout` (`[peers] join_timeout`).
 ///
 /// # Errors
 ///
@@ -258,6 +256,7 @@ pub async fn join(
     label: &str,
     show: impl FnOnce(&str),
     effective: &crate::directorates::m::policies::EffectivePolicy,
+    timeout: Duration,
 ) -> Result<Joined, PairFailure> {
     identity::check_peer_pin(effective, &link.inviter)
         .map_err(|error| PairFailure(error.to_string()))?;
@@ -266,11 +265,13 @@ pub async fn join(
         None => Pairing::device(label),
     };
     let responder = ResponderTrust::pinned(link.inviter);
-    dial_pairing(identity, store, policy, address, pairing, &responder, show).await
+    let config = pair_config(policy, Some(timeout));
+    dial_pairing(identity, store, &config, address, pairing, &responder, show).await
 }
 
 /// Joins the Station at `address` with the PIN it shows (`ai6 peer pin` there). The PIN
-/// authenticates the Station, so no certificate is named beforehand.
+/// authenticates the Station, so no certificate is named beforehand. The exchange takes at most
+/// `timeout` (`[peers] join_timeout`).
 ///
 /// # Errors
 ///
@@ -281,13 +282,14 @@ pub async fn join_with_pin(
     policy: &Policy,
     address: &str,
     pin: &str,
+    timeout: Duration,
 ) -> Result<Joined, PairFailure> {
     let pin = Pin::parse(&PairingOptions::default().pin_alphabet, pin)
         .map_err(|_| PairFailure("that is not a PIN".to_owned()))?;
     dial_pairing(
         identity,
         store,
-        policy,
+        &pair_config(policy, Some(timeout)),
         address,
         Pairing::pin(pin, PinRole::Typed),
         &ResponderTrust::Unverified,
@@ -299,7 +301,7 @@ pub async fn join_with_pin(
 async fn dial_pairing(
     identity: &Identity,
     store: &TrustStore,
-    policy: &Policy,
+    config: &PairConfig,
     address: &str,
     pairing: Pairing,
     responder: &ResponderTrust,
@@ -307,8 +309,7 @@ async fn dial_pairing(
 ) -> Result<Joined, PairFailure> {
     let stream = TcpStream::connect(address).await.map_err(io_failure)?;
     let mode = mode_word(pairing.mode());
-    let config = pair_config(policy, Some(JOIN_TIMEOUT));
-    let dialed = pair_dial(stream, identity, pairing, responder, &config).await?;
+    let dialed = pair_dial(stream, identity, pairing, responder, config).await?;
     if let Some(shown) = dialed.shown() {
         match shown {
             Shown::UserCode { code, .. } => show(code.as_str()),
@@ -447,6 +448,9 @@ fn pairing_options(limits: &PeerLimits) -> Result<PairingOptions, String> {
     }
     if limits.device_ttl.get() == Some(Duration::ZERO) {
         return Err("station.peers.device_ttl: seconds past 0, or \"none\"".to_owned());
+    }
+    if limits.join_timeout.0.is_zero() {
+        return Err("station.peers.join_timeout: seconds past 0".to_owned());
     }
     let mut options = PairingOptions::default();
     options.invitation = limits.invitation;
@@ -669,6 +673,16 @@ impl PeerService {
             .unwrap_or_else(PoisonError::into_inner)
             .limits
             .clone()
+    }
+
+    /// How long one pairing may take as a whole now (`[peers] join_timeout`), read where a pairing begins.
+    fn join_timeout(&self) -> Duration {
+        self.state
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .limits
+            .join_timeout
+            .0
     }
 
     /// How many times the listener restarted for updated pairing settings.
@@ -1009,7 +1023,7 @@ impl PeerService {
             let pairing = Arc::new(
                 coqui_peer_tls::pair_server_config(
                     &identity,
-                    &pair_config(&self.policy, Some(JOIN_TIMEOUT)),
+                    &pair_config(&self.policy, Some(self.join_timeout())),
                 )
                 .map_err(std::io::Error::other)?,
             );
@@ -1103,7 +1117,7 @@ impl PeerService {
         };
         match tls.get_ref().1.alpn_protocol() {
             Some(alpn) if alpn == PAIR_ALPN => {
-                let config = pair_config(&self.policy, Some(JOIN_TIMEOUT));
+                let config = pair_config(&self.policy, Some(self.join_timeout()));
                 if let Err(error) =
                     pair_respond(tls, source, &self.identity(), &self.store(), &desk, &config).await
                 {

@@ -376,6 +376,7 @@ mod tests {
                     }
                 },
                 crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+                PeerLimits::default().join_timeout.0,
             )
             .await
         });
@@ -423,6 +424,7 @@ mod tests {
                     }
                 },
                 crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+                PeerLimits::default().join_timeout.0,
             )
             .await;
         });

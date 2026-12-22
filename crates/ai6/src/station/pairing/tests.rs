@@ -80,6 +80,7 @@ async fn join_by(joiner: &Station, link: &JoinLink) -> Result<Joined, PairFailur
         "test Station",
         |_| {},
         crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        PeerLimits::default().join_timeout.0,
     )
     .await
 }
@@ -248,11 +249,45 @@ async fn device_flow(
             code.send(shown.to_owned()).unwrap();
         },
         crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+        PeerLimits::default().join_timeout.0,
     )
     .await;
     deciding.await.unwrap();
     let inviter = Arc::try_unwrap(inviter).ok().unwrap();
     (inviter, joiner, result)
+}
+
+/// A join no operator approves ends at the timeout it is given (`[peers] join_timeout`, 15 minutes
+/// unless set), not at a fixed one.
+#[tokio::test]
+async fn a_join_nobody_approves_ends_at_the_timeout_it_is_given() {
+    assert_eq!(
+        PeerLimits::default().join_timeout.0,
+        Duration::from_secs(15 * 60)
+    );
+    let inviter = station(PeerLimits::default()).await;
+    let joiner = station(PeerLimits::default()).await;
+    let link = link_of(&inviter, None);
+    let started = std::time::Instant::now();
+    let ended = tokio::time::timeout(
+        Duration::from_secs(60),
+        join(
+            &joiner.identity,
+            &joiner.store,
+            &Policy::default(),
+            &link,
+            &inviter.address,
+            "waiting Station",
+            |_| {},
+            crate::directorates::m::policies::EffectivePolicy::shipped_default(),
+            Duration::from_millis(300),
+        ),
+    )
+    .await
+    .expect("the join ended at the timeout it was given");
+    assert!(ended.is_err(), "{ended:?}");
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(!inviter.store.is_accepted(&joiner.identity.fingerprint()));
 }
 
 #[tokio::test]
@@ -312,6 +347,7 @@ async fn pairing_by_pin_is_off_until_turned_on_and_a_wrong_pin_spends_the_tries(
         &Policy::default(),
         &strict.address,
         "123456",
+        PeerLimits::default().join_timeout.0,
     )
     .await
     .unwrap_err();
@@ -335,6 +371,7 @@ async fn pairing_by_pin_is_off_until_turned_on_and_a_wrong_pin_spends_the_tries(
         &Policy::default(),
         &open.address,
         wrong,
+        PeerLimits::default().join_timeout.0,
     )
     .await
     .unwrap_err();
@@ -347,6 +384,7 @@ async fn pairing_by_pin_is_off_until_turned_on_and_a_wrong_pin_spends_the_tries(
         &Policy::default(),
         &open.address,
         &right,
+        PeerLimits::default().join_timeout.0,
     )
     .await
     .unwrap_err();
@@ -361,6 +399,7 @@ async fn pairing_by_pin_is_off_until_turned_on_and_a_wrong_pin_spends_the_tries(
         &Policy::default(),
         &open.address,
         fresh.pin.as_str(),
+        PeerLimits::default().join_timeout.0,
     )
     .await
     .unwrap();
@@ -656,6 +695,7 @@ async fn pairing_settings_apply_live_and_restart_the_listener_only_when_needed()
         &Policy::default(),
         &inviter.address,
         shown.pin.as_str(),
+        PeerLimits::default().join_timeout.0,
     )
     .await
     .unwrap();

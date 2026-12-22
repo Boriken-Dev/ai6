@@ -285,6 +285,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
         "worker",
         |_| {},
         &effective,
+        PeerLimits::default().join_timeout.0,
     )
     .await
     .unwrap();
@@ -349,6 +350,7 @@ async fn stations_pair_invite_joins_second_station_and_shows_both_in_stations_li
                 }
             },
             &third_effective,
+            PeerLimits::default().join_timeout.0,
         )
         .await
     });
