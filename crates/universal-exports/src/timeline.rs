@@ -108,6 +108,48 @@ pub(crate) struct TimelineQuery {
     cursor: Option<String>,
     mission: Option<String>,
     limit: Option<usize>,
+    /// Read forward: only items newer than this cursor (a `next_cursor` or an item's position),
+    /// oldest first.
+    after: Option<String>,
+    /// Read forward from a time, in Unix seconds, inclusive: as `after`, from the first item at
+    /// or after it.
+    since: Option<f64>,
+    /// Only items at this Station.
+    station: Option<String>,
+    /// Only items of this Run.
+    run: Option<String>,
+    /// Only the events of this Sleeper.
+    sleeper: Option<String>,
+    /// Only the events of this charge (`m`, `operation:<codename>` or `station:<id>`).
+    charge: Option<String>,
+}
+
+/// What a timeline read is limited to: every field set must hold.
+#[derive(Default)]
+struct Scope {
+    mission: Option<String>,
+    station: Option<String>,
+    run: Option<String>,
+    sleeper: Option<String>,
+    charge: Option<String>,
+}
+
+impl Scope {
+    fn matches(&self, item: &TimelineItem) -> bool {
+        let same = |want: &Option<String>, have: Option<&String>| {
+            want.as_ref().is_none_or(|want| have == Some(want))
+        };
+        same(&self.mission, item.mission_id.as_ref())
+            && same(&self.station, item.station_id.as_ref())
+            && same(&self.run, item.run_id.as_ref())
+            && self.sleeper.as_ref().is_none_or(|name| {
+                item.kind == "sleeper" && item.detail.get(TimelineDetailKey::Sleeper) == Some(name)
+            })
+            && self.charge.as_ref().is_none_or(|scope| {
+                item.kind == "charge"
+                    && item.actor.as_deref() == Some(format!("charge:{scope}").as_str())
+            })
+    }
 }
 
 /// Text from a record as the timeline shows it: no control characters, bounded.
@@ -252,6 +294,7 @@ fn read_source(
     mut asked: ai6::AuditQuery,
     scan: ai6::Limit,
     need: usize,
+    floor: Option<f64>,
     mut keep: impl FnMut(&AuditRecord) -> Option<TimelineItem>,
 ) -> std::io::Result<SourceRead> {
     let mut read = SourceRead {
@@ -264,10 +307,14 @@ fn read_source(
         let page = registry.audit_page(&asked)?;
         read.cut |= page.cut;
         for record in page.records {
+            // Newest first: nothing older than the floor is wanted, so the scan is done.
+            if floor.is_some_and(|floor| record.at < floor) {
+                return Ok(read);
+            }
             scanned += 1;
             if let Some(item) = keep(&record) {
                 read.items.push(item);
-                if read.items.len() >= need {
+                if read.items.len() >= need && floor.is_none() {
                     return Ok(read);
                 }
             }
@@ -281,6 +328,26 @@ fn read_source(
             None => return Ok(read),
         }
     }
+}
+
+/// `items` with what each one's Mission is called now.
+fn with_handles(registry: &dyn RegistryBackend, mut items: Vec<TimelineItem>) -> Vec<TimelineItem> {
+    let mut handles = BTreeMap::new();
+    for item in &mut items {
+        if let Some(mission) = &item.mission_id {
+            item.handle = handles
+                .entry(mission.clone())
+                .or_insert_with(|| {
+                    registry
+                        .resolve_mission(mission)
+                        .ok()
+                        .flatten()
+                        .map(|found| found.handle)
+                })
+                .clone();
+        }
+    }
+    items
 }
 
 pub(crate) async fn operation_timeline(
@@ -312,6 +379,35 @@ pub(crate) async fn operation_timeline(
         .as_deref()
         .map(|cursor| parse_cursor(cursor).ok_or_else(ApiError::bad_request))
         .transpose()?;
+    // Reading forward starts after a cursor, or at a time; the later of them when both are given.
+    let after = query
+        .after
+        .as_deref()
+        .map(|cursor| parse_cursor(cursor).ok_or_else(ApiError::bad_request))
+        .transpose()?;
+    let since = match query.since {
+        Some(at) if at.is_finite() => Some((at, String::new())),
+        Some(_) => return Err(ApiError::bad_request()),
+        None => None,
+    };
+    let from = match (after, since) {
+        (Some(after), Some(since)) => Some(if position_order(&after, &since).is_gt() {
+            after
+        } else {
+            since
+        }),
+        (after, since) => after.or(since),
+    };
+    if from.is_some() && cursor.is_some() {
+        return Err(ApiError::bad_request());
+    }
+    let scope = Scope {
+        mission,
+        station: query.station,
+        run: query.run,
+        sleeper: query.sleeper,
+        charge: query.charge,
+    };
     authorize_operation_action(&gateway, person.clone(), &operation, "audit.read").await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let authorizer = gateway.authorizer()?;
@@ -374,7 +470,8 @@ pub(crate) async fn operation_timeline(
                 source.asked.before = Some(audit_cursor(*at, id));
             }
             let own = source.own;
-            let read = read_source(&*registry, source.asked, scan, limit + 1, |record| {
+            let floor = from.as_ref().map(|(at, _)| *at);
+            let read = read_source(&*registry, source.asked, scan, limit + 1, floor, |record| {
                 // A Station's own records are the ones that name no Operation.
                 let mine = if own {
                     record.operation == operation
@@ -382,10 +479,7 @@ pub(crate) async fn operation_timeline(
                     record.operation.is_empty()
                 };
                 let item = mine.then(|| from_audit(record, &operation, chars))?;
-                mission
-                    .as_ref()
-                    .is_none_or(|mission| item.mission_id.as_ref() == Some(mission))
-                    .then_some(item)
+                scope.matches(&item).then_some(item)
             });
             match read {
                 Ok(read) => {
@@ -407,10 +501,11 @@ pub(crate) async fn operation_timeline(
                 Err(error) => gaps.push(gap(&source.name, &error)),
             }
         }
-        if let Some(mission) = &mission {
-            items.retain(|item| item.mission_id.as_ref() == Some(mission));
-        }
+        items.retain(|item| scope.matches(item));
         items.sort_by(newer_first);
+        if let Some(from) = &from {
+            items.retain(|item| position_order(&(item.at, item.id.clone()), from).is_gt());
+        }
         if let Some((at, id)) = &cursor {
             items.retain(|item| {
                 item.at
@@ -423,30 +518,37 @@ pub(crate) async fn operation_timeline(
         if let Some(stopped) = &frontier {
             items.retain(|item| position_order(&(item.at, item.id.clone()), stopped).is_ge());
         }
+        if let Some(from) = &from {
+            // Forward: the oldest `limit` items after the position, oldest first, so a reader
+            // that passes `next_cursor` as `after` goes on from the newest it was given and
+            // misses none. A scan that stopped short leaves a hole after the position, said.
+            if frontier.is_some() {
+                gaps.push(TimelineGap {
+                    source: "scan".to_owned(),
+                    status: TimelineGapStatus::Cut,
+                });
+            }
+            items.reverse();
+            items.truncate(limit);
+            let next_cursor = items.last().map(cursor_of).or_else(|| {
+                (!from.1.is_empty()).then(|| format!("{:016x}.{}", from.0.to_bits(), from.1))
+            });
+            return Ok::<_, ApiError>(TimelinePage {
+                operation_id: operation,
+                items: with_handles(&*registry, items),
+                next_cursor,
+                gaps,
+            });
+        }
         let next_cursor = if items.len() > limit {
             Some(cursor_of(&items[limit - 1]))
         } else {
             frontier.map(|(at, id)| format!("{:016x}.{id}", at.to_bits()))
         };
         items.truncate(limit);
-        let mut handles = BTreeMap::new();
-        for item in &mut items {
-            if let Some(mission) = &item.mission_id {
-                item.handle = handles
-                    .entry(mission.clone())
-                    .or_insert_with(|| {
-                        registry
-                            .resolve_mission(mission)
-                            .ok()
-                            .flatten()
-                            .map(|found| found.handle)
-                    })
-                    .clone();
-            }
-        }
         Ok::<_, ApiError>(TimelinePage {
             operation_id: operation,
-            items,
+            items: with_handles(&*registry, items),
             next_cursor,
             gaps,
         })
@@ -527,7 +629,7 @@ mod tests {
     use ai6::{AuditRecord, TimelineEvent};
     use axum::http::StatusCode;
 
-    use crate::controls::tests::{STATION_TOKEN, Served, ask, report, served, take};
+    use crate::controls::tests::{STATION_TOKEN, Served, ask, report, restarted, served, take};
 
     async fn timeline(served: &Served, token: &str, query: &str) -> reqwest::Response {
         reqwest::Client::new()
@@ -707,6 +809,88 @@ mod tests {
         for invalid in ["?limit=0", "?limit=201", "?cursor=nonsense", "?unknown=1"] {
             assert_eq!(
                 timeline(&served, &served.viewer, invalid).await.status(),
+                StatusCode::BAD_REQUEST,
+                "{invalid}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_cursor_reads_on_through_a_gateway_that_restarted() {
+        let served = served().await;
+        for (id, at) in [("one", 10.0), ("two", 20.0)] {
+            let mut event = TimelineEvent::new("lifecycle", "working", "G", at);
+            event.id = id.to_owned();
+            served.registry.record_event(&event).unwrap();
+        }
+        let first = page(&served, &served.viewer, "?since=0&limit=1").await;
+        assert_eq!(ids(&first), ["event:one"]);
+        let cursor = first["next_cursor"].as_str().unwrap();
+        let again = restarted(&served).await;
+        let answer = reqwest::Client::new()
+            .get(format!(
+                "{}/v1/user/operations/G/timeline?after={cursor}",
+                again.base
+            ))
+            .bearer_auth(&served.viewer)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), StatusCode::OK);
+        assert_eq!(
+            ids(&answer.json().await.unwrap()),
+            ["event:two"],
+            "neither again nor skipped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_forward_read_goes_on_from_its_cursor_and_a_scope_narrows_it() {
+        let served = served().await;
+        let record = |index: usize, at: f64, station: Option<&str>| {
+            let mut event = TimelineEvent::new("lifecycle", "working", "G", at)
+                .mission("mission-g")
+                .run("run-g");
+            if let Some(station) = station {
+                event = event.station(station);
+            }
+            event.id = format!("event-{index}");
+            served.registry.record_event(&event).unwrap();
+        };
+        record(0, 10.0, None);
+        record(1, 20.0, Some("worker"));
+        record(2, 30.0, None);
+
+        // Forward from a time: the oldest first, and the cursor names the newest given.
+        let first = page(&served, &served.viewer, "?since=0&limit=2").await;
+        assert_eq!(ids(&first), ["event:event-0", "event:event-1"]);
+        let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+
+        // Newer items arrive; going on from the cursor gives them, each once.
+        record(3, 40.0, None);
+        let second = page(&served, &served.viewer, &format!("?after={cursor}")).await;
+        assert_eq!(ids(&second), ["event:event-2", "event:event-3"]);
+        let cursor = second["next_cursor"].as_str().unwrap().to_owned();
+        let quiet = page(&served, &served.viewer, &format!("?after={cursor}")).await;
+        assert!(ids(&quiet).is_empty(), "{quiet}");
+        assert_eq!(quiet["next_cursor"].as_str(), Some(cursor.as_str()));
+
+        // A scope narrows what is read, forward or back.
+        let at_station = page(&served, &served.viewer, "?since=0&station=worker").await;
+        assert_eq!(ids(&at_station), ["event:event-1"]);
+        let of_run = page(&served, &served.viewer, "?run=run-g").await;
+        assert_eq!(of_run["items"].as_array().unwrap().len(), 4);
+        let of_other = page(&served, &served.viewer, "?run=run-x").await;
+        assert!(ids(&of_other).is_empty());
+
+        // A cursor reads back and `after` forward: not both.
+        for invalid in [
+            format!("?after={cursor}&cursor={cursor}"),
+            "?since=nan".to_owned(),
+            "?after=nonsense".to_owned(),
+        ] {
+            assert_eq!(
+                timeline(&served, &served.viewer, &invalid).await.status(),
                 StatusCode::BAD_REQUEST,
                 "{invalid}"
             );
