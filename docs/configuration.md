@@ -797,8 +797,8 @@ ai6 config public --config /etc/ai6/ai6.cfg --output /opt/ai6/web/ai6.cfg
 ```
 
 It keeps an allow list, so a new key is private until someone says otherwise: the gateway's address,
-and of `[oo]` its tables' numbers and booleans and the two words `[oo.appearance] theme` and
-`[oo.assets] cdn`. The address is written as the page's `[unex] url`: the host's `[unex]
+and of `[oo]` its tables' numbers and booleans, `[oo.appearance] theme`, `[oo.assets] cdn`,
+and the declared choices for `[oo.appearance] table_density` and `[oo.chat] layout`. The address is written as the page's `[unex] url`: the host's `[unex]
 public_origin`, where browsers reach the gateway, else its `[unex] url`, since a host's own
 `url` is often a loopback address no browser can use. Any other text under `[oo]` is left out and
 named on standard error. `[oo.agents] origins`, the origins a web page may
@@ -1007,22 +1007,26 @@ are what Outer Office asks of Universal Exports and how it paces itself; what th
 is the `unex` record's ([Universal Exports limits](#universal-exports-limits)), and Moneypenny's
 view bounds come from the gateway's `[assistant.views]`.
 
-The build define `OO_API` beats `[unex] url`, which beats the loopback default. A theme the
-person chooses (`oo.theme`, kept on the device or in the browser) beats `[oo.appearance] theme`,
-which beats Night Ops; an unknown theme id is logged and read as the default. In `[oo.chat]`
-each value is a positive number (`transition_ms` a whole one, 0 allowed; `connect_timeout` in seconds) and `width` lies
-between `min_width` and `max_width`, or the file is refused; a width the person drags to
-(`oo.chat.<person ID>`) beats `width` and is kept within the limits. The system's reduced
-motion setting turns transitions off whatever `transition_ms` says.
+The build define `OO_API` beats `[unex] url`, which beats the loopback default. After sign-in,
+the person's record at `/v1/user/oo-preferences` supplies their choices over the deployment's
+`[oo]` defaults, on desktop and web. Before sign-in, the app uses the last theme it displayed
+(`oo.pre_sign_in_theme`), or the deployment theme, or Night Ops. An unknown theme id is logged
+and read as the default. On the first successful sign-in after an upgrade, the app transfers
+the old appearance, table and chat preferences, keeping any choice the gateway already holds.
+In `[oo.chat]`, the sizes and durations have the bounds in their schema and `width` lies
+between `min_width` and `max_width`. A dragged width is saved for the signed-in person.
+The system's reduced motion setting turns transitions off whatever `transition_ms` says.
 `[oo.routes] text_bytes` (1 or more, default 128) bounds the `text` filter of a page link: a web
 URL or one of Moneypenny's links with a longer one is refused like any other bad link. Keep it
 equal to the `unex` record's `route_text_bytes`, or her links that one accepts and this one
 does not show as a refused view. The operator
 menu on desktop writes `[unex] url` back in the format the file declares, keeping its `#!`
 line, its comments and every other program's section. The address applies at the next start.
-Below it, the same schema draws `[oo]` as a form: on desktop saving writes back what differs from
-the defaults, replacing the `[oo]` tables with any comment inside them, and applies at the next
-start; on the web it shows the deployment's file and changes nothing.
+Account → Preferences draws `[oo]` from the same generated schema on both desktop and web.
+Saving writes the person's record at the gateway and applies appearance choices at once.
+Sign in again to apply all settings. The deployment controls `[oo.assets]` before sign-in.
+The gateway returns a settings version with its record, and a save can use that version to
+detect another device's edit.
 
 ## Agent handler settings
 

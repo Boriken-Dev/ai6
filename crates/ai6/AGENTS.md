@@ -472,6 +472,9 @@ reading the type's `Default`, or for an `Option` a closing `Default: ..` in the 
 refuses a field with no title or no stated default. Everything else reads it: `ai6 config schema`,
 the record forms, and the tables between `<!-- schema:SECTION:begin -->` and its end, which
 `cargo run -p ai6 --features cli --example settings_reference` writes and `-- --check` verifies.
+The generated Outer Office settings file also contains the Dart value class read through
+Guatiao. `OoPreferenceStore::compare_oo_preferences(person, expected, preferences)` replaces a
+person's record atomically when it still matches `expected`, including an absent record.
 
 ## Station runtime limits (`ai6::station::limits`)
 

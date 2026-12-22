@@ -3,7 +3,7 @@
 Outer Office (short name OO) is the AI6 operator app (Flutter desktop and web); Moneypenny
 is the AI assistant inside it. It talks only to Universal Exports, AI6's authenticated
 public API. Build defines and stored preference keys use the short name (`OO_API`,
-`OO_DEMO`, `oo.theme`, `oo.backdrop`); the directory and Dart package keep the long one.
+`OO_DEMO`, `oo.pre_sign_in_theme`); the directory and Dart package keep the long one.
 Colours come only from `OoTokens` (`lib/theme/`); icons from the design kit's SVGs through
 `OoIcon` (line, small sizes) and `OoDuotone`/`OoTile` (`assets/icons/duotone/`, drawn in the
 sentinel colours `#F6D58E`, `#B9832F`, `#2A1C08` that `OoDuotone` swaps for the theme's);
@@ -46,6 +46,11 @@ native windows build their app with `boardThemedApp`.
   `test/record_forms_test.dart` checks; what is about the roster is in `lib/roster/`. No field,
   title, default, choice or bound is written in Dart: the app shows what the route sends. A record
   type's change regenerates `assets/record_forms.json` (see `README.md`).
+- `[oo]` is generated from its Rust declaration and the settings form uses the same schema.
+  The deployment's public file supplies defaults. Both desktop and web read and save the
+  person's record through `/v1/user/oo-preferences`. Conditional saves preserve choices
+  made elsewhere while a transfer is in progress. The device keeps the last theme for
+  pre-sign-in display. Earlier appearance, table and chat keys are removed after transfer.
 
 ## The shared chat
 

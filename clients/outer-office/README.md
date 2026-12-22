@@ -247,14 +247,15 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 - Sign-in: the wordmark over the theme's wallpaper, the account and password form, and the
   reason a try was refused; the login limit's wait counts down and holds **Continue**.
 - Six themes from the Outer Office design kit (Night Ops, the default, Black Ops, Dusk,
-  Classic, Light and Red File) or the system's light or dark setting, stored per device as
-  `oo.theme`. Settings (the person's chip in the top bar) show each
+  Classic, Light and Red File) or the system's light or dark setting, stored in the person's
+  settings record at Universal Exports. The app recalls the last theme before sign-in.
+  Settings (the person's chip in the top bar) show each
   theme as a miniature of its page, panel, selected row and button, with its name, a line
   on its character and a check mark on the chosen one; a choice applies at once. Every
   colour text is drawn in reaches WCAG AA (4.5:1) where it is drawn, panels over art
   included; each theme's eight chart colours stay apart for colour-blind readers. The
   system's reduced motion stops theme and page transitions, and its high contrast drops
-  every glow, decorative gradient and picture. **Wallpaper** (`oo.backdrop`) puts art
+  every glow, decorative gradient and picture. The person's **Wallpaper** choice puts art
   behind sign-in, the Overview hero and empty pages only. The hero is decorative: a world
   map with glowing routes (Night Ops as drawn, Black Ops quieter in its greys, Red File in
   its crimson), a Westminster skyline (Dusk), or pale cartographic contours on paper
@@ -525,10 +526,15 @@ back. Every layout shows the same conversation.
 | Enter, Shift+Enter | Send; a new line |
 
 A key that types a character in a text field is left to it, so AltGr layouts (where Windows
-reports AltGr as Ctrl+Alt) keep typing. The layout and width are kept per person on each
-device under `oo.chat.<person ID>`; a phone starts with the chat hidden. **Open
-Moneypenny's links at once** in her menu (`oo.chat.<person ID>.follow`, off by default) opens
+reports AltGr as Ctrl+Alt) keep typing. The layout and width are kept in the person's gateway
+settings and follow their sign-in across devices. A phone starts with the chat hidden. **Open
+Moneypenny's links at once** in her menu (off by default) opens
 each page card as it arrives, except while a dialog covers the page.
+
+Account → Preferences shows the deployment's `[oo]` defaults with the person's choices over
+them. Desktop and web both save the record at `/v1/user/oo-preferences`. The first successful
+sign-in after an upgrade moves the earlier appearance, table and chat choices into that record,
+preserving fields already set there.
 
 Web is one Flutter app view: wide windows keep the board beside the selected Run,
 narrow windows navigate to it in-page with browser back. It opens no browser popups and
