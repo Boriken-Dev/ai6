@@ -2191,6 +2191,46 @@ pub(crate) fn unreadable_operations(
     unreadable
 }
 
+/// The exposure the Operation `id` is under when `definitions` are the Operation records: its own,
+/// layered over the ancestors it inherits from and resolved as the roster does, so what is shown
+/// is what is enforced. `settings` is the `roster` record, when there is one.
+///
+/// # Errors
+///
+/// Why the Operation, or an ancestor it inherits from, cannot be read; none when `id` is in none
+/// of `definitions`.
+pub fn exposure_in(
+    definitions: &[(String, StoredRecord)],
+    settings: Option<&StoredRecord>,
+    id: &str,
+) -> Result<ExposurePolicy, String> {
+    let source = "the proposed records";
+    let by_id: BTreeMap<&str, &StoredRecord> = definitions
+        .iter()
+        .map(|(key, definition)| (key.as_str(), definition))
+        .collect();
+    let own = by_id
+        .get(id)
+        .ok_or_else(|| format!("Operation {id:?} is not among the records"))?;
+    let mut chain = vec![(id.to_owned(), (*own).clone())];
+    let mut seen = BTreeSet::from([id]);
+    let mut current = *own;
+    while let Some(parent) = current.get_str("parent")
+        && seen.insert(parent)
+        && let Some(next) = by_id.get(parent)
+    {
+        chain.push((parent.to_owned(), (*next).clone()));
+        current = next;
+    }
+    let settings = roster_settings(settings, &source).map_err(|reason| reason.to_string())?;
+    resolve_operations(chain, &settings, &source)
+        .map_err(|reason| reason.to_string())?
+        .into_iter()
+        .find(|operation| operation.id == id)
+        .map(|operation| operation.exposure)
+        .ok_or_else(|| format!("Operation {id:?} could not be resolved"))
+}
+
 /// The Agent records that cannot be read as an Agent, each with why.
 pub(crate) fn unreadable_agents(definitions: &[(String, StoredRecord)]) -> Vec<(String, String)> {
     definitions

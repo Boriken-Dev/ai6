@@ -2423,6 +2423,30 @@ pub(crate) async fn apply(
         let outcome = (|| -> Result<Applying, RosterError> {
         let mut changes = Vec::new();
         let mut stored = Vec::new();
+        // The exposure an Operation record leads to is read off the records the roster would hold
+        // with the document laid over them, by the code that enforces it.
+        let proposed_operations: Vec<(String, StoredRecord)> = held
+            .iter()
+            .filter(|(record, _, _)| *record == ConfigRecord::Operation)
+            .map(|(_, key, definition)| (key.clone(), definition.clone()))
+            .collect();
+        let stored_operations = if proposed_operations.is_empty() {
+            None
+        } else {
+            let operations = source
+                .definitions(ConfigRecord::Operation, &read_scope)
+                .map(|found| found.records);
+            let settings = source
+                .definitions(ConfigRecord::Roster, &read_scope)
+                .ok()
+                .and_then(|found| found.records.into_iter().next())
+                .map(|(_, definition)| definition);
+            operations.ok().map(|operations| (operations, settings))
+        };
+        let proposed_settings = held
+            .iter()
+            .find(|(record, _, _)| *record == ConfigRecord::Roster)
+            .map(|(_, _, definition)| definition.clone());
         for (record, key, definition) in &held {
             let now = stored_record(source.as_ref(), *record, &read_scope, key)?;
             let change = match &now {
@@ -2438,16 +2462,29 @@ pub(crate) async fn apply(
             // that mark, which no document wrote.
             let sealed_here = *record == ConfigRecord::Secret
                 && expected.iter().any(|(kind, held, _)| kind == record && held == key);
-            if let Some(was) = now
+            let was = now
                 .as_ref()
-                .filter(|_| change == "changed" && !sealed_here)
-            {
-                let mut fields = crate::apply_diff::diff(was, definition);
-                if *record == ConfigRecord::Operation {
+                .filter(|_| change == "changed" && !sealed_here);
+            let mut fields = match was {
+                Some(was) => crate::apply_diff::diff(was, definition),
+                None => crate::apply_diff::FieldDiff::default(),
+            };
+            if *record == ConfigRecord::Operation && change != "unchanged" {
+                if let Some(was) = was {
                     let (sources, sleepers) = crate::apply_diff::lost_by(was, definition);
                     let missions = standing_missions(registry.as_deref(), key, &sleepers);
                     fields.loses = crate::apply_diff::loss_lines(&sources, &sleepers, &missions);
                 }
+                if let Some((operations, settings)) = &stored_operations {
+                    fields.exposure = crate::apply_diff::exposure_change(
+                        operations,
+                        &proposed_operations,
+                        (settings.as_ref(), proposed_settings.as_ref().or(settings.as_ref())),
+                        key,
+                    );
+                }
+            }
+            if was.is_some() || fields.exposure.is_some() {
                 diffs.push((*record, key.clone(), fields));
             }
         }
@@ -5051,6 +5088,69 @@ mod tests {
             "names the Sleeper and the Mission it feeds: {loses}"
         );
         assert!(loses.contains("Source board"), "{loses}");
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn an_apply_previews_the_exposure_it_leads_to() {
+        let directory = tempfile::tempdir().unwrap();
+        let (source, _) = sql_source(&directory);
+        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let served = served_with_roster(&roles, Some(source)).await;
+        with_sleepers(&served).await;
+        let strict = json!(["proposals", "approvals", "cables", "secrets", "issues"]);
+        async fn effective(served: &Served) -> serde_json::Value {
+            let answer = call(
+                served,
+                &served.operator,
+                reqwest::Method::GET,
+                "roster/operation/G/effective",
+                None,
+            )
+            .await;
+            answer.json::<serde_json::Value>().await.unwrap()["exposure_restrictions"].clone()
+        }
+        assert_eq!(effective(&served).await, strict, "strict until configured");
+
+        // A dry run says what an exposed Run would be held to, before and after.
+        let overlay = |preset: &str| {
+            json!({"dry_run": true, "replace": ["operations/G"], "records": [
+                {"kind": "operations", "key": "G", "definition":
+                    {"roster": ["007"], "exposure": {"preset": preset}}},
+            ]})
+        };
+        let (status, answer) = post_apply(&served, overlay("strict-except-secrets")).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let shown = answer["records"][0]["exposure"].clone();
+        assert_eq!(shown["before"], strict, "{answer}");
+        let after = json!(["proposals", "approvals", "cables", "issues"]);
+        assert_eq!(shown["after"], after, "{answer}");
+        assert_eq!(effective(&served).await, strict, "a dry run stores nothing");
+
+        // What it shows is what the roster then enforces.
+        let mut stored = overlay("strict-except-secrets");
+        stored["dry_run"] = json!(false);
+        let (status, answer) = post_apply(&served, stored).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(effective(&served).await, shown["after"]);
+
+        // A new Operation under it shows the exposure it inherits and nothing before it.
+        let (status, answer) = post_apply(
+            &served,
+            json!({"dry_run": true, "records": [
+                {"kind": "operations", "key": "H", "definition": {"parent": "G", "roster": ["007"]}},
+                {"kind": "operations", "key": "J", "definition":
+                    {"parent": "G", "roster": ["007"], "exposure": {"preset": "observe"}}},
+            ]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let records = answer["records"].as_array().unwrap();
+        let of = |key: &str| {
+            records.iter().find(|record| record["key"] == key).unwrap()["exposure"].clone()
+        };
+        assert_eq!(of("H"), json!({"after": after}), "inherited from G");
+        assert_eq!(of("J"), json!({"after": []}), "its own preset replaces it");
     }
 
     #[cfg(feature = "cli")]

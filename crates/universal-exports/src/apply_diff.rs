@@ -24,6 +24,66 @@ pub(crate) struct FieldDiff {
     /// each Sleeper feeds.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) loses: Vec<String>,
+    /// For an Operation, the exposure restrictions in force before and after the apply.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) exposure: Option<ExposureChange>,
+}
+
+/// The restrictions an Operation holds an exposed Run to, as the roster enforces them, before the
+/// apply and after it; `before` is absent for an Operation the apply creates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub(crate) struct ExposureChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) before: Option<Vec<ai6::Restriction>>,
+    pub(crate) after: Vec<ai6::Restriction>,
+}
+
+impl ExposureChange {
+    /// What an exposed Run is held to once applied, and what it was held to, in a line.
+    pub(crate) fn line(&self) -> String {
+        let words = |held: &[ai6::Restriction]| {
+            if held.is_empty() {
+                "nothing".to_owned()
+            } else {
+                held.iter()
+                    .map(ai6_diptel::word_of)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        let before = self
+            .before
+            .as_deref()
+            .map_or_else(|| "none, it is new".to_owned(), words);
+        format!(
+            "an exposed Run is held to {} (it was held to {before})",
+            words(&self.after)
+        )
+    }
+}
+
+/// The exposure of the Operation `id` in the stored Operation records `stored` and in the same
+/// with the proposed `held` laid over them, each resolved with its ancestors by the roster's own
+/// code. None when the proposed Operation cannot be read, which the apply refuses by itself.
+pub(crate) fn exposure_change(
+    stored: &[(String, StoredRecord)],
+    held: &[(String, StoredRecord)],
+    settings: (Option<&StoredRecord>, Option<&StoredRecord>),
+    id: &str,
+) -> Option<ExposureChange> {
+    let mut proposed: Vec<(String, StoredRecord)> = stored
+        .iter()
+        .filter(|(key, _)| !held.iter().any(|(kept, _)| kept == key))
+        .cloned()
+        .collect();
+    proposed.extend(held.iter().cloned());
+    let restrictions = |policy: ai6::ExposurePolicy| policy.restrictions().collect::<Vec<_>>();
+    let after = ai6::directorates::m::roster::exposure_in(&proposed, settings.1, id).ok()?;
+    let before = ai6::directorates::m::roster::exposure_in(stored, settings.0, id).ok();
+    Some(ExposureChange {
+        before: before.map(restrictions),
+        after: restrictions(after),
+    })
 }
 
 fn table(value: &Value) -> Option<&Map> {

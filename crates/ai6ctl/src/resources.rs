@@ -359,6 +359,36 @@ struct AppliedRecord {
     changed: Vec<String>,
     #[serde(default)]
     loses: Vec<String>,
+    /// For an Operation, the exposure restrictions before and after the apply.
+    #[serde(default)]
+    exposure: Option<ExposureChange>,
+}
+
+#[derive(Deserialize)]
+struct ExposureChange {
+    before: Option<Vec<ai6::Restriction>>,
+    after: Vec<ai6::Restriction>,
+}
+
+impl ExposureChange {
+    /// The restrictions an exposed Run is held to, before and after, in a line.
+    fn line(&self) -> String {
+        let words = |held: &[ai6::Restriction]| {
+            if held.is_empty() {
+                "none".to_owned()
+            } else {
+                held.iter()
+                    .map(ai6_diptel::word_of)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+        };
+        let before = self
+            .before
+            .as_deref()
+            .map_or_else(|| "none yet".to_owned(), words);
+        format!("exposure\trestricts {} (was {before})", words(&self.after))
+    }
 }
 
 #[derive(Deserialize)]
@@ -860,6 +890,9 @@ pub(crate) async fn apply(gateway: &Gateway<'_>, mut command: Apply) -> Result<(
         }
         for line in &record.loses {
             println!("  {}", plain(line));
+        }
+        if let Some(exposure) = &record.exposure {
+            println!("  {}", plain(&exposure.line()));
         }
     }
     if command.dry_run {
