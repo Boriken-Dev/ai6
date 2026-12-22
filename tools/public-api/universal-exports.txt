@@ -393,6 +393,7 @@ pub universal_exports::EffectiveCeiling::bound: universal_exports::EffectiveBoun
 pub universal_exports::EffectiveCeiling::key: alloc::string::String
 pub universal_exports::EffectiveCeiling::shown: alloc::string::String
 #[non_exhaustive] pub struct universal_exports::EffectiveOperation
+pub universal_exports::EffectiveOperation::checkout: core::option::Option<alloc::string::String>
 pub universal_exports::EffectiveOperation::definition: ai6::directorates::m::config::stored::StoredRecord
 pub universal_exports::EffectiveOperation::exposure_restrictions: alloc::vec::Vec<ai6::directorates::medical::exposure::Restriction>
 pub universal_exports::EffectiveOperation::inherit: bool
@@ -401,6 +402,7 @@ pub universal_exports::EffectiveOperation::locks_below: alloc::vec::Vec<universa
 pub universal_exports::EffectiveOperation::operation_id: alloc::string::String
 pub universal_exports::EffectiveOperation::origins: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub universal_exports::EffectiveOperation::revision: alloc::string::String
+pub universal_exports::EffectiveOperation::station: core::option::Option<alloc::string::String>
 pub struct universal_exports::EitherAuthorizer
 pub universal_exports::EitherAuthorizer::live: alloc::sync::Arc<universal_exports::LiveAccess>
 pub universal_exports::EitherAuthorizer::plugin: alloc::sync::Arc<dyn coqui_access::kind::Authorizer>
@@ -559,10 +561,12 @@ pub universal_exports::HeldBriefDecision::state: &'static str
 pub universal_exports::HeldBriefEntry::held: ai6::directorates::registry::vetting::HeldBrief
 pub universal_exports::HeldBriefEntry::key: alloc::string::String
 #[non_exhaustive] pub struct universal_exports::HeldBriefSummary
+pub universal_exports::HeldBriefSummary::eligible_at: core::option::Option<f64>
 pub universal_exports::HeldBriefSummary::handle: core::option::Option<alloc::string::String>
 pub universal_exports::HeldBriefSummary::held_at: f64
 pub universal_exports::HeldBriefSummary::key: alloc::string::String
 pub universal_exports::HeldBriefSummary::kinds: alloc::vec::Vec<ai6::directorates::m::vetting::FindingKind>
+pub universal_exports::HeldBriefSummary::reason: core::option::Option<alloc::string::String>
 pub universal_exports::HeldBriefSummary::source: alloc::string::String
 pub universal_exports::HeldBriefSummary::title: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::HostGrantMade

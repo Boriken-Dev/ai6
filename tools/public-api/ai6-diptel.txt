@@ -108,9 +108,10 @@ pub ai6_diptel::ControlAction::Drop
 pub ai6_diptel::ControlAction::Interrupt
 pub ai6_diptel::ControlAction::Reload
 pub ai6_diptel::ControlAction::Resume
+pub ai6_diptel::ControlAction::Retake
 pub ai6_diptel::ControlAction::Retry
 impl ai6_diptel::ControlAction
-pub const ai6_diptel::ControlAction::ALL: [Self; 6]
+pub const ai6_diptel::ControlAction::ALL: [Self; 7]
 pub enum ai6_diptel::IncomingFrame
 pub ai6_diptel::IncomingFrame::Closed(u64)
 pub ai6_diptel::IncomingFrame::Control(ai6_diptel::MissionControl)
