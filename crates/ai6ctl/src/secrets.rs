@@ -112,7 +112,8 @@ pub(crate) enum SecretCommand {
     /// and that every Station of the scope can open the envelope, seals the file's value, points the
     /// record at the Registry, leases the value once and compares a digest with the file's (never
     /// the value), and restores the record on a failed check. The file is kept: the answer says it
-    /// may be removed once the lease is verified. Needs config.manage on config:secrets and
+    /// may be removed once the lease is verified, and that the value sat in a file, so it is to be
+    /// rotated at its issuer and sealed anew with `secret rotate`. Needs config.manage on config:secrets and
     /// config:secret.
     Migrate {
         /// The secret's name.

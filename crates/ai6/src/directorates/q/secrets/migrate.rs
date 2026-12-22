@@ -8,7 +8,8 @@
 //! green-ink keys), leases the sealed value once through the same provider a Run reads it with, and
 //! compares a SHA-256 digest of what it leased with the file's. A failed check restores the record
 //! as it was and takes the sealed value back out. The file is never touched: the answer says it may
-//! be removed once the lease is verified.
+//! be removed once the lease is verified, and that the value sat in a file and is to be rotated
+//! (`ai6ctl secret rotate NAME`), which the plan of a dry run says too.
 //!
 //! A value, or what it was read from, is in no error, answer or record: the checks compare digests
 //! inside the Station and say only which one failed.
@@ -30,6 +31,12 @@ use crate::directorates::registry::sealed::SealedExpect;
 /// How long the one lease that checks a moved value lasts when nothing shorter is set: it is
 /// revoked as soon as its digest is read.
 pub const CHECK_LEASE: Duration = Duration::from_secs(60);
+
+/// What the answer says of the value once it has moved: it sat in a file, where copies of it
+/// outlive the move, so the issuer should be given a new one. `{name}` is the secret's name.
+const ROTATE_NOTE: &str = "the value sat in a file, and the file, its backups and any copy of it \
+     still hold it: rotate it at its issuer, then seal the new value with \
+     `ai6ctl secret rotate {name}` (the new value on standard input)";
 
 /// The keys of a `[secret.<name>]` record that say how a Run is given the secret rather than where
 /// it is read from: they stay as they were.
@@ -264,6 +271,7 @@ impl SecretMover for StationMover {
                  file's"
                     .to_owned(),
                 "restore the record and remove the sealed value if that check fails".to_owned(),
+                ROTATE_NOTE.replace("{name}", name),
             ];
             return Ok(done);
         }
@@ -331,6 +339,7 @@ impl SecretMover for StationMover {
                  file's value (digests equal)"
             ),
             "the file is kept and may be removed now that the lease is verified".to_owned(),
+            ROTATE_NOTE.replace("{name}", name),
         ];
         Ok(done)
     }

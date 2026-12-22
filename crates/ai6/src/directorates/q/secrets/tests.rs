@@ -922,6 +922,35 @@ fn a_migration_keeps_scope_and_verifies_a_lease() {
 
 #[cfg(all(feature = "daemon", feature = "sqlite"))]
 #[test]
+fn a_verified_move_says_the_value_sat_in_a_file_and_how_to_rotate_it() {
+    use migration_rig::*;
+
+    let rig = make_rig(Lease::Honest);
+    let plan = rig.migrate(true).expect("the checks pass");
+    let done = rig.migrate(false).expect("the move succeeds");
+    for (what, lines) in [("plan", &plan.would), ("answer", &done.notes)] {
+        let note = lines
+            .iter()
+            .find(|line| line.contains("sat in a file"))
+            .unwrap_or_else(|| panic!("the {what} says where the value sat: {lines:?}"));
+        assert!(
+            note.contains("ai6ctl secret rotate token"),
+            "the {what} names the rotation: {note}"
+        );
+    }
+    // Neither the value nor how long it is is in what a person reads.
+    let said = format!("{plan:?} {done:?}");
+    assert!(!said.contains(PLANTED), "{said}");
+    assert!(
+        !said.contains(&format!("{} bytes", PLANTED.len()))
+            && !said.contains(&format!("{} chars", PLANTED.len()))
+            && !said.contains(&format!("length {}", PLANTED.len())),
+        "{said}"
+    );
+}
+
+#[cfg(all(feature = "daemon", feature = "sqlite"))]
+#[test]
 fn a_migration_whose_lease_fails_rolls_back_to_the_file() {
     use crate::directorates::q::sealing::SecretMover;
     use migration_rig::*;
