@@ -10,14 +10,12 @@ use std::sync::Arc;
 use guatiao::library::Object;
 use guatiao::{FromValue, ToValue};
 
+use crate::bounds::Limit;
 use crate::directorates::q::safehouse::{
     Change, ChangeLog, CheckpointSpec, SafeHouseCheckpoint, SafeHouseDiff, SafeHouseExports,
     SafeHouseInfo, SafeHouseProvider, SafeHouseReport, SafeHouseRun, SafeHouseSpec,
 };
 use crate::directorates::registry::runs::{RolloverCause, WorkspaceRollover};
-
-/// How much of a provider's refusal a rollover record keeps.
-const ROLLOVER_REASON_CHARS: usize = 240;
 
 /// A rejected safe-house operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,12 +91,26 @@ impl SafeHouse {
             } else {
                 RolloverCause::Missing
             },
-            reason: refusal.chars().take(ROLLOVER_REASON_CHARS).collect(),
+            reason: refusal.to_owned(),
+            truncated: 0,
             abandoned: abandoned.path.clone(),
             changes: u32::try_from(abandoned.changes.len()).unwrap_or(u32::MAX),
             kept: Path::new(&abandoned.path).exists(),
             now: self.info.path.clone(),
         });
+        self
+    }
+
+    /// This safe house's rollover record with the refusal it quotes cut to `chars` characters
+    /// (`[safehouses] rollover_reason_chars`); the record says how many were left out.
+    #[must_use]
+    pub fn rollover_within(mut self, chars: Limit) -> Self {
+        if let Some(rollover) = &mut self.rollover {
+            let all = rollover.reason.chars().count();
+            let kept = chars.or_max().min(all);
+            rollover.reason = rollover.reason.chars().take(kept).collect();
+            rollover.truncated = (all - kept) as u64;
+        }
         self
     }
 

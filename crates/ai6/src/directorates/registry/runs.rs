@@ -344,6 +344,10 @@ pub struct WorkspaceRollover {
     pub kept: bool,
     /// Where the Run works now.
     pub now: String,
+    /// How many characters of the refusal were left out to keep the record within
+    /// `[safehouses] rollover_reason_chars`; 0 when `reason` is whole.
+    #[serde(default)]
+    pub truncated: u64,
 }
 
 impl WorkspaceNotes {

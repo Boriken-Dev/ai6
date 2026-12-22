@@ -6654,6 +6654,12 @@ async fn start_mission(
     })
     .await
     .map_err(|error| runtime_error(format!("working-area worker failed: {error}")))??;
+    let area = WorkingArea {
+        safe_house: area.safe_house.map(|house| {
+            house.rollover_within(state.station.limits().safehouses.rollover_reason_chars)
+        }),
+        ..area
+    };
     let workspace = workspace_notes::notes_of(area.safe_house.as_ref());
     workspace_notes::tell(&state, &mission, &workspace);
     let cover_audit = if trial.is_some() {

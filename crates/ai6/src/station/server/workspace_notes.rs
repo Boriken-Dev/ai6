@@ -36,8 +36,12 @@ fn rolled_over_reason(rollover: &WorkspaceRollover) -> String {
     } else {
         "not on disk"
     };
+    let cut = match rollover.truncated {
+        0 => String::new(),
+        more => format!(" [{more} more characters cut]"),
+    };
     format!(
-        "its kept safe house {} could not be re-attached ({}: {}); it held {} reported change(s) and is {left}; this Run works in {}",
+        "its kept safe house {} could not be re-attached ({}: {}{cut}); it held {} reported change(s) and is {left}; this Run works in {}",
         rollover.abandoned,
         ai6_diptel::word_of(&rollover.cause),
         rollover.reason,
@@ -212,6 +216,55 @@ mod tests {
             (rollover.cause, rollover.kept),
             (RolloverCause::Missing, false)
         );
+    }
+
+    /// The refusal a rollover record quotes is kept to `[safehouses] rollover_reason_chars` (240
+    /// unless set), and the record and the timeline line say how many characters were cut.
+    #[test]
+    fn a_rollover_quotes_the_refusal_to_the_setting_and_says_what_it_cut() {
+        use crate::station::limits::SafeHouseLimits;
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", "");
+        let mission = state
+            .missions
+            .lock()
+            .unwrap()
+            .get("mission-1")
+            .unwrap()
+            .clone();
+        let abandoned = SafeHouseReport {
+            path: root.path().join("old").to_string_lossy().into_owned(),
+            branch: None,
+            base: None,
+            kept: true,
+            changes: Vec::new(),
+        };
+        let refusal = "x".repeat(300);
+        let rolled = |chars| {
+            house(false)
+                .rolled_over(&abandoned, &refusal, true)
+                .rollover_within(chars)
+        };
+        let shipped = SafeHouseLimits::default().rollover_reason_chars;
+        let kept = notes_of(Some(&rolled(shipped))).rolled_over.unwrap();
+        assert_eq!((kept.reason.len(), kept.truncated), (240, 60));
+        let short = notes_of(Some(&rolled(crate::bounds::Limit::at(10))))
+            .rolled_over
+            .unwrap();
+        assert_eq!((short.reason.len(), short.truncated), (10, 290));
+        let whole = notes_of(Some(&rolled(crate::bounds::Limit::UNBOUNDED)))
+            .rolled_over
+            .unwrap();
+        assert_eq!((whole.reason.len(), whole.truncated), (300, 0));
+
+        tell(
+            &state,
+            &mission,
+            &notes_of(Some(&rolled(crate::bounds::Limit::at(10)))),
+        );
+        let events = state.intake.timeline_events("G").unwrap();
+        let reason = &events[0].detail[TimelineDetailKey::Reason];
+        assert!(reason.contains("[290 more characters cut]"), "{reason}");
     }
 
     #[test]
