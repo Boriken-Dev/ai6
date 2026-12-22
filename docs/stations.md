@@ -960,7 +960,7 @@ and its grants are AI6's own, and it reads no Bohío configuration file.
 ```toml
 # the station record
 [node]
-listen = []                        # the default: a node that only dials; ["tcp://ADDRESS:PORT"] opens a port
+listen = []                        # the default: no port of the node's own; ["tcp://ADDRESS:PORT"] opens one more
 dial = ["headquarters"]            # the default: a Station ID, or the Station that holds the lease now
 refresh = 30                       # seconds between reads of the grants in the Registry
 ```
@@ -984,9 +984,40 @@ stops with the Station`, makes the node key and publishes its node record, and i
 `node.hosting = "in-process"`: a node that does not outlive its Station. With `in_process = false` and
 no `ai6 theater serve`, a Station serves no node, makes no node key and publishes no node record.
 
+**The node has no port of its own.** A Bohío link is accepted on the ports the Station already
+listens on, told apart by the connection's first byte, read inside the listener's handshake wait
+(`[node] first_byte_wait`, 10 seconds; on the peers port `[peers] handshake_timeout`):
+
+| First byte | Is | What happens |
+| --- | --- | --- |
+| `0x00` | a Bohío socket | the node of this process serves it (`[station.node] in_process`, the default); otherwise it is closed and logged at most once a minute |
+| `0x16` | TLS | on the peers port, the Station TLS and pairing handshake as before; on the API port, the HTTP server as before |
+| an ASCII letter | HTTP | on the API port, the HTTP server as before; on the peers port, closed |
+| any other, or none in time | | closed |
+
+Each connection waits for its first byte on its own, so a silent one holds up no other. The API port
+keeps at most `[node] first_byte_waiting` (256) silent connections; past it, the one that has waited
+longest is closed. An HTTP client that opens a connection before it needs it (a pre-connected
+socket) finds it closed after the wait and opens another; a kept-alive connection that has sent a
+request is not held to it.
+
+The node's `max_connections`, `max_unproven_per_source` and `max_links_per_peer` count these links
+like any other. A node of a separate `ai6 theater serve` cannot take a socket another process
+accepted, so such a socket is closed (the logged line says so); that node is reached over the link
+it dials. The API port is loopback in every deployment: a Bohío client on another host reaches it
+through the peers port (`[station.peers] listen`) or, once the gateway relays node links, through
+the gateway.
+
+**What an existing `listen` does.** A Station whose record lists `[node] listen` still starts, and
+the node still binds each listed endpoint beside the shared ports: nothing is removed, and no
+default listens (the former default `tcp://0.0.0.0:17630` is gone). Delete the entries once clients
+connect through the Station's ports; until then the port stays open, and a firewall rule for it
+stays needed.
+
 **The defaults open no port.** `listen` is empty and `dial` is `["headquarters"]`: the node dials
-Headquarters and is reached over that link, so no firewall changes and nothing listens. A host that
-Headquarters or another Station should reach by address names an endpoint in `listen`. The link a
+Headquarters and is reached over that link, so no firewall changes and nothing listens for the node.
+Headquarters or another Station reaches a node by its Station's peers port, or names an extra
+endpoint in `listen`. The link a
 Station dials works while Headquarters's node runs inside its Station (see below).
 
 The node has two keys of its own in the state directory, Noise identities made at first start with
