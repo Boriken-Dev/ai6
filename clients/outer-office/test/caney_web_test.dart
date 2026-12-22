@@ -55,9 +55,15 @@ void main() {
     expect(start, contains('{{flutter_js}}'));
     expect(start, contains('{{flutter_build_config}}'));
     expect(start, isNot(contains('_flutter.loader.load')));
-    // A start that fails says so, whether a promise is rejected or a script does not load.
-    expect(start, contains("addEventListener('unhandledrejection', ooStart"));
-    expect(start, contains("addEventListener('error'"));
+    // A start that fails is caney's splash to say, in this app's words; the page leaves no
+    // handling of its own and no rejection unhandled.
+    expect(start, isNot(contains('ooStartFailed')));
+    expect(start, isNot(contains("addEventListener('error'")));
+    expect(start, contains('.catch(() => {})'));
+    for (final attribute in ['failed', 'slow', 'reload']) {
+      expect(html, contains('data-text-$attribute="'));
+    }
+    expect(html, isNot(contains('data-slow-seconds')));
   });
 
   test('our start declares no name that caney\'s files have', () {

@@ -51,10 +51,13 @@ void main() {
       RegExp(r"return 'none';").allMatches(bootstrap).length,
       greaterThanOrEqualTo(2),
     );
-    expect(bootstrap, contains('caneyStart({config: ooOrigins[cdn]})'));
-    // Past none, caney's own local bases must not be filled in beside the page's.
-    expect(bootstrap, contains("if (cdn !== 'none')"));
-    expect(bootstrap, contains("source.name = 'caney-engine-source'"));
+    // None takes the build's own files; fonts and all take Flutter's CDN defaults.
+    expect(
+      bootstrap,
+      contains("engineFiles: cdn === 'none' ? 'build' : 'cdn'"),
+    );
+    expect(bootstrap, contains('config: ooOrigins[cdn]'));
+    expect(bootstrap, isNot(contains('caney-engine-source')));
     expect(none['fontFallbackBaseUrl'], fallbackBase);
   });
 
@@ -189,8 +192,8 @@ void main() {
     () {
       final output = built.readAsStringSync();
       expect(origins(output), origins(bootstrap));
+      expect(output, contains("engineFiles: cdn === 'none' ? 'build' : 'cdn'"));
       expect(output, contains('config: ooOrigins[cdn]'));
-      expect(output, contains('initializeEngine({...ooOrigins[cdn]'));
       expect(File('build/web/canvaskit/canvaskit.wasm').existsSync(), isTrue);
       expect(File('build/web/canvaskit/skwasm.wasm').existsSync(), isTrue);
       final index = File('build/web/index.html').readAsStringSync();

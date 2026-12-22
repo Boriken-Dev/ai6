@@ -5,21 +5,23 @@
   // through `navigator.userAgentData`; Gecko has no `userAgentData` and is recognised by `window.mozInnerScreenX` and
   // `-moz-orient`.
   const measuredEngines = ["Chromium", "Gecko"];
-  const knownOptions = ["viewsReason", "config", "engines"];
+  const knownOptions = ["viewsReason", "config", "engines", "engineFiles"];
 
   // The engine's own files come from the build: CanvasKit from `canvaskit/` and the fonts for glyphs the app's fonts lack from
   // `assets/fonts/fallback/`, both below `<base href>`, so a network reaching nothing but the page's server still paints.
-  // `<meta name="caney-engine-source" content="cdn">` opts into Flutter's CDN defaults.
-  function engineSettings() {
-    const source = document.querySelector('meta[name="caney-engine-source"]')?.getAttribute("content");
-    if (source === "cdn") return {};
+  // `engineFiles: "cdn"` opts into Flutter's CDN defaults.
+  function engineSettings(files) {
+    if (files === "cdn") return {};
+    if (files !== undefined && files !== "build") {
+      throw new Error(`Unknown caneyStart engineFiles: ${JSON.stringify(files)} (use "build" or "cdn")`);
+    }
     return {
       canvasKitBaseUrl: new URL("canvaskit/", document.baseURI).href,
       fontFallbackBaseUrl: new URL("assets/fonts/fallback/", document.baseURI).href,
     };
   }
 
-  // Where the start has got to, for the splash (caney_splash.js): "script", "engine" and "app".
+  // Where the start has got to, for the splash (caney_splash.js): "script", "engine" and "app", or "failed".
   function reached(stage) {
     window.dispatchEvent(new CustomEvent("caney-load", { detail: stage }));
   }
@@ -43,37 +45,57 @@
     return brands.some((each) => engines.includes(each)) ? null : "engine";
   }
 
-  function caneyStart(options) {
-    const opts = options ?? {};
+  // Starts the engine and resolves once the app's view is added; rejects with what failed in the chain it waits on itself (the
+  // option check, the loader, `initializeEngine`, `runApp`, `addView`). A script that fails to load never reaches this chain: the
+  // loader does not settle then, and the splash's slow words are what a person sees.
+  async function start(opts) {
     for (const key of Object.keys(opts)) {
       if (!knownOptions.includes(key)) {
         throw new Error(`Unknown caneyStart option: ${key}`);
       }
     }
-    const settings = { ...engineSettings(), ...opts.config };
+    const settings = { ...engineSettings(opts.engineFiles), ...opts.config };
 
-    _flutter.loader.load({
-      config: settings,
-      onEntrypointLoaded: async (initializer) => {
-        reached("script");
-        const reason = viewsReason(opts);
-        const views = reason === null;
-        window.caneyViewsReason = reason ?? "views";
-        const engine = await initializer.initializeEngine({ ...settings, multiViewEnabled: views });
-        reached("engine");
-        // The app's main() runs inside runApp() and reads this; the engine's handle exists only once it returns.
-        window.caneyMultiView = views;
-        const app = await engine.runApp();
-        reached("app");
-        if (!views) return;
-        // The page's own view fills the window; the app's windows are views added to the documents of the browser windows it opens.
-        const host = document.createElement("div");
-        host.style.cssText = "position:fixed;inset:0";
-        document.body.append(host);
-        window.caneyMainView = app.addView({ hostElement: host });
-        window.caneyApp = app;
-      },
+    await new Promise((resolve, reject) => {
+      _flutter.loader
+        .load({
+          config: settings,
+          onEntrypointLoaded: async (initializer) => {
+            try {
+              reached("script");
+              const reason = viewsReason(opts);
+              const views = reason === null;
+              window.caneyViewsReason = reason ?? "views";
+              const engine = await initializer.initializeEngine({ ...settings, multiViewEnabled: views });
+              reached("engine");
+              // The app's main() runs inside runApp() and reads this; the engine's handle exists only once it returns.
+              window.caneyMultiView = views;
+              const app = await engine.runApp();
+              reached("app");
+              if (views) {
+                // The page's own view fills the window; the app's windows are views added to the documents of the browser windows it opens.
+                const host = document.createElement("div");
+                host.style.cssText = "position:fixed;inset:0";
+                document.body.append(host);
+                window.caneyMainView = app.addView({ hostElement: host });
+                window.caneyApp = app;
+              }
+              resolve();
+            } catch (error) {
+              reject(error);
+            }
+          },
+        })
+        .catch(reject);
     });
+  }
+
+  // The promise it returns rejects with what failed, and the splash is told ("failed"). The error is not logged here: the browser
+  // reports a rejection nobody handles, once, as it would any, and an app that handles the promise reports nothing.
+  function caneyStart(options) {
+    const started = start(options ?? {});
+    started.catch(() => reached("failed"));
+    return started.then((value) => value);
   }
 
   window.caneyStart = caneyStart;

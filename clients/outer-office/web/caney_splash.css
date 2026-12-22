@@ -132,3 +132,32 @@ body {
     animation: none;
   }
 }
+
+/* The start is slow or failed: the words say so, and a button loads the page again. */
+#caney-splash .caney-splash-reload {
+  font: inherit;
+  color: var(--caney-splash-bg);
+  background: var(--caney-splash-fg);
+  border: 0;
+  border-radius: 4px;
+  padding: 8px 20px;
+  cursor: pointer;
+}
+
+#caney-splash .caney-splash-reload[hidden] {
+  display: none;
+}
+
+#caney-splash .caney-splash-reload:focus-visible {
+  outline: 2px solid var(--caney-splash-bar);
+  outline-offset: 2px;
+}
+
+/* A failed start has nothing left to load. */
+#caney-splash[data-state="failed"] .caney-splash-bar {
+  display: none;
+}
+
+#caney-splash[data-state="failed"] .caney-splash-mark {
+  animation: none;
+}

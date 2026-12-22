@@ -73,35 +73,11 @@ async function ooCdn() {
 // Starts the engine with caney's start (caney_bootstrap.js, loaded before this file), which also
 // decides whether the browser's windows are views of the running app and leaves why not for the
 // app (`window.caneyViewsReason`). The origins above go to it as its `config`; for "fonts" and
-// "all" the page also opts into Flutter's CDN defaults, which caney's own would otherwise fill.
+// "all" the engine's files are Flutter's CDN defaults (`engineFiles`), which the build's own would
+// otherwise fill. A start that fails is the splash's to say (its words are in index.html), so the
+// rejection is handled here and nothing is left unhandled.
 function ooStart(cdn) {
-  if (cdn !== 'none') {
-    const source = document.createElement('meta');
-    source.name = 'caney-engine-source';
-    source.content = 'cdn';
-    document.head.append(source);
-  }
-  caneyStart({config: ooOrigins[cdn]});
+  caneyStart({engineFiles: cdn === 'none' ? 'build' : 'cdn', config: ooOrigins[cdn]}).catch(() => {});
 }
-
-// A start that failed leaves the splash up, so the splash says so and offers a reload; caney's start
-// catches nothing. An engine that does not load rejects a promise; an app script that is missing or
-// throws is an `error` event, which a script element's own does not bubble. The splash's next step
-// writes over the words, so each failure writes them again; the first frame takes the splash away.
-function ooStartFailed() {
-  const text = document.querySelector('#caney-splash .caney-splash-text');
-  if (!text || text.querySelector('button')) return;
-  text.textContent = 'Outer Office could not start. Reload this page to try again.';
-  text.setAttribute('aria-live', 'assertive');
-  const reload = document.createElement('button');
-  reload.type = 'button';
-  reload.textContent = 'Reload page';
-  reload.addEventListener('click', () => window.location.reload());
-  text.append(' ', reload);
-}
-window.addEventListener('unhandledrejection', ooStartFailed);
-window.addEventListener('error', (event) => {
-  if (event instanceof ErrorEvent || event.target instanceof HTMLScriptElement) ooStartFailed();
-}, {capture: true});
 
 ooCdn().then(ooStart);
