@@ -103,7 +103,7 @@ class ReportDetail extends StatefulWidget {
   final VoidCallback? onClose;
 
   /// Saves the Markdown document of the Report: a download in a browser, a file on a desktop.
-  final Future<String?> Function(String name, String text) saveText;
+  final exporting.SaveText saveText;
 
   @override
   State<ReportDetail> createState() => _ReportDetailState();
@@ -208,7 +208,7 @@ class _Facts extends StatelessWidget {
   final ValueChanged<OoRoute> onRoute;
   final ValueChanged<ReportSummary> onChanged;
   final VoidCallback onGone;
-  final Future<String?> Function(String name, String text) saveText;
+  final exporting.SaveText saveText;
   final Widget? back;
 
   /// Follows an `app:/…` link in a surface the Report's text carries.
@@ -642,7 +642,8 @@ class _Facts extends StatelessWidget {
     final name = '${report.id.replaceAll(RegExp(r'[^A-Za-z0-9_.-]'), '-')}.md';
     try {
       final markdown = await board.loadReportMarkdown(report.id);
-      final where = await saveText(name, markdown);
+      if (!context.mounted) return;
+      final where = await saveText(context, name, markdown);
       if (context.mounted) {
         _say(context, where == null ? 'Downloaded $name.' : 'Saved to $where');
       }

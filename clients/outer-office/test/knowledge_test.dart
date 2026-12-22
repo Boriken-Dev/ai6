@@ -248,7 +248,7 @@ void main() {
             board: board,
             reportId: 'k1',
             onRoute: (_) {},
-            saveText: (name, text) async {
+            saveText: (context, name, text) async {
               saved.add((name, text));
               return '/downloads/$name';
             },

@@ -1,8 +1,8 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 // ignore: deprecated_member_use
+import 'package:caney/window_files.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
@@ -19,82 +19,104 @@ final Uint8List png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
 );
 
-/// Images the test pastes, and files it offers to pick. A [document] is any object that stands
-/// for a browser window's document: a paste goes to the listeners of that one only.
-class FakeImages implements ImageInput {
-  final _pasted = <Object?, StreamController<OutgoingImage>>{};
-  List<OutgoingImage> picked = const [];
-
-  /// The documents a file dialog was asked in, in order.
-  final picks = <Object?>[];
-
-  StreamController<OutgoingImage> _in(Object? document) => _pasted.putIfAbsent(
-    document,
-    () => StreamController<OutgoingImage>.broadcast(),
-  );
-
-  void paste(Uint8List bytes, {Object? document}) =>
-      _in(document).add(OutgoingImage.sniff(bytes)!);
-
-  /// How many listeners [document] has.
-  bool listening(Object? document) => _in(document).hasListener;
+/// A file the person gave: its bytes, read when asked.
+class FakeFile implements WindowFile {
+  FakeFile(this.name, this.bytes, {this.fails = false});
 
   @override
-  bool get canPick => true;
+  final String name;
+  final Uint8List bytes;
+  final bool fails;
 
   @override
-  Future<List<OutgoingImage>> pick({Object? document}) async {
-    picks.add(document);
-    return picked;
+  String? get mimeType => null;
+
+  @override
+  int? get size => bytes.length;
+
+  @override
+  String? get path => null;
+
+  @override
+  Future<Uint8List> readAsBytes() async =>
+      fails ? throw StateError('unreadable') : bytes;
+}
+
+/// What the person's file chooser answers, and the window each time it was asked in.
+class FakePicker {
+  PickAnswer answer = const PickCancelled();
+  final contexts = <BuildContext>[];
+  final accepts = <List<String>>[];
+
+  Future<PickAnswer> call(
+    BuildContext context, {
+    bool multiple = true,
+    List<String> accept = const [],
+  }) async {
+    contexts.add(context);
+    accepts.add(accept);
+    return answer;
   }
-
-  @override
-  Stream<OutgoingImage> pasted({Object? document}) => _in(document).stream;
 }
 
-/// The document the views of a test show, which a test changes to move a chat to another window.
-class DocumentScope extends InheritedWidget {
-  const DocumentScope(this.document, {required super.child, super.key});
+/// What the views of a test show; a test changes it to move a chat to another window.
+class WindowScope extends InheritedWidget {
+  const WindowScope(this.name, {required super.child, super.key});
 
-  final Object? document;
-
-  static Object? of(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<DocumentScope>()?.document;
+  final String name;
 
   @override
-  bool updateShouldNotify(DocumentScope old) => old.document != document;
+  bool updateShouldNotify(WindowScope old) => old.name != name;
 }
 
-Future<(FakeChannel, FakeImages)> showPanel(
-  WidgetTester tester, {
-  ImageLoader? loader,
-}) async {
+AssistantController _controller(WidgetTester tester, FakeChannel channel) {
   tester.view.physicalSize = const Size(800, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  final channel = FakeChannel();
-  final images = FakeImages();
   final controller = AssistantController(
     token: 'user-token',
     connect: () => channel,
   );
   addTearDown(controller.dispose);
+  return controller;
+}
+
+Widget _app(Widget panel) => MaterialApp(
+  localizationsDelegates: const [flutterMaterialLocalizations],
+  home: Scaffold(body: panel),
+);
+
+/// Pasted into the chat, as caney's paste area gives it.
+void paste(WidgetTester tester, List<WindowFile> files) =>
+    tester.widget<FilePasteArea>(find.byType(FilePasteArea)).onFiles(files);
+
+/// Dropped on the message box, as caney's drop area gives it.
+void drop(WidgetTester tester, List<WindowFile> files) =>
+    tester.widget<FileDropArea>(find.byType(FileDropArea)).onFiles(files);
+
+Future<(FakeChannel, FakePicker)> showPanel(
+  WidgetTester tester, {
+  ImageLoader? loader,
+  bool takesImages = true,
+  ComposerImages? images,
+}) async {
+  final channel = FakeChannel();
+  final picker = FakePicker();
   await tester.pumpWidget(
-    MaterialApp(
-      localizationsDelegates: const [flutterMaterialLocalizations],
-      home: Scaffold(
-        body: AssistantPanel(
-          controller: controller,
-          imageInput: images,
-          imageLoader: loader,
-        ),
+    _app(
+      AssistantPanel(
+        controller: _controller(tester, channel),
+        takesImages: takesImages,
+        pick: picker.call,
+        images: images,
+        imageLoader: loader,
       ),
     ),
   );
   channel.answer({'type': 'ready', 'conversation': 'c-1', 'entries': []});
   await tester.pumpAndSettle();
-  return (channel, images);
+  return (channel, picker);
 }
 
 void main() {
@@ -119,8 +141,8 @@ void main() {
   testWidgets(
     'a pasted image shows as a thumbnail, enlarges and goes with the message',
     (tester) async {
-      final (channel, images) = await showPanel(tester);
-      images.paste(png);
+      final (channel, _) = await showPanel(tester);
+      paste(tester, [FakeFile('shot.png', png)]);
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Image 1, enlarge'), findsOneWidget);
 
@@ -152,8 +174,8 @@ void main() {
   );
 
   testWidgets('a picked image can be removed before sending', (tester) async {
-    final (channel, images) = await showPanel(tester);
-    images.picked = [OutgoingImage.sniff(png)!];
+    final (channel, picker) = await showPanel(tester);
+    picker.answer = PickedFiles([FakeFile('shot.png', png)]);
     await tester.tap(find.byKey(const Key('composer-plus')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add an image'));
@@ -199,123 +221,249 @@ void main() {
     },
   );
 
-  group('in a window of its own', () {
-    const page = 'page';
-    const window = 'window';
+  group('what is given', () {
+    final pdf = FakeFile('plan.pdf', ascii.encode('%PDF-1.7'));
 
-    Widget panelIn(
-      Object? document,
+    testWidgets(
+      'a paste keeps its text in the field and attaches the picture',
+      (tester) async {
+        await showPanel(tester);
+        final area = tester.widget<FilePasteArea>(find.byType(FilePasteArea));
+        expect(area.enabled, isTrue);
+        expect(
+          area.alsoWithText,
+          isTrue,
+          reason: 'the picture beside the text',
+        );
+      },
+    );
+
+    testWidgets(
+      'a file that is no picture is named, never dropped in silence',
+      (tester) async {
+        await showPanel(tester);
+        paste(tester, [pdf, FakeFile('shot.png', png)]);
+        await tester.pumpAndSettle();
+        expect(
+          find.text(
+            'plan.pdf is not a PNG, JPEG, WebP or GIF picture, so it was not added.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+        expect(find.byKey(const ValueKey('composer-image-1')), findsNothing);
+      },
+    );
+
+    testWidgets('a file that cannot be read is named too', (tester) async {
+      await showPanel(tester);
+      paste(tester, [FakeFile('broken.png', png, fails: true)]);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('broken.png is not'), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+    });
+
+    testWidgets('several refused files are named in one note', (tester) async {
+      await showPanel(tester);
+      paste(tester, [
+        for (final n in ['a', 'b', 'c', 'd', 'e']) FakeFile(n, png.sublist(1)),
+      ]);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'a, b, c and 2 more are not PNG, JPEG, WebP or GIF pictures, so they were not added.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a picture dropped on the message box is attached', (
+      tester,
+    ) async {
+      final (channel, _) = await showPanel(tester);
+      drop(tester, [FakeFile('shot.png', png)]);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Look.');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect((channel.sent.last['images'] as List), hasLength(1));
+    });
+
+    testWidgets(
+      'a file over the box shows a sign, and none shows when it is not',
+      (tester) async {
+        await showPanel(tester);
+        final area = tester.widget<FileDropArea>(find.byType(FileDropArea));
+        expect(area.enabled, isTrue);
+        // Nothing is over the box: the box is drawn as it is.
+        expect(find.byKey(const ValueKey('drop-pictures')), findsNothing);
+        expect(find.text('Drop pictures to add them'), findsNothing);
+        await tester.pumpWidget(
+          _app(
+            Builder(
+              builder: (context) =>
+                  area.builder!(context, true, const SizedBox(height: 60)),
+            ),
+          ),
+        );
+        expect(find.byKey(const ValueKey('drop-pictures')), findsOneWidget);
+        expect(find.text('Drop pictures to add them'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'where pictures are not taken, nothing is listened for or offered',
+      (tester) async {
+        await showPanel(tester, takesImages: false);
+        expect(
+          tester.widget<FilePasteArea>(find.byType(FilePasteArea)).enabled,
+          isFalse,
+        );
+        expect(
+          tester.widget<FileDropArea>(find.byType(FileDropArea)).enabled,
+          isFalse,
+        );
+        await tester.tap(find.byKey(const Key('composer-plus')));
+        await tester.pumpAndSettle();
+        expect(find.text('Add an image'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'the chooser is asked for pictures from the window of the click',
+      (tester) async {
+        final (_, picker) = await showPanel(tester);
+        picker.answer = PickedFiles([FakeFile('shot.png', png)]);
+        await tester.tap(find.byKey(const Key('composer-plus')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Add an image'));
+        await tester.pumpAndSettle();
+        expect(picker.contexts, hasLength(1));
+        expect(picker.contexts.single.mounted, isTrue);
+        expect(
+          picker.accepts.single,
+          containsAll(['image/png', '.jpg', '.webp']),
+        );
+        expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      },
+    );
+
+    testWidgets('a chooser the browser would not open says so', (tester) async {
+      final (_, picker) = await showPanel(tester);
+      picker.answer = const PickRefused();
+      await tester.tap(find.byKey(const Key('composer-plus')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add an image'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('did not open the file chooser'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+    });
+
+    testWidgets('a chooser closed with nothing chosen says nothing', (
+      tester,
+    ) async {
+      await showPanel(tester);
+      await tester.tap(find.byKey(const Key('composer-plus')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add an image'));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    });
+  });
+
+  group('when the chat moves between the page and its window', () {
+    Future<void> showIn(
+      WidgetTester tester,
+      String window,
       AssistantController controller,
-      FakeImages images,
-    ) => MaterialApp(
-      localizationsDelegates: const [flutterMaterialLocalizations],
-      home: DocumentScope(
-        document,
-        child: Scaffold(
-          body: AssistantPanel(
+      ComposerImages images,
+    ) => tester.pumpWidget(
+      _app(
+        WindowScope(
+          window,
+          child: AssistantPanel(
             controller: controller,
-            imageInput: images,
-            documentOf: DocumentScope.of,
+            takesImages: true,
+            images: images,
           ),
         ),
       ),
     );
 
-    Future<(AssistantController, FakeImages)> show(
-      WidgetTester tester,
-      Object? document,
+    testWidgets('pictures added in one window are the other\'s too', (
+      tester,
     ) async {
-      tester.view.physicalSize = const Size(800, 1600);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
       final channel = FakeChannel();
-      final images = FakeImages();
-      final controller = AssistantController(
-        token: 'user-token',
-        connect: () => channel,
-      );
-      addTearDown(controller.dispose);
-      await tester.pumpWidget(panelIn(document, controller, images));
+      final controller = _controller(tester, channel);
+      final images = ComposerImages();
+      addTearDown(images.dispose);
+      await showIn(tester, 'page', controller, images);
       channel.answer({'type': 'ready', 'conversation': 'c-1', 'entries': []});
       await tester.pumpAndSettle();
-      return (controller, images);
-    }
-
-    testWidgets('a paste in the view\'s own document arrives once', (
-      tester,
-    ) async {
-      final (_, images) = await show(tester, window);
-      expect(images.listening(window), isTrue);
-      // The page's document is not the one this chat is in.
-      expect(images.listening(page), isFalse);
-      images.paste(png, document: window);
+      paste(tester, [FakeFile('shot.png', png)]);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('composer-image-1')), findsNothing);
-    });
 
-    testWidgets('a chat that moves to another view listens there only', (
-      tester,
-    ) async {
-      final (controller, images) = await show(tester, page);
-      expect(images.listening(page), isTrue);
-
-      // The same state, now in the window.
-      await tester.pumpWidget(panelIn(window, controller, images));
-      await tester.pumpAndSettle();
-      expect(images.listening(page), isFalse);
-      expect(images.listening(window), isTrue);
-      images.paste(png, document: page);
-      images.paste(png, document: window);
+      // The chat moves into its window: a new panel over the same draft.
+      await tester.pumpWidget(const SizedBox());
+      await showIn(tester, 'window', controller, images);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('composer-image-1')), findsNothing);
-
-      // And back to the page: the window's listener is gone.
-      await tester.pumpWidget(panelIn(page, controller, images));
-      await tester.pumpAndSettle();
-      expect(images.listening(window), isFalse);
-      expect(images.listening(page), isTrue);
-      images.paste(png, document: window);
-      images.paste(png, document: page);
+      paste(tester, [FakeFile('second.png', png)]);
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('composer-image-1')), findsOneWidget);
-      expect(find.byKey(const ValueKey('composer-image-2')), findsNothing);
-    });
 
-    testWidgets('a rebuild in the same view does not listen twice', (
-      tester,
-    ) async {
-      final (controller, images) = await show(tester, window);
-      await tester.pumpWidget(panelIn(window, controller, images));
-      await tester.pumpAndSettle();
-      images.paste(png, document: window);
-      await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
-      expect(find.byKey(const ValueKey('composer-image-1')), findsNothing);
-    });
-
-    testWidgets('a closed window leaves no listener behind', (tester) async {
-      final (_, images) = await show(tester, window);
+      // And back: both are still there, and sending takes them.
       await tester.pumpWidget(const SizedBox());
-      expect(images.listening(window), isFalse);
-      expect(images.listening(page), isFalse);
+      await showIn(tester, 'page', controller, images);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-1')), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Both.');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect((channel.sent.last['images'] as List), hasLength(2));
+      expect(images.images, isEmpty);
     });
 
-    testWidgets('the file dialog opens in the view the person is in', (
+    testWidgets('two panels over one draft show a picture at once', (
       tester,
     ) async {
-      final (controller, images) = await show(tester, page);
-      images.picked = [OutgoingImage.sniff(png)!];
-      await tester.pumpWidget(panelIn(window, controller, images));
+      final channel = FakeChannel();
+      final controller = _controller(tester, channel);
+      final images = ComposerImages();
+      addTearDown(images.dispose);
+      await tester.pumpWidget(
+        _app(
+          Column(
+            children: [
+              Expanded(
+                child: AssistantPanel(
+                  controller: controller,
+                  takesImages: true,
+                  images: images,
+                ),
+              ),
+              Expanded(
+                child: AssistantPanel(
+                  controller: controller,
+                  takesImages: true,
+                  images: images,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      images.addAll([OutgoingImage.sniff(png)!]);
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('composer-plus')));
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNWidgets(2));
+      await tester.tap(find.byTooltip('Remove Image 1').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Add an image'));
-      await tester.pumpAndSettle();
-      expect(images.picks, [window]);
-      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
     });
   });
 }

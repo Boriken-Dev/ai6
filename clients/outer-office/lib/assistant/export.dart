@@ -1,9 +1,13 @@
 import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:caney/window_files.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/widgets.dart' show BuildContext;
 
 import 'assistant_controller.dart';
-import 'save_text_stub.dart'
-    if (dart.library.io) 'save_text_io.dart'
-    if (dart.library.js_interop) 'save_text_web.dart'
+import 'downloads_folder_stub.dart'
+    if (dart.library.io) 'downloads_folder_io.dart'
     as platform;
 
 /// A conversation as a Markdown document: frontmatter naming it, then each entry under a
@@ -66,7 +70,50 @@ String exportFileName(String? conversationId) {
   return 'moneypenny-$id.md';
 }
 
-/// Saves [text] as [name]: a download in a browser, a file in the Downloads folder on a desktop.
-/// Returns where it went, or `null` when the browser chose.
-Future<String?> saveText(String name, String text) =>
-    platform.saveText(name, text);
+/// A file the platform would not take: a browser with no window to download from.
+class SaveNotTaken implements Exception {
+  const SaveNotTaken(this.name);
+
+  final String name;
+
+  @override
+  String toString() => 'the browser would not download $name here';
+}
+
+/// Where a save of [saveFile] went when it was asked to save without a dialog; a test replaces
+/// it with a folder of its own.
+String? Function() saveFolder = platform.downloadsFolder;
+
+/// The media type a file called [name] is saved as.
+@visibleForTesting
+String saveMediaType(String name) => name.endsWith('.md')
+    ? 'text/markdown;charset=utf-8'
+    : name.endsWith('.jsonl')
+    ? 'application/x-ndjson;charset=utf-8'
+    : 'text/plain;charset=utf-8';
+
+/// Saves [text] as [name] from the window [context] is drawn in: a download in a browser, a file
+/// in the Downloads folder on a desktop, with no dialog and never over a file that is there.
+/// Returns where it went, or `null` when the browser chose. Throws [SaveNotTaken] when the
+/// platform would not take it.
+Future<String?> saveText(BuildContext context, String name, String text) async {
+  final answer = await saveFile(
+    context,
+    name: name,
+    bytes: Uint8List.fromList(utf8.encode(text)),
+    mimeType: saveMediaType(name),
+    folder: saveFolder(),
+  );
+  return switch (answer) {
+    Saved(:final path) => path,
+    SaveCancelled() => null,
+    SaveRefused() => throw SaveNotTaken(name),
+  };
+}
+
+/// What saves a document: [saveText], which a test replaces.
+typedef SaveText = Future<String?> Function(
+  BuildContext context,
+  String name,
+  String text,
+);

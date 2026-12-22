@@ -13,7 +13,15 @@ import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
         DiffView,
         MessageBox,
         patchLines;
-import 'package:caney/web.dart' as caney;
+import 'package:caney/window_files.dart'
+    show
+        FileDropArea,
+        FilePasteArea,
+        PickCancelled,
+        PickRefused,
+        PickedFiles,
+        WindowFile,
+        pickFiles;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -67,8 +75,9 @@ class AssistantPanel extends StatefulWidget {
     this.missions,
     this.transcripts,
     this.saveText = exporting.saveText,
-    this.imageInput,
-    this.documentOf = caney.viewDocument,
+    this.images,
+    this.takesImages = false,
+    this.pick = pickFiles,
     this.imageLoader,
     this.commands,
     this.onCommandMenu,
@@ -134,15 +143,18 @@ class AssistantPanel extends StatefulWidget {
   final TranscriptReads? transcripts;
 
   /// Where an export goes: a download in a browser, the Downloads folder on a desktop.
-  final Future<String?> Function(String name, String text) saveText;
+  final exporting.SaveText saveText;
 
-  /// Where the person pastes and picks images to send; without it, or one that offers
-  /// neither, the composer takes none.
-  final ImageInput? imageInput;
+  /// The pictures added to the message being written, kept with the draft by whoever holds it,
+  /// so the page and the chat's window show the same ones; without it the panel keeps its own.
+  final ComposerImages? images;
 
-  /// The browser document of the view [context] is in, which the paste listener and the file
-  /// dialog belong to; null off the web. A test gives its own.
-  final Object? Function(BuildContext context) documentOf;
+  /// Whether the composer takes pictures, pasted, dropped (in a browser) or picked; off in a
+  /// demo, which sends nothing.
+  final bool takesImages;
+
+  /// Asks for the files to pick, from the window the click was in.
+  final FilePicker pick;
 
   /// Reads the images of the conversation, the person's and hers; without it they show as
   /// their names.
@@ -179,9 +191,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
   TextEditingController get _message =>
       widget.message ?? (_ownMessage ??= TextEditingController());
 
-  /// Images added to the message being written.
-  List<OutgoingImage> _images = const [];
-  StreamSubscription<OutgoingImage>? _pasting;
+  ComposerImages? _ownImages;
+
+  /// The pictures added to the message being written.
+  ComposerImages get _pictures =>
+      widget.images ?? (_ownImages ??= ComposerImages());
 
   /// The commands last read, and whether a read is under way.
   List<ChatCommand>? _commands;
@@ -203,21 +217,6 @@ class _AssistantPanelState extends State<AssistantPanel> {
     // keys and Escape move the menu instead of the caret.
     _composer = widget.composerFocus ?? (_ownComposer = FocusNode());
     _composer.onKeyEvent = _composerKey;
-  }
-
-  /// The document the paste listener is on: the view this panel is in, which a chat that moves
-  /// between the page and its window changes.
-  Object? _document;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final document = widget.documentOf(context);
-    if (_pasting != null && document == _document) return;
-    _document = document;
-    // The old listener goes before the new one comes, so a paste in either is heard once.
-    unawaited(_pasting?.cancel());
-    _pasting = widget.imageInput?.pasted(document: document).listen(_add);
   }
 
   late FocusNode _composer;
@@ -272,23 +271,38 @@ class _AssistantPanelState extends State<AssistantPanel> {
     _composer.onKeyEvent = null;
     _ownComposer?.dispose();
     widget.controller.removeListener(_showReveal);
-    unawaited(_pasting?.cancel());
     _lostPoll?.cancel();
     _ownMessage?.dispose();
+    _ownImages?.dispose();
     super.dispose();
   }
 
-  void _add(OutgoingImage image) {
-    if (mounted) setState(() => _images = [..._images, image]);
+  /// Adds the pictures among [files], by their first bytes, and names the files that are none.
+  Future<void> _add(List<WindowFile> files) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final found = await imagesAmong(files);
+    _pictures.addAll(found.images);
+    if (refusedImagesNotice(found.refused) case final notice?) {
+      messenger?.showSnackBar(SnackBar(content: Text(notice)));
+    }
   }
 
+  /// Asks for picture files in the window the click was in.
   Future<void> _pick() async {
-    for (final image
-        in await widget.imageInput?.pick(
-              document: widget.documentOf(context),
-            ) ??
-            const []) {
-      _add(image);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final asked = widget.pick(context, accept: imageAccept);
+    switch (await asked) {
+      case PickedFiles(:final files):
+        await _add(files);
+      case PickRefused():
+        messenger?.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'The browser did not open the file chooser: press Add an image again.',
+            ),
+          ),
+        );
+      case PickCancelled():
     }
   }
 
@@ -303,6 +317,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     );
     try {
       final where = await widget.saveText(
+        context,
         exporting.exportFileName(controller.conversationId),
         text,
       );
@@ -378,14 +393,14 @@ class _AssistantPanelState extends State<AssistantPanel> {
     widget.controller.say(
       text,
       route: widget.route,
-      images: _images,
+      images: _pictures.images,
       notice: unknown
           ? '/$typed is not one of her commands, so she got it as text and did '
                 'not run it.'
           : null,
     );
     _message.clear();
-    setState(() => _images = const []);
+    _pictures.clear();
     _transcript.currentState?.jumpToLatest();
   }
 
@@ -538,7 +553,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: Listenable.merge([widget.controller, ?widget.ownAgents]),
+    animation: Listenable.merge([
+      widget.controller,
+      ?widget.ownAgents,
+      _pictures,
+    ]),
     builder: (context, _) {
       final controller = widget.controller;
       final theme = Theme.of(context);
@@ -548,7 +567,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _watchLost(lost);
       });
-      return Column(
+      final panel = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           LayoutBuilder(
@@ -822,7 +841,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                     ),
                                 ],
                               ),
-                            if (_images.isNotEmpty)
+                            if (_pictures.images.isNotEmpty)
                               _column(
                                 Padding(
                                   padding: const EdgeInsets.fromLTRB(
@@ -836,7 +855,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                     runSpacing: 8,
                                     children: [
                                       for (final (index, image)
-                                          in _images.indexed)
+                                          in _pictures.images.indexed)
                                         ImageThumbnail(
                                           key: ValueKey(
                                             'composer-image-$index',
@@ -844,11 +863,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                           image: MemoryImage(image.bytes),
                                           label: 'Image ${index + 1}',
                                           size: 64,
-                                          onRemove: () => setState(
-                                            () =>
-                                                _images = [..._images]
-                                                  ..removeAt(index),
-                                          ),
+                                          onRemove: () =>
+                                              _pictures.removeAt(index),
                                         ),
                                     ],
                                   ),
@@ -900,47 +916,51 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                 ),
                               ),
                             _column(
-                              Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Composer(
-                                  controller: _message,
-                                  focusNode: _composer,
-                                  enabled: controller.connected && !lost,
-                                  working: controller.busy,
-                                  // She answers one message at a time: none waits its turn.
-                                  canQueue: false,
-                                  onStop: controller.stopping
-                                      ? null
-                                      : controller.interrupt,
-                                  onSend: _send,
-                                  hint: 'Ask Moneypenny…',
-                                  suggestionLimit: 50,
-                                  onSuggestions: _menuShown,
-                                  commands: [
-                                    for (final command
-                                        in widget.commands == null
-                                            ? const <ChatCommand>[]
-                                            : _commands ??
-                                                  const <ChatCommand>[])
-                                      AgentCommandInfo(
-                                        command.name,
-                                        command.description,
-                                        hint: command.argumentHint,
-                                      ),
-                                  ],
-                                  plusItems: [
-                                    if (widget.imageInput?.canPick ?? false)
-                                      MenuItemButton(
-                                        leadingIcon: const Icon(
-                                          Icons.add_photo_alternate_outlined,
-                                          size: 18,
+                              _DropPictures(
+                                enabled: widget.takesImages && !lost,
+                                onFiles: (files) => unawaited(_add(files)),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Composer(
+                                    controller: _message,
+                                    focusNode: _composer,
+                                    enabled: controller.connected && !lost,
+                                    working: controller.busy,
+                                    // She answers one message at a time: none waits its turn.
+                                    canQueue: false,
+                                    onStop: controller.stopping
+                                        ? null
+                                        : controller.interrupt,
+                                    onSend: _send,
+                                    hint: 'Ask Moneypenny…',
+                                    suggestionLimit: 50,
+                                    onSuggestions: _menuShown,
+                                    commands: [
+                                      for (final command
+                                          in widget.commands == null
+                                              ? const <ChatCommand>[]
+                                              : _commands ??
+                                                    const <ChatCommand>[])
+                                        AgentCommandInfo(
+                                          command.name,
+                                          command.description,
+                                          hint: command.argumentHint,
                                         ),
-                                        onPressed: controller.connected
-                                            ? _pick
-                                            : null,
-                                        child: const Text('Add an image'),
-                                      ),
-                                  ],
+                                    ],
+                                    plusItems: [
+                                      if (widget.takesImages)
+                                        MenuItemButton(
+                                          leadingIcon: const Icon(
+                                            Icons.add_photo_alternate_outlined,
+                                            size: 18,
+                                          ),
+                                          onPressed: controller.connected
+                                              ? _pick
+                                              : null,
+                                          child: const Text('Add an image'),
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -955,6 +975,14 @@ class _AssistantPanelState extends State<AssistantPanel> {
             ),
           ),
         ],
+      );
+      // A picture pasted while the focus is in the chat, in whichever window it is drawn in; the
+      // text of a paste still goes into the field.
+      return FilePasteArea(
+        enabled: widget.takesImages,
+        alsoWithText: true,
+        onFiles: (files) => unawaited(_add(files)),
+        child: panel,
       );
     },
   );
@@ -1268,3 +1296,58 @@ List<String> _imagesOf(AssistantEntry entry) => [
   for (final image in entry.data?['images'] as List? ?? const [])
     if (image case {'sha256': final String sha256}) sha256,
 ];
+
+/// Takes files dropped on [child], in a browser, in the window it is drawn in, and shows
+/// that it does while one is over it. On a desktop nothing is dropped, so nothing shows.
+class _DropPictures extends StatelessWidget {
+  const _DropPictures({
+    required this.enabled,
+    required this.onFiles,
+    required this.child,
+  });
+
+  final bool enabled;
+  final void Function(List<WindowFile> files) onFiles;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => FileDropArea(
+    enabled: enabled,
+    onFiles: onFiles,
+    builder: (context, over, child) {
+      if (!over) return child;
+      final colors = Theme.of(context).colorScheme;
+      return Semantics(
+        liveRegion: true,
+        label: 'Drop pictures to add them to the message',
+        child: DecoratedBox(
+          key: const ValueKey('drop-pictures'),
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            color: colors.primary.withValues(alpha: 0.10),
+            border: Border.all(color: colors.primary, width: 2),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              child,
+              Positioned.fill(
+                child: Center(
+                  child: Text(
+                    'Drop pictures to add them',
+                    style: TextStyle(
+                      color: colors.primary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+    child: child,
+  );
+}

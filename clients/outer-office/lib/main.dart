@@ -33,7 +33,6 @@ import 'assistant/chat_talk.dart';
 import 'assistant/chat_region.dart';
 import 'assistant/chat_window.dart';
 import 'assistant/demo_conversation.dart';
-import 'assistant/images.dart' show platformImageInput;
 import 'assistant/mission_draft.dart';
 import 'assistant/navigation_card.dart';
 import 'assistant/own_agent_chat.dart' show OwnAgentLinks;
@@ -8186,7 +8185,7 @@ MoneypennyChat moneypennyChatFor(
     pageActions: board.demo ? null : board,
     missions: board.demo ? null : board,
     transcripts: board.demo ? null : board,
-    imageInput: board.demo ? null : platformImageInput(),
+    takesImages: !board.demo,
     imageLoader: board.demo ? null : board.conversationImage,
     commands: board.demo ? const DemoCommands() : board,
     talk: board.demo ? null : BoardTalk(board),

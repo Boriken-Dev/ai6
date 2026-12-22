@@ -636,7 +636,7 @@ void main() {
         home: Scaffold(
           body: AssistantPanel(
             controller: controller,
-            saveText: (name, text) async {
+            saveText: (context, name, text) async {
               saved.add((name, text));
               return '/home/me/Downloads/$name';
             },

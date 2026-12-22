@@ -2,11 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:caney/window_files.dart' show PickAnswer, WindowFile;
 import 'package:material_ui/material_ui.dart';
-
-import 'image_input_stub.dart'
-    if (dart.library.js_interop) 'image_input_web.dart'
-    as platform;
 
 /// An image the person adds to a message, before it is sent.
 class OutgoingImage {
@@ -48,23 +45,91 @@ String? mediaTypeOf(Uint8List bytes) {
   return null;
 }
 
-/// Where images come from besides the app itself: what the person pastes, and the files they
-/// pick. On the web both are the browser's; elsewhere there is neither.
-abstract interface class ImageInput {
-  /// Whether [pick] can offer a file.
-  bool get canPick;
+/// The media types the file chooser offers, and the extensions a desktop's chooser filters by.
+const imageAccept = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+];
 
-  /// Asks the person for image files; empty when they chose none. [document] is the one of the
-  /// view the person is in (`viewDocument`): the dialog belongs to that window. Null is the page's.
-  Future<List<OutgoingImage>> pick({Object? document});
+/// Asks the person for files from the window [context] is in: caney's `pickFiles`, which a test
+/// replaces.
+typedef FilePicker = Future<PickAnswer> Function(
+  BuildContext context, {
+  bool multiple,
+  List<String> accept,
+});
 
-  /// Images pasted into [document], the one of the view the person is in, as they come. Null is the
-  /// page's own.
-  Stream<OutgoingImage> pasted({Object? document});
+/// What [imagesAmong] made of the files the person gave: the pictures, and the names of those
+/// that were none.
+typedef ImagesFound = ({List<OutgoingImage> images, List<String> refused});
+
+/// The pictures among [files], by their first bytes rather than a name or a type: a file that
+/// is not a PNG, JPEG, WebP or GIF is named in `refused`, never dropped in silence. A file that
+/// cannot be read is named too.
+Future<ImagesFound> imagesAmong(List<WindowFile> files) async {
+  final images = <OutgoingImage>[];
+  final refused = <String>[];
+  for (final file in files) {
+    try {
+      final image = OutgoingImage.sniff(await file.readAsBytes());
+      if (image == null) {
+        refused.add(file.name);
+      } else {
+        images.add(image);
+      }
+    } on Object {
+      refused.add(file.name);
+    }
+  }
+  return (images: images, refused: refused);
 }
 
-/// The platform's [ImageInput].
-ImageInput platformImageInput() => platform.imageInput();
+/// What the person says of files [imagesAmong] refused; null when there are none.
+String? refusedImagesNotice(List<String> refused) {
+  if (refused.isEmpty) return null;
+  final names = refused.length > 3
+      ? '${refused.take(3).join(', ')} and ${refused.length - 3} more'
+      : refused.join(', ');
+  return refused.length == 1
+      ? '$names is not a PNG, JPEG, WebP or GIF picture, so it was not added.'
+      : '$names are not PNG, JPEG, WebP or GIF pictures, so they were not added.';
+}
+
+/// The pictures added to the message being written. It lives beside the draft's text in the
+/// chat's state, so the chat shows the same ones in the page and in its window.
+class ComposerImages extends ChangeNotifier {
+  List<OutgoingImage> _images = const [];
+
+  /// The pictures, in the order they were added.
+  List<OutgoingImage> get images => _images;
+
+  /// Adds [more] after the ones there.
+  void addAll(Iterable<OutgoingImage> more) {
+    if (more.isEmpty) return;
+    _images = [..._images, ...more];
+    notifyListeners();
+  }
+
+  /// Takes the picture at [index] away.
+  void removeAt(int index) {
+    _images = [..._images]..removeAt(index);
+    notifyListeners();
+  }
+
+  /// Takes every picture away, as a sent message does.
+  void clear() {
+    if (_images.isEmpty) return;
+    _images = const [];
+    notifyListeners();
+  }
+}
 
 /// Reads an image of the conversation by its digest; `null` when it is not there any more.
 typedef ImageLoader = Future<Uint8List?> Function(String sha256);

@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../routes/oo_route.dart';
 import '../settings/oo_config.dart';
 import 'pages.dart' show PageActions;
-import 'images.dart' show ImageInput, ImageLoader;
+import 'images.dart' show ComposerImages, ImageLoader;
 import 'mission_draft.dart' show MissionDraftReads;
 import 'transcripts.dart' show TranscriptReads;
 import '../shell/app_window.dart';
@@ -267,7 +267,7 @@ class MoneypennyChat extends ChangeNotifier {
     this.pageActions,
     this.missions,
     this.transcripts,
-    this.imageInput,
+    this.takesImages = false,
     this.imageLoader,
     this.commands,
     this.talk,
@@ -295,8 +295,8 @@ class MoneypennyChat extends ChangeNotifier {
   /// Reads the conversation's log and its harnesses' contexts; none in the demo.
   final TranscriptReads? transcripts;
 
-  /// Where the person pastes and picks images; none where there is nothing to send them to.
-  final ImageInput? imageInput;
+  /// Whether the composer takes pictures; not in the demo, which has nothing to send them to.
+  final bool takesImages;
 
   /// Reads the conversation's images; none in the demo.
   final ImageLoader? imageLoader;
@@ -395,6 +395,9 @@ class MoneypennyChat extends ChangeNotifier {
 
   /// The composer's text and focus, kept across layouts and windows.
   final message = TextEditingController();
+
+  /// The pictures added to the message in the composer, which move with the draft.
+  final images = ComposerImages();
   final composer = FocusNode(debugLabel: 'Moneypenny composer');
 
   /// Has focus whenever anything inside the chat does.
@@ -802,6 +805,7 @@ class MoneypennyChat extends ChangeNotifier {
     controller.dispose();
     ownAgents?.dispose();
     message.dispose();
+    images.dispose();
     composer.dispose();
     region.dispose();
     route.dispose();

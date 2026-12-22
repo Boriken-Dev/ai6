@@ -159,13 +159,14 @@ class ContextView extends StatelessWidget {
 
   /// The context as the gateway sends it.
   final Map<String, Object?> data;
-  final Future<String?> Function(String name, String text) saveText;
+  final exporting.SaveText saveText;
 
   Future<void> _download(BuildContext context) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final run = data['run'] as String? ?? 'run';
     try {
       final where = await saveText(
+        context,
         'context-$run.jsonl',
         data['content'] as String? ?? '',
       );

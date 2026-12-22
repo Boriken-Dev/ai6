@@ -38,7 +38,7 @@ class ReportsPage extends StatefulWidget {
   final MissionBoard board;
 
   /// Saves a Report's Markdown document: a download in a browser, a file on a desktop.
-  final Future<String?> Function(String name, String text) saveText;
+  final exporting.SaveText saveText;
 
   /// A Reports route: `report_id` selects one, and its table fields narrow and sort the list.
   final OoRoute route;

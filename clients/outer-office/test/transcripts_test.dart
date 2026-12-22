@@ -165,7 +165,7 @@ void main() {
                 'source': 'harness',
                 'content': _claude,
               },
-              saveText: (name, text) async {
+              saveText: (context, name, text) async {
                 saved[name] = text;
                 return null;
               },
