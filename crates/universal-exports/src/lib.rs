@@ -25,6 +25,7 @@ pub(crate) fn rec(value: serde_json::Value) -> ai6::StoredRecord {
 }
 
 mod controls;
+mod departed;
 mod direct;
 mod documents;
 #[cfg(test)]
@@ -3153,7 +3154,7 @@ impl Gateway {
             .route("/v1/user/models", get(models::list))
             .route(
                 "/v1/user/accounts/{name}",
-                axum::routing::put(accounts::put_account),
+                axum::routing::put(accounts::put_account).delete(departed::remove_account),
             )
             .route(
                 "/v1/user/accounts/{name}/secret",

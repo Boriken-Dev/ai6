@@ -44,6 +44,11 @@ pub struct KeyProvider {
 }
 
 impl KeyProvider {
+    /// The accounts behind personal keys and service accounts.
+    pub(crate) fn accounts(&self) -> Arc<dyn Accounts> {
+        self.accounts.clone()
+    }
+
     /// The key provider `authenticator`, whose accounts `directory` finds and `accounts` keeps.
     pub fn new(
         authenticator: Arc<dyn Authenticator>,

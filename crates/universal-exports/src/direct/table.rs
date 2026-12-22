@@ -124,6 +124,11 @@ pub(super) fn routes() -> Vec<Route> {
             crate::accounts::put_account,
         ),
         route(
+            Method::DELETE,
+            "/v1/user/accounts/{name}",
+            crate::departed::remove_account,
+        ),
+        route(
             Method::GET,
             "/v1/user/accounts/{name}/pins",
             crate::account_pins::pins_of,

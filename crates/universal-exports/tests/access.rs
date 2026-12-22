@@ -31,7 +31,11 @@ struct Account {
 
 /// Accounts, sign-in and the directory over one table.
 #[derive(Default)]
-struct Table(Mutex<BTreeMap<String, Account>>);
+struct Table(
+    Mutex<BTreeMap<String, Account>>,
+    /// Whether the provider answers `remove` with an error, as a directory that is down does.
+    std::sync::atomic::AtomicBool,
+);
 
 impl Table {
     fn with(accounts: &[(&str, &[&str])]) -> Arc<Self> {
@@ -123,6 +127,12 @@ impl Accounts for Table {
     }
 
     fn remove(&self, name: String) -> Result<(), ProviderError> {
+        if self.1.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(ProviderError::new(
+                ai6::guatiao::Status::GUATIAO_ERR_BAD_VALUE,
+                "the directory is down",
+            ));
+        }
         self.0.lock().unwrap().remove(&name);
         Ok(())
     }
@@ -147,6 +157,7 @@ struct Harness {
     registry: FileRegistry,
     provider: Arc<dyn ConfigProvider>,
     table: Arc<Table>,
+    live: Arc<LiveAccess>,
     stop: Option<oneshot::Sender<()>>,
     _dir: tempfile::TempDir,
 }
@@ -223,7 +234,7 @@ async fn serve(
         table.clone(),
         authorizer,
     ))
-    .access_admin(live)
+    .access_admin(live.clone())
     .accounts(table.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -241,6 +252,7 @@ async fn serve(
         registry,
         provider,
         table,
+        live,
         stop: Some(stop),
         _dir: dir,
     }
@@ -997,4 +1009,241 @@ fn coqui_claims(fingerprint: &str) -> ai6::Claims {
         ]),
         ..ai6::Claims::default()
     }
+}
+
+fn pin_of(digit: char) -> String {
+    format!("sha256:{}", digit.to_string().repeat(64))
+}
+
+async fn add_pin(h: &Harness, token: &str, name: &str, digit: char) {
+    let (status, body) = call(
+        h,
+        token,
+        Method::POST,
+        &format!("/v1/user/accounts/{name}/pins"),
+        None,
+        Some(json!({"add": [pin_of(digit)]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+async fn pins_held(h: &Harness, token: &str, name: &str) -> Value {
+    let (status, held) = call(
+        h,
+        token,
+        Method::GET,
+        &format!("/v1/user/accounts/{name}/pins"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{held}");
+    held["pins"].clone()
+}
+
+#[tokio::test]
+async fn removing_an_account_takes_what_signs_in_as_it_and_a_new_one_of_the_name_inherits_nothing()
+{
+    let h = staffed_sql(&["account:boss"], false).await;
+    let acc = login(&h.base, "acc").await;
+    let guest = login(&h.base, "guest").await;
+    add_pin(&h, &acc, "guest", 'a').await;
+    let (before, _) = call(&h, &guest, Method::GET, "/v1/user/accounts", None, None).await;
+    assert_eq!(before, StatusCode::FORBIDDEN, "guest's sign-in stands");
+
+    let (status, removed) = call(
+        &h,
+        &acc,
+        Method::DELETE,
+        "/v1/user/accounts/guest",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["account"], true);
+    let cleared = removed["cleared"].to_string();
+    assert!(cleared.contains("certificate pins"), "{cleared}");
+    assert!(cleared.contains("sign-ins"), "{cleared}");
+    assert!(!h.table.0.lock().unwrap().contains_key("guest"));
+    let (after, _) = call(&h, &guest, Method::GET, "/v1/user/accounts", None, None).await;
+    assert_eq!(after, StatusCode::UNAUTHORIZED, "its sign-in ended");
+    assert_eq!(pins_held(&h, &acc, "guest").await, json!([]));
+
+    // Made again, the name holds nothing of the old account.
+    let (status, made) = call(
+        &h,
+        &acc,
+        Method::PUT,
+        "/v1/user/accounts/guest",
+        None,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(pins_held(&h, &acc, "guest").await, json!([]));
+    assert_eq!(audits(&h, "account.remove").len(), 1);
+    assert_eq!(audits(&h, "account.remove.cleared").len(), 1);
+}
+
+#[tokio::test]
+async fn an_account_that_left_its_directory_leaves_pins_and_a_new_one_of_its_name_is_refused_until_cleared()
+ {
+    let h = staffed_sql(&["account:boss"], false).await;
+    let acc = login(&h.base, "acc").await;
+    add_pin(&h, &acc, "guest", 'a').await;
+    // The account goes from the directory behind the gateway, without AI6 being asked.
+    h.table.remove("guest".to_owned()).unwrap();
+    assert_eq!(pins_held(&h, &acc, "guest").await, json!([pin_of('a')]));
+
+    let (status, refused) = call(
+        &h,
+        &acc,
+        Method::PUT,
+        "/v1/user/accounts/guest",
+        None,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let text = refused.to_string();
+    assert!(
+        text.contains("certificate pins"),
+        "names what is left: {text}"
+    );
+    assert!(text.contains("DELETE"), "and the way to clear it: {text}");
+    assert!(!h.table.0.lock().unwrap().contains_key("guest"), "not made");
+
+    // The explicit clear takes them, though no account is held, and the name is free.
+    let (status, cleared) = call(
+        &h,
+        &acc,
+        Method::DELETE,
+        "/v1/user/accounts/guest",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["account"], false);
+    assert_eq!(cleared["cleared"], json!(["certificate pins"]));
+    let (status, _) = call(
+        &h,
+        &acc,
+        Method::PUT,
+        "/v1/user/accounts/guest",
+        None,
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    // Nothing held and nothing to clear is not found.
+    let (status, _) = call(
+        &h,
+        &acc,
+        Method::DELETE,
+        "/v1/user/accounts/never-was",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_account_made_again_does_not_take_over_an_access_rule_that_names_it() {
+    let h = staffed_sql(&["account:boss"], false).await;
+    let acc = login(&h.base, "acc").await;
+    let path = "/v1/user/accounts/aud";
+    let (status, removed) = call(&h, &acc, Method::DELETE, path, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    let (status, refused) = call(&h, &acc, Method::PUT, path, None, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    let text = refused.to_string();
+    assert!(text.contains("account:aud"), "{text}");
+    assert!(text.contains("(auditor at *)"), "names the rule: {text}");
+    assert!(!h.table.0.lock().unwrap().contains_key("aud"), "not made");
+    assert_eq!(audits(&h, "account.refused").len(), 1);
+
+    // With the rule gone the name is free.
+    let mut policy = staffed();
+    policy.rules.retain(|rule| rule.subject != "account:aud");
+    h.provider
+        .put(
+            ConfigRecord::Access,
+            &ConfigScope::Global,
+            "settings",
+            &policy.to_record(),
+        )
+        .unwrap();
+    h.live.apply(&h.provider.load("").unwrap());
+    let (status, made) = call(&h, &acc, Method::PUT, path, None, Some(json!({}))).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+}
+
+#[tokio::test]
+async fn a_directory_that_does_not_answer_removes_nothing() {
+    let h = staffed_sql(&["account:boss"], false).await;
+    let acc = login(&h.base, "acc").await;
+    let guest = login(&h.base, "guest").await;
+    add_pin(&h, &acc, "guest", 'a').await;
+    h.table.1.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (status, body) = call(
+        &h,
+        &acc,
+        Method::DELETE,
+        "/v1/user/accounts/guest",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(h.table.0.lock().unwrap().contains_key("guest"));
+    assert_eq!(pins_held(&h, &acc, "guest").await, json!([pin_of('a')]));
+    let (still, _) = call(&h, &guest, Method::GET, "/v1/user/accounts", None, None).await;
+    assert_eq!(still, StatusCode::FORBIDDEN, "its sign-in stands");
+}
+
+#[tokio::test]
+async fn removing_an_account_is_guarded_as_changing_it_is() {
+    let h = staffed_sql(&["account:boss"], false).await;
+    let acc = login(&h.base, "acc").await;
+    let aud = login(&h.base, "aud").await;
+    let (status, _) = call(
+        &h,
+        &aud,
+        Method::DELETE,
+        "/v1/user/accounts/guest",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "needs account.manage");
+    let (status, _) = call(
+        &h,
+        &acc,
+        Method::DELETE,
+        "/v1/user/accounts/boss",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "only a chief removes a chief"
+    );
+    let (status, _) = call(
+        &h,
+        &acc,
+        Method::DELETE,
+        "/v1/user/accounts/acc",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "not one's own");
+    assert!(h.table.0.lock().unwrap().contains_key("boss"));
+    assert!(h.table.0.lock().unwrap().contains_key("acc"));
 }

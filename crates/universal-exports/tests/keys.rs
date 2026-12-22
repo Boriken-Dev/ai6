@@ -243,7 +243,6 @@ fn policy(alice_roster: bool) -> ai6::AccessPolicy {
         ("account:alice", "config:cables", "watcher"),
         ("account:admin", "config:accounts", "accountant"),
         ("group:deployers", "config:cables", "watcher"),
-        ("account:robot", "config:cables", "watcher"),
     ];
     if alice_roster {
         rules.push(("account:alice", "config:roster", "rostering"));
@@ -253,6 +252,26 @@ fn policy(alice_roster: bool) -> ai6::AccessPolicy {
     }
     policy.chief = Vec::new();
     policy
+}
+
+/// Lets the account `robot` manage charges, once it is made: an account that a rule names already
+/// is refused.
+fn grant_robot(h: &Harness) {
+    let mut granted = policy(true);
+    granted.rules.push(ai6::RuleDef::new(
+        "account:robot",
+        "config:cables",
+        "watcher",
+    ));
+    h.provider
+        .put(
+            ConfigRecord::Access,
+            &ConfigScope::Global,
+            "settings",
+            &granted.to_record(),
+        )
+        .unwrap();
+    h.live.apply(&h.provider.load("").unwrap());
 }
 
 async fn serve(with_keys: bool) -> Harness {
@@ -427,6 +446,7 @@ async fn people_sign_in_by_password_and_accounts_by_key_each_refused_by_the_othe
     assert_eq!(status, StatusCode::OK, "{made}");
     let key = made["secret"].as_str().unwrap().to_owned();
     assert!(key.starts_with("ck_"));
+    grant_robot(&h);
 
     // The key is the bearer of a request and acts as its account.
     assert_eq!(apply_charge(&h, &key).await, StatusCode::OK);
@@ -466,6 +486,7 @@ async fn removing_the_key_provider_refuses_keys_and_leaves_sign_in_working() {
     )
     .await;
     let key = made["secret"].as_str().unwrap().to_owned();
+    grant_robot(&with);
     assert_eq!(apply_charge(&with, &key).await, StatusCode::OK);
 
     let without = serve(false).await;

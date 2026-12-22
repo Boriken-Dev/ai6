@@ -283,6 +283,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Propose("propose_account_change"),
     ),
     (
+        "DELETE",
+        "/v1/user/accounts/{name}",
+        Cover::Exempt(
+            "removing an account takes what signs in as it with it; an administrator does it in the app",
+        ),
+    ),
+    (
         "GET",
         "/v1/user/accounts/{name}/pins",
         Cover::Tool("account_pins"),

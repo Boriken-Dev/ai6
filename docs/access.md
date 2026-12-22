@@ -991,9 +991,29 @@ the writes answer `409`.
 | `GET /v1/user/access/check?subject=&action=&resource=` | `access.read` at the resource |
 | `GET /v1/user/operations/{op}/access`, `PUT`/`DELETE .../access/roles/{role}`, `PUT .../access/rules` | `access.read` / `access.manage` at the Operation |
 | `GET /v1/user/accounts`, `PUT /v1/user/accounts/{name}`, `POST /v1/user/accounts/{name}/secret` | `account.manage` at `config:accounts`; a `groups` change also `access.manage` at `config:access` |
+| `DELETE /v1/user/accounts/{name}` | `account.manage` at `config:accounts`; removes the account and everything that can sign in or act as it ([removing an account](#removing-an-account)) |
 | `GET`, `POST /v1/user/accounts/{name}/pins` | `account.manage` at `config:accounts` ([certificate pins](#certificate-pins)) |
 
-Accounts are made, disabled and reset, never deleted through the API; a new password is
+### Removing an account
+
+`DELETE /v1/user/accounts/{name}` removes the account from its provider and, in the same act, everything
+that can sign in or act as it: its certificate pins and map entries (kept by account **name**), and, by person
+ID, its second factor, passkeys, sign-ins, personal API keys and Bohío keys. It is audited `account.remove`
+before anything is taken and `account.remove.cleared` with what was taken. A chief's account only a chief
+removes, and nobody removes the account they are signed in as. What only records history stays: the audit log,
+the roster of people seen, conversations and preferences, and grants that name the person (a person the
+directory no longer knows is answered no).
+
+An account that disappears from its directory or file without AI6 being asked leaves its pins under its name,
+and nothing removes them by itself: a directory that does not answer is not an account that is gone. Making an
+account whose name still has pins or map entries is refused (`409`), naming what is left; `DELETE` on that name
+clears them (it answers `404` when nothing is held under it).
+
+Access rules that name the account (`account:NAME`) are policy a person wrote, so removing the account leaves
+them. Making an account a rule still names is refused (`409`), naming each rule, so that the new account does
+not silently hold the earlier one's role: remove the rule, make the account, then grant it what it should have.
+
+Accounts are made, disabled, reset and removed; a new password is
 shown once and is in no audit record or log. `ai6ctl access` and `ai6ctl
 accounts`, the Access page of Outer Office and Moneypenny (`access`, `propose_access_change`,
 `propose_account_change`, always confirmed by the person) reach the same routes with the person's

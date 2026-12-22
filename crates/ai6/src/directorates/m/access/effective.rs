@@ -356,6 +356,30 @@ impl EffectiveAccess {
             && self.chiefs.iter().any(|subject| subject.matches(person))
     }
 
+    /// The rules that name the account `name` (`account:NAME`), global and Operations' own, each as
+    /// a person reads it: an account made under that name holds what they grant. The chief list is
+    /// not among them, since only a chief makes an account it names.
+    pub fn rules_naming_account(&self, name: &str) -> Vec<String> {
+        std::iter::once(&self.global)
+            .chain(self.operations.values())
+            .flat_map(|tier| {
+                let of = match &tier.kind {
+                    TierKind::Operation(operation) => format!(" of Operation {operation}"),
+                    _ => String::new(),
+                };
+                tier.walk
+                    .iter()
+                    .filter(|rule| {
+                        !rule.chief
+                            && matches!(&rule.subject, Subject::Account(named) if named == name)
+                    })
+                    .map(move |rule| {
+                        format!("rule {}{of} ({} at {})", rule.index, rule.shown, rule.scope)
+                    })
+            })
+            .collect()
+    }
+
     /// The chief subjects the host named, which no change through the API removes.
     pub fn host_chiefs(&self) -> &[String] {
         &self.host_chiefs

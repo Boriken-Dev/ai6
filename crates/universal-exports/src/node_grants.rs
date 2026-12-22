@@ -117,7 +117,7 @@ pub struct BohioKeysView {
 /// What signs the grants, answers and keys this gateway writes: the key `AI6_EXPORTS_SECRET_REQUESTER`
 /// names, certified by a root for `host-grants`. Without one nothing is written, because no node would
 /// believe it: whoever can write the Registry can write a document, and only this key makes one count.
-fn sealer_of(gateway: &Gateway) -> Result<SignerSealer, ApiError> {
+pub(crate) fn sealer_of(gateway: &Gateway) -> Result<SignerSealer, ApiError> {
     gateway
         .secret_requester
         .as_ref()

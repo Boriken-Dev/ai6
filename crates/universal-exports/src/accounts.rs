@@ -2,7 +2,7 @@
 //!
 //! The provider is the `unex` record's `accounts`, else the authenticator's provider when it
 //! offers the accounts kind. Every route needs `account.manage` at `config:accounts`; an
-//! account is never deleted through the API, only disabled; a secret is shown once and is
+//! account is removed through `departed`, with everything that signs in as it; a secret is shown once and is
 //! never audited or logged.
 
 use std::sync::Arc;
@@ -218,6 +218,40 @@ pub(crate) async fn put_account(
         return Err(error);
     }
     let creating = existing.is_none();
+    if creating {
+        let left = crate::departed::left_under_name(&gateway, &name).await?;
+        if !left.is_empty() {
+            audit(
+                &gateway,
+                &person,
+                "account.refused",
+                &format!("{name}: left over: {}", left.join(", ")),
+            )
+            .await?;
+            return Err(AdminError::Conflict(format!(
+                "an account named {name} is not made: {} of an earlier account of that name are \
+                 still held. Clear them with DELETE /v1/user/accounts/{name}, then make the account",
+                left.join(" and ")
+            )));
+        }
+        // A rule is policy a person wrote, so no removal takes it: it is named instead.
+        let rules = effective.rules_naming_account(&name);
+        if !rules.is_empty() {
+            audit(
+                &gateway,
+                &person,
+                "account.refused",
+                &format!("{name}: named by access {}", rules.join(", ")),
+            )
+            .await?;
+            return Err(AdminError::Conflict(format!(
+                "an account named {name} is not made: the access policy still names account:{name} \
+                 in {}, and the new account would hold what that grants. Remove it from the access \
+                 policy, make the account, then grant it what it should have",
+                rules.join(" and ")
+            )));
+        }
+    }
     let put = AccountPut {
         name: name.clone(),
         groups: body.groups,
