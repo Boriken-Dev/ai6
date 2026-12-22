@@ -293,6 +293,7 @@ failed is queued again, as the same Mission's next run, while the item still rea
 retake needs no new label. Past the count the item stays failed and one line is journaled; a Mission that
 ended `done` is never retaken this way, and a label added since still reopens a settled item as `reopen`
 says. Each retake is audited as `mission.reopened` and on the timeline with the reason "its Mission failed".
+An operator can retake a failed Mission the count has left failed (`ai6ctl mission retake ID`, or Retake in Outer Office's Mission menu; it needs `mission.create` on the Operation and is audited as `mission.retake` when it is asked and `mission.retaken`, naming the Station, when that Station acts). It is one retake per failed Run, does not count against `retakes`, and is counted and shown apart on the brief ([Missions](missions.md#cancel-retry-retake-resume-and-interrupt)).
 
 Credentials are never configured: a source names the environment variable that holds its
 token (`token_env`), and the Station reads it when it polls. A bare string is shorthand for

@@ -2294,7 +2294,7 @@ every type that implements each family (a blanket impl: nothing to write for it)
 // with their keys in order and written back byte for byte:
 pub struct BriefData { pub trial: Option<Trial> /* "ai6_trial" */, pub asked_at: Option<i64>, pub compartment: Option<String>,
     pub deliverables: Option<Vec<String>>, pub exposure: Option<Vec<String>>, pub follow_up: Option<FollowUp>,
-    pub from_operation: Option<String>, pub loadouts: Option<Vec<String>> /* the catalog loadouts the person who made the Mission asked for, in the order they combine: a request */, pub assigned_loadouts: Option<Vec<String>> /* the charge's assignment, which wins; Some(empty) is none */, pub panel: Option<PanelTarget> /* "mission_review" */, pub retakes: Option<u64>,
+    pub from_operation: Option<String>, pub loadouts: Option<Vec<String>> /* the catalog loadouts the person who made the Mission asked for, in the order they combine: a request */, pub assigned_loadouts: Option<Vec<String>> /* the charge's assignment, which wins; Some(empty) is none */, pub panel: Option<PanelTarget> /* "mission_review" */, pub operator_retakes: Option<OperatorRetakes> /* operator retakes of the failed Mission, apart from `retakes`: { count, last: { run, by, at } } */, pub retakes: Option<u64>,
     pub review: Option<ReviewChoice>, pub sleeper: Option<SleeperOrigin>, pub source: Option<SourceOrigin>,
     pub vetting_review: Option<ReviewTarget>, pub extras: BTreeMap<String, Opaque> /* keys of a brief dropped in by hand, never read */ }
                              // Default; is_empty(); item() -> Option<&str>: the tracker item (its Source's, else the one it follows up)

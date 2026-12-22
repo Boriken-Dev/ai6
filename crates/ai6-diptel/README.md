@@ -64,7 +64,7 @@ the same when that operation resumes. An A2A Task ID is external protocol data.
 | `OperationId`, `MissionId`, `RunId`, `ControlId` | Validated identities for project, work unit, provider operation and operator control. |
 | `RunSnapshot`, `LifecycleEvent`, `RunState` | Board state keyed by Operation, Mission and Run. |
 | `TerminalData`, `TerminalDirection`, `TerminalResize` | Bounded binary input/output and terminal geometry. |
-| `ControlAction`, `MissionControl` | An operator control (cancel, retry, resume, interrupt) for the Station holding a Mission. |
+| `ControlAction`, `MissionControl` | An operator control (cancel, retry, resume, interrupt, retake) for the Station holding a Mission. |
 | `lifecycle_frames`, `terminal_frames`, `resize_frames`, `control_frames` | guatiao schema announcement and schema-checked value frames. |
 | `FrameReceiver`, `IncomingFrame` | Schema-checked gateway frame decoding. |
 | `MAX_ID_BYTES`, `MAX_TERMINAL_BYTES`, `MAX_CONTROL_MESSAGE_BYTES` | Protocol bounds applied by constructors. |

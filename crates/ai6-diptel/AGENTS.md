@@ -86,8 +86,8 @@ another.
 ## Operator controls
 
 ```rust
-pub enum ControlAction { Cancel, Retry, Resume, Interrupt }
-// ToValue, FromValue, Schema: "cancel", "retry", "resume", "interrupt"
+pub enum ControlAction { Cancel, Retry, Resume, Interrupt, Drop, Reload, Retake }
+// ToValue, FromValue, Schema: "cancel", "retry", "resume", "interrupt", "drop", "reload", "retake"
 pub fn from_word<T: FromValue>(text: &str) -> Option<T>;   // the vocabulary word `text` spells
 pub fn word_of<T: ToValue>(value: &T) -> String;           // the word that spells `value`
 
@@ -116,7 +116,8 @@ impl MissionControlBuilder {   // Debug, Clone
 A control is what Universal Exports hands the Station holding a Mission. `Cancel` stops
 the live Run and abandons the Mission, `Retry` queues a stalled or finished Mission
 as a new run (optionally for `agent`), `Resume` resumes a parked, blocked or stalled
-Mission (optionally with `message`) and `Interrupt` stops the current turn. `run_id`
+Mission (optionally with `message`), `Interrupt` stops the current turn and `Retake` queues the failed
+Mission of a Source's item again, once per failed Run, at an operator's ask. `run_id`
 names the Run the requester expects to be current. `agent` refuses a
 blank codename, one over `MAX_ID_BYTES` or one with control characters; `message`
 refuses a blank message or one over `MAX_CONTROL_MESSAGE_BYTES` (16 KiB). `Debug`

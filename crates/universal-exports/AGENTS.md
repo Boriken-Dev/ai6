@@ -635,7 +635,7 @@ pub struct ControlStatus {
     pub operation_id: String,
     pub mission_id: String,
     pub run_id: Option<String>,  // Run expected to be current
-    pub action: String,              // "cancel" | "retry" | "resume" | "interrupt"
+    pub action: String,              // "cancel" | "retry" | "resume" | "interrupt" | "retake"
     pub agent: Option<String>,       // a retry's Agent
     pub station_id: String,          // the Station asked to act
     pub status: String,              // "queued" | "delivered" | "applied" | "rejected" | "expired_undelivered" | "expired_unanswered"
@@ -675,7 +675,10 @@ more than 120 seconds becomes `expired`. The idempotency key is scoped to the pe
 Operation and Mission (1-128 bytes, no control characters); the same key with the same
 action, Agent, message and Run returns the first status with `200`, with anything else
 `409`. Every accepted request is audited as `mission.cancel`, `mission.retry`,
-`mission.resume` or `run.interrupt` with the Mission ID as target.
+`mission.retake`, `mission.resume` or `run.interrupt` with the Mission ID as target (the Station
+that acts on a retake writes `mission.retaken`, naming itself). A `retake`
+(the failed Mission of a Source's item, once per failed Run) needs `mission.create`, not
+`mission.control`.
 
 ## Activity timeline
 

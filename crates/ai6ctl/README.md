@@ -86,6 +86,7 @@ ai6ctl held-briefs release source_jira--OPS-12 --operation G
 | `charge wake <SCOPE>` | Asks the charge to run its next turn now (`charge.converse` and the scope's control); says `requested`, `pending` (a wake already waits) or `running` (a turn is under way, so no second one is asked for) |
 | `mission attach <MISSION_ID> [--operation <ID>] [--after <SEQ>] [--connect-timeout <SECONDS>] [--hello-timeout <SECONDS>] [--leave-wait <SECONDS>]` | The same for a Mission's live Run (`mission.control`) |
 | `mission retry <MISSION_ID> [--agent <CODENAME>]` | Queues a stalled or finished Mission again as a new run |
+| `mission retake <MISSION_ID>` | Queues the failed Mission of a Source's item again, once per failed Run (`mission.create`); a second ask is refused naming the first |
 | `mission resume <MISSION_ID> [--message <TEXT>]` | Resumes a parked, blocked or stalled Mission now |
 | `exec <MISSION_ID\|RUN_ID> [--agent <CODENAME>] [--message <TEXT>]` | Executes a Mission or a Run: a Mission starts its next run (`mission retry`); a Run that ran is resumed with its Mission (`mission resume`) |
 | `run interrupt <RUN_ID>` | Stops the Run's current turn; its Mission waits, blocked |

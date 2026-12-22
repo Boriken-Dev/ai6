@@ -121,7 +121,7 @@ record; authorization still comes from the access policy.
 | `AttachGrant`, `AttachMode` | Station/Mission/Run-scoped read or write authorization. |
 | `Attachment`, `AgentInput` | Bounded viewer replay/live stream and queued terminal input or resize. |
 | `GatewayError` | Refusals for auth, scope, bounds, malformed frames and backpressure. |
-| `ControlStatus` | One operator control (cancel, retry, resume, interrupt) and what the Station did with it. |
+| `ControlStatus` | One operator control (cancel, retry, retake, resume, interrupt) and what the Station did with it. |
 | `TimelinePage`, `TimelineItem` | One page of an Operation's correlated, metadata-only activity timeline. |
 | `Gateway::router` | Axum routes for the Station channel, attach token exchange and WebSocket runs. |
 | `Gateway::serve_loopback(port, shutdown)` | Loopback listener with caller-owned graceful shutdown; then flushes Moneypenny's conversation log. |
@@ -174,7 +174,7 @@ All `/v1/station/` paths require the Station bearer credential.
 | `POST` | `/v1/user/operations/{operation_id}/missions/{mission_id}/verify` | Require `mission.verify`; decide a verifying Mission: `done`, `redispatch` (its next run) or `failed`, with a reason. |
 | `GET`, `POST` | `/v1/user/operations/{operation_id}/class-authorizations` | Require `approval.class`; list, or grant as the caller, standing approvals of a kind of step on a target glob for named Agents or roles. |
 | `DELETE` | `/v1/user/operations/{operation_id}/class-authorizations/{id}` | Require `approval.class`; revoke one. |
-| `POST` | `/v1/user/operations/{operation_id}/missions/{mission_id}/actions` | Require `mission.control`; audit and queue a cancel, retry, resume or interrupt for the Station holding the Mission. Body: `{"action":"retry","agent":"008","idempotency_key":"…"}` (`agent` only with `retry`, `message` only with `resume`, optional `run_id`). Returns `202` and a `ControlStatus`, or `200` and the first one for a repeated key. |
+| `POST` | `/v1/user/operations/{operation_id}/missions/{mission_id}/actions` | Require `mission.control` (`mission.create` for a retake); audit and queue a cancel, retry, retake, resume or interrupt for the Station holding the Mission. Body: `{"action":"retry","agent":"008","idempotency_key":"…"}` (`agent` only with `retry`, `message` only with `resume`, optional `run_id`). Returns `202` and a `ControlStatus`, or `200` and the first one for a repeated key. |
 | `GET` | `/v1/user/operations/{operation_id}/missions/{mission_id}/actions/{control_id}` | Require `mission.read`; return the control's status: `queued`, `delivered`, `applied`, `rejected`, `expired_undelivered` (no Station took it) or `expired_unanswered` (a Station took it and never answered), with the Mission state and reason, and when it was delivered (`delivered_at`) and applied (`applied_at`). |
 | `GET` | `/v1/user/audit?operation_id=<id>&action=<prefix>&limit=<n>` | Return up to 500 metadata-only audit records, newest first, subject to `audit.read`. The optional `action` prefix is applied before the Registry selects the newest records. Use `station_id` in place of `operation_id` for a Station. |
 | `GET` | `/v1/user/operations/{operation_id}/timeline?cursor=<c>&mission=<id>&limit=<n>` | Require `audit.read`; return one newest-first page (default 50, at most 200) of the Operation's lifecycle transitions, control outcomes, Cables sent, Sleeper authorizations and audit records, correlated by Station, Mission and Run, with `next_cursor` for the older page. |

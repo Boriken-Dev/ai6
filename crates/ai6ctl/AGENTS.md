@@ -328,6 +328,10 @@ control's status route every `--poll-interval` (0.5 s) until the Station reports
 - `ai6ctl mission retry <MISSION_ID> [--agent <CODENAME>]` queues a stalled or finished
   Mission again as a new run, for `--agent` when given, else for the Agent the roster gives
   it now.
+- `ai6ctl mission retake <MISSION_ID>` posts the `retake` control (needs `mission.create` on the
+  Operation, not `mission.control`): the failed Mission of a Source's item is queued again, once
+  per failed Run. A second ask for the same Run comes back `rejected`, naming who retook it and
+  when, and the command fails. It does not count against the Source's `retakes`.
 - `ai6ctl mission withdraw <MISSION_ID> [--note <TEXT>] [--operation <ID>]` posts
   `POST /v1/user/operations/{operation}/missions/{mission}/withdraw` and prints
   `MISSION STATE REASON`: a Mission whose brief is queued or held is filed as failed with who

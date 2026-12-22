@@ -356,7 +356,7 @@ Moneypenny's conversations do the same: her running harness compacts, or clears 
 conversation's recap, and takes the message again; a conversation that cannot be shortened in its
 harness starts afresh with its recap as before.
 
-## Cancel, retry, resume and interrupt
+## Cancel, retry, retake, resume and interrupt
 
 An operator with `mission.control` on the Operation can act on a Mission without reaching
 its Station:
@@ -365,6 +365,7 @@ its Station:
 | --- | --- | --- |
 | `cancel` | any state | The live Run is interrupted and closed; the Mission is `abandoned` and its safe house is finished with the work kept. A Mission no Station has taken yet is withdrawn instead (below), and one that already ended stays as it is and answers `applied` with its state. |
 | `retry` | stalled, done, failed, blown or abandoned | The Mission is `queued` again as a new run, for `agent` when one is named (configured for the Operation, qualified for the Mission's role and not quarantined), else for the Agent the roster gives it now; it continues in the same safe house. |
+| `retake` | failed, and its item still linked | Needs `mission.create` on the Operation, not `mission.control`. The failed Mission of a Source's item is queued again as its next run, as the Source's own automatic retake does, but at an operator's ask and tied to the failed attempt: one retake per failed Run, so a second ask for the same Run (two people at once, or one request sent twice) is refused, naming the first (who asked, and when). It does not count against the Source's `retakes`, which only its automatic retakes use: operator retakes are counted apart on the brief and survive an automatic one. A Mission no Source queued, one that has not run, or one held by an open green ink decision (when the Operation pauses the lane) is refused with the reason. |
 | `resume` | parked, blocked or stalled | The Mission resumes now on its Run, with `message` sent to the Agent, or a line telling it to carry on: a harness started again does nothing until it reads one. |
 | `interrupt` | working | The Run's current turn stops, however the harness reports that; the Mission waits, `blocked` with reason `interrupted`, until it is resumed. |
 
@@ -381,8 +382,8 @@ curl -f -X POST "$UNEX_URL/v1/user/operations/G/missions/mission-007/actions" \
 A Mission Universal Exports does not know under the Operation in the path (no Run record,
 brief lease, brief in any state or board entry of that Operation), or that any of them puts in
 another Operation, is refused `404`, before anything is audited. Otherwise
-Universal Exports audits the request (`mission.cancel`, `mission.retry`, `mission.resume`,
-`run.interrupt`) and queues the control for the Station holding the Mission's latest
+Universal Exports audits the request (`mission.cancel`, `mission.retry`, `mission.retake`,
+`mission.resume`, `run.interrupt`) and queues the control for the Station holding the Mission's latest
 Run record; failing that, the Station holding its brief's lease; failing that, the
 Headquarters Station. A Station that has gone dark is passed over. That Station is the
 authority: it checks that the Mission is in its book under that Operation, that it still
@@ -408,7 +409,7 @@ reported on the control this way, not in worker health. A cancel does not depend
 
 The queue is kept in the Registry, so a gateway that restarts takes it up where it stood. Repeating a request with the same `idempotency_key` returns the first one.
 
-`ai6ctl mission cancel|retry|resume`, `ai6ctl exec` and `ai6ctl run interrupt` do the same and wait for
+`ai6ctl mission cancel|retry|retake|resume`, `ai6ctl exec` and `ai6ctl run interrupt` do the same and wait for
 the outcome; Outer Office offers them in each Mission card's menu, with the reason any action
 is unavailable. Closing a Run view never sends a control.
 
