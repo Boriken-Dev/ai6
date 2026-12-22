@@ -359,9 +359,9 @@ control's status route every `--poll-interval` (0.5 s) until the Station reports
   to the Operation or without its role).
 - `ai6ctl mission resume <MISSION_ID> [--message <TEXT>]` resumes a parked, blocked or
   stalled Mission now, sending `--message` to the Agent.
-- `ai6ctl charge show <SCOPE>` reads `GET /v1/user/charges/{scope}` and prints `SCOPE AGENT REVISION ROUTE`: the Agent and the roster revision and route (handler, model, pool) of the Run that took its last turn, `-` for what is not recorded.
+- `ai6ctl charge show <SCOPE>` reads `GET /v1/user/charges/{scope}` and prints `SCOPE AGENT REVISION ROUTE`: the Agent and the roster revision and route (handler, model, pool) of the Run that took its last turn, `-` for what is not recorded. Then a line per wake asked for: `WAKE ID waiting|started TURN_AT REASON`.
 - `ai6ctl charge acknowledge <SCOPE>` posts to `/v1/user/charges/{scope}/acknowledge` and prints `CHARGE	ACKNOWLEDGED` and the scope; exit 1 on a refusal.
-- `ai6ctl charge wake <SCOPE>` (also `charges wake`) posts to `/v1/user/charges/{scope}/wake` and prints `CHARGE	WAKE` and `SCOPE<TAB>STATE`, `STATE` being `requested`, `pending` or `running`; exit 1 on a refusal.
+- `ai6ctl charge wake <SCOPE>` (also `charges wake`) posts to `/v1/user/charges/{scope}/wake` and prints `CHARGE	WAKE` and `SCOPE<TAB>STATE`, `STATE` being `requested`, `pending` or `running`; then `TURN running SINCE`, or `BLOCKED REASON` for a wake no Station can take yet. `--wait [--within SECS=60] [--every SECS=2]` looks at the charge until a Station starts the turn and prints it (`CHARGE TURN`, then `SCOPE TURN_AT STATION RUN`). Exit 0: started, or nothing to wait for; 1: refused, or the wake is gone; 3: the time was up.
 - `ai6ctl charge attach <SCOPE> [OPTIONS]` and `ai6ctl mission attach <MISSION_ID> [--operation <ID>] [OPTIONS]`
   (`OPTIONS`: `--after <SEQ>`, `--connect-timeout <SECONDS>`, `--hello-timeout <SECONDS>`, `--leave-wait <SECONDS>`) attach to a live Run through the gateway's `GET /v1/socket/attach` WebSocket: a charge's
   standing Run (`SCOPE` is `m`, `operation:CODENAME` or `station:ID`; needs `charge.converse` on it) or a

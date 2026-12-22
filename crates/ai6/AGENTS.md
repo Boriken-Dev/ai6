@@ -5025,10 +5025,15 @@ pub const TURN_WINDOW_SECS: f64 = 3_600.0;
     pub logbook: Limit /*100*/, pub entry_bytes: Limit /*2 KiB, longer cut*/, pub seen: Limit /*1024*/, pub controls: Limit /*32*/ }
 #[non_exhaustive] pub struct ChargeLogEntry { pub at: f64, pub kind: String, pub text: String, pub agent: Option<String> }   // new(kind, text, at), by(agent): the Agent that took the turn
 #[non_exhaustive] pub struct ChargeControl { pub id: String, pub by: String, pub note: String, pub at: f64,
-    pub restart: bool /* ends the standing Run; the next turn starts fresh with the logbook */ }
+    pub restart: bool /* ends the standing Run; the next turn starts fresh with the logbook */,
+    pub taken_at: Option<f64>, pub taken_by: Option<String>, pub turn_at: Option<f64>,   // written with `running_since`, when the turn it asked for began
+    pub run: Option<String>,   // the Run that turn took, once it ended
+    pub lost_turn_at: Option<f64> /* its first turn's start, when the Station stopped before that turn ended: it waited again, once */ }
+impl ChargeControl { pub fn is_taken(&self) -> bool; }
 #[non_exhaustive] pub struct ChargeRecord { pub scope, pub agent, pub station, pub fence: u64, pub lease_expires: f64,
     pub opened_at: f64, pub provider_id: Option<String>, pub handler: Option<String>, pub last_wake: Option<f64>, pub next_wake: Option<f64>,
     pub turns: Vec<f64>, pub logbook: Vec<ChargeLogEntry>, pub seen: Vec<String>, pub controls: Vec<ChargeControl>,
+    pub taken: Vec<ChargeControl>,   // the controls whose turn is over, newest last, at most `limits.controls`; an older build refuses a record that holds one
     pub failed_turns: u32,   // turns in a row that failed or took no harness; a good turn or an acknowledgement makes it 0 (a good turn with no tool answering, after turns that ended so, does not)
     pub failing: Option<ChargeFailing>,   // while failed_turns > 0: reason (how the last failed turn ended), retry_after (Unix s; the doubling wait), tools_unanswered; absent reads as none
     pub triage: ChargeTriage,   // the triage Agent's Run (agent, provider_id, handler, context_tokens) and turns, kept apart from the charge's
@@ -5037,10 +5042,11 @@ pub const TURN_WINDOW_SECS: f64 = 3_600.0;
 impl ChargeRecord { pub fn turns_since(&self, since: f64) -> usize; }
 #[non_exhaustive] #[derive(Default)] pub struct ChargeUpdate { pub run: Option<Option<(String, String)>>,
     pub last_wake, pub next_wake: Option<Option<f64>>, pub turn_at, pub log: Vec<ChargeLogEntry>, pub seen: Option<Vec<String>>, pub taken_controls: Vec<String>,
+    pub started_controls: Vec<String>, pub untaken_controls: Vec<String>,
     pub turn_failed: Option<bool>, pub running_since: Option<f64>, pub idle: bool,
     pub triage_run: Option<(String, String, String)>, pub triage_turn_at: Option<f64>, pub triage_context_tokens: Option<u64>,
     pub ran_on: Option<RanOn> }
-impl ChargeUpdate { run(handler, id), ran_on(RanOn), forget_run(), woke(at, turn: bool), log(entry), seen(keys), took_controls(ids), turn_ended(failed: bool), running(at), idle(), triage_run(agent, handler, id), triage_turn(at) }
+impl ChargeUpdate { run(handler, id), ran_on(RanOn), forget_run(), woke(at, turn: bool), log(entry), seen(keys), took_controls(ids), started(at, ids) /* running(at), and these are taken */, not_taken(ids) /* no harness ran: they wait again */, turn_ended(failed: bool), running(at), idle(), triage_run(agent, handler, id), triage_turn(at) }
 #[non_exhaustive] pub enum ChargeWake { Requested(ChargeControl), Pending(ChargeControl), Running { since: f64 } }
 #[non_exhaustive] pub enum ChargeError { NotFound, HeldBy(String), Stale, Io(io::Error) }
 pub trait ChargeStore {

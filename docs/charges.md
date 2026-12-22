@@ -290,6 +290,24 @@ shows `running` while a turn is under way. Each ask is audited as `charge.wake`,
 before it is recorded; a person without the control gets `403`, and one who may not see the charge,
 `404`.
 
+The answer, and each wake in the charge's view (`wakes`), carries `blocked` while the wake waits: the first
+of these that is true, as `reason` with what it needs (`WakeBlocked`) and never prose.
+
+| `reason` | Meaning |
+| --- | --- |
+| `no_station` | No Station holds the charge (it has no record). |
+| `lease_lapsed` | A Station held it and its lease lapsed (`station`, `expired_at`). |
+| `agent_cannot_start` | Its Agent cannot start a turn (`why`, `agent`; `retry_after` while a failing charge backs off). |
+| `turns_used` | The hour's turns are used (`used`, `limit`, and `next_at`, when the next turn may start). |
+
+A wake a Station took shows `stage: started` with `taken_at`, `taken_by`, `turn_at` and, once the turn
+ended, `run`. A Station that stops before the turn ended leaves the wake waiting again, once, so an ask is not
+lost with its Station (the logbook says so, as `wake`); if the second turn does not end either, the wake stays
+`started` with that turn and starts no third. `ai6ctl charge wake SCOPE` prints the reason (`BLOCKED`) or the turn under way, and `--wait
+[--within SECS] [--every SECS]` waits for a Station to start it and prints the turn: exit code 0 when the turn
+started, 1 when the wake was refused or vanished, 3 when the time ran out first. `ai6ctl charge show` lists the
+wakes, and the Charges page says the same under each charge.
+
 ### Restart
 
 `POST /v1/user/charges/{scope}/restart`, `ai6ctl charges restart SCOPE` and **Restart** beside **Run
