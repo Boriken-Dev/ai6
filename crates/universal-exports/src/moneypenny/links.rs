@@ -66,21 +66,14 @@ const REFUSED: &str = "moneypenny.own_agent.refused";
 const UNBOUNDED_FRAME: usize = 16 * 1024 * 1024;
 /// What the WebSocket allows beyond the sealed record the link's bound gives.
 const SOCKET_SLACK: usize = 4096;
-/// Intervals of silence after which a quiet link is closed.
-const IDLE_MISSES: u32 = 3;
-/// How often a running link asks again whether its link and person still stand.
-const RECHECK: Duration = Duration::from_secs(1);
 /// How long a refused code's stream has to tell the relay why before the link is closed.
 const REFUSAL_GRACE: Duration = Duration::from_millis(500);
 /// How often a running link looks at its own state.
 const WATCH: Duration = Duration::from_millis(50);
 /// How often an attached `acp/1` stream polls for outgoing/incoming JSON-RPC messages.
 const STREAM_POLL: Duration = Duration::from_millis(25);
-/// Messages each way an attachment queues; an agent that fills its queue is cut off, a
-/// conversation that fills its own waits.
-const STREAM_QUEUE: usize = 256;
-/// How long an outbound message waits on a full stream queue before giving up.
-const STREAM_SEND_LIMIT: Duration = Duration::from_secs(30);
+/// The queue of a link whose `stream_queue` is `none`: the channel's own ceiling is far above it.
+const UNBOUNDED_QUEUE: usize = u32::MAX as usize;
 /// A link is not touched in the Registry more often than this, in seconds.
 const TOUCH_WITHIN: f64 = 60.0;
 
@@ -124,12 +117,24 @@ struct Conn {
     /// The place it holds while its key has no link.
     place: Mutex<Option<UnlinkedPlace>>,
     /// The attached conversation's ACP line channel on `acp/1`.
+    /// Messages each way the attachment queues (`stream_queue`).
+    stream_queue: usize,
+    /// How long an outbound message waits on a full queue (`send_wait`).
+    send_wait: Duration,
     attached: Mutex<Option<StreamAttachment>>,
 }
 
 impl Conn {
-    fn new(started: Instant) -> Self {
+    fn new(started: Instant, settings: &AssistantOwnAgentLimits) -> Self {
         Self {
+            stream_queue: settings
+                .stream_queue
+                .get()
+                .map_or(UNBOUNDED_QUEUE, |queue| {
+                    usize::try_from(queue)
+                        .map_or(UNBOUNDED_QUEUE, |queue| queue.min(UNBOUNDED_QUEUE))
+                }),
+            send_wait: settings.send_wait.0,
             started,
             proved: Instant::now(),
             closing: AtomicBool::new(false),
@@ -457,9 +462,10 @@ impl Links {
             }
             conn
         };
-        let (outgoing_tx, outgoing_rx) = futures::channel::mpsc::channel::<String>(STREAM_QUEUE);
+        let (outgoing_tx, outgoing_rx) =
+            futures::channel::mpsc::channel::<String>(conn.stream_queue);
         let (incoming_tx, incoming_rx) =
-            futures::channel::mpsc::channel::<std::io::Result<String>>(STREAM_QUEUE);
+            futures::channel::mpsc::channel::<std::io::Result<String>>(conn.stream_queue);
         {
             let mut slot = conn.attached.lock().unwrap_or_else(PoisonError::into_inner);
             if slot.as_ref().is_some_and(|held| !held.incoming.is_closed()) {
@@ -889,8 +895,13 @@ fn handle(
     hold(stream, conn);
 }
 
+/// Intervals of silence after which a quiet link is closed (`idle_misses`).
+fn idle_misses(settings: &AssistantOwnAgentLimits) -> u32 {
+    u32::try_from(settings.idle_misses.or_max()).unwrap_or(u32::MAX)
+}
+
 fn deliver_stream(stream: &dyn LinkStream, bytes: &[u8], conn: &Conn) -> bool {
-    let deadline = Instant::now() + STREAM_SEND_LIMIT;
+    let deadline = Instant::now() + conn.send_wait;
     loop {
         if conn.closed() {
             return false;
@@ -1036,7 +1047,7 @@ fn run(channel: &SocketChannel, context: &Arc<Context>, proving: SocketPlace, st
     };
     drop(proving);
     let peer = established.peer.to_string();
-    let conn = Arc::new(Conn::new(started));
+    let conn = Arc::new(Conn::new(started, &context.settings));
     let sealed = Sealed::new(channel, established.session).with_check({
         let conn = conn.clone();
         move || !conn.closed()
@@ -1093,7 +1104,7 @@ fn run(channel: &SocketChannel, context: &Arc<Context>, proving: SocketPlace, st
     options.limits.max_frame = options.limits.max_frame.min(max_message);
     options.limits.max_streams = 4;
     options.limits.max_per_protocol = 2;
-    options.limits.heartbeat = Some(Heartbeat::new(settings.idle_ping.0, IDLE_MISSES));
+    options.limits.heartbeat = Some(Heartbeat::new(settings.idle_ping.0, idle_misses(settings)));
     let host = Host {
         store: &store,
         services: &services,
@@ -1164,6 +1175,7 @@ fn watch(
 ) {
     let hello_within = context.settings.hello_timeout.0;
     let code_within = context.settings.code_timeout.0;
+    let recheck = context.settings.recheck.0;
     let mut checked = Instant::now();
     let mut refused_since: Option<Instant> = None;
     while matches!(mux.link_state(), LinkState::Up) {
@@ -1185,11 +1197,11 @@ fn watch(
         // The refusal reaches the relay before the link is closed on it.
         let refused = refused_since.is_some_and(|at| at.elapsed() >= REFUSAL_GRACE);
         let lapsed = linked
-            && checked.elapsed() >= RECHECK
+            && checked.elapsed() >= recheck
             && conn.link().is_some_and(|link| {
                 !context.still_standing(&link.link_id, conn.tools.load(Ordering::SeqCst))
             });
-        if linked && checked.elapsed() >= RECHECK {
+        if linked && checked.elapsed() >= recheck {
             checked = Instant::now();
         }
         if conn.closed() || late || refused || lapsed {
@@ -1797,5 +1809,60 @@ mod key_file {
         }
         let again = Links::open(&path).unwrap();
         assert_eq!(again.peer_id(), made.peer_id());
+    }
+}
+
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+
+    #[test]
+    fn a_connection_takes_its_queue_and_send_wait_from_the_settings() {
+        let defaults = Conn::new(Instant::now(), &AssistantOwnAgentLimits::default());
+        assert_eq!(defaults.stream_queue, 256);
+        assert_eq!(defaults.send_wait, Duration::from_secs(30));
+        let mut settings = AssistantOwnAgentLimits::default();
+        settings.stream_queue = ai6::Limit::at(2);
+        settings.send_wait = ai6::Seconds::new(3);
+        let conn = Conn::new(Instant::now(), &settings);
+        assert_eq!(conn.stream_queue, 2);
+        assert_eq!(conn.send_wait, Duration::from_secs(3));
+        settings.stream_queue = ai6::Limit::UNBOUNDED;
+        assert_eq!(
+            Conn::new(Instant::now(), &settings).stream_queue,
+            UNBOUNDED_QUEUE
+        );
+    }
+
+    #[test]
+    fn an_attachment_queues_as_many_messages_as_the_setting_says() {
+        let directory = tempfile::tempdir().unwrap();
+        let links = Links::open(&directory.path().join("identity")).unwrap();
+        let mut settings = AssistantOwnAgentLimits::default();
+        settings.stream_queue = ai6::Limit::at(2);
+        let conn = Arc::new(Conn::new(Instant::now(), &settings));
+        conn.tools.store(true, Ordering::SeqCst);
+        links
+            .live
+            .lock()
+            .unwrap()
+            .insert("l-1".to_owned(), conn.clone());
+        let attached = links.attach("l-1").unwrap();
+        let mut sender = attached.outgoing;
+        let mut sent = 0;
+        while sender.try_send("m".to_owned()).is_ok() {
+            sent += 1;
+            assert!(sent < 100, "the queue never filled");
+        }
+        // A bounded channel takes its buffer and one more for the sender.
+        assert_eq!(sent, 3);
+    }
+
+    #[test]
+    fn the_heartbeat_closes_a_link_after_idle_misses() {
+        assert_eq!(idle_misses(&AssistantOwnAgentLimits::default()), 3);
+        let mut settings = AssistantOwnAgentLimits::default();
+        settings.idle_misses = ai6::Limit::at(7);
+        assert_eq!(idle_misses(&settings), 7);
     }
 }

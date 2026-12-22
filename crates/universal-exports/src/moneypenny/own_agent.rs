@@ -40,10 +40,12 @@ use crate::{Gateway, Person, resolve_signed_in};
 
 const LOST_LINK_NOTICE: &str = "Your agent is not connected.";
 const BUSY_LINK_NOTICE: &str = "Your agent is busy in another conversation.";
-/// Tool calls of one turn remembered by ID, and commands taken from one announcement: what an
-/// agent says is bounded, whatever it sends.
-const SEEN_TOOLS_MOST: usize = 1024;
-const COMMANDS_MOST: usize = 256;
+/// The tool calls of one turn that got a card, by ID, and how many a limit left without one.
+#[derive(Default)]
+struct SeenTools {
+    ids: HashSet<String>,
+    left_out: u64,
+}
 
 mod wire;
 
@@ -680,7 +682,7 @@ async fn run_worker(
     let turn_req = Arc::clone(&turn);
     let session_notif = Arc::clone(&session);
     let turn_notif = Arc::clone(&turn);
-    let seen_tools: Arc<std::sync::Mutex<HashSet<String>>> = Arc::default();
+    let seen_tools: Arc<std::sync::Mutex<SeenTools>> = Arc::default();
 
     let ast_req = Arc::clone(&assistant);
     let conv_req = conversation_id.clone();
@@ -810,7 +812,7 @@ async fn drive_session(
     mcp_url: &str,
     mcp_token: &str,
     suppress_replay: &AtomicBool,
-    seen_tools: &std::sync::Mutex<HashSet<String>>,
+    seen_tools: &std::sync::Mutex<SeenTools>,
     session: &std::sync::Mutex<Option<String>>,
     turn: &AtomicBool,
     cx: ConnectionTo<agent_client_protocol::Agent>,
@@ -981,10 +983,9 @@ async fn drive_session(
                     }
                     break;
                 }
-                seen_tools
+                *seen_tools
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clear();
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = SeenTools::default();
                 let include_seed = {
                     let mut desk = assistant.desk();
                     let Some(conv) = desk.store.conversations.get_mut(conversation_id) else {
@@ -1441,7 +1442,7 @@ fn handle_session_update(
     update: &OpaqueJson,
     suppress: bool,
     in_turn: bool,
-    seen_tools: &std::sync::Mutex<HashSet<String>>,
+    seen_tools: &std::sync::Mutex<SeenTools>,
 ) {
     let kind: UpdateKind = wire::object(update).unwrap_or_default();
     let kind = kind.session_update.unwrap_or_default();
@@ -1471,12 +1472,39 @@ fn handle_session_update(
             let Some(title) = call.title.filter(|t| !t.trim().is_empty()) else {
                 return;
             };
-            let fresh = {
+            let most = cfg.own_agent.tool_cards_per_turn.or_max();
+            let (fresh, first_left_out) = {
                 let mut seen = seen_tools
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                call_id.is_empty() || (seen.len() < SEEN_TOOLS_MOST && seen.insert(call_id))
+                if call_id.is_empty() {
+                    (true, false)
+                } else if seen.ids.contains(&call_id) {
+                    (false, false)
+                } else if seen.ids.len() < most {
+                    seen.ids.insert(call_id);
+                    (true, false)
+                } else {
+                    seen.left_out += 1;
+                    (false, seen.left_out == 1)
+                }
             };
+            if first_left_out {
+                let mut desk = assistant.desk();
+                if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
+                    conv.push(
+                        Entry {
+                            role: Role::Notice,
+                            text: format!(
+                                "This turn called more tools than the {most} that get a card; the rest are not shown."
+                            ),
+                            at: now(),
+                            data: None,
+                        },
+                        bounds,
+                    );
+                }
+            }
             if fresh {
                 let mut desk = assistant.desk();
                 if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
@@ -1517,9 +1545,12 @@ fn handle_session_update(
             let announced_commands: CommandsUpdate = wire::object(update).unwrap_or_default();
             if let Some(cmds) = announced_commands.available_commands {
                 let mut event = AssistantEvent::new(AssistantEventKind::Commands, None);
+                let commands_most = cfg.own_agent.commands.or_max();
+                event.truncated =
+                    u64::try_from(cmds.len().saturating_sub(commands_most)).unwrap_or(u64::MAX);
                 event.commands = cmds
                     .iter()
-                    .take(COMMANDS_MOST)
+                    .take(commands_most)
                     .filter_map(|cmd| {
                         let cmd: wire::Command = wire::object(cmd).unwrap_or_default();
                         Some(ai6::AssistantCommand {
@@ -1533,6 +1564,7 @@ fn handle_session_update(
                 let mut desk = assistant.desk();
                 if let Some(conv) = desk.store.conversations.get_mut(conversation_id) {
                     conv.commands = commands;
+                    conv.commands_left_out = event.truncated;
                 }
             }
         }
@@ -1782,4 +1814,99 @@ fn pick_option(options: &[AskedOption], wanted_kinds: &[&str]) -> Option<String>
 
 fn select_outcome(option_id: Option<&str>) -> PermissionReply {
     PermissionReply::selecting(option_id)
+}
+#[cfg(test)]
+mod limits_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn assistant_with(table: serde_json::Value) -> (Assistant, String) {
+        let limits: ai6::AssistantOwnAgentLimits = ai6::read_definition(&table).unwrap();
+        let config = AssistantConfig::default().own_agent_limits(limits).unwrap();
+        let assistant = Assistant::new(config);
+        let id = "c-1".to_owned();
+        assistant.desk().store.conversations.insert(
+            id.clone(),
+            super::super::store::Conversation::new(id.clone(), "p".into(), "t".into(), 1.0, 256),
+        );
+        (assistant, id)
+    }
+
+    fn update(value: serde_json::Value) -> OpaqueJson {
+        OpaqueJson::capture(value).unwrap()
+    }
+
+    #[test]
+    fn tool_cards_per_turn_bounds_the_cards_and_the_turn_says_so() {
+        let (assistant, id) = assistant_with(json!({"tool_cards_per_turn": 2}));
+        let seen = std::sync::Mutex::new(SeenTools::default());
+        for call in ["a", "b", "c", "d"] {
+            let tool = update(json!({
+                "sessionUpdate": "tool_call", "toolCallId": call, "title": format!("Run {call}")
+            }));
+            handle_session_update(&assistant, &id, &tool, false, true, &seen);
+        }
+        let desk = assistant.desk();
+        let conversation = &desk.store.conversations[&id];
+        let shown: String = conversation
+            .entries
+            .iter()
+            .filter(|entry| entry.role == Role::Tools)
+            .map(|entry| entry.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let notices: Vec<&str> = conversation
+            .entries
+            .iter()
+            .filter(|entry| entry.role == Role::Notice)
+            .map(|entry| entry.text.as_str())
+            .collect();
+        assert!(
+            shown.contains("Run a") && shown.contains("Run b"),
+            "{shown}"
+        );
+        assert!(
+            !shown.contains("Run c") && !shown.contains("Run d"),
+            "{shown}"
+        );
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].contains('2'), "{notices:?}");
+        assert_eq!(seen.lock().unwrap().left_out, 2);
+    }
+
+    #[test]
+    fn commands_keeps_the_most_and_says_how_many_were_left_out() {
+        let (assistant, id) = assistant_with(json!({"commands": 2}));
+        let seen = std::sync::Mutex::new(SeenTools::default());
+        let names = ["one", "two", "three", "four", "five"];
+        let commands: Vec<_> = names
+            .iter()
+            .map(|name| json!({"name": name, "description": "d"}))
+            .collect();
+        let announced = update(json!({
+            "sessionUpdate": "available_commands_update", "availableCommands": commands
+        }));
+        handle_session_update(&assistant, &id, &announced, false, true, &seen);
+        let desk = assistant.desk();
+        let conversation = &desk.store.conversations[&id];
+        assert_eq!(conversation.commands.len(), 2);
+        assert_eq!(conversation.commands_left_out, 3);
+    }
+
+    #[test]
+    fn the_default_limits_keep_what_an_agent_sends_as_before() {
+        let (assistant, id) = assistant_with(json!({}));
+        let seen = std::sync::Mutex::new(SeenTools::default());
+        let commands: Vec<_> = (0..300)
+            .map(|n| json!({"name": format!("c{n}"), "description": "d"}))
+            .collect();
+        let announced = update(json!({
+            "sessionUpdate": "available_commands_update", "availableCommands": commands
+        }));
+        handle_session_update(&assistant, &id, &announced, false, true, &seen);
+        let desk = assistant.desk();
+        let conversation = &desk.store.conversations[&id];
+        assert_eq!(conversation.commands.len(), 256);
+        assert_eq!(conversation.commands_left_out, 44);
+    }
 }

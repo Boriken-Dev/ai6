@@ -319,6 +319,8 @@ pub(crate) struct Conversation {
     pub(crate) spent_micro_usd: u64,
     /// The commands the harness last announced.
     pub(crate) commands: Vec<ai6::AssistantCommand>,
+    /// How many commands of the last announcement a limit left out.
+    pub(crate) commands_left_out: u64,
     /// Where the conversation runs (`Pool` or `OwnAgent`).
     pub(crate) runner: Runner,
     /// Permission handling mode for `OwnAgent` runs.
@@ -412,6 +414,7 @@ impl Conversation {
             spent_tokens: 0,
             spent_micro_usd: 0,
             commands: Vec::new(),
+            commands_left_out: 0,
             runner: Runner::Pool,
             permission_mode: PermissionMode::Manual,
             agent_options: AgentOptions::default(),

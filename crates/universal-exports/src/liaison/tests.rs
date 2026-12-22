@@ -158,6 +158,10 @@ impl World {
     }
 
     fn with_peers(extra: Vec<LiaisonPeer>) -> Self {
+        Self::with_limits(extra, ai6::UnexLimits::default())
+    }
+
+    fn with_limits(extra: Vec<LiaisonPeer>, unex: ai6::UnexLimits) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(directory.path().join("registry"));
         registry
@@ -215,7 +219,8 @@ impl World {
                 Duration::from_secs(30),
                 Duration::from_secs(30),
             )
-            .unwrap(),
+            .unwrap()
+            .unex_limits(unex),
             Arc::new(registry.clone()),
         )
         .access_providers(AccessProviders::new(
@@ -1974,4 +1979,31 @@ async fn ha_liaison_a_gateway_with_another_relay_key_carries_nothing_and_the_cab
         assert_eq!(site.sent_to_peer(), 1, "{name}: once");
         assert!(odd.relay().key_fault().is_some(), "{name}");
     }
+}
+
+#[test]
+fn a_page_of_a_peers_tasks_follows_the_liaison_page_and_max_page_settings() {
+    let mut unex = ai6::UnexLimits::default();
+    unex.liaison.page = ai6::Limit::at(2);
+    unex.liaison.max_page = ai6::Limit::at(3);
+    let world = World::with_limits(Vec::new(), unex);
+    world
+        .over_link(&world.acme, |mux| {
+            let client = client(mux);
+            for n in 1..=5 {
+                let request = at_once(to(Some("agent:G/007"), &format!("m-{n}"), "mine"));
+                client.send_message(&request).unwrap();
+            }
+            let plain = client.list_tasks(&ListTasksRequest::default()).unwrap();
+            assert_eq!(plain.tasks.len(), 2, "the page the request did not name");
+            assert_ne!(plain.next_page_token, "");
+            let asked = ListTasksRequest {
+                page_size: Some(50),
+                ..ListTasksRequest::default()
+            };
+            let wide = client.list_tasks(&asked).unwrap();
+            assert_eq!(wide.tasks.len(), 3, "no page is longer than max_page");
+            assert_eq!(wide.total_size, 5);
+        })
+        .unwrap();
 }

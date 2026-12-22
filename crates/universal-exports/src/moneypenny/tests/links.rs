@@ -1546,3 +1546,28 @@ async fn a_key_closed_late_is_counted_a_refusal_against_its_address() {
     assert!(!audits(&served, "moneypenny.own_agent.refused").is_empty());
     silent.finished().await;
 }
+
+#[tokio::test]
+async fn a_lost_action_ends_a_running_link_at_the_next_recheck() {
+    for (recheck, ends) in [(0.2, true), (600.0, false)] {
+        let served = served(own_agent_config(json!({"recheck": recheck}))).await;
+        let (code, gateway) = new_code(&served, &served.operator).await;
+        let mut relay = Relay::new();
+        relay.dial(&served, &gateway, hello(&code, "laptop"));
+        bound_link(&served, &relay, "operator-007").await;
+        served
+            .denied
+            .lock()
+            .unwrap()
+            .push("assistant.own_agent@operator-007".to_owned());
+        if ends {
+            until("the link to end at its recheck", || relay.ended()).await;
+        } else {
+            tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+            assert!(!relay.ended(), "a recheck of 600 s has not come yet");
+        }
+        served.denied.lock().unwrap().clear();
+        relay.leave();
+        relay.finished().await;
+    }
+}

@@ -121,6 +121,7 @@ pub struct AssistantConfig {
     cable_body_bytes: Limit,
     cable_default_ttl: Seconds,
     route_text_bytes: usize,
+    timeline: ai6::UnexTimelineLimits,
     views: views::ViewLimits,
 }
 
@@ -136,6 +137,7 @@ impl Default for AssistantConfig {
             cable_body_bytes,
             cable_default_ttl,
             route_text_bytes: routes::DEFAULT_TEXT_BYTES,
+            timeline: ai6::UnexTimelineLimits::default(),
             views: views::ViewLimits::default(),
         }
     }
@@ -185,9 +187,19 @@ impl AssistantConfig {
         self
     }
 
+    /// The page sizes the timeline and audit tools ask for at most (`[timeline] max_page` and
+    /// `max_audit_page`), so a tool's page is the one the route answers.
+    #[must_use]
+    pub fn timeline_limits(mut self, limits: ai6::UnexTimelineLimits) -> Self {
+        self.timeline = limits;
+        self
+    }
+
     pub(crate) fn route_limits(&self) -> routes::Limits {
         routes::Limits {
             text_bytes: self.route_text_bytes,
+            timeline_page: self.timeline.max_page.or_max(),
+            audit_page: self.timeline.max_audit_page.or_max(),
         }
     }
 
@@ -1750,7 +1762,8 @@ impl Assistant {
                         )
                     }
                     AssistantEventKind::Commands => {
-                        conversation.commands = announced(event, &self.config())
+                        conversation.commands = announced(event, &self.config());
+                        conversation.commands_left_out = event.truncated;
                     }
                     _ => apply_event(conversation, event, max_entries),
                 }

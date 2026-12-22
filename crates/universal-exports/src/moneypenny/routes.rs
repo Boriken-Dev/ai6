@@ -31,12 +31,18 @@ pub(crate) const DEFAULT_TEXT_BYTES: usize = 128;
 pub(crate) struct Limits {
     /// The longest `text` filter, in bytes.
     pub(crate) text_bytes: usize,
+    /// The most timeline items a tool asks of one page (`[timeline] max_page`).
+    pub(crate) timeline_page: usize,
+    /// The most audit records a tool asks of one page (`[timeline] max_audit_page`).
+    pub(crate) audit_page: usize,
 }
 
 impl Default for Limits {
     fn default() -> Self {
         Self {
             text_bytes: DEFAULT_TEXT_BYTES,
+            timeline_page: 200,
+            audit_page: 500,
         }
     }
 }
@@ -1632,9 +1638,25 @@ mod tests {
             Route::from_json(&route, Limits::default()).unwrap_err(),
             "text is 1 to 128 bytes without control or invisible characters"
         );
-        assert!(Route::from_json(&route, Limits { text_bytes: 200 }).is_ok());
+        assert!(
+            Route::from_json(
+                &route,
+                Limits {
+                    text_bytes: 200,
+                    ..Limits::default()
+                }
+            )
+            .is_ok()
+        );
         assert_eq!(
-            Route::parse_uri("app:/missions?text=abcde", Limits { text_bytes: 4 }).unwrap_err(),
+            Route::parse_uri(
+                "app:/missions?text=abcde",
+                Limits {
+                    text_bytes: 4,
+                    ..Limits::default()
+                }
+            )
+            .unwrap_err(),
             "text is 1 to 4 bytes without control or invisible characters"
         );
     }

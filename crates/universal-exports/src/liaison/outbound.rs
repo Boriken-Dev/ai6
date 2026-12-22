@@ -22,9 +22,6 @@ use super::{Liaison, LiaisonPeer, now};
 use crate::relay::{Relay, RelayError};
 use crate::run_share::digest;
 
-/// The time a dial and its proof have.
-const DIAL_WAIT: Duration = Duration::from_secs(10);
-
 /// How many times the answer to a Cable is tried again, a poll apart, when it could not be written.
 const ANSWER_RETRIES: u32 = 30;
 
@@ -186,6 +183,18 @@ impl Outbound {
         self.linked.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Seconds the other end of a link has to prove itself (`[liaison] proof_wait`).
+    pub(super) fn proof_wait(&self) -> Duration {
+        self.liaison
+            .inner
+            .gateway
+            .config
+            .unex()
+            .liaison
+            .proof_wait
+            .0
+    }
+
     /// The relay of the Registry other gateways share, when this gateway holds the key that
     /// seals what it keeps there; a gateway without one carries for itself alone.
     fn site(&self) -> Option<Arc<Relay>> {
@@ -256,6 +265,7 @@ impl Outbound {
         }
         let left = (delivery.expires_at - now()).max(0.0);
         let own = relay.instance().to_owned();
+        let dial_wait = self.liaison.inner.gateway.config.unex().liaison.dial_wait.0;
         let mut asked = Asked::default();
         for _ in 0..CLAIM_TRIES {
             let mut won = false;
@@ -266,7 +276,7 @@ impl Outbound {
                 }
                 serde_json::to_string(&CarryDoc {
                     gateway: own.clone(),
-                    expires: at + DIAL_WAIT.as_secs_f64() + left,
+                    expires: at + dial_wait.as_secs_f64() + left,
                 })
                 .map(FactorChange::Put)
                 .map_err(std::io::Error::other)
@@ -401,6 +411,7 @@ impl Outbound {
     }
 
     fn dial(&self, peer: &LiaisonPeer, waiting: Vec<CableDelivery>) -> Result<(), String> {
+        let dial_wait = self.liaison.inner.gateway.config.unex().liaison.dial_wait.0;
         let url = peer.url.as_ref().ok_or("no url")?;
         let server = peer
             .id
@@ -420,13 +431,13 @@ impl Outbound {
         }
         let mut dialer = dialer.build().map_err(|error| error.to_string())?;
         let channel = dialer
-            .dial(Kind::WebSocket, url, DIAL_WAIT)
+            .dial(Kind::WebSocket, url, dial_wait)
             .map_err(|error| error.to_string())?;
         let limits = Limits::default();
         let established = prove_out(
             &proof,
             &channel,
-            DIAL_WAIT,
+            dial_wait,
             proof.method().record_length(limits.max_message),
         )
         .map_err(|error| error.to_string())?;

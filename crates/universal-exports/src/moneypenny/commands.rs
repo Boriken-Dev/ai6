@@ -69,6 +69,9 @@ pub(crate) struct CommandsQuery {
 #[derive(Debug, Serialize)]
 pub(crate) struct CommandsReply {
     commands: Vec<Command>,
+    /// How many commands of the harness's announcement a limit left out; absent when none.
+    #[serde(skip_serializing_if = "is_zero")]
+    truncated: u64,
 }
 
 /// One command the composer offers after `/`.
@@ -122,12 +125,16 @@ pub(crate) async fn list(
                 }),
         );
     }
+    let mut truncated = 0;
     if let Some(id) = query.conversation.as_deref() {
         let announced: Vec<AssistantCommand> = {
             let mut desk = assistant.desk();
             desk.store
                 .owned(id, &person.id)
-                .map(|conversation| conversation.commands.clone())
+                .map(|conversation| {
+                    truncated = conversation.commands_left_out;
+                    conversation.commands.clone()
+                })
                 .ok_or_else(ApiError::not_found)?
         };
         for announced in announced {
@@ -141,7 +148,14 @@ pub(crate) async fn list(
             }
         }
     }
-    Ok(Json(CommandsReply { commands }))
+    Ok(Json(CommandsReply {
+        commands,
+        truncated,
+    }))
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 fn command(

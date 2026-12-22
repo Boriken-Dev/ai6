@@ -1008,7 +1008,12 @@ impl Liaison {
         peer: &LiaisonPeer,
         request: &ListTasksRequest,
     ) -> Result<ListTasksResponse, A2aError> {
-        let size = request.page_size.unwrap_or(50).clamp(1, 100);
+        let limits = self.inner.gateway.config.unex();
+        let most = limits.liaison.max_page.or_max();
+        let size = request
+            .page_size
+            .unwrap_or_else(|| limits.liaison.page.or_max().try_into().unwrap_or(u32::MAX))
+            .clamp(1, most.try_into().unwrap_or(u32::MAX));
         let start = match request.page_token.as_deref() {
             None | Some("") => 0,
             Some(token) => token

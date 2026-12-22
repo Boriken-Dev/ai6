@@ -727,7 +727,10 @@ static READ_TOOLS: &[ReadTool] = &[
                 query.push(format!("action={}", encode(action)));
             }
             if let Some(limit) = input.limit.map(|limit| limit.0) {
-                query.push(format!("limit={}", limit.clamp(1, 500)));
+                query.push(format!(
+                    "limit={}",
+                    limit.clamp(1, u64::try_from(limits.audit_page).unwrap_or(u64::MAX))
+                ));
             }
             if let Some(before) = &input.before {
                 query.push(format!("before={}", encode(before)));
@@ -1257,7 +1260,7 @@ static READ_TOOLS: &[ReadTool] = &[
         "An Operation's activity, newest first: lifecycle changes, controls, \
                       Cables, Sleepers and audit; optionally one Mission's. Needs audit.read.",
         TimelineArgs,
-        |input, _| {
+        |input, limits| {
             let operation = checked_id(&input.operation_id, "operation_id")?;
             let mut query = Vec::new();
             if let Some(mission) = checked_optional_id(input.mission_id.as_deref(), "mission_id")? {
@@ -1267,7 +1270,10 @@ static READ_TOOLS: &[ReadTool] = &[
                 query.push(format!("cursor={}", encode(cursor)));
             }
             if let Some(limit) = input.limit.map(|limit| limit.0) {
-                query.push(format!("limit={}", limit.clamp(1, 200)));
+                query.push(format!(
+                    "limit={}",
+                    limit.clamp(1, u64::try_from(limits.timeline_page).unwrap_or(u64::MAX))
+                ));
             }
             let query = if query.is_empty() {
                 String::new()
@@ -1578,6 +1584,32 @@ pub(crate) async fn run(gateway: &Gateway, bearer: &str, call: &ToolCall) -> Out
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The query a tool's page request is sent with, under `limits`.
+    fn page_query(name: &str, input: serde_json::Value, limits: routes::Limits) -> String {
+        let tool = read_tools().iter().find(|tool| tool.name == name).unwrap();
+        let call = coqui_acp_api::mcp::ToolCall::raw(name, serde_json::from_value(input).unwrap());
+        match tool.prepare(&call, limits).unwrap().plan {
+            Plan::Read(mut calls) => calls.remove(0).1.path,
+            Plan::Guide(_) => panic!("a read"),
+        }
+    }
+
+    #[test]
+    fn a_page_a_tool_asks_for_is_answered_up_to_the_timeline_settings() {
+        let timeline = serde_json::json!({"operation_id": "G", "limit": 300});
+        let audit = serde_json::json!({"operation_id": "G", "limit": 700});
+        let defaults = routes::Limits::default();
+        assert!(page_query("timeline", timeline.clone(), defaults).ends_with("limit=200"));
+        assert!(page_query("audit", audit.clone(), defaults).ends_with("limit=500"));
+        let raised = routes::Limits {
+            timeline_page: 300,
+            audit_page: 700,
+            ..defaults
+        };
+        assert!(page_query("timeline", timeline, raised).ends_with("limit=300"));
+        assert!(page_query("audit", audit, raised).ends_with("limit=700"));
+    }
 
     #[test]
     fn tools_are_sorted_and_their_schemas_are_strict() {

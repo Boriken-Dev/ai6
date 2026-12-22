@@ -20,9 +20,6 @@ use coqui_transport_web::websocket::{Frames, Listener, ServerTls};
 use super::outbound::Outbound;
 use super::{Liaison, LiaisonConfig, LiaisonError};
 
-/// The time a dialer has to finish its proof.
-const PROOF_WAIT: Duration = Duration::from_secs(10);
-
 /// How often the accept loop looks at whether it should stop.
 const ACCEPT_POLL: Duration = Duration::from_millis(100);
 
@@ -251,7 +248,7 @@ fn serve_one(
     match auth::prove(
         proof,
         &channel,
-        PROOF_WAIT,
+        outbound.proof_wait(),
         proof.method().record_length(max_message),
     ) {
         Ok(established) => {
