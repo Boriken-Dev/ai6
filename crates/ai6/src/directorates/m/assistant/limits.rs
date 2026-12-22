@@ -919,6 +919,41 @@ pub struct AssistantOwnAgentLimits {
     #[schema(title = "Refused codes are audited once per")]
     #[map(default = AssistantOwnAgentLimits::default().refusal_window)]
     pub refusal_window: Seconds,
+    /// Quiet intervals (of `idle_ping` seconds each) after which a link that stays silent is
+    /// closed.
+    #[schema(title = "Quiet checks before a link is closed")]
+    #[map(default = AssistantOwnAgentLimits::default().idle_misses)]
+    #[builder(rank = "descending")]
+    pub idle_misses: Limit,
+    /// Seconds between two looks at whether a running link and its person still stand; a longer
+    /// wait delays the end of a revoked link.
+    #[schema(title = "A running link is rechecked every")]
+    #[map(default = AssistantOwnAgentLimits::default().recheck)]
+    #[builder(rank = "descending")]
+    pub recheck: Seconds,
+    /// Messages each way an attached conversation queues; an agent that fills its queue is cut
+    /// off, a conversation that fills its own waits `send_wait`.
+    #[schema(title = "Messages queued each way on a link")]
+    #[map(default = AssistantOwnAgentLimits::default().stream_queue)]
+    #[builder(rank = "descending")]
+    pub stream_queue: Limit,
+    /// Seconds an outbound message waits on a full queue before the link is closed.
+    #[schema(title = "A message waits for room on a link for")]
+    #[map(default = AssistantOwnAgentLimits::default().send_wait)]
+    #[builder(rank = "descending")]
+    pub send_wait: Seconds,
+    /// Tool calls of one turn that get a card; a later call gets none, and the turn says how
+    /// many were left out.
+    #[schema(title = "Tool cards per turn")]
+    #[map(default = AssistantOwnAgentLimits::default().tool_cards_per_turn)]
+    #[builder(rank = "descending")]
+    pub tool_cards_per_turn: Limit,
+    /// Slash commands of an agent's announcement that are kept; the event says how many were
+    /// left out.
+    #[schema(title = "Commands kept of an announcement")]
+    #[map(default = AssistantOwnAgentLimits::default().commands)]
+    #[builder(rank = "descending")]
+    pub commands: Limit,
 }
 
 impl Default for AssistantOwnAgentLimits {
@@ -945,6 +980,12 @@ impl Default for AssistantOwnAgentLimits {
             code_timeout: Seconds::new(5),
             connections_per_person: Limit::at(4),
             refusal_window: Seconds::new(60),
+            idle_misses: Limit::at(3),
+            recheck: Seconds::new(1),
+            stream_queue: Limit::at(256),
+            send_wait: Seconds::new(30),
+            tool_cards_per_turn: Limit::at(1024),
+            commands: Limit::at(256),
         }
     }
 }
@@ -966,6 +1007,8 @@ impl AssistantOwnAgentLimits {
             ("proof_timeout", self.proof_timeout),
             ("code_timeout", self.code_timeout),
             ("refusal_window", self.refusal_window),
+            ("recheck", self.recheck),
+            ("send_wait", self.send_wait),
             ("page_token_ttl", self.page_token_ttl),
             ("token_ttl", self.token_ttl),
         ] {
@@ -986,6 +1029,10 @@ impl AssistantOwnAgentLimits {
                 ("sockets", self.sockets),
                 ("connections_per_person", self.connections_per_person),
                 ("page_tokens", self.page_tokens),
+                ("idle_misses", self.idle_misses),
+                ("stream_queue", self.stream_queue),
+                ("tool_cards_per_turn", self.tool_cards_per_turn),
+                ("commands", self.commands),
             ],
         )
     }
@@ -1288,6 +1335,52 @@ default_ttl = 3600",
     }
 
     #[test]
+    fn the_own_agent_policy_constants_default_to_what_they_were_and_a_longer_recheck_is_reported() {
+        use crate::directorates::m::records::from_toml;
+        let limits = AssistantOwnAgentLimits::default();
+        assert_eq!(limits.idle_misses.get(), Some(3));
+        assert_eq!(limits.recheck, Seconds::new(1));
+        assert_eq!(limits.stream_queue.get(), Some(256));
+        assert_eq!(limits.send_wait, Seconds::new(30));
+        assert_eq!(limits.tool_cards_per_turn.get(), Some(1024));
+        assert_eq!(limits.commands.get(), Some(256));
+        let set: AssistantOwnAgentLimits = from_toml(
+            "idle_misses = 5\nrecheck = 0.25\nstream_queue = 8\nsend_wait = 2\ntool_cards_per_turn = 10\ncommands = 4",
+        )
+        .unwrap();
+        assert_eq!(set.idle_misses.get(), Some(5));
+        assert_eq!(set.recheck.0, std::time::Duration::from_millis(250));
+        assert_eq!(set.stream_queue.get(), Some(8));
+        assert_eq!(set.send_wait, Seconds::new(2));
+        assert_eq!(set.tool_cards_per_turn.get(), Some(10));
+        assert_eq!(set.commands.get(), Some(4));
+        let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
+        let mut settings = crate::directorates::m::assistant::AssistantSettings {
+            own_agent: set,
+            ..Default::default()
+        };
+        let findings = policy
+            .judge_section(
+                "assistant",
+                &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+            )
+            .unwrap();
+        assert!(
+            findings.is_empty(),
+            "a shorter recheck is within the default profile"
+        );
+        settings.own_agent.recheck = Seconds::new(30);
+        let findings = policy
+            .judge_section(
+                "assistant",
+                &crate::directorates::m::policies::views::AssistantKeys::of(&settings),
+            )
+            .unwrap();
+        let keys: Vec<&str> = findings.iter().map(|f| f.key.as_str()).collect();
+        assert_eq!(keys, ["own_agent.recheck"]);
+    }
+
+    #[test]
     fn own_agent_links_are_strict_by_default_and_a_raised_bound_is_reported() {
         use crate::directorates::m::records::from_toml;
         let strict = AssistantOwnAgentLimits::default();
@@ -1356,6 +1449,12 @@ default_ttl = 3600",
             "code_timeout",
             "connections_per_person",
             "refusal_window",
+            "idle_misses",
+            "recheck",
+            "stream_queue",
+            "send_wait",
+            "tool_cards_per_turn",
+            "commands",
         ] {
             let zero: AssistantOwnAgentLimits = from_toml(&format!("{key} = 0")).unwrap();
             let refused = zero.validate().unwrap_err();

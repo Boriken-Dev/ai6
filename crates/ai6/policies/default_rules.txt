@@ -83,6 +83,7 @@ assistant own_agent.page_tokens
 assistant own_agent.pending_permissions
 assistant own_agent.permission_timeout
 assistant own_agent.proof_timeout
+assistant own_agent.recheck
 assistant own_agent.sockets
 assistant own_agent.sockets_per_address
 assistant own_agent.token_ttl

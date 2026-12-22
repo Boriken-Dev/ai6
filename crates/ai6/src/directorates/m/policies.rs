@@ -2017,6 +2017,7 @@ impl EffectivePolicy {
             login: limits.login.clone(),
             text: limits.text.clone(),
             pairing: limits.pairing.clone(),
+            liaison: limits.liaison.clone(),
             secret_prompts: limits.secret_prompts.clone(),
             relay: limits.relay.clone(),
             moved_credentials: limits.moved_credentials.clone(),

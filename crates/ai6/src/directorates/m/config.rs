@@ -1259,6 +1259,10 @@ pub struct UnexRecord {
     #[schema(title = "Operator pairing")]
     #[map(default)]
     pub pairing: super::unex_limits::UnexPairingLimits,
+    /// `[liaison]`: how long a Liaison link waits and how many rows a page of a peer's list returns.
+    #[schema(title = "Liaison")]
+    #[map(default)]
+    pub liaison: super::unex_limits::UnexLiaisonLimits,
     /// `[secret_prompts]`: the device keys of the people who answer secret prompts.
     #[schema(title = "Secret prompts")]
     #[map(default)]
@@ -1389,6 +1393,7 @@ impl Default for UnexRecord {
             login: Default::default(),
             text: Default::default(),
             pairing: Default::default(),
+            liaison: Default::default(),
             secret_prompts: Default::default(),
             relay: Default::default(),
             moved_credentials: Default::default(),
@@ -1411,6 +1416,7 @@ impl UnexRecord {
         running.attach = latest.attach.clone();
         running.text = latest.text.clone();
         running.pairing = latest.pairing.clone();
+        running.liaison = latest.liaison.clone();
         running.secret_prompts = latest.secret_prompts.clone();
         running.relay = latest.relay.clone();
         running.moved_credentials = latest.moved_credentials.clone();
@@ -1447,6 +1453,7 @@ impl UnexRecord {
             login: self.login.clone(),
             text: self.text.clone(),
             pairing: self.pairing.clone(),
+            liaison: self.liaison.clone(),
             secret_prompts: self.secret_prompts.clone(),
             relay: self.relay.clone(),
             moved_credentials: self.moved_credentials.clone(),

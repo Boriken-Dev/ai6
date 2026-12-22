@@ -1087,6 +1087,9 @@ pub struct AssistantEvent {
     /// The commands an [`AssistantEventKind::Commands`] event announces.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub commands: Vec<AssistantCommand>,
+    /// How many of the commands an agent announced a limit left out of `commands`; 0 when none.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub truncated: u64,
     /// The earlier Run an [`AssistantEventKind::Continued`] event continues.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<String>,
@@ -1106,6 +1109,10 @@ pub struct AssistantCommand {
     pub input_hint: Option<String>,
 }
 
+fn is_zero_count(count: &u64) -> bool {
+    *count == 0
+}
+
 impl AssistantEvent {
     /// An event of `kind` with `text`.
     pub fn new(kind: AssistantEventKind, text: Option<String>) -> Self {
@@ -1116,6 +1123,7 @@ impl AssistantEvent {
             cable: None,
             shared: Vec::new(),
             commands: Vec::new(),
+            truncated: 0,
             continues: None,
         }
     }

@@ -395,6 +395,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "own_agent.proof_timeout" = { expect = "at_least", value = "5s", note = "A key is proved within: a value above 5s, or no bound, lets more through than the default does" }
 "own_agent.code_timeout" = { expect = "at_least", value = "5s", note = "A key without a link presents its code within: a value above 5s, or no bound, lets more through than the default does" }
 "own_agent.connections_per_person" = { expect = "at_least", value = "4", note = "Live links per person: a value above 4, or no bound, lets more through than the default does" }
+"own_agent.recheck" = { expect = "at_least", value = "1s", note = "A running link is rechecked every: a value above 1s delays the end of a revoked link" }
 "external.session_token_ttl" = { expect = "at_least", value = "900s", note = "A session token lasts: a value above 900s, or no bound, lets more through than the default does" }
 "external.session_tokens" = { expect = "at_least", value = "4", note = "Session tokens per person: a value above 4, or no bound, lets more through than the default does" }
 "external.tool_calls_per_minute" = { expect = "at_least", value = "120", note = "Tool calls a minute, per key: a value above 120, or no bound, lets more through than the default does" }

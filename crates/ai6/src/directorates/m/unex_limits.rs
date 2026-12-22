@@ -35,6 +35,8 @@ pub struct UnexLimits {
     pub text: TextLimits,
     /// `[pairing]`: operator pairing requests relayed through the gateway.
     pub pairing: UnexPairingLimits,
+    /// `[liaison]`: waits and pages of the links to other gateways.
+    pub liaison: UnexLiaisonLimits,
     /// `[secret_prompts]`: the device keys of the people who answer secret prompts.
     pub secret_prompts: UnexSecretPromptLimits,
     /// `[relay]`: how gateways sharing a Registry send each other mail and frames.
@@ -788,6 +790,45 @@ impl Default for UnexPairingLimits {
     }
 }
 
+/// `[liaison]`: how long a link to another gateway waits, and the pages of what it lists.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+#[map(deny_unknown_fields)]
+pub struct UnexLiaisonLimits {
+    /// Seconds a dial to another gateway has to connect.
+    #[schema(title = "A dial waits")]
+    #[map(default = UnexLiaisonLimits::default().dial_wait)]
+    #[builder(rank = "descending")]
+    pub dial_wait: Seconds,
+    /// Seconds the other end of a link has to prove itself.
+    #[schema(title = "A proof waits")]
+    #[map(default = UnexLiaisonLimits::default().proof_wait)]
+    #[builder(rank = "descending")]
+    pub proof_wait: Seconds,
+    /// Rows of a page of what a link lists when the request names no size.
+    #[schema(title = "Rows in a page")]
+    #[map(default = UnexLiaisonLimits::default().page)]
+    #[builder(rank = "descending")]
+    pub page: Limit,
+    /// Rows of the longest page a request may ask of a link; a request for more is answered with
+    /// this many.
+    #[schema(title = "Rows in the longest page")]
+    #[map(default = UnexLiaisonLimits::default().max_page)]
+    #[builder(rank = "descending")]
+    pub max_page: Limit,
+}
+
+impl Default for UnexLiaisonLimits {
+    fn default() -> Self {
+        Self {
+            dial_wait: Seconds::new(10),
+            proof_wait: Seconds::new(10),
+            page: Limit::at(50),
+            max_page: Limit::at(100),
+        }
+    }
+}
+
 /// `[secret_prompts]`: the device keys of the people who answer an Agent's request for a secret.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
@@ -1170,6 +1211,21 @@ impl UnexLimits {
             return Err("pairing.wait: more than 0".to_owned());
         }
         at_least_one(
+            "liaison",
+            &[
+                ("page", self.liaison.page),
+                ("max_page", self.liaison.max_page),
+            ],
+        )?;
+        for (key, wait) in [
+            ("dial_wait", self.liaison.dial_wait),
+            ("proof_wait", self.liaison.proof_wait),
+        ] {
+            if wait.0.is_zero() {
+                return Err(format!("liaison.{key}: more than 0"));
+            }
+        }
+        at_least_one(
             "secret_prompts",
             &[
                 ("nonces_per_person", self.secret_prompts.nonces_per_person),
@@ -1234,6 +1290,7 @@ mod tests {
             login: limits.login.clone(),
             text: limits.text.clone(),
             pairing: limits.pairing.clone(),
+            liaison: limits.liaison.clone(),
             secret_prompts: limits.secret_prompts.clone(),
             relay: limits.relay.clone(),
             moved_credentials: limits.moved_credentials.clone(),
@@ -1474,6 +1531,36 @@ mod tests {
             heartbeat.validate(),
             Err("gateway.station_link_heartbeat_misses: at least 1".to_owned())
         );
+    }
+
+    #[test]
+    fn liaison_limits_keep_their_defaults_take_a_record_and_refuse_what_cannot_work() {
+        let limits = UnexLimits::default();
+        assert_eq!(limits.liaison.dial_wait, Seconds::new(10));
+        assert_eq!(limits.liaison.proof_wait, Seconds::new(10));
+        assert_eq!(limits.liaison.page, Limit::at(50));
+        assert_eq!(limits.liaison.max_page, Limit::at(100));
+        assert!(unex_findings(&limits).is_empty());
+        let record: UnexLiaisonLimits = crate::directorates::m::records::from_toml(
+            "dial_wait = 2.5\nproof_wait = 4\npage = 10\nmax_page = 20",
+        )
+        .unwrap();
+        assert_eq!(record.dial_wait.0, std::time::Duration::from_millis(2500));
+        assert_eq!(record.page, Limit::at(10));
+        assert_eq!(record.max_page, Limit::at(20));
+        for (key, field) in [
+            ("page", "page = 0"),
+            ("max_page", "max_page = 0"),
+            ("dial_wait", "dial_wait = 0"),
+            ("proof_wait", "proof_wait = 0"),
+        ] {
+            let zero = UnexLimits {
+                liaison: crate::directorates::m::records::from_toml(field).unwrap(),
+                ..UnexLimits::default()
+            };
+            let refused = zero.validate().unwrap_err();
+            assert!(refused.contains(&format!("liaison.{key}")), "{refused}");
+        }
     }
 
     #[test]
