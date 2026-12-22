@@ -335,7 +335,14 @@ pub(super) fn sweep_all(policy: &Judges) {
         record: ConfigRecord::Unex,
         key: ConfigRecord::SINGLETON_KEY,
         base: || UnexRecord::default().to_value().unwrap(),
-        unlisted: &[],
+        // Liaison's waits and pages are chosen by the deployment; the default profile has no
+        // rule for them.
+        unlisted: &[
+            "liaison.dial_wait",
+            "liaison.proof_wait",
+            "liaison.page",
+            "liaison.max_page",
+        ],
         view: PhantomData,
     }
     .sweep(policy);
@@ -360,7 +367,14 @@ pub(super) fn sweep_all(policy: &Judges) {
         record: ConfigRecord::Assistant,
         key: ConfigRecord::SINGLETON_KEY,
         base: || AssistantSettings::default().to_value().unwrap(),
-        unlisted: &[],
+        // The default profile has no rule for these own-agent bounds.
+        unlisted: &[
+            "own_agent.idle_misses",
+            "own_agent.stream_queue",
+            "own_agent.send_wait",
+            "own_agent.tool_cards_per_turn",
+            "own_agent.commands",
+        ],
         view: PhantomData,
     }
     .sweep(policy);
