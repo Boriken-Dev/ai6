@@ -559,7 +559,7 @@ you may read, beside the tradecraft, rules and contacts ([Reports](reports.md#in
 **Export conversation**, in the same menu, saves the conversation as you see it as a Markdown
 file: a heading per entry with who said it and when, and the data of a proposal, view or page as a
 JSON block. In a browser it is a download; on a desktop it is a new file in your Downloads folder,
-never written over another. **Copy** beside each of her answers copies it as she wrote it.
+saved with no dialog and never written over another (`name (2).md`), and the path is shown. **Copy** beside each of her answers copies it as she wrote it.
 
 The page reads and writes through the Report routes, `/v1/reports` with `kind=memory` and
 `scope=person:<your id>` ([Reports](reports.md#knowledge)): `GET` lists or searches, `POST` adds,
@@ -1261,6 +1261,12 @@ Who is asking is named by, in order:
   signing out, or the sign-in running out, ends it at once, and the browser is told to drop it at
   sign-out. A browser whose sign-in has ended is told so (`403`, "You are signed out"). The
   app's renewals and a reload's resume set it again.
+
+**Links open from the window you clicked in.** A browser lets a tab open only for the window that has your click, and Outer Office's
+windows (the page and Moneypenny's own) are views of one page. The app opens every link through the window of the widget you pressed (caney's
+`openLink`), so **Open** on a page card works the same in her window. A hand-off is made after the click: the app opens an empty tab in the click
+(with no way back to the app) and sends it to the address when it comes, which a browser would otherwise take for a pop-up. Only `http` and
+`https` addresses open; any other, such as an issue's `javascript:` address, is shown with a button that copies it, as is one the browser refuses.
 
 **A browser with no page cookie** gets one from the app. The desktop app, `ai6ctl pages open`, and
 the web app where pages have an origin of their own (a sign-in at the app cannot set the cookie
@@ -2033,11 +2039,13 @@ conversation then shows "You stopped Moneypenny's answer.", her harness stays up
 message, and she is told with that message that she was stopped. Stop with nothing being
 answered does nothing.
 
-**Images.** In a browser, a screenshot pasted anywhere in the app, in the page or in her window of her own, or picked with **Add an
-image**, goes with the next message: PNG, JPEG, WebP or GIF, told apart by their bytes, at most
-`[assistant.limits] images` (4) of at most `image_bytes` (5 MiB) each. The composer shows them
-as thumbnails, each with a control that takes it away. The desktop app has no clipboard or file
-picker for images. The message frame carries them as `images: [{media_type, data}]`, base64;
+**Images.** A screenshot pasted while the focus is in the chat (the text of a paste still goes into the field, the
+picture is attached beside it), a picture file dropped on the message box in a browser (a sign shows over the box while one is above it), or one
+picked with **Add an image** goes with the next message, in the page and in her window of her own alike. The desktop app has the system's file chooser, but no
+paste of a picture and no drop. PNG, JPEG, WebP or GIF, told apart by their bytes, at most
+`[assistant.limits] images` (4) of at most `image_bytes` (5 MiB) each; a file that is none is named above the composer. The composer shows them
+as thumbnails, each with a control that takes it away, and keeps them with the draft when the chat moves between the page and its window.
+The message frame carries them as `images: [{media_type, data}]`, base64;
 Universal Exports checks each, keeps it once per person by its SHA-256 beside the pages
 (`.images/` in `[unex.pages] dir`, for as long as her conversation log keeps the message), and
 names it by digest in the conversation (`data.images` of the person's entry) and in the job. The
