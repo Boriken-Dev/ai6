@@ -8736,6 +8736,15 @@
           "title": "Reverse proxy's client address header",
           "description": "The header a trusted proxy sets to the client address. Default: none."
         },
+        "trusted_proxies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "Proxies trusted to set the client address header",
+          "description": "Addresses and networks (`192.0.2.7`, `10.0.0.0/8`, `2001:db8::/32`) whose connections are believed when they carry `client_address_header`; from any other connection the header is ignored and the address is the connection's own. `any` and a network of every address are refused. Default: none, which with a header set means loopback.",
+          "default": []
+        },
         "access_cache_ttl": {
           "type": [
             "number",

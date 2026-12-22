@@ -1196,6 +1196,13 @@ pub struct UnexRecord {
     /// The header a trusted proxy sets to the client address. Default: none.
     #[schema(title = "Reverse proxy's client address header")]
     pub client_address_header: Option<String>,
+    /// Addresses and networks (`192.0.2.7`, `10.0.0.0/8`, `2001:db8::/32`) whose connections are
+    /// believed when they carry `client_address_header`; from any other connection the header is
+    /// ignored and the address is the connection's own. `any` and a network of every address are
+    /// refused. Default: none, which with a header set means loopback.
+    #[schema(title = "Proxies trusted to set the client address header")]
+    #[map(default)]
+    pub trusted_proxies: Vec<String>,
     /// Seconds a found person or a granted action is kept; 0 keeps none. Default: 5.
     #[schema(title = "Keep a found person or a grant for", format = "seconds")]
     pub access_cache_ttl: Option<f64>,
@@ -1377,6 +1384,7 @@ impl Default for UnexRecord {
             login_tries_per_address: None,
             login_tries_per_name: None,
             client_address_header: None,
+            trusted_proxies: Vec::new(),
             access_cache_ttl: None,
             access_cache_negative_ttl: None,
             access_cache_entries: None,
@@ -1427,6 +1435,7 @@ impl UnexRecord {
         running.login_tries_per_address = latest.login_tries_per_address;
         running.login_tries_per_name = latest.login_tries_per_name;
         running.client_address_header = latest.client_address_header.clone();
+        running.trusted_proxies = latest.trusted_proxies.clone();
         running.gateway.attach_token_ttl = latest.gateway.attach_token_ttl;
         running.gateway.write_lease_ttl = latest.gateway.write_lease_ttl;
         running.gateway.station_token_min_bytes = latest.gateway.station_token_min_bytes;

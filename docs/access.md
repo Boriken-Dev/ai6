@@ -779,11 +779,14 @@ every request under `/v1/` the proxy must:
   when its token ends;
 - pass `Cookie` and `Set-Cookie` as they are, which proxies do unless told otherwise;
 - set the header `client_address_header` names to the client's address, as its own line added
-  after any the client sent: the gateway reads the last line of that header and, in it, the
-  rightmost comma-separated entry, so a client's own earlier lines are ignored. Without it all
-  clients share one login count, and the sign-in policy sees no address at all: a request whose
-  header is missing or is not an address has none, never its peer's, so a rule on `networks` does
-  not match it. An IPv4-mapped IPv6 address (`::ffff:10.1.2.3`) is the IPv4 address;
+  after any the client sent. The gateway believes the header only from a connection that is a trusted
+  proxy (`trusted_proxies`: addresses and networks, loopback when unset; `any` and a network of every
+  address are refused); from any other connection the address is the connection's own, for the sign-in
+  policy and the limits. From a trusted proxy it walks the header from the right and stops at the
+  first hop that is not itself a trusted proxy: that hop is the client's address, or none when it does
+  not read (a rule on `networks` does not match none), and what stands further left is never looked
+  at. Without the header all clients share one login count. An IPv4-mapped IPv6 address
+  (`::ffff:10.1.2.3`) is the IPv4 address everywhere, the list included;
 - speak HTTP/1.1 to the gateway, not buffer answers (`/v1/moneypenny/mcp` streams), and accept a
   body as large as the `unex` record's `frame_bytes` (256 KiB by default).
 
@@ -1003,7 +1006,7 @@ the account name before an Authenticator is asked. A try past either count is re
 `429 Too Many Requests` and a `Retry-After`, even if its secret is right. The defaults are 5 a
 minute per address and 10 in ten minutes per name; a method the sign-in policy does not offer from here
 is refused before it is counted, so it costs its address and its name nothing; the `unex` record's
-`login_tries_per_address`, `login_tries_per_name` and `client_address_header` change them. The gateway listens on
+`login_tries_per_address`, `login_tries_per_name`, `client_address_header` and `trusted_proxies` change them. The gateway listens on
 loopback behind a reverse proxy, so name the header the proxy fills with the client address
 (`x-forwarded-for` or `x-real-ip`) or all clients share one count.
 

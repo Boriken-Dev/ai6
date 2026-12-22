@@ -65,6 +65,7 @@ pub struct LoginLimits {
     pub per_address: std::num::NonZeroU32,       // tries a minute from one address; default 5
     pub per_name: std::num::NonZeroU32,          // tries in ten minutes for one name; default 10
     pub address_header: Option<axum::http::HeaderName>,  // default None
+    pub trusted_proxies: TrustedProxies,         // connections the header is believed from; default loopback
     pub name_bytes: usize,                       // 64: a longer name is counted by its first bytes
     pub max_pins: usize,                         // 4 certificate pins, and as many map entries, per account
     pub forget_every: u32,                       // 256 tries between sweeps, at least 1
@@ -250,9 +251,13 @@ name (trimmed, lowercased, the first `[login] name_bytes`, 64, bytes). A try pas
 and a `Retry-After` of the seconds to wait, even if its secret is right; an address that is
 held off does not use up a name's tries. The gateway listens on loopback behind a reverse
 proxy, so every connection comes from the proxy: set `address_header` to the header the proxy
-fills with the client address (`x-forwarded-for`, where the last entry counts, or
-`x-real-ip`); without it, or when the header holds no address, the connection's address is
-used. The address is also given to the Authenticator as `Attempt::peer`. This process's counts
+fills with the client address (`x-forwarded-for` or `x-real-ip`). The header is believed only from a
+connection in `trusted_proxies` (addresses and networks, loopback by default; `any` and a network of every
+address are refused, and `TrustedProxies::new` names the entry) or with no socket address; from any other
+connection the address is the connection's own, and the header is logged once per address. From a trusted
+proxy the header is walked from the right to the first hop that is not itself a trusted proxy, which is the
+address (none when it does not read; what stands further left is never looked at). Without the header, or when
+it gives none, the connection's address is used. The address is also given to the Authenticator as `Attempt::peer`. This process's counts
 are in memory and start empty at every restart; the site's, below, are in the Registry.
 
 A gateway with a Registry and a relay key also counts each try its own counts admit in the Registry,
@@ -1699,8 +1704,8 @@ is offered a sign-in, and `NOTHING_OFFERED` is the line the gateway logs then (a
 accepted, not a weakening; only API keys work; `nothing_offered(keys)` is the line, which says that only a database edit restores sign-in when no key provider is configured). A policy that does not build, or lists a provider ID `providers` did not name, fails closed: `apply` returns the reason, nothing is offered and `invalid()` shows it. `refresh()` (blocking) reads the stored record under the lock a route's change holds; `universal-exports` calls it at each poll, and `apply` at start.
 
 `POST /v1/auth/login` decides the method it was given (`proxy` when the proxy identity header came, else `password`)
-with `purpose sign_in`, the client's address (`client_address_header`, else the connection, `None` when neither tells),
-client `browser` when the request names an origin or carries `Sec-Fetch-Mode`/`Sec-Fetch-Site`, else `api` (advice, never a barrier; a rule for `app` never matches), the address from the last line and rightmost entry of `client_address_header` (none when it is missing or unreadable, IPv4-mapped IPv6 read as IPv4), and service
+with `purpose sign_in`, the client's address (`client_address_header` from a trusted proxy, else the connection, `None` when neither tells),
+client `browser` when the request names an origin or carries `Sec-Fetch-Mode`/`Sec-Fetch-Site`, else `api` (advice, never a barrier; a rule for `app` never matches), the address from `client_address_header` walked as above, believed from a trusted proxy only (none when it is missing or its first hop met does not read, IPv4-mapped IPv6 read as IPv4), and service
 `unex`. A method not offered is `403` and reaches no provider and no try count; only the offer's providers are asked, in
 its order (an empty list is every provider); the valid factor is decided again with the person and anything short of
 `complete` is `401` as a wrong password is. The steps passed are stored on the token and the session cookie record

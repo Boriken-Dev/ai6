@@ -32,6 +32,7 @@ mod documents_tests;
 mod factor_seal;
 #[cfg(test)]
 mod follow_up_tests;
+mod forwarded;
 pub mod gateway_keys;
 mod green_ink;
 #[cfg(all(test, feature = "cli"))]
@@ -198,6 +199,7 @@ pub use agents::{AgentRoute, AgentView, RetirementNotice};
 use controls::ControlBook;
 pub use controls::ControlStatus;
 pub use factor_seal::{FactorSealer, SealError};
+pub use forwarded::TrustedProxies;
 pub use held::{HeldBriefDecision, HeldBriefEntry, HeldBriefSummary};
 pub use issues::{EntryView, IssueView, IssueWrite, MissionIssues, QuestionView, ReplyCounts};
 pub use key_files::KeyFiles;
@@ -10858,6 +10860,25 @@ mod tests {
         server.abort();
     }
 
+    #[tokio::test]
+    async fn login_ignores_the_address_header_from_a_connection_that_is_no_trusted_proxy() {
+        let (base, server, _directory) = login_gateway(LoginLimits {
+            per_address: std::num::NonZeroU32::new(1).unwrap(),
+            per_name: std::num::NonZeroU32::new(100).unwrap(),
+            address_header: Some(HeaderName::from_static("x-forwarded-for")),
+            trusted_proxies: crate::TrustedProxies::new(["10.0.0.0/8"]).unwrap(),
+            ..LoginLimits::default()
+        })
+        .await;
+        let client = reqwest::Client::new();
+        let first = try_login(&client, &base, "alice", "right", Some("198.51.100.1")).await;
+        assert_eq!(first.status(), StatusCode::CREATED);
+        // This test's connection is on loopback, which this list does not trust: a new address in
+        // the header does not escape the connection's own count.
+        let other = try_login(&client, &base, "alice", "right", Some("198.51.100.9")).await;
+        assert_eq!(other.status(), StatusCode::TOO_MANY_REQUESTS);
+        server.abort();
+    }
     #[tokio::test]
     async fn user_access_filters_stations_and_scopes_attach_grants() {
         struct TestAuthenticator;

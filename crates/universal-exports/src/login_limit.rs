@@ -28,6 +28,7 @@ use governor::state::keyed::DashMapStateStore;
 use governor::{Quota, RateLimiter};
 use serde::{Deserialize, Serialize};
 
+use crate::forwarded::{TrustedProxies, unmapped};
 use crate::relay::{Driver, Relay, RelayError};
 
 /// The family of the Registry's counts of tries.
@@ -171,9 +172,12 @@ pub struct LoginLimits {
     /// Tries in ten minutes for one account name, from anywhere. Default 10.
     pub per_name: NonZeroU32,
     /// A header the trusted reverse proxy sets to the client's address, such as
-    /// `x-forwarded-for` (the last entry is used) or `x-real-ip`. The gateway listens on
+    /// `x-forwarded-for` (the last entry is used) or `x-real-ip`, believed only from `trusted_proxies`. The gateway listens on
     /// loopback behind that proxy, so without it every try comes from one address. Default none.
     pub address_header: Option<HeaderName>,
+    /// The connections `address_header` is believed from; from any other the address is the
+    /// connection's own. Default loopback.
+    pub trusted_proxies: TrustedProxies,
     /// The longest an account name is told apart by; longer names count as one. Default 64.
     pub name_bytes: usize,
     /// Every this many checks, the counts of addresses and names gone quiet are dropped, at
@@ -203,6 +207,7 @@ impl Default for LoginLimits {
             per_address: NonZeroU32::new(5).unwrap_or(NonZeroU32::MIN),
             per_name: NonZeroU32::new(10).unwrap_or(NonZeroU32::MIN),
             address_header: None,
+            trusted_proxies: TrustedProxies::default(),
             name_bytes: table.name_bytes.or_max(),
             forget_every: u32::try_from(table.forget_every).unwrap_or(u32::MAX),
             address_window: table.address_window.0,
@@ -223,6 +228,7 @@ pub(crate) struct LoginGuard {
     addresses: Counted<IpAddr>,
     names: Counted<String>,
     address_header: Option<HeaderName>,
+    trusted_proxies: TrustedProxies,
     checks: AtomicU32,
     name_bytes: usize,
     forget_every: u32,
@@ -268,46 +274,51 @@ impl LoginGuard {
             ),
             clock,
             address_header: limits.address_header.clone(),
+            trusted_proxies: limits.trusted_proxies.clone(),
             checks: AtomicU32::new(0),
             name_bytes: limits.name_bytes,
             forget_every: limits.forget_every.max(1),
         }
     }
 
-    /// What the proxy configured by `address_header` said: its last line, which is the proxy's
-    /// own (a client's lines come before it), and that line's rightmost entry.
-    fn forwarded(&self, headers: &HeaderMap) -> Option<IpAddr> {
+    /// The address the proxy says the client has: only from a connection that is a trusted proxy
+    /// (or has no socket address), and then by the walk of `TrustedProxies::client`. From any other
+    /// connection a header is ignored, and noted once per address.
+    fn forwarded(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> Option<IpAddr> {
         let name = self.address_header.as_ref()?;
-        headers
-            .get_all(name)
-            .iter()
-            .next_back()
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.rsplit(',').next())
-            .and_then(|entry| parse_address(entry.trim()))
+        if !self.trusted_proxies.trusts(connection) {
+            if let Some(peer) = connection.filter(|_| headers.contains_key(name)) {
+                self.trusted_proxies.note_untrusted(peer.ip(), name);
+            }
+            return None;
+        }
+        self.trusted_proxies.client(headers, name)
     }
 
-    /// The address a request came from, for a sign-in policy: with a header configured only what
-    /// the proxy said in it, so a request that bypassed the proxy has none (never the peer's);
-    /// else the connection's. An IPv4-mapped IPv6 address is the IPv4 address.
+    /// The address a request came from, for a sign-in policy: with a header configured and the
+    /// connection a trusted proxy, what the header says (none when it says nothing readable);
+    /// from any other connection, and with no header configured, the connection's own. An
+    /// IPv4-mapped IPv6 address is the IPv4 address.
     pub(crate) fn address(
         &self,
         headers: &HeaderMap,
         connection: Option<SocketAddr>,
     ) -> Option<IpAddr> {
-        let found = if self.address_header.is_some() {
-            self.forwarded(headers)
+        let proxied = self.forwarded(headers, connection);
+        let found = if self.address_header.is_some() && self.trusted_proxies.trusts(connection) {
+            proxied
         } else {
             connection.map(|address| address.ip())
         };
         found.map(unmapped)
     }
 
-    /// What a request is counted against: the proxy's address, else the connection's, else a
-    /// single shared bucket for the unknown.
+    /// What a request is counted against: the client the proxy names, else the connection's
+    /// address, else a single shared bucket for the unknown.
     pub(crate) fn source(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> IpAddr {
-        self.forwarded(headers)
+        self.forwarded(headers, connection)
             .or_else(|| connection.map(|address| address.ip()))
+            .map(unmapped)
             .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
     }
 
@@ -444,21 +455,6 @@ fn quota(window: Duration, tries: NonZeroU32) -> Quota {
     Quota::with_period(window / tries.get())
         .unwrap_or_else(|| Quota::per_minute(tries))
         .allow_burst(tries)
-}
-
-/// An address as a header or a socket writes it, with or without a port.
-fn parse_address(text: &str) -> Option<IpAddr> {
-    text.parse::<IpAddr>()
-        .or_else(|_| text.parse::<SocketAddr>().map(|address| address.ip()))
-        .ok()
-}
-
-/// An IPv4-mapped IPv6 address as the IPv4 address it stands for.
-fn unmapped(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, IpAddr::V4),
-        v4 => v4,
-    }
 }
 
 /// What a try is counted against for an address: itself, or for IPv6 the /64 network it is in,
@@ -630,6 +626,82 @@ mod tests {
         );
     }
 
+    fn behind(proxies: &[&str]) -> LoginGuard {
+        LoginGuard::new(&LoginLimits {
+            address_header: Some(HeaderName::from_static("x-forwarded-for")),
+            trusted_proxies: TrustedProxies::new(proxies).unwrap(),
+            ..limits(5, 10)
+        })
+    }
+
+    #[test]
+    fn the_header_is_ignored_from_a_connection_that_is_no_trusted_proxy() {
+        let guard = behind(&["10.0.0.0/8"]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        let stranger: SocketAddr = "192.0.2.50:4000".parse().unwrap();
+        // Both the policy's address and the limits' source are the connection's own.
+        assert_eq!(
+            guard.address(&headers, Some(stranger)),
+            Some(address("192.0.2.50"))
+        );
+        assert_eq!(
+            guard.source(&headers, Some(stranger)),
+            address("192.0.2.50")
+        );
+        // Loopback is not trusted once the list names another network.
+        let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        assert_eq!(guard.source(&headers, Some(local)), address("127.0.0.1"));
+        // A trusted proxy's header counts, and a connection with no socket address is trusted.
+        let proxy: SocketAddr = "10.1.1.1:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(proxy)),
+            Some(address("198.51.100.7"))
+        );
+        assert_eq!(guard.source(&headers, Some(proxy)), address("198.51.100.7"));
+        assert_eq!(guard.address(&headers, None), Some(address("198.51.100.7")));
+    }
+
+    #[test]
+    fn with_no_list_the_header_is_believed_from_loopback_only() {
+        let guard = behind(&[]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        let local: SocketAddr = "[::1]:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(local)),
+            Some(address("198.51.100.7"))
+        );
+        let mapped: SocketAddr = "[::ffff:127.0.0.1]:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(mapped)),
+            Some(address("198.51.100.7"))
+        );
+        let stranger: SocketAddr = "192.0.2.50:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(stranger)),
+            Some(address("192.0.2.50"))
+        );
+    }
+
+    #[test]
+    fn an_address_further_left_of_a_trusted_hop_is_the_clients_not_the_proxys() {
+        let guard = behind(&["10.0.0.0/8"]);
+        let proxy: SocketAddr = "10.1.1.1:4000".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "garbage, 203.0.113.9, 10.2.2.2".parse().unwrap(),
+        );
+        assert_eq!(
+            guard.address(&headers, Some(proxy)),
+            Some(address("203.0.113.9"))
+        );
+        // An unreadable hop met first is no address to the policy, and counts against the proxy's.
+        headers.insert("x-forwarded-for", "203.0.113.9, garbage".parse().unwrap());
+        assert_eq!(guard.address(&headers, Some(proxy)), None);
+        assert_eq!(guard.source(&headers, Some(proxy)), address("10.1.1.1"));
+    }
     #[test]
     fn an_ipv4_mapped_address_is_the_ipv4_address_to_the_policy() {
         let guard = LoginGuard::new(&LoginLimits {

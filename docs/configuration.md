@@ -1155,8 +1155,8 @@ started with:
   `[gateway]` keys read per request (`board_runs`, the access-token and session keys,
   `compartment_audit`); `attach_token_ttl` and `write_lease_ttl`, which last that long for the
   tokens and leases issued after the change; and `station_token_min_bytes` and `origin_bytes`.
-- The `unex` record's `[login]` table, `login_tries_per_address`, `login_tries_per_name` and
-  `client_address_header`: the login and resume guards are rebuilt when any of them changes, so
+- The `unex` record's `[login]` table, `login_tries_per_address`, `login_tries_per_name`,
+  `client_address_header` and `trusted_proxies`: the login and resume guards are rebuilt when any of them changes, so
   the counts they hold start over and an address or name being held off is let through once.
 
 The gateway's Station token and public origin come from `ai6.cfg` and cannot change while it runs,
@@ -1240,6 +1240,7 @@ in a provider's configuration is reported as a weakening: name a file there inst
 | `login_tries_per_address` | 5 | **Tries a minute per client address.** Password or key tries a minute from one client address. |
 | `login_tries_per_name` | 10 | **Tries in ten minutes per account name.** Tries in ten minutes for one account name, from anywhere. |
 | `client_address_header` | none | **Reverse proxy's client address header.** The header a trusted proxy sets to the client address. |
+| `trusted_proxies` | none | **Proxies trusted to set the client address header.** Addresses and networks (`192.0.2.7`, `10.0.0.0/8`, `2001:db8::/32`) whose connections are believed when they carry `client_address_header`; from any other connection the header is ignored and the address is the connection's own. `any` and a network of every address are refused. Default: none, which with a header set means loopback. |
 | `access_cache_ttl` | 5 | **Keep a found person or a grant for.** Seconds a found person or a granted action is kept; 0 keeps none. |
 | `access_cache_negative_ttl` | 1 | **Keep a miss or a denial for.** Seconds "no such person" or a denial is kept; 0 keeps none. |
 | `access_cache_entries` | 10,000 | **Lookups and decisions kept.** The most lookups, and decisions, kept; 0 keeps none. |

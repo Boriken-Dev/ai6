@@ -273,6 +273,9 @@ fn config_check(cli: &Cli) -> Result<ExitCode, String> {
     for record in &snapshot.refused {
         println!("unreadable {record}");
     }
+    if let Some(notice) = loopback_proxies_notice(&snapshot.settings.unex) {
+        println!("{notice}");
+    }
     // The gateway's keys: how a deployment that keeps them in files moves them into a secret
     // provider, and the key that would stop the start.
     {
@@ -450,6 +453,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         default_sign_in(&mut snapshot.settings.unex, listen);
     }
     let record = snapshot.settings.unex.clone();
+    if let Some(notice) = loopback_proxies_notice(&record) {
+        eprintln!("universal-exports: {notice}");
+    }
     record
         .limits()
         .validate()
@@ -1459,6 +1465,17 @@ fn gateway_live(record: &UnexRecord) -> Result<GatewayLive, String> {
     })
 }
 
+/// What to tell the operator when `client_address_header` is set with no `trusted_proxies`: the
+/// header is then believed from loopback connections only.
+fn loopback_proxies_notice(record: &UnexRecord) -> Option<String> {
+    (record.client_address_header.is_some() && record.trusted_proxies.is_empty()).then(|| {
+        "unex.client_address_header is set and unex.trusted_proxies is not: the header is believed \
+         only from connections on loopback (127.0.0.0/8, ::1); name the proxies' addresses or \
+         networks in unex.trusted_proxies if the proxy connects from elsewhere"
+            .to_owned()
+    })
+}
+
 fn login_limits(record: &UnexRecord) -> Result<LoginLimits, String> {
     let defaults = LoginLimits::default();
     let tries = |value: Option<u32>, default: NonZeroU32, key: &str| match value {
@@ -1476,6 +1493,8 @@ fn login_limits(record: &UnexRecord) -> Result<LoginLimits, String> {
             })
         })
         .transpose()?;
+    let trusted_proxies = universal_exports::TrustedProxies::new(&record.trusted_proxies)
+        .map_err(|error| format!("unex.trusted_proxies: {error}"))?;
     Ok(LoginLimits {
         per_address: tries(
             record.login_tries_per_address,
@@ -1488,6 +1507,7 @@ fn login_limits(record: &UnexRecord) -> Result<LoginLimits, String> {
             "login_tries_per_name",
         )?,
         address_header,
+        trusted_proxies,
         name_bytes: record.login.name_bytes.or_max(),
         forget_every: u32::try_from(record.login.forget_every).unwrap_or(u32::MAX),
         address_window: record.login.address_window.0,
@@ -2362,6 +2382,46 @@ assistant_agent = \"second\"
         );
         assert!(access_cache(&record(serde_json::json!({"access_cache_ttl": -1}))).is_err());
         assert!(login_limits(&record(serde_json::json!({"login_tries_per_name": 0}))).is_err());
+    }
+
+    #[test]
+    fn trusted_proxies_are_read_and_a_list_that_trusts_everyone_is_refused() {
+        let record = |json: serde_json::Value| -> UnexRecord {
+            ai6::directorates::m::records::from_json(&json).unwrap()
+        };
+        let limits = login_limits(&record(serde_json::json!({
+            "client_address_header": "x-forwarded-for",
+            "trusted_proxies": ["10.0.0.0/8"]
+        })))
+        .unwrap();
+        assert!(limits.trusted_proxies.contains("10.9.9.9".parse().unwrap()));
+        assert!(
+            !limits
+                .trusted_proxies
+                .contains("127.0.0.1".parse().unwrap())
+        );
+        for entry in ["any", "0.0.0.0/0", "::/0"] {
+            let refused = login_limits(&record(serde_json::json!({"trusted_proxies": [entry]})));
+            assert!(
+                refused.is_err_and(|error| error.contains("unex.trusted_proxies")),
+                "{entry}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_header_with_no_list_is_reported_as_loopback() {
+        let record = |json: serde_json::Value| -> UnexRecord {
+            ai6::directorates::m::records::from_json(&json).unwrap()
+        };
+        let bare = record(serde_json::json!({"client_address_header": "x-forwarded-for"}));
+        assert!(loopback_proxies_notice(&bare).is_some_and(|text| text.contains("loopback")));
+        let listed = record(serde_json::json!({
+            "client_address_header": "x-forwarded-for",
+            "trusted_proxies": ["10.0.0.0/8"]
+        }));
+        assert!(loopback_proxies_notice(&listed).is_none());
+        assert!(loopback_proxies_notice(&record(serde_json::json!({}))).is_none());
     }
 
     #[test]
