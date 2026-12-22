@@ -11,19 +11,18 @@ use std::collections::BTreeMap;
 use coqui_acp_provider::AgentEvent;
 use serde::{Deserialize, Serialize};
 
+use crate::bounds::Limit;
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
 /// The harness reported facts about the running turn; the data is a [`TurnFacts`]. Each event carries the whole of what
 /// the harness knows of the turn so far, so a later one replaces an earlier one.
 pub const TURN_FACTS_EVENT: &str = "turn_facts";
 
 /// The namespace of a harness's own key in a turn's `_meta`: `claude:subagents` is the harness `claude`'s `subagents`.
 const CLAUDE_PREFIX: &str = "claude:";
-
-/// The most subagents of one turn kept, and the most bytes of what one of them answered: a report is advice from a
-/// process the Run's own commands may reach, and the ledger keeps what it is handed.
-pub const MAX_SUBAGENTS: usize = 64;
-
-/// See [`MAX_SUBAGENTS`].
-pub const MAX_SUBAGENT_TEXT: usize = 2048;
 
 /// A subagent that ended in the turn.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +108,10 @@ pub struct TurnFacts {
         alias = "claude:quota_auto_resume"
     )]
     pub quota_auto_resume: Option<String>,
+    /// How many subagents the Station left out, and how many answers it cut short, to keep the
+    /// report within its bounds ([`TurnFacts::bounded`]); 0 when nothing was left out.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub truncated: u64,
     /// Facts of a newer harness this build does not name, by their keys, kept as they came.
     #[serde(default, flatten)]
     // typed-boundary: free-form facts of a newer harness that this build names no field for, kept as they came
@@ -122,24 +125,43 @@ impl TurnFacts {
     #[must_use]
     // typed-boundary: free-form the harness's own `_meta`, as the driver reports it
     pub fn from_meta(meta: &BTreeMap<String, serde_json::Value>) -> Self {
-        let mut facts: Self = serde_json::to_vec(meta)
+        let facts: Self = serde_json::to_vec(meta)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_else(|| Self {
                 other: meta.clone(),
                 ..Self::default()
             });
-        facts.subagents.truncate(MAX_SUBAGENTS);
-        for subagent in &mut facts.subagents {
-            if let Some(text) = &mut subagent.text {
-                let mut end = text.len().min(MAX_SUBAGENT_TEXT);
+        facts
+    }
+
+    /// The facts kept within the bounds a Station sets: at most `subagents` of the subagents and
+    /// `text_bytes` bytes of what each answered. A report is advice from a process the Run's own
+    /// commands may reach, and the ledger keeps what it is handed. [`TurnFacts::truncated`] counts
+    /// each subagent left out and each answer cut, so a reader knows the report is not whole.
+    #[must_use]
+    pub fn bounded(mut self, subagents: Limit, text_bytes: Limit) -> Self {
+        let kept = subagents.or_max();
+        if self.subagents.len() > kept {
+            self.truncated = self
+                .truncated
+                .saturating_add((self.subagents.len() - kept) as u64);
+            self.subagents.truncate(kept);
+        }
+        let bound = text_bytes.or_max();
+        for subagent in &mut self.subagents {
+            if let Some(text) = &mut subagent.text
+                && text.len() > bound
+            {
+                let mut end = bound;
                 while !text.is_char_boundary(end) {
                     end -= 1;
                 }
                 text.truncate(end);
+                self.truncated = self.truncated.saturating_add(1);
             }
         }
-        facts
+        self
     }
 
     /// Whether the harness said nothing of the turn.
@@ -198,6 +220,12 @@ impl TurnFacts {
                 value.clone(),
             );
         }
+        if self.truncated > 0 {
+            let _ = record.tag(
+                &format!("{}:ai6:truncated", coqui_acp_history::ACP_TAGS),
+                self.truncated,
+            );
+        }
         record
     }
 }
@@ -212,17 +240,45 @@ mod tests {
     }
 
     #[test]
-    fn the_subagents_of_a_turn_and_what_each_answered_are_bounded() {
-        let many: Vec<_> = (0..MAX_SUBAGENTS + 10)
-            .map(|n| json!({"agent_id": n.to_string(), "text": "\u{e9}".repeat(MAX_SUBAGENT_TEXT)}))
+    fn the_subagents_of_a_turn_and_what_each_answered_are_bounded_by_the_limits_given() {
+        let defaults = crate::station::limits::LedgerSettings::default();
+        let (most, bytes) = (defaults.subagents, defaults.subagent_text_bytes);
+        assert_eq!((most, bytes), (Limit::at(64), Limit::at(2048)));
+        let many: Vec<_> = (0..74)
+            .map(|n| json!({"agent_id": n.to_string(), "text": "\u{e9}".repeat(2048)}))
             .collect();
-        let facts = TurnFacts::from_meta(&meta(json!({ "claude:subagents": many })));
-        assert_eq!(facts.subagents.len(), MAX_SUBAGENTS);
+        let reported = TurnFacts::from_meta(&meta(json!({ "claude:subagents": many })));
+        assert_eq!(reported.subagents.len(), 74, "a report is read whole");
+        let facts = reported.clone().bounded(most, bytes);
+        assert_eq!(facts.subagents.len(), 64);
         let text = facts.subagents[0].text.as_deref().unwrap();
         assert!(
-            text.len() <= MAX_SUBAGENT_TEXT && text.chars().all(|c| c == '\u{e9}'),
+            text.len() <= 2048 && text.chars().all(|c| c == '\u{e9}'),
             "{}",
             text.len()
+        );
+        assert_eq!(facts.truncated, 10 + 64, "10 left out, then 64 answers cut");
+        assert_eq!(
+            facts.record(0).tags["acp:ai6:truncated"],
+            json!(74),
+            "the turn's record says the report is not whole"
+        );
+        // A setting below today's default applies, and `none` keeps everything.
+        let few = reported.clone().bounded(Limit::at(3), Limit::at(10));
+        assert_eq!(few.subagents.len(), 3);
+        assert!(
+            few.subagents
+                .iter()
+                .all(|one| one.text.as_deref().unwrap().len() <= 10)
+        );
+        assert_eq!(few.truncated, 71 + 3);
+        let whole = reported.bounded(Limit::UNBOUNDED, Limit::UNBOUNDED);
+        assert_eq!((whole.subagents.len(), whole.truncated), (74, 0));
+        assert!(
+            !TurnFacts::default()
+                .record(0)
+                .tags
+                .contains_key("acp:ai6:truncated")
         );
     }
 

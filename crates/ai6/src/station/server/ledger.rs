@@ -244,7 +244,9 @@ impl MissionLedger {
             TURN_FACTS_EVENT => {
                 // Each report holds all the harness knows of the turn so far: the last one stands.
                 if let Some(facts) = TurnFacts::of(event) {
-                    self.facts = Some(facts);
+                    self.facts = Some(
+                        facts.bounded(self.settings.subagents, self.settings.subagent_text_bytes),
+                    );
                 }
             }
             COMPACTED_EVENT => {
@@ -1193,6 +1195,52 @@ mod tests {
                 .is_some_and(|meta| meta.get(TURN_META).is_none()),
             "the next turn starts with no facts"
         );
+    }
+
+    /// The subagents a turn's report holds are kept to `[ledger] subagents` and `subagent_text_bytes`,
+    /// and the turn's record says how much was left out.
+    #[test]
+    fn a_turn_reports_subagents_past_the_settings_are_left_out_and_counted() {
+        use crate::directorates::section_00::turn_facts::{Subagent, TurnFacts};
+        let one = |id: &str| Subagent {
+            agent_id: Some(id.into()),
+            agent_type: None,
+            text: Some("abcdefghij".into()),
+        };
+        let reported = TurnFacts {
+            subagents: vec![one("a1"), one("a2"), one("a3")],
+            ..TurnFacts::default()
+        };
+        let tags_of = |settings: &LedgerSettings| {
+            let directory = tempfile::tempdir().unwrap();
+            let registry = FileRegistry::open(directory.path());
+            let mut ledger = opened(&registry, &[], settings);
+            ledger.prompt(Some("run-1"), "first", 1.0);
+            ledger.event(Some("run-1"), &reported.event(), 2.0);
+            ledger.event(Some("run-1"), &done(), 3.0);
+            ledger.write(&registry, 4.0);
+            let document = stored(&registry);
+            let end = document
+                .lines
+                .iter()
+                .find(|line| matches!(line.body, Body::TurnEnd { .. }))
+                .expect("a turn end")
+                .meta
+                .clone()
+                .expect("meta");
+            end[TURN_META]["tags"].clone()
+        };
+        let shipped = tags_of(&settings(32));
+        assert_eq!(shipped["acp:claude:subagents"].as_array().unwrap().len(), 3);
+        assert!(shipped.get("acp:ai6:truncated").is_none(), "{shipped}");
+        let mut few = settings(32);
+        few.subagents = Limit::at(2);
+        few.subagent_text_bytes = Limit::at(4);
+        let cut = tags_of(&few);
+        let kept = cut["acp:claude:subagents"].as_array().unwrap();
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0]["text"], json!("abcd"));
+        assert_eq!(cut["acp:ai6:truncated"], json!(3), "one left out, two cut");
     }
 
     #[test]
