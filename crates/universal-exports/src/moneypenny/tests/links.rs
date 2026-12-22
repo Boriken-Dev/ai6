@@ -311,7 +311,8 @@ fn hold(
     });
     Mux::run(&sealed, Side::Dialed, limits, None, |mux| {
         seen.up.store(true, Ordering::SeqCst);
-        let stream = metadata.map(|metadata| mux.open_with("acp/1", metadata).unwrap());
+        // A gateway that refuses the link may have closed it already: then there is no stream.
+        let stream = metadata.and_then(|metadata| mux.open_with("acp/1", metadata).ok());
         while !seen.leave.load(Ordering::SeqCst) && matches!(mux.link_state(), LinkState::Up) {
             if let Some(end) = stream.as_ref().and_then(|stream| stream.end()) {
                 *seen.stream_ended.lock().unwrap() = Some(format!("{end:?}"));
