@@ -286,7 +286,7 @@ or whose charge's Agent has no handler it can start, reports `charge-missing` or
 Headquarters places none on it, and its own queued ones wait with the reason) and goes on with the
 Runs it has; adding the record lifts the hold at the next provider poll.
 
-A harness may start a program from the directory of its own executable. A Station looks, on its own `PATH`, for each program a loaded handler names (`AgentHandler::companion_programs`) and reports `tool-host` in its `degraded` list, naming both paths, for one that is not there: Codex's `codex-code-mode-host`, without which every `exec` call of a Codex thread fails. A harness on another host is that host's to find, and `ai6 config check` loads no handler, so it does not judge this.
+A harness may start a program from the directory of its own executable. A Station looks, on its own `PATH`, for each program a loaded handler names (`AgentHandler::companion_programs`) and reports `tool-host` in its `degraded` list, naming both paths, for one that is not there: Codex's `codex-code-mode-host`, without which every `exec` call of a Codex thread fails. A harness on another host is that host's to find, and the same goes for each file a handler says its harness's installation needs (`AgentHandler::companion_files`: for a Codex package its `codex-package.json`, the exec server that file names and, on Linux, `codex-resources/bwrap`), named as a path in the same entry. `ai6 config check` loads the provider libraries as a Station does (nothing is started) and prints each one missing as a `harness` notice.
 
 - **One Run, a logbook.** A single endless Run would hit context limits and spend tokens idling, so
   the Station wakes the charge only for events (and every `wake_every`); the Run is resumed across

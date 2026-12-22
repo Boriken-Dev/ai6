@@ -6474,6 +6474,9 @@ impl DenyList { pub fn parse<S: AsRef<str>>(entries: &[S]) -> Result<Self, Strin
 pub fn missing_companion(program: &str, companion: &str, environment: &BTreeMap<String, String>)
     -> Option<MissingCompanion>;   // companion not beside the executable `program` resolves to (links followed); None when it is there or `program` is not found from here
 // AgentHandler::companion_programs() -> Result<Vec<String>, ProviderError>   // default none; the Station reports a missing one as degraded `tool-host`
+// AgentHandler::companion_files(program: String) -> Result<Vec<String>, ProviderError>   // default none; the paths the installation of the resolved executable `program` needs; each missing one is a `tool-host` degradation and an `ai6 config check` `harness` notice
+pub fn resolve_program(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf>;   // the executable as found, links followed; None when not seen from here
+pub fn missing_files(program: &Path, files: &[String]) -> Vec<MissingCompanion>;   // MissingCompanion { program, expected, beside }: `beside` is false for a file of the installation
 // ai6::TOOL_FAILED_EVENT = "tool-failed": a handler's event for a tool call that failed; its text is the error, which a failed charge turn quotes
 pub fn program_dirs(programs: &[&str], cwd: &Path, environment: &BTreeMap<String, String>)
     -> Vec<PathBuf>;   // install dirs on the environment's PATH, links followed; leaves out `/`
@@ -7640,6 +7643,7 @@ its events still count as activity.
 pub enum GatewayLink { Auto /* default */, On, Off }        // ai6::station::limits; `dials()`, `name()`
 // PublisherLimits gains: gateway_link: GatewayLink, link_proof_wait: Seconds (10), link_heartbeat: Seconds (15), link_heartbeat_misses: u32 (3)
 // UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1), station_link_staleness: Seconds (3; at least station_recheck), station_link_heartbeat: Seconds (15), station_link_heartbeat_misses: u32 (3)
+// UnexRelayLimits::check_written() -> Result<(), String>: frames_rows within FRAMES_ROWS_LEAST (16) and FRAMES_ROWS_MOST (65536); a write of the `unex` record is held to it unless the number is the one stored, a read is not
 // UnexLimits gains `relay: UnexRelayLimits` (`[unex.relay]`; only a longer mail_ttl is a weakening, validate() refuses 0 for mail_page, mail_per_addressee, frames_rows, frames_bytes and for each duration, and presence_ttl below presence_every):
 //   poll 0.25 s, resync 60 s, presence_every 5 s, presence_ttl 15 s, mail_ttl 60 s, mail_page 256, mail_per_addressee 256, frames_flush 0.1 s, frames_rows 2000, frames_bytes 4 MiB, watch_ttl 15 s, hold_ttl 30 s, gap_wait 1 s (a frame past a gap waits this long for the one before it), catch_up 5 s (a new viewer waits this long for frames other gateways hold), registry_wait 5 s (a login try, Station proof or Liaison claim waits this long for the Registry to count it)
 // ai6::wire::link: DIPTEL = "diptel/1", ORDERS = "orders/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", DOCUMENT_PATH = "v1/links", GUATIAO_MEDIA_TYPE

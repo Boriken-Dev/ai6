@@ -130,7 +130,7 @@ when it goes back to `queued`) and `applied_at`; an expiry decides undelivered o
 it writes, so a control another gateway handed over is never called undelivered.
 
 `Gateway::relay()` is this gateway's end of the relay between the gateways that share its Registry
-(`relay::Relay`; none without a Registry), started by `with_registry`; `Gateway::relay_key(RelayKey)` sets
+(`relay::Relay`; none without a Registry), started by `with_registry`; `relay::frames_rows_notice(u64) -> Option<String>` words a stored `frames_rows` a write would refuse; `Gateway::relay_key(RelayKey)` sets
 the key it seals with (`[unex] relay_key`, 32 random bytes in a file `RelayKey::open_or_create(path)` makes
 readable by its owner alone; the `universal-exports` command loads it at start). The gateways talk through
 the Registry only: one poller thread per gateway reads what is newer than the revision it saw. `Relay::send(to,
