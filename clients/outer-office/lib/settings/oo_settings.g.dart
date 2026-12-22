@@ -1,6 +1,8 @@
 // Generated from `OoSettings` in crates/ai6/src/bootstrap/oo.rs; a test there fails when it
 // differs. To write it: cargo run -p ai6 --features cli --example settings_reference
 
+import 'package:guatiao/guatiao.dart' as guatiao;
+
 /// `[oo]`'s defaults, by table and key.
 abstract final class OoDefaults {
   static const chatMinWidth = 320.0;
@@ -625,3 +627,340 @@ const ooSettingsJson = r'''
   }
 }
 ''';
+
+// dart format off
+
+class OoSettings {
+  const OoSettings({
+    this.appearance,
+    this.chat,
+    this.routes,
+    this.art,
+    this.refresh,
+    this.controls,
+    this.pages,
+    this.terminal,
+    this.limits,
+    this.assets,
+    this.agents,
+    this.secretPrompts,
+  });
+
+  final OoSettingsAppearance? appearance;
+
+  final OoSettingsChat? chat;
+
+  final OoSettingsRoutes? routes;
+
+  final OoSettingsArt? art;
+
+  final OoSettingsRefresh? refresh;
+
+  final OoSettingsControls? controls;
+
+  final OoSettingsPages? pages;
+
+  final OoSettingsTerminal? terminal;
+
+  final OoSettingsLimits? limits;
+
+  final OoSettingsAssets? assets;
+
+  final OoSettingsAgents? agents;
+
+  final OoSettingsSecretPrompts? secretPrompts;
+
+  factory OoSettings.fromValue(guatiao.Ref value) =>
+    OoSettings.fromJson(value.toDart() as Map<String, dynamic>);
+
+  factory OoSettings.fromJson(Map<String, dynamic> json) => OoSettings(
+    appearance: json['appearance'] == null ? null : OoSettingsAppearance.fromJson(json['appearance'] as Map<String, dynamic>),
+    chat: json['chat'] == null ? null : OoSettingsChat.fromJson(json['chat'] as Map<String, dynamic>),
+    routes: json['routes'] == null ? null : OoSettingsRoutes.fromJson(json['routes'] as Map<String, dynamic>),
+    art: json['art'] == null ? null : OoSettingsArt.fromJson(json['art'] as Map<String, dynamic>),
+    refresh: json['refresh'] == null ? null : OoSettingsRefresh.fromJson(json['refresh'] as Map<String, dynamic>),
+    controls: json['controls'] == null ? null : OoSettingsControls.fromJson(json['controls'] as Map<String, dynamic>),
+    pages: json['pages'] == null ? null : OoSettingsPages.fromJson(json['pages'] as Map<String, dynamic>),
+    terminal: json['terminal'] == null ? null : OoSettingsTerminal.fromJson(json['terminal'] as Map<String, dynamic>),
+    limits: json['limits'] == null ? null : OoSettingsLimits.fromJson(json['limits'] as Map<String, dynamic>),
+    assets: json['assets'] == null ? null : OoSettingsAssets.fromJson(json['assets'] as Map<String, dynamic>),
+    agents: json['agents'] == null ? null : OoSettingsAgents.fromJson(json['agents'] as Map<String, dynamic>),
+    secretPrompts: json['secret_prompts'] == null ? null : OoSettingsSecretPrompts.fromJson(json['secret_prompts'] as Map<String, dynamic>),
+  );
+}
+
+class OoSettingsAppearance {
+  const OoSettingsAppearance({
+    this.theme,
+  });
+
+  final String? theme;
+
+  factory OoSettingsAppearance.fromJson(Map<String, dynamic> json) => OoSettingsAppearance(
+    theme: json['theme'] == null ? null : json['theme'] as String,
+  );
+}
+
+class OoSettingsChat {
+  const OoSettingsChat({
+    this.minWidth,
+    this.maxWidth,
+    this.width,
+    this.widthStep,
+    this.minPageWidth,
+    this.textWidth,
+    this.windowWidth,
+    this.windowHeight,
+    this.transitionMs,
+    this.connectTimeout,
+    this.retryDelay,
+    this.retryMaxDelay,
+  });
+
+  final double? minWidth;
+
+  final double? maxWidth;
+
+  final double? width;
+
+  final double? widthStep;
+
+  final double? minPageWidth;
+
+  final double? textWidth;
+
+  final double? windowWidth;
+
+  final double? windowHeight;
+
+  final int? transitionMs;
+
+  final double? connectTimeout;
+
+  final double? retryDelay;
+
+  final double? retryMaxDelay;
+
+  factory OoSettingsChat.fromJson(Map<String, dynamic> json) => OoSettingsChat(
+    minWidth: json['min_width'] == null ? null : (json['min_width'] as num).toDouble(),
+    maxWidth: json['max_width'] == null ? null : (json['max_width'] as num).toDouble(),
+    width: json['width'] == null ? null : (json['width'] as num).toDouble(),
+    widthStep: json['width_step'] == null ? null : (json['width_step'] as num).toDouble(),
+    minPageWidth: json['min_page_width'] == null ? null : (json['min_page_width'] as num).toDouble(),
+    textWidth: json['text_width'] == null ? null : (json['text_width'] as num).toDouble(),
+    windowWidth: json['window_width'] == null ? null : (json['window_width'] as num).toDouble(),
+    windowHeight: json['window_height'] == null ? null : (json['window_height'] as num).toDouble(),
+    transitionMs: json['transition_ms'] == null ? null : (json['transition_ms'] as num).toInt(),
+    connectTimeout: json['connect_timeout'] == null ? null : (json['connect_timeout'] as num).toDouble(),
+    retryDelay: json['retry_delay'] == null ? null : (json['retry_delay'] as num).toDouble(),
+    retryMaxDelay: json['retry_max_delay'] == null ? null : (json['retry_max_delay'] as num).toDouble(),
+  );
+}
+
+class OoSettingsRoutes {
+  const OoSettingsRoutes({
+    this.textBytes,
+  });
+
+  final int? textBytes;
+
+  factory OoSettingsRoutes.fromJson(Map<String, dynamic> json) => OoSettingsRoutes(
+    textBytes: json['text_bytes'] == null ? null : (json['text_bytes'] as num).toInt(),
+  );
+}
+
+class OoSettingsArt {
+  const OoSettingsArt({
+    this.maxWidth,
+  });
+
+  final int? maxWidth;
+
+  factory OoSettingsArt.fromJson(Map<String, dynamic> json) => OoSettingsArt(
+    maxWidth: json['max_width'] == null ? null : (json['max_width'] as num).toInt(),
+  );
+}
+
+class OoSettingsRefresh {
+  const OoSettingsRefresh({
+    this.runs,
+    this.overview,
+    this.timeline,
+    this.pools,
+    this.slow,
+    this.profile,
+    this.hidden,
+    this.silentIntervals,
+    this.renewBefore,
+    this.renewRetry,
+  });
+
+  final double? runs;
+
+  final double? overview;
+
+  final double? timeline;
+
+  final double? pools;
+
+  final double? slow;
+
+  final double? profile;
+
+  final double? hidden;
+
+  final int? silentIntervals;
+
+  final double? renewBefore;
+
+  final double? renewRetry;
+
+  factory OoSettingsRefresh.fromJson(Map<String, dynamic> json) => OoSettingsRefresh(
+    runs: json['runs'] == null ? null : (json['runs'] as num).toDouble(),
+    overview: json['overview'] == null ? null : (json['overview'] as num).toDouble(),
+    timeline: json['timeline'] == null ? null : (json['timeline'] as num).toDouble(),
+    pools: json['pools'] == null ? null : (json['pools'] as num).toDouble(),
+    slow: json['slow'] == null ? null : (json['slow'] as num).toDouble(),
+    profile: json['profile'] == null ? null : (json['profile'] as num).toDouble(),
+    hidden: json['hidden'] == null ? null : (json['hidden'] as num).toDouble(),
+    silentIntervals: json['silent_intervals'] == null ? null : (json['silent_intervals'] as num).toInt(),
+    renewBefore: json['renew_before'] == null ? null : (json['renew_before'] as num).toDouble(),
+    renewRetry: json['renew_retry'] == null ? null : (json['renew_retry'] as num).toDouble(),
+  );
+}
+
+class OoSettingsControls {
+  const OoSettingsControls({
+    this.wait,
+    this.poll,
+    this.confirming,
+  });
+
+  final double? wait;
+
+  final double? poll;
+
+  final double? confirming;
+
+  factory OoSettingsControls.fromJson(Map<String, dynamic> json) => OoSettingsControls(
+    wait: json['wait'] == null ? null : (json['wait'] as num).toDouble(),
+    poll: json['poll'] == null ? null : (json['poll'] as num).toDouble(),
+    confirming: json['confirming'] == null ? null : (json['confirming'] as num).toDouble(),
+  );
+}
+
+class OoSettingsPages {
+  const OoSettingsPages({
+    this.timeline,
+    this.audit,
+    this.summary,
+    this.search,
+  });
+
+  final int? timeline;
+
+  final int? audit;
+
+  final int? summary;
+
+  final int? search;
+
+  factory OoSettingsPages.fromJson(Map<String, dynamic> json) => OoSettingsPages(
+    timeline: json['timeline'] == null ? null : (json['timeline'] as num).toInt(),
+    audit: json['audit'] == null ? null : (json['audit'] as num).toInt(),
+    summary: json['summary'] == null ? null : (json['summary'] as num).toInt(),
+    search: json['search'] == null ? null : (json['search'] as num).toInt(),
+  );
+}
+
+class OoSettingsTerminal {
+  const OoSettingsTerminal({
+    this.scrollbackLines,
+    this.connectTimeout,
+    this.retryDelay,
+    this.retryMaxDelay,
+  });
+
+  final int? scrollbackLines;
+
+  final double? connectTimeout;
+
+  final double? retryDelay;
+
+  final double? retryMaxDelay;
+
+  factory OoSettingsTerminal.fromJson(Map<String, dynamic> json) => OoSettingsTerminal(
+    scrollbackLines: json['scrollback_lines'] == null ? null : (json['scrollback_lines'] as num).toInt(),
+    connectTimeout: json['connect_timeout'] == null ? null : (json['connect_timeout'] as num).toDouble(),
+    retryDelay: json['retry_delay'] == null ? null : (json['retry_delay'] as num).toDouble(),
+    retryMaxDelay: json['retry_max_delay'] == null ? null : (json['retry_max_delay'] as num).toDouble(),
+  );
+}
+
+class OoSettingsLimits {
+  const OoSettingsLimits({
+    this.missionTitleChars,
+    this.missionPromptChars,
+    this.reasonChars,
+    this.noteBytes,
+  });
+
+  final int? missionTitleChars;
+
+  final int? missionPromptChars;
+
+  final int? reasonChars;
+
+  final int? noteBytes;
+
+  factory OoSettingsLimits.fromJson(Map<String, dynamic> json) => OoSettingsLimits(
+    missionTitleChars: json['mission_title_chars'] == null ? null : (json['mission_title_chars'] as num).toInt(),
+    missionPromptChars: json['mission_prompt_chars'] == null ? null : (json['mission_prompt_chars'] as num).toInt(),
+    reasonChars: json['reason_chars'] == null ? null : (json['reason_chars'] as num).toInt(),
+    noteBytes: json['note_bytes'] == null ? null : (json['note_bytes'] as num).toInt(),
+  );
+}
+
+class OoSettingsAssets {
+  const OoSettingsAssets({
+    this.cdn,
+  });
+
+  final String? cdn;
+
+  factory OoSettingsAssets.fromJson(Map<String, dynamic> json) => OoSettingsAssets(
+    cdn: json['cdn'] == null ? null : json['cdn'] as String,
+  );
+}
+
+class OoSettingsAgents {
+  const OoSettingsAgents({
+    this.origins = const [],
+    this.unverified,
+    this.ai6ctlFromPath,
+  });
+
+  final List<String> origins;
+
+  final bool? unverified;
+
+  final bool? ai6ctlFromPath;
+
+  factory OoSettingsAgents.fromJson(Map<String, dynamic> json) => OoSettingsAgents(
+    origins: json['origins'] == null ? const [] : [for (final item0 in json['origins'] as List<dynamic>) item0 as String],
+    unverified: json['unverified'] == null ? null : json['unverified'] as bool,
+    ai6ctlFromPath: json['ai6ctl_from_path'] == null ? null : json['ai6ctl_from_path'] as bool,
+  );
+}
+
+class OoSettingsSecretPrompts {
+  const OoSettingsSecretPrompts({
+    this.roots = const [],
+  });
+
+  final List<String> roots;
+
+  factory OoSettingsSecretPrompts.fromJson(Map<String, dynamic> json) => OoSettingsSecretPrompts(
+    roots: json['roots'] == null ? const [] : [for (final item0 in json['roots'] as List<dynamic>) item0 as String],
+  );
+}

@@ -299,6 +299,7 @@ fn oo_dart() -> Result<String, String> {
     let mut out = String::from(
         "// Generated from `OoSettings` in crates/ai6/src/bootstrap/oo.rs; a test there fails when it\n\
          // differs. To write it: cargo run -p ai6 --features cli --example settings_reference\n\n\
+         import 'package:guatiao/guatiao.dart' as guatiao;\n\n\
          /// `[oo]`'s defaults, by table and key.\n\
          abstract final class OoDefaults {\n",
     );
@@ -321,6 +322,8 @@ fn oo_dart() -> Result<String, String> {
         "}}\n\n/// `[oo]`'s schema and form, as `ai6 config schema oo` states them.\n\
          const ooSettingsJson = r'''\n{json}\n''';\n"
     );
+    out.push_str("\n// dart format off\n");
+    out.push_str(&wire_dart::oo_settings(&schema)?);
     Ok(out)
 }
 

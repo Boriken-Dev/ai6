@@ -87,11 +87,22 @@ pub fn generated() -> Result<Vec<(String, String)>, String> {
             }
             for (name, schema) in &file.shapes {
                 let schema = schema.as_ref().ok_or_else(|| format!("{name} has no schema"))?;
-                class(&mut out, &mut emitted, &format!("Wire{name}"), schema)?;
+                class(&mut out, &mut emitted, &format!("Wire{name}"), schema, false)?;
             }
             Ok((format!("{DIR}/{}", file.name), out))
         })
         .collect()
+}
+
+/// The settings value read by Outer Office, using the same binding as its configuration reader.
+pub(super) fn oo_settings(schema: &Value) -> Result<String, String> {
+    let mut out = String::new();
+    class(&mut out, &mut BTreeMap::new(), "OoSettings", schema, true)?;
+    // The settings file already includes the complete schema and its descriptions.
+    Ok(out
+        .split_inclusive('\n')
+        .filter(|line| !line.trim_start().starts_with("///"))
+        .collect())
 }
 
 /// Whether a choice between kinds lists null among them.
@@ -298,7 +309,7 @@ fn class_of(
         emitted.insert(name.to_owned(), object.clone());
         return Ok(());
     }
-    class(out, emitted, name, object)
+    class(out, emitted, name, object, false)
 }
 
 /// The class of an object's schema, and the classes of the objects inside it.
@@ -307,6 +318,7 @@ fn class(
     emitted: &mut BTreeMap<String, Value>,
     name: &str,
     object: &Value,
+    from_value: bool,
 ) -> Result<(), String> {
     emitted.insert(name.to_owned(), object.clone());
     let schema =
@@ -361,6 +373,12 @@ fn class(
         let _ = writeln!(out, "  const {name}({{\n{params}  }});\n");
     }
     out.push_str(&fields);
+    if from_value {
+        let _ = writeln!(
+            out,
+            "  factory {name}.fromValue(guatiao.Ref value) =>\n    {name}.fromJson(value.toDart() as Map<String, dynamic>);\n"
+        );
+    }
     let _ = writeln!(
         out,
         "  factory {name}.fromJson(Map<String, dynamic> json) => {name}(\n{reads}  );\n}}"

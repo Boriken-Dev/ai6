@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:guatiao/guatiao.dart' as guatiao;
 import 'package:guatiao_serde/guatiao_serde.dart' as serde;
 
 import '../routes/oo_route.dart';
@@ -32,11 +33,24 @@ Map<String, Object?> readConfig(
   String? path,
   String label = 'ai6.cfg',
 }) {
+  final value = _readConfigValue(text, path: path, label: label);
+  try {
+    return (value.toDart() as Map).cast<String, Object?>();
+  } finally {
+    value.close();
+  }
+}
+
+guatiao.Value _readConfigValue(
+  String text, {
+  String? path,
+  String label = 'ai6.cfg',
+}) {
   final format = declaredConfigFormat(text, path: path, label: label);
   final body = configBody(text, path);
-  final Object? decoded;
+  final guatiao.Value decoded;
   try {
-    decoded = serde.parse(body, format: format);
+    decoded = serde.loads(body, format: format);
   } on serde.ParseError catch (error) {
     final line = error.line == 0
         ? ''
@@ -48,9 +62,15 @@ Map<String, Object?> readConfig(
   } on FormatException {
     throw FormatException('$label is not valid ${format.name}');
   }
-  if (decoded == null) return {};
-  if (decoded is! Map) throw FormatException('$label is not a table');
-  return decoded.cast<String, Object?>();
+  if (decoded.isNull) {
+    decoded.close();
+    return guatiao.Value.fromDart(const {});
+  }
+  if (decoded.tag != guatiao.Tag.map) {
+    decoded.close();
+    throw FormatException('$label is not a table');
+  }
+  return decoded;
 }
 
 /// [document] as text in [format], for a person to read and edit; it reads back to the same
@@ -213,103 +233,82 @@ class OoConfig {
   ///
   /// Throws a [FormatException] naming the format, the table or the key that is wrong, and never
   /// a value: the file may hold another program's secret.
-  factory OoConfig.parse(String text, {String? path}) =>
-      OoConfig.fromDocument(readConfig(text, path: path));
+  factory OoConfig.parse(String text, {String? path}) {
+    final value = _readConfigValue(text, path: path);
+    try {
+      return OoConfig._fromValue(value);
+    } finally {
+      value.close();
+    }
+  }
 
   /// Reads the same settings from a decoded file or the signed-in person's record.
   factory OoConfig.fromDocument(Map<String, Object?> document) {
+    final value = guatiao.Value.fromDart(document);
+    try {
+      return OoConfig._fromValue(value);
+    } finally {
+      value.close();
+    }
+  }
+
+  factory OoConfig._fromValue(guatiao.Ref document) {
+    final root = document.asMap();
     const sections = {'provider', 'registry', 'unex', 'station', 'oo'};
-    for (final key in document.keys) {
+    for (final key in root.keys) {
       if (!sections.contains(key)) {
         throw FormatException('ai6.cfg: unknown section [$key]');
       }
     }
-    Map<String, Object?> section(String name) {
-      final value = document[name];
-      if (value == null) return const {};
-      if (value is! Map) {
+    guatiao.MapRef? section(String name) {
+      final value = root[name];
+      if (value == null || value.isNull) return null;
+      if (value.tag != guatiao.Tag.map) {
         throw FormatException('ai6.cfg: [$name] is not a table');
       }
-      return value.cast<String, Object?>();
+      return value.asMap();
     }
 
     final oo = section('oo');
-    for (final key in oo.keys) {
-      if (!OoSchema.tables.contains(key)) {
-        throw FormatException('ai6.cfg: unknown table [oo.$key]');
-      }
-    }
-    Map<String, Object?> table(String name) {
-      final value = oo[name];
-      if (value == null) return const {};
-      if (value is! Map) {
-        throw FormatException('ai6.cfg: [oo.$name] is not a table');
-      }
-      final entries = value.cast<String, Object?>();
-      final keys = OoSchema.keysOf(name);
-      for (final key in entries.keys) {
-        if (!keys.contains(key)) {
-          throw FormatException('ai6.cfg: unknown key oo.$name.$key');
-        }
-      }
-      for (final MapEntry(:key, value: held) in entries.entries) {
-        if (held == null) continue;
-        if (OoSchema.refusal(name, key, held) case final why?) {
-          throw FormatException('ai6.cfg: oo.$name.$key $why');
-        }
-      }
-      return entries;
-    }
-
-    String? string(Map<String, Object?> table, String name, String key) {
-      final value = table[key];
-      if (value == null) return null;
-      if (value is! String) {
-        throw FormatException('ai6.cfg: $name.$key is not text');
-      }
-      return value;
-    }
-
-    double? number(Map<String, Object?> table, String key) =>
-        (table[key] as num?)?.toDouble();
-
-    final limits = OoLimits._read(table);
-    final unex = section('unex');
-    final chatTable = table('chat');
+    final written = oo == null
+        ? const <String, Object?>{}
+        : (oo.toDart() as Map).cast<String, Object?>();
+    OoSchema.validate(written);
+    final settings = oo == null ? const OoSettings() : OoSettings.fromValue(oo);
+    final held = settings.chat ?? const OoSettingsChat();
     const defaults = ChatSettings();
     final chat = ChatSettings(
-      minWidth: number(chatTable, 'min_width') ?? defaults.minWidth,
-      maxWidth: number(chatTable, 'max_width') ?? defaults.maxWidth,
-      width: number(chatTable, 'width') ?? defaults.width,
-      widthStep: number(chatTable, 'width_step') ?? defaults.widthStep,
-      minPageWidth:
-          number(chatTable, 'min_page_width') ?? defaults.minPageWidth,
-      textWidth: number(chatTable, 'text_width') ?? defaults.textWidth,
-      windowWidth: number(chatTable, 'window_width') ?? defaults.windowWidth,
-      windowHeight: number(chatTable, 'window_height') ?? defaults.windowHeight,
-      transitionMs: chatTable['transition_ms'] as int? ?? defaults.transitionMs,
-      connectTimeout: number(chatTable, 'connect_timeout') == null
-          ? defaults.connectTimeout
-          : _seconds(number(chatTable, 'connect_timeout')!),
-      retryDelay: number(chatTable, 'retry_delay') == null
-          ? defaults.retryDelay
-          : _seconds(number(chatTable, 'retry_delay')!),
-      retryMaxDelay: number(chatTable, 'retry_max_delay') == null
-          ? defaults.retryMaxDelay
-          : _seconds(number(chatTable, 'retry_max_delay')!),
+      minWidth: held.minWidth ?? defaults.minWidth,
+      maxWidth: held.maxWidth ?? defaults.maxWidth,
+      width: held.width ?? defaults.width,
+      widthStep: held.widthStep ?? defaults.widthStep,
+      minPageWidth: held.minPageWidth ?? defaults.minPageWidth,
+      textWidth: held.textWidth ?? defaults.textWidth,
+      windowWidth: held.windowWidth ?? defaults.windowWidth,
+      windowHeight: held.windowHeight ?? defaults.windowHeight,
+      transitionMs: held.transitionMs ?? defaults.transitionMs,
+      connectTimeout: _duration(held.connectTimeout, defaults.connectTimeout),
+      retryDelay: _duration(held.retryDelay, defaults.retryDelay),
+      retryMaxDelay: _duration(held.retryMaxDelay, defaults.retryMaxDelay),
     );
     if (chat.minWidth > chat.maxWidth ||
         chat.width < chat.minWidth ||
         chat.width > chat.maxWidth) {
-      throw FormatException(
-        'ai6.cfg: oo.chat.width ${chat.width} is not between chat.min_width '
-        '${chat.minWidth} and chat.max_width ${chat.maxWidth}',
+      throw const FormatException(
+        'ai6.cfg: oo.chat.width is not between chat.min_width and chat.max_width',
       );
     }
-    final appearance = table('appearance');
-    final textBytes = table('routes')['text_bytes'];
-    final maxWidth = table('art')['max_width'];
-    final url = string(unex, 'unex', 'url');
+    final unex = section('unex');
+    String? text(String key) {
+      final value = unex?[key];
+      if (value == null || value.isNull) return null;
+      if (value.tag != guatiao.Tag.string) {
+        throw FormatException('ai6.cfg: unex.$key is not text');
+      }
+      return value.stringOr('');
+    }
+
+    final url = text('url');
     final origin = url == null ? null : Uri.tryParse(url);
     if (url != null &&
         (origin == null || !origin.hasScheme || origin.host.isEmpty)) {
@@ -317,15 +316,15 @@ class OoConfig {
     }
     return OoConfig(
       unexUrl: origin,
-      caFile: string(unex, 'unex', 'ca_file'),
-      theme: string(appearance, 'oo.appearance', 'theme'),
+      caFile: text('ca_file'),
+      theme: settings.appearance?.theme,
       chat: chat,
-      routeTextBytes: textBytes as int?,
-      limits: limits,
-      settings: Map.unmodifiable(oo),
-      art: maxWidth == null
-          ? const OoArtLimits()
-          : OoArtLimits(maxWidth: maxWidth as int),
+      routeTextBytes: settings.routes?.textBytes,
+      limits: OoLimits._fromSettings(settings),
+      settings: Map.unmodifiable(written),
+      art: OoArtLimits(
+        maxWidth: settings.art?.maxWidth ?? OoDefaults.artMaxWidth,
+      ),
     );
   }
 
@@ -345,6 +344,9 @@ class OoConfig {
 /// How long an `ai6.cfg` value of seconds is, whole or fractional, in a [Duration].
 Duration _seconds(double seconds) =>
     Duration(microseconds: (seconds * Duration.microsecondsPerSecond).round());
+
+Duration _duration(double? value, Duration fallback) =>
+    value == null ? fallback : _seconds(value);
 
 /// How often each page asks again, `ai6.cfg`'s `[oo.refresh]` table, in seconds; `0` turns a
 /// page's automatic refresh off.
@@ -535,113 +537,87 @@ class OoLimits {
   /// certify secret-prompt identities; they are in this device's trust store from the start.
   final List<String> secretPromptRoots;
 
-  /// The tables of `[oo]`, [table] being its table reader.
-  factory OoLimits._read(Map<String, Object?> Function(String name) table) {
-    double? seconds(Map<String, Object?> entries, String key) =>
-        (entries[key] as num?)?.toDouble();
-
-    int? whole(Map<String, Object?> entries, String key) =>
-        entries[key] as int?;
-
-    Duration? refresh(Map<String, Object?> entries, String key, Duration base) {
-      final value = seconds(entries, key);
-      if (value == null) return base;
-      return value == 0 ? null : _seconds(value);
-    }
-
+  /// Converts the generated value to the types used by the app's timers and controls.
+  factory OoLimits._fromSettings(OoSettings settings) {
+    final refresh = settings.refresh ?? const OoSettingsRefresh();
+    final controls = settings.controls ?? const OoSettingsControls();
+    final pages = settings.pages ?? const OoSettingsPages();
+    final terminal = settings.terminal ?? const OoSettingsTerminal();
+    final inputs = settings.limits ?? const OoSettingsLimits();
     const refreshDefaults = RefreshSettings();
     const controlDefaults = ControlSettings();
     const pageDefaults = PageSettings();
     const terminalDefaults = TerminalSettings();
     const inputDefaults = InputSettings();
-    final agentsTable = table('agents');
-    final refreshTable = table('refresh');
-    final controlsTable = table('controls');
-    final pagesTable = table('pages');
-    final terminalTable = table('terminal');
-    final inputsTable = table('limits');
-    final renewRetry = seconds(refreshTable, 'renew_retry');
-    final wait = seconds(controlsTable, 'wait');
-    final poll = seconds(controlsTable, 'poll');
-    final confirming = seconds(controlsTable, 'confirming');
-    final connect = seconds(terminalTable, 'connect_timeout');
-    final retry = seconds(terminalTable, 'retry_delay');
-    final retryMax = seconds(terminalTable, 'retry_max_delay');
+    Duration? interval(double? value, Duration? base) => value == null
+        ? base
+        : value == 0
+        ? null
+        : _seconds(value);
+
     return OoLimits(
       refresh: RefreshSettings(
-        runs: refresh(refreshTable, 'runs', refreshDefaults.runs!),
-        overview: refresh(refreshTable, 'overview', refreshDefaults.overview!),
-        timeline: refresh(refreshTable, 'timeline', refreshDefaults.timeline!),
-        pools: refresh(refreshTable, 'pools', refreshDefaults.pools!),
-        slow: refresh(refreshTable, 'slow', refreshDefaults.slow!),
-        profile: refresh(refreshTable, 'profile', refreshDefaults.profile!),
-        hidden: refresh(refreshTable, 'hidden', refreshDefaults.hidden!),
+        runs: interval(refresh.runs, refreshDefaults.runs),
+        overview: interval(refresh.overview, refreshDefaults.overview),
+        timeline: interval(refresh.timeline, refreshDefaults.timeline),
+        pools: interval(refresh.pools, refreshDefaults.pools),
+        slow: interval(refresh.slow, refreshDefaults.slow),
+        profile: interval(refresh.profile, refreshDefaults.profile),
+        hidden: interval(refresh.hidden, refreshDefaults.hidden),
         silentIntervals:
-            whole(refreshTable, 'silent_intervals') ??
-            refreshDefaults.silentIntervals,
-        renewBefore: refresh(
-          refreshTable,
-          'renew_before',
-          RefreshSettings.defaultRenewBefore,
-        ),
-        renewRetry: renewRetry == null
-            ? refreshDefaults.renewRetry
-            : _seconds(renewRetry),
+            refresh.silentIntervals ?? refreshDefaults.silentIntervals,
+        renewBefore: interval(refresh.renewBefore, refreshDefaults.renewBefore),
+        renewRetry: _duration(refresh.renewRetry, refreshDefaults.renewRetry),
       ),
       controls: ControlSettings(
-        wait: wait == null ? controlDefaults.wait : _seconds(wait),
-        poll: poll == null ? controlDefaults.poll : _seconds(poll),
-        confirming: confirming == null
-            ? controlDefaults.confirming
-            : _seconds(confirming),
+        wait: _duration(controls.wait, controlDefaults.wait),
+        poll: _duration(controls.poll, controlDefaults.poll),
+        confirming: _duration(controls.confirming, controlDefaults.confirming),
       ),
       pages: PageSettings(
-        timeline: whole(pagesTable, 'timeline') ?? pageDefaults.timeline,
-        audit: whole(pagesTable, 'audit') ?? pageDefaults.audit,
-        summary: whole(pagesTable, 'summary') ?? pageDefaults.summary,
-        search: whole(pagesTable, 'search') ?? pageDefaults.search,
+        timeline: pages.timeline ?? pageDefaults.timeline,
+        audit: pages.audit ?? pageDefaults.audit,
+        summary: pages.summary ?? pageDefaults.summary,
+        search: pages.search ?? pageDefaults.search,
       ),
       terminal: TerminalSettings(
         scrollbackLines:
-            whole(terminalTable, 'scrollback_lines') ??
-            terminalDefaults.scrollbackLines,
-        connectTimeout: connect == null
-            ? terminalDefaults.connectTimeout
-            : _seconds(connect),
-        retryDelay: retry == null
-            ? terminalDefaults.retryDelay
-            : _seconds(retry),
-        retryMaxDelay: retryMax == null
-            ? terminalDefaults.retryMaxDelay
-            : _seconds(retryMax),
+            terminal.scrollbackLines ?? terminalDefaults.scrollbackLines,
+        connectTimeout: _duration(
+          terminal.connectTimeout,
+          terminalDefaults.connectTimeout,
+        ),
+        retryDelay: _duration(terminal.retryDelay, terminalDefaults.retryDelay),
+        retryMaxDelay: _duration(
+          terminal.retryMaxDelay,
+          terminalDefaults.retryMaxDelay,
+        ),
       ),
       inputs: InputSettings(
         missionTitleChars:
-            whole(inputsTable, 'mission_title_chars') ??
-            inputDefaults.missionTitleChars,
+            inputs.missionTitleChars ?? inputDefaults.missionTitleChars,
         missionPromptChars:
-            whole(inputsTable, 'mission_prompt_chars') ??
-            inputDefaults.missionPromptChars,
-        reasonChars:
-            whole(inputsTable, 'reason_chars') ?? inputDefaults.reasonChars,
-        noteBytes: whole(inputsTable, 'note_bytes') ?? inputDefaults.noteBytes,
+            inputs.missionPromptChars ?? inputDefaults.missionPromptChars,
+        reasonChars: inputs.reasonChars ?? inputDefaults.reasonChars,
+        noteBytes: inputs.noteBytes ?? inputDefaults.noteBytes,
       ),
-      agents: AgentSettings.read(agentsTable),
-      secretPromptRoots: _promptRoots(table('secret_prompts')['roots']),
+      agents: AgentSettings._fromSettings(
+        settings.agents ?? const OoSettingsAgents(),
+      ),
+      secretPromptRoots: _promptRoots(
+        settings.secretPrompts?.roots ?? const [],
+      ),
     );
   }
-
   static final _ed25519Key = RegExp(r'^ed25519:[0-9a-f]{64}$');
 
-  static List<String> _promptRoots(Object? listed) {
-    if (listed == null) return const [];
-    if (listed is! List ||
-        !listed.every((root) => root is String && _ed25519Key.hasMatch(root))) {
+  static List<String> _promptRoots(List<String> listed) {
+    if (!listed.every(_ed25519Key.hasMatch)) {
       throw const FormatException(
         'ai6.cfg: oo.secret_prompts.roots must list Ed25519 public keys',
       );
     }
-    return List.unmodifiable(listed.cast<String>());
+    return List.unmodifiable(listed);
   }
 }
 
@@ -848,28 +824,21 @@ class AgentSettings {
   /// and it is not beside the app. Default: off.
   final bool ai6ctlFromPath;
 
-  /// Reads the table's entries, refusing an origin that is neither form, never quoting it.
-  factory AgentSettings.read(Map<String, Object?> entries) {
-    final listed = entries['origins'];
-    if (listed != null && listed is! List) {
-      throw const FormatException('ai6.cfg: oo.agents.origins is not a list');
-    }
-    final origins = <String>[];
-    for (final (at, origin) in ((listed as List?) ?? const []).indexed) {
-      if (origin is! String || !_agentOrigin.hasMatch(origin)) {
+  /// Checks the origins in the generated settings value before they can be dialed.
+  factory AgentSettings._fromSettings(OoSettingsAgents settings) {
+    for (final (at, origin) in settings.origins.indexed) {
+      if (!_agentOrigin.hasMatch(origin)) {
         throw FormatException(
           'ai6.cfg: oo.agents.origins[$at] is not a ws: or wss: origin',
         );
       }
-      origins.add(origin);
     }
     return AgentSettings(
-      origins: List.unmodifiable(origins),
-      unverified: entries['unverified'] as bool? ?? false,
-      ai6ctlFromPath: entries['ai6ctl_from_path'] as bool? ?? false,
+      origins: List.unmodifiable(settings.origins),
+      unverified: settings.unverified ?? false,
+      ai6ctlFromPath: settings.ai6ctlFromPath ?? false,
     );
   }
-
   static final _agentOrigin = RegExp(
     r'^wss?:(//[A-Za-z0-9.\-]+(:[0-9]{1,5})?|//\[[0-9A-Fa-f:]+\](:[0-9]{1,5})?)?$',
   );

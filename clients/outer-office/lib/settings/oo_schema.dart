@@ -1,13 +1,13 @@
-import 'dart:convert';
+import 'package:guatiao_serde/guatiao_serde.dart' as serde;
 
 import 'oo_settings.g.dart';
 
 /// `[oo]` as its declaration states it ([ooSettingsJson]): which tables and keys there are, what
-/// each holds, and its default. Plain JSON, so a file can be read before `guatiao_intake` is
-/// loaded, which on the web comes after the file; the settings page's form goes through it.
+/// each holds, and its default. The Guatiao binding reads the same declaration for the
+/// configuration reader and the settings form.
 abstract final class OoSchema {
   static final Map<String, Object?> _declared =
-      (jsonDecode(ooSettingsJson) as Map).cast<String, Object?>();
+      (serde.parse(ooSettingsJson) as Map).cast<String, Object?>();
 
   /// The JSON Schema of `[oo]`.
   static Map<String, Object?> get schema =>
@@ -50,12 +50,20 @@ abstract final class OoSchema {
   /// fits. It never quotes the value.
   static String? refusal(String table, String key, Object? value) {
     final node = field(table, key);
+    if (node['enum'] case final List<Object?> choices
+        when !choices.contains(value)) {
+      return 'is not a declared choice';
+    }
     final minimum = node['minimum'] as num?;
+    final maximum = node['maximum'];
     final type = node['type'];
     switch (type is List ? type.firstWhere((one) => one != 'null') : type) {
       case 'integer':
         final least = minimum ?? 0;
-        return value is int && value >= least
+        return value is int &&
+                value >= least &&
+                (maximum is! num || value <= maximum) &&
+                (maximum is! BigInt || BigInt.from(value) <= maximum)
             ? null
             : 'is not a whole number of $least or more';
       case 'number':
@@ -71,9 +79,40 @@ abstract final class OoSchema {
       case 'boolean':
         return value is bool ? null : 'is not true or false';
       case 'array':
-        return value is List ? null : 'is not a list';
+        if (value is! List) return 'is not a list';
+        if (node['items'] case {'type': 'string'}) {
+          return value.every((item) => item is String)
+              ? null
+              : 'must list text';
+        }
+        return null;
       default:
         return null;
+    }
+  }
+
+  /// Checks the sparse settings against the declaration before decoding the typed value.
+  static void validate(Map<String, Object?> settings) {
+    for (final MapEntry(key: table, value: held) in settings.entries) {
+      if (!tables.contains(table)) {
+        throw FormatException('ai6.cfg: unknown table [oo.$table]');
+      }
+      if (held == null) continue;
+      if (held is! Map) {
+        throw FormatException('ai6.cfg: [oo.$table] is not a table');
+      }
+      final keys = keysOf(table);
+      for (final key in held.keys) {
+        if (!keys.contains(key)) {
+          throw FormatException('ai6.cfg: unknown key oo.$table.$key');
+        }
+      }
+      for (final MapEntry(:key, :value) in held.entries) {
+        if (value == null) continue;
+        if (refusal(table, key as String, value) case final why?) {
+          throw FormatException('ai6.cfg: oo.$table.$key $why');
+        }
+      }
     }
   }
 

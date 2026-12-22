@@ -138,6 +138,8 @@ void main() {
       ('[oo.routes]\ntext_bytes = 0\n', 'oo.routes.text_bytes'),
       ('[oo.art]\nmax_width = 0\n', 'oo.art.max_width'),
       ('[oo.appearance]\ntheme = 7\n', 'oo.appearance.theme'),
+      ('[oo.assets]\ncdn = 7\n', 'oo.assets.cdn'),
+      ('[oo.assets]\ncdn = "elsewhere"\n', 'oo.assets.cdn'),
       ('[oo.chat]\n$planted = 1\n', 'unknown key'),
       ('[oo.$planted]\nx = 1\n', 'unknown table'),
     ]) {
