@@ -658,6 +658,7 @@ pub universal_exports::LoginLimits::pending_seconds: core::time::Duration
 pub universal_exports::LoginLimits::pending_tries: u32
 pub universal_exports::LoginLimits::per_address: core::num::nonzero::NonZeroU32
 pub universal_exports::LoginLimits::per_name: core::num::nonzero::NonZeroU32
+pub universal_exports::LoginLimits::trusted_proxies: universal_exports::TrustedProxies
 impl core::default::Default for universal_exports::LoginLimits
 pub fn universal_exports::LoginLimits::default() -> Self
 #[non_exhaustive] pub struct universal_exports::MissionIssues
@@ -749,6 +750,15 @@ pub universal_exports::TimelinePage::gaps: alloc::vec::Vec<universal_exports::Ti
 pub universal_exports::TimelinePage::items: alloc::vec::Vec<universal_exports::TimelineItem>
 pub universal_exports::TimelinePage::next_cursor: core::option::Option<alloc::string::String>
 pub universal_exports::TimelinePage::operation_id: alloc::string::String
+pub struct universal_exports::TrustedProxies
+impl universal_exports::TrustedProxies
+pub fn universal_exports::TrustedProxies::contains(&self, core::net::ip_addr::IpAddr) -> bool
+pub fn universal_exports::TrustedProxies::new<I, S>(I) -> core::result::Result<Self, alloc::string::String> where I: core::iter::traits::collect::IntoIterator<Item = S>, S: core::convert::AsRef<str>
+impl core::cmp::Eq for universal_exports::TrustedProxies
+impl core::cmp::PartialEq for universal_exports::TrustedProxies
+pub fn universal_exports::TrustedProxies::eq(&self, &Self) -> bool
+impl core::default::Default for universal_exports::TrustedProxies
+pub fn universal_exports::TrustedProxies::default() -> Self
 pub struct universal_exports::ViewLimits
 pub universal_exports::ViewLimits::blocks: usize
 pub universal_exports::ViewLimits::columns: usize
