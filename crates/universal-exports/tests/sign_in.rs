@@ -828,14 +828,19 @@ async fn a_browsers_session_cookie_is_decided_again_at_its_address_when_it_resum
         .headers()
         .get_all("set-cookie")
         .iter()
-        .find_map(|value| value.to_str().unwrap().strip_prefix("ai6_session="))
+        .find_map(|value| {
+            value
+                .to_str()
+                .unwrap()
+                .strip_prefix("__Secure-ai6_session=")
+        })
         .map(|rest| rest.split(';').next().unwrap().to_owned())
         .expect("a session cookie");
     let resume = |address: &str| {
         browser(
             reqwest::Client::new()
                 .post(format!("{}/v1/auth/resume", h.base))
-                .header("cookie", format!("ai6_session={cookie}")),
+                .header("cookie", format!("__Secure-ai6_session={cookie}")),
             Some(address),
         )
         .send()

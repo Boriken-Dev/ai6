@@ -528,7 +528,7 @@ async fn a_bearer_alone_cannot_pair_a_cookie_sign_in_and_each_new_key_is_audited
     let other = signed
         .pair(&key)
         .bearer_auth(&signed.token)
-        .header(COOKIE, "ai6_session=not-this-sign-ins-cookie")
+        .header(COOKIE, "__Secure-ai6_session=not-this-sign-ins-cookie")
         .send()
         .await;
     assert_eq!(other.unwrap().status(), StatusCode::UNAUTHORIZED);

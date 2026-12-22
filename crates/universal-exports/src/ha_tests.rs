@@ -6447,7 +6447,7 @@ async fn try_resume(node: &Node) -> u16 {
         .post(format!("{}/v1/auth/resume", node.base))
         .header("origin", "https://localhost")
         .header("x-forwarded-proto", "https")
-        .header("cookie", "ai6_session=nobody-holds-this-value")
+        .header("cookie", "__Secure-ai6_session=nobody-holds-this-value")
         .send()
         .await
         .unwrap()

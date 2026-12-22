@@ -604,7 +604,7 @@ cannot renew. Lower `session_idle`, set `session_max`, or set it to `0` to turn 
 idle limit longer than the default, or `"none"`, is reported as a weakening at start.
 
 A sign-in from a browser also gets a cookie, so a reload does not ask for the password:
-`ai6_session`, `HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`, ending `session_idle` after the
+`__Secure-ai6_session`, `HttpOnly; Secure; SameSite=Strict; Path=/v1/auth`, ending `session_idle` after the
 last renewal (and `session_max` after signing in, when set). Script on the page cannot read it, and the app keeps no token in browser storage. The
 gateway stores only its digest. When the app starts on the web with no token it calls `POST
 /v1/auth/resume`, which answers as a login does, with a new token; no cookie or a bad one answers
@@ -774,7 +774,7 @@ every request under `/v1/` the proxy must:
 
 - set `X-Forwarded-Proto: https`, replacing what the client sent, and pass `Origin` unchanged:
   `POST /v1/auth/login`, `POST /v1/auth/renew`, `POST /v1/auth/resume`, `POST /v1/attach`,
-  `POST /v1/auth/link-keys` (a cookie sign-in must send its `ai6_session` cookie too) and
+  `POST /v1/auth/link-keys` (a cookie sign-in must send its `__Secure-ai6_session` cookie too) and
   `/v1/socket/` answer `403` otherwise, and an app whose renewals are refused that way is signed out
   when its token ends;
 - pass `Cookie` and `Set-Cookie` as they are, which proxies do unless told otherwise;

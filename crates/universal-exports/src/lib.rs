@@ -8150,15 +8150,25 @@ fn named_cookie<'a>(cookie: &'a str, wanted: &str) -> Option<&'a str> {
 }
 
 /// The cookie that resumes a sign-in; only `resume` and `logout` read it.
-const SESSION_COOKIE: &str = "ai6_session";
+const SESSION_COOKIE: &str = "__Secure-ai6_session";
 
-/// A client speaking HTTP/2 may split `Cookie` over several headers.
+/// The session cookie's value, when exactly one cookie of that name came. A client speaking
+/// HTTP/2 may split `Cookie` over several headers; two of the name (one planted from a sibling
+/// subdomain beside the real one) count as none, since which is the person's cannot be told.
 fn session_cookie(headers: &HeaderMap) -> Option<&str> {
-    headers
+    let mut named = headers
         .get_all(COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
-        .find_map(|cookie| named_cookie(cookie, SESSION_COOKIE))
+        .flat_map(|cookie| cookie.split(';'))
+        .filter_map(|part| part.trim().split_once('='))
+        .filter(|(name, _)| *name == SESSION_COOKIE)
+        .map(|(_, value)| value);
+    let only = named.next()?;
+    if named.next().is_some() {
+        return None;
+    }
+    Some(only).filter(|value| !value.is_empty())
 }
 
 fn session_cookie_header(value: &str, max_age: u64) -> Result<HeaderValue, ApiError> {
@@ -9826,7 +9836,7 @@ mod tests {
     /// Says the response tells the browser to drop the session cookie.
     fn assert_clears_cookie(response: &reqwest::Response) {
         let set = set_cookie_of(response).expect("the cookie is cleared");
-        assert!(set.starts_with("ai6_session=;"), "{set}");
+        assert!(set.starts_with("__Secure-ai6_session=;"), "{set}");
         assert!(set.contains("Path=/v1/auth"), "{set}");
         assert!(set.contains("Max-Age=0"), "{set}");
     }
@@ -10022,6 +10032,39 @@ mod tests {
         assert_eq!(no_token.status(), StatusCode::UNAUTHORIZED);
     }
 
+    fn cookies(lines: &[&str]) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        for line in lines {
+            headers.append(COOKIE, line.parse().unwrap());
+        }
+        headers
+    }
+
+    #[test]
+    fn the_session_cookie_is_the_prefixed_one_and_only_when_it_came_once() {
+        assert_eq!(
+            session_cookie(&cookies(&["a=b; __Secure-ai6_session=one; c=d"])),
+            Some("one")
+        );
+        // The old name is not read.
+        assert_eq!(session_cookie(&cookies(&["ai6_session=old"])), None);
+        // Two of the name, in one line or split over lines, count as none.
+        assert_eq!(
+            session_cookie(&cookies(&[
+                "__Secure-ai6_session=planted; __Secure-ai6_session=real"
+            ])),
+            None
+        );
+        assert_eq!(
+            session_cookie(&cookies(&[
+                "__Secure-ai6_session=planted",
+                "__Secure-ai6_session=real"
+            ])),
+            None
+        );
+        assert_eq!(session_cookie(&cookies(&["__Secure-ai6_session="])), None);
+    }
+
     #[tokio::test]
     async fn a_person_gone_from_the_directory_cannot_renew() {
         let signing = Signing::new(|_| {}).await;
@@ -10055,7 +10098,7 @@ mod tests {
         let set = set_cookie_of(&response).unwrap();
         let mut parts = set.split("; ");
         let (name, value) = parts.next().unwrap().split_once('=').unwrap();
-        assert_eq!(name, "ai6_session");
+        assert_eq!(name, "__Secure-ai6_session");
         assert_eq!(value.len(), secret::SECRET_CHARS, "{set}");
         assert_eq!(
             parts.collect::<Vec<_>>(),
