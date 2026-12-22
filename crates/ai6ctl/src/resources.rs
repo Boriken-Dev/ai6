@@ -111,10 +111,52 @@ pub(crate) struct Apply {
     #[arg(long, value_enum)]
     format: Option<Input>,
     /// Check the documents against the stored records and say what would change; store nothing.
-    /// There is no `--if-revision`: the records are stored together, not against one revision.
+    /// Each record is stored whole, as the document gives it: one that removes a field the stored
+    /// record holds is refused, naming the fields, unless `--replace` names it.
     #[arg(long)]
     dry_run: bool,
+    /// Store the named records though they remove fields the stored ones hold. Names `KIND/KEY`;
+    /// with none, every record of the documents.
+    #[arg(long, num_args = 0.., value_name = "KIND/KEY")]
+    replace: Option<Vec<String>>,
     /// Store though the records have findings the stored ones do not, without asking.
+    #[arg(short = 'y', long)]
+    yes: bool,
+    #[command(flatten)]
+    scope: Scope,
+}
+
+/// `ai6ctl history KIND KEY`.
+#[derive(Debug, Args)]
+pub(crate) struct History {
+    /// The kind of record.
+    kind: String,
+    /// The record's key.
+    key: String,
+    /// Print each version's definition too, as a document `apply` reads back.
+    #[arg(long)]
+    show: bool,
+    /// How a definition is written.
+    #[arg(short = 'o', long, value_enum, default_value = "cfg")]
+    output: Output,
+    #[command(flatten)]
+    scope: Scope,
+}
+
+/// `ai6ctl restore KIND KEY --revision R`.
+#[derive(Debug, Args)]
+pub(crate) struct Restore {
+    /// The kind of record.
+    kind: String,
+    /// The record's key.
+    key: String,
+    /// The revision of the version to store again, as `history` lists it.
+    #[arg(long, value_name = "REVISION")]
+    revision: String,
+    /// Check and say what would change; store nothing.
+    #[arg(long)]
+    dry_run: bool,
+    /// Store though the record has findings the stored one does not, without asking.
     #[arg(short = 'y', long)]
     yes: bool,
     #[command(flatten)]
@@ -247,6 +289,7 @@ fn read_definition<'de, D: serde::Deserializer<'de>>(de: D) -> Result<SerdeValue
 struct Refusal {
     refused: Option<String>,
     changed: Option<String>,
+    stale: Option<String>,
     error: Option<String>,
 }
 
@@ -263,6 +306,8 @@ struct Change {
 #[derive(Serialize)]
 struct ApplyRequest<'a> {
     records: Vec<ApplyRecord>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    replace: Vec<String>,
     dry_run: bool,
     confirm: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -274,6 +319,8 @@ struct ApplyRecord {
     kind: String,
     key: String,
     definition: SerdeValue,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -281,6 +328,12 @@ struct AppliedRecord {
     change: String,
     key: String,
     kind: String,
+    #[serde(default)]
+    removed: Vec<String>,
+    #[serde(default)]
+    changed: Vec<String>,
+    #[serde(default)]
+    loses: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -350,8 +403,12 @@ impl<'a> Gateway<'a> {
         if status == StatusCode::CONFLICT
             && let Some(now) = refusal.changed.as_deref()
         {
+            let record = refusal.stale.as_deref().map_or_else(
+                || "the record".to_owned(),
+                |record| plain(record).to_string(),
+            );
             return Err(format!(
-                "the record changed meanwhile and is at revision {}",
+                "{record} changed meanwhile and is at revision {}; nothing was stored",
                 plain(now)
             ));
         }
@@ -485,6 +542,28 @@ pub(crate) fn document(
     written(format, &document_tables(record, records))
 }
 
+/// The key a document carries a record's revision under: `apply` reads it back as the revision
+/// the record was read at, and stores nothing of the apply when the stored record has another.
+pub(crate) const REVISION_KEY: &str = "_revision";
+
+/// As [`document`], each record carrying the revision it was read at.
+fn document_read(
+    kind: &str,
+    records: impl IntoIterator<Item = Stored>,
+    format: Format,
+) -> Result<String, String> {
+    let record = family_of_kind(kind).ok_or_else(|| format!("{kind:?} is not a kind of record"))?;
+    let records = records
+        .into_iter()
+        .map(|stored| {
+            let mut definition = StoredRecord::from_value(&stored.definition)?;
+            definition.insert(REVISION_KEY, stored.revision);
+            Ok((stored.key, definition))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    written(format, &document_tables(record, records))
+}
+
 /// A value at a dotted path of a record.
 fn at<'a>(definition: &'a Value, field: &str) -> Option<&'a Value> {
     field.split('.').try_fold(definition, |value, segment| {
@@ -540,13 +619,7 @@ pub(crate) async fn get(gateway: &Gateway<'_>, command: Get) -> Result<(), Strin
     }
     print!(
         "{}",
-        document(
-            &command.kind,
-            records
-                .into_iter()
-                .map(|stored| (stored.key, stored.definition)),
-            command.output.format(),
-        )?
+        document_read(&command.kind, records, command.output.format())?
     );
     Ok(())
 }
@@ -566,10 +639,15 @@ fn read_documents(files: &[String], format: Option<Format>) -> Result<Vec<ApplyR
             {
                 return Err(format!("{kind} {key} is given by two documents"));
             }
+            let mut definition = definition;
+            let revision = definition
+                .remove(REVISION_KEY)
+                .and_then(|value| <&str>::try_from(&value).ok().map(str::to_owned));
             found.push(ApplyRecord {
                 kind,
                 key,
                 definition: definition.value().clone().into(),
+                revision,
             });
         }
         Ok(())
@@ -698,8 +776,18 @@ pub(crate) async fn apply(gateway: &Gateway<'_>, mut command: Apply) -> Result<(
         }
     }
     command.files = records;
+    let documents = read_documents(&command.files, command.format.map(Input::format))?;
+    let replace = match command.replace.take() {
+        None => Vec::new(),
+        Some(named) if named.is_empty() => documents
+            .iter()
+            .map(|record| format!("{}/{}", record.kind, record.key))
+            .collect(),
+        Some(named) => named,
+    };
     let mut request = ApplyRequest {
-        records: read_documents(&command.files, command.format.map(Input::format))?,
+        records: documents,
+        replace,
         dry_run: command.dry_run,
         confirm: command.yes,
         station: station_of(&command.scope),
@@ -736,6 +824,14 @@ pub(crate) async fn apply(gateway: &Gateway<'_>, mut command: Apply) -> Result<(
             change
         };
         println!("{}/{} {verb}", plain(&record.kind), plain(&record.key));
+        for (label, fields) in [("removes", &record.removed), ("changes", &record.changed)] {
+            for field in fields {
+                println!("  {label}\t{}", plain(field));
+            }
+        }
+        for line in &record.loses {
+            println!("  {}", plain(line));
+        }
     }
     if command.dry_run {
         print_outside(&answer.change);
@@ -743,6 +839,139 @@ pub(crate) async fn apply(gateway: &Gateway<'_>, mut command: Apply) -> Result<(
     } else {
         print_change(&answer.change);
     }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Kept {
+    revision: String,
+    at: i64,
+    person: String,
+    #[serde(deserialize_with = "read_definition")]
+    definition: SerdeValue,
+}
+
+#[derive(Deserialize)]
+struct KeptList {
+    versions: Vec<Kept>,
+}
+
+async fn kept(
+    gateway: &Gateway<'_>,
+    kind: &str,
+    key: &str,
+    station: Option<&str>,
+) -> Result<Vec<Kept>, String> {
+    let query: Vec<(&str, &str)> = station.map(|id| ("station", id)).into_iter().collect();
+    let listed: KeptList = gateway
+        .send(
+            Method::GET,
+            &["resources", kind, key, "history"],
+            &query,
+            None,
+            None::<&()>,
+        )
+        .await?;
+    Ok(listed.versions)
+}
+
+pub(crate) async fn history(gateway: &Gateway<'_>, command: History) -> Result<(), String> {
+    let versions = kept(
+        gateway,
+        &command.kind,
+        &command.key,
+        station_of(&command.scope),
+    )
+    .await?;
+    if versions.is_empty() {
+        eprintln!(
+            "no versions of {} {} are kept",
+            plain(&command.kind),
+            plain(&command.key)
+        );
+    }
+    for version in versions {
+        println!(
+            "{}\t{}\t{}",
+            plain(&version.revision),
+            version.at,
+            plain(&version.person)
+        );
+        if command.show {
+            print!(
+                "{}",
+                document(
+                    &command.kind,
+                    [(command.key.clone(), version.definition)],
+                    command.output.format()
+                )?
+            );
+        }
+    }
+    Ok(())
+}
+
+pub(crate) async fn restore(gateway: &Gateway<'_>, command: Restore) -> Result<(), String> {
+    let station = station_of(&command.scope);
+    let version = kept(gateway, &command.kind, &command.key, station)
+        .await?
+        .into_iter()
+        .find(|version| version.revision == command.revision)
+        .ok_or_else(|| {
+            format!(
+                "{} {} has no kept version at revision {}",
+                plain(&command.kind),
+                plain(&command.key),
+                plain(&command.revision)
+            )
+        })?;
+    let stored = gateway
+        .list(&command.kind, station)
+        .await?
+        .into_iter()
+        .find(|stored| stored.key == command.key);
+    let name = family_of_kind(&command.kind)
+        .ok_or_else(|| format!("{:?} is not a kind of record", command.kind))?
+        .name()
+        .to_owned();
+    // An ordinary apply of the old definition: read at the revision now stored, and replacing it whole.
+    let request = ApplyRequest {
+        records: vec![ApplyRecord {
+            kind: name.clone(),
+            key: command.key.clone(),
+            definition: version.definition,
+            revision: Some(stored.map_or_else(|| "0".to_owned(), |stored| stored.revision)),
+        }],
+        replace: vec![format!("{name}/{}", command.key)],
+        dry_run: command.dry_run,
+        confirm: command.yes,
+        station,
+    };
+    let path = ["resources", "apply"];
+    let mut answer: Applied = gateway
+        .send(Method::POST, &path, &[], None, Some(&request))
+        .await?;
+    if answer.change.applied == Some(false) && !command.dry_run {
+        if !confirmed(&answer.change)? {
+            return Err("nothing stored".to_owned());
+        }
+        let again = ApplyRequest {
+            confirm: true,
+            ..request
+        };
+        answer = gateway
+            .send(Method::POST, &path, &[], None, Some(&again))
+            .await?;
+    }
+    for record in &answer.records {
+        println!(
+            "{}/{} {}",
+            plain(&record.kind),
+            plain(&record.key),
+            plain(&record.change)
+        );
+    }
+    print_change(&answer.change);
     Ok(())
 }
 

@@ -326,6 +326,10 @@ enum Command {
     Apply(resources::Apply),
     /// Change one record in $EDITOR and store it on save.
     Edit(resources::Edit),
+    /// List the last definitions the store kept of one record, newest first.
+    History(resources::History),
+    /// Store an earlier definition of one record again: an ordinary apply of it, audited.
+    Restore(resources::Restore),
     /// Set fields of one record, making it when there is none.
     Set(resources::Set),
     /// Remove a field from one record, so it has its default.
@@ -2783,6 +2787,14 @@ async fn run() -> Result<(), String> {
         Command::Apply(args) => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             resources::apply(&resources::Gateway::new(&client, &server, &token), args).await?;
+        }
+        Command::History(args) => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            resources::history(&resources::Gateway::new(&client, &server, &token), args).await?;
+        }
+        Command::Restore(args) => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            resources::restore(&resources::Gateway::new(&client, &server, &token), args).await?;
         }
         Command::Edit(args) => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;

@@ -181,6 +181,12 @@ struct DryRecord {
     kind: Option<String>,
     key: Option<String>,
     change: Option<String>,
+    /// The fields the stored record holds that the record leaves out.
+    #[serde(default)]
+    removed: Vec<String>,
+    /// What an Operation loses with them: Sources, Sleepers and the standing Missions they feed.
+    #[serde(default)]
+    loses: Vec<String>,
 }
 
 /// The reason a dry run refused the records.
@@ -241,12 +247,20 @@ async fn apply(
         .iter()
         .map(|record| {
             let word = |name: &Option<String>| name.as_deref().unwrap_or("?").to_owned();
-            format!(
+            let mut line = format!(
                 "{}/{}: {}",
                 word(&record.kind),
                 word(&record.key),
                 word(&record.change)
-            )
+            );
+            // The apply is never sent with `replace` from here: the person sees what it would remove.
+            if !record.removed.is_empty() {
+                line.push_str(&format!(" (removes {})", record.removed.join(", ")));
+            }
+            for lost in &record.loses {
+                line.push_str(&format!(" ({lost})"));
+            }
+            line
         })
         .collect();
     // What the draft already named of her own settings, and what the route adds.

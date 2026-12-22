@@ -7,6 +7,7 @@ mod access_admin;
 mod account_pins;
 mod accounts;
 mod agents;
+mod apply_diff;
 mod attention;
 #[cfg(test)]
 mod attention_tests;
@@ -1521,6 +1522,10 @@ impl Gateway {
     /// source those routes answer 503.
     #[must_use]
     pub fn roster(mut self, source: Arc<dyn ConfigProvider>) -> Self {
+        source.keep_history(
+            self.config.unex().text.roster_history.or_max(),
+            Arc::new(roster::shown_in_history),
+        );
         self.roster = Some(source);
         self
     }
@@ -3182,6 +3187,10 @@ impl Gateway {
             .route("/v1/user/resources", get(roster::resources))
             .route("/v1/user/policies/effective", get(policy::effective_view))
             .route("/v1/user/resources/apply", post(roster::apply))
+            .route(
+                "/v1/user/resources/{kind}/{key}/history",
+                get(roster::history),
+            )
             .route("/v1/user/roster/{kind}", get(roster::records))
             .route(
                 "/v1/user/roster/operation/{id}/effective",

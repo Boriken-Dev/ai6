@@ -1637,6 +1637,10 @@ mod tests {
 
         let done: serde_json::Value = apply(false).await.json().await.unwrap();
         assert_eq!(done["applied"], true, "{done}");
+        assert!(
+            !done["changes"].to_string().contains("retired"),
+            "the gateway's own mark is not told as a field the document removes: {done}"
+        );
         let name = stored_key(&rig);
         assert_eq!(done["sealed"][0]["secret"], name, "{done}");
         assert_eq!(requests(&rig).len(), 1);

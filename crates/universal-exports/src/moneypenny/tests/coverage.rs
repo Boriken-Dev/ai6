@@ -1061,6 +1061,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ("GET", "/v1/user/resources", Cover::Tool("resources")),
     (
         "GET",
+        "/v1/user/resources/{kind}/{key}/history",
+        Cover::Exempt(
+            "a record's earlier versions are for whoever puts one back: read and restored with the operator's command (`ai6ctl history`, `ai6ctl restore`)",
+        ),
+    ),
+    (
+        "GET",
         "/v1/user/policies/effective",
         Cover::Exempt(
             "the rules in force with their layers: read with the operator's command (`ai6ctl config policy effective`), and her own settings' findings come with her proposals",

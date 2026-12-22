@@ -455,6 +455,15 @@ pub(crate) struct Changed {
     changed: String,
 }
 
+/// An apply named a record's revision the record no longer has (HTTP 409); nothing of it is stored.
+#[derive(Serialize)]
+struct StaleRecord {
+    /// The record, as `kind/key`.
+    stale: String,
+    /// Its revision now; `0` when it is gone.
+    changed: String,
+}
+
 /// A kind of record the routes serve, and what a person needs to read or change it.
 #[derive(Clone)]
 struct Family {
@@ -646,6 +655,72 @@ pub(crate) async fn audit_actor(
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())
+}
+
+/// A record as the history keeps it: as a read of it shows it, a credential as `<redacted>`, so no kept
+/// definition holds a secret the live record has since lost. A pool's kinds are not asked of the hosts here, so
+/// every text of an account's settings is taken for a credential.
+pub(crate) fn shown_in_history(record: ConfigRecord, definition: &mut StoredRecord) {
+    match record {
+        ConfigRecord::Unex => crate::config_secrets::redact_unex(definition),
+        ConfigRecord::Pool => crate::config_secrets::redact_pool(definition, &[]),
+        _ => {}
+    }
+}
+
+/// One definition of a record the store kept.
+#[derive(Serialize)]
+pub(crate) struct KeptVersion {
+    /// The configuration revision it was stored at, in decimal; `0` for what the record held before
+    /// versions were kept.
+    revision: String,
+    /// When it was stored, in Unix seconds; `0` when that is not known.
+    at: i64,
+    /// Who stored it; empty when not known.
+    person: String,
+    /// The definition as a read of the record shows it: a credential is `<redacted>`.
+    definition: StoredRecord,
+}
+
+/// The versions kept of one record, newest first.
+#[derive(Serialize)]
+pub(crate) struct KeptVersions {
+    pub(crate) versions: Vec<KeptVersion>,
+}
+
+/// `GET /v1/user/resources/{kind}/{key}/history`: the last definitions the store kept of one
+/// record, newest first. Needs the family's read action.
+pub(crate) async fn history(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((kind, key)): Path<(String, String)>,
+    Query(scoped): Query<Scoped>,
+) -> Result<Json<KeptVersions>, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    let family = family_of(&kind)?;
+    let scope = scope_of(family.record, &scoped)?;
+    require(&gateway, &person, &family, family.read).await?;
+    checked_key(&key, gateway.config.unex().text.roster_key_bytes)?;
+    let source = source(&gateway)?;
+    let record = family.record;
+    let kept = tokio::task::spawn_blocking(move || source.versions(record, &scope, &key))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|error| match error.kind() {
+            RosterErrorKind::ReadOnly => ApiError::from(GatewayError::Conflict),
+            _ => ApiError::unavailable(),
+        })?;
+    Ok(Json(KeptVersions {
+        versions: kept
+            .into_iter()
+            .map(|version| KeptVersion {
+                revision: version.revision.to_string(),
+                at: version.at,
+                person: version.person,
+                definition: version.definition,
+            })
+            .collect(),
+    }))
 }
 
 /// `GET /v1/user/roster/{kind}`: needs `roster.read`.
@@ -1482,7 +1557,9 @@ pub(crate) async fn put_record(
     let expected = expected_revision(&headers);
     let pool_key = key.clone();
     let theater_key = key.clone();
+    let actor = crate::actor_of(&person);
     let outcome = tokio::task::spawn_blocking(move || {
+        let _acting = ai6::acting_as(&actor);
         let before = (record == ConfigRecord::Operation).then(|| roster_of(source.as_ref()));
         // What an `assistant` record redirects is told against the settings in force just
         // before it, and only for an accepted edit, whose definition the source parsed the
@@ -1717,7 +1794,9 @@ pub(crate) async fn remove_record(
         }
     }
     let (retiring, retiring_scope, retiring_key) = (source.clone(), scope.clone(), key.clone());
+    let actor = crate::actor_of(&person);
     let outcome = tokio::task::spawn_blocking(move || -> Result<Removal, RosterError> {
+        let _acting = ai6::acting_as(&actor);
         if let Some(expected) = expected {
             let now = token(stored_record(source.as_ref(), record, &scope, &key)?.as_ref());
             if now != expected {
@@ -1865,6 +1944,10 @@ pub(crate) struct ApplyRequest {
     /// Store though a record of a trust-root family has a finding the stored one does not.
     #[serde(default)]
     confirm: bool,
+    /// The records, as `kind/key`, an apply may replace whole: one that removes fields the stored
+    /// record holds is refused unless it is named here.
+    #[serde(default)]
+    replace: Vec<String>,
     records: Vec<ApplyRecord>,
 }
 
@@ -1875,6 +1958,10 @@ struct ApplyRecord {
     kind: String,
     key: String,
     definition: StoredRecord,
+    /// The revision the document was read at (`0`: there was none); the apply stores nothing
+    /// when the stored record has another by then.
+    #[serde(default)]
+    revision: Option<String>,
 }
 
 /// One record of an apply, and what it came to.
@@ -1886,6 +1973,9 @@ struct AppliedRecord {
     change: &'static str,
     /// The record's revision once stored.
     revision: String,
+    /// The fields it removes and changes, and what an Operation loses with them.
+    #[serde(flatten)]
+    fields: crate::apply_diff::FieldDiff,
 }
 
 /// What an apply came to.
@@ -1930,6 +2020,8 @@ pub(crate) async fn apply(
     }
     let key_bytes = gateway.config.unex().text.roster_key_bytes;
     let mut records: Vec<(Family, String, StoredRecord)> = Vec::new();
+    // The revision each record says it was read at.
+    let mut named: Vec<(ConfigRecord, String, String)> = Vec::new();
     for entry in request.records {
         let family = family_of(&entry.kind)
             .map_err(|_| ApiError::invalid(format!("no kind {:?} is managed here", entry.kind)))?;
@@ -1948,6 +2040,9 @@ pub(crate) async fn apply(
                 "{} {} is given twice",
                 family.record, entry.key
             )));
+        }
+        if let Some(revision) = entry.revision {
+            named.push((family.record, entry.key.clone(), revision));
         }
         records.push((family, entry.key, entry.definition));
     }
@@ -2057,6 +2152,16 @@ pub(crate) async fn apply(
         }
     }
     let (dry_run, confirm) = (request.dry_run, request.confirm);
+    let mut replace: Vec<(ConfigRecord, String)> = Vec::new();
+    for entry in &request.replace {
+        let (kind, key) = entry
+            .split_once('/')
+            .ok_or_else(|| ApiError::invalid(format!("replace {entry:?}: write it as kind/key")))?;
+        let family = family_of(kind)
+            .map_err(|_| ApiError::invalid(format!("replace {entry:?}: no such kind")))?;
+        replace.push((family.record, key.to_owned()));
+    }
+    let registry = gateway.registry.clone();
     // What the policy in force says of the records this would leave, read before anything is asked of a Station:
     // a refusing rule answers 422 (a dry run included), and records held for `confirm` ask nothing. When the
     // apply holds a `policies` record, the others are judged against the policy it makes, and everything stored
@@ -2232,7 +2337,11 @@ pub(crate) async fn apply(
             between(source.as_ref(), &keys);
         }
     }
-    let outcome = tokio::task::spawn_blocking(move || -> Result<Applying, RosterError> {
+    let actor = crate::actor_of(&person);
+    let (diffs, outcome) = tokio::task::spawn_blocking(move || {
+        let _acting = ai6::acting_as(&actor);
+        let mut diffs: Vec<(ConfigRecord, String, crate::apply_diff::FieldDiff)> = Vec::new();
+        let outcome = (|| -> Result<Applying, RosterError> {
         let mut changes = Vec::new();
         let mut stored = Vec::new();
         for (record, key, definition) in &held {
@@ -2246,9 +2355,57 @@ pub(crate) async fn apply(
             if change != "unchanged" {
                 stored.push((*record, key.clone(), definition.clone()));
             }
+            // A secret this apply sealed is stored retired until its pool is: storing it live drops
+            // that mark, which no document wrote.
+            let sealed_here = *record == ConfigRecord::Secret
+                && expected.iter().any(|(kind, held, _)| kind == record && held == key);
+            if let Some(was) = now
+                .as_ref()
+                .filter(|_| change == "changed" && !sealed_here)
+            {
+                let mut fields = crate::apply_diff::diff(was, definition);
+                if *record == ConfigRecord::Operation {
+                    let (sources, sleepers) = crate::apply_diff::lost_by(was, definition);
+                    let missions = standing_missions(registry.as_deref(), key, &sleepers);
+                    fields.loses = crate::apply_diff::loss_lines(&sources, &sleepers, &missions);
+                }
+                diffs.push((*record, key.clone(), fields));
+            }
+        }
+        // A record read at a revision is stored only while it is still at it.
+        let mut checks = expected.clone();
+        for (record, key, revision) in &named {
+            let now = stored_record(source.as_ref(), *record, &read_scope, key)?;
+            let current = token(now.as_ref());
+            if current != *revision {
+                return Ok(Applying::Stale(*record, key.clone(), current));
+            }
+            checks.push((*record, key.clone(), now));
+        }
+        // A record that removes what the stored one holds is stored only when the apply names it.
+        let unreplaced: Vec<String> = diffs
+            .iter()
+            .filter(|(record, key, fields)| {
+                !fields.removed.is_empty()
+                    && !replace.iter().any(|(r, k)| r == record && k == key)
+            })
+            .map(|(record, key, fields)| {
+                format!(
+                    "{} {key} would lose {}: add the fields to the document, or repeat with --replace {}/{key}",
+                    record.name(),
+                    fields.removed.join(", "),
+                    record.name()
+                )
+            })
+            .collect();
+        if !unreplaced.is_empty() && !dry_run {
+            return Ok(Applying::Removes(unreplaced));
         }
         // What an `assistant` record redirects is told against the settings in force just before it.
-        let mut said = Vec::new();
+        let mut said: Vec<String> = unreplaced
+            .into_iter()
+            .map(|line| format!("would be refused: {line}"))
+            .collect();
         for (record, _, definition) in &stored {
             if *record == ConfigRecord::Assistant
                 && let Ok(settings) = definition.read::<AssistantSettings>()
@@ -2301,10 +2458,10 @@ pub(crate) async fn apply(
             .map(|held| lines(&held.roster))
             .unwrap_or_default();
         // A move holds only while each pool is what it was read as, and each secret is new.
-        let revision = if expected.is_empty() {
+        let revision = if checks.is_empty() {
             source.put_all(&read_scope, &stored)?
         } else {
-            source.put_all_if(&read_scope, &stored, &expected)?
+            source.put_all_if(&read_scope, &stored, &checks)?
         };
         let ceilings = before_roster
             .map(|before| ceiling_changes(before, roster_of(source.as_ref())))
@@ -2318,6 +2475,8 @@ pub(crate) async fn apply(
             .filter(|line| !before.contains(line))
             .collect();
         Ok(Applying::Done(changes, revision, said, warnings, ceilings))
+        })();
+        (diffs, outcome)
     })
     .await
     .map_err(|_| ApiError::internal())?;
@@ -2335,6 +2494,11 @@ pub(crate) async fn apply(
             .into_iter()
             .map(|(record, key, change, revision)| AppliedRecord {
                 kind: record.name().to_owned(),
+                fields: diffs
+                    .iter()
+                    .find(|(kind, held, _)| *kind == record && *held == key)
+                    .map(|(_, _, fields)| fields.clone())
+                    .unwrap_or_default(),
                 key,
                 change,
                 revision,
@@ -2342,6 +2506,55 @@ pub(crate) async fn apply(
             .collect::<Vec<_>>()
     };
     match outcome {
+        Ok(Applying::Stale(record, key, changed)) => {
+            crate::inline_seal::revert_all(
+                &gateway,
+                &person,
+                &moves,
+                &stored_source,
+                &stored_scope,
+            )
+            .await?;
+            let target = format!("{} {key}", record.name());
+            audit(
+                &gateway,
+                &person,
+                &format!("config:{}", record.name()),
+                "roster.refused",
+                &format!("{target}: read at a revision it no longer has"),
+            )
+            .await?;
+            Ok((
+                StatusCode::CONFLICT,
+                Json(StaleRecord {
+                    stale: format!("{}/{key}", record.name()),
+                    changed,
+                }),
+            )
+                .into_response())
+        }
+        Ok(Applying::Removes(lines)) => {
+            crate::inline_seal::revert_all(
+                &gateway,
+                &person,
+                &moves,
+                &stored_source,
+                &stored_scope,
+            )
+            .await?;
+            let refused = lines.join("; ");
+            for (resource, target) in &targets {
+                audit(
+                    &gateway,
+                    &person,
+                    resource,
+                    "roster.refused",
+                    &format!("{target}: {refused}"),
+                )
+                .await?;
+            }
+            Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response())
+        }
         Ok(Applying::Unmoved(key)) => {
             crate::inline_seal::revert_all(
                 &gateway,
@@ -2478,6 +2691,31 @@ pub(crate) fn tests_between() -> &'static std::sync::Mutex<Option<Between>> {
     &BETWEEN
 }
 
+/// The open standing Missions of `operation` that each of its Sleepers `names` feeds, as the
+/// Sleeper's name and the Mission's handle or id; none when the Registry cannot be read.
+fn standing_missions(
+    registry: Option<&dyn ai6::directorates::registry::backend::RegistryBackend>,
+    operation: &str,
+    names: &[String],
+) -> Vec<(String, String)> {
+    let Some(registry) = registry.filter(|_| !names.is_empty()) else {
+        return Vec::new();
+    };
+    let Ok(filed) = registry.filed_briefs(operation, usize::MAX) else {
+        return Vec::new();
+    };
+    filed
+        .iter()
+        .filter(|filed| filed.brief.source == ai6::SLEEPER_BRIEF_SOURCE)
+        .filter(|filed| !matches!(filed.state.as_str(), "done" | "failed"))
+        .filter_map(|filed| {
+            let origin = filed.brief.data.sleeper.as_ref()?;
+            (origin.standing && names.contains(&origin.name))
+                .then(|| (origin.name.clone(), filed.brief.shown_handle()))
+        })
+        .collect()
+}
+
 /// What an apply did before it answered.
 enum Applying {
     /// Checked, and not stored: a dry run, or records held for `confirm`.
@@ -2487,6 +2725,11 @@ enum Applying {
     ),
     /// Refused: the pool still holds a credential written in its record that was not moved.
     Unmoved(String),
+    /// Refused: a record removes fields the stored one holds and the apply does not name it in
+    /// `replace`; one line for each.
+    Removes(Vec<String>),
+    /// Refused: a record was read at a revision it no longer has; its kind, key and revision now.
+    Stale(ConfigRecord, String, String),
     /// Stored at a revision (none when nothing differed).
     Done(
         Vec<(ConfigRecord, String, &'static str, String)>,
@@ -4336,6 +4579,369 @@ mod tests {
         // Said once: the same pin is not news the next time.
         let third = apply(json!({"records": [agent(&["review"])]})).await;
         assert!(third.get("warnings").is_none(), "{third}");
+    }
+
+    #[cfg(feature = "cli")]
+    /// One apply, answered with its status and body.
+    async fn post_apply(
+        served: &Served,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let response = call(
+            served,
+            &served.operator,
+            reqwest::Method::POST,
+            "resources/apply",
+            Some(body),
+        )
+        .await;
+        (response.status(), response.json().await.unwrap())
+    }
+
+    #[cfg(feature = "cli")]
+    /// An Operation with a Source and a standing Sleeper, applied.
+    async fn with_sleepers(served: &Served) {
+        let (status, first) = post_apply(
+            served,
+            json!({"records": [
+                {"kind": "role", "key": "intake", "definition": {"purpose": "Take in.", "policy": "Report."}},
+                {"kind": "agent", "key": "007", "definition": {"handler": "mock-agent", "roles": ["intake"]}},
+                {"kind": "operations", "key": "G", "definition": {"roster": ["007"],
+                    "sources": {"board": {"provider": "github", "repo": "o/board"}},
+                    "sleepers": {"nightly": {"schedule": "0 3 * * *", "title": "Night",
+                        "agent": "007", "role": "intake", "standing": true}}}},
+            ]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn an_apply_that_drops_sources_is_refused_and_names_them() {
+        use ai6::{ConfigProvider, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, location) = sql_source(&directory);
+        let station = SqlProvider::open(&location).unwrap();
+        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let served = served_with_roster(&roles, Some(source)).await;
+        with_sleepers(&served).await;
+        let before = station.revision("").unwrap();
+        let overlay = json!({"records": [
+            {"kind": "operations", "key": "G", "definition": {"roster": ["007"], "path": "/srv/g"}},
+        ]});
+
+        let (status, answer) = post_apply(&served, overlay.clone()).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        let refused = answer["refused"].as_str().unwrap();
+        assert!(
+            refused.contains("sources") && refused.contains("sleepers"),
+            "names the fields: {refused}"
+        );
+        assert!(refused.contains("--replace"), "says what to do: {refused}");
+        assert_eq!(station.revision("").unwrap(), before, "nothing stored");
+
+        // A dry run shows the same and stores nothing.
+        let mut dry = overlay.clone();
+        dry["dry_run"] = json!(true);
+        let (status, answer) = post_apply(&served, dry).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(
+            answer["records"][0]["removed"],
+            json!(["sources", "sleepers"])
+        );
+        assert!(
+            answer["records"][0]["loses"][0]
+                .as_str()
+                .unwrap()
+                .contains("board")
+        );
+
+        // Adding and changing fields needs nothing new.
+        let (status, answer) = post_apply(
+            &served,
+            json!({"records": [{"kind": "operations", "key": "G", "definition": {
+                "roster": ["007"], "path": "/srv/g",
+                "sources": {"board": {"provider": "github", "repo": "o/board"}},
+                "sleepers": {"nightly": {"schedule": "0 4 * * *", "title": "Night",
+                    "agent": "007", "role": "intake", "standing": true}}}}]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(
+            answer["records"][0]["changed"],
+            json!(["sleepers.nightly.schedule"])
+        );
+
+        // Named in `replace`, it is stored.
+        let mut replace = overlay;
+        replace["replace"] = json!(["operation/G"]);
+        let (status, answer) = post_apply(&served, replace).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["applied"], true);
+        let roster = station.load("").unwrap().roster;
+        let operation = roster.operation("G").unwrap();
+        assert!(operation.sources.is_empty() && operation.sleepers.is_empty());
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_stale_revision_stores_nothing() {
+        use ai6::{ConfigProvider, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, location) = sql_source(&directory);
+        let station = SqlProvider::open(&location).unwrap();
+        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let served = served_with_roster(&roles, Some(source)).await;
+        with_sleepers(&served).await;
+        let listed: serde_json::Value = call(
+            &served,
+            &served.operator,
+            reqwest::Method::GET,
+            "roster/operations",
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        let read = listed["records"][0]["revision"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let definition = json!({"roster": ["007"], "path": "/srv/g",
+            "sources": {"board": {"provider": "github", "repo": "o/board"}},
+            "sleepers": {"nightly": {"schedule": "0 3 * * *", "title": "Night",
+                "agent": "007", "role": "intake", "standing": true}}});
+        let body = |revision: &str| {
+            json!({"records": [
+                {"kind": "operations", "key": "G", "revision": revision, "definition": definition},
+                {"kind": "role", "key": "extra", "definition": {"purpose": "Extra.", "policy": "Report."}},
+            ]})
+        };
+        // Someone else changes the Operation after it was read.
+        let (status, answer) = post_apply(
+            &served,
+            json!({"records": [{"kind": "operations", "key": "G", "definition": {
+                "roster": ["007"], "path": "/srv/elsewhere",
+                "sources": {"board": {"provider": "github", "repo": "o/board"}},
+                "sleepers": {"nightly": {"schedule": "0 3 * * *", "title": "Night",
+                    "agent": "007", "role": "intake", "standing": true}}}}]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let before = station.revision("").unwrap();
+
+        let (status, answer) = post_apply(&served, body(&read)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+        assert_eq!(answer["stale"], "operation/G");
+        assert_ne!(answer["changed"], json!(read));
+        assert_eq!(station.revision("").unwrap(), before, "nothing stored");
+        assert!(
+            station.load("").unwrap().roster.role("extra").is_err(),
+            "the other record of the apply is not stored either"
+        );
+
+        let now = answer["changed"].as_str().unwrap().to_owned();
+        let (status, answer) = post_apply(&served, body(&now)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(station.load("").unwrap().roster.role("extra").is_ok());
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_restored_operation_has_its_sleepers_again() {
+        use ai6::{ConfigProvider, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, location) = sql_source(&directory);
+        let station = SqlProvider::open(&location).unwrap();
+        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let served = served_with_roster(&roles, Some(source)).await;
+        with_sleepers(&served).await;
+        let (status, answer) = post_apply(
+            &served,
+            json!({"replace": ["operation/G"], "records": [
+                {"kind": "operations", "key": "G", "definition": {"roster": ["007"]}},
+            ]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(
+            station
+                .load("")
+                .unwrap()
+                .roster
+                .operation("G")
+                .unwrap()
+                .sleepers
+                .is_empty()
+        );
+
+        let kept: serde_json::Value = call(
+            &served,
+            &served.operator,
+            reqwest::Method::GET,
+            "resources/operations/G/history",
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        let versions = kept["versions"].as_array().unwrap();
+        assert_eq!(versions.len(), 2, "{kept}");
+        assert!(
+            versions[0]["person"].as_str().unwrap().contains("operator"),
+            "{kept}"
+        );
+        assert!(versions[0]["definition"].get("sleepers").is_none());
+        let earlier = versions[1]["definition"].clone();
+        assert!(earlier["sleepers"]["nightly"].is_object(), "{kept}");
+
+        // An ordinary apply of the old definition, replacing the one stored.
+        let listed: serde_json::Value = call(
+            &served,
+            &served.operator,
+            reqwest::Method::GET,
+            "roster/operations",
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        let read = listed["records"][0]["revision"].clone();
+        let (status, answer) = post_apply(
+            &served,
+            json!({"replace": ["operation/G"], "records": [
+                {"kind": "operations", "key": "G", "revision": read, "definition": earlier},
+            ]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let roster = station.load("").unwrap().roster;
+        let operation = roster.operation("G").unwrap();
+        assert!(
+            operation.sleepers.contains_key("nightly") && operation.sources.contains_key("board")
+        );
+        assert!(
+            audits(&served, "roster.update").len() >= 5,
+            "the restore is audited as an apply is"
+        );
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_history_holds_no_secret_the_live_record_has_lost() {
+        use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+        let roles = CONFIG_ROLES.replace("config:charge", "config:unex");
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        let served = served_with_roster(&roles, Some(source.clone())).await;
+        let (first, second) = ("hunter2-planted", "correct-horse-planted");
+        for (url, password) in [("ldaps://dc", first), ("ldaps://other", second)] {
+            let set = call(
+                &served,
+                &served.operator,
+                reqwest::Method::PUT,
+                "roster/unex/settings?confirm=true",
+                Some(json!({
+                    "secret_fields": ["bind_password"],
+                    "directory_config": {"url": url, "bind_password": password},
+                })),
+            )
+            .await;
+            assert_eq!(
+                set.status(),
+                StatusCode::OK,
+                "{}",
+                set.text().await.unwrap()
+            );
+        }
+        // The live record holds the second only; no kept version holds either.
+        let live = source
+            .definitions(ConfigRecord::Unex, &ConfigScope::Global)
+            .unwrap();
+        assert!(live.records[0].1.text().contains(second));
+        let versions = source
+            .versions(ConfigRecord::Unex, &ConfigScope::Global, "settings")
+            .unwrap();
+        assert_eq!(versions.len(), 2);
+        for version in &versions {
+            let text = version.definition.text();
+            assert!(!text.contains(first) && !text.contains(second), "{text}");
+            assert!(text.contains("<redacted>"), "{text}");
+        }
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn the_store_keeps_only_the_last_versions_it_is_set_to() {
+        use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, location) = sql_source(&directory);
+        let station = SqlProvider::open(&location).unwrap();
+        let served = served_with_roster(&format!("{ROLES}{CONFIG_ROLES}"), Some(source)).await;
+        for round in 0..15 {
+            let (status, answer) = post_apply(
+                &served,
+                json!({"records": [{"kind": "role", "key": "r", "definition":
+                    {"purpose": format!("Round {round}."), "policy": "Report."}}]}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+        }
+        let versions = station
+            .versions(ConfigRecord::Role, &ConfigScope::Global, "r")
+            .unwrap();
+        assert_eq!(versions.len(), 10, "the default depth");
+        assert!(versions[0].definition.text().contains("Round 14"));
+        assert!(versions[9].definition.text().contains("Round 5"));
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_replace_says_which_standing_missions_lose_their_sleeper() {
+        use ai6::{ConfigProvider, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, location) = sql_source(&directory);
+        let station = SqlProvider::open(&location).unwrap();
+        let roles = format!("{ROLES}{CONFIG_ROLES}");
+        let served = served_with_roster(&roles, Some(source)).await;
+        with_sleepers(&served).await;
+        let roster = station.load("").unwrap().roster;
+        let sleeper = roster.operation("G").unwrap().sleepers["nightly"].clone();
+        served
+            .registry
+            .authorize_sleeper("G", "nightly", &sleeper, "operator", 1)
+            .unwrap();
+        served
+            .registry
+            .fire_sleeper("G", "nightly", &sleeper, 1_792_897_200, "hq")
+            .unwrap();
+        let mission = served.registry.list_new().unwrap().remove(0).shown_handle();
+
+        let (status, answer) = post_apply(
+            &served,
+            json!({"dry_run": true, "replace": ["operations/G"], "records": [
+                {"kind": "operations", "key": "G", "definition": {"roster": ["007"]}},
+            ]}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let loses = answer["records"][0]["loses"].to_string();
+        assert!(
+            loses.contains("Sleeper nightly") && loses.contains(&mission),
+            "names the Sleeper and the Mission it feeds: {loses}"
+        );
+        assert!(loses.contains("Source board"), "{loses}");
     }
 
     #[cfg(feature = "cli")]

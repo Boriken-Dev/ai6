@@ -1094,7 +1094,7 @@ async fn a_trust_root_record_with_a_new_finding_waits_for_the_person_to_confirm(
     assert_eq!(stored(ConfigRecord::Cables).len(), 1);
     assert_eq!(audits(&deployment, "roster.update").len(), 1);
 
-    // A no-op and a tightening apply at once.
+    // A no-op applies at once, and so does a tightening, once it says that it drops a field.
     let same = ai6ctl(
         &deployment,
         &deployment.boss,
@@ -1109,10 +1109,23 @@ async fn a_trust_root_record_with_a_new_finding_waits_for_the_person_to_confirm(
         same.out,
         same.err
     );
-    let tight = ai6ctl(
+    let unsaid = ai6ctl(
         &deployment,
         &deployment.boss,
         &["apply", "-f", "-"],
+        Some("[cables]\n"),
+        &[],
+    )
+    .await;
+    assert!(
+        !unsaid.ok && unsaid.err.contains("would lose cross_operation"),
+        "{}",
+        unsaid.err
+    );
+    let tight = ai6ctl(
+        &deployment,
+        &deployment.boss,
+        &["apply", "-f", "-", "--replace", "cables/settings"],
         Some("[cables]\n"),
         &[],
     )
