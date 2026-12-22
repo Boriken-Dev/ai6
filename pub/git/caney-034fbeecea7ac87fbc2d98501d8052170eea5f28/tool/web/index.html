@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <base href="$FLUTTER_BASE_HREF">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <!-- The engine's files (CanvasKit, fallback fonts) come from this build. For Flutter's defaults, Google's CDNs, add
+         <meta name="caney-engine-source" content="cdn"> and let the page's content security policy reach them. -->
+    <link rel="stylesheet" href="caney_splash.css">
+    <title>App</title>
+  </head>
+  <body>
+    <!-- caney splash -->
+    <div id="caney-splash" data-text-script="Starting…" data-text-engine="Almost there…">
+      <!-- The app's mark: an <img src="icons/mark.svg" alt=""> or an inline <svg> (its fill is --caney-splash-mark). -->
+      <div class="caney-splash-mark" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="28"/></svg>
+      </div>
+      <div class="caney-splash-bar" aria-hidden="true"><span></span></div>
+      <p class="caney-splash-text" role="status" aria-live="polite">Loading…</p>
+    </div>
+    <!-- /caney splash -->
+    <script src="caney_splash.js"></script>
+    <script src="caney_bootstrap.js"></script>
+    <script src="flutter_bootstrap.js" async></script>
+  </body>
+</html>
