@@ -1097,6 +1097,7 @@ where
         }
     };
     let plugin_policy = plugin_policy
+        .station_limits(config.station.limits())
         .into_builder()
         .policy_handle(policy_handle.clone())
         .build();

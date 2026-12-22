@@ -985,14 +985,21 @@ pub(super) fn reach_groups(
 
 /// How many operations a call of a script that serves `ai6_account_provider` may run, and for how many milliseconds,
 /// for each of the two the source's settings do not give: an account provider's call reads a plan's usage, not a
-/// computation.
-const ACCOUNT_SCRIPT_OPERATIONS: u64 = 5_000_000;
-const ACCOUNT_SCRIPT_TIME_MS: u64 = 120_000;
+/// computation. The Station's `[accounts] script_operations` and `script_time` set them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ScriptLimits {
+    pub(super) operations: u64,
+    pub(super) time_ms: u64,
+}
 
 /// Adds each accepted source file to `registry` with the manifests of the type it serves and
 /// `kinds` (the kind descriptions a provider written in a script is built against), refreshes,
 /// and reports what loaded and what did not in `summary`. A source file serving libraries of
 /// another reach is added again from a copy beside `kinds`, which `judge` is told is the file's.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "serve_with's, less the three registry calls"
+)]
 pub(super) fn serve(
     registry: &mut Registry,
     judge: &Judge,
@@ -1001,6 +1008,7 @@ pub(super) fn serve(
     settings: &BTreeMap<String, Map>,
     kinds: &Path,
     summary: &mut PluginScanSummary,
+    script: ScriptLimits,
 ) {
     serve_with(
         registry,
@@ -1010,6 +1018,7 @@ pub(super) fn serve(
         settings,
         kinds,
         summary,
+        script,
         Registry::source_file_settings,
         Registry::add_source_file,
         Registry::scope_source,
@@ -1029,6 +1038,7 @@ pub(super) fn serve_with(
     settings: &BTreeMap<String, Map>,
     kinds: &Path,
     summary: &mut PluginScanSummary,
+    script: ScriptLimits,
     settings_of: impl Fn(&Registry, &Path) -> Result<Value, SourceError>,
     add: impl Fn(&mut Registry, &Path, &Map) -> Result<String, SourceError>,
     scope: impl Fn(&mut Registry, &str, &[&str]) -> Result<(), SourceError>,
@@ -1162,8 +1172,8 @@ pub(super) fn serve_with(
             // A `limits` that is no table is the source's to refuse.
             if let Some(mut limits) = given.unwrap_or_else(|| Some(Map::new())) {
                 for (key, default) in [
-                    ("operations", ACCOUNT_SCRIPT_OPERATIONS),
-                    ("time_ms", ACCOUNT_SCRIPT_TIME_MS),
+                    ("operations", script.operations),
+                    ("time_ms", script.time_ms),
                 ] {
                     if limits.get(key).is_none() {
                         limits.set(key, default);

@@ -26,9 +26,6 @@ use guatiao::library::ProviderError;
 use super::{PlatformProbe, Reach};
 use crate::directorates::q::transport::{Forward, ForwardHandle, ForwardInfo, ForwardSpec};
 
-/// How long the node is given to answer the question of what it offers this Station.
-const OFFERS_WAIT: Duration = Duration::from_secs(10);
-
 /// How this Station gets a link to the node of another Station.
 #[derive(Clone)]
 pub enum Way {
@@ -55,6 +52,8 @@ pub struct BohioReach {
     find: FindWay,
     listen: AtomicBool,
     link: Mutex<Option<Held>>,
+    /// How long the node is given to say what it offers this Station (`[transports] node_offers_wait`).
+    offers_wait: Duration,
 }
 
 /// The link made for one node, and the node it was made for.
@@ -71,7 +70,17 @@ impl BohioReach {
             find,
             listen: AtomicBool::new(false),
             link: Mutex::new(None),
+            offers_wait: crate::station::limits::TransportLimits::default()
+                .node_offers_wait
+                .0,
         }
+    }
+
+    /// Gives the node `wait` to say what it offers, instead of the `[transports]` default.
+    #[must_use]
+    pub fn offers_wait(mut self, wait: Duration) -> Self {
+        self.offers_wait = wait;
+        self
     }
 
     /// The link to the node, made when there is none that is up for the node `find` names now.
@@ -136,7 +145,7 @@ impl Reach for BohioReach {
             .and_then(|connection| {
                 connection
                     .opener()
-                    .capabilities(OFFERS_WAIT)
+                    .capabilities(self.offers_wait)
                     .map_err(|error| refused(error.to_string()))
             })
             .map(|capabilities| capabilities.offers.iter().any(|offer| offer == LISTEN))

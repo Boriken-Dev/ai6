@@ -1217,6 +1217,7 @@ fn a_source_that_cannot_be_scoped_fails_the_whole_serve_and_nothing_opens_unscop
         &BTreeMap::new(),
         &kinds,
         &mut summary,
+        super::ScanLimits::default().script(),
         open_settings,
         |_, path, _| {
             added.set(added.get() + 1);
@@ -1780,6 +1781,7 @@ fn serve_settings(
         &policy.source_settings,
         &kinds,
         &mut summary,
+        super::ScanLimits::default().script(),
         declared,
         |_, _, config| {
             seen.borrow_mut().push(config.clone());
@@ -2112,6 +2114,7 @@ fn a_source_that_serves_an_account_provider_runs_it_under_limits_unless_the_oper
         serves: "js".to_owned(),
     }];
     let limits_given = |scripts: &[super::sources::Accepted],
+                        record: &crate::station::limits::StationLimits,
                         operator: &BTreeMap<String, guatiao::Map>| {
         let seen = std::cell::RefCell::new(None);
         let mut registry = Registry::new("ai6-limits", "0.0.0");
@@ -2124,6 +2127,7 @@ fn a_source_that_serves_an_account_provider_runs_it_under_limits_unless_the_oper
             operator,
             &kinds,
             &mut summary,
+            super::ScanLimits::of(record).script(),
             open_settings,
             |_, path, config| {
                 *seen.borrow_mut() = Some(config.clone());
@@ -2138,14 +2142,15 @@ fn a_source_that_serves_an_account_provider_runs_it_under_limits_unless_the_oper
             Some((number("operations"), number("time_ms")))
         })
     };
+    let defaults = crate::station::limits::StationLimits::default();
     let mut account = accepted("acct", "js", &[]);
     account.accounts = true;
     assert_eq!(
-        limits_given(&[account.clone()], &BTreeMap::new()),
+        limits_given(&[account.clone()], &defaults, &BTreeMap::new()),
         Some((Some(5_000_000), Some(120_000)))
     );
     assert_eq!(
-        limits_given(&[accepted("plain", "js", &[])], &BTreeMap::new()),
+        limits_given(&[accepted("plain", "js", &[])], &defaults, &BTreeMap::new()),
         None,
         "a source with no account provider keeps its own defaults"
     );
@@ -2154,9 +2159,21 @@ fn a_source_that_serves_an_account_provider_runs_it_under_limits_unless_the_oper
     limits.set("time_ms", 10u64);
     own.set("limits", limits);
     assert_eq!(
-        limits_given(&[account], &BTreeMap::from([("js".to_owned(), own)])),
+        limits_given(
+            &[account.clone()],
+            &defaults,
+            &BTreeMap::from([("js".to_owned(), own)])
+        ),
         Some((Some(5_000_000), Some(10))),
         "the operator's own limits are kept and the one they leave out is filled"
+    );
+    // The `station` record's `[accounts]` limits are the ones a source is given, below today's default too.
+    let mut record = crate::station::limits::StationLimits::default();
+    record.accounts.script_operations = 1_000;
+    record.accounts.script_time = crate::bounds::Seconds::new(30);
+    assert_eq!(
+        limits_given(&[account], &record, &BTreeMap::new()),
+        Some((Some(1_000), Some(30_000)))
     );
 }
 

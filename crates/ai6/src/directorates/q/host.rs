@@ -40,9 +40,6 @@ pub mod ssh;
 /// Entries one read of a directory asks for.
 const LISTING_PAGE: u64 = 256;
 
-/// How long the `uname` that names a host's system may take.
-const UNAME_TIMEOUT: Duration = Duration::from_secs(10);
-
 /// Feeds `stdin` to `process`, closes its input and reads it to its end: at most `max_output` bytes of each stream,
 /// and `timeout_ms` (`0` waits for it) before it is ended.
 fn finish(
@@ -208,6 +205,8 @@ pub struct TheaterEnvironment {
     local: bool,
     platform: Mutex<Option<(String, String)>>,
     probe: Option<PlatformProbe>,
+    /// How long the `uname` that names the host's system may take (`[transports] host_probe_wait`).
+    uname_wait: Duration,
     /// Where programs start and relative paths begin, when a Mission has a directory on the Theater.
     cwd: Option<String>,
 }
@@ -264,6 +263,9 @@ impl TheaterEnvironment {
             local,
             platform: Mutex::new(platform),
             probe: None,
+            uname_wait: crate::station::limits::TransportLimits::default()
+                .host_probe_wait
+                .0,
             cwd: None,
         }
     }
@@ -293,8 +295,16 @@ impl TheaterEnvironment {
             local: self.local,
             platform: Mutex::new(platform),
             probe: None,
+            uname_wait: self.uname_wait,
             cwd: cwd.map(str::to_owned).or_else(|| self.cwd.clone()),
         }
+    }
+
+    /// Waits `wait` for the `uname -sm` that names the host's system, instead of the `[transports]` default.
+    #[must_use]
+    pub fn uname_wait(mut self, wait: Duration) -> Self {
+        self.uname_wait = wait;
+        self
     }
 
     /// Asks `probe` for the host's system instead of running `uname -sm` there.
@@ -326,7 +336,7 @@ impl TheaterEnvironment {
     fn uname(&self) -> Option<(Option<String>, Option<String>)> {
         let exec = self.sources.exec.as_ref()?;
         let process = exec.start(ExecStart::argv(["uname", "-sm"])).ok()?;
-        let captured = capture(&*process, Some(UNAME_TIMEOUT), 1024).ok()?;
+        let captured = capture(&*process, Some(self.uname_wait), 1024).ok()?;
         captured
             .succeeded()
             .then(|| parse_uname(&String::from_utf8_lossy(&captured.stdout)))

@@ -140,6 +140,43 @@ pub struct LibraryCheck {
     pub verdict: String,
 }
 
+/// What a scan builds with from the `station` record's tables, read as the Station starts: the
+/// limits of the script account providers and how long the Theaters' host probes wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScanLimits {
+    script_operations: u64,
+    script_time: std::time::Duration,
+    host_probe_wait: std::time::Duration,
+    node_offers_wait: std::time::Duration,
+}
+
+impl ScanLimits {
+    fn of(limits: &crate::station::limits::StationLimits) -> Self {
+        Self {
+            script_operations: limits.accounts.script_operations,
+            script_time: limits.accounts.script_time.0,
+            host_probe_wait: limits.transports.host_probe_wait.0,
+            node_offers_wait: limits.transports.node_offers_wait.0,
+        }
+    }
+}
+
+impl ScanLimits {
+    /// The limits of a script account provider's call, as the source takes them.
+    fn script(self) -> sources::ScriptLimits {
+        sources::ScriptLimits {
+            operations: self.script_operations,
+            time_ms: u64::try_from(self.script_time.as_millis()).unwrap_or(u64::MAX),
+        }
+    }
+}
+
+impl Default for ScanLimits {
+    fn default() -> Self {
+        Self::of(&crate::station::limits::StationLimits::default())
+    }
+}
+
 /// How [`PluginPolicy::scan`] checks the provider libraries it finds.
 ///
 /// Every library loads through Guatiao's verified load whatever the profile: each file is read
@@ -157,6 +194,7 @@ pub struct PluginPolicy {
     bundle_limits: BundleLimits,
     work_dir: Option<PathBuf>,
     policy: PolicyHandle,
+    limits: ScanLimits,
 }
 
 impl Default for PluginPolicy {
@@ -169,6 +207,7 @@ impl Default for PluginPolicy {
             bundle_limits: BundleLimits::default(),
             work_dir: None,
             policy: PolicyHandle::default(),
+            limits: ScanLimits::default(),
         }
     }
 }
@@ -185,6 +224,7 @@ impl PluginPolicy {
             bundle_limits: BundleLimits::default(),
             work_dir: None,
             policy: PolicyHandle::default(),
+            limits: ScanLimits::default(),
         }
     }
 
@@ -256,6 +296,16 @@ impl PluginPolicy {
     /// A builder over what [`PluginPolicy::new`] makes.
     pub fn builder(pins: Option<PinSet>) -> PluginPolicyBuilder {
         PluginPolicyBuilder(Self::new(pins))
+    }
+
+    /// Scans with the limits the `station` record sets for what a scan builds: the operations and time of a
+    /// script account provider's call (`[accounts] script_operations`, `script_time`) and how long a Theater's
+    /// host probes wait (`[transports] host_probe_wait`, `node_offers_wait`). They are read as the Station
+    /// starts; without this the record's defaults apply.
+    #[must_use]
+    pub fn station_limits(mut self, limits: &crate::station::limits::StationLimits) -> Self {
+        self.limits = ScanLimits::of(limits);
+        self
     }
 
     /// A builder over this value, to change what it holds.
@@ -386,6 +436,8 @@ pub struct Plugins {
     defaults: BTreeMap<String, Value>,
     /// The kind descriptions written for the sources of scripts, kept as long as they may read them.
     _kinds: Option<tempfile::TempDir>,
+    /// What the `station` record sets for the host probes of the Theaters this builds.
+    limits: ScanLimits,
     /// The effective policy of the program, which an address a source is built with is judged by.
     policy: PolicyHandle,
     /// How a Theater that is another Station's host finds that Station's node.
@@ -536,6 +588,7 @@ impl Plugins {
                 &policy.source_settings,
                 file,
                 &mut summary,
+                policy.limits.script(),
             );
         }
         summary.absorb(judge.take());
@@ -544,6 +597,7 @@ impl Plugins {
             summary,
             defaults: BTreeMap::new(),
             _kinds: kinds.map(|(dir, _)| dir),
+            limits: policy.limits,
             policy: policy.policy.clone(),
             #[cfg(feature = "host-node")]
             station_nodes: std::sync::OnceLock::new(),
@@ -563,6 +617,7 @@ impl Plugins {
             summary,
             defaults: BTreeMap::new(),
             _kinds: None,
+            limits: ScanLimits::default(),
             policy: PolicyHandle::default(),
             #[cfg(feature = "host-node")]
             station_nodes: std::sync::OnceLock::new(),
@@ -615,6 +670,7 @@ impl Plugins {
             summary: PluginScanSummary::default(),
             defaults: BTreeMap::new(),
             _kinds: None,
+            limits: ScanLimits::default(),
             policy: PolicyHandle::default(),
             #[cfg(feature = "host-node")]
             station_nodes: std::sync::OnceLock::new(),
@@ -1196,7 +1252,8 @@ impl Plugins {
         let sources = self
             .transport_sources(&provider, config.as_ref())
             .map_err(|error| error.to_string())?;
-        let mut environment = TheaterEnvironment::new(id, sources, local);
+        let mut environment =
+            TheaterEnvironment::new(id, sources, local).uname_wait(self.limits.host_probe_wait);
         let mut reach: Option<Arc<dyn Reach>> = None;
         #[cfg(feature = "host-providers")]
         if provider == "ssh"
@@ -1236,12 +1293,16 @@ impl Plugins {
         let host = Arc::new(host);
         let sources = Sources::from_environment("bohio", host.clone());
         let describing = Arc::clone(&host);
-        let environment =
-            TheaterEnvironment::new(id, sources, false).platform_probe(platform_of(move || {
+        let environment = TheaterEnvironment::new(id, sources, false)
+            .uname_wait(self.limits.host_probe_wait)
+            .platform_probe(platform_of(move || {
                 agentic_host::Environment::describe(&*describing).map(|info| (info.os, info.arch))
             }));
         let finding = Arc::clone(&host);
-        let reach: Arc<dyn Reach> = Arc::new(BohioReach::new(Box::new(move || finding.way())));
+        let reach: Arc<dyn Reach> = Arc::new(
+            BohioReach::new(Box::new(move || finding.way()))
+                .offers_wait(self.limits.node_offers_wait),
+        );
         Ok(TransportClient::new(Box::new(HostTransport::new(
             Arc::new(environment),
             Some(reach),
@@ -2249,6 +2310,7 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
         bundle_limits: BundleLimits::default(),
         work_dir: None,
         policy: PolicyHandle::default(),
+        limits: ScanLimits::default(),
     };
     check_libraries_under(paths, &policy)
 }
