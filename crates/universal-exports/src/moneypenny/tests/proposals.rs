@@ -1144,3 +1144,139 @@ async fn fixed_cards_of_green_ink_decisions_and_their_digest() {
         )
     );
 }
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn an_apply_card_shows_the_exposure_each_operation_comes_to() {
+    use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
+
+    let directory = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+    let source = Arc::new(SqlProvider::open(&location).unwrap());
+    for (kind, key, definition) in [
+        (ConfigRecord::Operation, "G", json!({"roster": ["007"]})),
+        (ConfigRecord::Agent, "007", json!({"handler": "mock-agent"})),
+    ] {
+        source
+            .put(
+                kind,
+                &ai6::ConfigScope::Global,
+                key,
+                &crate::rec(definition),
+            )
+            .unwrap();
+    }
+    let served = served_with(AssistantConfig::default(), Some(source)).await;
+    let (mut app, job) = accepted(&served, &served.operator, "Relax it.").await;
+    let proposed = call_tool(
+        &served,
+        &job.mcp_token,
+        "propose_resources_apply",
+        json!({"records": [
+            {"kind": "operations", "key": "G", "definition":
+                {"roster": ["007"], "exposure": {"preset": "strict-except-secrets"}}},
+            {"kind": "agents", "key": "008", "definition": {"handler": "mock-agent"}},
+        ]}),
+    )
+    .await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    let frames = finish(&served, &mut app, &job).await;
+    assert_eq!(
+        proposal_of(&frames)["summary"],
+        "Apply 2 roster records at once (operation/G: changed (an exposed Run is held to \
+         proposals, approvals, cables, issues (it was held to proposals, approvals, cables, \
+         secrets, issues)); agent/008: created)"
+    );
+}
+
+#[tokio::test]
+async fn a_done_card_shows_what_the_mission_is_still_owed_and_never_passes_over_it() {
+    let served = served(AssistantConfig::default()).await;
+    let opened = served
+        .registry
+        .open_run(
+            ai6::NewRun::builder("m-owing-1", "m-owing", "worker")
+                .operation("G")
+                .build(),
+            Duration::from_secs(60),
+        )
+        .unwrap();
+    let wanted = ai6::directorates::m::deliverables::Deliverable::parse("branch:unpushed").unwrap();
+    let look = ai6::Evidence::new(
+        wanted.clone(),
+        ai6::ProbeResult::Missing,
+        "not on the remote",
+        2.0,
+    )
+    .produced_by(opened.id.clone(), 0.0, 4_000_000_000.0);
+    served
+        .registry
+        .update_run(
+            &opened.id,
+            "worker",
+            opened.fence,
+            ai6::RunUpdate::default()
+                .result(ai6::RunResult::new("verifying"))
+                .deliverables(vec![wanted])
+                .evidence(vec![look])
+                .probed(),
+        )
+        .unwrap();
+
+    let (mut app, job) = accepted(&served, &served.admin, "Is it done?").await;
+    for input in [
+        json!({"operation_id": "G", "mission_id": "m-owing", "change": "verify",
+               "decision": "done", "reason": "looks fine"}),
+        json!({"operation_id": "G", "mission_id": "m-owing", "change": "verdict",
+               "verdict": "confirmed"}),
+        json!({"operation_id": "G", "mission_id": "m-owing", "change": "verify",
+               "decision": "failed", "reason": "no branch"}),
+    ] {
+        let proposed = call_tool(&served, &job.mcp_token, "propose_mission_decision", input).await;
+        assert_eq!(proposed["isError"], false, "{proposed}");
+    }
+    let frames = finish(&served, &mut app, &job).await;
+    let proposals = proposals_in(&frames);
+    assert_eq!(proposals.len(), 3, "{proposals:?}");
+    let owed = "; the Mission is still owed branch:unpushed: missing (not on the remote), so this \
+                is refused unless you pass over them yourself";
+    assert_eq!(
+        proposals[0]["summary"],
+        format!("verify Mission m-owing in Operation G{owed}")
+    );
+    assert_eq!(
+        proposals[1]["summary"],
+        format!("verdict Mission m-owing in Operation G{owed}")
+    );
+    assert_eq!(
+        proposals[2]["summary"], "verify Mission m-owing in Operation G",
+        "a failure is held to nothing"
+    );
+
+    // Confirming it is refused as the card said: the proposal carries no override.
+    app.send(WsMessage::Text(
+        json!({"type": "confirm", "proposal": proposals[0]["id"]})
+            .to_string()
+            .into(),
+    ))
+    .await
+    .unwrap();
+    let frames = receive_until(&mut app, |frame| {
+        frame["type"] == "proposal"
+            && frame["proposal"]["status"] != "pending"
+            && frame["proposal"]["status"] != "confirming"
+    })
+    .await;
+    let settled = proposal_of(&frames);
+    assert_eq!(settled["status"], "failed", "{settled}");
+    assert!(
+        settled["result"]
+            .as_str()
+            .unwrap()
+            .contains("branch:unpushed"),
+        "{settled}"
+    );
+    assert!(audits(&served, "mission.verify.override").is_empty());
+    let run = served.registry.run("m-owing-1").unwrap().unwrap();
+    assert!(run.verdict.is_none(), "nothing was decided");
+}

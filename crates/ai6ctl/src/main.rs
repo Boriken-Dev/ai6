@@ -1309,6 +1309,11 @@ enum MissionsCommand {
         /// The Operation, when the Mission is not on the visible board.
         #[arg(long)]
         operation: Option<String>,
+        /// Decide `done` although deliverables the Station does not find are open, for this reason.
+        /// Without it `done` is refused, naming each open one and why. Audited with what was passed
+        /// over.
+        #[arg(long, value_name = "REASON")]
+        override_deliverables: Option<String>,
     },
     /// Delete settled Missions with everything kept by them: their Runs, final reports, Run ledger,
     /// usage, handles, reviews, linked issues and green ink requests (needs mission.delete; every
@@ -1369,6 +1374,11 @@ enum MissionsCommand {
         /// The Operation, when the Mission is not on the visible board.
         #[arg(long)]
         operation: Option<String>,
+        /// Confirm although deliverables the Station does not find are open, for this reason.
+        /// Without it `confirmed` is refused, naming each open one and why. Audited with what was
+        /// passed over.
+        #[arg(long, value_name = "REASON")]
+        override_deliverables: Option<String>,
     },
 }
 
@@ -2601,6 +2611,7 @@ async fn run() -> Result<(), String> {
                     amend,
                     run,
                     operation,
+                    override_deliverables,
                 }),
             ..
         } => {
@@ -2614,6 +2625,7 @@ async fn run() -> Result<(), String> {
                 reason,
                 amendment: amend,
                 run,
+                override_deliverables,
             };
             let given: GivenDecision = access::exchange_typed(
                 &client,
@@ -2756,6 +2768,7 @@ async fn run() -> Result<(), String> {
                     note,
                     run,
                     operation,
+                    override_deliverables,
                 }),
             ..
         } => {
@@ -2769,7 +2782,12 @@ async fn run() -> Result<(), String> {
                 .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?
                 .extend(["v1", "user", "operations", &operation, "missions"])
                 .extend([mission_id.as_str(), "verdict"]);
-            let body = VerdictRequest { verdict, note, run };
+            let body = VerdictRequest {
+                verdict,
+                note,
+                run,
+                override_deliverables,
+            };
             let given: GivenVerdict =
                 access::exchange_typed(&client, &token, Method::POST, url, None, Some(&body))
                     .await?;

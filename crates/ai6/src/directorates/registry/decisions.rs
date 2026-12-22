@@ -11,6 +11,7 @@ use super::runs::{
 };
 use super::store::AuditRecord;
 use super::timeline::{TimelineDetailKey, TimelineEvent};
+use crate::directorates::m::deliverables;
 
 /// What `by` found of the Mission's verifying run.
 #[non_exhaustive]
@@ -33,6 +34,9 @@ pub struct VerifyingDecision<'a> {
     pub by: &'a str,
     /// When, as Unix seconds.
     pub at: f64,
+    /// The reason a person passes a `done` over deliverables the probes do not find; none refuses
+    /// it while any is open. Audited with the ones passed over.
+    pub override_deliverables: Option<&'a str>,
 }
 
 impl<'a> VerifyingDecision<'a> {
@@ -54,7 +58,15 @@ impl<'a> VerifyingDecision<'a> {
             amendment: None,
             by,
             at,
+            override_deliverables: None,
         }
+    }
+
+    /// This decision, when it is `done`, passing over the deliverables not found for `reason`.
+    #[must_use]
+    pub fn override_deliverables(mut self, reason: Option<&'a str>) -> Self {
+        self.override_deliverables = reason;
+        self
     }
 
     /// This decision on the Run `run` (a UID or handle), refused when another Run holds
@@ -154,6 +166,59 @@ fn audit(decision: &VerifyingDecision<'_>, action: &str) -> AuditRecord {
     }
 }
 
+/// Refuses a `done` over deliverables `record`'s findings do not bear out, naming each with why: the
+/// refusal a charge's `done` meets ([`deliverables::open`]), for a person. With `passing`, the
+/// reason to pass over them, it stands, and an audit record names what was passed over, before
+/// the verdict is recorded.
+///
+/// # Errors
+///
+/// [`RunError::Undelivered`] for any open deliverable and no reason; `Io` for a reason with
+/// nothing in it, or an audit that cannot be written.
+pub fn check_delivered(
+    store: &dyn RegistryBackend,
+    record: &RunRecord,
+    passing: Option<&str>,
+    (operation, by, at): (&str, &str, f64),
+) -> Result<(), RunError> {
+    let open = deliverables::open(record, &record.evidence);
+    if open.is_empty() {
+        return Ok(());
+    }
+    let Some(reason) = passing else {
+        return Err(RunError::Undelivered(open));
+    };
+    if reason.trim().is_empty() {
+        return Err(RunError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "passing over deliverables needs its reason",
+        )));
+    }
+    let said: String = format!(
+        "{} done over {}: {}",
+        record.mission_id,
+        open.iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("; "),
+        reason.trim()
+    )
+    .chars()
+    .map(|c| if c.is_control() { ' ' } else { c })
+    .take(1000)
+    .collect();
+    store.record_audit(&AuditRecord {
+        id: uuid::Uuid::new_v4().to_string(),
+        actor: by.to_owned(),
+        action: "mission.verify.override".to_owned(),
+        operation: operation.to_owned(),
+        resource: Some(format!("mission:{}", record.mission_id)),
+        target: said,
+        at,
+    })?;
+    Ok(())
+}
+
 /// The timeline entry of an applied decision. One that cannot be written is left out: the audit
 /// record and the verdict stand.
 fn timeline(
@@ -191,13 +256,21 @@ pub fn decide(
     store: &dyn RegistryBackend,
     decision: &VerifyingDecision<'_>,
 ) -> Result<RunRecord, RunError> {
-    check_judged(
+    let judged = check_judged(
         store,
         decision.operation,
         decision.mission,
         decision.run,
         Judging::Verifying,
     )?;
+    if decision.verdict == OutcomeVerdict::Confirmed {
+        check_delivered(
+            store,
+            &judged,
+            decision.override_deliverables,
+            (decision.operation, decision.by, decision.at),
+        )?;
+    }
     // Audited first: a decision that cannot be audited is not given.
     store.record_audit(&audit(decision, "mission.verify"))?;
     let record = store.record_verdict_on(

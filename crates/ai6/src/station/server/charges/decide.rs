@@ -18,7 +18,7 @@ use super::detail::reply;
 use super::unowned;
 use crate::directorates::m::approvals::DEFAULT_REQUEST_TTL;
 use crate::directorates::m::charges::ChargeScope;
-use crate::directorates::m::deliverables::Deliverable;
+use crate::directorates::m::deliverables::{self, Deliverable};
 use crate::directorates::m::knowledge::fenced;
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::reports::ReportFiling;
@@ -273,8 +273,8 @@ impl DecisionDesk {
 
     /// Refuses `done` for a Mission whose declared deliverables the probes do not find: each is
     /// read back now (a Mission another Station holds is asked to), and one that is missing, or
-    /// whose look failed, holds the Mission for a person or a redispatch. A kind this Station
-    /// cannot look at does not hold it.
+    /// whose look failed or could not be made, holds the Mission for a person or a redispatch. The
+    /// rule is [`deliverables::open`], the one a person's `done` is held to.
     fn hold_unless_delivered(&self, record: &RunRecord, operation: &str) -> Result<(), String> {
         // What was declared, and what the Run's report claimed that was not.
         let owed: Vec<(Deliverable, bool)> = record
@@ -325,42 +325,10 @@ impl DecisionDesk {
             verification::probe_and_record(&self.state, &record.mission_id)?;
             evidence = self.latest(&record.mission_id)?.evidence;
         }
-        let mut open = Vec::new();
-        for (wanted, claimed) in &owed {
-            let says = if *claimed {
-                "claimed in its report"
-            } else {
-                "declared"
-            };
-            match evidence
-                .iter()
-                .rev()
-                .find(|found| &found.deliverable == wanted)
-            {
-                None => open.push(format!("{wanted}: not read back yet")),
-                Some(found) => {
-                    let freshness = found.freshness(record);
-                    if !freshness.counts(wanted.accepts_prior) {
-                        open.push(format!(
-                            "{wanted}: its finding was {} ({}), so it is not fresh coverage; \
-                             read it back for this Run",
-                            freshness.says(),
-                            ai6_diptel::word_of(&found.result)
-                        ));
-                    } else if found.result == ProbeResult::Missing
-                        || (found.result == ProbeResult::Failed && !claimed)
-                    {
-                        open.push(format!(
-                            "{wanted} ({says}): {} ({})",
-                            ai6_diptel::word_of(&found.result),
-                            found.detail
-                        ));
-                    }
-                    // A claim whose look could not be made is unknown, not missing: it is
-                    // looked at again, and does not hold a `done`.
-                }
-            }
-        }
+        let open: Vec<String> = deliverables::open(record, &evidence)
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         if open.is_empty() {
             return Ok(());
         }

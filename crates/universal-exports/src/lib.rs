@@ -7622,6 +7622,19 @@ fn mission_run(record: &ai6::RunRecord) -> MissionRun {
             .map(ToString::to_string)
             .collect(),
         evidence: record.evidence.clone(),
+        open_deliverables: if record
+            .result
+            .as_ref()
+            .is_some_and(|result| result.state == "verifying")
+        {
+            ai6::wire::missions::Undelivered::of(&ai6::directorates::m::deliverables::open(
+                record,
+                &record.evidence,
+            ))
+            .open
+        } else {
+            Vec::new()
+        },
         evidence_flags: record.evidence_flags(),
         probe_requested: record.probe_requested,
         recommendation: record.recommendation.clone(),

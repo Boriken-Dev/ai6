@@ -290,6 +290,9 @@ fn person_decides(state: &DaemonState, tag: &str, mission: &str, verdict: Outcom
             "checked by hand",
             "person-m",
             unix_now(),
+        )
+        .override_deliverables(
+            (verdict == OutcomeVerdict::Confirmed).then_some("seen by the person"),
         ),
     )
     .unwrap();
@@ -470,6 +473,83 @@ async fn a_charge_cannot_pass_a_mission_whose_declared_branch_was_never_pushed()
     );
     charges::close_all(&state).await;
     state.stopping.store(true, Ordering::Release);
+}
+
+/// A deliverable no Station can ever look at (a comment on a tracker item, and the Mission is linked
+/// to none) holds a charge's `done`, and the Mission still ends: the charge fails it, or a person
+/// passes over what nobody can read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mission_nothing_can_read_back_is_held_from_done_and_still_settles() {
+    const REPORTERS: &str = "[role.shipper]\npurpose = \"Ships\"\npolicy = \"Ship it.\"\n\
+         deliverables = [\"comment:shipped\"]\n\
+         [agent.ag]\nhandler = \"mock-verdict\"\nmodel = \"clear\"\nroles = [\"shipper\"]\n";
+    for (tag, charge_fails) in [("d21", true), ("d22", false)] {
+        let root = tempfile::tempdir().unwrap();
+        let state = station_with(
+            root.path(),
+            tag,
+            "test",
+            "",
+            "",
+            &Extra {
+                agents: REPORTERS,
+                ..Extra::default()
+            },
+        );
+        publish_station_check_in(&state);
+        let mission = verifying_mission(&state, tag, "unread").await;
+        judging(tag, move |tools, detail| {
+            let mission = detail["mission"].as_str().unwrap();
+            tools.call(
+                "verify_mission",
+                json!({ "mission": mission, "decision": "done", "reason": "it says so" }),
+            );
+            if charge_fails {
+                tools.call(
+                    "verify_mission",
+                    json!({ "mission": mission, "decision": "failed", "reason": "nobody can tell" }),
+                );
+            }
+        });
+        tend_until(&state, "the charge tried to decide", || {
+            SAID.lock()
+                .unwrap()
+                .get(&key(tag))
+                .is_some_and(|said| !said.is_empty())
+        })
+        .await;
+        let said = said_after(tag, 1 + usize::from(charge_fails)).await;
+        assert!(
+            said[0].contains("held, not passed")
+                && said[0].contains("comment:shipped (declared): unknown, nothing could read it"),
+            "{said:?}"
+        );
+        if charge_fails {
+            super::super::verdicts::settle_held(&state);
+            wait_for_state(&state, &mission, MissionState::Failed).await;
+        } else {
+            assert!(attempt(&state, &mission, 1).verdict.is_none());
+            let operation = names(tag).0;
+            let refused = decisions::decide(
+                state.intake.as_ref(),
+                &VerifyingDecision::new(
+                    &operation,
+                    &mission,
+                    OutcomeVerdict::Confirmed,
+                    "looks fine",
+                    "person-m",
+                    unix_now(),
+                ),
+            )
+            .unwrap_err();
+            assert!(refused.to_string().contains("comment:shipped"), "{refused}");
+            person_decides(&state, tag, &mission, OutcomeVerdict::Confirmed);
+            super::super::verdicts::settle_held(&state);
+            wait_for_state(&state, &mission, MissionState::Done).await;
+        }
+        charges::close_all(&state).await;
+        state.stopping.store(true, Ordering::Release);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

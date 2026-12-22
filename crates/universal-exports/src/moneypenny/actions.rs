@@ -306,6 +306,13 @@ pub(crate) enum Preview {
         role: String,
     },
     Compartment(String),
+    /// A verdict of confirmed or a decision of done on a Mission: the deliverables it is still
+    /// owed, which the gateway refuses the person's confirmation over. The proposal never carries
+    /// the override.
+    Delivered {
+        operation: String,
+        mission: String,
+    },
 }
 
 pub(crate) struct GreenInkPreview {

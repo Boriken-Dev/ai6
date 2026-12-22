@@ -130,6 +130,11 @@ pub struct VerdictRequest {
     /// Run, or to the one that holds verification when the latest was lost.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    /// The reason to confirm over deliverables the Station does not find (see
+    /// [`Undelivered`]); without it a `confirmed` is refused while any is open. Audited with the
+    /// ones passed over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub override_deliverables: Option<String>,
 }
 
 /// A verdict as recorded, with the run it is on.
@@ -162,6 +167,64 @@ pub struct VerifyRequest {
     /// The Run decided (its UID or handle), as in [`VerdictRequest::run`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<String>,
+    /// The reason to decide `done` over deliverables the Station does not find (see
+    /// [`Undelivered`]); without it a `done` is refused while any is open. It needs the same right
+    /// as the decision and is audited with the ones passed over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub override_deliverables: Option<String>,
+}
+
+/// One deliverable that is not delivered, and why.
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
+#[serde(deny_unknown_fields)]
+pub struct OpenDeliverable {
+    /// The deliverable as declared (`branch:fix-1`).
+    pub deliverable: String,
+    /// `not-read`, `not-fresh`, `missing`, `approved-not-used` or `unknown` (nothing could read it).
+    pub why: String,
+    /// What was read, when a look says anything.
+    pub detail: String,
+    /// Whether the Run's report claimed it and no role or brief declared it.
+    pub claimed: bool,
+}
+
+/// The refusal of a `done` while deliverables are open: 409, naming each, until the request
+/// carries `override_deliverables`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Undelivered {
+    /// The refusal in words.
+    pub error: String,
+    /// What is open, each with why.
+    pub open: Vec<OpenDeliverable>,
+}
+
+impl Undelivered {
+    /// The refusal for `open`.
+    pub fn of(open: &[crate::directorates::m::deliverables::Open]) -> Self {
+        Self {
+            error: crate::RunError::Undelivered(open.to_vec()).to_string(),
+            open: open
+                .iter()
+                .map(|found| OpenDeliverable {
+                    deliverable: found.deliverable.to_string(),
+                    why: found.why.word().to_owned(),
+                    detail: found.why.detail().to_owned(),
+                    claimed: found.claimed,
+                })
+                .collect(),
+        }
+    }
 }
 
 /// A decision on a verifying Mission as recorded, with the run it is on.

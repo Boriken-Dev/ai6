@@ -287,18 +287,29 @@ pub(crate) fn artifact(url: &str, timeout: Duration) -> Found {
 }
 
 /// A green ink request decided for the Mission in `statuses`: approved, and not withdrawn. With
-/// `action`, one for that kind of step.
-pub(crate) fn approval(statuses: &[ApprovalStatus], action: Option<&str>) -> Found {
+/// `action`, one for that kind of step. With `used`, one that a step then ran under (`used_at` or
+/// `spent_at` is set): an approval granted and never used is [`ProbeResult::Unused`].
+pub(crate) fn approval(statuses: &[ApprovalStatus], action: Option<&str>, used: bool) -> Found {
     let wanted = |status: &&ApprovalStatus| {
         action.is_none_or(|action| status.request().scope.kind == action)
     };
     let mut asked = 0;
+    let mut unused = None;
     for status in statuses.iter().filter(wanted) {
         asked += 1;
         if let ApprovalStatus::Decided(decided) = status
             && decided.decision == Decision::Approved
             && decided.revoked.is_none()
         {
+            if used && decided.used_at.is_none() && decided.spent_at.is_none() {
+                unused.get_or_insert_with(|| {
+                    format!(
+                        "approved by {} for {} {}, and no step ran under it",
+                        decided.signer, decided.request.scope.kind, decided.request.scope.target
+                    )
+                });
+                continue;
+            }
             return (
                 ProbeResult::Found,
                 format!(
@@ -307,6 +318,9 @@ pub(crate) fn approval(statuses: &[ApprovalStatus], action: Option<&str>) -> Fou
                 ),
             );
         }
+    }
+    if let Some(detail) = unused {
+        return (ProbeResult::Unused, detail);
     }
     (
         ProbeResult::Missing,
@@ -495,9 +509,62 @@ mod tests {
         assert_eq!(comment("t:1", &bodies, "reverted").0, ProbeResult::Missing);
     }
 
+    fn approved(kind: &str, target: &str, used: Option<f64>, spent: Option<f64>) -> ApprovalStatus {
+        let request = crate::directorates::registry::approvals::ApprovalRequest::try_new(
+            "G",
+            crate::directorates::m::identity::MissionId::try_new("mission-1").unwrap(),
+            crate::directorates::m::identity::RunId::try_new("provider-1").unwrap(),
+            "007",
+            crate::directorates::m::approvals::ActionScope::try_new(kind, target).unwrap(),
+            "ready",
+            "key-1",
+            &crate::directorates::registry::limits::ApprovalLimits::default(),
+        )
+        .unwrap();
+        let approval = crate::directorates::registry::approvals::Approval {
+            request,
+            decision: Decision::Approved,
+            signer: "person-1".to_owned(),
+            at: 10.0,
+            expires_at: Some(100.0),
+            note: None,
+            revoked: None,
+            notified_at: None,
+            spent_at: spent,
+            used_at: used,
+            superseded_by: None,
+            option: None,
+            answers: None,
+        };
+        ApprovalStatus::Decided(approval)
+    }
+
+    #[test]
+    fn an_approval_never_used_is_no_evidence() {
+        let granted = [approved("release", "tag v1", None, None)];
+        // What is declared as `approval` keeps its meaning: a decision is enough.
+        assert_eq!(approval(&granted, None, false).0, ProbeResult::Found);
+        // One that must have been used is not found until a step ran under it.
+        let (result, detail) = approval(&granted, None, true);
+        assert_eq!(result, ProbeResult::Unused, "{detail}");
+        assert!(detail.contains("no step ran under it"), "{detail}");
+        let used = [approved("release", "tag v1", Some(20.0), None)];
+        assert_eq!(approval(&used, None, true).0, ProbeResult::Found);
+        let spent = [approved("release", "tag v1", None, Some(20.0))];
+        assert_eq!(
+            approval(&spent, Some("release"), true).0,
+            ProbeResult::Found
+        );
+        // A used approval of another kind of step covers nothing asked for.
+        assert_eq!(approval(&used, Some("merge"), true).0, ProbeResult::Missing);
+        // An unused one beside a used one: the used one is the evidence.
+        let both = [granted[0].clone(), used[0].clone()];
+        assert_eq!(approval(&both, None, true).0, ProbeResult::Found);
+    }
+
     #[test]
     fn no_request_is_no_approval() {
-        let (result, detail) = approval(&[], None);
+        let (result, detail) = approval(&[], None, false);
         assert_eq!(result, ProbeResult::Missing);
         assert!(detail.contains("no green ink request"), "{detail}");
     }

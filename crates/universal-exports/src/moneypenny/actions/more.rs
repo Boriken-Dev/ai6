@@ -1249,12 +1249,24 @@ pub(super) static MORE: &[WriteTool] = &[
                 }
             };
             let change = input.change.as_str();
-            Ok(on_operation(
+            let done = match input.change {
+                MissionDecision::Verdict => input.verdict.as_deref() == Some("confirmed"),
+                MissionDecision::Verify => input.decision.as_deref() == Some("done"),
+                _ => false,
+            };
+            let mut planned = Planned::from(on_operation(
                 operation,
                 action,
                 post(path, body),
                 format!("{change} Mission {mission} in Operation {operation}"),
-            ))
+            ));
+            if done {
+                planned.preview = Preview::Delivered {
+                    operation: operation.to_owned(),
+                    mission: mission.to_owned(),
+                };
+            }
+            Ok(planned)
         }
     ),
     proposal_tool!(

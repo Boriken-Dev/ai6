@@ -11,6 +11,7 @@ use std::fmt;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::directorates::registry::brief_data::BriefData;
+use crate::directorates::registry::runs::{Evidence, ProbeResult, RunRecord};
 
 /// What kind of thing a deliverable is, and so how it is read back.
 #[non_exhaustive]
@@ -33,18 +34,23 @@ pub enum DeliverableKind {
     /// A green ink request decided for the Mission. The target, when given, is the action it
     /// covers.
     Approval,
+    /// A green ink request decided for the Mission and then used: a step ran under it
+    /// (`used_at` or `spent_at` is set). The target, when given, is the action it covers. An
+    /// approval granted and never used is no evidence of this one.
+    ApprovalUsed,
     /// A file in the Mission's working directory. The target is its path, relative to it.
     File,
 }
 
 impl DeliverableKind {
     /// Every kind.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Branch,
         Self::CommitOn,
         Self::Comment,
         Self::Artifact,
         Self::Approval,
+        Self::ApprovalUsed,
         Self::File,
     ];
 
@@ -195,6 +201,145 @@ pub fn declared(role: &[String], data: &BriefData) -> Result<Vec<Deliverable>, I
     Ok(all)
 }
 
+/// Why one deliverable is not delivered.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// No look has been made yet.
+    NotRead,
+    /// The latest look was not read for this Run (another Run's, carried over, or from before
+    /// its window), so it is no coverage of it.
+    NotFresh {
+        /// What the look says about where it comes from.
+        from: &'static str,
+        /// What it found, as its word.
+        found: String,
+    },
+    /// The place it should be was read, and it is not there.
+    Missing(String),
+    /// A green ink request was approved and no step ran under it.
+    Unused(String),
+    /// Nothing could read it, or the look failed: nothing is known.
+    Unknown(String),
+}
+
+impl Why {
+    /// The word for why, as the gateway tells it.
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::NotRead => "not-read",
+            Self::NotFresh { .. } => "not-fresh",
+            Self::Missing(_) => "missing",
+            Self::Unused(_) => "approved-not-used",
+            Self::Unknown(_) => "unknown",
+        }
+    }
+
+    /// What was read, when a look says anything.
+    pub fn detail(&self) -> &str {
+        match self {
+            Self::NotRead => "",
+            Self::NotFresh { from, .. } => from,
+            Self::Missing(detail) | Self::Unused(detail) | Self::Unknown(detail) => detail,
+        }
+    }
+}
+
+/// One deliverable the probes do not find, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Open {
+    /// What is owed.
+    pub deliverable: Deliverable,
+    /// Whether the Run's report claimed it, and no role or brief declared it.
+    pub claimed: bool,
+    /// Why it is open.
+    pub why: Why,
+}
+
+impl fmt::Display for Open {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let says = if self.claimed {
+            "claimed in its report"
+        } else {
+            "declared"
+        };
+        let wanted = &self.deliverable;
+        match &self.why {
+            Why::NotRead => write!(f, "{wanted}: not read back yet"),
+            Why::NotFresh { from, found } => write!(
+                f,
+                "{wanted}: its finding was {from} ({found}), so it is not fresh coverage; read it \
+                 back for this Run"
+            ),
+            Why::Missing(detail) => write!(f, "{wanted} ({says}): missing ({detail})"),
+            Why::Unused(detail) => {
+                write!(f, "{wanted} ({says}): approved but not used ({detail})")
+            }
+            Why::Unknown(detail) => write!(
+                f,
+                "{wanted} ({says}): unknown, nothing could read it ({detail})"
+            ),
+        }
+    }
+}
+
+/// The deliverables of `record` that `evidence` (its findings) does not bear out: what was
+/// declared, and what the Run's report claimed that was not. The one rule a charge's `done` and a
+/// person's share.
+///
+/// A declared deliverable is open when no look was read for this Run, when its latest look is
+/// missing, unused or could not be made (unknown); a claim is open for the first three, and a claim
+/// whose look could not be made is unknown, looked at again, and not held against `done`.
+pub fn open(record: &RunRecord, evidence: &[Evidence]) -> Vec<Open> {
+    let claims = record
+        .claimed
+        .iter()
+        .filter(|claim| !record.deliverables.contains(claim))
+        .map(|claim| (claim, true));
+    let owed = record
+        .deliverables
+        .iter()
+        .map(|wanted| (wanted, false))
+        .chain(claims);
+    let mut open = Vec::new();
+    for (wanted, claimed) in owed {
+        let found = evidence
+            .iter()
+            .rev()
+            .find(|look| &look.deliverable == wanted);
+        let why = match found {
+            None => Some(Why::NotRead),
+            Some(look) => {
+                let freshness = look.freshness(record);
+                if !freshness.counts(wanted.accepts_prior) {
+                    Some(Why::NotFresh {
+                        from: freshness.says(),
+                        found: ai6_diptel::word_of(&look.result),
+                    })
+                } else {
+                    match look.result {
+                        ProbeResult::Found => None,
+                        ProbeResult::Missing => Some(Why::Missing(look.detail.clone())),
+                        ProbeResult::Unused => Some(Why::Unused(look.detail.clone())),
+                        ProbeResult::Failed | ProbeResult::Unprobed if !claimed => {
+                            Some(Why::Unknown(look.detail.clone()))
+                        }
+                        _ => None,
+                    }
+                }
+            }
+        };
+        if let Some(why) = why {
+            open.push(Open {
+                deliverable: wanted.clone(),
+                claimed,
+                why,
+            });
+        }
+    }
+    open
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,11 +429,101 @@ mod vocabulary_tests {
             (DeliverableKind::Comment, "comment"),
             (DeliverableKind::Artifact, "artifact"),
             (DeliverableKind::Approval, "approval"),
+            (DeliverableKind::ApprovalUsed, "approval_used"),
             (DeliverableKind::File, "file"),
         ] {
             assert_eq!(word_of(&variant), word);
             assert_eq!(from_word::<DeliverableKind>(word), Some(variant));
         }
         assert_eq!(from_word::<DeliverableKind>("unknown-word"), None);
+    }
+
+    fn run_owing(declared: &[&str], claimed: &[&str]) -> RunRecord {
+        let mut run = crate::directorates::registry::runs::opened_for_test("m-1", 1);
+        run.deliverables = declared
+            .iter()
+            .map(|d| Deliverable::parse(d).unwrap())
+            .collect();
+        run.claimed = claimed
+            .iter()
+            .map(|d| Deliverable::parse(d).unwrap())
+            .collect();
+        run
+    }
+
+    fn look(run: &RunRecord, text: &str, result: ProbeResult) -> Evidence {
+        Evidence::new(Deliverable::parse(text).unwrap(), result, "the detail", 1.0).produced_by(
+            run.id.clone(),
+            0.0,
+            2.0,
+        )
+    }
+
+    #[test]
+    fn an_approval_that_must_have_been_used_is_a_kind_of_its_own() {
+        let text = "approval_used:release";
+        assert_eq!(Deliverable::parse(text).unwrap().to_string(), text);
+        assert_eq!(
+            Deliverable::parse("approval").unwrap().kind,
+            DeliverableKind::Approval,
+            "what is declared today keeps its meaning"
+        );
+        assert!(Deliverable::parse("approval_used").is_ok());
+    }
+
+    #[test]
+    fn what_the_probes_do_not_find_is_open_with_the_reason_each_time() {
+        let run = run_owing(
+            &[
+                "branch:a",
+                "file:b.md",
+                "approval_used",
+                "artifact:http://x/y",
+                "comment",
+            ],
+            &["file:c.md", "file:d.md"],
+        );
+        let evidence = vec![
+            look(&run, "branch:a", ProbeResult::Found),
+            look(&run, "file:b.md", ProbeResult::Missing),
+            look(&run, "approval_used", ProbeResult::Unused),
+            look(&run, "artifact:http://x/y", ProbeResult::Unprobed),
+            look(&run, "file:c.md", ProbeResult::Failed),
+        ];
+        let owed = open(&run, &evidence);
+        let said: Vec<(String, &str)> = owed
+            .iter()
+            .map(|found| (found.deliverable.to_string(), found.why.word()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("file:b.md".to_owned(), "missing"),
+                ("approval_used".to_owned(), "approved-not-used"),
+                ("artifact:http://x/y".to_owned(), "unknown"),
+                ("comment".to_owned(), "not-read"),
+                // A claim whose look failed is unknown and not held against `done`; one never
+                // read is.
+                ("file:d.md".to_owned(), "not-read"),
+            ]
+        );
+        assert!(owed[2].to_string().contains("nothing could read it"));
+        assert!(owed[1].to_string().contains("approved but not used"));
+    }
+
+    #[test]
+    fn a_finding_read_for_another_run_is_not_coverage() {
+        let run = run_owing(&["branch:a"], &[]);
+        let other = Evidence::new(
+            Deliverable::parse("branch:a").unwrap(),
+            ProbeResult::Found,
+            "there",
+            1.0,
+        )
+        .produced_by("another-run", 0.0, 2.0);
+        let owed = open(&run, &[other]);
+        assert_eq!(owed.len(), 1);
+        assert_eq!(owed[0].why.word(), "not-fresh");
+        assert!(open(&run, &[look(&run, "branch:a", ProbeResult::Found)]).is_empty());
     }
 }

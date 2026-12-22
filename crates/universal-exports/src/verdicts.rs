@@ -48,11 +48,26 @@ fn refused_by(error: RunError) -> Refused {
         RunError::Unsettled(_) | RunError::WrongRun { .. } | RunError::BriefMoved { .. } => {
             refused::refused(StatusCode::CONFLICT, error.to_string())
         }
+        RunError::Undelivered(open) => refused::refused_with(
+            StatusCode::CONFLICT,
+            ai6::wire::missions::Undelivered::of(&open),
+        ),
         RunError::Io(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
             refused::refused(StatusCode::BAD_REQUEST, error.to_string())
         }
         _ => ApiError::internal().into(),
     }
+}
+
+/// An override that gives no reason is a mistake in the request, not a way past the check.
+fn refuse_blank_override(reason: Option<&str>) -> Result<(), Refused> {
+    if reason.is_some_and(|reason| reason.trim().is_empty()) {
+        return Err(refused::refused(
+            StatusCode::BAD_REQUEST,
+            "passing over deliverables needs its reason".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 /// Files the brief of a Mission whose closed Run just took a verdict when its claim is still
@@ -95,9 +110,12 @@ fn settle_dark_claim(
 }
 
 /// `POST /v1/user/operations/{operation_id}/missions/{mission_id}/verdict` with
-/// `{"verdict", "note"?, "run"?}`: `mission.verify`. A later verdict replaces it. A refusal is
-/// `{"error": TEXT}`: 409 when the Run has not ended done or held, or `run` names a Run that is
-/// not the one to judge (the error names the Run that holds verification).
+/// `{"verdict", "note"?, "run"?, "override_deliverables"?}`: `mission.verify`. A later verdict
+/// replaces it. A refusal is `{"error": TEXT}`: 409 when the Run has not ended done or held, or
+/// `run` names a Run that is not the one to judge (the error names the Run that holds
+/// verification); and for `confirmed` over deliverables the Station does not find, 409 with
+/// `{"error", "open": [{"deliverable", "why", "detail"?, "claimed"?}]}`, unless
+/// `override_deliverables` gives the reason to pass over them (audited with what was passed over).
 pub(crate) async fn give(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -112,6 +130,7 @@ pub(crate) async fn give(
                 "a verdict is confirmed, disputed or failed-verification".to_owned(),
             )
         })?;
+    refuse_blank_override(request.override_deliverables.as_deref())?;
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     authorize_operation_action(&gateway, person.clone(), &operation, "mission.verify").await?;
@@ -130,17 +149,27 @@ pub(crate) async fn give(
         at,
     };
     let (key, recorded, named) = (operation.to_string(), verdict.clone(), request.run);
+    let passing = request.override_deliverables;
+    let by = person.id.clone();
     let store = registry.clone();
     let record = tokio::task::spawn_blocking(move || {
         // Audited first: a verdict that cannot be audited is not given. The write judges the
         // Run again in its own transaction.
-        decisions::check_judged(
+        let judged = decisions::check_judged(
             store.as_ref(),
             &key,
             &uid,
             named.as_deref(),
             Judging::Verdict,
         )?;
+        if word == OutcomeVerdict::Confirmed {
+            decisions::check_delivered(
+                store.as_ref(),
+                &judged,
+                passing.as_deref(),
+                (&key, &by, at),
+            )?;
+        }
         store.record_audit(&audit)?;
         let record = store.record_verdict_on(&key, &uid, named.as_deref(), &recorded)?;
         if record.status.is_closed()
@@ -174,10 +203,12 @@ pub(crate) async fn give(
 }
 
 /// `POST /v1/user/operations/{operation_id}/missions/{mission_id}/verify` with
-/// `{"decision", "reason", "amendment"?, "run"?}`: `mission.verify`. It decides a Mission's Run
-/// that is verifying; its Station then settles it done or failed, or queues the next run.
-/// 409 when that Run is not verifying, or `run` names another than the one that holds
-/// verification (the error names it).
+/// `{"decision", "reason", "amendment"?, "run"?, "override_deliverables"?}`: `mission.verify`. It
+/// decides a Mission's Run that is verifying; its Station then settles it done or failed, or
+/// queues the next run. 409 when that Run is not verifying, or `run` names another than the one
+/// that holds verification (the error names it); and for `done` over deliverables the Station does
+/// not find, 409 naming each with why (`open`), as for a charge, unless `override_deliverables`
+/// gives the reason to pass over them: the same right, audited with what was passed over.
 pub(crate) async fn verify(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -198,6 +229,7 @@ pub(crate) async fn verify(
             "a decision needs its reason, and only a redispatch takes an amendment".to_owned(),
         ));
     }
+    refuse_blank_override(request.override_deliverables.as_deref())?;
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     authorize_operation_action(&gateway, person.clone(), &operation, "mission.verify").await?;
@@ -210,11 +242,13 @@ pub(crate) async fn verify(
     let key = operation.to_string();
     let (reason, amendment, by, named) =
         (request.reason, request.amendment, person.id, request.run);
+    let passing = request.override_deliverables;
     let record = tokio::task::spawn_blocking(move || {
         decisions::decide(
             registry.as_ref(),
             &VerifyingDecision::new(&key, &uid, word, &reason, &by, at)
                 .amendment(amendment.as_deref())
+                .override_deliverables(passing.as_deref())
                 .run(named.as_deref()),
         )
     })
@@ -1119,5 +1153,155 @@ mod tests {
             listed.get("final_report").is_none(),
             "only the detail has it"
         );
+    }
+
+    /// A Mission whose Run is at `state` and that owes a branch nobody pushed and an approval nobody used.
+    fn owing(served: &Served, mission: &str, state: &str) {
+        ended(served, mission, state);
+        let record = served
+            .registry
+            .run(&format!("{mission}-1"))
+            .unwrap()
+            .unwrap();
+        let wanted =
+            |text: &str| ai6::directorates::m::deliverables::Deliverable::parse(text).unwrap();
+        let look = |text: &str, result, detail: &str| {
+            ai6::Evidence::new(wanted(text), result, detail, 2.0).produced_by(
+                record.id.clone(),
+                0.0,
+                4_000_000_000.0,
+            )
+        };
+        served
+            .registry
+            .update_run(
+                &record.id,
+                "worker",
+                record.fence,
+                RunUpdate::default()
+                    .deliverables(vec![
+                        wanted("branch:never-pushed"),
+                        wanted("approval_used:release"),
+                    ])
+                    .evidence(vec![
+                        look(
+                            "branch:never-pushed",
+                            ai6::ProbeResult::Missing,
+                            "branch never-pushed is not on the remote",
+                        ),
+                        look(
+                            "approval_used:release",
+                            ai6::ProbeResult::Unused,
+                            "approved by someone, and no step ran under it",
+                        ),
+                    ])
+                    .probed(),
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_persons_done_over_a_missing_deliverable_names_it() {
+        let served = served_with(ROLES).await;
+        owing(&served, "m-owing", "verifying");
+        let done = |body: serde_json::Value| {
+            act(&served, &served.operator, "m-owing", "verify", Some(body))
+        };
+
+        // Failing a Mission is not held to what it owed.
+        let failed = done(serde_json::json!({ "decision": "failed", "reason": "no" })).await;
+        assert_eq!(failed.status(), 200);
+
+        // Done is refused as a charge's is, naming each deliverable with why.
+        let refused = done(serde_json::json!({ "decision": "done", "reason": "looks fine" })).await;
+        assert_eq!(refused.status(), 409);
+        let refused: serde_json::Value = refused.json().await.unwrap();
+        let open = refused["open"].as_array().unwrap();
+        assert_eq!(open.len(), 2, "{refused}");
+        assert_eq!(open[0]["deliverable"], "branch:never-pushed");
+        assert_eq!(open[0]["why"], "missing");
+        assert_eq!(open[1]["deliverable"], "approval_used:release");
+        assert_eq!(open[1]["why"], "approved-not-used");
+        let error = refused["error"].as_str().unwrap();
+        assert!(
+            error.contains("branch:never-pushed") && error.contains("approved but not used"),
+            "{error}"
+        );
+        let verdict = served.registry.run("m-owing-1").unwrap().unwrap().verdict;
+        assert_eq!(
+            verdict.map(|given| given.verdict),
+            Some(OutcomeVerdict::FailedVerification),
+            "the refused done recorded nothing"
+        );
+
+        // Passing over them needs a reason, and the right to decide at all.
+        let blank = done(serde_json::json!({
+            "decision": "done", "reason": "ok", "override_deliverables": "  ",
+        }))
+        .await;
+        assert_eq!(blank.status(), 400);
+        let denied = act(
+            &served,
+            &served.viewer,
+            "m-owing",
+            "verify",
+            Some(serde_json::json!({
+                "decision": "done", "reason": "ok", "override_deliverables": "the owner said so",
+            })),
+        )
+        .await;
+        assert_eq!(denied.status(), 403);
+
+        // The override is explicit, takes its reason, and is audited with what was passed over.
+        let passed = done(serde_json::json!({
+            "decision": "done", "reason": "ok", "override_deliverables": "shipped by hand, the owner said so",
+        }))
+        .await;
+        assert_eq!(passed.status(), 200);
+        let verdict = served.registry.run("m-owing-1").unwrap().unwrap().verdict;
+        assert_eq!(
+            verdict.map(|given| given.verdict),
+            Some(OutcomeVerdict::Confirmed)
+        );
+        let audited = served.registry.audit_records().unwrap();
+        let record = audited
+            .iter()
+            .find(|record| record.action == "mission.verify.override")
+            .expect("the override is audited");
+        for said in [
+            "branch:never-pushed",
+            "approval_used:release",
+            "approved but not used",
+            "shipped by hand, the owner said so",
+        ] {
+            assert!(record.target.contains(said), "{said}: {}", record.target);
+        }
+        assert_eq!(
+            audited
+                .iter()
+                .filter(|record| record.action == "mission.verify.override")
+                .count(),
+            1,
+            "refused attempts audit nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_confirmed_verdict_is_held_to_the_same_deliverables() {
+        let served = served_with(ROLES).await;
+        owing(&served, "m-held", "done");
+        let given = |body: serde_json::Value| verdict(&served, &served.operator, "m-held", body);
+        let refused = given(serde_json::json!({ "verdict": "confirmed" })).await;
+        assert_eq!(refused.status(), 409);
+        let refused: serde_json::Value = refused.json().await.unwrap();
+        assert_eq!(refused["open"].as_array().unwrap().len(), 2, "{refused}");
+        // A verdict that disputes it is not held to them, and neither is the detail of the Mission.
+        let disputed = given(serde_json::json!({ "verdict": "disputed" })).await;
+        assert_eq!(disputed.status(), 200);
+        let confirmed = given(serde_json::json!({
+            "verdict": "confirmed", "override_deliverables": "checked by hand",
+        }))
+        .await;
+        assert_eq!(confirmed.status(), 200);
     }
 }

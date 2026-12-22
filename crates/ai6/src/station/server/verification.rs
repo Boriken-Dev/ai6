@@ -344,7 +344,7 @@ pub(super) fn findings(record: &RunRecord) -> Vec<Finding> {
                 Some(look) => (
                     match look.result {
                         ProbeResult::Found => Status::Found,
-                        ProbeResult::Missing => Status::Missing,
+                        ProbeResult::Missing | ProbeResult::Unused => Status::Missing,
                         ProbeResult::Failed | ProbeResult::Unprobed => Status::Unknown,
                     },
                     look.detail.clone(),
@@ -572,7 +572,7 @@ fn probe_one(
         DeliverableKind::Artifact => {
             probes::artifact(target.unwrap_or_default(), limits.http_timeout.0)
         }
-        DeliverableKind::Approval => {
+        DeliverableKind::Approval | DeliverableKind::ApprovalUsed => {
             let Some(operation) = mission.operation_id.as_deref() else {
                 return unprobed("the Mission has no Operation");
             };
@@ -581,7 +581,11 @@ fn probe_one(
                 .intake
                 .mission_approvals(operation, mission.mission_id.as_str(), now)
             {
-                Ok(statuses) => probes::approval(&statuses, target),
+                Ok(statuses) => probes::approval(
+                    &statuses,
+                    target,
+                    deliverable.kind == DeliverableKind::ApprovalUsed,
+                ),
                 Err(error) => (
                     ProbeResult::Failed,
                     format!("approvals could not be read: {error}"),

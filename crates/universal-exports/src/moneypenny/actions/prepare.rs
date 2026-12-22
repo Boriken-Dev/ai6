@@ -61,6 +61,9 @@ pub(crate) async fn prepare(
             agent_role(gateway, bearer, operation, role, draft).await?
         }
         Preview::Compartment(id) => compartment(gateway, bearer, id, draft).await?,
+        Preview::Delivered { operation, mission } => {
+            delivered(gateway, bearer, operation, mission, draft).await?
+        }
         Preview::Report { .. } | Preview::None => {}
     }
     Ok(None)
@@ -187,6 +190,9 @@ struct DryRecord {
     /// What an Operation loses with them: Sources, Sleepers and the standing Missions they feed.
     #[serde(default)]
     loses: Vec<String>,
+    /// For an Operation, the exposure restrictions before and after, as the roster enforces them.
+    #[serde(default)]
+    exposure: Option<crate::apply_diff::ExposureChange>,
 }
 
 /// The reason a dry run refused the records.
@@ -259,6 +265,9 @@ async fn apply(
             }
             for lost in &record.loses {
                 line.push_str(&format!(" ({lost})"));
+            }
+            if let Some(exposure) = &record.exposure {
+                line.push_str(&format!(" ({})", exposure.line()));
             }
             line
         })
@@ -742,6 +751,66 @@ async fn agent_role(
         } else {
             lines.join("; ")
         }
+    );
+    Ok(())
+}
+
+/// What a Mission is still owed, as the gateway tells it in the Mission's detail: put in the card of
+/// a `done`, so the person sees what their confirmation would be refused over. The proposal never
+/// carries the override: passing over them is a second step the person takes themselves.
+#[derive(Deserialize)]
+struct MissionOwed {
+    #[serde(default)]
+    history: Vec<MissionOwedRun>,
+}
+
+#[derive(Deserialize)]
+struct MissionOwedRun {
+    #[serde(default)]
+    open_deliverables: Vec<ai6::wire::missions::OpenDeliverable>,
+}
+
+async fn delivered(
+    gateway: &Gateway,
+    bearer: &str,
+    operation: &str,
+    mission: &str,
+    draft: &mut Draft,
+) -> Result<(), Outcome> {
+    let Some(detail) = read_record(
+        gateway,
+        bearer,
+        format!(
+            "/v1/operations/{}/missions/{}",
+            tools::encode(operation),
+            tools::encode(mission)
+        ),
+    )
+    .await?
+    else {
+        return Ok(());
+    };
+    let open = read::<MissionOwed>(&detail)
+        .and_then(|owed| owed.history.into_iter().next_back())
+        .map(|run| run.open_deliverables)
+        .unwrap_or_default();
+    if open.is_empty() {
+        return Ok(());
+    }
+    let lines: Vec<String> = open
+        .iter()
+        .map(|found| {
+            if found.detail.is_empty() {
+                format!("{}: {}", found.deliverable, found.why)
+            } else {
+                format!("{}: {} ({})", found.deliverable, found.why, found.detail)
+            }
+        })
+        .collect();
+    draft.summary = format!(
+        "{}; the Mission is still owed {}, so this is refused unless you pass over them yourself",
+        draft.summary,
+        lines.join("; ")
     );
     Ok(())
 }

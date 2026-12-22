@@ -712,6 +712,8 @@ pub enum ProbeResult {
     Found,
     /// The place it should be was read, and it is not there.
     Missing,
+    /// An approval was granted and no step ran under it.
+    Unused,
     /// This Station has no means to look, as for work on a Theater it cannot reach.
     Unprobed,
     /// The look failed or ran out of time, so nothing is known.
@@ -1543,6 +1545,9 @@ pub enum RunError {
         /// The Run of the Mission that holds verification, when one does.
         verifying: Option<String>,
     },
+    /// A verdict or decision of done over deliverables the probes do not find, with none passed over
+    /// on purpose: each is named with why it is open.
+    Undelivered(Vec<crate::directorates::m::deliverables::Open>),
     /// The Registry could not be read or written.
     Io(io::Error),
 }
@@ -1579,6 +1584,15 @@ impl fmt::Display for RunError {
                      verification"
                 ),
             },
+            Self::Undelivered(open) => write!(
+                f,
+                "what the Mission was to deliver is not all there: {}. Pass over it by saying so \
+                 explicitly, with the reason, or redispatch or fail it",
+                open.iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ),
             Self::Io(error) => write!(f, "Run record: {error}"),
         }
     }
@@ -4390,6 +4404,7 @@ mod vocabulary_tests {
         for (variant, word) in [
             (ProbeResult::Found, "found"),
             (ProbeResult::Missing, "missing"),
+            (ProbeResult::Unused, "unused"),
             (ProbeResult::Unprobed, "unprobed"),
             (ProbeResult::Failed, "failed"),
         ] {

@@ -262,6 +262,12 @@ pub struct MissionRun {
     /// What the Station's probes found of those, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
+    /// The deliverables of a verifying run that the findings do not bear out, each with why: what
+    /// a `done` is refused over, for a person as for a charge, unless they pass over it
+    /// explicitly.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
+    pub open_deliverables: Vec<missions::OpenDeliverable>,
     /// The findings among `evidence` that are not fresh coverage of this run: another Run's,
     /// read before its window, carried over from earlier work, or tied to no Run.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
