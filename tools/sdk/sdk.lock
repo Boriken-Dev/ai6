@@ -35,7 +35,7 @@ app flutter-upstream c0205700e04b127bbfecdeb6c83d1e0c9c564ed6 any - -
 app flutter-version 3.51.0-1.0.pre-291 any - -
 app flutter-engine 89573e968cbf3febdf4f07189cc2bef6cbef830b any - -
 app dart 3.15.0-173.0.dev any - -
-app deps 72aac4a529369519d2b36c032940e2ee4f5c8cc0 any - https://github.com/Boriken-Dev/ai6.git
+app deps ff542bf1f3390a40f66b398b85513acb4209257e any - https://github.com/Boriken-Dev/ai6.git
 
 # Public API snapshots.
 api rust nightly-2026-09-21 any - -
