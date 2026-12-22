@@ -416,6 +416,7 @@ station overlays.unpinned
 station peers.device_ttl
 station peers.invitation_ttl
 station peers.invitation_uses
+station peers.join_timeout
 station peers.pin
 station peers.pin_attempts
 station peers.pin_ttl

@@ -794,6 +794,14 @@ pub struct StationRuntime {
     #[schema(title = "The Station charge's tools")]
     #[map(default)]
     pub head_of_station: limits::HeadOfStationLimits,
+    /// `[charges]`: what a charge's logbook keeps of a turn.
+    #[schema(title = "Charge logbooks")]
+    #[map(default)]
+    pub charges: limits::ChargeLimits,
+    /// `[safehouses]`: what a Run's record keeps of a safe house.
+    #[schema(title = "Safe house records")]
+    #[map(default)]
+    pub safehouses: limits::SafeHouseLimits,
     /// `[oversight]`: what an Operation's charge reads of its Operation.
     #[schema(title = "The Operation charge's reads")]
     #[map(default)]
@@ -964,6 +972,8 @@ impl StationRuntime {
             theaters: self.theaters.clone(),
             theater_tools: self.theater_tools.clone(),
             head_of_station: self.head_of_station.clone(),
+            charges: self.charges.clone(),
+            safehouses: self.safehouses.clone(),
             oversight: self.oversight.clone(),
             probes: self.probes.clone(),
             attach: self.attach.clone(),
@@ -977,10 +987,15 @@ impl StationRuntime {
     }
 
     /// Whether a key a running Station cannot change differs from `other`'s: the `[publisher]` queues, which are
-    /// allocated when the Station starts, and the provider libraries' configuration.
+    /// allocated when the Station starts, the limits the provider libraries are scanned with, and the provider
+    /// libraries' configuration.
     pub fn restart_only_differs(&self, other: &Self) -> bool {
         self.publisher.queue != other.publisher.queue
             || self.publisher.control_queue != other.publisher.control_queue
+            || self.accounts.script_operations != other.accounts.script_operations
+            || self.accounts.script_time != other.accounts.script_time
+            || self.transports.host_probe_wait != other.transports.host_probe_wait
+            || self.transports.node_offers_wait != other.transports.node_offers_wait
             || self.providers != other.providers
             || self.node != other.node
     }

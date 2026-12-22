@@ -226,6 +226,31 @@ fn cases() -> Vec<Case> {
         ("retire_after longer", &["peers.retire_after"], |s| {
             s.peers.retire_after = Seconds::new(8 * 24 * 3600)
         }),
+        ("join_timeout longer", &["peers.join_timeout"], |s| {
+            s.peers.join_timeout = Seconds::new(3600)
+        }),
+        ("join_timeout shorter", &[], |s| {
+            s.peers.join_timeout = Seconds::new(60)
+        }),
+        (
+            "the policy constants made settings, each moved off its default",
+            &[],
+            |s| {
+                s.harness.interrupt_grace = Seconds::new(1);
+                s.head_of_station.dark_window = Seconds::new(3600);
+                s.charges.said_bytes = Limit::UNBOUNDED;
+                s.safehouses.rollover_reason_chars = Limit::at(10);
+                s.accounts.script_operations = 10;
+                s.accounts.script_time = Seconds::new(1);
+                s.accounts.error_bytes = Limit::UNBOUNDED;
+                s.accounts.usage_result_chars = Limit::at(10);
+                s.ledger.subagents = Limit::at(1);
+                s.ledger.subagent_text_bytes = Limit::at(1);
+                s.oversight.missions_page = 5;
+                s.transports.host_probe_wait = Seconds::new(1);
+                s.transports.node_offers_wait = Seconds::new(1);
+            },
+        ),
         ("gate_check_tries 0", &["recovery.gate_check_tries"], |s| {
             s.recovery.gate_check_tries = 0
         }),

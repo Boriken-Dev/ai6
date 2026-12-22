@@ -72,6 +72,10 @@ pub struct StationLimits {
     pub theater_tools: TheaterToolLimits,
     /// `[head_of_station]`: what the Station's charge reads and tidies.
     pub head_of_station: HeadOfStationLimits,
+    /// `[charges]`: what a charge's logbook keeps of a turn.
+    pub charges: ChargeLimits,
+    /// `[safehouses]`: what a Run's record keeps of a safe house.
+    pub safehouses: SafeHouseLimits,
     /// `[oversight]`: what an Operation's charge reads of its Operation.
     pub oversight: OversightLimits,
     /// `[probes]`: reading a Mission's deliverables back.
@@ -195,6 +199,55 @@ impl StationLimits {
         }
         if self.peers.rotate_check.0.is_zero() {
             return Err("station.peers.rotate_check: seconds past 0".to_owned());
+        }
+        if self.peers.join_timeout.0.is_zero() {
+            return Err("station.peers.join_timeout: seconds past 0".to_owned());
+        }
+        for (key, seconds) in [
+            ("harness.interrupt_grace", self.harness.interrupt_grace),
+            (
+                "head_of_station.dark_window",
+                self.head_of_station.dark_window,
+            ),
+            ("accounts.script_time", self.accounts.script_time),
+            (
+                "transports.host_probe_wait",
+                self.transports.host_probe_wait,
+            ),
+            (
+                "transports.node_offers_wait",
+                self.transports.node_offers_wait,
+            ),
+        ] {
+            if seconds.0.is_zero() {
+                return Err(format!("station.{key}: seconds past 0"));
+            }
+        }
+        if self.accounts.script_operations == 0 {
+            return Err("station.accounts.script_operations: at least 1".to_owned());
+        }
+        if self.oversight.missions_page == 0 {
+            return Err("station.oversight.missions_page: at least 1".to_owned());
+        }
+        for (key, limit) in [
+            ("charges.said_bytes", self.charges.said_bytes),
+            ("accounts.error_bytes", self.accounts.error_bytes),
+            (
+                "accounts.usage_result_chars",
+                self.accounts.usage_result_chars,
+            ),
+            (
+                "safehouses.rollover_reason_chars",
+                self.safehouses.rollover_reason_chars,
+            ),
+            (
+                "ledger.subagent_text_bytes",
+                self.ledger.subagent_text_bytes,
+            ),
+        ] {
+            if limit.get() == Some(0) {
+                return Err(format!("station.{key}: at least 1, or \"none\""));
+            }
         }
         Ok(())
     }
@@ -623,6 +676,18 @@ pub struct TransportLimits {
     #[schema(title = "Look a Theater over every")]
     #[map(default = TransportLimits::default().report_every)]
     pub report_every: Seconds,
+    /// Seconds the `uname` that names a Theater's system may take, more than 0. A Theater that
+    /// does not answer in time has no known system for now. Read as the Station starts.
+    #[schema(title = "Longest look at a host's system", format = "seconds")]
+    #[map(default = TransportLimits::default().host_probe_wait)]
+    #[builder(rank = "descending")]
+    pub host_probe_wait: Seconds,
+    /// Seconds a Bohío node is given to say what it offers this Station, more than 0. Read as the
+    /// Station starts.
+    #[schema(title = "Longest wait for a node's offers", format = "seconds")]
+    #[map(default = TransportLimits::default().node_offers_wait)]
+    #[builder(rank = "descending")]
+    pub node_offers_wait: Seconds,
 }
 
 impl Default for TransportLimits {
@@ -631,6 +696,8 @@ impl Default for TransportLimits {
             reprobe_after: Seconds::new(60),
             reprobe_max: Seconds::new(600),
             report_every: Seconds::new(300),
+            host_probe_wait: Seconds::new(10),
+            node_offers_wait: Seconds::new(10),
         }
     }
 }
@@ -939,6 +1006,30 @@ pub struct AccountLimits {
     #[map(default = AccountLimits::default().host_refusals_audited)]
     #[builder(rank = "descending")]
     pub host_refusals_audited: Limit,
+    /// Operations one call of an account provider written in a script may run, at least 1. A
+    /// provider's call reads a plan's usage, not a computation. Read as the Station starts.
+    #[schema(title = "Operations of one provider call")]
+    #[map(default = AccountLimits::default().script_operations)]
+    #[builder(rank = "descending")]
+    pub script_operations: u64,
+    /// Seconds one call of an account provider written in a script may run, more than 0. Read as
+    /// the Station starts.
+    #[schema(title = "Longest provider call", format = "seconds")]
+    #[map(default = AccountLimits::default().script_time)]
+    #[builder(rank = "descending")]
+    pub script_time: Seconds,
+    /// Bytes of a provider's error that are kept and shown; a longer one is cut and ends in `...`.
+    /// `none` keeps it whole.
+    #[schema(title = "Longest provider error kept", format = "bytes")]
+    #[map(default = AccountLimits::default().error_bytes)]
+    #[builder(rank = "descending")]
+    pub error_bytes: Limit,
+    /// Characters of the result of a person's request to read an account's usage that are kept;
+    /// the request says how many were cut. `none` keeps it whole.
+    #[schema(title = "Longest usage request result kept")]
+    #[map(default = AccountLimits::default().usage_result_chars)]
+    #[builder(rank = "descending")]
+    pub usage_result_chars: Limit,
 }
 
 /// Where a script account provider's fetch may go, `[accounts] host_fetch_origins`.
@@ -984,6 +1075,10 @@ impl Default for AccountLimits {
             host_secret_lookups: Limit::at(8),
             host_fetches: Limit::at(16),
             host_refusals_audited: Limit::at(4),
+            script_operations: 5_000_000,
+            script_time: Seconds::new(120),
+            error_bytes: Limit::at(512),
+            usage_result_chars: Limit::at(300),
         }
     }
 }
@@ -1128,6 +1223,11 @@ pub struct HarnessLimits {
     #[schema(title = "Largest MCP tool listing", format = "bytes")]
     #[map(default = HarnessLimits::default().mcp_tools_bytes)]
     pub mcp_tools_bytes: Limit,
+    /// Seconds an interrupted charge turn has to end before its harness is closed, more than 0.
+    #[schema(title = "Time to end an interrupted turn", format = "seconds")]
+    #[map(default = HarnessLimits::default().interrupt_grace)]
+    #[builder(rank = "descending")]
+    pub interrupt_grace: Seconds,
 }
 
 impl Default for HarnessLimits {
@@ -1147,6 +1247,7 @@ impl Default for HarnessLimits {
                 .to_vec(),
             mcp_tools_timeout: TimeLimit::secs(20),
             mcp_tools_bytes: Limit::at(4 * MIB),
+            interrupt_grace: Seconds::new(10),
         }
     }
 }
@@ -1854,6 +1955,15 @@ pub struct HeadOfStationLimits {
     #[schema(title = "Longest provisioning audit target", format = "bytes")]
     #[map(default = HeadOfStationLimits::default().audit_target_bytes)]
     pub audit_target_bytes: Limit,
+    /// Seconds back from now in which a Station that checked in and has not since is reported
+    /// gone dark by M's charge, more than 0.
+    #[schema(
+        title = "How far back a dark Station is looked for",
+        format = "seconds"
+    )]
+    #[map(default = HeadOfStationLimits::default().dark_window)]
+    #[builder(rank = "descending")]
+    pub dark_window: Seconds,
 }
 
 impl Default for HeadOfStationLimits {
@@ -1863,6 +1973,49 @@ impl Default for HeadOfStationLimits {
             survey_entries: Limit::at(500_000),
             reason_bytes: Limit::at(2_000),
             audit_target_bytes: Limit::at(500),
+            dark_window: Seconds::new(DAY),
+        }
+    }
+}
+
+/// `[charges]`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+#[map(deny_unknown_fields)]
+pub struct ChargeLimits {
+    /// Bytes of what a charge said that its logbook keeps of one turn; a longer answer is cut and
+    /// the entry says how many bytes were left out. `none` keeps it whole.
+    #[schema(title = "Longest answer kept of a turn", format = "bytes")]
+    #[map(default = ChargeLimits::default().said_bytes)]
+    #[builder(rank = "descending")]
+    pub said_bytes: Limit,
+}
+
+impl Default for ChargeLimits {
+    fn default() -> Self {
+        Self {
+            said_bytes: Limit::at(KIB),
+        }
+    }
+}
+
+/// `[safehouses]`.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
+#[map(deny_unknown_fields)]
+pub struct SafeHouseLimits {
+    /// Characters of a provider's refusal that a rollover record keeps; the record says how many
+    /// were cut. `none` keeps it whole.
+    #[schema(title = "Longest refusal kept in a rollover record")]
+    #[map(default = SafeHouseLimits::default().rollover_reason_chars)]
+    #[builder(rank = "descending")]
+    pub rollover_reason_chars: Limit,
+}
+
+impl Default for SafeHouseLimits {
+    fn default() -> Self {
+        Self {
+            rollover_reason_chars: Limit::at(240),
         }
     }
 }
@@ -1888,6 +2041,11 @@ pub struct OversightLimits {
     #[schema(title = "Longest text read or searched", format = "bytes")]
     #[map(default = OversightLimits::default().text_bytes)]
     pub text_bytes: Limit,
+    /// Missions another Operation's list gives a Run with a compartment when it names no number,
+    /// at least 1; a number it names is held to `max_page`.
+    #[schema(title = "Missions in a compartment listing")]
+    #[map(default = OversightLimits::default().missions_page)]
+    pub missions_page: u64,
 }
 
 impl Default for OversightLimits {
@@ -1897,6 +2055,7 @@ impl Default for OversightLimits {
             max_page: Limit::at(200),
             scan: Limit::at(20_000),
             text_bytes: Limit::at(16 * KIB),
+            missions_page: 50,
         }
     }
 }
@@ -1984,6 +2143,18 @@ pub struct LedgerSettings {
     #[schema(title = "Ledger bytes per token")]
     #[map(default = LedgerSettings::default().bytes_per_token)]
     pub bytes_per_token: u32,
+    /// Subagents of one turn the ledger keeps of what the harness reports; the rest are left out
+    /// and counted in the turn's `truncated`. `none` keeps every one.
+    #[schema(title = "Subagents kept per turn")]
+    #[map(default = LedgerSettings::default().subagents)]
+    #[builder(rank = "descending")]
+    pub subagents: Limit,
+    /// Bytes of what one subagent answered that the ledger keeps; a longer answer is cut and
+    /// counted in the turn's `truncated`. `none` keeps it whole.
+    #[schema(title = "Longest subagent answer kept", format = "bytes")]
+    #[map(default = LedgerSettings::default().subagent_text_bytes)]
+    #[builder(rank = "descending")]
+    pub subagent_text_bytes: Limit,
 }
 
 impl Default for LedgerSettings {
@@ -1997,6 +2168,8 @@ impl Default for LedgerSettings {
             seed_new_runs: true,
             compact_first: true,
             bytes_per_token: 4,
+            subagents: Limit::at(64),
+            subagent_text_bytes: Limit::at(2 * KIB),
         }
     }
 }
@@ -2216,6 +2389,12 @@ pub struct PeerLimits {
     #[schema(title = "Switch without unreached peers")]
     #[map(default = PeerLimits::default().switch_without_peers)]
     pub switch_without_peers: bool,
+    /// Seconds a pairing may take as a whole, a joiner's wait for an operator's approval
+    /// included, more than 0. A longer wait keeps a join open that much longer.
+    #[schema(title = "A pairing may take", format = "seconds")]
+    #[map(default = PeerLimits::default().join_timeout)]
+    #[builder(rank = "descending")]
+    pub join_timeout: Seconds,
 }
 
 impl Default for PeerLimits {
@@ -2236,6 +2415,7 @@ impl Default for PeerLimits {
             retire_after: Seconds::new(7 * 24 * 60 * 60),
             require_approval: false,
             switch_without_peers: false,
+            join_timeout: Seconds::new(15 * 60),
         }
     }
 }
@@ -2534,9 +2714,75 @@ mod tests {
     use super::*;
     use crate::directorates::m::config::StationRuntime;
     use crate::directorates::m::records::from_toml;
-
+    use std::time::Duration;
     fn read(text: &str) -> Result<StationLimits, String> {
         from_toml::<StationRuntime>(text).map(|record| record.limits())
+    }
+
+    /// The values that were constants keep their value as defaults, are read from a `station`
+    /// record, and a zero is refused.
+    #[test]
+    fn the_policy_constants_are_settings_whose_defaults_are_the_old_values() {
+        let day = Duration::from_secs(86_400);
+        let defaults = StationLimits::default();
+        assert_eq!(defaults.harness.interrupt_grace.0, Duration::from_secs(10));
+        assert_eq!(defaults.head_of_station.dark_window.0, day);
+        assert_eq!(defaults.accounts.script_operations, 5_000_000);
+        assert_eq!(defaults.accounts.script_time.0, Duration::from_secs(120));
+        assert_eq!(defaults.accounts.error_bytes, Limit::at(512));
+        assert_eq!(defaults.accounts.usage_result_chars, Limit::at(300));
+        assert_eq!(defaults.peers.join_timeout.0, Duration::from_secs(900));
+        assert_eq!(defaults.oversight.missions_page, 50);
+        assert_eq!(defaults.ledger.subagents, Limit::at(64));
+        assert_eq!(defaults.ledger.subagent_text_bytes, Limit::at(2_048));
+        assert_eq!(
+            defaults.transports.host_probe_wait.0,
+            Duration::from_secs(10)
+        );
+        assert_eq!(
+            defaults.transports.node_offers_wait.0,
+            Duration::from_secs(10)
+        );
+        assert_eq!(defaults.charges.said_bytes, Limit::at(1_024));
+        assert_eq!(defaults.safehouses.rollover_reason_chars, Limit::at(240));
+
+        let set = read(
+            "[harness]\ninterrupt_grace = 3\n[head_of_station]\ndark_window = 3600\n\
+             [accounts]\nscript_operations = 7\nscript_time = 9\nerror_bytes = 11\n\
+             usage_result_chars = 12\n[peers]\njoin_timeout = 120\n\
+             [oversight]\nmissions_page = 5\n[ledger]\nsubagents = 2\nsubagent_text_bytes = 3\n\
+             [transports]\nhost_probe_wait = 4\nnode_offers_wait = 6\n\
+             [charges]\nsaid_bytes = 8\n[safehouses]\nrollover_reason_chars = 9\n",
+        )
+        .unwrap();
+        assert_eq!(set.harness.interrupt_grace.0, Duration::from_secs(3));
+        assert_eq!(
+            set.head_of_station.dark_window.0,
+            Duration::from_secs(3_600)
+        );
+        assert_eq!(set.accounts.script_operations, 7);
+        assert_eq!(set.accounts.script_time.0, Duration::from_secs(9));
+        assert_eq!(set.accounts.error_bytes, Limit::at(11));
+        assert_eq!(set.accounts.usage_result_chars, Limit::at(12));
+        assert_eq!(set.peers.join_timeout.0, Duration::from_secs(120));
+        assert_eq!(set.oversight.missions_page, 5);
+        assert_eq!(set.ledger.subagents, Limit::at(2));
+        assert_eq!(set.ledger.subagent_text_bytes, Limit::at(3));
+        assert_eq!(set.transports.host_probe_wait.0, Duration::from_secs(4));
+        assert_eq!(set.transports.node_offers_wait.0, Duration::from_secs(6));
+        assert_eq!(set.charges.said_bytes, Limit::at(8));
+        assert_eq!(set.safehouses.rollover_reason_chars, Limit::at(9));
+
+        for zero in [
+            "[harness]\ninterrupt_grace = 0",
+            "[accounts]\nscript_operations = 0",
+            "[accounts]\nscript_time = 0",
+            "[oversight]\nmissions_page = 0",
+            "[peers]\njoin_timeout = 0",
+            "[charges]\nsaid_bytes = 0",
+        ] {
+            assert!(read(zero).unwrap().validate().is_err(), "{zero} is refused");
+        }
     }
 
     fn station_findings(runtime: &StationRuntime) -> crate::directorates::m::policies::Findings {

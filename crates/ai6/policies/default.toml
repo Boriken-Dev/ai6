@@ -35,6 +35,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "peers.device_ttl" = { expect = "at_least", value = "600s", note = "a device code waits longer" }
 "peers.invitation_uses" = { expect = "at_least", value = "1", note = "an invitation may be used more often" }
 "peers.invitation_ttl" = { expect = "at_least", value = "24h", note = "a pairing offer should not outlive a day" }
+"peers.join_timeout" = { expect = "at_least", value = "900s", note = "a pairing stays open longer: a join waits that much longer on an operator who has not decided" }
 "peers.retire_after" = { expect = "at_least", value = "168h", note = "a longer window keeps a leaked old key working" }
 
 # `0` skips the check; only it was listed.
