@@ -7434,6 +7434,26 @@
           "description": "Turns in a row that end failed, or take no harness, before the Station reports itself degraded naming the charge; an operator's acknowledgement or a turn that ends well starts the count again. `0` flags the first, `none` never flags one.",
           "default": 3
         },
+        "max_redispatches": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "enum": [
+                "none"
+              ],
+              "x-enum-labels": {
+                "none": "No limit"
+              }
+            }
+          ],
+          "title": "Redispatches of one Mission",
+          "description": "Times the charge may redispatch one Mission for another run, as its own decisions: past it the Mission goes to M's charge, and when M's own count is reached, to a person. A Mission sent back for a claim its report made and the evidence does not bear out does not go round for ever. `none` lifts the bound.",
+          "default": 3
+        },
         "max_text_chars": {
           "anyOf": [
             {
@@ -14978,6 +14998,14 @@
               "title": "Comments a probe reads",
               "description": "Comments of a tracker item a probe reads, the latest.",
               "default": 100
+            },
+            "retry_after": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Probe retried after",
+              "description": "Seconds before a probe that could not run (a remote that did not answer, a tracker with no credential) is tried again while its Mission is verifying. Such a finding is `unknown`: it is never taken for a deliverable that is missing.",
+              "default": 60.0
             }
           },
           "additionalProperties": false,
@@ -14988,7 +15016,8 @@
             "http_timeout": 20.0,
             "tracker_timeout": 30.0,
             "file_timeout": 5.0,
-            "comments": 100
+            "comments": 100,
+            "retry_after": 60.0
           }
         },
         "attach": {
