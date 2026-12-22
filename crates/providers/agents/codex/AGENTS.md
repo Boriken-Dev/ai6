@@ -29,6 +29,7 @@ milliseconds and `_secs` seconds.
 | `close_wait_ms` | 2000 | How long `close` waits for the app server to have exited |
 | `exit_wait_ms` | 1000 | How long the end of the output waits for the exit status |
 | `start_timeout_ms` | 20000 | How long the app server may take to answer `initialize` |
+| `mcp_start_wait_ms` | 30000 | How long Codex may take to start a granted MCP server (`startup_timeout_sec`); a server not `optional` is `required`, and its failure ends the start as `loadout-server-missing` |
 | `request_timeout_ms` | 30000 | How long it may take to answer `thread/start`, `thread/resume` and `config/read` |
 | `sandbox_probe_timeout_ms` | 60000 | How long the probe of the scripts sandbox may run |
 | `sandbox_probe_lifetime_secs` | 900 | How long the probe's answer stands per executable and configuration environment |

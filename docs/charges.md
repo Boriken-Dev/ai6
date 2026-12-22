@@ -663,14 +663,22 @@ Mission, or, when it cannot, calls `approval_not_enacted { approval, reason }`: 
 which reaches whoever decided through the attention feed (no Cable), and is audited
 `approval.not_enacted`. It changes nothing else: the approval still covers its step until it lapses.
 
+The approval is offered at every turn the charge takes, with the turns that passed it by, until its
+Mission runs again, the charge answers it with `approval_not_enacted`, or it lapses. Offering it wakes
+nothing: it rides on the charge's other wakes and on `wake_every`, which a standing approval keeps at
+the open-work interval. The count of turns is kept on the charge's record, so a restart or a failover
+does not forget it, and the gateway's charge view lists the approvals nobody has acted on
+(`unconsumed_approvals`: request, Mission, turns, deadline).
+
 A request an Agent files with `request_approval` may carry a recommended option and an `on_expiry` mode
 (`park`, `re_ask` or `enact_recommendation`); with none, the charge's `default_on_expiry` applies, `park` by
 default. [When a request expires](missions.md#when-a-request-expires) describes what each does and when a
 step that needs green ink may be enacted.
 
-An approval still unused after `approval_unconsumed_wakes` of the charge's turns is told again as a
+An approval still unused after `approval_unconsumed_wakes` of the charge's turns is offered with a
 `health` event, flag `approval-unconsumed`, naming the request, the Mission and the turns it stood through,
-once per approval; `none` flags none. A turn that took no harness is not counted.
+and a person is told once, by a Report of kind `approval_unconsumed`; `none` flags none. A turn that took no
+harness is not counted.
 
 ## M and the board
 

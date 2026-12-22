@@ -1569,8 +1569,13 @@ network = []                                 # the hosts it may reach; none is n
   writes nothing, `init` included, until it reads its first message, so the brief is written
   before the report, which still comes before Claude Code's first model request. A server defined with `optional = true`
   does not end the Run: its absence is told as a `loadout-server-optional-missing` event and
-  written on the Operation's timeline under that name, never left out silently. The Codex, ACP
-  and Antigravity handlers report no such status yet, so their servers are not checked.
+  written on the Operation's timeline under that name, never left out silently. An `init` that
+  lists no servers at all counts as not reporting them. Codex is handed each server that is not
+  `optional` as `required` with a start wait (`mcp_start_wait_ms`, 30000 by default): a server that
+  does not come up ends the thread's start, and the Run fails with `loadout-server-missing`. ACP
+  and Antigravity report no per-server status: `LoadoutSupport.mcp_attach` says so, the Run starts,
+  and its timeline carries `loadout-server-unverified` for each such server that is not `optional`.
+  A loadout dropped because the Agent's clearance runs no command is written as `loadout-dropped`.
 - **A part a handler cannot apply is declared, never guessed.** Each handler answers
   `loadout_support`, per part, with `None` or a reason; the Station refuses a Run whose loadout
   needs a part declared unsupported (the Mission waits, with the reason, until the configuration
