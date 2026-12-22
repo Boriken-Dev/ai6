@@ -1499,6 +1499,18 @@ pending_per_station = 8
 | `wait` | 30 | **A pairing request waits.** Seconds an operator pairing request waits for its Station to answer. |
 <!-- schema:record.unex.pairing:end -->
 
+`[liaison]`, the waits and pages of [Liaison](liaison.md)'s links (the links themselves are
+`[unex.liaison]` of the gateway's own file):
+
+<!-- schema:record.unex.liaison:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `dial_wait` | 10 | **A dial waits.** Seconds a dial to another gateway has to connect. |
+| `proof_wait` | 10 | **A proof waits.** Seconds the other end of a link has to prove itself. |
+| `page` | 50 | **Rows in a page.** Rows of a page of what a link lists when the request names no size. |
+| `max_page` | 100 | **Rows in the longest page.** Rows of the longest page a request may ask of a link; a request for more is answered with this many. |
+<!-- schema:record.unex.liaison:end -->
+
 `[secret_prompts]`
 
 <!-- schema:record.unex.secret_prompts:begin -->
@@ -1765,6 +1777,8 @@ provider applied before it was a key; the provider's API header lists them with 
 | `script_time` | 120 | **Longest provider call.** Seconds one call of an account provider written in a script may run, more than 0. Read as the Station starts. |
 | `error_bytes` | 512 | **Longest provider error kept.** Bytes of a provider's error that are kept and shown; a longer one is cut and ends in `...`. `none` keeps it whole. |
 | `usage_result_chars` | 300 | **Longest usage request result kept.** Characters of the result of a person's request to read an account's usage that are kept; the request says how many were cut. `none` keeps it whole. |
+| `login_read_retry` | 60 | **Ask again whose a renewed login is after.** Seconds before a provider that could not say whose a login a Run renewed is (a timeout, a 429, a 5xx) is asked again; until it answers the renewed login is neither kept nor replaced. |
+| `login_read_keep` | 3,600 | **Keep a finished Mission's unread login for.** Seconds the home of a Mission that is over is kept for a renewed login whose account the provider could not say; after them the home is removed and that login with it. |
 <!-- schema:record.station.accounts:end -->
 
 `[approvals]`: green ink steps.
