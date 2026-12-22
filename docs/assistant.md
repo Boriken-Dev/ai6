@@ -2114,7 +2114,7 @@ stays inside the window when the window is smaller than where it was left.
 
 **Pop out** puts her in a window of her own that is another view of the running app, not a second
 copy of it: a native window on the desktop, and on the web a browser window with a view added to it
-(the page starts the engine in multi-view mode, `web/flutter_bootstrap.js`, with the windows of
+(the page starts the engine in multi-view mode with caney's `caney_bootstrap.js`, which `web/flutter_bootstrap.js` calls as `caneyStart`, with the windows of
 [caney](https://github.com/Boriken-Dev/caney)). The window reads the page's own conversation
 controller, so there is one sign-in, one socket, one draft and one theme; nothing is copied between
 two pages. Menus and dialogs opened there belong to that window. Closing the window brings the
@@ -2124,7 +2124,7 @@ window of a page that is left).
 The window opens inside the click on **Pop out**, because a browser lets a pop-up open only from the
 person's own click. It opens in Chrome, Edge and Firefox. Where a window cannot open, the panel floats
 in the page and says why once, in words that name the cause: a page shown inside another page, a
-browser whose windows were not measured to work (Safari), or a build without Flutter's windowing;
+browser whose windows were not measured to work (Safari), a page that keeps the app in one window, or a build without Flutter's windowing;
 and, each time, a browser that blocked the pop-up, which a click
 on **Pop out** allows once the person allows pop-ups for the page. A reloaded page does not restore a
 browser window: nothing remembers one the browser has closed, so she comes back floating.

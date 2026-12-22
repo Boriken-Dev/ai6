@@ -24,6 +24,7 @@ String chatWindowUnavailable(WebWindowFallback? why) {
       'This browser cannot open another window of the app, $tail',
     WebWindowFallback.frame =>
       'This page is shown inside another page, which cannot open windows of the app, $tail',
+    WebWindowFallback.app => 'This page keeps the app in one window, $tail',
     WebWindowFallback.start || WebWindowFallback.windowing =>
       'This build of the app cannot open its own windows, $tail',
     null => 'This app cannot open another window here, $tail',

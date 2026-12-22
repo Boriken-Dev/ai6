@@ -1,0 +1,87 @@
+import 'dart:io';
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+
+/// What `dart run caney:web --check` compares: the shared files with LF line endings.
+const shared = ['caney_bootstrap.js', 'caney_splash.css', 'caney_splash.js'];
+
+String lf(String text) => text.replaceAll('\r\n', '\n');
+
+void main() {
+  test(
+    'web/ holds the shared web files of the caney it is pinned to',
+    () async {
+      // The package's folder, as the package configuration the tests run with names it.
+      final configuration = jsonDecode(
+        File('.dart_tool/package_config.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final caney = (configuration['packages'] as List<dynamic>)
+          .cast<Map<String, dynamic>>()
+          .singleWhere((package) => package['name'] == 'caney');
+      final root = Directory('.dart_tool').uri
+          .resolve(caney['rootUri'] as String);
+      final source = root.resolve('tool/web/');
+      for (final name in shared) {
+        final mine = File('web/$name');
+        expect(mine.existsSync(), isTrue, reason: '$name is missing');
+        expect(
+          lf(mine.readAsStringSync()),
+          lf(File.fromUri(source.resolve(name)).readAsStringSync()),
+          reason: '$name differs; run `dart run caney:web --to web`',
+        );
+      }
+    },
+  );
+
+  test('the page loads caney\'s start before its own', () {
+    final html = File('web/index.html').readAsStringSync();
+    final order = RegExp(r'<script src="([^"]*)"')
+        .allMatches(html)
+        .map((match) => match.group(1))
+        .toList();
+    expect(order, [
+      'oo_base.js',
+      'caney_splash.js',
+      'caney_bootstrap.js',
+      'flutter_bootstrap.js',
+    ]);
+    expect(html, contains('href="caney_splash.css"'));
+    expect(html, contains('id="caney-splash"'));
+    // The engine, the app's wasm and the start-up files are the build's own.
+    expect(html, contains('href="ai6_guatiao.wasm"'));
+    expect(html, isNot(contains('//cdn')));
+    final start = File('web/flutter_bootstrap.js').readAsStringSync();
+    expect(start, contains('{{flutter_js}}'));
+    expect(start, contains('{{flutter_build_config}}'));
+    expect(start, isNot(contains('_flutter.loader.load')));
+    // A start that fails says so, whether a promise is rejected or a script does not load.
+    expect(start, contains("addEventListener('unhandledrejection', ooStart"));
+    expect(start, contains("addEventListener('error'"));
+  });
+
+  test('our start declares no name that caney\'s files have', () {
+    Set<String> names(RegExp pattern, String text) => {
+      for (final match in pattern.allMatches(text))
+        (match.group(1) ?? match.group(2))!,
+    };
+    final ours = names(
+      RegExp(
+        r'^(?:(?:async )?function|const|let|var) (\w+)|^window\.(\w+) =',
+        multiLine: true,
+      ),
+      lf(File('web/flutter_bootstrap.js').readAsStringSync()),
+    );
+    // Whether a page starts views is caney's to decide, in its own file.
+    final caneys = names(
+      RegExp(r'\b(?:function|const|let|var) (\w+)|window\.(\w+) ='),
+      [
+        for (final name in shared)
+          if (name.endsWith('.js')) File('web/$name').readAsStringSync(),
+      ].join('\n'),
+    );
+    expect(ours, containsAll(['ooConfig', 'ooStart']));
+    expect(caneys, containsAll(['viewsReason', 'caneyStart']));
+    expect(ours.intersection(caneys), isEmpty);
+  });
+}

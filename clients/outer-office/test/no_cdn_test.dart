@@ -51,9 +51,10 @@ void main() {
       RegExp(r"return 'none';").allMatches(bootstrap).length,
       greaterThanOrEqualTo(2),
     );
-    expect(bootstrap, contains('config: ooOrigins[cdn]'));
-    // The engine takes the fallback font base only from initializeEngine.
-    expect(bootstrap, contains('initializeEngine({...ooOrigins[cdn]'));
+    expect(bootstrap, contains('caneyStart({config: ooOrigins[cdn]})'));
+    // Past none, caney's own local bases must not be filled in beside the page's.
+    expect(bootstrap, contains("if (cdn !== 'none')"));
+    expect(bootstrap, contains("source.name = 'caney-engine-source'"));
     expect(none['fontFallbackBaseUrl'], fallbackBase);
   });
 

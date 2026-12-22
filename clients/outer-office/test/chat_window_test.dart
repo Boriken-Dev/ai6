@@ -105,6 +105,7 @@ Future<BuildContext> _page(WidgetTester tester, AppWindows windows) async {
 }
 
 void main() {
+  _reasonsTest();
   testWidgets('popping out opens one window whose view reads the page\'s own '
       'conversation controller', (tester) async {
     final windows = FakeWindows();
@@ -329,5 +330,19 @@ void main() {
         expect(text.contains('BroadcastChannel'), isFalse, reason: file.path);
       }
     }
+  });
+}
+
+void _reasonsTest() {
+  test('every reason a page has no windows has its own plain words', () {
+    final said = {
+      for (final why in [...WebWindowFallback.values, null])
+        chatWindowUnavailable(why),
+    };
+    expect(said.length, WebWindowFallback.values.length);
+    expect(
+      chatWindowUnavailable(WebWindowFallback.app),
+      contains('keeps the app in one window'),
+    );
   });
 }
