@@ -2743,6 +2743,51 @@ mod tests {
             .unwrap()
     }
 
+    /// A deployment whose records set none of the settings that were constants has the values those
+    /// constants had.
+    #[test]
+    fn records_that_set_nothing_give_the_values_the_constants_had() {
+        use crate::bounds::{Limit, Seconds};
+        use crate::directorates::m::assistant::AssistantSettings;
+        use crate::directorates::m::records::from_toml;
+
+        let station = from_toml::<StationRuntime>("").unwrap().limits();
+        assert_eq!(station.harness.interrupt_grace, Seconds::new(10));
+        assert_eq!(station.head_of_station.dark_window, Seconds::new(86_400));
+        assert_eq!(station.charges.said_bytes, Limit::at(1_024));
+        assert_eq!(station.safehouses.rollover_reason_chars, Limit::at(240));
+        assert_eq!(station.accounts.script_operations, 5_000_000);
+        assert_eq!(station.accounts.script_time, Seconds::new(120));
+        assert_eq!(station.accounts.error_bytes, Limit::at(512));
+        assert_eq!(station.accounts.usage_result_chars, Limit::at(300));
+        assert_eq!(station.accounts.login_read_retry, Seconds::new(60));
+        assert_eq!(station.accounts.login_read_keep, Seconds::new(3_600));
+        assert_eq!(station.peers.join_timeout, Seconds::new(900));
+        assert_eq!(station.oversight.missions_page, 50);
+        assert_eq!(station.ledger.subagents, Limit::at(64));
+        assert_eq!(station.ledger.subagent_text_bytes, Limit::at(2_048));
+        assert_eq!(station.transports.host_probe_wait, Seconds::new(10));
+        assert_eq!(station.transports.node_offers_wait, Seconds::new(10));
+
+        let assistant = from_toml::<AssistantSettings>("").unwrap();
+        let own = assistant.own_agent();
+        assert_eq!(own.idle_misses, Limit::at(3));
+        assert_eq!(own.recheck, Seconds::new(1));
+        assert_eq!(own.stream_queue, Limit::at(256));
+        assert_eq!(own.send_wait, Seconds::new(30));
+        assert_eq!(own.tool_cards_per_turn, Limit::at(1_024));
+        assert_eq!(own.commands, Limit::at(256));
+
+        let unex = from_toml::<UnexRecord>("").unwrap();
+        assert_eq!(unex.liaison.dial_wait, Seconds::new(10));
+        assert_eq!(unex.liaison.proof_wait, Seconds::new(10));
+        assert_eq!(unex.liaison.page, Limit::at(50));
+        assert_eq!(unex.liaison.max_page, Limit::at(100));
+        // The pages Moneypenny's timeline and audit tools ask for, 200 and 500 before.
+        assert_eq!(unex.timeline.max_page, Limit::at(200));
+        assert_eq!(unex.timeline.max_audit_page, Limit::at(500));
+    }
+
     fn formats<T: PartialEq + fmt::Debug>(
         record: ConfigRecord,
         texts: [&str; 3],

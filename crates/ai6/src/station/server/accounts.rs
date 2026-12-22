@@ -5441,6 +5441,41 @@ api_key = { secret = "gw-key" }
         }
     }
 
+    /// What a provider's failed read is kept as follows `[accounts] error_bytes`, where the Station
+    /// reads the account.
+    #[test]
+    fn a_failed_read_is_kept_to_the_error_bytes_setting() {
+        let root = tempfile::tempdir().unwrap();
+        let accounts = HOST_ONE
+            .replace("hosted", "echoes_short")
+            .replace("http://127.0.0.1:1", "http://127.0.0.1:2");
+        let (mut state, _now, _logins) = pooled_state(
+            root.path(),
+            "",
+            "",
+            &gateway_pool("claude", false, &accounts),
+        );
+        let read = |state: &DaemonState| {
+            let (catalog, broker) = super::super::credentials::listing_broker(state).unwrap();
+            let pool = catalog.pool("gw").unwrap();
+            super::super::provided::usage(
+                state,
+                &broker,
+                pool,
+                pool.get("echoes_short").unwrap(),
+                "usage-gw",
+                None,
+            )
+            .expect_err("the provider refused")
+        };
+        let whole = read(&state);
+        assert!(whole.len() > 12 && !whole.ends_with("..."), "{whole}");
+        let mut limits = state.station.limits().clone();
+        limits.accounts.error_bytes = crate::bounds::Limit::at(12);
+        state.station = state.station.clone().into_builder().limits(limits).build();
+        assert_eq!(read(&state), format!("{}...", &whole[..12]));
+    }
+
     #[test]
     fn what_a_provider_says_is_cut_short() {
         let values = vec!["s3cret-value".to_owned()];

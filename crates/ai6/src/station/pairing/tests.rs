@@ -290,6 +290,42 @@ async fn a_join_nobody_approves_ends_at_the_timeout_it_is_given() {
     assert!(!inviter.store.is_accepted(&joiner.identity.fingerprint()));
 }
 
+/// The Station that answers gives a joiner that says nothing `[peers] join_timeout`, however long the
+/// joiner itself would stay.
+#[tokio::test]
+async fn a_joiner_that_says_nothing_is_dropped_at_the_answering_stations_join_timeout() {
+    for (join_timeout, dropped) in [
+        (PeerLimits::default().join_timeout, false),
+        (Seconds(Duration::from_millis(500)), true),
+    ] {
+        let inviter = station(PeerLimits {
+            join_timeout,
+            ..PeerLimits::default()
+        })
+        .await;
+        let joiner = station(PeerLimits::default()).await;
+        let named = inviter.identity.fingerprint();
+        // The pairing handshake alone: no word of the exchange follows it.
+        let (config, name) = coqui_peer_tls::pair_client_config(
+            &joiner.identity,
+            &Pairing::invitation(named, [7; 32]),
+            &ResponderTrust::pinned(named),
+            &pair_config(&Policy::default(), None),
+        )
+        .unwrap();
+        let stream = TcpStream::connect(&inviter.address).await.unwrap();
+        let (mut tls, _) = coqui_peer_tls::asynch::dial_named(Arc::new(config), name, stream)
+            .await
+            .unwrap();
+        let ended = tokio::time::timeout(
+            Duration::from_secs(5),
+            (&mut tls).take(4096).read_to_end(&mut Vec::new()),
+        )
+        .await;
+        assert_eq!(ended.is_ok(), dropped, "{join_timeout:?}: {ended:?}");
+    }
+}
+
 #[tokio::test]
 async fn the_device_flow_waits_for_the_operator_and_pins_on_approval() {
     let (inviter, joiner, result) = device_flow(|inviter, code| {

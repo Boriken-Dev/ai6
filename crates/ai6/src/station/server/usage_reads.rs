@@ -970,6 +970,27 @@ mod tests {
     }
 
     #[test]
+    fn an_answer_is_kept_to_the_usage_result_chars_setting_and_says_how_much_was_cut() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, _now, account) = limited_account(root.path(), "");
+        assert_eq!(
+            state.station.limits().accounts.usage_result_chars,
+            Limit::at(300)
+        );
+        let mut limits = state.station.limits().clone();
+        limits.accounts.usage_result_chars = Limit::at(14);
+        state.station = state.station.clone().into_builder().limits(limits).build();
+        state
+            .usage_reads
+            .read_with(|_| Read::NotPolled("the provider is closed".to_owned()));
+        usage_standing::request(state.intake.as_ref(), &account, "person", START as f64).unwrap();
+        tend(&state);
+        let ask = account_state(&state, &account).usage_request.unwrap();
+        assert_eq!(ask.result.as_deref(), Some("not read: the "));
+        assert_eq!(ask.truncated, "provider is closed".len() as u64);
+    }
+
+    #[test]
     fn asks_in_a_burst_reach_the_provider_once_whatever_started_them() {
         let root = tempfile::tempdir().unwrap();
         let (state, _now, account) = limited_account(root.path(), "");

@@ -400,6 +400,12 @@ mod tests {
                 "{cause} {words:?}"
             );
         }
+        // Two woke it: the one the notice names is its condition, and with neither named it has none.
+        let both: Vec<ReportCondition> = ["station-dark:worker", "station-dark:edge"]
+            .map(|text| text.parse().unwrap())
+            .to_vec();
+        assert_eq!(about(&both, &["Worker is dark", ""]), Some(both[0].clone()));
+        assert_eq!(about(&both, &["Two Stations went dark at once", ""]), None);
         // A notice with no wake behind it names nothing.
         assert_eq!(about(&[], &["Worker is dark"]), None);
     }

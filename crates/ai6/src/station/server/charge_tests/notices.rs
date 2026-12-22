@@ -166,6 +166,99 @@ async fn a_notice_about_a_dark_station_with_no_condition_closes_when_the_station
     charges::close_all(&state).await;
 }
 
+/// Two Stations are dark and the notice names neither: it is tied to no condition, so nothing closes
+/// it when they check in, and the charge settles it when its timer lists it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notice_that_names_neither_of_two_dark_stations_is_settled_through_the_timer() {
+    let _only = M_CHARGE.lock().await;
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("n4", "stn-n4");
+    let mut state = m_station(root.path(), tag, station, "wake_every = 1\n");
+    dark_after(&mut state, root.path(), 500);
+    let check_in = |state: &DaemonState| {
+        for name in ["worker", "edge"] {
+            state
+                .intake
+                .check_in(name, crate::wire::CheckIn::default())
+                .unwrap();
+        }
+    };
+    check_in(&state);
+    tokio::time::sleep(Duration::from_millis(700)).await;
+
+    let m_key = charges::run_key(&ChargeScope::M);
+    forget_answers(&m_key);
+    let back = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (acts_as, returned) = (m_key.clone(), back.clone());
+    acting(m_key.clone(), move |tools, event| {
+        if event["kind"] == "health" && event["detail"]["flag"] == "station-dark" {
+            call(
+                tools,
+                &acts_as,
+                "notify_person",
+                json!({
+                    "title": "Two Stations went dark at once",
+                    "text": "They may share a network. I could not reach either.",
+                    "severity": "warning",
+                }),
+            );
+        }
+        if event["kind"] == "timer" && returned.load(std::sync::atomic::Ordering::Acquire) {
+            let listed = event["detail"]["area"]["notices_to_settle"]["notices"].as_array();
+            for notice in listed.into_iter().flatten() {
+                call(
+                    tools,
+                    &acts_as,
+                    "assess_report",
+                    json!({
+                        "report": notice["id"],
+                        "assessment": "no_action",
+                        "reason": "Both check in again.",
+                    }),
+                );
+            }
+        }
+    });
+    charges::tend(&state, true, true).await;
+    headquarters_until(&state, "M files the notice", || {
+        answered(&m_key, "notify_person").len() >= 2
+    })
+    .await;
+    let filed = state
+        .intake
+        .reports(&ReportFilter::all().in_scope(ReportScope::M))
+        .unwrap();
+    assert_eq!(filed.len(), 1, "one subject, one Report: {filed:?}");
+    assert_eq!(filed[0].condition, None, "neither Station is a guess");
+    let id = filed[0].id.clone();
+
+    // Both are back: no condition clears it, and the timer brings it to the charge.
+    let mut limits = RegistryLimits::default();
+    limits.stations.gone_dark_after = Seconds(Duration::from_secs(3_600));
+    state.intake = Arc::new(
+        FileRegistry::builder(root.path().join("registry"))
+            .limits(limits)
+            .build(),
+    );
+    check_in(&state);
+    assert_eq!(conditions::sweep(&state), Vec::<String>::new());
+    assert_eq!(
+        state.intake.report(&id).unwrap().unwrap().state,
+        ReportState::Open
+    );
+    back.store(true, std::sync::atomic::Ordering::Release);
+    headquarters_until(&state, "the charge settles the notice", || {
+        state.intake.report(&id).unwrap().unwrap().state == ReportState::Closed
+    })
+    .await;
+    let settled = state.intake.report(&id).unwrap().unwrap();
+    assert_eq!(settled.assessment.unwrap().by, "charge:m");
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+    charges::close_all(&state).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_charge_with_only_its_own_notice_open_is_woken_by_its_timer_with_the_notice_s_id() {
     let _only = M_CHARGE.lock().await;

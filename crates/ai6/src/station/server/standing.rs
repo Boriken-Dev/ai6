@@ -971,6 +971,76 @@ mod tests {
             .store(true, std::sync::atomic::Ordering::Release);
     }
 
+    /// A window whose kept safe house is refused starts in a fresh one, and its Run's record quotes
+    /// the refusal to `[safehouses] rollover_reason_chars`.
+    #[tokio::test]
+    async fn a_windows_rollover_quotes_the_refusal_to_the_safehouses_setting() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(
+            root.path(),
+            "workspace = { provider = \"mock-safehouse\" }\n\
+             [operation.G.sleepers.nightly]\nschedule = \"0 3 * * *\"\ntitle = \"Tidy\"\n\
+             prompt = \"Tidy the tree.\"\nagent = \"007\"\nstanding = true\n",
+            "[agent.007]\nhandler = \"mock-standing\"\n",
+        );
+        state.missions = std::sync::Arc::new(std::sync::Mutex::new(Default::default()));
+        state.station = super::super::StationConfig::builder()
+            .terminal("mock-terminal")
+            .state_dir(root.path().join("state"))
+            .build();
+        publish_station_check_in(&state);
+        let sleeper = state.roster.operation("G").unwrap().sleepers["nightly"].clone();
+        state
+            .intake
+            .authorize_sleeper("G", "nightly", &sleeper, "operator", FIRST - DAY)
+            .unwrap();
+        let mut warned = BTreeSet::new();
+        let mission = run_window(&state, FIRST, &mut warned).await;
+
+        let refusal = "No such file or directory";
+        for (window, chars) in [
+            (FIRST + DAY, crate::bounds::Limit::at(240)),
+            (FIRST + 2 * DAY, crate::bounds::Limit::at(7)),
+        ] {
+            let mut limits = state.station.limits().clone();
+            limits.safehouses.rollover_reason_chars = chars;
+            state.station = state.station.clone().into_builder().limits(limits).build();
+            state
+                .missions
+                .lock()
+                .unwrap()
+                .set_safe_house(
+                    &mission,
+                    crate::directorates::q::safehouse::SafeHouseReport {
+                        path: root.path().join("vanished").to_string_lossy().into_owned(),
+                        branch: None,
+                        base: None,
+                        kept: true,
+                        changes: Vec::new(),
+                    },
+                )
+                .unwrap();
+            run_window(&state, window, &mut warned).await;
+            let mut run = runs(&state, &mission).pop().unwrap();
+            let rolled = run
+                .starts
+                .pop()
+                .and_then(|start| start.workspace)
+                .and_then(|notes| notes.rolled_over)
+                .expect("the Run says it moved");
+            let whole = rolled.reason.chars().count() as u64 + rolled.truncated;
+            assert!(whole >= refusal.len() as u64, "{rolled:?}");
+            assert_eq!(
+                rolled.reason.chars().count() as u64,
+                whole.min(chars.or_max() as u64),
+                "{rolled:?}"
+            );
+        }
+        state
+            .stopping
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
     /// Each window's brief carries the Cables sent to the Agent since the last one, once.
     #[cfg(feature = "cables-mcp")]
     #[tokio::test]
