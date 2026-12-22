@@ -193,6 +193,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   ComposerImages? _ownImages;
 
+  /// What the person is told of the files they gave that were not taken (a file that is no
+  /// picture, a chooser a browser would not open), shown above the composer until they add
+  /// more, dismiss it or send.
+  String? _notice;
+
   /// The pictures added to the message being written.
   ComposerImages get _pictures =>
       widget.images ?? (_ownImages ??= ComposerImages());
@@ -279,29 +284,23 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   /// Adds the pictures among [files], by their first bytes, and names the files that are none.
   Future<void> _add(List<WindowFile> files) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
     final found = await imagesAmong(files);
     _pictures.addAll(found.images);
-    if (refusedImagesNotice(found.refused) case final notice?) {
-      messenger?.showSnackBar(SnackBar(content: Text(notice)));
-    }
+    if (mounted) setState(() => _notice = refusedImagesNotice(found.refused));
   }
 
   /// Asks for picture files in the window the click was in.
   Future<void> _pick() async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
     final asked = widget.pick(context, accept: imageAccept);
     switch (await asked) {
       case PickedFiles(:final files):
         await _add(files);
       case PickRefused():
-        messenger?.showSnackBar(
-          const SnackBar(
-            content: Text(
-              'The browser did not open the file chooser: press Add an image again.',
-            ),
-          ),
-        );
+        if (mounted) {
+          setState(
+            () => _notice = 'The browser did not open the file chooser: press Add an image again.',
+          );
+        }
       case PickCancelled():
     }
   }
@@ -401,6 +400,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     );
     _message.clear();
     _pictures.clear();
+    _notice = null;
     _transcript.currentState?.jumpToLatest();
   }
 
@@ -840,6 +840,38 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                       child: const Text('Stop trying'),
                                     ),
                                 ],
+                              ),
+                            if (_notice case final notice?)
+                              _column(
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    8,
+                                    4,
+                                    0,
+                                  ),
+                                  child: Semantics(
+                                    liveRegion: true,
+                                    child: Row(
+                                      key: const ValueKey('images-notice'),
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            notice,
+                                            style: theme.textTheme.bodySmall,
+                                          ),
+                                        ),
+                                        IconButton(
+                                          tooltip: 'Dismiss',
+                                          visualDensity: VisualDensity.compact,
+                                          onPressed: () =>
+                                              setState(() => _notice = null),
+                                          icon: const Icon(Icons.close),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
                               ),
                             if (_pictures.images.isNotEmpty)
                               _column(
@@ -1319,26 +1351,31 @@ class _DropPictures extends StatelessWidget {
       final colors = Theme.of(context).colorScheme;
       return Semantics(
         liveRegion: true,
+        container: true,
         label: 'Drop pictures to add them to the message',
         child: DecoratedBox(
           key: const ValueKey('drop-pictures'),
           position: DecorationPosition.foreground,
           decoration: BoxDecoration(
-            color: colors.primary.withValues(alpha: 0.10),
             border: Border.all(color: colors.primary, width: 2),
             borderRadius: BorderRadius.circular(12),
           ),
           child: Stack(
-            alignment: Alignment.center,
             children: [
               child,
               Positioned.fill(
-                child: Center(
-                  child: Text(
-                    'Drop pictures to add them',
-                    style: TextStyle(
-                      color: colors.primary,
-                      fontWeight: FontWeight.w600,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: ColoredBox(
+                    color: colors.surface.withValues(alpha: 0.92),
+                    child: Center(
+                      child: Text(
+                        'Drop pictures to add them',
+                        style: TextStyle(
+                          color: colors.primary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
                   ),
                 ),

@@ -252,6 +252,11 @@ void main() {
         );
         expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
         expect(find.byKey(const ValueKey('composer-image-1')), findsNothing);
+        // Shown in the panel itself, which needs no scaffold, until it is dismissed.
+        expect(find.byKey(const ValueKey('images-notice')), findsOneWidget);
+        await tester.tap(find.byTooltip('Dismiss'));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('images-notice')), findsNothing);
       },
     );
 
