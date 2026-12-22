@@ -12960,7 +12960,11 @@ queue = 1
             super::placement_tests::MockProgramHandler,
             super::standing::testing::MockStandingHandler,
             super::charge_tests::MockChargeHandler,
-            super::charge_tests::MockCompactingChargeHandler
+            super::charge_tests::MockCompactingChargeHandler,
+            super::charge_tests::MockClaudeShapedHandler,
+            super::charge_tests::MockCodexShapedHandler,
+            super::charge_tests::MockAskingHandler,
+            super::charge_tests::MockDeskHandler
         ]
     );
 
@@ -14461,7 +14465,11 @@ queue = 1
                 "mock-author",
                 "mock-cables",
                 "mock-charge",
+                "mock-charge-asking",
+                "mock-charge-claude",
+                "mock-charge-codex",
                 "mock-charge-compact",
+                "mock-charge-desk",
                 "mock-decider",
                 "mock-denied",
                 "mock-drip",

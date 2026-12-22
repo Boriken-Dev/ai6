@@ -14,7 +14,7 @@ use super::super::accounts::{Holder, Site};
 use super::super::ledger::{self, Standing};
 use super::super::{DaemonState, compaction, credentials, routes};
 use super::Live;
-use super::asks::decider;
+use super::asks::{self, decider};
 use crate::SessionCommands;
 use crate::directorates::m::charges::{Charge, ChargeScope};
 use crate::directorates::m::identity::{MissionId, RunId};
@@ -98,6 +98,11 @@ pub(super) struct Harnessed {
     shape: String,
     /// The roster revision and route it was started on.
     ran_on: Option<RanOn>,
+    /// The clearance it was opened at, which is its Agent's unless the profile in force took a verb
+    /// then ([`asks::offered`]).
+    clearance: String,
+    /// The narrower clearances its handler can be held to, so the profile decides its tools.
+    holds: Vec<&'static str>,
 }
 
 /// What an Agent runs as: its handler, model and effort, after its route is applied.
@@ -114,6 +119,8 @@ impl Harnessed {
             route: None,
             shape: String::new(),
             ran_on: None,
+            clearance: String::new(),
+            holds: Vec::new(),
             usage: std::sync::Mutex::new(UsageTracker::default()),
         }
     }
@@ -612,6 +619,16 @@ fn open(
         .plugins
         .handler_from_settings(&handler, &agent.handler_settings)
         .map_err(|error| error.to_string())?;
+    // A harness that answers its own permission asks is offered what the profile in force takes.
+    let holds: Vec<&'static str> = asks::NARROWER
+        .into_iter()
+        .filter(|clearance| matches!(built.clearance_refusal((*clearance).to_owned()), Ok(None)))
+        .collect();
+    let offered = asks::offered(state, &agent.clearance, &holds);
+    offered
+        .audit(state, scope)
+        .map_err(|error| format!("what the harness is offered was not recorded: {error}"))?;
+    let clearance = offered.clearance;
     let stdio = built.stdio().map_err(|error| error.to_string())?;
     let commands = built
         .session_commands()
@@ -632,7 +649,7 @@ fn open(
             run_id: RunId::try_new(run.clone()).map_err(|error| error.to_string())?,
             message: Some(prompt.to_owned()),
             working_directory: directory.clone(),
-            clearance: agent.clearance.clone(),
+            clearance: clearance.clone(),
             environment: environment.clone(),
             model: agent.model.clone(),
             effort: agent.effort.clone(),
@@ -651,12 +668,13 @@ fn open(
             built,
             terminal,
             request,
-            Some(decider(state, scope, &agent.clearance)),
+            Some(decider(state, scope, &clearance)),
         ) {
             Ok(run) => {
                 super::super::log_harness_start(&who, "resumed", &handler, &provider);
                 let mut kept = Harnessed::new(run, handler, commands);
                 (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
+                (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
                 return Ok((kept, Opened::Resumed));
             }
             Err(error) => format!("Run {run} did not resume: {error}"),
@@ -677,7 +695,7 @@ fn open(
                 prompt: prompt.to_owned(),
                 initial_context: context.into_iter().chain(carried).collect(),
                 working_directory: directory,
-                clearance: agent.clearance.clone(),
+                clearance: clearance.clone(),
                 environment,
                 model: agent.model.clone(),
                 effort: agent.effort.clone(),
@@ -698,6 +716,7 @@ fn open(
         )
         .map(|(mut kept, how)| {
             (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
+            (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
             (kept, how)
         });
     }
@@ -716,7 +735,7 @@ fn open(
             prompt: prompt.to_owned(),
             initial_context: context.into_iter().chain(carried).collect(),
             working_directory: directory,
-            clearance: agent.clearance.clone(),
+            clearance: clearance.clone(),
             environment,
             model: agent.model.clone(),
             effort: agent.effort.clone(),
@@ -731,7 +750,7 @@ fn open(
             ledger: seeded,
             cache_lifetime,
         },
-        Some(decider(state, scope, &agent.clearance)),
+        Some(decider(state, scope, &clearance)),
     )
     .map_err(|error| format!("the harness did not start: {error}"))?;
     super::super::log_harness_start(&who, "started", &handler, &provider);
@@ -742,6 +761,7 @@ fn open(
     };
     let mut kept = Harnessed::new(run, handler, commands);
     (kept.route, kept.shape, kept.ran_on) = (route_ran, shape_ran, Some(ran_on));
+    (kept.clearance, kept.holds) = (clearance.clone(), holds.clone());
     Ok((kept, opened))
 }
 
@@ -1025,6 +1045,26 @@ fn route_check(
         .then(|| "its Agent's route has no room, or its Agent no longer names it".to_owned()))
 }
 
+/// Whether what the kept harness is offered differs from what the profile in force and its Agent's
+/// clearance give it now, and if so how, in a sentence. A harness that cannot be held to a narrower
+/// clearance keeps the Agent's, whatever the profile says.
+fn offered_changed(
+    state: &DaemonState,
+    charge: &Charge,
+    named: &str,
+    kept: &Harnessed,
+) -> Option<String> {
+    let agent = state.roster.agent(charge.scope.operation(), named).ok()?;
+    let now = asks::offered(state, &agent.clearance, &kept.holds).clearance;
+    (now != kept.clearance).then(|| {
+        format!(
+            "its harness was opened at clearance {:?} and the profile in force and its Agent now \
+             give {:?}: it is opened again and resumes",
+            kept.clearance, now
+        )
+    })
+}
+
 /// A failed tool call's words on one line, cut to [`TOOL_ERROR_BYTES`].
 fn one_line(text: &str) -> String {
     let flat: String = text
@@ -1125,6 +1165,14 @@ fn take_unmasked(
     }
     if harness.as_ref().is_some_and(|kept| !settled(kept)) {
         close_harness(harness.take());
+    }
+    // The profile in force is read at every turn: a harness opened under another one is closed and
+    // resumed, so its conversation goes on with the tools the profile gives it now.
+    if let Some(kept) = harness.as_ref()
+        && let Some(why) = offered_changed(state, charge, &agent, kept)
+    {
+        close_harness(harness.take());
+        log.push(ChargeLogEntry::new("reopened", why, now));
     }
     let mut opened = None;
     let mode = state.station.limits().harness.compaction;

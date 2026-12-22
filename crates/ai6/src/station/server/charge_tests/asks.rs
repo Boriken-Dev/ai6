@@ -250,3 +250,285 @@ async fn an_attached_persons_answer_wins_over_the_profile() {
         drop(room);
     }
 }
+
+/// A Station whose charge of the Operation `tag` runs on `handler`, under `policy` (the shipped
+/// default when none).
+fn charge_station(
+    root: &Path,
+    tag: &str,
+    handler: &str,
+    policy: Option<Arc<EffectivePolicy>>,
+) -> DaemonState {
+    let extra = super::Extra {
+        handler,
+        ..super::Extra::default()
+    };
+    let state = super::station_with(root, tag, "test", "", "", &extra);
+    if let Some(policy) = policy {
+        state.config.set_effective_policy(policy);
+    }
+    state
+}
+
+/// The tool each stand-in offers that runs a command.
+fn runs_commands(call: &super::Call) -> bool {
+    call.tools
+        .iter()
+        .any(|tool| ["Bash", "PowerShell", "shell"].contains(tool))
+}
+
+/// The tool each stand-in offers that changes a file.
+fn changes_files(call: &super::Call) -> bool {
+    call.tools
+        .iter()
+        .any(|tool| ["Edit", "Write", "apply_patch"].contains(tool))
+}
+
+/// The first start of the charge of `tag`, after its first wake's turn.
+async fn first_start(state: &DaemonState, tag: &str) -> super::Call {
+    charges::tend(state, false, true).await;
+    super::control(state, tag, "first");
+    super::tend_until(state, "the first turn", || super::turns(state, tag) == 1).await;
+    super::calls(&super::key(tag))
+        .into_iter()
+        .find(|call| call.how == "start")
+        .expect("the first turn started a Run")
+}
+
+/// The narrowing records of the harness, which the audit keeps beside the asks it answers.
+fn narrowings(state: &DaemonState) -> Vec<AuditRecord> {
+    asked(state)
+        .into_iter()
+        .filter(|record| record.target.contains("decision=narrowed"))
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_harness_started_under_a_profile_that_holds_exec_is_offered_no_command_tool() {
+    for (tag, handler) in [("n1", "mock-charge-claude"), ("n2", "mock-charge-codex")] {
+        // Under the shipped default the Agent's clearance stands and the shell is offered.
+        let root = tempfile::tempdir().unwrap();
+        let state = charge_station(root.path(), tag, handler, None);
+        let start = first_start(&state, tag).await;
+        assert_eq!(start.clearance, "00", "{handler}: {start:?}");
+        assert!(runs_commands(&start), "{handler}: {start:?}");
+        assert!(narrowings(&state).is_empty(), "{:?}", asked(&state));
+        charges::close_all(&state).await;
+
+        // Under a profile that holds exec, it is not, and the file tools are.
+        let root = tempfile::tempdir().unwrap();
+        let held = chosen_for("host", &["read", "write", "list"], &ALL);
+        let tag = format!("{tag}h");
+        let state = charge_station(root.path(), &tag, handler, Some(held));
+        let start = first_start(&state, &tag).await;
+        assert_eq!(start.clearance, "desk", "{handler}: {start:?}");
+        assert!(!runs_commands(&start), "{handler}: {start:?}");
+        let narrowed = narrowings(&state);
+        assert_eq!(narrowed.len(), 1, "{:?}", asked(&state));
+        for part in ["verb=tool", "exec", "host.unattended", "\"00\"", "\"desk\""] {
+            assert!(narrowed[0].target.contains(part), "{part}: {narrowed:?}");
+        }
+        assert!(narrowed[0].actor.starts_with("charge:operation:"));
+        charges::close_all(&state).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_profile_that_holds_write_leaves_the_harness_no_tool_that_changes_a_file_or_runs_one() {
+    for (tag, handler) in [("n3", "mock-charge-claude"), ("n4", "mock-charge-codex")] {
+        let root = tempfile::tempdir().unwrap();
+        let held = chosen_for("host", &["exec", "read", "list"], &ALL);
+        let state = charge_station(root.path(), tag, handler, Some(held));
+        let start = first_start(&state, tag).await;
+        assert_eq!(start.clearance, "read", "{handler}: {start:?}");
+        assert!(!changes_files(&start), "{handler}: {start:?}");
+        assert!(
+            !runs_commands(&start),
+            "a command writes: {handler}: {start:?}"
+        );
+        let narrowed = narrowings(&state);
+        assert_eq!(narrowed.len(), 1, "{:?}", asked(&state));
+        assert!(narrowed[0].target.contains("write"), "{narrowed:?}");
+        charges::close_all(&state).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_profile_is_judged_at_the_next_turn_and_the_harness_resumes_without_a_lost_turn()
+{
+    for (tag, handler) in [("n5", "mock-charge-claude"), ("n6", "mock-charge-codex")] {
+        let root = tempfile::tempdir().unwrap();
+        let state = charge_station(root.path(), tag, handler, None);
+        let shipped = state.config.effective_policy();
+        let first = first_start(&state, tag).await;
+        assert!(runs_commands(&first), "{first:?}");
+
+        // The profile now holds exec: the next turn opens the harness again, on the same Run.
+        state
+            .config
+            .set_effective_policy(chosen_for("host", &["read", "write", "list"], &ALL));
+        super::control(&state, tag, "second");
+        super::tend_until(&state, "the second turn", || super::turns(&state, tag) == 2).await;
+        let all = super::calls(&super::key(tag));
+        let hows: Vec<&str> = all.iter().map(|call| call.how).collect();
+        assert_eq!(hows, ["start", "resume"], "{handler}: {all:?}");
+        assert_eq!(all[1].run, first.run, "the conversation is kept");
+        assert_eq!(all[1].clearance, "desk");
+        assert!(!runs_commands(&all[1]), "{:?}", all[1]);
+        assert!(all[1].text.contains("second"), "the wake is its message");
+        let logged = super::record(&state, tag).logbook;
+        assert!(
+            logged.iter().any(|entry| entry.kind == "reopened"),
+            "{logged:?}"
+        );
+        assert_eq!(narrowings(&state).len(), 1);
+
+        // Nothing changed: the harness is kept, not opened again, and nothing is recorded again.
+        super::control(&state, tag, "third");
+        super::tend_until(&state, "the third turn", || super::turns(&state, tag) == 3).await;
+        let hows: Vec<&str> = super::calls(&super::key(tag))
+            .iter()
+            .map(|call| call.how)
+            .collect();
+        assert_eq!(hows, ["start", "resume", "message"], "{handler}");
+        assert_eq!(narrowings(&state).len(), 1);
+
+        // The profile takes exec again: the shell comes back at the next turn.
+        state.config.set_effective_policy(shipped);
+        super::control(&state, tag, "fourth");
+        super::tend_until(&state, "the fourth turn", || super::turns(&state, tag) == 4).await;
+        let all = super::calls(&super::key(tag));
+        let last = all.last().unwrap();
+        assert_eq!(
+            (last.how, last.clearance.as_str()),
+            ("resume", "00"),
+            "{all:?}"
+        );
+        assert!(runs_commands(last), "{last:?}");
+        assert_eq!(last.run, first.run);
+        charges::close_all(&state).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_harness_that_forwards_its_asks_keeps_its_agents_clearance_and_the_decider_judges_it() {
+    let root = tempfile::tempdir().unwrap();
+    let held = chosen_for("host", &["read", "write", "list"], &ALL);
+    let state = charge_station(root.path(), "n7", "mock-charge-asking", Some(held));
+    let start = first_start(&state, "n7").await;
+    assert_eq!(start.clearance, "00", "{start:?}");
+    assert!(narrowings(&state).is_empty(), "{:?}", asked(&state));
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_harness_that_can_be_held_to_one_of_the_narrower_clearances_is_not_opened_again_at_every_turn()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let held = chosen_for("host", &["read", "write", "list"], &ALL);
+    let state = charge_station(root.path(), "n8", "mock-charge-desk", Some(held));
+    assert_eq!(first_start(&state, "n8").await.clearance, "desk");
+    for turn in 2..=4 {
+        super::control(&state, "n8", "again");
+        super::tend_until(&state, "the next turn", || {
+            super::turns(&state, "n8") == turn
+        })
+        .await;
+    }
+    let hows: Vec<&str> = super::calls(&super::key("n8"))
+        .iter()
+        .map(|call| call.how)
+        .collect();
+    assert_eq!(hows, ["start", "message", "message", "message"]);
+    assert_eq!(narrowings(&state).len(), 1);
+    charges::close_all(&state).await;
+}
+
+/// The policy `using` of the shipped profiles and a record's own `lab`, which starts from
+/// `default` and changes no rule on the host.
+fn policy_named(using: &str) -> Arc<EffectivePolicy> {
+    use crate::directorates::m::policies::{Install, PoliciesRecord, PolicyLayers, PolicyRecord};
+    let mut record = PoliciesRecord {
+        using: using.to_owned(),
+        ..PoliciesRecord::default()
+    };
+    if using == "lab" {
+        let lab = PolicyRecord {
+            base: Some("default".to_owned()),
+            ..PolicyRecord::default()
+        };
+        record.policy.insert("lab".to_owned(), lab);
+    }
+    let layers = PolicyLayers::new(Install::shipped().unwrap().clone(), None, record).unwrap();
+    Arc::new(layers.effective().unwrap())
+}
+
+/// M's charge and a Station's charge, on a Claude-shaped and a Codex-shaped harness, are offered
+/// every tool their Agent's clearance gives under each shipped profile and under a record's own
+/// profile made from the default.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn m_and_a_stations_charge_are_offered_every_tool_under_the_shipped_profiles() {
+    let _one = super::station::M_CHARGE.lock().await;
+    let m_key = charges::run_key(&ChargeScope::M);
+    let mut case = 0;
+    for using in ["default", "lab", "attended", "open"] {
+        for (handler, tools) in [
+            (
+                "mock-charge-claude",
+                &[
+                    "Read",
+                    "Glob",
+                    "Grep",
+                    "Bash",
+                    "PowerShell",
+                    "Edit",
+                    "Write",
+                ][..],
+            ),
+            ("mock-charge-codex", &["shell", "apply_patch"][..]),
+        ] {
+            case += 1;
+            let (tag, station) = (format!("all{case}"), format!("all-{case}"));
+            let station_key = super::station::station_key(&station);
+            let agent = |id: String| {
+                format!(
+                    "[agent.{id}]\nhandler = \"{handler}\"\nclearance = \"00\"\n\
+                     [agent.{id}.env]\nMOCK_CHARGE = \"1\"\n"
+                )
+            };
+            let agents = agent(format!("s{tag}")) + &agent(format!("m{tag}"));
+            let settings = format!(
+                "wake_every = \"none\"\n\
+                 [charge.\"station:{station}\"]\nagent = \"s{tag}\"\nwake_every = \"none\"\n\
+                 [charge.m]\nagent = \"m{tag}\"\nwake_every = \"none\"\n"
+            );
+            let root = tempfile::tempdir().unwrap();
+            let extra = super::Extra {
+                agents: &agents,
+                ..super::Extra::default()
+            };
+            let state = super::station_with(root.path(), &tag, &station, &settings, "", &extra);
+            state.config.set_effective_policy(policy_named(using));
+            super::forget_calls(&m_key);
+            charges::tend(&state, true, true).await;
+            let station_scope = format!("station:{station}");
+            super::station::wake(&state, "m", "go");
+            super::station::wake(&state, &station_scope, "go");
+            let deadline = Instant::now() + Duration::from_secs(90);
+            while super::calls(&m_key).is_empty() || super::calls(&station_key).is_empty() {
+                assert!(Instant::now() < deadline, "{using} {handler}: no start");
+                charges::tend(&state, true, true).await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            for key in [&m_key, &station_key] {
+                let start = &super::calls(key)[0];
+                assert_eq!(start.how, "start");
+                assert_eq!(start.clearance, "00", "{using} {handler}: {start:?}");
+                assert_eq!(start.tools, tools, "{using} {handler}: {start:?}");
+            }
+            assert!(narrowings(&state).is_empty(), "{using} {handler}");
+            charges::close_all(&state).await;
+            super::forget_calls(&m_key);
+        }
+    }
+}

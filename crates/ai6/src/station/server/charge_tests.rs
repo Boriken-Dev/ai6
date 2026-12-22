@@ -46,13 +46,17 @@ use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentSta
 
 /// What the stand-in was asked: `start`, `resume` or `message`, under which Run name, on which
 /// Run, with what text and, for a start, what context.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 struct Call {
     how: &'static str,
     key: String,
     run: String,
     text: String,
     context: Vec<String>,
+    /// For a start or a resume, the clearance the harness was opened at.
+    clearance: String,
+    /// For a start or a resume, the tools of the shape the stand-in has that the clearance offers.
+    tools: Vec<&'static str>,
 }
 
 static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
@@ -182,6 +186,70 @@ impl AgentHandler for MockChargeHandler {
         request: AgentStart,
         terminal: Object<dyn AgentTerminal>,
     ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        start_as(Shape::Plain, request, terminal)
+    }
+
+    fn resume(
+        &self,
+        request: AgentResume,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        resume_as(Shape::Plain, request, terminal)
+    }
+}
+
+/// A stand-in as the tools of the handler it takes the shape of: what a start or a resume at a
+/// clearance offers it.
+#[derive(Clone, Copy)]
+enum Shape {
+    /// Offers no tool; what the older tests ask nothing of.
+    Plain,
+    /// Claude Code: `Bash` and `PowerShell` at a clearance that runs commands, `Edit` and `Write`
+    /// unless it is held to reading, and `Read`, `Glob` and `Grep` always.
+    Claude,
+    /// Codex: its shell at a clearance that runs commands, its patch tool unless held to reading,
+    /// and no tool that reads at the clearances that run none.
+    Codex,
+}
+
+impl Shape {
+    fn tools(self, clearance: &str) -> Vec<&'static str> {
+        use crate::directorates::section_00::agent::{
+            clearance_reads_only, clearance_runs_commands,
+        };
+        let commands = clearance_runs_commands(clearance);
+        let writes = !clearance_reads_only(clearance);
+        let mut tools = Vec::new();
+        match self {
+            Self::Plain => {}
+            Self::Claude => {
+                tools.extend(["Read", "Glob", "Grep"]);
+                if commands {
+                    tools.extend(["Bash", "PowerShell"]);
+                }
+                if writes {
+                    tools.extend(["Edit", "Write"]);
+                }
+            }
+            Self::Codex => {
+                if commands {
+                    tools.push("shell");
+                }
+                if writes {
+                    tools.push("apply_patch");
+                }
+            }
+        }
+        tools
+    }
+}
+
+fn start_as(
+    shape: Shape,
+    request: AgentStart,
+    terminal: Object<dyn AgentTerminal>,
+) -> Result<Object<dyn AgentSession>, ProviderError> {
+    {
         let run = format!(
             "{}-s{}",
             request.mission_id,
@@ -197,6 +265,8 @@ impl AgentHandler for MockChargeHandler {
             run: run.clone(),
             text: request.prompt.clone(),
             context: request.initial_context.clone(),
+            clearance: request.clearance.clone(),
+            tools: shape.tools(&request.clearance),
         });
         if request
             .environment
@@ -222,12 +292,14 @@ impl AgentHandler for MockChargeHandler {
         )
         .into_object())
     }
+}
 
-    fn resume(
-        &self,
-        request: AgentResume,
-        terminal: Object<dyn AgentTerminal>,
-    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+fn resume_as(
+    shape: Shape,
+    request: AgentResume,
+    terminal: Object<dyn AgentTerminal>,
+) -> Result<Object<dyn AgentSession>, ProviderError> {
+    {
         let run = request.run_id.to_string();
         CALLS.lock().unwrap().push(Call {
             how: "resume",
@@ -235,6 +307,8 @@ impl AgentHandler for MockChargeHandler {
             run: run.clone(),
             text: request.message.clone().unwrap_or_default(),
             context: request.initial_context.clone(),
+            clearance: request.clearance.clone(),
+            tools: shape.tools(&request.clearance),
         });
         act(
             request.mission_id.as_str(),
@@ -306,6 +380,113 @@ impl AgentHandler for MockCompactingChargeHandler {
     }
 }
 
+/// A stand-in with the tools of Claude Code at each clearance ([`Shape::Claude`]).
+#[derive(Default, Provider)]
+#[provider(AgentHandler, id = "mock-charge-claude", name = "Mock Charge Claude", crate = crate::guatiao)]
+pub(super) struct MockClaudeShapedHandler;
+
+impl AgentHandler for MockClaudeShapedHandler {
+    fn start(
+        &self,
+        request: AgentStart,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        start_as(Shape::Claude, request, terminal)
+    }
+
+    fn resume(
+        &self,
+        request: AgentResume,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        resume_as(Shape::Claude, request, terminal)
+    }
+}
+
+/// A stand-in with the tools of Codex at each clearance ([`Shape::Codex`]).
+#[derive(Default, Provider)]
+#[provider(AgentHandler, id = "mock-charge-codex", name = "Mock Charge Codex", crate = crate::guatiao)]
+pub(super) struct MockCodexShapedHandler;
+
+impl AgentHandler for MockCodexShapedHandler {
+    fn start(
+        &self,
+        request: AgentStart,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        start_as(Shape::Codex, request, terminal)
+    }
+
+    fn resume(
+        &self,
+        request: AgentResume,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        resume_as(Shape::Codex, request, terminal)
+    }
+}
+
+/// A stand-in for an `acp` agent: its asks reach the Station's decider, and it refuses to be
+/// started at a clearance that runs no commands.
+#[derive(Default, Provider)]
+#[provider(AgentHandler, id = "mock-charge-asking", name = "Mock Charge Asking", crate = crate::guatiao)]
+pub(super) struct MockAskingHandler;
+
+impl AgentHandler for MockAskingHandler {
+    fn start(
+        &self,
+        request: AgentStart,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        start_as(Shape::Claude, request, terminal)
+    }
+
+    fn resume(
+        &self,
+        request: AgentResume,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        resume_as(Shape::Claude, request, terminal)
+    }
+
+    fn clearance_refusal(&self, clearance: String) -> Result<Option<String>, ProviderError> {
+        Ok(
+            (!crate::directorates::section_00::agent::clearance_runs_commands(&clearance))
+                .then(|| "it runs commands at every clearance".to_owned()),
+        )
+    }
+}
+
+/// A stand-in that can be held to no command tool and not to reading.
+#[derive(Default, Provider)]
+#[provider(AgentHandler, id = "mock-charge-desk", name = "Mock Charge Desk", crate = crate::guatiao)]
+pub(super) struct MockDeskHandler;
+
+impl AgentHandler for MockDeskHandler {
+    fn start(
+        &self,
+        request: AgentStart,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        start_as(Shape::Claude, request, terminal)
+    }
+
+    fn resume(
+        &self,
+        request: AgentResume,
+        terminal: Object<dyn AgentTerminal>,
+    ) -> Result<Object<dyn AgentSession>, ProviderError> {
+        resume_as(Shape::Claude, request, terminal)
+    }
+
+    fn clearance_refusal(&self, clearance: String) -> Result<Option<String>, ProviderError> {
+        Ok(
+            crate::directorates::section_00::agent::clearance_reads_only(&clearance)
+                .then(|| "it always edits files".to_owned()),
+        )
+    }
+}
+
 struct ChargeRun {
     key: String,
     run: String,
@@ -374,6 +555,7 @@ impl ChargeRun {
                     run: self.run.clone(),
                     text: String::new(),
                     context: Vec::new(),
+                    ..Call::default()
                 });
                 return Ok(());
             }
@@ -391,6 +573,7 @@ impl ChargeRun {
             run: self.run.clone(),
             text: String::new(),
             context: Vec::new(),
+            ..Call::default()
         });
         // A command that reports nothing is a turn that ends, once.
         let mut events = self.events.lock().unwrap();
@@ -418,6 +601,7 @@ impl AgentSession for ChargeRun {
             run: self.run.clone(),
             text: message.text.clone(),
             context: Vec::new(),
+            ..Call::default()
         });
         act(&self.key, &message.text, &self.environment);
         if SLOW.lock().unwrap().contains(&self.key) {

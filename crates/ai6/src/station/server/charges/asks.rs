@@ -9,6 +9,10 @@
 //! to the charge decides it, and `host_exec` and its sibling tools file requests). Every answer is
 //! audited before it is given, as `station.host.ask` by `charge:<scope>`, and an ask whose record
 //! cannot be written is refused. A person attached answers first.
+//!
+//! A harness that forwards no ask (Claude Code and Codex answer their own) is held another way:
+//! [`offered`] reads the profile before the harness opens, and a verb it does not take leaves the
+//! harness at a clearance whose handler offers no tool for it.
 
 use std::sync::Arc;
 
@@ -22,7 +26,9 @@ use crate::directorates::m::policies::RepairWay;
 use crate::directorates::section_00::acp::{
     PermissionDecider, PermissionDecision, PermissionRequest, command_of,
 };
-use crate::directorates::section_00::agent::{clearance_reads_only, clearance_runs_commands};
+use crate::directorates::section_00::agent::{
+    READ_CLEARANCE, clearance_reads_only, clearance_runs_commands,
+};
 use crate::directorates::section_00::hub::RunTarget;
 use crate::directorates::section_00::loadout::RESERVED_SERVERS;
 use crate::station::node::act::Act;
@@ -116,6 +122,20 @@ fn path_of(input: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Why the profile in force does not take `verb` unattended (it holds it for a person's decision or
+/// refuses it), or `None` when it takes it.
+fn held_by_profile(state: &DaemonState, verb: &str) -> Option<String> {
+    match state.config.effective_policy().judge_station_host(verb) {
+        Ok(RepairWay::Take) => None,
+        Ok(RepairWay::Decide(finding)) => Some(format!(
+            "the profile in force holds {verb} for a person's decision and none is attached: {}",
+            finding.line()
+        )),
+        Ok(RepairWay::Refuse(line)) => Some(line),
+        Err(error) => Some(error),
+    }
+}
+
 impl Judge {
     /// Why the ask is refused, or `None` when it may run.
     fn refusal(&self, asked: &Asked) -> Option<String> {
@@ -140,20 +160,7 @@ impl Judge {
                 self.clearance
             ));
         }
-        match self
-            .state
-            .config
-            .effective_policy()
-            .judge_station_host(verb)
-        {
-            Ok(RepairWay::Take) => None,
-            Ok(RepairWay::Decide(finding)) => Some(format!(
-                "the profile in force holds {verb} for a person's decision and none is attached: {}",
-                finding.line()
-            )),
-            Ok(RepairWay::Refuse(line)) => Some(line),
-            Err(error) => Some(error),
-        }
+        held_by_profile(&self.state, verb)
     }
 
     /// Writes the record of the answer, as the node writes an act's: before the answer is given.
@@ -197,5 +204,107 @@ impl PermissionDecider for Judge {
             None => PermissionDecision::Allow,
             Some(reason) => PermissionDecision::Deny(reason),
         }
+    }
+}
+
+/// What a charge's harness is opened with: the clearance its handler maps to tools, after the
+/// profile in force was read.
+pub(in crate::station::server) struct Offered {
+    /// The clearance to start or resume the harness at.
+    pub clearance: String,
+    /// The verbs the profile does not take that the Agent's clearance would have offered a tool
+    /// for, each with the rule's words; empty when the Agent's clearance stands.
+    held: Vec<(&'static str, String)>,
+    /// The Agent's clearance.
+    from: String,
+}
+
+/// The clearances a profile can leave a harness at: no command tool, and no tool that changes a
+/// file either.
+pub(super) const NARROWER: [&str; 2] = ["desk", READ_CLEARANCE];
+
+/// The clearance a charge's harness is opened at, given the Agent's `clearance` and the profile in
+/// force now.
+///
+/// Claude Code and Codex answer their own permission asks, so the profile cannot judge a call of
+/// theirs: it decides what they are offered. A profile that does not take `exec` leaves no command
+/// tool (`desk`). One that does not take `write` leaves no tool that changes a file, and a command
+/// changes files, so it leaves neither (`read`). Anything the Agent's clearance already withholds
+/// stays withheld, and a verb the profile takes changes nothing. `holds` are those of [`NARROWER`]
+/// the handler can hold a Run at; when it cannot hold the one the profile leaves, the Agent's
+/// stands.
+pub(in crate::station::server) fn offered(
+    state: &DaemonState,
+    clearance: &str,
+    holds: &[&str],
+) -> Offered {
+    let mut held = Vec::new();
+    let mut narrowed = clearance;
+    if !clearance_reads_only(clearance)
+        && let Some(why) = held_by_profile(state, "write")
+    {
+        held.push(("write", why));
+        narrowed = READ_CLEARANCE;
+    }
+    if clearance_runs_commands(clearance)
+        && let Some(why) = held_by_profile(state, "exec")
+    {
+        held.push(("exec", why));
+        if clearance_runs_commands(narrowed) {
+            narrowed = NARROWER[0];
+        }
+    }
+    // A handler that cannot hold a Run to the narrower clearance (an `acp` agent forwards its asks to
+    // [`decider`] instead) keeps the Agent's.
+    if narrowed != clearance && !holds.contains(&narrowed) {
+        held.clear();
+        narrowed = clearance;
+    }
+    Offered {
+        clearance: narrowed.to_owned(),
+        held,
+        from: clearance.to_owned(),
+    }
+}
+
+impl Offered {
+    /// Whether the profile took tools from the harness that its Agent's clearance offers.
+    pub(in crate::station::server) fn narrowed(&self) -> bool {
+        !self.held.is_empty()
+    }
+
+    /// Records, before the harness opens, what it is not offered and which rule says so, as
+    /// `station.host.ask` by `charge:<scope>` with `decision=narrowed`.
+    pub(in crate::station::server) fn audit(
+        &self,
+        state: &DaemonState,
+        scope: &ChargeScope,
+    ) -> std::io::Result<()> {
+        if !self.narrowed() {
+            return Ok(());
+        }
+        let actor = format!("charge:{scope}");
+        let limit = state.station.limits().node.command_audit_bytes as usize;
+        let verbs: Vec<String> = self
+            .held
+            .iter()
+            .map(|(verb, _)| (*verb).to_owned())
+            .collect();
+        let act = Act::new(&actor, &state.station_id, "tool", &verbs).limit(limit);
+        let reasons: Vec<&str> = self.held.iter().map(|(_, why)| why.as_str()).collect();
+        let detail = format!(
+            "{} clearance={:?} offered_at={:?} decision=narrowed reason={}",
+            act.detail(),
+            self.from,
+            self.clearance,
+            reasons.join("; ")
+        );
+        RegistrySink(Arc::clone(&state.intake)).record(&record_with(
+            &state.station_id,
+            &actor,
+            ACTION,
+            &detail,
+            limit + 1024,
+        ))
     }
 }
