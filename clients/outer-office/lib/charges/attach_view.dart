@@ -12,6 +12,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/assistant_controller.dart' show AssistantEntry;
+import '../assistant/browser_paste.dart';
 import '../assistant/chat_entries.dart';
 import '../assistant/chat_look.dart';
 import '../assistant/chat_parts.dart';
@@ -97,6 +98,7 @@ class _AttachViewState extends State<AttachView> {
 
   /// Enter sends; with Shift it is left to the field, which starts a new line.
   KeyEventResult _key(FocusNode _, KeyEvent event) {
+    if (isBrowserPaste(event)) return KeyEventResult.skipRemainingHandlers;
     if (event is! KeyDownEvent ||
         (event.logicalKey != LogicalKeyboardKey.enter &&
             event.logicalKey != LogicalKeyboardKey.numpadEnter) ||

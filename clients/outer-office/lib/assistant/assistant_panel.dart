@@ -22,6 +22,7 @@ import 'package:caney/window_files.dart'
         PickedFiles,
         WindowFile,
         pickFiles;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -33,6 +34,7 @@ import '../shell/oo_shell.dart' show OoPage;
 import '../settings/settings_status.dart';
 import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
+import 'browser_paste.dart';
 import 'chat_commands.dart';
 import 'assistant_view.dart';
 import 'chat_entries.dart';
@@ -78,6 +80,7 @@ class AssistantPanel extends StatefulWidget {
     this.images,
     this.takesImages = false,
     this.pick = pickFiles,
+    this.inBrowser = kIsWeb,
     this.imageLoader,
     this.commands,
     this.onCommandMenu,
@@ -90,6 +93,9 @@ class AssistantPanel extends StatefulWidget {
 
   final AssistantController controller;
   final OoRoute? route;
+
+  /// Whether the panel is in a web page, where the browser pastes.
+  final bool inBrowser;
 
   /// What the next message is about, above the composer: the scope and its controls.
   final Widget? scopeBar;
@@ -273,7 +279,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
   @override
   void dispose() {
     _message.removeListener(_edited);
-    _composer.onKeyEvent = null;
+    // The panel of another window that took the composer over has its own handler on it by now.
+    if (_composer.onKeyEvent == _composerKey) _composer.onKeyEvent = null;
     _ownComposer?.dispose();
     widget.controller.removeListener(_showReveal);
     _lostPoll?.cancel();
@@ -407,6 +414,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
   /// Enter sends; with Shift it is left to the field, which starts a new line. While the `/`
   /// list shows, Enter is its.
   KeyEventResult _composerKey(FocusNode _, KeyEvent event) {
+    if (isBrowserPaste(event, web: widget.inBrowser)) {
+      return KeyEventResult.skipRemainingHandlers;
+    }
     if (_menuOpen ||
         event is! KeyDownEvent ||
         (event.logicalKey != LogicalKeyboardKey.enter &&

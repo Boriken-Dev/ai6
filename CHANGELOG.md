@@ -245,6 +245,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Outer Office in a browser: Ctrl+V (⌘V on a Mac) in the message box of Moneypenny's chat and of an attached Run is the browser's own paste. The box took the key and read the clipboard through the API the browser asks leave for, so a prompt came up and a picture never arrived; now neither asks, the text goes into the field and the picture is attached.
 - Outer Office: a link clicked in Moneypenny's own window opens, because the app opens it through the browser window the person last pressed a key or a button in (the system's launcher when that window is gone), and a tab the browser refused shows the address with a button that copies it.
 - Outer Office: a picture pasted in Moneypenny's own window reaches the chat, and **Add an image** opens its file dialog in that window. The paste listener and the dialog belong to the document of the view the person is in (caney's `viewDocument`), not the page's, so the chat hears a paste once wherever it is: when it moves between the page and its window the listener moves with it and none stays behind.
 - A limit a harness reports twice (Codex says one as an error and again as the turn's own end) ends one turn of a charge, not the next as well: what a kept harness still had to say of the turn before is taken before the next is sent. Before this, the turn after a limit was recorded as failed with the old limit's words while the harness worked on, and the charge's failures counted up.

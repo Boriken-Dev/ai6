@@ -1,8 +1,8 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 // ignore: deprecated_member_use
 import 'package:caney/window_files.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
@@ -99,6 +99,7 @@ Future<(FakeChannel, FakePicker)> showPanel(
   WidgetTester tester, {
   ImageLoader? loader,
   bool takesImages = true,
+  bool inBrowser = false,
   ComposerImages? images,
 }) async {
   final channel = FakeChannel();
@@ -108,6 +109,7 @@ Future<(FakeChannel, FakePicker)> showPanel(
       AssistantPanel(
         controller: _controller(tester, channel),
         takesImages: takesImages,
+        inBrowser: inBrowser,
         pick: picker.call,
         images: images,
         imageLoader: loader,
@@ -170,6 +172,74 @@ void main() {
         findsNothing,
         reason: 'sent',
       );
+    },
+  );
+
+  for (final inBrowser in [true, false]) {
+    testWidgets(
+      inBrowser
+          ? 'in a web page Ctrl+V is the browser\'s, which brings the pictures with it'
+          : 'on a desktop Ctrl+V pastes the clipboard\'s text',
+      (tester) async {
+        final reads = <String>[];
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          (call) async {
+            if (!call.method.startsWith('Clipboard.')) return null;
+            reads.add(call.method);
+            return call.method == 'Clipboard.hasStrings'
+                ? {'value': true}
+                : {'text': 'pasted'};
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            null,
+          ),
+        );
+        await showPanel(tester, inBrowser: inBrowser);
+        await tester.tap(find.byType(TextField));
+        await tester.pump();
+        reads.clear();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        final taken = await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+        expect(taken, !inBrowser, reason: 'who takes the key');
+        expect(reads.contains('Clipboard.getData'), !inBrowser);
+      },
+    );
+  }
+
+  testWidgets(
+    'a chat that moves to another window keeps hearing the composer\'s keys',
+    (tester) async {
+      final channel = FakeChannel();
+      final controller = _controller(tester, channel);
+      final composer = FocusNode();
+      addTearDown(composer.dispose);
+      Widget panel(String window) => _app(
+        AssistantPanel(
+          key: ValueKey(window),
+          controller: controller,
+          composerFocus: composer,
+          inBrowser: true,
+        ),
+      );
+      await tester.pumpWidget(panel('the page'));
+      channel.answer({'type': 'ready', 'conversation': 'c-1', 'entries': []});
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(panel('her own'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      final taken = await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      expect(taken, isFalse, reason: 'the paste is still the browser\'s');
     },
   );
 
