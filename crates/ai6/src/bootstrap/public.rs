@@ -97,6 +97,23 @@ enum Entry {
     Other(IgnoredAny),
 }
 
+/// What a file served as the public one holds under one name at its top.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Section {
+    Table(Ordered<Member>),
+    Other(IgnoredAny),
+}
+
+/// What a section of such a file holds under one name.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Member {
+    Table(Ordered<Setting>),
+    Text(String),
+    Other(IgnoredAny),
+}
+
 /// Members in the order the file wrote them.
 struct Ordered<T>(Vec<(String, T)>);
 
@@ -158,6 +175,27 @@ impl<T> Ordered<T> {
     }
 }
 
+/// Whether the allow list keeps `key` of the `[oo]` table `name`, holding `setting`.
+fn setting_allowed(name: &str, key: &str, setting: &Setting) -> bool {
+    match setting {
+        Setting::Number(_) | Setting::Flag(_) => true,
+        Setting::Text(text) => match (name, key) {
+            ("appearance", "table_density") => {
+                super::oo::OoTableDensity::from_value(&Value::from(text.as_str())).is_ok()
+            }
+            ("chat", "layout") => {
+                super::oo::OoChatLayout::from_value(&Value::from(text.as_str())).is_ok()
+            }
+            _ => PUBLIC_TEXT.contains(&(name, key)) && is_word(text),
+        },
+        Setting::Texts(origins) => {
+            PUBLIC_ORIGINS.contains(&(name, key))
+                && origins.iter().all(|origin| is_plain_origin(origin))
+        }
+        Setting::Other(_) => false,
+    }
+}
+
 /// What the allow list keeps of one `[oo]` table.
 fn public_table(
     name: &str,
@@ -166,24 +204,7 @@ fn public_table(
 ) -> Ordered<Setting> {
     let mut kept = Vec::new();
     for (key, setting) in table.0 {
-        let allowed = match &setting {
-            Setting::Number(_) | Setting::Flag(_) => true,
-            Setting::Text(text) => match (name, key.as_str()) {
-                ("appearance", "table_density") => {
-                    super::oo::OoTableDensity::from_value(&Value::from(text.as_str())).is_ok()
-                }
-                ("chat", "layout") => {
-                    super::oo::OoChatLayout::from_value(&Value::from(text.as_str())).is_ok()
-                }
-                _ => PUBLIC_TEXT.contains(&(name, key.as_str())) && is_word(text),
-            },
-            Setting::Texts(origins) => {
-                PUBLIC_ORIGINS.contains(&(name, key.as_str()))
-                    && origins.iter().all(|origin| is_plain_origin(origin))
-            }
-            Setting::Other(_) => false,
-        };
-        if allowed {
+        if setting_allowed(name, &key, &setting) {
             kept.push((key, setting));
         } else {
             left_out.push(format!("oo.{name}.{key}"));
@@ -229,6 +250,103 @@ pub fn public_file(bootstrap: &Bootstrap) -> Result<PublicFile, PublicError> {
     };
     let text = format::to_string(Format::Toml, &document).map_err(PublicError::Format)?;
     Ok(PublicFile { text, left_out })
+}
+
+/// Why a file served as the public `ai6.cfg` is not one. Each says which key, or what kind of
+/// answer; none carries a value or any of the text it could not read.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckError {
+    /// An HTML page: the web server answered with its app page, not the file.
+    AppPage,
+    /// Text that is not UTF-8 or does not read as TOML.
+    Unreadable,
+    /// Keys the allow list would not write, each as a dotted path such as `oo.chat.token`.
+    Refused(Vec<String>),
+}
+
+impl fmt::Display for CheckError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::AppPage => formatter.write_str(
+                "the answer is an HTML page, not the public config: check the web server's \
+                 fallback for ai6.cfg",
+            ),
+            Self::Unreadable => formatter.write_str("the text does not read as TOML"),
+            Self::Refused(keys) => write!(
+                formatter,
+                "not on the public allow list: {}",
+                keys.join(", ")
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CheckError {}
+
+/// Checks `served`, the bytes a web server answers for the public `ai6.cfg` with `content_type`,
+/// against the allow list [`public_file`] writes by. Returns how many keys it holds.
+///
+/// # Errors
+///
+/// [`CheckError::AppPage`] for an HTML content type or text that starts with `<`,
+/// [`CheckError::Unreadable`] for text that is not a TOML document, and
+/// [`CheckError::Refused`] naming every key [`public_file`] would leave out (and any section it
+/// would not write at all).
+pub fn check_public(served: &[u8], content_type: Option<&str>) -> Result<usize, CheckError> {
+    let html_type = content_type.is_some_and(|kind| {
+        let kind = kind.to_ascii_lowercase();
+        kind.contains("text/html") || kind.contains("application/xhtml+xml")
+    });
+    if html_type {
+        return Err(CheckError::AppPage);
+    }
+    let text = std::str::from_utf8(served).map_err(|_| CheckError::Unreadable)?;
+    if text
+        .trim_start_matches('\u{feff}')
+        .trim_start()
+        .starts_with('<')
+    {
+        return Err(CheckError::AppPage);
+    }
+    let sections: Ordered<Section> =
+        format::from_str(Format::Toml, text).map_err(|_| CheckError::Unreadable)?;
+    let mut kept = 0;
+    let mut refused = Vec::new();
+    for (section, held) in sections.0 {
+        match (section.as_str(), held) {
+            ("unex", Section::Table(members)) => {
+                for (key, member) in members.0 {
+                    match member {
+                        Member::Text(url) if key == "url" && is_plain_origin(&url) => kept += 1,
+                        _ => refused.push(format!("unex.{key}")),
+                    }
+                }
+            }
+            ("oo", Section::Table(tables)) => {
+                for (name, member) in tables.0 {
+                    let Member::Table(table) = member else {
+                        refused.push(format!("oo.{name}"));
+                        continue;
+                    };
+                    for (key, setting) in &table.0 {
+                        if setting_allowed(&name, key, setting) {
+                            kept += 1;
+                        } else {
+                            refused.push(format!("oo.{name}.{key}"));
+                        }
+                    }
+                }
+            }
+            _ => refused.push(section),
+        }
+    }
+    if refused.is_empty() {
+        Ok(kept)
+    } else {
+        refused.sort();
+        Err(CheckError::Refused(refused))
+    }
 }
 
 #[cfg(test)]
@@ -499,6 +617,86 @@ reason_chars = 512
     fn a_file_with_nothing_public_writes_an_empty_document() {
         let public = public_file(&bootstrap("[station]\nid = \"a\"\n")).unwrap();
         assert_eq!(public.text.trim(), "");
+    }
+
+    #[test]
+    fn the_check_accepts_what_the_writer_writes() {
+        let public = public_file(&bootstrap(&whole())).unwrap();
+        let kept = check_public(public.text.as_bytes(), Some("text/plain")).unwrap();
+        assert_eq!(kept, 6, "{}", public.text);
+        assert_eq!(check_public(b"", None), Ok(0));
+    }
+
+    #[test]
+    fn the_check_refuses_an_html_page_by_its_type_or_its_first_character() {
+        let page = b"<!DOCTYPE html><html><body>app</body></html>";
+        assert_eq!(check_public(page, None), Err(CheckError::AppPage));
+        assert_eq!(
+            check_public(
+                b"[unex]\nurl = \"https://ai6.example\"\n",
+                Some("Text/HTML; charset=utf-8")
+            ),
+            Err(CheckError::AppPage)
+        );
+        assert_eq!(check_public(b"\n  <html>", None), Err(CheckError::AppPage));
+        assert!(
+            CheckError::AppPage
+                .to_string()
+                .contains("check the web server's fallback")
+        );
+    }
+
+    #[test]
+    fn the_check_refuses_unreadable_text_without_quoting_it() {
+        for served in [
+            format!("[oo.chat\ntoken = \"{PLANTED}\"\n").into_bytes(),
+            format!("token = {PLANTED}\n").into_bytes(),
+            vec![0xff, 0xfe, 0x00],
+        ] {
+            let error = check_public(&served, None).unwrap_err();
+            assert_eq!(error, CheckError::Unreadable);
+            let said = format!("{error} {error:?}");
+            assert!(!said.contains(PLANTED), "{said}");
+        }
+    }
+
+    #[test]
+    fn the_check_names_each_key_outside_the_allow_list_and_never_a_value() {
+        let served = format!(
+            r#"
+[unex]
+url = "https://ai6.example"
+station_token = "{PLANTED}"
+
+[oo.chat]
+width = 420
+token = "{PLANTED}"
+
+[oo.appearance]
+theme = "night-ops"
+note = "{PLANTED} with words"
+
+[provider]
+password = "{PLANTED}"
+"#
+        );
+        let error = check_public(served.as_bytes(), None).unwrap_err();
+        assert_eq!(
+            error,
+            CheckError::Refused(
+                [
+                    "oo.appearance.note",
+                    "oo.chat.token",
+                    "provider",
+                    "unex.station_token"
+                ]
+                .map(str::to_owned)
+                .into()
+            )
+        );
+        let said = format!("{error} {error:?}");
+        assert!(!said.contains(PLANTED), "{said}");
+        assert!(said.contains("oo.chat.token"), "{said}");
     }
 
     /// The contract with Outer Office, whose tests read this file.

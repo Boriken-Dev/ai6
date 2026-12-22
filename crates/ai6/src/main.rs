@@ -371,11 +371,17 @@ enum ConfigCommand {
     },
     /// Write the public ai6.cfg a web page reads beside index.html, from this host's file: the
     /// gateway's address ([unex] public_origin, else url) and what the page needs of [oo], and
-    /// nothing else.
+    /// nothing else. With `--check`, read a public file as it is served instead and say whether it
+    /// is one.
     Public {
         /// Where to write it (default: standard output); this host's own file is refused.
-        #[arg(long, value_name = "PATH")]
+        #[arg(long, value_name = "PATH", conflicts_with = "check")]
         output: Option<PathBuf>,
+        /// Check a served public file, a path or an http(s) address, and write nothing: it is
+        /// refused when it is an HTML page, does not read as TOML, or holds a key the allow list
+        /// would not write. The reason names keys, never values.
+        #[arg(long, value_name = "FILE|URL")]
+        check: Option<String>,
         #[command(flatten)]
         bootstrap: BootstrapArg,
     },
@@ -1550,8 +1556,53 @@ fn config_command(command: ConfigCommand) -> Result<String, String> {
             }
         },
         ConfigCommand::Path { .. } | ConfigCommand::Check { .. } => Ok(String::new()),
-        ConfigCommand::Public { output, bootstrap } => public_config(output.as_deref(), &bootstrap),
+        ConfigCommand::Public {
+            check: Some(served),
+            ..
+        } => check_public_config(&served),
+        ConfigCommand::Public {
+            output, bootstrap, ..
+        } => public_config(output.as_deref(), &bootstrap),
     }
+}
+
+/// Runs `ai6 config public --check`: `served` is a file, or an `http://` or `https://` address
+/// fetched through the system's trust and proxy. What it prints and fails with names keys, never a
+/// value, and never the address.
+fn check_public_config(served: &str) -> Result<String, String> {
+    let (bytes, content_type) = if served.starts_with("http://") || served.starts_with("https://") {
+        let agent = ai6::http::agent(
+            ureq::config::Config::builder()
+                .http_status_as_error(false)
+                .build(),
+        );
+        let mut response = agent
+            .get(served)
+            .call()
+            .map_err(|error| format!("the address did not answer: {error}"))?;
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            return Err(format!("the address answered HTTP {status}, not the file"));
+        }
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let bytes = response
+            .body_mut()
+            .read_to_vec()
+            .map_err(|error| format!("the answer could not be read: {error}"))?;
+        (bytes, content_type)
+    } else {
+        let bytes = std::fs::read(served).map_err(|error| format!("{served}: {error}"))?;
+        (bytes, None)
+    };
+    let kept = ai6::bootstrap::public::check_public(&bytes, content_type.as_deref())
+        .map_err(|error| error.to_string())?;
+    Ok(format!(
+        "the public config holds {kept} keys, every one on the allow list\n"
+    ))
 }
 
 /// Runs `ai6 config check`: loads the stored configuration the way a Station starting here does
@@ -4590,6 +4641,55 @@ mod tests {
     #[test]
     fn cli_definition_is_consistent() {
         Cli::command().debug_assert();
+    }
+
+    /// Serves `body` as `content_type` to the one request a listener on an ephemeral port gets,
+    /// and returns the address.
+    fn serve_once(content_type: &'static str, body: &'static str) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0_u8; 2048];
+            let _ = stream.read(&mut request);
+            let answer = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(answer.as_bytes());
+        });
+        format!("http://{address}/ai6.cfg")
+    }
+
+    #[test]
+    fn config_public_check_reads_a_file_and_an_address_and_names_keys_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("ai6.cfg");
+        std::fs::write(&file, "[unex]\nurl = \"https://ai6.example\"\n").unwrap();
+        let said = super::check_public_config(file.to_str().unwrap()).unwrap();
+        assert!(said.contains("1 keys"), "{said}");
+
+        std::fs::write(&file, "[oo.chat]\ntoken = \"pl4nted-s3cret\"\n").unwrap();
+        let error = super::check_public_config(file.to_str().unwrap()).unwrap_err();
+        assert!(error.contains("oo.chat.token"), "{error}");
+        assert!(!error.contains("pl4nted-s3cret"), "{error}");
+
+        // The app page a web server falls back to is told apart from a file that does not read.
+        let page = serve_once("text/html", "<!doctype html><title>app</title>");
+        let error = super::check_public_config(&page).unwrap_err();
+        assert!(error.contains("HTML page"), "{error}");
+        let served = serve_once("text/plain", "[unex]\nurl = \"https://ai6.example\"\n");
+        assert!(super::check_public_config(&served).is_ok());
+
+        // The flags that write and the flag that checks do not mix.
+        assert!(
+            <Cli as clap::Parser>::try_parse_from([
+                "ai6", "config", "public", "--check", "x", "--output", "y"
+            ])
+            .is_err()
+        );
     }
 
     #[test]
