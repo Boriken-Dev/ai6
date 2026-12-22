@@ -2671,13 +2671,15 @@ pub struct HostAnswer { pub person: String, station: String, allowed: bool, at: 
 // q::sealing: Purpose::HostGrants ("host-grants": the gateway's key; never M's); Trust::verify_host_statement / verify_station_statement; Signer::sign_host_statement; Vault::sign_as_station
 ```
 
-`NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (none: the node opens no port), `dial` (`["headquarters"]`), `station_unit`
+`NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (none: the node opens no port of its own; endpoints listed here are bound beside the Station's ports), `first_byte_wait` 10 s, `dial` (`["headquarters"]`), `station_unit`
 and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the platform's usual `ai6-station.service` and
 `ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `install_dir` (none),
 `releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
 `stranger_window` 60 s, `audit_queue` 1024, `command_audit_bytes` 2048, `health_stable` 3, `host_wait` 120 s, `host_output` 256 KiB, `answer_grace` 2 s; `validate()` (also refuses a unit name or install_dir that is a command). A change applies at the node's restart
 (`StationRuntime::restart_only_differs`). The check-in carries `node: { hosting: "in-process" }` while the Station serves
 the node itself, which it does only with `[station.node] in_process = true` in its bootstrap file.
+
+`station::node::shared_port` (the node on the Station's own ports): `Arrival { Bohio, Tls, Http, Other }` and `Arrival::of(byte)` (`0x00`, `0x16`, an ASCII letter, else); `async classify(&TcpStream, wait) -> Arrival` peeks one byte, `Other` when none comes; `Handoff` (`none()`, `to(Arc<Node>, Settings)`, `serving()`, `take(TcpStream)` gives the socket to `Node::serve_channel` on a blocking thread or closes it, logging at most once a minute); `Shared::new(TcpListener, Handoff, wait)` is the API listener (an `axum::serve::Listener` that classifies off the accept path: Bohio to the node, Http and Tls on, Other closed). `Running::handoff()`, `StationConfigBuilder::node_handoff(Handoff)` and `PeerService::node_handoff(&self, Handoff)` attach the node; the peers listener classifies before its TLS accept (Tls on, Bohio to the node, Http and Other closed).
 
 Gotchas: a question the node cannot answer is refused (an unreadable local grants file, no snapshot and no cache); a grant
 removed in the Registry ends a running stream within `refresh` and Bohío's `[link] recheck`. A node believes a Registry document only when the roots its Station pins (`trust.json` in the sealing directory) vouch for its signature

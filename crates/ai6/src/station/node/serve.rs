@@ -73,6 +73,7 @@ pub struct Running {
     id: PeerId,
     endpoints: Vec<String>,
     node: Arc<Node>,
+    settings: Box<bohio_client::link::Settings>,
 }
 
 impl Running {
@@ -100,6 +101,12 @@ impl Running {
     #[must_use]
     pub fn node(&self) -> &Arc<Node> {
         &self.node
+    }
+
+    /// What a Station's own listeners give a Bohío socket to: this node.
+    #[must_use]
+    pub fn handoff(&self) -> super::shared_port::Handoff {
+        super::shared_port::Handoff::to(Arc::clone(&self.node), *self.settings)
     }
 
     /// Whether the node's stop flag is set.
@@ -191,6 +198,7 @@ pub fn start(parts: NodeParts) -> Result<Running, NodeError> {
         id,
         endpoints,
         node,
+        settings: Box::new(settings),
     })
 }
 

@@ -1164,7 +1164,7 @@ mod tests {
         StationNode::unsigned(
             station,
             id,
-            vec!["tcp://host:17630".to_owned()],
+            vec!["tcp://host:7000".to_owned()],
             "ai6",
             "1",
             10.0,

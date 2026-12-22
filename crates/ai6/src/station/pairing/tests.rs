@@ -1187,3 +1187,52 @@ async fn a_peer_with_no_address_holds_the_switch_until_the_operator_lets_it_go_a
         "without the old identity's vouching the pin does not hold"
     );
 }
+
+#[tokio::test]
+async fn the_peers_port_serves_the_node_and_still_pairs_and_speaks_tls() {
+    use crate::station::node::shared_port::tests::{answer, fixture};
+
+    let inviter = station(PeerLimits::default()).await;
+    let joiner = station(PeerLimits::default()).await;
+    let node = fixture();
+    inviter.service.node_handoff(node.node.handoff());
+    let address: SocketAddr = inviter.address.parse().unwrap();
+
+    // A Bohío client reaches the node on the peers port.
+    assert!(
+        node.reads_info(address).await,
+        "the node answers on the peers port"
+    );
+
+    // A pairing and a Station TLS connection are not diverted.
+    let invitation = inviter
+        .store
+        .invite(&random(), an_hour(), "the test")
+        .unwrap();
+    join_by(&joiner, &link_of(&inviter, Some(invitation.secret)))
+        .await
+        .expect("a pairing completes on the shared port");
+    assert_eq!(speak(&joiner, &inviter).await.unwrap(), "ai6-station/1");
+
+    // HTTP and any other first byte are closed, not answered and not given to the node.
+    for first in [&b"GET /ping HTTP/1.1\r\n\r\n"[..], &[0xff, 0x01, 0x02][..]] {
+        let heard = answer(address, first)
+            .await
+            .expect("the connection is closed");
+        assert!(heard.is_empty(), "answered: {heard:?}");
+    }
+    assert!(node.reads_info(address).await, "the node still answers");
+}
+
+#[tokio::test]
+async fn a_peers_port_with_no_node_in_process_closes_a_bohio_socket() {
+    use crate::station::node::shared_port::tests::fixture;
+
+    let inviter = station(PeerLimits::default()).await;
+    let node = fixture();
+    let address: SocketAddr = inviter.address.parse().unwrap();
+    assert!(
+        !node.reads_info(address).await,
+        "a node of another process served a socket the peers port accepted"
+    );
+}

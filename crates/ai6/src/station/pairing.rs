@@ -45,6 +45,7 @@ use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::store::AuditRecord;
 use crate::station::identity::{self, InvitationOptions, STATION_ALPN};
 use crate::station::limits::PeerLimits;
+use crate::station::node::shared_port::{Arrival, classify};
 use crate::station::pairing_wire::{
     PairingDevice, PairingOptionsSummary, PairingPinSummary, PairingShownPin, PairingSlotSummary,
     PairingStatus,
@@ -505,6 +506,8 @@ pub struct PeerService {
     effective: RwLock<crate::directorates::m::policies::PolicyHandle>,
     listen: SocketAddr,
     bound_listen: RwLock<Option<SocketAddr>>,
+    /// Where a Bohío socket that arrives on this listener goes.
+    node: RwLock<crate::station::node::shared_port::Handoff>,
     state: RwLock<PeerState>,
     generation: watch::Sender<u64>,
     restarts: AtomicU64,
@@ -617,6 +620,7 @@ impl PeerService {
             effective: RwLock::new(crate::directorates::m::policies::PolicyHandle::default()),
             listen,
             bound_listen: RwLock::new(None),
+            node: RwLock::default(),
             state: RwLock::new(PeerState {
                 desk,
                 limits: limits.clone(),
@@ -725,6 +729,12 @@ impl PeerService {
                 .send_modify(|generation| *generation = generation.wrapping_add(1));
         }
         Ok(restart_listener)
+    }
+
+    /// Gives a Bohío socket that arrives on this listener to `handoff` (the node this process
+    /// serves) instead of closing it.
+    pub fn node_handoff(&self, handoff: crate::station::node::shared_port::Handoff) {
+        *self.node.write().unwrap_or_else(PoisonError::into_inner) = handoff;
     }
 
     /// Where it listens (the bound address once [`Self::serve_on`] is running).
@@ -1065,6 +1075,19 @@ impl PeerService {
             .limits
             .handshake_timeout
             .0;
+        match classify(&stream, handshake).await {
+            Arrival::Tls => {}
+            Arrival::Bohio => {
+                let node = self
+                    .node
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                node.take(stream);
+                return;
+            }
+            Arrival::Http | Arrival::Other => return,
+        }
         let accepted = tokio::time::timeout(
             handshake,
             accept_with(stream, |hello| {

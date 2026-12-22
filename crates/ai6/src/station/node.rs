@@ -19,6 +19,7 @@
 //! * [`audit`] and [`act`]: the node's events and every act AI6 starts over it, in the audit log.
 //! * [`dial`] and [`refresh`]: the links the node keeps up, and the reads that keep it current.
 //! * [`serve`]: the listeners and the node's threads.
+//! * [`shared_port`]: a Bohío link told apart by its first byte on the Station's own ports.
 //! * [`theater`]: another Station's host as a Theater, over that Station's node.
 
 use std::fmt;
@@ -37,6 +38,7 @@ pub mod roots;
 pub mod run;
 pub mod serve;
 pub mod settings;
+pub mod shared_port;
 pub mod theater;
 pub mod trust;
 

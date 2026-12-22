@@ -262,6 +262,8 @@ pub struct StationConfig {
     node_hosting: Option<&'static str>,
     /// The node this process serves, through which a node that only dials is reached.
     node_links: crate::station::node::theater::NodeLinks,
+    /// Where a Bohío socket that arrives on the API port goes: this process's node, or nowhere.
+    node_handoff: crate::station::node::shared_port::Handoff,
     /// What the bootstrap file holds that this release does not declare, and left out.
     bootstrap_refused: Vec<Degradation>,
     /// The Station's own directories an assistant's interpreters may never read.
@@ -360,6 +362,13 @@ impl StationConfigBuilder {
     /// node that only dials is reached over the link it holds.
     pub fn node_links(mut self, links: crate::station::node::theater::NodeLinks) -> Self {
         self.0.node_links = links;
+        self
+    }
+
+    /// Hands a Bohío socket that arrives on the API port to `handoff` (the node this process serves)
+    /// instead of closing it.
+    pub fn node_handoff(mut self, handoff: crate::station::node::shared_port::Handoff) -> Self {
+        self.0.node_handoff = handoff;
         self
     }
 
@@ -544,6 +553,7 @@ impl Default for StationConfig {
             key_file_notices: Vec::new(),
             node_hosting: None,
             node_links: Default::default(),
+            node_handoff: Default::default(),
             bootstrap_refused: Vec::new(),
             protected_paths: Vec::new(),
             runner_pins: None,
@@ -1308,6 +1318,12 @@ where
     let startup_recovery = recover_startup_missions(&mut missions)?;
     trials::remove_orphans(&state_dir);
     let listener = TcpListener::bind(config.address).await?;
+    let handoff = config.station.node_handoff.clone();
+    let node_limits = &config.station.limits().node;
+    let (first_byte, silent) = (
+        node_limits.first_byte_wait.0,
+        usize::try_from(node_limits.first_byte_waiting).unwrap_or(usize::MAX),
+    );
     #[cfg(feature = "publisher")]
     let publisher = {
         // A Station whose sealing trust pins a root proves itself to the gateway with its
@@ -1518,12 +1534,15 @@ where
     #[cfg(feature = "publisher")]
     mcp_tools::spawn(&state)?;
     let stopping = state.stopping.clone();
-    let served = axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown.await;
-            stopping.store(true, Ordering::Release);
-        })
-        .await;
+    let served = axum::serve(
+        crate::station::node::shared_port::Shared::new(listener, handoff, first_byte, silent),
+        app,
+    )
+    .with_graceful_shutdown(async move {
+        shutdown.await;
+        stopping.store(true, Ordering::Release);
+    })
+    .await;
     state.stopping.store(true, Ordering::Release);
     let shutdown_wait = state.station.limits().scheduler.shutdown_wait.0;
     let _ = tokio::time::timeout(shutdown_wait, scheduler).await;

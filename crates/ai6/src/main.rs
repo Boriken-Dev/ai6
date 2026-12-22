@@ -1311,8 +1311,13 @@ async fn serve(args: ServeArgs) -> ExitCode {
     if let Some(ai6::station::node::serve::Hosting::Serving(running, _)) = &node_hosting {
         node_links.set(Arc::clone(running.node()));
     }
+    let node_handoff = match &node_hosting {
+        Some(ai6::station::node::serve::Hosting::Serving(running, _)) => running.handoff(),
+        _ => ai6::station::node::shared_port::Handoff::none(),
+    };
     let station_config = ai6::StationConfig::builder()
         .node_links(node_links)
+        .node_handoff(node_handoff.clone())
         .node_hosting(
             node_hosting
                 .as_ref()
@@ -1360,6 +1365,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
             peers.listen(),
             peers.id()
         );
+        peers.node_handoff(node_handoff);
         config = config.peers(peers);
     }
     let served = ai6::serve_with_options(config, shutdown_signal()).await;

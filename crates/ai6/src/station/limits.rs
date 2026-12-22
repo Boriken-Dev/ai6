@@ -2288,8 +2288,9 @@ impl PeerLimits {
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
 pub struct NodeLimits {
-    /// The endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`). Empty
-    /// listens on none: a node that only dials.
+    /// Further endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`),
+    /// beside the Station's own ports: a Bohío link is also accepted on the Station's API and peers
+    /// ports (first byte `0x00`), so none is needed. Empty opens no port of the node's own.
     #[schema(title = "Node listeners")]
     #[map(default = NodeLimits::default().listen)]
     pub listen: Vec<String>,
@@ -2392,6 +2393,18 @@ pub struct NodeLimits {
     #[schema(title = "Repair answer grace", format = "seconds")]
     #[map(default = NodeLimits::default().answer_grace)]
     pub answer_grace: Seconds,
+    /// Seconds a connection to a port the Station shares with its node (the API port, and the peers
+    /// port) has to send its first byte, which tells a Bohío link from HTTP and from TLS; a silent
+    /// connection is closed.
+    #[schema(title = "First byte time", format = "seconds")]
+    #[map(default = NodeLimits::default().first_byte_wait)]
+    pub first_byte_wait: Seconds,
+    /// Connections to the API port that may be waiting to send their first byte at one time; past
+    /// it the one that has waited longest is closed. The peers port has `[station.peers]
+    /// max_connections`.
+    #[schema(title = "Silent connections")]
+    #[map(default = NodeLimits::default().first_byte_waiting)]
+    pub first_byte_waiting: u32,
 }
 
 impl Default for NodeLimits {
@@ -2419,6 +2432,8 @@ impl Default for NodeLimits {
             host_wait: Seconds::new(120),
             host_output: Limit::at(256 * 1024),
             answer_grace: Seconds::new(2),
+            first_byte_wait: Seconds::new(10),
+            first_byte_waiting: 256,
         }
     }
 }
@@ -2466,6 +2481,8 @@ impl NodeLimits {
             ("cache_life", self.cache_life.0.is_zero()),
             ("stranger_window", self.stranger_window.0.is_zero()),
             ("host_wait", self.host_wait.0.is_zero()),
+            ("first_byte_wait", self.first_byte_wait.0.is_zero()),
+            ("first_byte_waiting", self.first_byte_waiting == 0),
             ("audit_queue", self.audit_queue == 0),
             ("health_stable", self.health_stable == 0),
             ("command_audit_bytes", self.command_audit_bytes == 0),
