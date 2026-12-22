@@ -1423,8 +1423,7 @@ async fn a_retry_that_ends_well_clears_the_failure_and_is_not_followed_by_anothe
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn consecutive_failed_turns_wait_five_ten_twenty_seconds_up_to_the_maximum_and_a_success_resets_it()
- {
+async fn failed_turns_wait_longer_each_time_and_a_good_one_starts_over() {
     let root = tempfile::tempdir().unwrap();
     let tag = "f5";
     FAILING.lock().unwrap().insert(key(tag));
@@ -1467,7 +1466,7 @@ async fn consecutive_failed_turns_wait_five_ten_twenty_seconds_up_to_the_maximum
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_failure_count_the_reason_and_the_wait_survive_a_station_restart() {
+async fn a_restart_keeps_a_charge_degraded() {
     let root = tempfile::tempdir().unwrap();
     let tag = "f6";
     FAILING.lock().unwrap().insert(key(tag));
@@ -1505,6 +1504,39 @@ async fn the_failure_count_the_reason_and_the_wait_survive_a_station_restart() {
     let held = after.charges.retry_wait_of(&scope(tag)).unwrap();
     assert!(held > 0.0, "the restart does not skip the wait: {held}");
     charges::close_all(&after).await;
+}
+
+/// A failed turn holds the charge back, and a person's wake (a control, which is what a person's
+/// "run now" and a note are) does not wait for it: its turn starts at once, and counts in the run of
+/// failures like any other.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_s_wake_does_not_wait_for_the_backoff() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "f7";
+    FAILING.lock().unwrap().insert(key(tag));
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "the first failure", || turns(&state, tag) == 1).await;
+    let held = state.charges.retry_wait_of(&scope(tag)).unwrap();
+    assert!(held > 3.0, "a failed turn holds the charge back: {held}");
+    // Nothing a person sent: the charge's own retry waits out the backoff.
+    tend_for(&state, 50).await;
+    assert_eq!(turns(&state, tag), 1, "held back");
+    // A person's word starts a turn now, well inside the five seconds.
+    let asked = Instant::now();
+    control(&state, tag, "again");
+    tend_until(&state, "the person's turn", || turns(&state, tag) == 2).await;
+    assert!(
+        asked.elapsed() < Duration::from_secs(3),
+        "the turn waited {:?} for the backoff",
+        asked.elapsed()
+    );
+    // It failed too: the wait is the second failure's, which is longer.
+    assert_eq!(record(&state, tag).failed_turns, 2);
+    let held = state.charges.retry_wait_of(&scope(tag)).unwrap();
+    assert!(held > 5.0, "the person's turn counts in the run: {held}");
+    charges::close_all(&state).await;
 }
 
 fn charge_degradations(state: &DaemonState) -> Vec<crate::directorates::m::placement::Degradation> {

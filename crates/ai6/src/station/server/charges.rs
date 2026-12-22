@@ -551,6 +551,15 @@ impl Live {
         })
     }
 
+    /// Whether a person's control (a wake now, a note, a restart) waits for a turn. A request or an
+    /// answer made through the tools is a control too, but the Stations' and not a person's, so
+    /// only the kind `control` is: [`scan`] tells it for any other control.
+    fn person_waits(&self) -> bool {
+        self.waiting
+            .lock()
+            .is_ok_and(|waiting| waiting.iter().any(|event| event.kind == "control"))
+    }
+
     fn was_told(&self, key: &str) -> bool {
         self.told.lock().is_ok_and(|told| told.contains(key))
     }
@@ -1757,7 +1766,9 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
         return;
     }
     let now = unix_now();
-    if live.retry_at.lock().is_ok_and(|at| now < *at) {
+    // The wait a failed turn left holds back the charge's own wakes (its timer, its retry, what
+    // it watches). A person's word (a wake, a note, a restart) is not held back by it.
+    if live.retry_at.lock().is_ok_and(|at| now < *at) && !live.person_waits() {
         return;
     }
     let charge = live.settings();

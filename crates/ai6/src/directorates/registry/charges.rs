@@ -1254,6 +1254,7 @@ mod tests {
         a_wake_whose_station_stopped_mid_turn_is_taken_again_once_and_never_twice,
         a_turn_that_ran_no_harness_gives_its_wakes_back,
         failed_turns_are_counted_and_an_acknowledgement_or_a_good_turn_clears_them,
+        a_restart_keeps_a_charge_degraded,
         a_wake_now_waits_once_and_is_refused_while_a_turn_runs,
         a_restart_waits_once_is_taken_with_its_flag_and_a_next_wake_is_kept,
         the_triage_agents_run_turns_and_logbook_lines_are_kept_apart_from_the_charges,
@@ -1766,6 +1767,76 @@ mod tests {
         let after = registry.charge("operation:G").unwrap().unwrap();
         assert!(after.controls.is_empty());
         assert_eq!(after.next_wake, Some(1234.5));
+    }
+
+    /// A Station that takes the charge over (after a restart or a failover) reads the run of failed
+    /// turns, how the last ended and the wait it left from the record; only a turn that ended well
+    /// or a person's acknowledgement clears it, and neither a claim nor a renewal does.
+    fn a_restart_keeps_a_charge_degraded(store: &dyn Store) {
+        let registry = store.handle();
+        let first = registry
+            .claim_charge("operation:G", "00", "station-a", LONG)
+            .unwrap();
+        let failing = ChargeFailing::new("the model refused")
+            .retry_after(4_102_444_800.0)
+            .tools_unanswered(true);
+        for _ in 0..3 {
+            registry
+                .update_charge(
+                    "operation:G",
+                    "station-a",
+                    first.fence,
+                    None,
+                    ChargeUpdate::default()
+                        .turn_ended(true)
+                        .turn_failure(failing.clone()),
+                )
+                .unwrap();
+        }
+        // Station A stops with its lease running out; B claims the charge.
+        registry
+            .update_charge(
+                "operation:G",
+                "station-a",
+                first.fence,
+                Some(Duration::ZERO),
+                ChargeUpdate::default(),
+            )
+            .unwrap();
+        let taken = wait_for_takeover(registry.as_ref(), "operation:G", "station-b");
+        assert_eq!(taken.failed_turns, 3, "the count is the record's");
+        assert_eq!(taken.failing.as_ref(), Some(&failing));
+        let renewed = registry
+            .claim_charge("operation:G", "00", "station-b", LONG)
+            .unwrap();
+        assert_eq!(renewed.failed_turns, 3, "a renewal clears nothing");
+        assert_eq!(renewed.failing.as_ref(), Some(&failing));
+        // A turn that ended well clears it, and so does a person's acknowledgement.
+        let cleared = registry
+            .update_charge(
+                "operation:G",
+                "station-b",
+                taken.fence,
+                None,
+                ChargeUpdate::default().turn_ended(false),
+            )
+            .unwrap();
+        assert_eq!((cleared.failed_turns, cleared.failing), (0, None));
+        registry
+            .update_charge(
+                "operation:G",
+                "station-b",
+                taken.fence,
+                None,
+                ChargeUpdate::default()
+                    .turn_ended(true)
+                    .turn_failure(failing.clone()),
+            )
+            .unwrap();
+        let acknowledged = registry
+            .acknowledge_charge("operation:G", "person-1")
+            .unwrap();
+        assert_eq!((acknowledged.failed_turns, acknowledged.failing), (0, None));
     }
 
     fn failed_turns_are_counted_and_an_acknowledgement_or_a_good_turn_clears_them(
