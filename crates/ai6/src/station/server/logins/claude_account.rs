@@ -12,7 +12,7 @@ use coqui_acp_claude::account_usage::{DEFAULT_ENDPOINT, OAUTH_BETA};
 use coqui_acp_claude::accounts::CREDENTIALS_FILE;
 use serde::Deserialize;
 
-use crate::directorates::q::logins::{AccountReader, LoginFiles};
+use crate::directorates::q::logins::{AccountReader, LoginFiles, ReadFailure};
 
 /// Where the OAuth API gives the profile of the token it is asked with.
 const PROFILE_PATH: &str = "/api/oauth/profile";
@@ -66,7 +66,7 @@ struct ProfileAccount {
 }
 
 impl AccountReader for ClaudeAccountReader {
-    fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, String> {
+    fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, ReadFailure> {
         let Some(bytes) = login
             .files()
             .find(|name| name.rsplit('/').next() == Some(CREDENTIALS_FILE))
@@ -75,13 +75,16 @@ impl AccountReader for ClaudeAccountReader {
             // Not a Claude Code login: another kind's files name their account.
             return Ok(None);
         };
-        let file: CredentialsFile = serde_json::from_slice(bytes)
-            .map_err(|_| "the Claude login file is not readable".to_owned())?;
+        let file: CredentialsFile = serde_json::from_slice(bytes).map_err(|_| {
+            ReadFailure::Refused("the Claude login file is not readable".to_owned())
+        })?;
         let token = file
             .oauth
             .and_then(|oauth| oauth.access_token)
             .filter(|token| !token.is_empty())
-            .ok_or_else(|| "the Claude login holds no access token".to_owned())?;
+            .ok_or_else(|| {
+                ReadFailure::Refused("the Claude login holds no access token".to_owned())
+            })?;
         let base = self
             .endpoint
             .as_deref()
@@ -98,27 +101,36 @@ impl AccountReader for ClaudeAccountReader {
             .header("Authorization", &format!("Bearer {token}"))
             .header("anthropic-beta", OAUTH_BETA)
             .call()
-            .map_err(|_| "Claude's profile could not be reached".to_owned())?;
+            .map_err(|_| {
+                ReadFailure::Unavailable("Claude's profile could not be reached".to_owned())
+            })?;
         let status = response.status().as_u16();
         if status != 200 {
-            return Err(format!(
-                "Claude refused to name the account (status {status})"
-            ));
+            let why = format!("Claude did not name the account (status {status})");
+            // Rate limits and the provider's own failures say nothing about the login.
+            return Err(if status == 429 || status >= 500 {
+                ReadFailure::Unavailable(why)
+            } else {
+                ReadFailure::Refused(why)
+            });
         }
         let text = response
             .body_mut()
             .with_config()
             .limit(LARGEST_ANSWER)
             .read_to_string()
-            .map_err(|_| "Claude's profile could not be read".to_owned())?;
-        let profile: Profile = serde_json::from_str(&text)
-            .map_err(|_| "Claude's profile is not what was expected".to_owned())?;
+            .map_err(|_| {
+                ReadFailure::Unavailable("Claude's profile could not be read".to_owned())
+            })?;
+        let profile: Profile = serde_json::from_str(&text).map_err(|_| {
+            ReadFailure::Refused("Claude's profile is not what was expected".to_owned())
+        })?;
         profile
             .account
             .and_then(|account| account.uuid)
             .filter(|uuid| !uuid.is_empty())
             .map(Some)
-            .ok_or_else(|| "Claude's profile names no account".to_owned())
+            .ok_or_else(|| ReadFailure::Refused("Claude's profile names no account".to_owned()))
     }
 }
 
@@ -197,24 +209,63 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_or_unreadable_profile_is_an_error_that_names_no_token() {
+    fn a_profile_the_provider_refuses_is_refused_and_names_no_token() {
         let (endpoint, served) = api(vec![
             (401, r#"{"error":"invalid token"}"#),
+            (403, r#"{"error":"no scope"}"#),
             (200, r#"{"account":{}}"#),
             (200, "not json"),
         ]);
         let reader = ClaudeAccountReader::at(endpoint);
-        for expected in ["status 401", "names no account", "not what was expected"] {
-            let error = reader.account_of(&login(TOKEN)).unwrap_err();
-            assert!(error.contains(expected), "{error}");
-            assert!(!error.contains(TOKEN), "{error}");
+        for expected in [
+            "status 401",
+            "status 403",
+            "names no account",
+            "not what was expected",
+        ] {
+            let Err(ReadFailure::Refused(why)) = reader.account_of(&login(TOKEN)) else {
+                panic!("{expected}: not refused");
+            };
+            assert!(why.contains(expected), "{why}");
+            assert!(!why.contains(TOKEN), "{why}");
         }
         served.join().unwrap();
         // No token, or not JSON: nothing is asked.
         let reader = ClaudeAccountReader::at("http://127.0.0.1:1");
-        assert!(reader.account_of(&login("")).is_err());
+        assert!(matches!(
+            reader.account_of(&login("")),
+            Err(ReadFailure::Refused(_))
+        ));
         let broken = LoginFiles::from_file(CREDENTIALS_FILE, b"not json".to_vec());
-        assert!(reader.account_of(&broken).is_err());
+        assert!(matches!(
+            reader.account_of(&broken),
+            Err(ReadFailure::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn a_profile_that_cannot_answer_now_is_unavailable_not_refused() {
+        let (endpoint, served) = api(vec![
+            (429, r#"{"error":"slow down"}"#),
+            (503, "unavailable"),
+            (500, "oops"),
+        ]);
+        let reader = ClaudeAccountReader::at(endpoint);
+        for _ in 0..3 {
+            let Err(ReadFailure::Unavailable(why)) = reader.account_of(&login(TOKEN)) else {
+                panic!("not unavailable");
+            };
+            assert!(!why.contains(TOKEN), "{why}");
+        }
+        served.join().unwrap();
+        // Nothing listens: the network failed.
+        let unreachable = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", unreachable.local_addr().unwrap());
+        drop(unreachable);
+        assert!(matches!(
+            ClaudeAccountReader::at(address).account_of(&login(TOKEN)),
+            Err(ReadFailure::Unavailable(_))
+        ));
     }
 
     #[test]

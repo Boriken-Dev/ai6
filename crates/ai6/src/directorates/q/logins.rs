@@ -624,7 +624,39 @@ pub struct RunLogin {
     /// was written or a copy was first checked; a copy that reads as another is not kept.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     identity: Option<String>,
+    /// Since when a copy the harness renewed has waited for an account read that could not be
+    /// answered, as Unix seconds; kept so a Station that restarts still holds the home for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deferred_since: Option<u64>,
+    /// Not before this time is the provider asked again after it could not answer.
+    #[serde(skip)]
+    retry_at: u64,
+    /// The pool account's identity could not be read, so the last copy was kept unchecked.
+    #[serde(skip)]
+    kept_unchecked: bool,
+    /// That has been announced for this home.
+    #[serde(skip)]
+    unchecked_announced: bool,
     digest: String,
+}
+
+/// Why an [`AccountReader`] has no account to name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReadFailure {
+    /// The provider answered, and refuses the login or names no account: a refused or expired
+    /// token (401, 403), or a login or profile that is not what the provider issues.
+    Refused(String),
+    /// The provider could not answer now: the network failed, the request timed out, or it said
+    /// to wait (429) or failed itself (5xx). Nothing is known about the login.
+    Unavailable(String),
+}
+
+impl fmt::Display for ReadFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused(why) | Self::Unavailable(why) => f.write_str(why),
+        }
+    }
 }
 
 /// Reads which account a login belongs to, with the login's own token, for a kind whose files
@@ -634,11 +666,16 @@ pub trait AccountReader: Send + Sync {
     /// The account `login` signs in as, in the provider's own words for it (an ID, never a token);
     /// `Ok(None)` when this kind of login cannot be asked, which leaves its copies unchecked.
     ///
+    /// A pool account whose own login cannot be read ([`ReadFailure::Refused`], for example a
+    /// token with no profile scope) is not asked about: its copies are kept unchecked and the
+    /// Station warns once per home, naming the pool account.
+    ///
     /// # Errors
     ///
-    /// Why the provider could not say: the login is refused, expired or the provider is out of
-    /// reach. A copy that cannot be read is not kept. The words name no token.
-    fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, String>;
+    /// [`ReadFailure::Refused`]: a copy that is refused is not kept, and the Registry's login is
+    /// put back in the home. [`ReadFailure::Unavailable`]: the copy is neither kept nor
+    /// replaced; it stays in the home and the next look asks again. The words name no token.
+    fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, ReadFailure>;
 }
 
 /// The reader of a Station that has none for a kind: no copy of it is checked.
@@ -646,9 +683,23 @@ pub trait AccountReader: Send + Sync {
 pub struct NoAccountReader;
 
 impl AccountReader for NoAccountReader {
-    fn account_of(&self, _login: &LoginFiles) -> Result<Option<String>, String> {
+    fn account_of(&self, _login: &LoginFiles) -> Result<Option<String>, ReadFailure> {
         Ok(None)
     }
+}
+
+/// How long a look waits before it asks a provider again after it could not answer.
+pub const READ_RETRY_SECONDS: f64 = 60.0;
+
+/// How long a home whose Mission is over is kept for a copy waiting on a read that could not be
+/// answered; after it the home is removed and the copy lost.
+pub const DEFERRED_KEEP_SECONDS: f64 = 3600.0;
+
+/// What the account check made of a copy.
+enum Verdict {
+    Keep,
+    Restore(&'static str),
+    Wait(&'static str),
 }
 
 /// What one look at a home did.
@@ -662,6 +713,14 @@ pub enum Synced {
     Rewritten(u64),
     /// What the harness left was not kept, for this reason; the home holds this revision again.
     Restored(u64, &'static str),
+    /// A copy the harness renewed is neither kept nor replaced: its account could not be asked
+    /// now (`first`: for the first time). It stays in the home and a later look asks again.
+    Waiting {
+        /// Why it waits.
+        reason: &'static str,
+        /// Whether this is the first look to wait.
+        first: bool,
+    },
 }
 
 impl RunLogin {
@@ -705,6 +764,10 @@ impl RunLogin {
             revision: opened.revision,
             started: opened.revision,
             identity: reader.account_of(&login).ok().flatten(),
+            deferred_since: None,
+            retry_at: 0,
+            kept_unchecked: false,
+            unchecked_announced: false,
             digest: login.digest(),
         };
         written.save()?;
@@ -752,24 +815,56 @@ impl RunLogin {
         }
     }
 
-    /// Why `copy` is not the pool account's login, by `reader`; `None` when it is, or when the
-    /// kind cannot be asked. The pool account is who the Registry's login `held` signed in as when
-    /// the home was written, else as it reads now.
-    fn account_fault(
+    /// What `reader` makes of `copy`: kept when it is the pool account's or the kind cannot be
+    /// asked, put back when it is another account's or refused, and waited on when the provider
+    /// cannot answer now. The pool account is who the Registry's login `held` signed in as when
+    /// the home was written, else as it reads now; one that cannot be read leaves copies
+    /// unchecked ([`RunLogin::take_unchecked_warning`]).
+    fn account_verdict(
         &mut self,
         reader: &dyn AccountReader,
         copy: &LoginFiles,
         held: &LoginFiles,
-    ) -> Option<&'static str> {
+    ) -> Verdict {
         if self.identity.is_none() {
-            self.identity = reader.account_of(held).ok().flatten();
+            match reader.account_of(held) {
+                Ok(identity) => self.identity = identity,
+                Err(ReadFailure::Unavailable(_)) => {
+                    return Verdict::Wait("the pool account's login could not be asked now");
+                }
+                Err(ReadFailure::Refused(_)) => {
+                    self.kept_unchecked = true;
+                    return Verdict::Keep;
+                }
+            }
         }
-        let wanted = self.identity.as_deref()?;
+        let Some(wanted) = self.identity.as_deref() else {
+            return Verdict::Keep;
+        };
         match reader.account_of(copy) {
-            Ok(Some(found)) if found == wanted => None,
-            Ok(Some(_)) => Some("its login is another account's"),
-            Ok(None) | Err(_) => Some("its account could not be read"),
+            Ok(Some(found)) if found == wanted => Verdict::Keep,
+            Ok(Some(_)) => Verdict::Restore("its login is another account's"),
+            Ok(None) | Err(ReadFailure::Refused(_)) => {
+                Verdict::Restore("its account could not be read")
+            }
+            Err(ReadFailure::Unavailable(_)) => Verdict::Wait("its account could not be asked now"),
         }
+    }
+
+    /// Whether the last copy was kept without a check because the pool account's own login could
+    /// not be read; true once per home, so the Station warns once.
+    pub fn take_unchecked_warning(&mut self) -> bool {
+        let warn = self.kept_unchecked && !self.unchecked_announced;
+        if warn {
+            self.unchecked_announced = true;
+        }
+        warn
+    }
+
+    /// Since when a renewed copy has waited for a read, as Unix seconds; `None` when none waits.
+    #[must_use]
+    pub fn deferred_since(&self) -> Option<f64> {
+        self.deferred_since.map(|since| since as f64)
     }
 
     /// Writes the current login over the home's copy, keeping nothing the harness left.
@@ -777,6 +872,7 @@ impl RunLogin {
         let login = LoginFiles::from_value(&opened.value).ok_or(VaultError::Unreadable)?;
         login.write(&self.home)?;
         self.revision = opened.revision;
+        self.deferred_since = None;
         self.digest = login.digest();
         self.save()?;
         Ok(login)
@@ -848,10 +944,31 @@ impl RunLogin {
                 "another Station's renewal reached the Registry first",
             ));
         }
-        if let Some(fault) = self.account_fault(reader, &on_disk, &current) {
-            self.rewrite(&held)?;
-            return Ok(Synced::Restored(held.revision, fault));
+        if (now as u64) < self.retry_at {
+            return Ok(Synced::Waiting {
+                reason: "the provider could not answer a moment ago",
+                first: false,
+            });
         }
+        self.kept_unchecked = false;
+        match self.account_verdict(reader, &on_disk, &current) {
+            Verdict::Keep => {}
+            Verdict::Restore(fault) => {
+                self.deferred_since = None;
+                self.rewrite(&held)?;
+                return Ok(Synced::Restored(held.revision, fault));
+            }
+            Verdict::Wait(reason) => {
+                self.retry_at = (now + READ_RETRY_SECONDS) as u64;
+                let first = self.deferred_since.is_none();
+                if first {
+                    self.deferred_since = Some(now as u64);
+                    self.save()?;
+                }
+                return Ok(Synced::Waiting { reason, first });
+            }
+        }
+        self.deferred_since = None;
         match vault.replace(&name, &on_disk.to_value(), held.revision, now) {
             Ok(revision) => {
                 self.revision = revision;

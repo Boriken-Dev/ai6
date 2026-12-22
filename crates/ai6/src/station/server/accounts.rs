@@ -1081,6 +1081,25 @@ fn sweep_homes(state: &DaemonState, claimed: &[String]) {
         {
             continue;
         }
+        // A copy its harness renewed that waits on an account read is the only working login:
+        // its home is kept for a later look, up to the limit.
+        if let Some((account, since)) = state
+            .station
+            .credentials
+            .accounts
+            .logins
+            .waiting_copy(&entry.path())
+        {
+            let now = state.clock.now() as f64;
+            if now - since < crate::directorates::q::logins::DEFERRED_KEEP_SECONDS {
+                continue;
+            }
+            tracing::warn!(
+                "account {account}'s renewed login was not kept: its account could not be read \
+                 for {} seconds, so the home of a finished Mission is removed with it",
+                crate::directorates::q::logins::DEFERRED_KEEP_SECONDS
+            );
+        }
         if let Err(error) = fs::remove_dir_all(entry.path()) {
             tracing::warn!(%error, "account home {name:?} not removed");
         }
@@ -3702,11 +3721,25 @@ secret = "codex-b"
         root: &Path,
         stations: &[&str],
     ) -> (DaemonState, Arc<crate::directorates::q::sealing::Vault>) {
+        let (state, other, _) = login_state_with(root, stations, None);
+        (state, other)
+    }
+
+    /// [`login_state`], with an account reader and the Station's clock.
+    fn login_state_with(
+        root: &Path,
+        stations: &[&str],
+        reader: Option<Arc<dyn crate::directorates::q::logins::AccountReader>>,
+    ) -> (
+        DaemonState,
+        Arc<crate::directorates::q::sealing::Vault>,
+        Arc<AtomicI64>,
+    ) {
         use crate::directorates::q::logins::add_login;
         use crate::directorates::q::sealing::{Recipient, SealingKey, Trust, Vault};
         use crate::directorates::registry::sealed::StationSealingKey;
 
-        let (mut state, _, _) = pooled_state(root, "", "", LOGIN_POOLS);
+        let (mut state, clock, _) = pooled_state(root, "", "", LOGIN_POOLS);
         let vault = |name: &str| {
             let key = Arc::new(SealingKey::generate());
             state
@@ -3741,10 +3774,13 @@ secret = "codex-b"
             START as f64,
         )
         .unwrap();
-        state.station.credentials.accounts.logins = super::super::logins::LoginDesk::builder()
-            .vault(own)
-            .build();
-        (state, other)
+        let desk = super::super::logins::LoginDesk::builder().vault(own);
+        state.station.credentials.accounts.logins = match reader {
+            Some(reader) => desk.account_reader(reader),
+            None => desk,
+        }
+        .build();
+        (state, other, clock)
     }
 
     fn opened_login(vault: &crate::directorates::q::sealing::Vault) -> String {
@@ -3796,6 +3832,87 @@ secret = "codex-b"
         tend(&state);
         assert!(!Path::new(&home).exists());
         assert!(!Path::new(&home).parent().unwrap().exists());
+    }
+
+    /// A reader that names one account for every copy, or cannot answer.
+    struct Switch(std::sync::atomic::AtomicBool);
+
+    impl crate::directorates::q::logins::AccountReader for Switch {
+        fn account_of(
+            &self,
+            _login: &crate::directorates::q::logins::LoginFiles,
+        ) -> Result<Option<String>, crate::directorates::q::logins::ReadFailure> {
+            if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(crate::directorates::q::logins::ReadFailure::Unavailable(
+                    "the provider is down".to_owned(),
+                ));
+            }
+            Ok(Some("acct-a".to_owned()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_renewed_login_whose_account_could_not_be_read_outlives_its_runs_end() {
+        use std::sync::atomic::Ordering;
+        let root = tempfile::tempdir().unwrap();
+        let down = Arc::new(Switch(std::sync::atomic::AtomicBool::new(false)));
+        let (state, _other, clock) =
+            login_state_with(root.path(), &["own", "other"], Some(down.clone()));
+        run(&state, "login-wait-a").await;
+        let home = calls("login-wait-a")[0].2["HOME"].clone();
+        let file = Path::new(&home).join(LOGIN_FILE);
+        let renewed = r#"{"refresh_token":"renewed-0451","expires_at":1790200000}"#;
+        fs::write(&file, renewed).unwrap();
+
+        // The provider cannot answer when the Run ends: the home stays, the Registry is as it was.
+        down.0.store(true, Ordering::SeqCst);
+        super::super::logins::tend(&state);
+        tend(&state);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            renewed,
+            "the home keeps the renewed copy"
+        );
+        assert_eq!(account(&state, "free", "shared").login.unwrap().revision, 1);
+
+        // Asked again too soon, the provider is not asked and the home stays.
+        tend(&state);
+        assert!(file.exists());
+
+        // The provider answers at a later look: the copy goes back, and the home goes at the next check-in.
+        down.0.store(false, Ordering::SeqCst);
+        clock.fetch_add(120, Ordering::SeqCst);
+        tend(&state);
+        assert_eq!(account(&state, "free", "shared").login.unwrap().revision, 2);
+        tend(&state);
+        assert!(!Path::new(&home).exists());
+    }
+
+    #[tokio::test]
+    async fn a_renewed_login_that_could_never_be_read_is_dropped_with_its_home_after_the_limit() {
+        use std::sync::atomic::Ordering;
+        let root = tempfile::tempdir().unwrap();
+        let down = Arc::new(Switch(std::sync::atomic::AtomicBool::new(false)));
+        let (state, _other, clock) =
+            login_state_with(root.path(), &["own", "other"], Some(down.clone()));
+        run(&state, "login-wait-b").await;
+        let home = calls("login-wait-b")[0].2["HOME"].clone();
+        fs::write(
+            Path::new(&home).join(LOGIN_FILE),
+            r#"{"refresh_token":"renewed-0451","expires_at":1790200000}"#,
+        )
+        .unwrap();
+        down.0.store(true, Ordering::SeqCst);
+        super::super::logins::tend(&state);
+        tend(&state);
+        assert!(Path::new(&home).exists());
+        clock.fetch_add(
+            crate::directorates::q::logins::DEFERRED_KEEP_SECONDS as i64 + 1,
+            Ordering::SeqCst,
+        );
+        super::super::logins::tend(&state);
+        tend(&state);
+        assert!(!Path::new(&home).exists(), "the limit ends the wait");
     }
 
     #[tokio::test]

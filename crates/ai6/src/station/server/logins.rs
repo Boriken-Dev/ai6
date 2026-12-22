@@ -314,7 +314,7 @@ pub(super) fn hand_over(
                 .flatten()
                 .map(|record| record.revision);
             match login.sync_read(vault, held, now, desk.logins.reader()) {
-                Ok(synced) => report_sync(state, &login, &synced),
+                Ok(synced) => report_sync(state, &mut login, &synced),
                 Err(error) => {
                     homes.insert(home, login);
                     return Err(format!("account {name}'s login could not be read: {error}"));
@@ -421,7 +421,7 @@ pub(super) fn tend(state: &DaemonState) {
     }
 }
 
-fn report_sync(state: &DaemonState, login: &RunLogin, synced: &Synced) {
+fn report_sync(state: &DaemonState, login: &mut RunLogin, synced: &Synced) {
     let account = &login.account;
     match synced {
         Synced::Unchanged => {}
@@ -439,6 +439,35 @@ fn report_sync(state: &DaemonState, login: &RunLogin, synced: &Synced) {
             );
             audit(state, "pool.login.restored", account);
         }
+        Synced::Waiting { reason, first } => {
+            if *first {
+                tracing::info!(
+                    "account {account}'s login in a Run's home is neither kept nor replaced \
+                     ({reason}); it stays there and the next look asks again"
+                );
+            }
+        }
+    }
+    if login.take_unchecked_warning() {
+        tracing::warn!(
+            "account {}'s own login could not be read, so a login a Run writes back is kept \
+             without a check of its account",
+            login.account
+        );
+    }
+}
+
+impl LoginDesk {
+    /// The account whose renewed copy, in a home under `dir`, waits on an account read that could
+    /// not be answered, and since when (Unix seconds).
+    pub(super) fn waiting_copy(&self, dir: &Path) -> Option<(String, f64)> {
+        lock(&self.homes).values().find_map(|login| {
+            let since = login.deferred_since()?;
+            login
+                .home
+                .starts_with(dir)
+                .then(|| (login.account.to_string(), since))
+        })
     }
 }
 

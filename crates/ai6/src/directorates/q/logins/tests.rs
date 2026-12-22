@@ -298,6 +298,8 @@ backend_tests!(
     a_blanked_login_does_not_replace_the_one_in_the_registry,
     a_login_written_back_names_the_account_it_had,
     a_claude_login_of_another_account_is_not_kept,
+    a_renewed_copy_survives_a_read_that_cannot_answer_and_is_kept_at_the_next_good_one,
+    a_login_kept_because_the_pool_account_could_not_be_read_is_warned_once,
     a_file_past_the_limit_or_a_link_is_no_login,
     the_round_renews_one_near_its_end_with_runs_running_and_neither_is_signed_out,
     one_lease_holder_however_many_stations_ask,
@@ -632,24 +634,55 @@ fn a_login_written_back_names_the_account_it_had(store: &dyn Store) {
 }
 
 /// A stand-in for a provider's account endpoint: an access token `NAME@N` is the account `NAME`.
+/// `answer` picks what it does: 0 answers, 1 cannot answer now, 2 refuses; `asked` counts reads.
 struct StandIn {
-    refuses: std::sync::atomic::AtomicBool,
+    answer: std::sync::atomic::AtomicUsize,
+    asked: AtomicUsize,
+}
+
+impl StandIn {
+    fn new() -> Self {
+        Self {
+            answer: AtomicUsize::new(0),
+            asked: AtomicUsize::new(0),
+        }
+    }
 }
 
 impl AccountReader for StandIn {
-    fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, String> {
-        if self.refuses.load(Ordering::SeqCst) {
-            return Err("the provider refused the token".to_owned());
+    fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, ReadFailure> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        match self.answer.load(Ordering::SeqCst) {
+            1 => return Err(ReadFailure::Unavailable("the provider is down".to_owned())),
+            2 => {
+                return Err(ReadFailure::Refused(
+                    "the provider refused the token".to_owned(),
+                ));
+            }
+            _ => {}
         }
-        let bytes = login.get(FILE).ok_or("no login file")?;
-        let document: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-        let token = document["access_token"].as_str().ok_or("no token")?;
+        let bytes = login
+            .get(FILE)
+            .ok_or(ReadFailure::Refused("no login file".to_owned()))?;
+        let document: serde_json::Value = serde_json::from_slice(bytes)
+            .map_err(|error| ReadFailure::Refused(error.to_string()))?;
+        let token = document["access_token"]
+            .as_str()
+            .ok_or(ReadFailure::Refused("no token".to_owned()))?;
         Ok(token.split('@').next().map(str::to_owned))
     }
 }
 
-fn a_claude_login_of_another_account_is_not_kept(store: &dyn Store) {
+/// A sealed Claude-style login of account `acct-a`, a home written from it, and the reader.
+fn claude_home(
+    store: &dyn Store,
+) -> (
+    Arc<dyn TestRegistry>,
+    Vault,
+    tempfile::TempDir,
+    RunLogin,
+    StandIn,
+) {
     let registry = store.handle();
     let a = station(&registry, "a");
     let root = tempfile::tempdir().unwrap();
@@ -666,11 +699,15 @@ fn a_claude_login_of_another_account_is_not_kept(store: &dyn Store) {
         NOW,
     )
     .unwrap();
-    let reader = StandIn {
-        refuses: std::sync::atomic::AtomicBool::new(false),
-    };
+    let reader = StandIn::new();
     let home = root.path().join("home");
-    let mut run = RunLogin::materialize_read(&a, &reference(), &files(), &home, &reader).unwrap();
+    let run = RunLogin::materialize_read(&a, &reference(), &files(), &home, &reader).unwrap();
+    (registry, a, root, run, reader)
+}
+
+fn a_claude_login_of_another_account_is_not_kept(store: &dyn Store) {
+    let (registry, a, root, mut run, reader) = claude_home(store);
+    let home = root.path().join("home");
     let write = |access: &str, refresh: &str, ends: f64| {
         std::fs::write(home.join(FILE), login_text(access, refresh, ends)).unwrap();
     };
@@ -689,22 +726,141 @@ fn a_claude_login_of_another_account_is_not_kept(store: &dyn Store) {
         "the home holds the Registry's login again"
     );
 
-    // A copy whose account cannot be read.
-    reader.refuses.store(true, Ordering::SeqCst);
+    // The provider refuses the copy's token (401): it is not kept.
+    reader.answer.store(2, Ordering::SeqCst);
     write("acct-a@1", "r-a1", NOW + 200.0);
     assert_eq!(
         run.sync_read(&a, Some(1), NOW + 2.0, &reader).unwrap(),
         Synced::Restored(1, "its account could not be read")
     );
     assert_eq!(revision(registry.as_ref()), Some(1));
+    assert!(
+        std::fs::read_to_string(home.join(FILE))
+            .unwrap()
+            .contains("acct-a@0"),
+        "a refused copy is replaced by the Registry's"
+    );
 
     // The pool account renewing its tokens is kept.
-    reader.refuses.store(false, Ordering::SeqCst);
+    reader.answer.store(0, Ordering::SeqCst);
     write("acct-a@2", "r-a2", NOW + 200.0);
     assert_eq!(
         run.sync_read(&a, Some(1), NOW + 3.0, &reader).unwrap(),
         Synced::Renewed(2)
     );
+}
+
+fn a_renewed_copy_survives_a_read_that_cannot_answer_and_is_kept_at_the_next_good_one(
+    store: &dyn Store,
+) {
+    let (registry, a, root, mut run, reader) = claude_home(store);
+    let home = root.path().join("home");
+    std::fs::write(home.join(FILE), login_text("acct-a@1", "r-a1", NOW + 200.0)).unwrap();
+
+    // A timeout or a 503: neither kept nor replaced.
+    reader.answer.store(1, Ordering::SeqCst);
+    let before = reader.asked.load(Ordering::SeqCst);
+    assert_eq!(
+        run.sync_read(&a, Some(1), NOW + 1.0, &reader).unwrap(),
+        Synced::Waiting {
+            reason: "its account could not be asked now",
+            first: true
+        }
+    );
+    assert_eq!(revision(registry.as_ref()), Some(1));
+    assert!(
+        std::fs::read_to_string(home.join(FILE))
+            .unwrap()
+            .contains("acct-a@1"),
+        "the renewed copy stays in the home"
+    );
+    assert_eq!(run.deferred_since(), Some(NOW + 1.0));
+
+    // Looks inside the retry gap do not ask the provider again.
+    let asked = reader.asked.load(Ordering::SeqCst);
+    for step in 2..6 {
+        assert!(matches!(
+            run.sync_read(&a, Some(1), NOW + step as f64, &reader)
+                .unwrap(),
+            Synced::Waiting { first: false, .. }
+        ));
+    }
+    assert_eq!(
+        reader.asked.load(Ordering::SeqCst),
+        asked,
+        "no asking in the gap"
+    );
+    assert!(asked > before);
+
+    // After the gap it asks once more, still down, and waits again.
+    assert!(matches!(
+        run.sync_read(&a, Some(1), NOW + 100.0, &reader).unwrap(),
+        Synced::Waiting { first: false, .. }
+    ));
+    assert_eq!(reader.asked.load(Ordering::SeqCst), asked + 1);
+
+    // A restart keeps the wait: what was kept beside the home says since when.
+    assert_eq!(
+        RunLogin::recall(&home).unwrap().deferred_since(),
+        Some(NOW + 1.0)
+    );
+
+    // The provider answers: the copy is kept.
+    reader.answer.store(0, Ordering::SeqCst);
+    assert_eq!(
+        run.sync_read(&a, Some(1), NOW + 300.0, &reader).unwrap(),
+        Synced::Renewed(2)
+    );
+    assert_eq!(run.deferred_since(), None);
+}
+
+fn a_login_kept_because_the_pool_account_could_not_be_read_is_warned_once(store: &dyn Store) {
+    let registry = store.handle();
+    let a = station(&registry, "a");
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("logged-in");
+    std::fs::create_dir_all(dir.join(".fake")).unwrap();
+    std::fs::write(dir.join(FILE), login_text("acct-a@0", PLANTED, NOW + 100.0)).unwrap();
+    add_login(
+        &a,
+        &reference(),
+        &dir,
+        &files(),
+        &[Recipient::named("a")],
+        NOW,
+    )
+    .unwrap();
+    // The pool account's own token is refused (no profile scope), at the start and later.
+    let reader = StandIn::new();
+    reader.answer.store(2, Ordering::SeqCst);
+    let home = root.path().join("home");
+    let mut run = RunLogin::materialize_read(&a, &reference(), &files(), &home, &reader).unwrap();
+    assert!(!run.take_unchecked_warning(), "nothing was kept yet");
+    std::fs::write(home.join(FILE), login_text("acct-b@1", "r-b", NOW + 200.0)).unwrap();
+    assert_eq!(
+        run.sync_read(&a, Some(1), NOW + 1.0, &reader).unwrap(),
+        Synced::Renewed(2),
+        "unchecked, as before"
+    );
+    assert!(run.take_unchecked_warning(), "warned for this home");
+    std::fs::write(home.join(FILE), login_text("acct-b@2", "r-b2", NOW + 300.0)).unwrap();
+    assert_eq!(
+        run.sync_read(&a, Some(2), NOW + 2.0, &reader).unwrap(),
+        Synced::Renewed(3)
+    );
+    assert!(!run.take_unchecked_warning(), "once per home");
+
+    // A kind the reader does not ask is no case for a warning.
+    let other =
+        RunLogin::materialize(&a, &reference(), &files(), &root.path().join("plain")).unwrap();
+    let mut other = other;
+    std::fs::write(
+        root.path().join("plain").join(FILE),
+        login_text("x@1", "r-x", NOW + 400.0),
+    )
+    .unwrap();
+    other.sync(&a, Some(3), NOW + 3.0).unwrap();
+    assert!(!other.take_unchecked_warning());
 }
 
 fn a_file_past_the_limit_or_a_link_is_no_login(store: &dyn Store) {

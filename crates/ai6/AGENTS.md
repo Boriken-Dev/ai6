@@ -5763,14 +5763,17 @@ pub const ADDRESS_CHANGED: &str; pub fn address_changed(account: &AccountRef) ->
 // Terminal::new(input: BufRead, out: Write, hide: fn() -> Hidden) .into_prompter(): says and opens-a-page to `out`, reads a form's answers a line per field from `input`, a sensitive field with echo off (`hide_echo()` on Unix) and answered in `secrets`, never `values`; a closed input is `login cancelled`.
 pub struct LoginFiles;   // ::read(home, files, largest) .write(home) .files() .get(file) .expires_at(); Debug shows paths; wiped on drop
 pub struct RunLogin { pub account, pub files, pub home, pub revision, pub started, .. }   // kept beside the home as <home>.login.json
-pub trait AccountReader: Send + Sync { fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, String>; }   // Ok(None): this kind cannot be asked, copies unchecked; Err: not kept
+pub trait AccountReader: Send + Sync { fn account_of(&self, login: &LoginFiles) -> Result<Option<String>, ReadFailure>; }   // Ok(None): this kind cannot be asked, copies unchecked; Err(Refused): the provider answered and refuses or names no account, the copy is not kept and the Registry's login is put back; Err(Unavailable): it could not answer now (network, timeout, 429, 5xx), the copy is neither kept nor replaced and a later look asks again
+pub enum ReadFailure { Refused(String), Unavailable(String) }   // the words name no token
+pub const READ_RETRY_SECONDS: f64; pub const DEFERRED_KEEP_SECONDS: f64;   // a look does not ask a provider again for 60 s after Unavailable; a finished Mission's home keeps a waiting copy up to 3600 s (then the Station warns and removes it)
 pub struct NoAccountReader;   // answers Ok(None)
+// RunLogin::take_unchecked_warning() -> bool (once per home: the pool account's own login could not be read, so copies are kept unchecked, and the Station warns naming the pool account); deferred_since() -> Option<f64> (kept beside the home across a restart)
 impl RunLogin { pub fn materialize(vault, account, files, home) -> Result<Self, LoginError>;
     pub fn materialize_read(vault, account, files, home, reader: &dyn AccountReader) -> Result<Self, LoginError>;   // notes who the login is
     pub fn sync_read(&mut self, vault, registry_revision: Option<u64>, now, reader: &dyn AccountReader) -> Result<Synced, LoginError>;
     pub fn recall(home) -> Option<Self>; pub fn remove(&self) -> io::Result<()>; pub fn harness_starts(&mut self);
     pub fn sync(&mut self, vault, registry_revision: Option<u64>, now) -> Result<Synced, LoginError>; }
-pub enum Synced { Unchanged, Renewed(u64), Rewritten(u64), Restored(u64, &'static str) }
+pub enum Synced { Unchanged, Renewed(u64), Rewritten(u64), Restored(u64, &'static str), Waiting { reason: &'static str, first: bool } }
 pub trait LoginRenewer: Send + Sync { fn renew(&self, account: &Account, home: &Path, timeout: Duration) -> RenewEnd;
     fn can_renew(&self, account: &Account) -> bool;   // default: the account names a renew_command
     fn sign_out(&self, account: &Account, home: &Path, timeout: Duration) -> RenewEnd; }
