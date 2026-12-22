@@ -4070,8 +4070,8 @@ pub trait AccountStore {
 // ai6::directorates::q::usage_standing: a person's ask that a Station read an account's usage now.
 pub fn request(registry: &dyn RegistryBackend, account: &AccountRef, by: &str, now: f64) -> io::Result<UsageRequest>;
     // a request no Station answered is kept as it is, so a burst of asks is one
-pub fn answer(registry: &dyn RegistryBackend, account: &AccountRef, asked_at: f64, done_at: f64, result: &str) -> io::Result<()>;
-    // only the request made at `asked_at`; control characters dropped, 300 characters kept
+pub fn answer(registry: &dyn RegistryBackend, account: &AccountRef, asked_at: f64, done_at: f64, result: &str, chars: Limit) -> io::Result<()>;
+    // only the request made at `asked_at`; control characters dropped, `chars` kept (`[accounts] usage_result_chars`, 300) and the count left out in `UsageRequest.truncated`
 ```
 
 `claim_account` reads the candidates, drops lapsed claims and any earlier claim of the same
@@ -5481,8 +5481,8 @@ pub fn sign_sealing_key(identity: &Identity, station: &str, public_key: &str) ->
 pub fn check_sealing_key(record: &StationSealingKey, fingerprint: Option<&str>) -> Result<(), ()>;
 // directorates/station::pairing (features `daemon` + `station-tls`): how two Stations come to pin each other. One TLS port, two ALPNs: `ai6-station/1` (strict: only an accepted certificate completes, the rest are recorded waiting; the Station answers `STATION_HELLO`, "ai6-station/1\n", and closes) and `coqui-pair/1` (admits a key-proven unknown certificate, carries only the pairing exchange).
 pub struct JoinLink { pub inviter: PeerId, pub secret: Option<[u8; 32]>, pub address: Option<String> }   // `ai6-join:sha256:HEX[/BASE32SECRET][@HOST:PORT]`: ::parse(text) Display; no secret = ask the inviter's operator (device flow); Debug hides the secret; the address is a hint, the id says who answers
-pub async fn join(&Identity, &TrustStore, &Policy, &JoinLink, address: &str, label: &str, show: impl FnOnce(&str)) -> Result<Joined, PairFailure>;   // pins the inviter before sending anything; `show` gets the device-flow code before the wait for the operator
-pub async fn join_with_pin(&Identity, &TrustStore, &Policy, address: &str, pin: &str) -> Result<Joined, PairFailure>;
+pub async fn join(&Identity, &TrustStore, &Policy, &JoinLink, address: &str, label: &str, show: impl FnOnce(&str), timeout: Duration) -> Result<Joined, PairFailure>;   // pins the inviter before sending anything; `show` gets the device-flow code before the wait for the operator
+pub async fn join_with_pin(&Identity, &TrustStore, &Policy, address: &str, pin: &str, timeout: Duration) -> Result<Joined, PairFailure>;   // `timeout` is `[peers] join_timeout` (15 minutes)
 pub async fn greet(&Identity, peer: &PeerId, &Policy, address: &str) -> Result<String, PairFailure>;   // an `ai6-station/1` connection pinned to `peer`; what the Station says
 pub struct Joined { pub peer: PeerId, pub mode: &'static str }   // PairFailure: Display, no secret in it
 pub struct PeerService;   // ::open(dir, Option<SocketAddr>, &Policy, &PeerLimits) -> Result<Option<Arc<Self>>, String> (None with no `listen`) .desk() -> PairingDesk .limits() -> PeerLimits .restarts() -> u64 .apply(&PeerLimits) -> Result<bool, String> .id() .listen() .serve(shutdown) / .serve_on(listener, shutdown); ServeConfig::peers(Arc<PeerService>) starts it with `ai6 serve` and mounts GET /internal/pairing, POST|DELETE /internal/pairing/pin, GET /internal/pairing/devices/{code}, POST /internal/pairing/devices/{code}/approve|deny
@@ -6607,7 +6607,7 @@ impl SessionChange { pub fn event(&self, kind: &str, text: Option<String>) -> Ag
 //   (default: none; a new method of the handler kind, so its floor hash moved: 313360543, rebuild every handler plugin). A session that is sent a
 //   command it cannot carry out refuses it with GUATIAO_ERR_UNSUPPORTED; it is never given to the model as
 //   words. After a `cleared` event `AgentSession::session_id` may answer a new id (Claude Code's `/clear`).
-// A subagent list is cut at MAX_SUBAGENTS (64) and each subagent's text at MAX_SUBAGENT_TEXT (2048 bytes); a report that
+// A subagent list is kept to `[ledger] subagents` (64) and each subagent's text to `[ledger] subagent_text_bytes` (2048) by `TurnFacts::bounded`, the count left out in `truncated`; a report that
 // arrives after its turn ended is dropped at the next prompt.
 // What a harness says of a turn: TURN_FACTS_EVENT "turn_facts" carries a TurnFacts as `data`, whole each time (a later one
 // replaces an earlier one). The Run ledger keeps the last on the line that ends the turn, in `_meta`
@@ -6621,7 +6621,8 @@ pub struct Subagent { pub agent_id: Option<String>, pub agent_type: Option<Strin
 pub struct Compaction { pub trigger: Option<String> }
 pub struct ModelSwitch { pub from: Option<String>, pub to: Option<String>, pub source: Option<String> }
 pub struct StopError { pub error: String, pub details: Option<String> }
-impl TurnFacts { pub fn from_meta(meta: &BTreeMap<String, serde_json::Value>) -> Self;  // keys as the harness gives them (`claude:subagents`)
+impl TurnFacts { pub fn from_meta(meta: &BTreeMap<String, serde_json::Value>) -> Self;  // keys as the harness gives them (`claude:subagents`); keeps all
+                 pub fn bounded(self, subagents: Limit, text_bytes: Limit) -> Self;  // cuts, and counts what it cut in `truncated` (tag `acp:ai6:truncated`)
                  pub fn is_empty(&self) -> bool;  pub fn event(&self) -> AgentEvent;
                  pub fn of(event: &AgentEvent) -> Option<Self>;  pub fn tags(&self) -> BTreeMap<String, serde_json::Value>; }
                                                      // Debug redacts the token
@@ -7974,6 +7975,7 @@ impl PluginPolicy {
     pub fn load(pins: Option<&Path>, default_pins: Option<&Path>, profile: Option<PluginProfile>)
         -> io::Result<Self>; // a named pin set must exist
     pub fn builder(pins: Option<PinSet>) -> PluginPolicyBuilder;  // Default builder: report, no pins
+    // PluginPolicy::station_limits(self, &StationLimits) -> Self: the scan's script and probe waits (`[accounts] script_operations`, `script_time`, `[transports] host_probe_wait`, `node_offers_wait`), read once at start
     pub fn scan(&self, paths: &[PathBuf]) -> Plugins;   // Plugins::scan(paths) is the default policy's
     pub fn profile(&self) -> PluginProfile;  pub fn pins(&self) -> &PinSet;
 }
