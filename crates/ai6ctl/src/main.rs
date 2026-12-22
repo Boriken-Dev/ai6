@@ -10,6 +10,8 @@ mod agent;
 mod attach;
 mod audit;
 mod compartments;
+mod describe;
+mod events;
 mod keys;
 mod ledger;
 mod liaison;
@@ -316,6 +318,13 @@ enum Command {
         #[command(subcommand)]
         command: Option<MissionsCommand>,
     },
+    /// Say what one Station, Operation, Sleeper, charge, Mission or Run is doing and why it is
+    /// not doing more: state, blocking reason, revisions, lease, last turn and start, verdict and
+    /// delivery, joined from what the gateway answers you may read.
+    Describe(describe::DescribeArgs),
+    /// Read an Operation's activity timeline, or what concerns one Station, Sleeper, charge,
+    /// Mission or Run in it, by cursor; `--follow` goes on as items arrive. Needs audit.read.
+    Events(events::EventsArgs),
     /// What a person may do with a Source item: queue follow-up work on one whose Mission was
     /// deleted.
     Sources {
@@ -2786,6 +2795,14 @@ async fn run() -> Result<(), String> {
         Command::Reviews { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             reviews::run(&client, &server, &token, command).await?;
+        }
+        Command::Describe(args) => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            describe::run(&client, &server, &token, args).await?;
+        }
+        Command::Events(args) => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            events::run(&client, &server, &token, args).await?;
         }
         Command::Sources { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;

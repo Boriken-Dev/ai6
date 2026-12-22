@@ -272,6 +272,20 @@ fn policy_path<'a>(operation: Option<&'a str>, tail: &[&'a str]) -> Vec<&'a str>
     path
 }
 
+/// Why a request to the gateway came to nothing, in words, and whether the gateway was only away:
+/// it could not be reached, or what stands before it said so (502, 503, 504). A read asked again
+/// may then succeed.
+pub(crate) struct Failed {
+    pub(crate) away: bool,
+    pub(crate) why: String,
+}
+
+impl From<Failed> for String {
+    fn from(failed: Failed) -> Self {
+        failed.why
+    }
+}
+
 /// Sends and reads a gateway route's typed bodies.
 pub(crate) async fn exchange_typed<T: serde::de::DeserializeOwned>(
     client: &Client,
@@ -306,6 +320,22 @@ pub(crate) async fn exchange_typed_or<T: serde::de::DeserializeOwned>(
         .map_err(|_| invalid.to_owned())
 }
 
+/// A typed read that says of a failure whether the gateway was only away.
+pub(crate) async fn read_typed<T: serde::de::DeserializeOwned>(
+    client: &Client,
+    token: &str,
+    url: Url,
+) -> Result<T, Failed> {
+    exchange_response(client, token, Method::GET, url, None, None::<&()>)
+        .await?
+        .json()
+        .await
+        .map_err(|error| Failed {
+            away: !error.is_decode(),
+            why: "Universal Exports sent an invalid reply".to_owned(),
+        })
+}
+
 /// Sends a request whose reply says nothing the command uses; a refusal is the gateway's reason.
 pub(crate) async fn exchange_unit(
     client: &Client,
@@ -314,9 +344,8 @@ pub(crate) async fn exchange_unit(
     url: Url,
     body: Option<&impl Serialize>,
 ) -> Result<(), String> {
-    exchange_response(client, token, method, url, None, body)
-        .await
-        .map(|_| ())
+    exchange_response(client, token, method, url, None, body).await?;
+    Ok(())
 }
 
 async fn exchange_response(
@@ -326,7 +355,7 @@ async fn exchange_response(
     url: Url,
     revision: Option<&str>,
     body: Option<&impl Serialize>,
-) -> Result<reqwest::Response, String> {
+) -> Result<reqwest::Response, Failed> {
     let mut request = client.request(method, url).bearer_auth(token);
     if let Some(revision) = revision {
         request = request.header("if-match", format!("\"{revision}\""));
@@ -334,10 +363,10 @@ async fn exchange_response(
     if let Some(body) = body {
         request = request.json(body);
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|error| crate::contact_failure(&error))?;
+    let response = request.send().await.map_err(|error| Failed {
+        away: true,
+        why: crate::contact_failure(&error),
+    })?;
     let status = response.status();
     if status.is_success() {
         return Ok(response);
@@ -353,7 +382,10 @@ async fn exchange_response(
         .unwrap_or_else(|_| Some(body.chars().take(200).collect()))
         .filter(|reason| !reason.trim().is_empty())
         .map_or_else(String::new, |reason| format!(": {}", plain(&reason)));
-    Err(format!("Universal Exports returned HTTP {status}{reason}"))
+    Err(Failed {
+        away: matches!(status.as_u16(), 502..=504),
+        why: format!("Universal Exports returned HTTP {status}{reason}"),
+    })
 }
 
 /// `items` with control characters replaced, joined with commas.
