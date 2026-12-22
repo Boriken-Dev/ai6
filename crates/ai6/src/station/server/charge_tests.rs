@@ -98,6 +98,10 @@ static SLOW: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// `failed` or a `limit` with the words a provider gave.
 static ENDINGS: Mutex<BTreeMap<String, AgentEvent>> = Mutex::new(BTreeMap::new());
 
+/// The event, by the charge's Run name, that the stand-in says once more after the end of its next
+/// turn, as Codex says a limit twice.
+static ECHOED_END: Mutex<BTreeMap<String, AgentEvent>> = Mutex::new(BTreeMap::new());
+
 /// What a turn of the stand-in `key` says before it ends: a line and `completed`, or `failed`.
 fn answer(key: &str, run: &str) -> [AgentEvent; 2] {
     if let Some(ending) = ENDINGS.lock().unwrap().get(key).cloned() {
@@ -434,6 +438,9 @@ impl AgentSession for ChargeRun {
             &self.environment,
             answer(&self.key, &self.run),
         ));
+        if let Some(again) = ECHOED_END.lock().unwrap().remove(&self.key) {
+            self.events.lock().unwrap().push_back(again);
+        }
         Ok(())
     }
 
@@ -1841,4 +1848,54 @@ async fn a_fresh_run_that_fills_the_window_too_fails_the_turn_once_and_does_not_
     assert_eq!(starts, 2, "one fresh Run, not a third");
     WINDOW_ALWAYS.lock().unwrap().remove(&key(tag));
     charges::close_all(&state).await;
+}
+
+/// A limit a harness reports twice ends its own turn only: the next turn on the same harness is
+/// read to its own end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_limit_said_twice_does_not_end_the_next_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "lt";
+    let state = station(root.path(), tag, "test", "", "");
+    let charge = key(tag);
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "the first turn", || turns(&state, tag) >= 1).await;
+    // The second turn ends on a limit, which the harness says once more after it.
+    let limit = event(
+        LIMIT_EVENT,
+        Some("You have hit your usage limit".to_owned()),
+    );
+    ENDINGS
+        .lock()
+        .unwrap()
+        .insert(charge.clone(), limit.clone());
+    ECHOED_END.lock().unwrap().insert(charge.clone(), limit);
+    control(&state, tag, "second");
+    tend_until(&state, "the limited turn", || turns(&state, tag) >= 2).await;
+    ENDINGS.lock().unwrap().remove(&charge);
+    control(&state, tag, "third");
+    tend_until(&state, "the turn after the limit", || {
+        turns(&state, tag) >= 3
+    })
+    .await;
+    let kept = record(&state, tag);
+    charges::close_all(&state).await;
+    let ends: Vec<&str> = kept
+        .logbook
+        .iter()
+        .filter(|entry| entry.kind == "turn")
+        .map(|entry| entry.text.as_str())
+        .collect();
+    assert!(ends[1].contains("the turn ended limit"), "{ends:?}");
+    assert!(ends[2].contains("the turn ended completed"), "{ends:?}");
+    assert_eq!(kept.failed_turns, 0, "{ends:?}");
+    assert_eq!(
+        calls(&charge)
+            .iter()
+            .filter(|call| call.how == "start")
+            .count(),
+        1,
+        "all three on one harness"
+    );
 }

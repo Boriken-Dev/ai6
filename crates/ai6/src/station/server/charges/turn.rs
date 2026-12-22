@@ -799,6 +799,26 @@ struct Read {
     first_tool_error: String,
 }
 
+/// Takes what a kept harness still had to say of the turn before, so that none of it is read as the
+/// next turn's: a harness may report one end twice (Codex says a limit as an error and again as the
+/// turn's own end). `false` when what is left says the harness itself is gone.
+fn settled(harness: &Harnessed) -> bool {
+    loop {
+        match harness.run.next_event(0) {
+            Ok(None) => return true,
+            Ok(Some(event)) if event.kind == FAILED_EVENT => return false,
+            Ok(Some(event)) => {
+                if let Some(spend) = spend_of(&event)
+                    && let Ok(mut tracker) = harness.usage.lock()
+                {
+                    tracker.observe(spend);
+                }
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
 /// Reads `run` until its turn ends, interrupting it past `timeout`.
 fn read_turn(
     state: &DaemonState,
@@ -1102,6 +1122,9 @@ fn take_unmasked(
             }
             Err(why) => return Outcome::refused(why),
         }
+    }
+    if harness.as_ref().is_some_and(|kept| !settled(kept)) {
+        close_harness(harness.take());
     }
     let mut opened = None;
     let mode = state.station.limits().harness.compaction;
