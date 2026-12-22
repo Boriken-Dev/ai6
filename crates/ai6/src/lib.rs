@@ -105,10 +105,10 @@ pub use directorates::m::compartments::{
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use directorates::m::config::SqlProvider;
 pub use directorates::m::config::{
-    ConfigDefinitions, ConfigLimits, ConfigProvider, ConfigRecord, ConfigRevision, ConfigScope,
-    ConfigSnapshot, ConfigStatus, FileProvider, MemoryProvider, ProviderConfig, RefusedRecord,
-    RegistryRecord, Settings, SignInPolicyProvider, SignInProvider, StationRuntime, StoredRecord,
-    UnexPasskey, UnexRecord,
+    Acting, ConfigDefinitions, ConfigLimits, ConfigProvider, ConfigRecord, ConfigRevision,
+    ConfigScope, ConfigShow, ConfigSnapshot, ConfigStatus, ConfigVersion, FileProvider,
+    MemoryProvider, ProviderConfig, RefusedRecord, RegistryRecord, Settings, SignInPolicyProvider,
+    SignInProvider, StationRuntime, StoredRecord, UnexPasskey, UnexRecord, acting_as,
 };
 pub use directorates::m::cover::{Cover, CoverError, Covers};
 pub use directorates::m::harness::{

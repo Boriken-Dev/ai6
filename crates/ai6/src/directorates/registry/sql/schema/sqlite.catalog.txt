@@ -126,6 +126,13 @@ column ai6_config_fragment definition TEXT 1 0
 column ai6_config_fragment key TEXT 1 2 
 column ai6_config_fragment revision INTEGER 1 0 
 column ai6_config_fragment scope TEXT 1 1 ''
+column ai6_config_history definition TEXT 1 0 
+column ai6_config_history key TEXT 1 3 
+column ai6_config_history person TEXT 1 0 ''
+column ai6_config_history record TEXT 1 1 
+column ai6_config_history revision INTEGER 1 4 
+column ai6_config_history scope TEXT 1 2 ''
+column ai6_config_history written_at REAL 1 0 
 column ai6_config_loadout definition TEXT 1 0 
 column ai6_config_loadout key TEXT 1 2 
 column ai6_config_loadout revision INTEGER 1 0 
@@ -453,6 +460,7 @@ index sqlite_autoindex_ai6_config_charge_1 ai6_config_charge
 index sqlite_autoindex_ai6_config_compartment_1 ai6_config_compartment 
 index sqlite_autoindex_ai6_config_cover_1 ai6_config_cover 
 index sqlite_autoindex_ai6_config_fragment_1 ai6_config_fragment 
+index sqlite_autoindex_ai6_config_history_1 ai6_config_history 
 index sqlite_autoindex_ai6_config_loadout_1 ai6_config_loadout 
 index sqlite_autoindex_ai6_config_mcp_1 ai6_config_mcp 
 index sqlite_autoindex_ai6_config_operation_1 ai6_config_operation 

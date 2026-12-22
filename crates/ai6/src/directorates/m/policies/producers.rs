@@ -342,6 +342,8 @@ pub(super) fn sweep_all(policy: &Judges) {
             "liaison.proof_wait",
             "liaison.page",
             "liaison.max_page",
+            // How many definitions the store keeps bounds nothing a person sends.
+            "text.roster_history",
         ],
         view: PhantomData,
     }

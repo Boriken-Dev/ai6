@@ -6,9 +6,9 @@ use std::fmt;
 use std::io;
 
 use super::{
-    ConfigDefinitions, ConfigProvider, ConfigRecord, ConfigRevision, ConfigScope, ConfigSnapshot,
-    Layer, RENAMED_TABLES, StoredRecord, assemble, assemble_loading, check_placement, conflict,
-    merged,
+    ConfigDefinitions, ConfigProvider, ConfigRecord, ConfigRevision, ConfigScope, ConfigShow,
+    ConfigSnapshot, ConfigVersion, Layer, RENAMED_TABLES, StoredRecord, assemble, assemble_loading,
+    check_placement, conflict, merged,
 };
 use crate::directorates::m::roster::{RosterError, RosterErrorKind, error, error_of};
 use crate::directorates::registry::sql::SqlOptions;
@@ -138,6 +138,107 @@ fn failed(reason: io::Error) -> RosterError {
 /// own. The database can be the Registry's.
 pub struct SqlProvider {
     db: std::sync::Arc<Database>,
+    history: std::sync::Mutex<Option<History>>,
+}
+
+/// How many definitions of a record are kept, and how each is shown.
+#[derive(Clone)]
+struct History {
+    keep: usize,
+    show: ConfigShow,
+}
+
+/// What `table`'s row of `scope` and `key` holds now, as text, with the revision it was stored at.
+fn live_row(
+    tx: &mut Tx<'_>,
+    record: ConfigRecord,
+    scope: &str,
+    key: &str,
+) -> io::Result<Option<(String, i64)>> {
+    let sql = format!(
+        "SELECT definition, revision FROM {} WHERE scope = $1 AND key = $2",
+        table(record)
+    );
+    tx.query_opt(&sql, &[scope.into(), key.into()])?
+        .map(|row| Ok((row.text(0)?, row.int(1)?)))
+        .transpose()
+}
+
+/// Keeps what a write is about to do to a record in its history: the definition the record
+/// holds now, when none is kept yet, and `new`, unless it is what was kept last. The oldest
+/// beyond `history.keep` go. Called before the live row is written, in the write's transaction.
+fn archive(
+    tx: &mut Tx<'_>,
+    history: &History,
+    (record, scope, key): (ConfigRecord, &str, &str),
+    new: Option<&StoredRecord>,
+    (revision, actor): (i64, &str),
+) -> io::Result<()> {
+    if history.keep == 0 {
+        return Ok(());
+    }
+    let name = record.name();
+    let latest = tx.query_opt(
+        "SELECT definition FROM ai6_config_history WHERE record = $1 AND scope = $2 AND key = $3 \
+         ORDER BY revision DESC LIMIT 1",
+        &[name.into(), scope.into(), key.into()],
+    )?;
+    let shown = |text: &str| -> Option<String> {
+        let mut definition = StoredRecord::from_text(text).ok()?;
+        (history.show)(record, &mut definition);
+        Some(definition.text())
+    };
+    let insert = |tx: &mut Tx<'_>, text: String, (at_revision, at, person): (i64, f64, &str)| {
+        tx.execute(
+            "INSERT INTO ai6_config_history \
+             (record, scope, key, revision, written_at, person, definition) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (record, scope, key, revision) DO NOTHING",
+            &[
+                name.into(),
+                scope.into(),
+                key.into(),
+                at_revision.into(),
+                at.into(),
+                person.into(),
+                text.into(),
+            ],
+        )
+    };
+    let mut newest = latest.map(|row| row.text(0)).transpose()?;
+    if newest.is_none()
+        && let Some((text, held_at)) = live_row(tx, record, scope, key)?
+        && let Some(text) = shown(&text)
+    {
+        insert(tx, text.clone(), (held_at, 0.0, ""))?;
+        newest = Some(text);
+    }
+    if let Some(new) = new {
+        let mut definition = new.clone();
+        (history.show)(record, &mut definition);
+        let text = definition.text();
+        if newest.as_deref() != Some(text.as_str()) {
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0.0, |since| since.as_secs_f64());
+            insert(tx, text, (revision, at, actor))?;
+        }
+    }
+    let keep = i64::try_from(history.keep).unwrap_or(i64::MAX);
+    tx.execute(
+        "DELETE FROM ai6_config_history WHERE record = $1 AND scope = $2 AND key = $3 AND revision NOT IN \
+         (SELECT revision FROM ai6_config_history WHERE record = $4 AND scope = $5 AND key = $6 \
+          ORDER BY revision DESC LIMIT $7)",
+        &[
+            name.into(),
+            scope.into(),
+            key.into(),
+            name.into(),
+            scope.into(),
+            key.into(),
+            keep.into(),
+        ],
+    )?;
+    Ok(())
 }
 
 impl fmt::Debug for SqlProvider {
@@ -170,11 +271,20 @@ impl SqlOptions {
     pub fn open_sql_config(&self, location: &str) -> io::Result<SqlProvider> {
         Ok(SqlProvider {
             db: self.databases_of().open(location, self)?,
+            history: std::sync::Mutex::new(None),
         })
     }
 }
 
 impl SqlProvider {
+    /// The history the gateway asked to be kept, when it did.
+    fn history_now(&self) -> Option<History> {
+        self.history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// The database this roster is kept in.
     #[cfg(test)]
     pub(crate) fn database(&self) -> std::sync::Arc<Database> {
@@ -263,6 +373,7 @@ impl SqlProvider {
             check_placement(*record, scope, key, &SOURCE)?;
         }
         let scope_text = scope.as_text();
+        let (history, actor) = (self.history_now(), super::actor());
         self.change_or_check(scope, keep, move |tx, revision| {
             for (record, key, want) in expected {
                 let stored = family(tx, *record)?
@@ -277,6 +388,15 @@ impl SqlProvider {
             }
             let mut changed = false;
             for (record, key, definition) in records {
+                if keep && let Some(history) = &history {
+                    archive(
+                        tx,
+                        history,
+                        (*record, &scope_text, key),
+                        Some(definition),
+                        (revision, &actor),
+                    )?;
+                }
                 let sql = format!(
                     "INSERT INTO {} (scope, key, definition, revision) VALUES ($1, $2, $3, $4) \
                      ON CONFLICT (scope, key) DO UPDATE SET definition = excluded.definition, \
@@ -390,7 +510,18 @@ impl ConfigProvider for SqlProvider {
             table(record)
         );
         let scope_text = scope.as_text();
+        let (history, actor) = (self.history_now(), super::actor());
+        let kept = definition.clone();
         self.change(scope, move |tx, revision| {
+            if let Some(history) = &history {
+                archive(
+                    tx,
+                    history,
+                    (record, &scope_text, key),
+                    Some(&kept),
+                    (revision, &actor),
+                )?;
+            }
             Ok(tx.execute(
                 &sql,
                 &[scope_text.into(), key.into(), text.into(), revision.into()],
@@ -424,6 +555,8 @@ impl ConfigProvider for SqlProvider {
             table(record)
         );
         let scope_text = scope.as_text();
+        let (history, actor) = (self.history_now(), super::actor());
+        let kept = definition.clone();
         self.change(scope, move |tx, revision| {
             let stored = family(tx, record)?
                 .into_iter()
@@ -433,6 +566,15 @@ impl ConfigProvider for SqlProvider {
                 .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason))?;
             if stored.as_ref() != expected {
                 return Err(io::Error::new(io::ErrorKind::AlreadyExists, "changed"));
+            }
+            if let Some(history) = &history {
+                archive(
+                    tx,
+                    history,
+                    (record, &scope_text, key),
+                    Some(&kept),
+                    (revision, &actor),
+                )?;
             }
             Ok(tx.execute(
                 &sql,
@@ -465,9 +607,60 @@ impl ConfigProvider for SqlProvider {
             table(record)
         );
         let scope_text = scope.as_text();
-        self.change(scope, move |tx, _| {
+        let (history, actor) = (self.history_now(), super::actor());
+        self.change(scope, move |tx, revision| {
+            if let Some(history) = &history {
+                archive(
+                    tx,
+                    history,
+                    (record, &scope_text, key),
+                    None,
+                    (revision, &actor),
+                )?;
+            }
             Ok(tx.execute(&sql, &[scope_text.into(), key.into()])? > 0)
         })
+    }
+
+    fn keep_history(&self, keep: usize, show: ConfigShow) {
+        *self
+            .history
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(History { keep, show });
+    }
+
+    fn versions(
+        &self,
+        record: ConfigRecord,
+        scope: &ConfigScope,
+        key: &str,
+    ) -> Result<Vec<ConfigVersion>, RosterError> {
+        let (name, scope_text, key_text) = (record.name(), scope.as_text(), key.to_owned());
+        self.db
+            .read(move |tx| {
+                tx.query(
+                    "SELECT revision, written_at, person, definition FROM ai6_config_history 
+                     WHERE record = $1 AND scope = $2 AND key = $3 ORDER BY revision DESC",
+                    &[name.into(), scope_text.into(), key_text.clone().into()],
+                )?
+                .into_iter()
+                .map(|row| {
+                    let definition = StoredRecord::from_text(&row.text(3)?)
+                        .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason))?;
+                    Ok(ConfigVersion::new(
+                        record,
+                        &key_text,
+                        (
+                            u64::try_from(row.int(0)?).unwrap_or(0),
+                            row.real(1)? as i64,
+                            &row.text(2)?,
+                        ),
+                        definition,
+                    ))
+                })
+                .collect::<io::Result<Vec<_>>>()
+            })
+            .map_err(failed)
     }
     /// Stores every record in one transaction, checked once at the end.
     fn put_all(
@@ -1740,5 +1933,107 @@ mod tests {
     #[test]
     fn sql_rows_of_every_family_have_the_recorded_digests_on_every_database() {
         run(rows_of_every_family_are_the_layer_with_the_recorded_digests);
+    }
+
+    /// The last definitions of a record are kept, oldest dropped, each shown through the hook; a
+    /// record that held a definition before versions were kept has it kept first; and a database
+    /// made before the table existed opens, and gains it.
+    fn a_history_keeps_the_last_definitions_and_an_older_database_gains_its_table(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        let role = |purpose: &str| json!({"purpose": purpose, "policy": "Report."});
+        provider
+            .put(
+                ConfigRecord::Role,
+                &ConfigScope::Global,
+                "r",
+                &role("before"),
+            )
+            .unwrap();
+        // From now on, three are kept, and a secret is not among them.
+        provider.keep_history(
+            3,
+            std::sync::Arc::new(|_record: ConfigRecord, definition: &mut StoredRecord| {
+                definition.insert("policy", "<redacted>");
+            }),
+        );
+        let _acting = crate::directorates::m::config::acting_as("someone");
+        for round in 0..4 {
+            provider
+                .put(
+                    ConfigRecord::Role,
+                    &ConfigScope::Global,
+                    "r",
+                    &role(&format!("round {round}")),
+                )
+                .unwrap();
+        }
+        let kept = provider
+            .versions(ConfigRecord::Role, &ConfigScope::Global, "r")
+            .unwrap();
+        let purposes: Vec<_> = kept
+            .iter()
+            .map(|version| version.definition.get_str("purpose").unwrap().to_owned())
+            .collect();
+        assert_eq!(
+            purposes,
+            ["round 3", "round 2", "round 1"],
+            "the last three"
+        );
+        assert!(kept.iter().all(|version| version.person == "someone"
+            && version.definition.get_str("policy") == Some("<redacted>")));
+        assert!(kept[0].revision > kept[1].revision);
+
+        // A record first written before any version was kept has that definition kept first.
+        provider
+            .put(
+                ConfigRecord::Role,
+                &ConfigScope::Global,
+                "old",
+                &role("one"),
+            )
+            .unwrap();
+        let none = provider
+            .versions(ConfigRecord::Role, &ConfigScope::Global, "old")
+            .unwrap();
+        assert_eq!(none.len(), 1, "the new definition");
+        provider
+            .remove(ConfigRecord::Role, &ConfigScope::Global, "old")
+            .unwrap();
+        assert_eq!(
+            provider
+                .versions(ConfigRecord::Role, &ConfigScope::Global, "old")
+                .unwrap()
+                .len(),
+            1,
+            "a removal keeps what the record held"
+        );
+
+        // An older database has no such table: opening it makes one and loses nothing.
+        provider
+            .db
+            .write(Clock::Config, |tx, _| {
+                tx.execute("DROP TABLE ai6_config_history", &[])
+            })
+            .unwrap();
+        let reopened = SqlProvider::open(location).unwrap();
+        assert!(
+            reopened
+                .versions(ConfigRecord::Role, &ConfigScope::Global, "r")
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            reopened
+                .definitions(ConfigRecord::Role, &ConfigScope::Global)
+                .unwrap()
+                .records
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_sql_history_keeps_the_last_definitions_and_an_older_database_gains_its_table() {
+        run(a_history_keeps_the_last_definitions_and_an_older_database_gains_its_table);
     }
 }

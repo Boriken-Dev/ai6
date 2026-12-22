@@ -531,6 +531,21 @@ CREATE TABLE IF NOT EXISTS ai6_config_policies (
     PRIMARY KEY (scope, key)
 );
 
+-- The last definitions of each configuration record, newest by revision: what a record was before
+-- a change replaced it. revision is the clock's at the write (0: held before versions were kept),
+-- written_at Unix seconds (0: unknown), person who wrote it. definition is the record's JSON as
+-- a read of it shows it, a credential as <redacted>.
+CREATE TABLE IF NOT EXISTS ai6_config_history (
+    record TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT '',
+    key TEXT NOT NULL,
+    revision BIGINT NOT NULL,
+    written_at DOUBLE PRECISION NOT NULL,
+    person TEXT NOT NULL DEFAULT '',
+    definition TEXT NOT NULL,
+    PRIMARY KEY (record, scope, key, revision)
+);
+
 -- A Mission's reviews, one JSON record per gate, written over the revision it read.
 CREATE TABLE IF NOT EXISTS ai6_mission_reviews (
     mission_id TEXT NOT NULL,

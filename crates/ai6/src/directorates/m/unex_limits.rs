@@ -710,6 +710,12 @@ pub struct TextLimits {
     #[map(default = TextLimits::default().roster_key_bytes)]
     #[builder(rank = "descending")]
     pub roster_key_bytes: Limit,
+    /// How many definitions of a roster record the store keeps for `ai6ctl history` and `restore`: the
+    /// last ones, each with its revision, time and person; `0` keeps none.
+    #[schema(title = "Definitions kept of a roster record")]
+    #[map(default = TextLimits::default().roster_history)]
+    #[builder(rank = "descending")]
+    pub roster_history: Limit,
     /// Bytes of a role name, an Operation ID or an account name in the access and account routes.
     #[schema(title = "Longest role, Operation or account name", format = "bytes")]
     #[map(default = TextLimits::default().access_name_bytes)]
@@ -754,6 +760,7 @@ impl Default for TextLimits {
             roster_target_bytes: Limit::at(512),
             attention_cause_bytes: Limit::at(160),
             roster_key_bytes: Limit::at(128),
+            roster_history: Limit::at(10),
             access_name_bytes: Limit::at(128),
             mission_title_chars: Limit::at(512),
             mission_prompt_bytes: Limit::at(64 * KIB),

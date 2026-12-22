@@ -1755,6 +1755,98 @@ pub trait ConfigProvider: Send + Sync {
     fn scopes(&self) -> Result<Vec<ConfigScope>, RosterError> {
         Ok(vec![ConfigScope::Global])
     }
+
+    /// Has the provider keep the last `keep` definitions of each record it stores from now on
+    /// (`0`: none), each as `show` makes it: a record as a read of it shows it, a credential as
+    /// `<redacted>`, so no version holds a secret the live record has since lost. The default
+    /// keeps none.
+    fn keep_history(&self, keep: usize, show: ConfigShow) {
+        let _ = (keep, show);
+    }
+
+    /// The versions kept of one record, newest first.
+    ///
+    /// # Errors
+    ///
+    /// [`RosterErrorKind::ReadOnly`] from a provider that keeps none (the default).
+    fn versions(
+        &self,
+        record: ConfigRecord,
+        scope: &ConfigScope,
+        key: &str,
+    ) -> Result<Vec<ConfigVersion>, RosterError> {
+        let _ = (record, scope, key);
+        Err(read_only())
+    }
+}
+
+/// How a record is shown in the history a provider keeps: it changes the definition in place.
+pub type ConfigShow = std::sync::Arc<dyn Fn(ConfigRecord, &mut StoredRecord) + Send + Sync>;
+
+thread_local! {
+    static ACTOR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Who the writes this thread makes while the guard lives are made for, as the history a
+/// provider keeps names them.
+#[must_use = "the person is named only while the guard lives"]
+#[derive(Debug)]
+pub struct Acting(String);
+
+/// Names `person` as the writer of what this thread stores until the guard is dropped.
+pub fn acting_as(person: &str) -> Acting {
+    Acting(ACTOR.with(|actor| actor.replace(person.to_owned())))
+}
+
+impl Drop for Acting {
+    fn drop(&mut self) {
+        ACTOR.with(|actor| actor.replace(std::mem::take(&mut self.0)));
+    }
+}
+
+/// Who the writes of this thread are for now: empty when none is named.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+pub(crate) fn actor() -> String {
+    ACTOR.with(|actor| actor.borrow().clone())
+}
+
+/// One definition of a record a provider kept: what [`ConfigProvider::versions`] returns.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigVersion {
+    /// The family.
+    pub record: ConfigRecord,
+    /// The record's key.
+    pub key: String,
+    /// The configuration revision it was stored at; `0` for the definition a record held before
+    /// versions were kept.
+    pub revision: u64,
+    /// When it was stored, in Unix seconds; `0` when that is not known.
+    pub at: i64,
+    /// Who stored it; empty when not known.
+    pub person: String,
+    /// The definition as a read of the record shows it: a credential is `<redacted>`, as in
+    /// the live record's own answer.
+    pub definition: StoredRecord,
+}
+
+impl ConfigVersion {
+    /// A version of `record` `key`.
+    pub fn new(
+        record: ConfigRecord,
+        key: &str,
+        (revision, at, person): (u64, i64, &str),
+        definition: StoredRecord,
+    ) -> Self {
+        Self {
+            record,
+            key: key.to_owned(),
+            revision,
+            at,
+            person: person.to_owned(),
+            definition,
+        }
+    }
 }
 
 /// One record that names another, as [`references_to`] finds it.
