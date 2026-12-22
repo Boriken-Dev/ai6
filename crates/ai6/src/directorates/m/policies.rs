@@ -2025,6 +2025,7 @@ impl EffectivePolicy {
         self.judge_section("unex", &record)
     }
 
+    #[cfg_attr(not(any(test, feature = "daemon")), allow(dead_code))]
     pub(crate) fn judge_operation(&self, keys: &views::OperationKeys) -> Result<Findings, String> {
         self.judge_section("operation", keys)
     }
@@ -2032,6 +2033,7 @@ impl EffectivePolicy {
     /// Whether this policy accepts the Operation's setting `key` as `keys` has it. A setting that
     /// cannot be judged is not accepted: the Station does not act on a choice it cannot compare
     /// with the profile the person chose.
+    #[cfg_attr(not(any(test, feature = "daemon")), allow(dead_code))]
     pub(crate) fn accepts_operation(&self, keys: &views::OperationKeys, key: &str) -> bool {
         self.judge_operation(keys)
             .is_ok_and(|findings| findings.found.iter().all(|found| found.key != key))
@@ -2546,6 +2548,7 @@ mod tests;
 mod producers;
 
 pub use facts::{SealingFacts, StationFacts};
+#[cfg(any(test, feature = "daemon"))]
 pub(crate) use views::OperationKeys;
 #[cfg(test)]
 pub(crate) use views::ReviewKeys;
