@@ -4,6 +4,9 @@
 //! The tools exist only on an endpoint whose Station opened its [`IssueDesk`]. Every `issue`
 //! argument is `TRACKER:ITEM` and must be an active link of the caller's own Mission; the desk
 //! answers anything else "not linked to this Mission".
+//!
+//! `repo_ref` is the one read here that names no issue: it reads a ref of the Run's own
+//! Operation's repository, as a read tool listed with the others (a `desk` Agent has it too).
 
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
@@ -12,11 +15,13 @@ use serde::{Deserialize, Serialize};
 
 use super::CableTools;
 use crate::station::server::issues::{Caller, IssueDesk, NewIssue, UpdateRequest};
+use crate::station::source_reads::RefCheck;
 
 /// The tools a Run whose Mission is linked to no issue is not shown: each acts on a linked
 /// issue, or files one, and the Mission has none to start from.
-pub(super) const NAMES: [&str; 9] = [
+pub(super) const NAMES: [&str; 10] = [
     "issues",
+    "repo_ref",
     "issue_read",
     "issue_comment",
     "issue_request_info",
@@ -31,6 +36,20 @@ pub(super) const NAMES: [&str; 9] = [
 struct IssueArgs {
     /// The linked issue, as `issues` lists it: `TRACKER:ITEM`.
     issue: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct RefArgs {
+    /// The Operation whose repository is asked: yours, which is the default. Another's is refused.
+    #[serde(default)]
+    operation: Option<String>,
+    /// The ref by name: a branch (`main`), a tag (`v1.2`), or a pull or merge request head
+    /// (`pull/12`, `merge-requests/12`). Never a URL, a remote or a path.
+    #[serde(rename = "ref")]
+    reference: String,
+    /// An object ID, or its first 7 to 64 hex digits, to compare the ref with.
+    #[serde(default)]
+    expect: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -222,6 +241,24 @@ impl CableTools {
     )]
     async fn issues(&self) -> String {
         self.with_issues(|desk, caller| desk.issues(caller)).await
+    }
+
+    /// What a ref of the Operation's repository points at.
+    #[tool(
+        description = "Read what one ref of your Operation's repository points at, read-only: a branch, a tag or a pull or merge request head, by name (never a URL or a remote). Answers its object_id (a tag's is the commit it names) and observed_at, and with expect whether the object_id starts with it. A ref it cannot read or does not find is refused with the reason, never matches: false. The Station reads it with its own credentials and shows none."
+    )]
+    async fn repo_ref(&self, Parameters(args): Parameters<RefArgs>) -> String {
+        self.with_issues(move |desk, caller| {
+            desk.repo_ref(
+                caller,
+                RefCheck {
+                    operation: args.operation.unwrap_or_default(),
+                    name: args.reference,
+                    expect: args.expect,
+                },
+            )
+        })
+        .await
     }
 
     /// One linked issue, with the replies stored for it.

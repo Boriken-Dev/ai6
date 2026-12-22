@@ -31,7 +31,7 @@ pub(crate) fn within<T: Send + 'static>(
 
 /// A ref or branch name safe to hand to `git` as an argument: it names a branch and cannot be
 /// taken for an option or a revision expression.
-fn is_ref_name(name: &str) -> bool {
+pub(crate) fn is_ref_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
         && !name.contains("..")
@@ -96,6 +96,58 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default().trim()
 }
 
+/// `text` with the user name and password of any address in it taken out, so that what a remote
+/// said of a failure never carries a credential.
+pub(crate) fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("://") {
+        let (head, tail) = rest.split_at(at + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
+            .unwrap_or(tail.len());
+        let authority_end = tail[..end].find('/').unwrap_or(end);
+        // The user information ends at the last `@` before the path.
+        let skip = tail[..authority_end].rfind('@').map_or(0, |at| at + 1);
+        rest = &tail[skip..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// What `origin` of the repository at `repo` lists for `refs`: each ref's object ID and full
+/// name, only the names asked for exactly. Empty when the remote answered and has none of them.
+pub(crate) fn remote_refs(
+    repo: &Path,
+    refs: &[String],
+    timeout: Duration,
+) -> Result<Vec<(String, String)>, String> {
+    if let Some(bad) = refs.iter().find(|name| !is_ref_name(name)) {
+        return Err(format!("{bad:?} is not a ref name"));
+    }
+    let mut args = vec!["ls-remote", "origin"];
+    args.extend(refs.iter().map(String::as_str));
+    let run = git(repo, &args, timeout)?;
+    if run.code != Some(0) {
+        return Err(redact(&format!("git ls-remote: {}", first_line(&run.err))));
+    }
+    Ok(run
+        .out
+        .lines()
+        .filter_map(|line| {
+            let (object, name) = line.split_once(char::is_whitespace)?;
+            let name = name.trim();
+            let asked = refs.iter().any(|wanted| {
+                name == wanted
+                    // An annotated tag is listed again with what it points at.
+                    || name.strip_suffix("^{}") == Some(wanted.as_str())
+            });
+            asked.then(|| (object.to_owned(), name.to_owned()))
+        })
+        .collect())
+}
+
 /// The commit `branch` points to on `origin` of the repository at `repo`: `Ok(None)` when the
 /// remote has no such branch.
 fn remote_tip(repo: &Path, branch: &str, timeout: Duration) -> Result<Option<String>, String> {
@@ -103,22 +155,11 @@ fn remote_tip(repo: &Path, branch: &str, timeout: Duration) -> Result<Option<Str
         return Err(format!("{branch:?} is not a branch name"));
     }
     let reference = format!("refs/heads/{branch}");
-    let run = git(
-        repo,
-        &["ls-remote", "--exit-code", "--heads", "origin", &reference],
-        timeout,
-    )?;
-    match run.code {
-        Some(0) => Ok(run
-            .out
-            .split_whitespace()
-            .next()
-            .map(str::to_owned)
-            .or(Some(String::new()))),
-        // `--exit-code` answers 2 for a remote that answered and has no such ref.
-        Some(2) => Ok(None),
-        _ => Err(format!("git ls-remote: {}", first_line(&run.err))),
-    }
+    let found = remote_refs(repo, std::slice::from_ref(&reference), timeout)?;
+    Ok(found
+        .into_iter()
+        .find(|(_, name)| *name == reference)
+        .map(|(object, _)| object))
 }
 
 /// A branch on the remote.
@@ -355,6 +396,32 @@ mod tests {
     use super::*;
 
     const WAIT: Duration = Duration::from_secs(20);
+
+    #[test]
+    fn what_a_remote_says_of_a_failure_holds_no_user_or_password() {
+        for (said, kept) in [
+            (
+                "fatal: unable to access 'https://user:s3cret@host.example/x.git/': nope",
+                "'https://host.example/x.git/': nope",
+            ),
+            (
+                "fatal: https://token@host/x and ssh://git:pw@h:22/y",
+                "https://host/x and ssh://h:22/y",
+            ),
+            (
+                "no address here, user@host stays",
+                "no address here, user@host stays",
+            ),
+            ("https://host/path@kept", "https://host/path@kept"),
+        ] {
+            let redacted = redact(said);
+            assert!(
+                !redacted.contains("s3cret") && !redacted.contains("pw@"),
+                "{redacted}"
+            );
+            assert!(redacted.contains(kept), "{redacted}");
+        }
+    }
 
     fn run(dir: &Path, args: &[&str]) {
         let output = Command::new("git")
