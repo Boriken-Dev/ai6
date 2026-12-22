@@ -169,25 +169,49 @@ pub fn missing_command(
     }
 }
 
-/// A program a harness starts from beside its own executable, which is not there.
+/// A file a harness needs from its own installation, which is not there: a program it starts from
+/// beside its executable, or a file of the package the executable belongs to.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MissingCompanion {
     /// The harness executable as found, with links followed: the directory a harness looks in.
     pub program: PathBuf,
-    /// Where the companion is looked for.
+    /// Where the file is looked for.
     pub expected: PathBuf,
+    /// Whether it is looked for in the executable's own directory; otherwise elsewhere in its
+    /// installation.
+    pub beside: bool,
 }
 
 impl std::fmt::Display for MissingCompanion {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{} needs {} beside it, and there is no such file",
+            "{} needs {} {}, and there is no such file",
             path_text(&self.program),
-            path_text(&self.expected)
+            path_text(&self.expected),
+            if self.beside {
+                "beside it"
+            } else {
+                "in its installation"
+            }
         )
     }
+}
+
+/// The executable `program` resolves to with `environment`, links followed: where it is looked
+/// for on the environment's own `PATH`, or with none where a process given no `PATH` looks. `None`
+/// when it cannot be seen from here (a bare name not on that `PATH`, which another host may hold).
+pub fn resolve_program(program: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+    let found = match variable(environment, "PATH") {
+        Some(_) => find_program(program, environment),
+        None => {
+            let mut searched = environment.clone();
+            searched.insert("PATH".to_owned(), NO_PATH_SEARCH.to_owned());
+            find_program(program, &searched)
+        }
+    }?;
+    Some(canonical(&found))
 }
 
 /// Whether `companion` sits beside the executable `program` resolves to with `environment`, as a
@@ -199,22 +223,30 @@ pub fn missing_companion(
     companion: &str,
     environment: &BTreeMap<String, String>,
 ) -> Option<MissingCompanion> {
-    let found = match variable(environment, "PATH") {
-        Some(_) => find_program(program, environment),
-        None => {
-            let mut searched = environment.clone();
-            searched.insert("PATH".to_owned(), NO_PATH_SEARCH.to_owned());
-            find_program(program, &searched)
-        }
-    }?;
-    let found = canonical(&found);
+    let found = resolve_program(program, environment)?;
     let dir = found.parent()?;
     let named = format!("{companion}{}", std::env::consts::EXE_SUFFIX);
     let expected = dir.join(&named);
     (!expected.is_file() && !dir.join(companion).is_file()).then_some(MissingCompanion {
         program: found,
         expected,
+        beside: true,
     })
+}
+
+/// The files of `files` (paths, as the handler's `companion_files` names them for the executable
+/// `program`, which is as [`resolve_program`] found it) that are not there.
+pub fn missing_files(program: &Path, files: &[String]) -> Vec<MissingCompanion> {
+    files
+        .iter()
+        .map(PathBuf::from)
+        .filter(|expected| !expected.is_file())
+        .map(|expected| MissingCompanion {
+            program: program.to_path_buf(),
+            expected,
+            beside: false,
+        })
+        .collect()
 }
 
 /// Where a Station on Unix may keep its configuration and secrets inside what `:minimal` or an

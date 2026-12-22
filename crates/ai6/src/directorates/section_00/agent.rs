@@ -895,6 +895,19 @@ pub trait AgentHandler: Send + Sync {
         Ok(Vec::new())
     }
 
+    /// The files, as paths, that the installation `program` belongs to needs besides the programs
+    /// of [`companion_programs`](Self::companion_programs): `program` is the executable as found
+    /// with links followed ([`programs::resolve_program`]), and what is judged is read from the
+    /// installation's layout there. A Station reports each one missing
+    /// ([`programs::missing_files`]) before a Run needs it. The default: none.
+    ///
+    /// [`programs::resolve_program`]: super::programs::resolve_program
+    /// [`programs::missing_files`]: super::programs::missing_files
+    fn companion_files(&self, program: String) -> Result<Vec<String>, ProviderError> {
+        let _ = program;
+        Ok(Vec::new())
+    }
+
     /// Why the harness cannot be shown images, in a sentence; `None` when it reads a message in
     /// the [content form](super::content), and gives its images to the model with the text. The
     /// default: it cannot.
@@ -956,7 +969,7 @@ mod tests {
     // shared kind's, whose header names the same value.
     #[test]
     fn floor_hashes_are_pinned() {
-        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 681165702);
+        assert_eq!(AgentHandlerVtable::FLOOR_HASH, 1506216797);
         assert_eq!(
             coqui_acp_provider::AgentSessionVtable::FLOOR_HASH,
             1414216972

@@ -3,7 +3,7 @@
 //! them would judge them, with nothing started and nothing changed.
 
 use super::elevation;
-use super::plugins::{LibraryCheck, PluginPolicy, check_libraries_under};
+use super::plugins::{LibraryCheck, PluginPolicy, Plugins, check_libraries_under};
 use crate::bootstrap::{Bootstrap, Located};
 use crate::directorates::m::charges::{EVERY_STATION_SCOPE, M_SCOPE, coverage_gaps};
 use crate::directorates::m::config::ConfigSnapshot;
@@ -57,6 +57,21 @@ pub fn check_station(
         );
     }
     check_charge_coverage(&mut check, snapshot, station, &scan.checked);
+    // What a harness needs of its installation is the handler's to say: the libraries are loaded as
+    // a Station loads them (nothing is started).
+    let loaded = plugins.scan(&located.value.station.plugins.scan_paths());
+    // One that cannot be loaded here (another user, another machine) leaves what its harness needs
+    // unjudged, which is said and is no error.
+    let told: Vec<&String> = scan.failed.iter().chain(&scan.unreadable).collect();
+    for line in &loaded.scan_summary().failed {
+        if !told.contains(&line) {
+            check.notices.push(
+                SettingsNotice::fallback(NoticeKind::Unavailable, "provider libraries")
+                    .detail(format!("not loaded for this check: {line}")),
+            );
+        }
+    }
+    check_harness_installations(&mut check, snapshot, &loaded);
     let secrets_dir = located.secrets_dir().ok();
     let catalog = (snapshot.settings.loadouts != LoadoutCatalog::default())
         .then_some(&snapshot.settings.loadouts);
@@ -148,6 +163,32 @@ fn check_charge_coverage(
                 )),
             );
         }
+    }
+}
+
+/// Judges what the harnesses of the roster's Agents need from their installation, as a Station's
+/// own health does: the handlers `scan` found are built (nothing is started), and each program or
+/// file one needs that is not there is a notice naming its path. A handler no library here
+/// provides is [`check_charge_coverage`]'s to say.
+fn check_harness_installations(
+    check: &mut PolicyCheck,
+    snapshot: &ConfigSnapshot,
+    plugins: &Plugins,
+) {
+    let roster = &snapshot.roster;
+    let agents: Vec<_> = roster
+        .agent_ids()
+        .filter_map(|id| roster.agent(None, id).ok())
+        .collect();
+    let environment: std::collections::BTreeMap<String, String> = std::env::var("PATH")
+        .map(|path| std::collections::BTreeMap::from([("PATH".to_owned(), path)]))
+        .unwrap_or_default();
+    let harnesses = crate::station::degraded::harnesses_of(plugins, &agents, &environment);
+    for found in crate::station::degraded::missing_companions(&harnesses, &environment) {
+        check.notices.push(
+            SettingsNotice::fallback(NoticeKind::Unavailable, "harness")
+                .detail(format!("{}: {}", found.subject, found.reason)),
+        );
     }
 }
 

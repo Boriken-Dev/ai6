@@ -1712,6 +1712,52 @@ fn config_check_passes_a_station_kept_by_the_template() {
     );
 }
 
+/// The provider libraries are loaded to ask what each harness needs, before the services start and
+/// maybe as another user: a directory that is not there is said, a handler whose file is no library
+/// is said to have none, and neither fails the check, with pins or without.
+#[test]
+fn config_check_says_which_provider_libraries_are_not_there_and_still_passes() {
+    for profile in ["report", "strict"] {
+        let dir = tempfile::tempdir().unwrap();
+        let plugins = dir.path().join("plugins");
+        std::fs::create_dir(&plugins).unwrap();
+        let name = format!(
+            "{}ai6_agent_mock_agent{}",
+            std::env::consts::DLL_PREFIX,
+            std::env::consts::DLL_SUFFIX
+        );
+        std::fs::write(plugins.join(&name), "not a library").unwrap();
+        let file = bootstrap(
+            dir.path(),
+            &format!(
+                "id = \"hq-1\"\nplugins = {{ paths = [\"plugins\", \"no-such-directory\"], profile = \"{profile}\" }}\n"
+            ),
+        );
+        write_charges(dir.path(), M_AND_TEMPLATE);
+        let output = ai6()
+            .args(["config", "check", "--config"])
+            .arg(&file)
+            .output()
+            .expect("the AI6 command should start");
+        let said = String::from_utf8_lossy(&output.stdout);
+        let refused = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{profile}: {said}{refused}");
+        assert!(said.contains("every record reads"), "{profile}: {said}");
+        assert!(!said.contains("error "), "{profile}: {said}");
+        for named in ["no-such-directory", "needs the handler mock-agent"] {
+            assert!(
+                said.lines()
+                    .any(|line| line.starts_with("note") && line.contains(named)),
+                "{profile}: {named} is not told: {said}"
+            );
+        }
+        assert!(
+            !dir.path().join("state").join("runs").exists(),
+            "nothing started"
+        );
+    }
+}
+
 #[test]
 fn config_check_reports_an_unknown_bootstrap_key_as_serve_does_and_still_passes() {
     let dir = tempfile::tempdir().unwrap();

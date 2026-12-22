@@ -401,6 +401,14 @@ impl AgentHandler for CodexHandler {
         Ok(vec![CODE_MODE_HOST_PROGRAM.to_owned()])
     }
 
+    /// The files the package of the executable `program` needs.
+    fn companion_files(&self, program: String) -> Result<Vec<String>, ProviderError> {
+        Ok(installation_files(Path::new(&program))
+            .iter()
+            .map(|path| ai6::directorates::section_00::programs::path_text(path))
+            .collect())
+    }
+
     /// Codex keeps each thread as a rollout file, one JSON object per line.
     fn run_record(&self, query: RunRecordQuery) -> Result<Option<RunRecordFile>, ProviderError> {
         Ok(codex_record(&query))
@@ -992,38 +1000,95 @@ fn needs_code_mode_host(mode: &Mode<'_>) -> bool {
     !mode.answer_only || Scripts::of(mode.assistant) != Scripts::None
 }
 
-/// Refuses a thread that `needs` the code-mode host when the Codex `executable` resolves to, as
-/// `environment` finds it, has none beside it: the thread would run, and every tool call it made
-/// would fail. An executable not found from here is not judged.
-fn refuse_without_code_mode_host(
+/// The file, in the directory above the executable's own, that names what a Codex package holds.
+const PACKAGE_FILE: &str = "codex-package.json";
+
+/// Where a Codex package keeps its resources (`bwrap` among them on Linux) when its
+/// [`PACKAGE_FILE`] does not say.
+const RESOURCES_DIR: &str = "codex-resources";
+
+/// The directory of a Codex package that holds the tools it puts on the model's `PATH`.
+const PACKAGE_PATH_DIR: &str = "codex-path";
+
+/// What a package's [`PACKAGE_FILE`] says of it, as far as the handler judges it.
+#[derive(Deserialize, Default)]
+#[serde(default, rename_all = "camelCase")]
+struct PackageLayout {
+    /// The exec server, relative to the package's directory.
+    exec_server: Option<String>,
+    /// The resources directory, relative to the package's directory.
+    resources_dir: Option<String>,
+}
+
+/// The files the Codex package the executable `program` belongs to needs besides the code-mode
+/// host: its [`PACKAGE_FILE`], the exec server that file names, and on Linux `bwrap` in its
+/// resources, which Codex runs its sandbox with. An executable that is not in a package (it has
+/// none of these directories above it) is judged by none, so an older layout is not refused.
+fn installation_files(program: &Path) -> Vec<std::path::PathBuf> {
+    let Some(root) = program.parent().and_then(Path::parent) else {
+        return Vec::new();
+    };
+    let package = root.join(PACKAGE_FILE);
+    let layout: PackageLayout = std::fs::read(&package)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let resources = root.join(layout.resources_dir.as_deref().unwrap_or(RESOURCES_DIR));
+    if !(package.is_file() || resources.is_dir() || root.join(PACKAGE_PATH_DIR).is_dir()) {
+        return Vec::new();
+    }
+    let mut files = vec![package];
+    files.extend(layout.exec_server.map(|path| root.join(path)));
+    if cfg!(target_os = "linux") {
+        files.push(resources.join("bwrap"));
+    }
+    files
+}
+
+/// Refuses a thread that `needs` Codex's tools when the Codex `executable` resolves to, as
+/// `environment` finds it, lacks the code-mode host beside it or a file its package needs
+/// ([`installation_files`]): the thread would run, and every tool call it made would fail. Every
+/// missing path is named. An executable not found from here is not judged.
+fn refuse_without_installation(
     executable: &str,
     environment: &std::collections::BTreeMap<String, String>,
     needs: bool,
 ) -> Result<(), ProviderError> {
+    use ai6::directorates::section_00::programs::{
+        missing_companion, missing_files, resolve_program,
+    };
     if !needs {
         return Ok(());
     }
-    match ai6::directorates::section_00::programs::missing_companion(
-        executable,
-        CODE_MODE_HOST_PROGRAM,
-        environment,
-    ) {
-        Some(missing) => Err(refuse(
-            Status::GUATIAO_ERR_UNSUPPORTED,
-            format!(
-                "Codex's tool host is missing: {missing}. Without it every `exec` call of the \
-                 thread fails and the thread can run no command or MCP tool; install the Codex \
-                 package that holds it, from the same release as the executable"
-            ),
-        )),
-        None => Ok(()),
+    let mut missing: Vec<_> = missing_companion(executable, CODE_MODE_HOST_PROGRAM, environment)
+        .into_iter()
+        .collect();
+    if let Some(found) = resolve_program(executable, environment) {
+        let files: Vec<String> = installation_files(&found)
+            .iter()
+            .map(|path| ai6::directorates::section_00::programs::path_text(path))
+            .collect();
+        missing.extend(missing_files(&found, &files));
     }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let said: Vec<String> = missing.iter().map(ToString::to_string).collect();
+    Err(refuse(
+        Status::GUATIAO_ERR_UNSUPPORTED,
+        format!(
+            "Codex's installation is incomplete: {}. Without it every `exec` call of the thread \
+             fails and the thread can run no command or MCP tool; install the Codex package that \
+             holds it, from the same release as the executable",
+            said.join("; ")
+        ),
+    ))
 }
 
 /// Starts the app server on the Station's terminal and opens the thread, through
 /// `coqui-acp-codex`.
 fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
-    refuse_without_code_mode_host(
+    refuse_without_installation(
         &opening.config.executable,
         opening.environment,
         needs_code_mode_host(&opening.mode),
@@ -2682,10 +2747,72 @@ mod tests {
         );
         // With the host there it is let through; an answer-only thread needs none.
         let environment = BTreeMap::new();
-        assert!(refuse_without_code_mode_host(&executable, &environment, false).is_ok());
-        assert!(refuse_without_code_mode_host(&executable, &environment, true).is_err());
+        assert!(refuse_without_installation(&executable, &environment, false).is_ok());
+        assert!(refuse_without_installation(&executable, &environment, true).is_err());
         std::fs::write(&host, "").unwrap();
-        assert!(refuse_without_code_mode_host(&executable, &environment, true).is_ok());
+        assert!(refuse_without_installation(&executable, &environment, true).is_ok());
+    }
+
+    /// A Codex package keeps its executable and code-mode host in `bin/`, and beside that its
+    /// `codex-package.json`, the exec server that file names and, on Linux, `codex-resources/bwrap`.
+    /// A package that lacks one is refused at the start naming it, and so is it reported to the
+    /// Station's health and `ai6 config check` ([`CodexHandler::companion_files`]); an executable in
+    /// no package is judged by none of them.
+    #[test]
+    fn a_package_that_lacks_a_file_it_needs_is_refused_naming_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = std::env::consts::EXE_SUFFIX;
+        let executable = bin.join(format!("codex{exe}"));
+        for name in ["codex", CODE_MODE_HOST_PROGRAM, "codex-exec-server"] {
+            std::fs::write(bin.join(format!("{name}{exe}")), "").unwrap();
+        }
+        let given = executable.to_string_lossy().into_owned();
+        let environment = BTreeMap::new();
+        let handler = CodexHandler::try_from(CodexConfig {
+            executable: given.clone(),
+            ..CodexConfig::default()
+        })
+        .unwrap();
+        // Not a package: nothing above `bin/` names one.
+        assert!(installation_files(&executable).is_empty());
+        assert!(refuse_without_installation(&given, &environment, true).is_ok());
+        // A package's directories are there, its files are not.
+        std::fs::create_dir_all(root.join(RESOURCES_DIR)).unwrap();
+        let refused = refuse_without_installation(&given, &environment, true)
+            .expect_err("the package has no codex-package.json")
+            .to_string();
+        assert!(refused.contains(PACKAGE_FILE), "{refused}");
+        let listed = handler.companion_files(given.clone()).unwrap().join("\n");
+        assert!(listed.contains(PACKAGE_FILE), "{listed}");
+        // Its manifest names the exec server, which is missing, and on Linux `bwrap` is too.
+        std::fs::write(
+            root.join(PACKAGE_FILE),
+            r#"{"execServer":"bin/codex-exec-server-gone","resourcesDir":"codex-resources"}"#,
+        )
+        .unwrap();
+        let refused = refuse_without_installation(&given, &environment, true)
+            .expect_err("the exec server is gone")
+            .to_string();
+        assert!(
+            refused.contains("codex-exec-server-gone") && !refused.contains(PACKAGE_FILE),
+            "{refused}"
+        );
+        if cfg!(target_os = "linux") {
+            assert!(refused.contains("bwrap"), "{refused}");
+            std::fs::write(root.join(RESOURCES_DIR).join("bwrap"), "").unwrap();
+        }
+        std::fs::write(
+            root.join(PACKAGE_FILE),
+            format!(r#"{{"execServer":"bin/codex-exec-server{exe}"}}"#),
+        )
+        .unwrap();
+        assert!(refuse_without_installation(&given, &environment, true).is_ok());
+        // A thread with every tool switched off needs none of it.
+        std::fs::remove_file(root.join(PACKAGE_FILE)).unwrap();
+        assert!(refuse_without_installation(&given, &environment, false).is_ok());
     }
 
     /// A tool call that ended `failed` gives the words of its failure, for the turn to quote.
@@ -7313,6 +7440,37 @@ mod tests {
             "params": { "item": { "type": "commandExecution", "command": "ls" } }
         });
         assert!(decoded(&command, None).unwrap().tools.is_empty());
+    }
+
+    /// Codex 0.177.4 records a nested MCP call as an `mcpToolCall` item, started and completed, and
+    /// says no `mcp_tool_call_end`: the call is counted from the item, its failure is read from the
+    /// completed item, and the older event name, if a Codex still sent it, is neither counted nor
+    /// needed.
+    #[test]
+    fn a_nested_mcp_call_is_counted_from_its_items_and_no_end_event_is_needed() {
+        let item = |method: &str, status: &str| {
+            json!({"method": method, "params": {"item": {
+                "type": "mcpToolCall", "server": "ai6-cables", "tool": "send", "status": status,
+                "error": {"message": "refused"}}}})
+        };
+        assert_eq!(
+            decoded(&item("item/started", "inProgress"), None)
+                .unwrap()
+                .tools,
+            ["send"]
+        );
+        let completed = read_message(&item("item/completed", "failed"));
+        assert_eq!(
+            completed.item().and_then(|item| item.failure()).as_deref(),
+            Some("send: refused")
+        );
+        let old =
+            json!({"method": "mcp_tool_call_end", "params": {"call_id": "c1", "tool": "send"}});
+        assert!(decoded(&old, None).is_none_or(|decoded| decoded.tools.is_empty()));
+        assert_eq!(
+            read_message(&old).item().and_then(|item| item.failure()),
+            None
+        );
     }
 
     #[test]
