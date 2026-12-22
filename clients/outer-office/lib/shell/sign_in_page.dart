@@ -1,181 +1,49 @@
-import 'dart:async';
-
 import 'package:caney/sign_in.dart';
-import 'package:flutter/services.dart' show AutofillHints, TextInput;
 import 'package:material_ui/material_ui.dart';
 
-import '../access/passkey_credentials.dart';
 import '../main.dart';
 import '../theme/oo_backdrop.dart';
 import '../theme/oo_decor.dart';
 import '../theme/oo_tokens.dart';
+import 'sign_in_backend.dart';
+import 'sign_in_passkeys.dart';
 
-/// The first page of a board with no sign-in: caney's [SignInScreen] over the methods the gateway
-/// accepts, with the wallpaper behind it. Each method's callback goes only to the [MissionBoard]'s
-/// own sign-in, which keeps what the gateway answered; nothing typed is kept here.
+/// The first page of a board with no sign-in: caney's [SignInFlow] over [OoSignInBackend], with
+/// the wallpaper, the wordmark, this app's words and the notice of why the last sign-in or Run
+/// ended. The flow and the backend keep no password, code or token; the board keeps the waiting
+/// sign-in's token in memory.
 class SignInPage extends StatefulWidget {
   const SignInPage({required this.board, super.key});
 
   final MissionBoard board;
-
-  /// The widest the panel gets.
-  static const panelWidth = 420.0;
 
   @override
   State<SignInPage> createState() => _SignInPageState();
 }
 
 class _SignInPageState extends State<SignInPage> {
-  /// What the gateway accepts; the password form until it says otherwise.
-  SignInMethods _methods = SignInMethods.unknown;
+  // One of each for as long as the page stands: a new backend begins the flow again.
+  late OoSignInBackend _backend = OoSignInBackend(widget.board);
+  late GatewayPasskeys _passkeys = _passkeysFor(widget.board);
 
-  /// Why the last sign-in or run ended, which the screen cannot be told; its notice until the
-  /// person tries again.
-  String? _reason;
+  static GatewayPasskeys _passkeysFor(MissionBoard board) =>
+      GatewayPasskeys(board.passkeyAuthenticator, board.apiOrigin);
 
   @override
-  void initState() {
-    super.initState();
-    _reason = widget.board.loginError;
-    unawaited(_prepare());
-  }
-
-  /// Runs once before anyone types: the methods the gateway names.
-  Future<void> _prepare() async {
-    final methods = await widget.board.loadSignInMethods();
-    if (mounted) setState(() => _methods = methods);
-  }
-
-  bool get _waiting => widget.board.pendingSignIn != null;
-
-  /// Whether a passkey may be asked for here: the gateway offers it and this build has WebAuthn.
-  bool get _passkeyHere =>
-      _methods.passkey && widget.board.passkeyCredentials.available;
-
-  /// Runs a method's call on the board, then says what became of it.
-  Future<SignInResult> _try(
-    Future<void> Function() call, {
-    required bool first,
-    String? account,
-  }) async {
-    setState(() => _reason = null);
-    try {
-      await call();
-    } finally {
-      // The board's state changed: what the page offers follows it.
-      if (mounted) setState(() {});
+  void didUpdateWidget(SignInPage old) {
+    super.didUpdateWidget(old);
+    if (!identical(old.board, widget.board)) {
+      _backend = OoSignInBackend(widget.board);
+      _passkeys = _passkeysFor(widget.board);
     }
-    return _outcome(first: first, account: account);
-  }
-
-  /// The board's state after a call, as the screen takes it. [first] is the call that may end in
-  /// a further step; a call made in one cannot.
-  SignInResult _outcome({required bool first, String? account}) {
-    final board = widget.board;
-    if (board.accessToken != null) {
-      // Tells the browser and password managers the sign-in went through, so they offer to keep
-      // the account and password; the page may be gone before the screen can say so.
-      TextInput.finishAutofillContext();
-      return const SignedIn();
-    }
-    if (first && board.pendingSignIn != null) {
-      return SignInNextStep(_nextMethods(), account: account);
-    }
-    if (board.loginWait case final wait?) {
-      final seconds = wait.inSeconds + (wait.inMilliseconds % 1000 > 0 ? 1 : 0);
-      return SignInWait(seconds);
-    }
-    return SignInRefused(board.loginError ?? _strings.failed);
-  }
-
-  /// What the waiting sign-in may be given next: a code from the authenticator app, a recovery
-  /// code, a passkey.
-  List<SignInMethod> _nextMethods() {
-    final pending = widget.board.pendingMethods;
-    final byCode =
-        !pending.contains('passkey') ||
-        pending.contains('totp') ||
-        pending.contains('recovery_code');
-    return [
-      if (byCode) SignInMethod(SignInMethodKind.totp, _strings.code),
-      if (pending.contains('recovery_code'))
-        SignInMethod(SignInMethodKind.recoveryCode, _strings.recoveryCode),
-      if (pending.contains('passkey') && (_passkeyHere || !byCode))
-        const SignInMethod(SignInMethodKind.passkey, 'Passkey'),
-    ];
-  }
-
-  /// What the gateway accepts at the first step.
-  List<SignInMethod> get _firstMethods => [
-    if (_methods.password)
-      SignInMethod(SignInMethodKind.password, _strings.password),
-    if (_methods.proxy)
-      const SignInMethod(SignInMethodKind.certificate, 'Organization'),
-    // A desktop build lists a passkey only when nothing else signs in, to say why it cannot.
-    if (_methods.passkey &&
-        (_passkeyHere || (!_methods.password && !_methods.proxy)))
-      const SignInMethod(SignInMethodKind.passkey, 'Passkey'),
-  ];
-
-  SignInStrings get _strings => SignInStrings(
-    submit: 'Continue',
-    waitMessage: 'Too many sign-in tries.',
-    certificateNote:
-        'Continue with the account authenticated by your organization.',
-    certificateRetry: 'Continue with organization sign-in',
-    passkeyButton: _waiting ? 'Use a passkey' : 'Sign in with a passkey',
-    passkeyUnavailable: _waiting
-        ? 'This sign-in needs a passkey, which only a browser can use. '
-              'Start again in a browser.'
-        : 'This gateway signs in with a passkey, which only a browser can '
-              'use. Open Outer Office in a browser.',
-  );
-
-  SignInCallbacks get _callbacks {
-    final board = widget.board;
-    return SignInCallbacks(
-      password: (account, secret) => _try(
-        () => board.login(account.trim(), secret),
-        first: true,
-        account: account.trim(),
-      ),
-      totp: (account, code) => _try(
-        () => board.loginCode(code.trim()),
-        first: false,
-        account: account,
-      ),
-      recoveryCode: (account, code) => _try(
-        () => board.loginCode(code.trim(), recovery: true),
-        first: false,
-        account: account,
-      ),
-      certificate: (account) =>
-          _try(board.loginViaProxy, first: true, account: account),
-      passkey: (account, _) =>
-          _try(board.loginPasskey, first: account == null, account: account),
-      startAgain: () {
-        board.cancelPendingSignIn();
-        setState(() => _reason = null);
-      },
-    );
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
-    final methods = _firstMethods;
-    final background = signInBackground(tokens);
-    if (methods.isEmpty) {
-      return _Notice(
-        'This gateway has no sign-in set up. A gateway on the same computer signs in that '
-        "computer's own accounts once it finds their library; otherwise an administrator "
-        'can configure one.',
-        background: background,
-      );
-    }
-    return SignInScreen(
-      methods: methods,
-      callbacks: _callbacks,
+    final why = widget.board.loginError;
+    return SignInFlow(
+      backend: _backend,
       brand: SignInBrand(
         name: 'Outer Office',
         wordmark: const FittedBox(
@@ -184,101 +52,78 @@ class _SignInPageState extends State<SignInPage> {
         ),
         accent: tokens.accent,
       ),
-      background: background,
+      // The board swaps this page for the app once it has signed in.
+      onSignedIn: () {},
       strings: _strings,
+      reasonText: _reasonText,
+      background: signInBackground(tokens),
       // The account is a directory name or an e-mail address.
       accountHints: const [AutofillHints.username, AutofillHints.email],
-      notice: _reason == null ? null : SignInNotice(message: _reason!),
-      passkeys: _BoardPasskeys(widget.board.passkeyCredentials),
+      notice: why == null ? null : SignInNotice(message: why),
+      passkeys: _passkeys,
     );
   }
 }
 
-/// What the page says when the gateway offers nothing to sign in with.
-class _Notice extends StatelessWidget {
-  const _Notice(this.text, {required this.background});
+/// The words of the page. One for each thing a person may be told that caney's own do not say.
+const _strings = SignInStrings(
+  submit: 'Continue',
+  waitMessage: 'Too many sign-in tries.',
+  certificateNote:
+      'Continue with the account authenticated by your organization.',
+  certificateRetry: 'Continue with organization sign-in',
+  proxyNote: 'Continue with the account authenticated by your organization.',
+  proxyButton: 'Continue with organization sign-in',
+  proxyMethod: 'Organization',
+  certificateMethod: 'Organization',
+  passkeyButton: 'Use a passkey',
+  passkeyUnavailable:
+      'This sign-in needs a passkey, which a browser can use, and so can this '
+      'app on Windows and macOS over https. Open Outer Office in a browser.',
+  nothingSetUp:
+      'This gateway has no sign-in set up. A gateway on the same computer signs in that '
+      "computer's own accounts once it finds their library; otherwise an administrator "
+      'can configure one.',
+  unreachable: 'Could not connect to Universal Exports.',
+);
 
-  final String text;
-  final SignInBackground? background;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final opacity = background == null
-        ? 1.0
-        : panelOpacityFor(
-            surface: scheme.surface,
-            text: scheme.onSurface,
-            opacity: background!.panelOpacity,
-          );
-    return Material(
-      color: scheme.surface,
-      child: SignInBackdrop(
-        background: background ?? const SignInBackground(scrim: 0),
-        brightness: scheme.brightness,
-        base: scheme.surfaceContainerLow,
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: SignInPage.panelWidth,
-                ),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: scheme.surface.withValues(alpha: opacity),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: scheme.outlineVariant),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            'Outer Office',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.headlineSmall,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          text,
-                          key: const ValueKey('sign-in-help'),
-                          textAlign: TextAlign.center,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The screen's view of the board's own WebAuthn. The gateway's options and the device's answer
-/// are WebAuthn's JSON and pass through the board as text, so the screen is only told whether a
-/// passkey can be asked for here; the board asks.
-class _BoardPasskeys implements PasskeyAuthenticator {
-  const _BoardPasskeys(this._credentials);
-
-  final PasskeyCredentials _credentials;
-
-  @override
-  bool get available => _credentials.available;
-
-  @override
-  Future<PasskeyAssertion> get(PasskeyRequest request) =>
-      throw UnsupportedError('The board asks the device for a passkey.');
+/// What a refusal says. [reason] is a word of coqui-access-signin's `Refusal` (caney has words for
+/// those), or one of this page's own for what the gateway says by status alone.
+String _reasonText(String reason, SignInMethodKind? method) {
+  final code =
+      method == SignInMethodKind.totp ||
+      method == SignInMethodKind.recoveryCode;
+  return switch (reason) {
+    'failed' when method == SignInMethodKind.password =>
+      'That account and password did not work.',
+    'failed' when code => 'That code did not work.',
+    'failed' when method == SignInMethodKind.passkey =>
+      'That passkey did not work.',
+    'failed' when method == SignInMethodKind.proxy =>
+      'Organization sign-in was rejected. Open Outer Office through your authenticated '
+          'organization proxy and check its gateway configuration.',
+    // A later step's `401` that gave no reason.
+    'failed_or_ended' =>
+      'That ${method == SignInMethodKind.passkey ? 'passkey' : 'code'} did not work, '
+          'or the sign-in ran out. Try again, or start again.',
+    'too_many_attempts' => 'Too many sign-in tries.',
+    'try_later' => 'Too many sign-in tries. Wait a while and try again.',
+    'origin' =>
+      'Universal Exports does not accept sign-in from this address. An administrator can '
+          'check its public origin and reverse proxy.',
+    'unavailable' => 'Universal Exports could not check the sign-in. Try again, or ask an administrator.',
+    'unreachable' => 'Could not connect to Universal Exports.',
+    'passkey_unusable' =>
+      'This device could not use that passkey. Try again, or use another way.',
+    'passkey_origin' =>
+      'This app cannot use a passkey at this gateway: it would state an address the '
+          'gateway does not know. Open Outer Office in a browser.',
+    _ when reason.startsWith('http_') =>
+      'Universal Exports refused the sign-in (HTTP ${reason.substring(5)}).',
+    _ =>
+      const SignInStrings().refusal(reason, method) ??
+          const SignInStrings().unknownReason,
+  };
 }
 
 /// The theme's wallpaper as the sign-in screen's background: the drawing, its sentinel colours

@@ -393,7 +393,7 @@ void main() {
       await open(tester, api, desktop);
       expect(find.byType(TextField), findsNWidgets(2));
       expect(find.text('Continue'), findsOneWidget);
-      await tester.tap(find.byKey(const ValueKey('sign-in-tab-certificate')));
+      await tester.tap(find.byKey(const ValueKey('sign-in-tab-proxy')));
       await tester.pumpAndSettle();
       expect(find.byType(TextField), findsNothing);
       await tester.tap(find.text('Continue with organization sign-in'));
@@ -406,7 +406,9 @@ void main() {
       final api = Api(methods: []);
       await open(tester, api, desktop);
       expect(find.byType(TextField), findsNothing);
-      expect(find.byType(FilledButton), findsNothing);
+      // The only button asks the gateway again, as a library found later may add accounts.
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Continue'), findsNothing);
       expect(find.textContaining('no sign-in set up'), findsOneWidget);
       // First run: it says the computer's own accounts sign in once their library is found.
       expect(find.textContaining("computer's own accounts"), findsOneWidget);

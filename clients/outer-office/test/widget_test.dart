@@ -532,7 +532,7 @@ void main() {
       );
       addTearDown(board.dispose);
 
-      await board.loginViaProxy();
+      await board.signInStep(const {});
 
       expect(board.accessToken, 'proxy-user-token');
       expect(board.canCreateMission('operation-alpha'), isTrue);
@@ -546,33 +546,6 @@ void main() {
         '/v1/user/operations/operation-alpha/held-briefs',
         '/v1/user/operations/operation-alpha/mission-proposals',
       ]);
-    },
-  );
-
-  test(
-    'proxy sign-in rejection explains the required organization proxy',
-    () async {
-      final board = MissionBoard(
-        apiOrigin: Uri.parse('http://127.0.0.1:7357'),
-        pollInterval: null,
-        client: MockClient((request) async {
-          expect(request.url.path, '/v1/auth/login');
-          expect(jsonDecode(request.body), isEmpty);
-          return http.Response('Not found', 404);
-        }),
-      );
-      addTearDown(board.dispose);
-
-      await board.loginViaProxy();
-
-      expect(board.accessToken, isNull);
-      expect(
-        board.loginError,
-        contains(
-          'Open Outer Office through your authenticated organization proxy',
-        ),
-      );
-      expect(board.loginError, isNot(contains('Check the account')));
     },
   );
 
@@ -1541,6 +1514,10 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        // The page asks what the gateway accepts; this one does not say.
+        if (request.url.path == '/v1/auth/methods') {
+          return http.Response('', 404);
+        }
         expect(request.url.path, '/v1/board');
         expect(request.headers['authorization'], 'Bearer user-token');
         return http.Response(
@@ -1562,6 +1539,8 @@ void main() {
     await tester.pumpWidget(
       OuterOfficeApp(board: board, desktopWindows: false),
     );
+    // The flow loads the methods before it shows the form.
+    await tester.pumpAndSettle();
     expect(find.text('Sign in'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).at(0), 'operator');

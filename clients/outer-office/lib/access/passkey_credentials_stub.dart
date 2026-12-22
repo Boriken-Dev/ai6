@@ -10,10 +10,6 @@ class _None implements PasskeyCredentials {
   bool get available => false;
 
   @override
-  Future<String> get(String options) =>
-      Future.error(const PasskeyRefused('Passkeys are a web sign-in.'));
-
-  @override
   Future<String> create(String options) =>
       Future.error(const PasskeyRefused('Passkeys are a web sign-in.'));
 }

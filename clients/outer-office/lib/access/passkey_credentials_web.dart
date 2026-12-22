@@ -38,10 +38,6 @@ class _Browser implements PasskeyCredentials {
   }
 
   @override
-  Future<String> get(String options) =>
-      _ask('get', 'parseRequestOptionsFromJSON', options);
-
-  @override
   Future<String> create(String options) =>
       _ask('create', 'parseCreationOptionsFromJSON', options);
 

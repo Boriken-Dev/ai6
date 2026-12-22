@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/theme/oo_art.dart';
@@ -150,6 +152,8 @@ void main() {
       final board = MissionBoard(
         apiOrigin: Uri.parse('https://oo.example'),
         pollInterval: null,
+        // A gateway that cannot be reached shows a panel, not the form whose label this measures.
+        client: MockClient((_) async => http.Response('', 404)),
       );
       addTearDown(board.dispose);
       await tester.pumpWidget(
@@ -158,7 +162,8 @@ void main() {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 50)),
       );
-      await tester.pump();
+      // The flow shows its loading panel first, then the screen.
+      await tester.pumpAndSettle();
     }
 
     for (final width in const [

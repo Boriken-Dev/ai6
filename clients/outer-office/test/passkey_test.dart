@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:caney/sign_in.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -15,24 +16,42 @@ const _json = {'content-type': 'application/json'};
 const _options = '{"publicKey":{"challenge":"c2VlZA","rpId":"ai6.example"}}';
 const _answer = '{"id":"cred-1","type":"public-key","response":{}}';
 
-/// The device's WebAuthn, scripted: what it was asked and what it answers.
-class FakePasskeys implements PasskeyCredentials {
+/// What the fake device signs, as the page posts it: WebAuthn's `AuthenticationResponseJSON`.
+final _signed = jsonEncode(
+  const PasskeyAssertion(
+    id: 'cred-1',
+    rawId: 'Y3JlZC0x',
+    authenticatorData: 'YXV0aA',
+    clientDataJson: 'Y2xpZW50',
+    signature: 'c2ln',
+  ).toJson(),
+);
+
+/// The device's WebAuthn, scripted: what it was asked and what it answers. It signs in as caney's
+/// authenticator does, and makes passkeys as the browser's credentials do.
+class FakePasskeys implements PasskeyCredentials, PasskeyAuthenticator {
   FakePasskeys({this.available = true});
 
   @override
   final bool available;
 
-  final got = <String>[];
+  final got = <PasskeyRequest>[];
   final created = <String>[];
 
   /// Set to make the device refuse, as a cancelled prompt does.
   String? refuse;
 
   @override
-  Future<String> get(String options) async {
-    got.add(options);
-    if (refuse case final reason?) throw PasskeyRefused(reason);
-    return _answer;
+  Future<PasskeyAssertion> get(PasskeyRequest request) async {
+    got.add(request);
+    if (refuse != null) throw const PasskeyCancelled();
+    return const PasskeyAssertion(
+      id: 'cred-1',
+      rawId: 'Y3JlZC0x',
+      authenticatorData: 'YXV0aA',
+      clientDataJson: 'Y2xpZW50',
+      signature: 'c2ln',
+    );
   }
 
   @override
@@ -139,6 +158,7 @@ MissionBoard _board(Gateway gateway, FakePasskeys device) {
     pollInterval: null,
     client: MockClient(gateway.handle),
     passkeyCredentials: device,
+    passkeyAuthenticator: device,
   );
   addTearDown(board.dispose);
   return board;
@@ -201,15 +221,18 @@ void main() {
       // A tab beside the password, whose button is the passkey's.
       await tester.tap(find.byKey(const ValueKey('sign-in-tab-passkey')));
       await tester.pumpAndSettle();
-      expect(find.text('Sign in with a passkey'), findsOneWidget);
+      expect(find.text('Use a passkey'), findsOneWidget);
 
-      await tester.tap(find.text('Sign in with a passkey'));
+      await tester.tap(find.text('Use a passkey'));
       await tester.pumpAndSettle();
 
-      // The gateway's options reached the device as text, and its answer went back as text.
-      expect(device.got, [_options]);
+      // The gateway's options reached the device as a request, which states the gateway's own
+      // origin (a desktop build writes it itself), and its answer went back as WebAuthn's JSON.
+      expect(device.got.single.challenge, 'c2VlZA');
+      expect(device.got.single.rpId, 'ai6.example');
+      expect(device.got.single.origin, 'https://ai6.example');
       expect(_logins(gateway), [
-        {'method': 'passkey', 'challenge': 'key-1', 'secret': _answer},
+        {'method': 'passkey', 'challenge': 'key-1', 'secret': _signed},
       ]);
       expect(board.accessToken, 'user-token');
     });
@@ -218,7 +241,7 @@ void main() {
       tester,
     ) async {
       await _signIn(tester, Gateway(methods: ['password']), FakePasskeys());
-      expect(find.text('Sign in with a passkey'), findsNothing);
+      expect(find.text('Use a passkey'), findsNothing);
     });
 
     testWidgets('a desktop build shows no passkey button, and says why when it '
@@ -231,7 +254,7 @@ void main() {
             .onPressed,
         isNull,
       );
-      expect(find.textContaining('only a browser can use'), findsOneWidget);
+      expect(find.textContaining('which a browser can use'), findsOneWidget);
       expect(find.textContaining('no sign-in set up'), findsNothing);
       expect(gateway.sent('POST', '/v1/auth/passkey/challenge'), isEmpty);
     });
@@ -240,7 +263,7 @@ void main() {
       tester,
     ) async {
       await _signIn(tester, Gateway(methods: ['passkey']), FakePasskeys());
-      expect(find.text('Sign in with a passkey'), findsOneWidget);
+      expect(find.text('Use a passkey'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       expect(find.textContaining('no sign-in set up'), findsNothing);
     });
@@ -273,7 +296,7 @@ void main() {
         'pending': 'opaque-1',
         'method': 'passkey',
         'challenge': 'key-1',
-        'secret': _answer,
+        'secret': _signed,
       });
       expect(board.accessToken, 'user-token');
     });
@@ -287,9 +310,9 @@ void main() {
       final board = await _signIn(tester, gateway, device);
       await tester.tap(find.byKey(const ValueKey('sign-in-tab-passkey')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Sign in with a passkey'));
+      await tester.tap(find.text('Use a passkey'));
       await tester.pumpAndSettle();
-      expect(find.text('The passkey prompt was cancelled.'), findsOneWidget);
+      expect(find.text('The passkey was not used.'), findsOneWidget);
       expect(board.accessToken, isNull);
       expect(_logins(gateway), isEmpty);
     });
