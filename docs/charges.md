@@ -563,8 +563,9 @@ answers it. Every answer, allowed or refused, is audited before it is given, as 
 `charge:<scope>` (`charge:m`, `charge:station:<id>`, `charge:operation:<codename>`): the verb, the tool,
 the command or path, the decision and the reason. An ask whose record cannot be written is refused.
 
-**What each harness can do there**, from its own permission mode (the handlers' pages hold the flags;
-none was measured again for this page):
+**What each harness can do there**, from its own permission mode (the handlers' pages hold the flags; the options below were read from Claude Code 2.1.352's `--help`
+and Codex 0.166.0's app-server schema, where `thread/start` and `thread/resume` both take `sandbox` and
+`approvalPolicy`, and no model turn was run):
 
 | Harness | Under `default`, nobody attached | Attached |
 | --- | --- | --- |
@@ -572,10 +573,27 @@ none was measured again for this page):
 | Codex (`codex`) | With the Cable endpoint a charge has, `approvalPolicy` is `untrusted`: Codex asks before every command outside its own safe list, and the handler answers `accept` unless the green-ink gate holds the command; a file change inside the charge's directory is accepted, one outside it declined | the same: the handler answers its approvals, so a person's typing and interrupts reach it |
 | any `acp` agent | Its permission requests reach the decider above | The person answers each first |
 
-So what the profile judges unattended, by the verbs above, is every ask a harness forwards: today those
-of an `acp` agent. A Claude or Codex charge's own shell and file tools run under their own modes and
-the green-ink gate; a profile that holds `exec` does not take `Bash` out of them, and the Station
-charge's `host_exec` and M's `station_host_exec`, which a profile does hold, are the audited way to act.
+**What the profile gives a harness that asks nothing.** What the profile judges unattended, by the verbs
+above, is every ask a harness forwards: today those of an `acp` agent. Claude Code and Codex answer their
+own asks, so for them the profile decides what they are offered, when the harness opens and again at every
+turn. The Station reads `host.unattended` and `host.permitted` for the Agent's clearance:
+
+| The profile does not take | The harness is opened at | Claude Code is offered | Codex is offered |
+| --- | --- | --- | --- |
+| nothing (the `default` profile) | the Agent's clearance | what that clearance gives | what that clearance gives |
+| `exec` | `desk`, when the Agent's clearance runs commands | no `Bash` or `PowerShell`; `Read`, `Glob` and `Grep` under the charge's directory, `Edit` and `Write` there, AI6's servers | no shell, so nothing that reads; its patch tool inside the charge's directory, AI6's servers |
+| `write` | `read`, since a command writes too | `Read`, `Glob` and `Grep` under the charge's directory and AI6's servers | no tool that changes a file or runs a command, AI6's servers |
+
+What is held is named, not refused: the harness is opened at the narrower clearance, once per open, and
+the Station audits that first as `station.host.ask` by `charge:<scope>` with `decision=narrowed`, the
+verbs, the two clearances and the rule's words (`host.unattended`, or `host.permitted`). A profile that
+holds `read` or `list` leaves them offered: a harness cannot be offered less than reading its own
+directory. A harness whose handler cannot be held to the narrower clearance (an `acp` agent, whose asks
+the decider judges) keeps its Agent's. A Run that is open when the profile changes is judged again at its
+next turn: its harness is closed and resumed at the clearance the profile gives then, keeping its
+conversation, with a `reopened` line in the logbook, and the turn is taken as usual; with nothing
+changed the harness stays as it is. The Station charge's `host_exec` and M's `station_host_exec`, which a
+profile does hold, remain the audited way to act.
 
 ## Keeping the area working
 
