@@ -409,8 +409,7 @@ class _SleepersPageState extends State<SleepersPage> {
               OoLinkTo.mission(row.$1, last.missionId),
             ),
           ]),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
             children: [
               Text('${last.startedWords} ', style: muted),
               OoTime(last.firedAt, style: muted),
