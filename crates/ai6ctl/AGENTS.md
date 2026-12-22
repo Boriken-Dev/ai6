@@ -36,7 +36,7 @@ names (`HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`) in every mode: through an `http:/
 an `https://` proxy that asks for a certificate is answered by the same selection rule.
 WebSocket attachments connect directly. API requests continue to use the person's bearer.
 
-- `ai6ctl health` checks `GET /health` and prints `Universal Exports is healthy`.
+- `ai6ctl health` checks `GET /health` and prints `Universal Exports is healthy`, then `GET /ready` and prints `Universal Exports is ready`, or fails with the reason it gives; a gateway without `/ready` is said so.
 - `ai6ctl stations` lists visible Station health, HQS status, running/capacity, roles,
   authorized Operations and last check-in from `GET /v1/stations`, then the host's
   resources: header `STATION\tHEALTH\tHQS\tRUNNING/CAPACITY\tROLES\tOPERATIONS\tSEEN_UNIX\t

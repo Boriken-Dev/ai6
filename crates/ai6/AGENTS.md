@@ -7198,7 +7198,7 @@ shutdown: F) -> std::io::Result<()>` binds the local service without agent plugi
 `serve_with_plugins(address, plugin_paths, shutdown)` also scans configured Guatiao
 library paths for `ai6_agent_handler` and `ai6_terminal` providers. The caller owns signal
 handling; the binary passes Ctrl-C as the graceful-shutdown future. The service offers
-`GET /healthz`, `GET /internal/agent-handlers`, `GET /internal/agent-roles`,
+`GET /healthz`, `GET /ready` (open: 204 while the Registry takes this build's writes, else 503 and a short reason), `GET /internal/agent-handlers`, `GET /internal/agent-roles`,
 `GET /internal/terminals`,
 `GET /internal/plugins`, `GET /internal/intake/briefs`, and local Mission lifecycle
 routes under `/internal/missions`. The intake endpoint lists valid queued file briefs

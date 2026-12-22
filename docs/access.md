@@ -647,7 +647,8 @@ is 443:
 | Path | Where it goes |
 | --- | --- |
 | `/v1/` | The gateway: every method, every path under it |
-| `/health` | The gateway (for checks; the app does not call it) |
+| `/health` | The gateway, liveness: 204 while the process serves (for checks; the app does not call it) |
+| `/ready` | The gateway, readiness: 204 while the Registry takes this build's writes, 503 with a short reason when it does not. Point a load balancer's probe here |
 | `/pages/` | The gateway, unless `[unex.pages] origin` gives [her pages](assistant.md#pages-she-publishes) their own origin |
 | Anything else | The files of `build/web`, with no fallback to `index.html`: the app's routes are in the fragment of its URL, so `/` is the only page |
 
@@ -861,6 +862,11 @@ server {
         proxy_pass http://127.0.0.1:7082;
     }
 
+    # What a load balancer probes: 503 once a newer build has changed the Registry.
+    location = /ready {
+        proxy_pass http://127.0.0.1:7082;
+    }
+
     location / {
         expires -1;
         try_files $uri $uri/ =404;
@@ -881,7 +887,7 @@ ai6.example.org {
     request_body {
         max_size 256KB
     }
-    @api path /v1/* /health
+    @api path /v1/* /health /ready
     handle @api {
         reverse_proxy 127.0.0.1:7082 {
             flush_interval -1

@@ -65,7 +65,7 @@ ai6ctl held-briefs release source_jira--OPS-12 --operation G
 
 | Command | Does |
 | --- | --- |
-| `health` | `GET /health` |
+| `health` | `GET /health` (liveness), then `GET /ready`; fails with the reason when the gateway is not ready |
 | `stations`, `station <STATION_ID>` | Station health, HQS status, capacity, roles, authorized Operations, and the host's CPU, load and memory with their sample time (`unknown` when not reported) |
 | `agent-roles --operation <ID>` | Role purpose and policy visible with `agent.read` |
 | `pools --operation <ID>` | Pool accounts the Operation may draw from: Runs, quota used, limited until and tokens today (`pool.read`) |

@@ -1382,6 +1382,7 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | Method and path | Contract |
 | --- | --- |
 | `GET /health` | Returns `204 No Content` while the gateway is serving. |
+| `GET /ready` | Unauthenticated. `204` while the stored Registry schema is one this build writes, `503` with `the Registry was changed by a newer build` or `the Registry does not answer`, never an address, table or version (the log has them). Kept `[gateway] ready_answer_life` seconds. |
 | `GET /v1/board` | Requires a user bearer and returns Runs for Operations allowed by `mission.read`, each with the `station_id` of its Registry record and the `agent` of its Mission's brief (`null` when unknown). |
 | `GET /v1/stations` | Requires a user bearer; returns visible Station health, hosted Operations and current Headquarters Station. |
 | `GET /v1/user/operations/{operation_id}/placement-preview` | Requires `mission.read` at the Operation; returns the eligible (Station, Theater, Agent) choices, best first, and a reason for each rejection. Optional `agent`, `role`, `stations`, `tags` query parameters narrow it. |

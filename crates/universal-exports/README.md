@@ -133,6 +133,7 @@ All `/v1/station/` paths require the Station bearer credential.
 | Method | Path | Purpose |
 | --- | --- | --- |
 | `GET` | `/health` | Return `204 No Content` while the gateway is serving. |
+| `GET` | `/ready` | Unauthenticated: `204 No Content` while the Registry takes this build's writes, `503` with a short reason (`the Registry was changed by a newer build`, `the Registry does not answer`) when it does not; the answer is kept `[gateway] ready_answer_life` seconds. |
 | `GET` | `/v1/board` | Return Runs for Operations permitted by the user's `mission.read` policy. |
 | `GET` | `/v1/stations` | Return authorized Station health, hosted Operations, the Theaters each Station reaches (with the transport's capabilities and the Theater's declared facts), and the current Headquarters Station. |
 | `GET` | `/v1/user/operations/{operation_id}/placement-preview` | Require `mission.read`; return where a Mission for the Operation would run (Station, Theater, Agent, best first) and a reason for every place ruled out. Optional `agent`, `role`, `stations` and `tags` narrow it. |

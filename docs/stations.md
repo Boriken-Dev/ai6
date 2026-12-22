@@ -559,7 +559,7 @@ Mission's Operation, this Station (`station:ID`) and the route's template, never
 the Mission's ID. Its actor is `station-api`: the API's bearer token is shared by everything that
 reads it, so this is an access review of the API, not of a person; the person-level trail is the
 gateway's (`ai6ctl audit list --action run.context`). Polling (`events/next`), the provider listings
-and `/healthz` are not read from a Mission and write nothing. `[api] audit_reads = false` turns it off
+and `/healthz` and `/ready` (open; `/ready` answers 503 and a short reason when the Registry was changed by a newer build, and keeps its answer for `[api] ready_answer_life`, 5 seconds by default) are not read from a Mission and write nothing. `[api] audit_reads = false` turns it off
 and the Station logs the weakening.
 
 ## Station identity
