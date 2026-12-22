@@ -673,6 +673,9 @@ impl AccountReader for StandIn {
     }
 }
 
+/// `[accounts] login_read_retry` as shipped.
+const RETRY: Duration = Duration::from_secs(60);
+
 /// A sealed Claude-style login of account `acct-a`, a home written from it, and the reader.
 fn claude_home(
     store: &dyn Store,
@@ -715,7 +718,8 @@ fn a_claude_login_of_another_account_is_not_kept(store: &dyn Store) {
     // Another account's login, planted by the Run's own commands.
     write("acct-b@1", "r-b", NOW + 200.0);
     assert_eq!(
-        run.sync_read(&a, Some(1), NOW + 1.0, &reader).unwrap(),
+        run.sync_read(&a, Some(1), NOW + 1.0, &reader, RETRY)
+            .unwrap(),
         Synced::Restored(1, "its login is another account's")
     );
     assert_eq!(revision(registry.as_ref()), Some(1));
@@ -730,7 +734,8 @@ fn a_claude_login_of_another_account_is_not_kept(store: &dyn Store) {
     reader.answer.store(2, Ordering::SeqCst);
     write("acct-a@1", "r-a1", NOW + 200.0);
     assert_eq!(
-        run.sync_read(&a, Some(1), NOW + 2.0, &reader).unwrap(),
+        run.sync_read(&a, Some(1), NOW + 2.0, &reader, RETRY)
+            .unwrap(),
         Synced::Restored(1, "its account could not be read")
     );
     assert_eq!(revision(registry.as_ref()), Some(1));
@@ -745,7 +750,8 @@ fn a_claude_login_of_another_account_is_not_kept(store: &dyn Store) {
     reader.answer.store(0, Ordering::SeqCst);
     write("acct-a@2", "r-a2", NOW + 200.0);
     assert_eq!(
-        run.sync_read(&a, Some(1), NOW + 3.0, &reader).unwrap(),
+        run.sync_read(&a, Some(1), NOW + 3.0, &reader, RETRY)
+            .unwrap(),
         Synced::Renewed(2)
     );
 }
@@ -761,7 +767,8 @@ fn a_renewed_copy_survives_a_read_that_cannot_answer_and_is_kept_at_the_next_goo
     reader.answer.store(1, Ordering::SeqCst);
     let before = reader.asked.load(Ordering::SeqCst);
     assert_eq!(
-        run.sync_read(&a, Some(1), NOW + 1.0, &reader).unwrap(),
+        run.sync_read(&a, Some(1), NOW + 1.0, &reader, RETRY)
+            .unwrap(),
         Synced::Waiting {
             reason: "its account could not be asked now",
             first: true
@@ -780,7 +787,7 @@ fn a_renewed_copy_survives_a_read_that_cannot_answer_and_is_kept_at_the_next_goo
     let asked = reader.asked.load(Ordering::SeqCst);
     for step in 2..6 {
         assert!(matches!(
-            run.sync_read(&a, Some(1), NOW + step as f64, &reader)
+            run.sync_read(&a, Some(1), NOW + step as f64, &reader, RETRY)
                 .unwrap(),
             Synced::Waiting { first: false, .. }
         ));
@@ -794,7 +801,8 @@ fn a_renewed_copy_survives_a_read_that_cannot_answer_and_is_kept_at_the_next_goo
 
     // After the gap it asks once more, still down, and waits again.
     assert!(matches!(
-        run.sync_read(&a, Some(1), NOW + 100.0, &reader).unwrap(),
+        run.sync_read(&a, Some(1), NOW + 100.0, &reader, RETRY)
+            .unwrap(),
         Synced::Waiting { first: false, .. }
     ));
     assert_eq!(reader.asked.load(Ordering::SeqCst), asked + 1);
@@ -808,7 +816,8 @@ fn a_renewed_copy_survives_a_read_that_cannot_answer_and_is_kept_at_the_next_goo
     // The provider answers: the copy is kept.
     reader.answer.store(0, Ordering::SeqCst);
     assert_eq!(
-        run.sync_read(&a, Some(1), NOW + 300.0, &reader).unwrap(),
+        run.sync_read(&a, Some(1), NOW + 300.0, &reader, RETRY)
+            .unwrap(),
         Synced::Renewed(2)
     );
     assert_eq!(run.deferred_since(), None);
@@ -838,14 +847,16 @@ fn a_login_kept_because_the_pool_account_could_not_be_read_is_warned_once(store:
     assert!(!run.take_unchecked_warning(), "nothing was kept yet");
     std::fs::write(home.join(FILE), login_text("acct-b@1", "r-b", NOW + 200.0)).unwrap();
     assert_eq!(
-        run.sync_read(&a, Some(1), NOW + 1.0, &reader).unwrap(),
+        run.sync_read(&a, Some(1), NOW + 1.0, &reader, RETRY)
+            .unwrap(),
         Synced::Renewed(2),
         "unchecked, as before"
     );
     assert!(run.take_unchecked_warning(), "warned for this home");
     std::fs::write(home.join(FILE), login_text("acct-b@2", "r-b2", NOW + 300.0)).unwrap();
     assert_eq!(
-        run.sync_read(&a, Some(2), NOW + 2.0, &reader).unwrap(),
+        run.sync_read(&a, Some(2), NOW + 2.0, &reader, RETRY)
+            .unwrap(),
         Synced::Renewed(3)
     );
     assert!(!run.take_unchecked_warning(), "once per home");

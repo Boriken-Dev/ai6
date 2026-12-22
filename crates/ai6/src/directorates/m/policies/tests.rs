@@ -244,6 +244,8 @@ fn cases() -> Vec<Case> {
                 s.accounts.script_time = Seconds::new(1);
                 s.accounts.error_bytes = Limit::UNBOUNDED;
                 s.accounts.usage_result_chars = Limit::at(10);
+                s.accounts.login_read_retry = Seconds::new(1);
+                s.accounts.login_read_keep = Seconds::new(1);
                 s.ledger.subagents = Limit::at(1);
                 s.ledger.subagent_text_bytes = Limit::at(1);
                 s.oversight.missions_page = 5;

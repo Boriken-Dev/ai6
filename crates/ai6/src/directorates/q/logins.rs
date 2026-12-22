@@ -688,13 +688,6 @@ impl AccountReader for NoAccountReader {
     }
 }
 
-/// How long a look waits before it asks a provider again after it could not answer.
-pub const READ_RETRY_SECONDS: f64 = 60.0;
-
-/// How long a home whose Mission is over is kept for a copy waiting on a read that could not be
-/// answered; after it the home is removed and the copy lost.
-pub const DEFERRED_KEEP_SECONDS: f64 = 3600.0;
-
 /// What the account check made of a copy.
 enum Verdict {
     Keep,
@@ -891,12 +884,19 @@ impl RunLogin {
         registry_revision: Option<u64>,
         now: f64,
     ) -> Result<Synced, LoginError> {
-        self.sync_read(vault, registry_revision, now, &NoAccountReader)
+        self.sync_read(
+            vault,
+            registry_revision,
+            now,
+            &NoAccountReader,
+            Duration::ZERO,
+        )
     }
 
     /// [`RunLogin::sync`], keeping a renewed copy only when `reader` says it is the pool account's
     /// ([`AccountReader`]). A copy of another account, or one whose account cannot be read, leaves
-    /// the Registry's login and the home restored to it.
+    /// the Registry's login and the home restored to it. A reader that could not answer is asked
+    /// again no sooner than `read_retry` later (`[accounts] login_read_retry`).
     ///
     /// # Errors
     ///
@@ -907,6 +907,7 @@ impl RunLogin {
         registry_revision: Option<u64>,
         now: f64,
         reader: &dyn AccountReader,
+        read_retry: Duration,
     ) -> Result<Synced, LoginError> {
         let on_disk = LoginFiles::read(&self.home, &self.files, largest_file(vault))?;
         if on_disk.digest() == self.digest {
@@ -959,7 +960,7 @@ impl RunLogin {
                 return Ok(Synced::Restored(held.revision, fault));
             }
             Verdict::Wait(reason) => {
-                self.retry_at = (now + READ_RETRY_SECONDS) as u64;
+                self.retry_at = (now + read_retry.as_secs_f64()) as u64;
                 let first = self.deferred_since.is_none();
                 if first {
                     self.deferred_since = Some(now as u64);

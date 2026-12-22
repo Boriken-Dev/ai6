@@ -313,7 +313,8 @@ pub(super) fn hand_over(
                 .ok()
                 .flatten()
                 .map(|record| record.revision);
-            match login.sync_read(vault, held, now, desk.logins.reader()) {
+            let retry = state.station.limits().accounts.login_read_retry.0;
+            match login.sync_read(vault, held, now, desk.logins.reader(), retry) {
                 Ok(synced) => report_sync(state, &mut login, &synced),
                 Err(error) => {
                     homes.insert(home, login);
@@ -399,10 +400,11 @@ pub(super) fn tend(state: &DaemonState) {
         }
     };
     let now = state.clock.now() as f64;
+    let retry = state.station.limits().accounts.login_read_retry.0;
     let mut failed = lock(&desk.failed);
     for (home, login) in homes.iter_mut() {
         let held = revisions.get(&sealed_name(&login.account)).copied();
-        match login.sync_read(vault, held, now, desk.reader()) {
+        match login.sync_read(vault, held, now, desk.reader(), retry) {
             Ok(synced) => {
                 failed.remove(home);
                 report_sync(state, login, &synced);

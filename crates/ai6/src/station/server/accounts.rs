@@ -1091,13 +1091,14 @@ fn sweep_homes(state: &DaemonState, claimed: &[String]) {
             .waiting_copy(&entry.path())
         {
             let now = state.clock.now() as f64;
-            if now - since < crate::directorates::q::logins::DEFERRED_KEEP_SECONDS {
+            let keep = state.station.limits().accounts.login_read_keep;
+            if now - since < keep.0.as_secs_f64() {
                 continue;
             }
             tracing::warn!(
                 "account {account}'s renewed login was not kept: its account could not be read \
                  for {} seconds, so the home of a finished Mission is removed with it",
-                crate::directorates::q::logins::DEFERRED_KEEP_SECONDS
+                keep.0.as_secs()
             );
         }
         if let Err(error) = fs::remove_dir_all(entry.path()) {
@@ -3906,13 +3907,145 @@ secret = "codex-b"
         super::super::logins::tend(&state);
         tend(&state);
         assert!(Path::new(&home).exists());
-        clock.fetch_add(
-            crate::directorates::q::logins::DEFERRED_KEEP_SECONDS as i64 + 1,
-            Ordering::SeqCst,
-        );
+        let shipped = state.station.limits().accounts.login_read_keep;
+        clock.fetch_add(shipped.0.as_secs() as i64 + 1, Ordering::SeqCst);
         super::super::logins::tend(&state);
         tend(&state);
         assert!(!Path::new(&home).exists(), "the limit ends the wait");
+    }
+
+    /// `[accounts] login_read_retry` and `login_read_keep` say when the provider is asked again and
+    /// how long the home of a Mission that is over waits for its answer.
+    #[tokio::test]
+    async fn the_wait_for_a_login_s_account_follows_the_accounts_settings() {
+        use std::sync::atomic::Ordering;
+        let root = tempfile::tempdir().unwrap();
+        let down = Arc::new(Switch(std::sync::atomic::AtomicBool::new(false)));
+        let (mut state, _other, clock) =
+            login_state_with(root.path(), &["own", "other"], Some(down.clone()));
+        let mut limits = state.station.limits().clone();
+        limits.accounts.login_read_retry = crate::Seconds::new(5);
+        limits.accounts.login_read_keep = crate::Seconds::new(20);
+        state.station = state.station.clone().into_builder().limits(limits).build();
+        let renew = |home: &str, login: &str| {
+            fs::write(Path::new(home).join(LOGIN_FILE), login).unwrap();
+        };
+
+        // Asked again after 5 seconds, where the shipped wait is a minute.
+        run(&state, "login-wait-c").await;
+        let home = calls("login-wait-c")[0].2["HOME"].clone();
+        renew(
+            &home,
+            r#"{"refresh_token":"renewed-0451","expires_at":1790200000}"#,
+        );
+        down.0.store(true, Ordering::SeqCst);
+        super::super::logins::tend(&state);
+        down.0.store(false, Ordering::SeqCst);
+        super::super::logins::tend(&state);
+        assert_eq!(account(&state, "free", "shared").login.unwrap().revision, 1);
+        clock.fetch_add(6, Ordering::SeqCst);
+        super::super::logins::tend(&state);
+        assert_eq!(account(&state, "free", "shared").login.unwrap().revision, 2);
+        tend(&state);
+        assert!(!Path::new(&home).exists());
+
+        // The home goes after 20 seconds, where the shipped wait is an hour.
+        run(&state, "login-wait-d").await;
+        let home = calls("login-wait-d")[0].2["HOME"].clone();
+        renew(
+            &home,
+            r#"{"refresh_token":"renewed-0452","expires_at":1790300000}"#,
+        );
+        down.0.store(true, Ordering::SeqCst);
+        tend(&state);
+        assert!(Path::new(&home).exists());
+        clock.fetch_add(21, Ordering::SeqCst);
+        tend(&state);
+        assert!(!Path::new(&home).exists(), "the setting ends the wait");
+    }
+
+    /// The Run is over and the Station restarts while the provider is down: the renewed login is
+    /// still in the home, the wait goes on from where it began, and the next answer keeps it.
+    #[tokio::test]
+    async fn a_renewed_login_waiting_on_its_account_survives_the_runs_end_and_a_station_restart() {
+        use std::sync::atomic::Ordering;
+        let root = tempfile::tempdir().unwrap();
+        let down = Arc::new(Switch(std::sync::atomic::AtomicBool::new(false)));
+        let (state, _other, clock) =
+            login_state_with(root.path(), &["own", "other"], Some(down.clone()));
+        run(&state, "login-wait-e").await;
+        let home = calls("login-wait-e")[0].2["HOME"].clone();
+        let file = Path::new(&home).join(LOGIN_FILE);
+        let renewed = r#"{"refresh_token":"renewed-0451","expires_at":1790200000}"#;
+        fs::write(&file, renewed).unwrap();
+        down.0.store(true, Ordering::SeqCst);
+        tend(&state);
+        assert_eq!(fs::read_to_string(&file).unwrap(), renewed);
+
+        // The same state directory under a Station that remembers nothing, the provider still down.
+        let restarted = |state: &DaemonState| {
+            let mut restarted = state.clone();
+            let vault = state.station.credentials.accounts.logins.vault().unwrap();
+            restarted.station.credentials.accounts.logins =
+                super::super::logins::LoginDesk::builder()
+                    .vault(vault.clone())
+                    .account_reader(down.clone())
+                    .build();
+            super::super::logins::recover(&restarted);
+            restarted
+        };
+        clock.fetch_add(1_800, Ordering::SeqCst);
+        let second = restarted(&state);
+        tend(&second);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            renewed,
+            "neither the restart nor the sweep takes the only working login"
+        );
+        assert_eq!(
+            account(&second, "free", "shared").login.unwrap().revision,
+            1
+        );
+
+        // It answers after another restart: the login reaches the Registry, then the home goes.
+        down.0.store(false, Ordering::SeqCst);
+        clock.fetch_add(120, Ordering::SeqCst);
+        let third = restarted(&second);
+        assert_eq!(account(&third, "free", "shared").login.unwrap().revision, 2);
+        tend(&third);
+        assert!(!Path::new(&home).exists());
+    }
+
+    /// A restart does not start the wait again: it ends `login_read_keep` after it began.
+    #[tokio::test]
+    async fn a_station_restart_does_not_lengthen_the_wait_for_a_login_s_account() {
+        use std::sync::atomic::Ordering;
+        let root = tempfile::tempdir().unwrap();
+        let down = Arc::new(Switch(std::sync::atomic::AtomicBool::new(false)));
+        let (state, _other, clock) =
+            login_state_with(root.path(), &["own", "other"], Some(down.clone()));
+        run(&state, "login-wait-f").await;
+        let home = calls("login-wait-f")[0].2["HOME"].clone();
+        fs::write(
+            Path::new(&home).join(LOGIN_FILE),
+            r#"{"refresh_token":"renewed-0451","expires_at":1790200000}"#,
+        )
+        .unwrap();
+        down.0.store(true, Ordering::SeqCst);
+        tend(&state);
+        clock.fetch_add(3_000, Ordering::SeqCst);
+        let mut restarted = state.clone();
+        let vault = state.station.credentials.accounts.logins.vault().unwrap();
+        restarted.station.credentials.accounts.logins = super::super::logins::LoginDesk::builder()
+            .vault(vault.clone())
+            .account_reader(down.clone())
+            .build();
+        super::super::logins::recover(&restarted);
+        tend(&restarted);
+        assert!(Path::new(&home).exists());
+        clock.fetch_add(601, Ordering::SeqCst);
+        tend(&restarted);
+        assert!(!Path::new(&home).exists(), "an hour from the first wait");
     }
 
     #[tokio::test]

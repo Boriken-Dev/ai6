@@ -210,6 +210,8 @@ impl StationLimits {
                 self.head_of_station.dark_window,
             ),
             ("accounts.script_time", self.accounts.script_time),
+            ("accounts.login_read_retry", self.accounts.login_read_retry),
+            ("accounts.login_read_keep", self.accounts.login_read_keep),
             (
                 "transports.host_probe_wait",
                 self.transports.host_probe_wait,
@@ -1030,6 +1032,16 @@ pub struct AccountLimits {
     #[map(default = AccountLimits::default().usage_result_chars)]
     #[builder(rank = "descending")]
     pub usage_result_chars: Limit,
+    /// Seconds before a provider that could not say whose a login a Run renewed is (a timeout, a 429,
+    /// a 5xx) is asked again; until it answers the renewed login is neither kept nor replaced.
+    #[schema(title = "Ask again whose a renewed login is after")]
+    #[map(default = AccountLimits::default().login_read_retry)]
+    pub login_read_retry: Seconds,
+    /// Seconds the home of a Mission that is over is kept for a renewed login whose account the
+    /// provider could not say; after them the home is removed and that login with it.
+    #[schema(title = "Keep a finished Mission's unread login for")]
+    #[map(default = AccountLimits::default().login_read_keep)]
+    pub login_read_keep: Seconds,
 }
 
 /// Where a script account provider's fetch may go, `[accounts] host_fetch_origins`.
@@ -1079,6 +1091,8 @@ impl Default for AccountLimits {
             script_time: Seconds::new(120),
             error_bytes: Limit::at(512),
             usage_result_chars: Limit::at(300),
+            login_read_retry: Seconds::new(60),
+            login_read_keep: Seconds::new(3_600),
         }
     }
 }
@@ -2731,6 +2745,14 @@ mod tests {
         assert_eq!(defaults.accounts.script_time.0, Duration::from_secs(120));
         assert_eq!(defaults.accounts.error_bytes, Limit::at(512));
         assert_eq!(defaults.accounts.usage_result_chars, Limit::at(300));
+        assert_eq!(
+            defaults.accounts.login_read_retry.0,
+            Duration::from_secs(60)
+        );
+        assert_eq!(
+            defaults.accounts.login_read_keep.0,
+            Duration::from_secs(3_600)
+        );
         assert_eq!(defaults.peers.join_timeout.0, Duration::from_secs(900));
         assert_eq!(defaults.oversight.missions_page, 50);
         assert_eq!(defaults.ledger.subagents, Limit::at(64));
@@ -2749,7 +2771,7 @@ mod tests {
         let set = read(
             "[harness]\ninterrupt_grace = 3\n[head_of_station]\ndark_window = 3600\n\
              [accounts]\nscript_operations = 7\nscript_time = 9\nerror_bytes = 11\n\
-             usage_result_chars = 12\n[peers]\njoin_timeout = 120\n\
+             usage_result_chars = 12\nlogin_read_retry = 13\nlogin_read_keep = 14\n[peers]\njoin_timeout = 120\n\
              [oversight]\nmissions_page = 5\n[ledger]\nsubagents = 2\nsubagent_text_bytes = 3\n\
              [transports]\nhost_probe_wait = 4\nnode_offers_wait = 6\n\
              [charges]\nsaid_bytes = 8\n[safehouses]\nrollover_reason_chars = 9\n",
@@ -2764,6 +2786,8 @@ mod tests {
         assert_eq!(set.accounts.script_time.0, Duration::from_secs(9));
         assert_eq!(set.accounts.error_bytes, Limit::at(11));
         assert_eq!(set.accounts.usage_result_chars, Limit::at(12));
+        assert_eq!(set.accounts.login_read_retry.0, Duration::from_secs(13));
+        assert_eq!(set.accounts.login_read_keep.0, Duration::from_secs(14));
         assert_eq!(set.peers.join_timeout.0, Duration::from_secs(120));
         assert_eq!(set.oversight.missions_page, 5);
         assert_eq!(set.ledger.subagents, Limit::at(2));
@@ -2777,6 +2801,8 @@ mod tests {
             "[harness]\ninterrupt_grace = 0",
             "[accounts]\nscript_operations = 0",
             "[accounts]\nscript_time = 0",
+            "[accounts]\nlogin_read_retry = 0",
+            "[accounts]\nlogin_read_keep = 0",
             "[oversight]\nmissions_page = 0",
             "[peers]\njoin_timeout = 0",
             "[charges]\nsaid_bytes = 0",
