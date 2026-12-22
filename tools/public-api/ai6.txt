@@ -933,9 +933,11 @@ pub fn ai6::directorates::m::assistant::AssistantNarrowingBuilder::unsandboxed_s
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::card_input_bytes: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::code_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::code_ttl: ai6::bounds::Seconds
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::commands: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::connections_per_person: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::frame_bytes: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::hello_timeout: ai6::bounds::Seconds
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::idle_misses: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::idle_ping: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::idle_release: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::links_per_person: ai6_api::limit::Limit
@@ -945,10 +947,14 @@ pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::page_tokens: ai6_a
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::pending_permissions: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::permission_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::proof_timeout: ai6::bounds::Seconds
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::recheck: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::refusal_window: ai6::bounds::Seconds
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::send_wait: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::sockets: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::sockets_per_address: ai6_api::limit::Limit
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::stream_queue: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::token_ttl: ai6::bounds::Seconds
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::tool_cards_per_turn: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::unlinked: ai6_api::limit::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::unlinked_per_address: ai6_api::limit::Limit
 impl ai6::AssistantOwnAgentLimits
@@ -1520,6 +1526,7 @@ pub ai6::directorates::m::config::StationRuntime::assistant_tools_url: core::opt
 pub ai6::directorates::m::config::StationRuntime::attach: ai6::station::limits::AttachLimits
 pub ai6::directorates::m::config::StationRuntime::audit: ai6::station::limits::AuditLimits
 pub ai6::directorates::m::config::StationRuntime::blocked_after: core::option::Option<f64>
+pub ai6::directorates::m::config::StationRuntime::charges: ai6::station::limits::ChargeLimits
 pub ai6::directorates::m::config::StationRuntime::denials: ai6::station::limits::DenialLimits
 pub ai6::directorates::m::config::StationRuntime::detached: ai6::station::limits::DetachedLimits
 pub ai6::directorates::m::config::StationRuntime::green_ink: ai6::station::limits::GreenInkLimits
@@ -1552,6 +1559,7 @@ pub ai6::directorates::m::config::StationRuntime::roles: core::option::Option<al
 pub ai6::directorates::m::config::StationRuntime::runner: ai6::station::limits::RunnerLimits
 pub ai6::directorates::m::config::StationRuntime::safe_house_cache_age: core::option::Option<f64>
 pub ai6::directorates::m::config::StationRuntime::safe_house_caches: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::directorates::m::config::StationRuntime::safehouses: ai6::station::limits::SafeHouseLimits
 pub ai6::directorates::m::config::StationRuntime::scheduler: ai6::station::limits::SchedulerLimits
 pub ai6::directorates::m::config::StationRuntime::secret_prompts: ai6::station::limits::SecretPromptLimits
 pub ai6::directorates::m::config::StationRuntime::secrets: ai6::station::limits::SecretLimits
@@ -1637,6 +1645,7 @@ pub ai6::directorates::m::config::UnexRecord::directory: core::option::Option<al
 pub ai6::directorates::m::config::UnexRecord::directory_config: core::option::Option<ai6::directorates::m::config::ProviderConfig>
 pub ai6::directorates::m::config::UnexRecord::gateway: ai6::directorates::m::unex_limits::UnexGatewayLimits
 pub ai6::directorates::m::config::UnexRecord::key_ttl: core::option::Option<f64>
+pub ai6::directorates::m::config::UnexRecord::liaison: ai6::directorates::m::unex_limits::UnexLiaisonLimits
 pub ai6::directorates::m::config::UnexRecord::login: ai6::directorates::m::unex_limits::LoginTable
 pub ai6::directorates::m::config::UnexRecord::login_tries_per_address: core::option::Option<u32>
 pub ai6::directorates::m::config::UnexRecord::login_tries_per_name: core::option::Option<u32>
@@ -1744,6 +1753,7 @@ pub fn ai6::directorates::m::config::StationRuntimeSetters::assistant_tools_url(
 pub fn ai6::directorates::m::config::StationRuntimeSetters::attach(self, impl core::convert::Into<ai6::station::limits::AttachLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::audit(self, impl core::convert::Into<ai6::station::limits::AuditLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::blocked_after(self, impl core::convert::Into<core::option::Option<f64>>) -> Self
+pub fn ai6::directorates::m::config::StationRuntimeSetters::charges(self, impl core::convert::Into<ai6::station::limits::ChargeLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::denials(self, impl core::convert::Into<ai6::station::limits::DenialLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::detached(self, impl core::convert::Into<ai6::station::limits::DetachedLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::green_ink(self, impl core::convert::Into<ai6::station::limits::GreenInkLimits>) -> Self
@@ -1776,6 +1786,7 @@ pub fn ai6::directorates::m::config::StationRuntimeSetters::roles(self, impl cor
 pub fn ai6::directorates::m::config::StationRuntimeSetters::runner(self, impl core::convert::Into<ai6::station::limits::RunnerLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::safe_house_cache_age(self, impl core::convert::Into<core::option::Option<f64>>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::safe_house_caches(self, impl core::convert::Into<core::option::Option<alloc::vec::Vec<alloc::string::String>>>) -> Self
+pub fn ai6::directorates::m::config::StationRuntimeSetters::safehouses(self, impl core::convert::Into<ai6::station::limits::SafeHouseLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::scheduler(self, impl core::convert::Into<ai6::station::limits::SchedulerLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::secret_prompts(self, impl core::convert::Into<ai6::station::limits::SecretPromptLimits>) -> Self
 pub fn ai6::directorates::m::config::StationRuntimeSetters::secrets(self, impl core::convert::Into<ai6::station::limits::SecretLimits>) -> Self
@@ -1822,6 +1833,7 @@ pub fn ai6::directorates::m::config::UnexRecordSetters::directory(self, impl cor
 pub fn ai6::directorates::m::config::UnexRecordSetters::directory_config(self, impl core::convert::Into<core::option::Option<ai6::directorates::m::config::ProviderConfig>>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::gateway(self, impl core::convert::Into<ai6::directorates::m::unex_limits::UnexGatewayLimits>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::key_ttl(self, impl core::convert::Into<core::option::Option<f64>>) -> Self
+pub fn ai6::directorates::m::config::UnexRecordSetters::liaison(self, impl core::convert::Into<ai6::directorates::m::unex_limits::UnexLiaisonLimits>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::login(self, impl core::convert::Into<ai6::directorates::m::unex_limits::LoginTable>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::login_tries_per_address(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
 pub fn ai6::directorates::m::config::UnexRecordSetters::login_tries_per_name(self, impl core::convert::Into<core::option::Option<u32>>) -> Self
@@ -4290,10 +4302,18 @@ pub ai6::directorates::m::unex_limits::UnexGatewayLimits::theater_grant_roots: a
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::write_lease_ttl: ai6::bounds::Seconds
 impl core::default::Default for ai6::directorates::m::unex_limits::UnexGatewayLimits
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::directorates::m::unex_limits::UnexLiaisonLimits
+pub ai6::directorates::m::unex_limits::UnexLiaisonLimits::dial_wait: ai6::bounds::Seconds
+pub ai6::directorates::m::unex_limits::UnexLiaisonLimits::max_page: ai6_api::limit::Limit
+pub ai6::directorates::m::unex_limits::UnexLiaisonLimits::page: ai6_api::limit::Limit
+pub ai6::directorates::m::unex_limits::UnexLiaisonLimits::proof_wait: ai6::bounds::Seconds
+impl core::default::Default for ai6::directorates::m::unex_limits::UnexLiaisonLimits
+pub fn ai6::directorates::m::unex_limits::UnexLiaisonLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::unex_limits::UnexLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::attach: ai6::directorates::m::unex_limits::UnexAttachLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::controls: ai6::directorates::m::unex_limits::ControlLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::gateway: ai6::directorates::m::unex_limits::UnexGatewayLimits
+pub ai6::directorates::m::unex_limits::UnexLimits::liaison: ai6::directorates::m::unex_limits::UnexLiaisonLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::login: ai6::directorates::m::unex_limits::LoginTable
 pub ai6::directorates::m::unex_limits::UnexLimits::moved_credentials: ai6::directorates::m::unex_limits::UnexMovedCredentialLimits
 pub ai6::directorates::m::unex_limits::UnexLimits::pairing: ai6::directorates::m::unex_limits::UnexPairingLimits
@@ -4453,6 +4473,11 @@ pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::station_unpr
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::theater_grant(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::theater_grant_roots(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimitsSetters::write_lease_ttl(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub trait ai6::directorates::m::unex_limits::UnexLiaisonLimitsSetters: coqui_builder::builder::Holds<ai6::directorates::m::unex_limits::UnexLiaisonLimits> + core::marker::Sized
+pub fn ai6::directorates::m::unex_limits::UnexLiaisonLimitsSetters::dial_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::directorates::m::unex_limits::UnexLiaisonLimitsSetters::max_page(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::directorates::m::unex_limits::UnexLiaisonLimitsSetters::page(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::directorates::m::unex_limits::UnexLiaisonLimitsSetters::proof_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub trait ai6::directorates::m::unex_limits::UnexMovedCredentialLimitsSetters: coqui_builder::builder::Holds<ai6::directorates::m::unex_limits::UnexMovedCredentialLimits> + core::marker::Sized
 pub fn ai6::directorates::m::unex_limits::UnexMovedCredentialLimitsSetters::remove_attempts(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::UnexMovedCredentialLimitsSetters::sweep_every(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
@@ -4904,6 +4929,7 @@ pub ai6::directorates::q::host::bohio::Way::Held(alloc::sync::Arc<dyn bohio_clie
 pub struct ai6::directorates::q::host::bohio::BohioReach
 impl ai6::directorates::q::host::bohio::BohioReach
 pub fn ai6::directorates::q::host::bohio::BohioReach::new(ai6::directorates::q::host::bohio::FindWay) -> Self
+pub fn ai6::directorates::q::host::bohio::BohioReach::offers_wait(self, core::time::Duration) -> Self
 impl ai6::directorates::q::host::Reach for ai6::directorates::q::host::bohio::BohioReach
 pub fn ai6::directorates::q::host::bohio::BohioReach::forward(&self, &ai6::directorates::q::transport::ForwardSpec) -> core::result::Result<ai6::directorates::q::transport::Forward, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::host::bohio::BohioReach::forwards(&self) -> bool
@@ -4948,6 +4974,7 @@ pub fn ai6::directorates::q::host::TheaterEnvironment::new(impl core::convert::I
 pub fn ai6::directorates::q::host::TheaterEnvironment::platform(&self) -> core::option::Option<(alloc::string::String, alloc::string::String)>
 pub fn ai6::directorates::q::host::TheaterEnvironment::platform_probe(self, ai6::directorates::q::host::PlatformProbe) -> Self
 pub fn ai6::directorates::q::host::TheaterEnvironment::scoped(&self, core::option::Option<&str>, &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>) -> Self
+pub fn ai6::directorates::q::host::TheaterEnvironment::uname_wait(self, core::time::Duration) -> Self
 impl agentic_host::environment::Environment for ai6::directorates::q::host::TheaterEnvironment
 pub fn ai6::directorates::q::host::TheaterEnvironment::describe(&self) -> core::result::Result<agentic_host::environment::EnvironmentInfo, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::host::TheaterEnvironment::open_dir(&self, &str) -> core::result::Result<guatiao::library::kind::object::Object<dyn agentic_host::files::Directory>, guatiao::library::kind::ProviderError>
@@ -5083,6 +5110,11 @@ pub ai6::directorates::q::logins::NoticeKind::MayLapse
 pub ai6::directorates::q::logins::NoticeKind::NeedsPerson
 pub ai6::directorates::q::logins::NoticeKind::Renewed
 pub ai6::directorates::q::logins::NoticeKind::Unchanged
+pub enum ai6::directorates::q::logins::ReadFailure
+pub ai6::directorates::q::logins::ReadFailure::Refused(alloc::string::String)
+pub ai6::directorates::q::logins::ReadFailure::Unavailable(alloc::string::String)
+impl core::fmt::Display for ai6::directorates::q::logins::ReadFailure
+pub fn ai6::directorates::q::logins::ReadFailure::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub enum ai6::directorates::q::logins::RenewEnd
 pub ai6::directorates::q::logins::RenewEnd::Failed(core::option::Option<i32>)
 pub ai6::directorates::q::logins::RenewEnd::NotRun(alloc::string::String)
@@ -5093,6 +5125,9 @@ pub ai6::directorates::q::logins::Synced::Renewed(u64)
 pub ai6::directorates::q::logins::Synced::Restored(u64, &'static str)
 pub ai6::directorates::q::logins::Synced::Rewritten(u64)
 pub ai6::directorates::q::logins::Synced::Unchanged
+pub ai6::directorates::q::logins::Synced::Waiting
+pub ai6::directorates::q::logins::Synced::Waiting::first: bool
+pub ai6::directorates::q::logins::Synced::Waiting::reason: &'static str
 pub struct ai6::directorates::q::logins::CommandRenewer
 impl ai6::directorates::q::logins::LoginRenewer for ai6::directorates::q::logins::CommandRenewer
 pub fn ai6::directorates::q::logins::CommandRenewer::can_renew(&self, &ai6::Account) -> bool
@@ -5101,6 +5136,7 @@ pub fn ai6::directorates::q::logins::CommandRenewer::sign_out(&self, &ai6::Accou
 pub struct ai6::directorates::q::logins::LoginFiles(_)
 impl ai6::directorates::q::logins::LoginFiles
 pub fn ai6::directorates::q::logins::LoginFiles::expires_at(&self) -> core::option::Option<f64>
+pub fn ai6::directorates::q::logins::LoginFiles::files(&self) -> impl core::iter::traits::iterator::Iterator<Item = &str>
 pub fn ai6::directorates::q::logins::LoginFiles::from_file(&str, alloc::vec::Vec<u8>) -> Self
 pub fn ai6::directorates::q::logins::LoginFiles::get(&self, &str) -> core::option::Option<&[u8]>
 pub fn ai6::directorates::q::logins::LoginFiles::read(&std::path::Path, &[alloc::string::String], ai6_api::limit::Limit) -> core::io::error::Result<Self>
@@ -5115,7 +5151,7 @@ pub ai6::directorates::q::logins::LoginNotice::kind: ai6::directorates::q::login
 pub ai6::directorates::q::logins::LoginNotice::text: alloc::string::String
 pub struct ai6::directorates::q::logins::NoAccountReader
 impl ai6::directorates::q::logins::AccountReader for ai6::directorates::q::logins::NoAccountReader
-pub fn ai6::directorates::q::logins::NoAccountReader::account_of(&self, &ai6::directorates::q::logins::LoginFiles) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
+pub fn ai6::directorates::q::logins::NoAccountReader::account_of(&self, &ai6::directorates::q::logins::LoginFiles) -> core::result::Result<core::option::Option<alloc::string::String>, ai6::directorates::q::logins::ReadFailure>
 pub struct ai6::directorates::q::logins::RunLogin
 pub ai6::directorates::q::logins::RunLogin::account: ai6::directorates::registry::accounts::AccountRef
 pub ai6::directorates::q::logins::RunLogin::files: alloc::vec::Vec<alloc::string::String>
@@ -5123,17 +5159,19 @@ pub ai6::directorates::q::logins::RunLogin::home: std::path::PathBuf
 pub ai6::directorates::q::logins::RunLogin::revision: u64
 pub ai6::directorates::q::logins::RunLogin::started: u64
 impl ai6::directorates::q::logins::RunLogin
+pub fn ai6::directorates::q::logins::RunLogin::deferred_since(&self) -> core::option::Option<f64>
 pub fn ai6::directorates::q::logins::RunLogin::harness_starts(&mut self)
 pub fn ai6::directorates::q::logins::RunLogin::materialize(&ai6::directorates::q::sealing::Vault, &ai6::directorates::registry::accounts::AccountRef, &[alloc::string::String], &std::path::Path) -> core::result::Result<Self, ai6::directorates::q::logins::LoginError>
 pub fn ai6::directorates::q::logins::RunLogin::materialize_read(&ai6::directorates::q::sealing::Vault, &ai6::directorates::registry::accounts::AccountRef, &[alloc::string::String], &std::path::Path, &dyn ai6::directorates::q::logins::AccountReader) -> core::result::Result<Self, ai6::directorates::q::logins::LoginError>
 pub fn ai6::directorates::q::logins::RunLogin::recall(&std::path::Path) -> core::option::Option<Self>
 pub fn ai6::directorates::q::logins::RunLogin::remove(&self) -> core::io::error::Result<()>
 pub fn ai6::directorates::q::logins::RunLogin::sync(&mut self, &ai6::directorates::q::sealing::Vault, core::option::Option<u64>, f64) -> core::result::Result<ai6::directorates::q::logins::Synced, ai6::directorates::q::logins::LoginError>
-pub fn ai6::directorates::q::logins::RunLogin::sync_read(&mut self, &ai6::directorates::q::sealing::Vault, core::option::Option<u64>, f64, &dyn ai6::directorates::q::logins::AccountReader) -> core::result::Result<ai6::directorates::q::logins::Synced, ai6::directorates::q::logins::LoginError>
+pub fn ai6::directorates::q::logins::RunLogin::sync_read(&mut self, &ai6::directorates::q::sealing::Vault, core::option::Option<u64>, f64, &dyn ai6::directorates::q::logins::AccountReader, core::time::Duration) -> core::result::Result<ai6::directorates::q::logins::Synced, ai6::directorates::q::logins::LoginError>
+pub fn ai6::directorates::q::logins::RunLogin::take_unchecked_warning(&mut self) -> bool
 pub trait ai6::directorates::q::logins::AccountReader: core::marker::Send + core::marker::Sync
-pub fn ai6::directorates::q::logins::AccountReader::account_of(&self, &ai6::directorates::q::logins::LoginFiles) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
+pub fn ai6::directorates::q::logins::AccountReader::account_of(&self, &ai6::directorates::q::logins::LoginFiles) -> core::result::Result<core::option::Option<alloc::string::String>, ai6::directorates::q::logins::ReadFailure>
 impl ai6::directorates::q::logins::AccountReader for ai6::directorates::q::logins::NoAccountReader
-pub fn ai6::directorates::q::logins::NoAccountReader::account_of(&self, &ai6::directorates::q::logins::LoginFiles) -> core::result::Result<core::option::Option<alloc::string::String>, alloc::string::String>
+pub fn ai6::directorates::q::logins::NoAccountReader::account_of(&self, &ai6::directorates::q::logins::LoginFiles) -> core::result::Result<core::option::Option<alloc::string::String>, ai6::directorates::q::logins::ReadFailure>
 pub trait ai6::directorates::q::logins::LoginRenewer: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::q::logins::LoginRenewer::can_renew(&self, &ai6::Account) -> bool
 pub fn ai6::directorates::q::logins::LoginRenewer::renew(&self, &ai6::Account, &std::path::Path, core::time::Duration) -> ai6::directorates::q::logins::RenewEnd
@@ -6301,7 +6339,7 @@ pub fn ai6::directorates::q::transport::describe(&guatiao::library::kind::Provid
 pub fn ai6::directorates::q::transport::is_unsupported(&guatiao::library::kind::ProviderError) -> bool
 pub fn ai6::directorates::q::transport::unsupported(&str) -> guatiao::library::kind::ProviderError
 pub mod ai6::directorates::q::usage_standing
-pub fn ai6::directorates::q::usage_standing::answer(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::accounts::AccountRef, f64, f64, &str) -> core::io::error::Result<()>
+pub fn ai6::directorates::q::usage_standing::answer(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::accounts::AccountRef, f64, f64, &str, ai6_api::limit::Limit) -> core::io::error::Result<()>
 pub fn ai6::directorates::q::usage_standing::request(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::accounts::AccountRef, &str, f64) -> core::io::error::Result<ai6::directorates::registry::accounts::UsageRequest>
 #[non_exhaustive] pub enum ai6::directorates::q::AccountKind
 pub ai6::directorates::q::AccountKind::ClaudeOauthToken
@@ -6833,6 +6871,7 @@ pub ai6::directorates::registry::accounts::UsageRequest::at: f64
 pub ai6::directorates::registry::accounts::UsageRequest::by: alloc::string::String
 pub ai6::directorates::registry::accounts::UsageRequest::done_at: core::option::Option<f64>
 pub ai6::directorates::registry::accounts::UsageRequest::result: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::accounts::UsageRequest::truncated: u64
 impl ai6::directorates::registry::accounts::UsageRequest
 pub fn ai6::directorates::registry::accounts::UsageRequest::new(impl core::convert::Into<alloc::string::String>, f64) -> Self
 pub fn ai6::directorates::registry::accounts::UsageRequest::waits(&self) -> bool
@@ -11790,6 +11829,7 @@ pub ai6::directorates::registry::runs::WorkspaceRollover::changes: u32
 pub ai6::directorates::registry::runs::WorkspaceRollover::kept: bool
 pub ai6::directorates::registry::runs::WorkspaceRollover::now: alloc::string::String
 pub ai6::directorates::registry::runs::WorkspaceRollover::reason: alloc::string::String
+pub ai6::directorates::registry::runs::WorkspaceRollover::truncated: u64
 pub const ai6::directorates::registry::runs::LOST_REASON: &str
 pub trait ai6::directorates::registry::runs::RunStore
 pub fn ai6::directorates::registry::runs::RunStore::file_final_report(&self, &ai6::directorates::registry::runs::FinalReport) -> core::io::error::Result<()>
@@ -14077,6 +14117,7 @@ pub ai6::directorates::section_00::assistant::AssistantEvent::kind: ai6::directo
 pub ai6::directorates::section_00::assistant::AssistantEvent::shared: alloc::vec::Vec<ai6::directorates::section_00::assistant::AssistantSharedBase>
 pub ai6::directorates::section_00::assistant::AssistantEvent::text: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::assistant::AssistantEvent::tools: alloc::vec::Vec<alloc::string::String>
+pub ai6::directorates::section_00::assistant::AssistantEvent::truncated: u64
 impl ai6::directorates::section_00::assistant::AssistantEvent
 pub fn ai6::directorates::section_00::assistant::AssistantEvent::new(ai6::directorates::section_00::assistant::AssistantEventKind, core::option::Option<alloc::string::String>) -> Self
 pub struct ai6::directorates::section_00::assistant::AssistantImage
@@ -14571,14 +14612,14 @@ pub ai6::directorates::section_00::turn_facts::TurnFacts::other: alloc::collecti
 pub ai6::directorates::section_00::turn_facts::TurnFacts::quota_auto_resume: core::option::Option<alloc::string::String>
 pub ai6::directorates::section_00::turn_facts::TurnFacts::stop_error: core::option::Option<ai6::directorates::section_00::turn_facts::StopError>
 pub ai6::directorates::section_00::turn_facts::TurnFacts::subagents: alloc::vec::Vec<ai6::directorates::section_00::turn_facts::Subagent>
+pub ai6::directorates::section_00::turn_facts::TurnFacts::truncated: u64
 impl ai6::directorates::section_00::turn_facts::TurnFacts
+pub fn ai6::directorates::section_00::turn_facts::TurnFacts::bounded(self, ai6_api::limit::Limit, ai6_api::limit::Limit) -> Self
 pub fn ai6::directorates::section_00::turn_facts::TurnFacts::event(&self) -> coqui_acp_provider::kind::AgentEvent
 pub fn ai6::directorates::section_00::turn_facts::TurnFacts::from_meta(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn ai6::directorates::section_00::turn_facts::TurnFacts::is_empty(&self) -> bool
 pub fn ai6::directorates::section_00::turn_facts::TurnFacts::of(&coqui_acp_provider::kind::AgentEvent) -> core::option::Option<Self>
 pub fn ai6::directorates::section_00::turn_facts::TurnFacts::record(&self, i64) -> coqui_acp_history::turn_record::TurnRecord
-pub const ai6::directorates::section_00::turn_facts::MAX_SUBAGENTS: usize
-pub const ai6::directorates::section_00::turn_facts::MAX_SUBAGENT_TEXT: usize
 pub const ai6::directorates::section_00::turn_facts::TURN_FACTS_EVENT: &str
 pub mod ai6::http
 pub struct ai6::http::Network
@@ -14834,6 +14875,7 @@ pub fn ai6::station::limits::GatewayLink::dials(self) -> bool
 pub fn ai6::station::limits::GatewayLink::name(self) -> &'static str
 #[non_exhaustive] pub struct ai6::station::limits::AccountLimits
 pub ai6::station::limits::AccountLimits::claim_ttl: ai6::bounds::Seconds
+pub ai6::station::limits::AccountLimits::error_bytes: ai6_api::limit::Limit
 pub ai6::station::limits::AccountLimits::host_fetch_bytes: ai6_api::limit::Limit
 pub ai6::station::limits::AccountLimits::host_fetch_origins: ai6::station::limits::FetchOrigins
 pub ai6::station::limits::AccountLimits::host_fetch_timeout: ai6::bounds::TimeLimit
@@ -14841,6 +14883,8 @@ pub ai6::station::limits::AccountLimits::host_fetches: ai6_api::limit::Limit
 pub ai6::station::limits::AccountLimits::host_refusals_audited: ai6_api::limit::Limit
 pub ai6::station::limits::AccountLimits::host_secret_lookups: ai6_api::limit::Limit
 pub ai6::station::limits::AccountLimits::limit_horizon: ai6::bounds::Seconds
+pub ai6::station::limits::AccountLimits::login_read_keep: ai6::bounds::Seconds
+pub ai6::station::limits::AccountLimits::login_read_retry: ai6::bounds::Seconds
 pub ai6::station::limits::AccountLimits::login_timeout: ai6::bounds::Seconds
 pub ai6::station::limits::AccountLimits::model_probe_timeout: ai6::bounds::TimeLimit
 pub ai6::station::limits::AccountLimits::model_probes: ai6_api::limit::Limit
@@ -14854,7 +14898,10 @@ pub ai6::station::limits::AccountLimits::renew_lease: ai6::bounds::Seconds
 pub ai6::station::limits::AccountLimits::renew_timeout: ai6::bounds::Seconds
 pub ai6::station::limits::AccountLimits::renew_within: ai6::bounds::Seconds
 pub ai6::station::limits::AccountLimits::reset_grace: ai6::bounds::Seconds
+pub ai6::station::limits::AccountLimits::script_operations: u64
+pub ai6::station::limits::AccountLimits::script_time: ai6::bounds::Seconds
 pub ai6::station::limits::AccountLimits::unknown_use_permille: u16
+pub ai6::station::limits::AccountLimits::usage_result_chars: ai6_api::limit::Limit
 impl core::convert::From<&ai6::station::limits::AccountLimits> for ai6::station::account_host::FetchLimits
 pub fn ai6::station::account_host::FetchLimits::from(&ai6::station::limits::AccountLimits) -> Self
 impl core::default::Default for ai6::station::limits::AccountLimits
@@ -14894,6 +14941,10 @@ pub ai6::station::limits::AuditLimits::names_detail_chars: ai6_api::limit::Limit
 pub ai6::station::limits::AuditLimits::target_bytes: ai6_api::limit::Limit
 impl core::default::Default for ai6::station::limits::AuditLimits
 pub fn ai6::station::limits::AuditLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::station::limits::ChargeLimits
+pub ai6::station::limits::ChargeLimits::said_bytes: ai6_api::limit::Limit
+impl core::default::Default for ai6::station::limits::ChargeLimits
+pub fn ai6::station::limits::ChargeLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::DenialLimits
 pub ai6::station::limits::DenialLimits::core_tools: alloc::vec::Vec<alloc::string::String>
 pub ai6::station::limits::DenialLimits::kept: ai6_api::limit::Limit
@@ -14915,6 +14966,7 @@ pub ai6::station::limits::HarnessLimits::compact_at_cap_percent: ai6_api::limit:
 pub ai6::station::limits::HarnessLimits::compact_at_tokens: ai6_api::limit::Limit
 pub ai6::station::limits::HarnessLimits::compact_wait: ai6::bounds::TimeLimit
 pub ai6::station::limits::HarnessLimits::compaction: ai6::station::limits::CompactionMode
+pub ai6::station::limits::HarnessLimits::interrupt_grace: ai6::bounds::Seconds
 pub ai6::station::limits::HarnessLimits::manifest_bytes: ai6_api::limit::Limit
 pub ai6::station::limits::HarnessLimits::manifest_file_bytes: ai6_api::limit::Limit
 pub ai6::station::limits::HarnessLimits::manifest_files: ai6_api::limit::Limit
@@ -14925,6 +14977,7 @@ impl core::default::Default for ai6::station::limits::HarnessLimits
 pub fn ai6::station::limits::HarnessLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::HeadOfStationLimits
 pub ai6::station::limits::HeadOfStationLimits::audit_target_bytes: ai6_api::limit::Limit
+pub ai6::station::limits::HeadOfStationLimits::dark_window: ai6::bounds::Seconds
 pub ai6::station::limits::HeadOfStationLimits::listed_changes: ai6_api::limit::Limit
 pub ai6::station::limits::HeadOfStationLimits::reason_bytes: ai6_api::limit::Limit
 pub ai6::station::limits::HeadOfStationLimits::survey_entries: ai6_api::limit::Limit
@@ -14939,6 +14992,8 @@ pub ai6::station::limits::LedgerSettings::keep: bool
 pub ai6::station::limits::LedgerSettings::redact_issued_secrets: bool
 pub ai6::station::limits::LedgerSettings::seed_bytes: ai6_api::limit::Limit
 pub ai6::station::limits::LedgerSettings::seed_new_runs: bool
+pub ai6::station::limits::LedgerSettings::subagent_text_bytes: ai6_api::limit::Limit
+pub ai6::station::limits::LedgerSettings::subagents: ai6_api::limit::Limit
 impl core::default::Default for ai6::station::limits::LedgerSettings
 pub fn ai6::station::limits::LedgerSettings::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::NodeLimits
@@ -15000,6 +15055,7 @@ impl core::default::Default for ai6::station::limits::OverlayLimits
 pub fn ai6::station::limits::OverlayLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::OversightLimits
 pub ai6::station::limits::OversightLimits::max_page: ai6_api::limit::Limit
+pub ai6::station::limits::OversightLimits::missions_page: u64
 pub ai6::station::limits::OversightLimits::page: u64
 pub ai6::station::limits::OversightLimits::scan: ai6_api::limit::Limit
 pub ai6::station::limits::OversightLimits::text_bytes: ai6_api::limit::Limit
@@ -15012,6 +15068,7 @@ pub ai6::station::limits::PeerLimits::handshake_timeout: ai6::bounds::Seconds
 pub ai6::station::limits::PeerLimits::invitation: bool
 pub ai6::station::limits::PeerLimits::invitation_ttl: ai6::bounds::TimeLimit
 pub ai6::station::limits::PeerLimits::invitation_uses: ai6_api::limit::Limit
+pub ai6::station::limits::PeerLimits::join_timeout: ai6::bounds::Seconds
 pub ai6::station::limits::PeerLimits::max_connections: u32
 pub ai6::station::limits::PeerLimits::pin: bool
 pub ai6::station::limits::PeerLimits::pin_attempts: u32
@@ -15107,6 +15164,10 @@ pub ai6::station::limits::RunnerLimits::superseded_close_wait: ai6::bounds::Seco
 pub ai6::station::limits::RunnerLimits::terminal_poll: ai6::bounds::Seconds
 impl core::default::Default for ai6::station::limits::RunnerLimits
 pub fn ai6::station::limits::RunnerLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::station::limits::SafeHouseLimits
+pub ai6::station::limits::SafeHouseLimits::rollover_reason_chars: ai6_api::limit::Limit
+impl core::default::Default for ai6::station::limits::SafeHouseLimits
+pub fn ai6::station::limits::SafeHouseLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::SchedulerLimits
 pub ai6::station::limits::SchedulerLimits::check_in: ai6::bounds::Seconds
 pub ai6::station::limits::SchedulerLimits::claim_backoff: ai6::bounds::Seconds
@@ -15172,6 +15233,7 @@ pub ai6::station::limits::StationLimits::api: ai6::station::limits::ApiLimits
 pub ai6::station::limits::StationLimits::approvals: ai6::station::limits::ApprovalLimits
 pub ai6::station::limits::StationLimits::attach: ai6::station::limits::AttachLimits
 pub ai6::station::limits::StationLimits::audit: ai6::station::limits::AuditLimits
+pub ai6::station::limits::StationLimits::charges: ai6::station::limits::ChargeLimits
 pub ai6::station::limits::StationLimits::denials: ai6::station::limits::DenialLimits
 pub ai6::station::limits::StationLimits::detached: ai6::station::limits::DetachedLimits
 pub ai6::station::limits::StationLimits::green_ink: ai6::station::limits::GreenInkLimits
@@ -15190,6 +15252,7 @@ pub ai6::station::limits::StationLimits::publisher: ai6::station::limits::Publis
 pub ai6::station::limits::StationLimits::recovery: ai6::station::limits::RecoveryLimits
 pub ai6::station::limits::StationLimits::review: ai6::station::limits::ReviewLimits
 pub ai6::station::limits::StationLimits::runner: ai6::station::limits::RunnerLimits
+pub ai6::station::limits::StationLimits::safehouses: ai6::station::limits::SafeHouseLimits
 pub ai6::station::limits::StationLimits::scheduler: ai6::station::limits::SchedulerLimits
 pub ai6::station::limits::StationLimits::secret_prompts: ai6::station::limits::SecretPromptLimits
 pub ai6::station::limits::StationLimits::secrets: ai6::station::limits::SecretLimits
@@ -15216,6 +15279,8 @@ pub ai6::station::limits::TheaterToolLimits::timeout: ai6::bounds::Seconds
 impl core::default::Default for ai6::station::limits::TheaterToolLimits
 pub fn ai6::station::limits::TheaterToolLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::TransportLimits
+pub ai6::station::limits::TransportLimits::host_probe_wait: ai6::bounds::Seconds
+pub ai6::station::limits::TransportLimits::node_offers_wait: ai6::bounds::Seconds
 pub ai6::station::limits::TransportLimits::report_every: ai6::bounds::Seconds
 pub ai6::station::limits::TransportLimits::reprobe_after: ai6::bounds::Seconds
 pub ai6::station::limits::TransportLimits::reprobe_max: ai6::bounds::Seconds
@@ -15256,6 +15321,7 @@ impl core::default::Default for ai6::station::limits::WebProxyLimits
 pub fn ai6::station::limits::WebProxyLimits::default() -> Self
 pub trait ai6::station::limits::AccountLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::AccountLimits> + core::marker::Sized
 pub fn ai6::station::limits::AccountLimitsSetters::claim_ttl(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::AccountLimitsSetters::error_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::host_fetch_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::host_fetch_origins(self, impl core::convert::Into<ai6::station::limits::FetchOrigins>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::host_fetch_timeout(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
@@ -15263,6 +15329,8 @@ pub fn ai6::station::limits::AccountLimitsSetters::host_fetches(self, impl core:
 pub fn ai6::station::limits::AccountLimitsSetters::host_refusals_audited(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::host_secret_lookups(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::limit_horizon(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::AccountLimitsSetters::login_read_keep(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::AccountLimitsSetters::login_read_retry(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::login_timeout(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::model_probe_timeout(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::model_probes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
@@ -15276,7 +15344,10 @@ pub fn ai6::station::limits::AccountLimitsSetters::renew_lease(self, impl core::
 pub fn ai6::station::limits::AccountLimitsSetters::renew_timeout(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::renew_within(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::reset_grace(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::AccountLimitsSetters::script_operations(self, u64) -> Self
+pub fn ai6::station::limits::AccountLimitsSetters::script_time(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::AccountLimitsSetters::unknown_use_permille(self, u16) -> Self
+pub fn ai6::station::limits::AccountLimitsSetters::usage_result_chars(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub trait ai6::station::limits::ApiLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::ApiLimits> + core::marker::Sized
 pub fn ai6::station::limits::ApiLimitsSetters::audit_reads(self, bool) -> Self
 pub fn ai6::station::limits::ApiLimitsSetters::refused_body_drain_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
@@ -15304,6 +15375,8 @@ pub fn ai6::station::limits::AttachLimitsSetters::waiting_prompts(self, impl cor
 pub trait ai6::station::limits::AuditLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::AuditLimits> + core::marker::Sized
 pub fn ai6::station::limits::AuditLimitsSetters::names_detail_chars(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::AuditLimitsSetters::target_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub trait ai6::station::limits::ChargeLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::ChargeLimits> + core::marker::Sized
+pub fn ai6::station::limits::ChargeLimitsSetters::said_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub trait ai6::station::limits::DenialLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::DenialLimits> + core::marker::Sized
 pub fn ai6::station::limits::DenialLimitsSetters::core_tools(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub fn ai6::station::limits::DenialLimitsSetters::kept(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
@@ -15319,6 +15392,7 @@ pub fn ai6::station::limits::HarnessLimitsSetters::compact_at_cap_percent(self, 
 pub fn ai6::station::limits::HarnessLimitsSetters::compact_at_tokens(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::HarnessLimitsSetters::compact_wait(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::station::limits::HarnessLimitsSetters::compaction(self, impl core::convert::Into<ai6::station::limits::CompactionMode>) -> Self
+pub fn ai6::station::limits::HarnessLimitsSetters::interrupt_grace(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::HarnessLimitsSetters::manifest_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::HarnessLimitsSetters::manifest_file_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::HarnessLimitsSetters::manifest_files(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
@@ -15327,6 +15401,7 @@ pub fn ai6::station::limits::HarnessLimitsSetters::mcp_tools_timeout(self, impl 
 pub fn ai6::station::limits::HarnessLimitsSetters::os_env(self, impl core::convert::Into<alloc::vec::Vec<alloc::string::String>>) -> Self
 pub trait ai6::station::limits::HeadOfStationLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::HeadOfStationLimits> + core::marker::Sized
 pub fn ai6::station::limits::HeadOfStationLimitsSetters::audit_target_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::station::limits::HeadOfStationLimitsSetters::dark_window(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::HeadOfStationLimitsSetters::listed_changes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::HeadOfStationLimitsSetters::reason_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::HeadOfStationLimitsSetters::survey_entries(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
@@ -15339,6 +15414,8 @@ pub fn ai6::station::limits::LedgerSettingsSetters::keep(self, bool) -> Self
 pub fn ai6::station::limits::LedgerSettingsSetters::redact_issued_secrets(self, bool) -> Self
 pub fn ai6::station::limits::LedgerSettingsSetters::seed_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::LedgerSettingsSetters::seed_new_runs(self, bool) -> Self
+pub fn ai6::station::limits::LedgerSettingsSetters::subagent_text_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::station::limits::LedgerSettingsSetters::subagents(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub trait ai6::station::limits::NodeLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::NodeLimits> + core::marker::Sized
 pub fn ai6::station::limits::NodeLimitsSetters::answer_grace(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::NodeLimitsSetters::audit_queue(self, u32) -> Self
@@ -15387,6 +15464,7 @@ pub fn ai6::station::limits::OverlayLimitsSetters::output_bytes(self, impl core:
 pub fn ai6::station::limits::OverlayLimitsSetters::unpinned(self, bool) -> Self
 pub trait ai6::station::limits::OversightLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::OversightLimits> + core::marker::Sized
 pub fn ai6::station::limits::OversightLimitsSetters::max_page(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::station::limits::OversightLimitsSetters::missions_page(self, u64) -> Self
 pub fn ai6::station::limits::OversightLimitsSetters::page(self, u64) -> Self
 pub fn ai6::station::limits::OversightLimitsSetters::scan(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::OversightLimitsSetters::text_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
@@ -15397,6 +15475,7 @@ pub fn ai6::station::limits::PeerLimitsSetters::handshake_timeout(self, impl cor
 pub fn ai6::station::limits::PeerLimitsSetters::invitation(self, bool) -> Self
 pub fn ai6::station::limits::PeerLimitsSetters::invitation_ttl(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::station::limits::PeerLimitsSetters::invitation_uses(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::station::limits::PeerLimitsSetters::join_timeout(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::PeerLimitsSetters::max_connections(self, u32) -> Self
 pub fn ai6::station::limits::PeerLimitsSetters::pin(self, bool) -> Self
 pub fn ai6::station::limits::PeerLimitsSetters::pin_attempts(self, u32) -> Self
@@ -15474,6 +15553,8 @@ pub fn ai6::station::limits::RunnerLimitsSetters::start_poll(self, impl core::co
 pub fn ai6::station::limits::RunnerLimitsSetters::start_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::RunnerLimitsSetters::superseded_close_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::RunnerLimitsSetters::terminal_poll(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub trait ai6::station::limits::SafeHouseLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::SafeHouseLimits> + core::marker::Sized
+pub fn ai6::station::limits::SafeHouseLimitsSetters::rollover_reason_chars(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub trait ai6::station::limits::SchedulerLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::SchedulerLimits> + core::marker::Sized
 pub fn ai6::station::limits::SchedulerLimitsSetters::check_in(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::claim_backoff(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
@@ -15533,6 +15614,8 @@ pub fn ai6::station::limits::TheaterToolLimitsSetters::read_bytes(self, impl cor
 pub fn ai6::station::limits::TheaterToolLimitsSetters::take_over_wait(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::station::limits::TheaterToolLimitsSetters::timeout(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub trait ai6::station::limits::TransportLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::TransportLimits> + core::marker::Sized
+pub fn ai6::station::limits::TransportLimitsSetters::host_probe_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::station::limits::TransportLimitsSetters::node_offers_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::TransportLimitsSetters::report_every(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::TransportLimitsSetters::reprobe_after(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::TransportLimitsSetters::reprobe_max(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
@@ -16286,8 +16369,8 @@ pub ai6::station::pairing::Visit::hello: alloc::string::String
 pub ai6::station::pairing::Visit::presented: coqui_peer::id::PeerId
 pub const ai6::station::pairing::STATION_HELLO: &[u8]
 pub async fn ai6::station::pairing::greet(&coqui_peer_tls::identity::Identity, &coqui_peer::id::PeerId, &coqui_peer_tls::policy::Policy, &str, &ai6::directorates::m::policies::EffectivePolicy) -> core::result::Result<alloc::string::String, ai6::station::pairing::PairFailure>
-pub async fn ai6::station::pairing::join(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &ai6::station::pairing::JoinLink, &str, &str, impl core::ops::function::FnOnce(&str), &ai6::directorates::m::policies::EffectivePolicy) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
-pub async fn ai6::station::pairing::join_with_pin(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &str, &str) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
+pub async fn ai6::station::pairing::join(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &ai6::station::pairing::JoinLink, &str, &str, impl core::ops::function::FnOnce(&str), &ai6::directorates::m::policies::EffectivePolicy, core::time::Duration) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
+pub async fn ai6::station::pairing::join_with_pin(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &str, &str, core::time::Duration) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
 pub async fn ai6::station::pairing::visit(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer::id::PeerId, &coqui_peer_tls::policy::Policy, &str, core::option::Option<&coqui_peer_tls::identity::Identity>, core::time::Duration, &ai6::directorates::m::policies::EffectivePolicy) -> core::result::Result<ai6::station::pairing::Visit, ai6::station::pairing::PairFailure>
 pub mod ai6::station::pairing_wire
 pub enum ai6::station::pairing_wire::PairingAction
@@ -16418,6 +16501,7 @@ pub struct ai6::station::plugins::PluginPolicy
 impl ai6::station::plugins::PluginPolicy
 pub fn ai6::station::plugins::PluginPolicy::builder(core::option::Option<ai6::directorates::registry::bona_fides::PinSet>) -> ai6::station::plugins::PluginPolicyBuilder
 pub fn ai6::station::plugins::PluginPolicy::into_builder(self) -> ai6::station::plugins::PluginPolicyBuilder
+pub fn ai6::station::plugins::PluginPolicy::station_limits(self, &ai6::station::limits::StationLimits) -> Self
 impl ai6::station::plugins::PluginPolicy
 pub fn ai6::station::plugins::PluginPolicy::load(core::option::Option<&std::path::Path>, core::option::Option<&std::path::Path>, core::option::Option<ai6::directorates::registry::bona_fides::PluginProfile>) -> core::io::error::Result<Self>
 pub fn ai6::station::plugins::PluginPolicy::new(core::option::Option<ai6::directorates::registry::bona_fides::PinSet>) -> Self
@@ -16619,6 +16703,7 @@ pub fn ai6::station::safehouse::SafeHouse::open(&dyn ai6_api::safehouse::SafeHou
 pub fn ai6::station::safehouse::SafeHouse::path(&self) -> &std::path::Path
 pub fn ai6::station::safehouse::SafeHouse::rolled_over(self, &ai6_api::safehouse::SafeHouseReport, &str, bool) -> Self
 pub fn ai6::station::safehouse::SafeHouse::rollover(&self) -> core::option::Option<&ai6::directorates::registry::runs::WorkspaceRollover>
+pub fn ai6::station::safehouse::SafeHouse::rollover_within(self, ai6_api::limit::Limit) -> Self
 pub fn ai6::station::safehouse::SafeHouse::supports_history(&self) -> bool
 impl core::fmt::Debug for ai6::station::safehouse::SafeHouse
 pub fn ai6::station::safehouse::SafeHouse::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -20026,6 +20111,7 @@ pub ai6::AssistantEvent::kind: ai6::directorates::section_00::assistant::Assista
 pub ai6::AssistantEvent::shared: alloc::vec::Vec<ai6::directorates::section_00::assistant::AssistantSharedBase>
 pub ai6::AssistantEvent::text: core::option::Option<alloc::string::String>
 pub ai6::AssistantEvent::tools: alloc::vec::Vec<alloc::string::String>
+pub ai6::AssistantEvent::truncated: u64
 impl ai6::directorates::section_00::assistant::AssistantEvent
 pub fn ai6::directorates::section_00::assistant::AssistantEvent::new(ai6::directorates::section_00::assistant::AssistantEventKind, core::option::Option<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::AssistantExternalLimits
@@ -20201,9 +20287,11 @@ pub fn ai6::directorates::m::assistant::AssistantNarrowingBuilder::unsandboxed_s
 pub ai6::AssistantOwnAgentLimits::card_input_bytes: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::code_timeout: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::code_ttl: ai6::bounds::Seconds
+pub ai6::AssistantOwnAgentLimits::commands: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::connections_per_person: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::frame_bytes: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::hello_timeout: ai6::bounds::Seconds
+pub ai6::AssistantOwnAgentLimits::idle_misses: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::idle_ping: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::idle_release: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::links_per_person: ai6_api::limit::Limit
@@ -20213,10 +20301,14 @@ pub ai6::AssistantOwnAgentLimits::page_tokens: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::pending_permissions: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::permission_timeout: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::proof_timeout: ai6::bounds::Seconds
+pub ai6::AssistantOwnAgentLimits::recheck: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::refusal_window: ai6::bounds::Seconds
+pub ai6::AssistantOwnAgentLimits::send_wait: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::sockets: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::sockets_per_address: ai6_api::limit::Limit
+pub ai6::AssistantOwnAgentLimits::stream_queue: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::token_ttl: ai6::bounds::Seconds
+pub ai6::AssistantOwnAgentLimits::tool_cards_per_turn: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::unlinked: ai6_api::limit::Limit
 pub ai6::AssistantOwnAgentLimits::unlinked_per_address: ai6_api::limit::Limit
 impl ai6::AssistantOwnAgentLimits
@@ -24223,6 +24315,7 @@ pub ai6::StationRuntime::assistant_tools_url: core::option::Option<alloc::string
 pub ai6::StationRuntime::attach: ai6::station::limits::AttachLimits
 pub ai6::StationRuntime::audit: ai6::station::limits::AuditLimits
 pub ai6::StationRuntime::blocked_after: core::option::Option<f64>
+pub ai6::StationRuntime::charges: ai6::station::limits::ChargeLimits
 pub ai6::StationRuntime::denials: ai6::station::limits::DenialLimits
 pub ai6::StationRuntime::detached: ai6::station::limits::DetachedLimits
 pub ai6::StationRuntime::green_ink: ai6::station::limits::GreenInkLimits
@@ -24255,6 +24348,7 @@ pub ai6::StationRuntime::roles: core::option::Option<alloc::vec::Vec<alloc::stri
 pub ai6::StationRuntime::runner: ai6::station::limits::RunnerLimits
 pub ai6::StationRuntime::safe_house_cache_age: core::option::Option<f64>
 pub ai6::StationRuntime::safe_house_caches: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::StationRuntime::safehouses: ai6::station::limits::SafeHouseLimits
 pub ai6::StationRuntime::scheduler: ai6::station::limits::SchedulerLimits
 pub ai6::StationRuntime::secret_prompts: ai6::station::limits::SecretPromptLimits
 pub ai6::StationRuntime::secrets: ai6::station::limits::SecretLimits
@@ -24558,7 +24652,9 @@ pub ai6::TurnFacts::other: alloc::collections::btree::map::BTreeMap<alloc::strin
 pub ai6::TurnFacts::quota_auto_resume: core::option::Option<alloc::string::String>
 pub ai6::TurnFacts::stop_error: core::option::Option<ai6::directorates::section_00::turn_facts::StopError>
 pub ai6::TurnFacts::subagents: alloc::vec::Vec<ai6::directorates::section_00::turn_facts::Subagent>
+pub ai6::TurnFacts::truncated: u64
 impl ai6::directorates::section_00::turn_facts::TurnFacts
+pub fn ai6::directorates::section_00::turn_facts::TurnFacts::bounded(self, ai6_api::limit::Limit, ai6_api::limit::Limit) -> Self
 pub fn ai6::directorates::section_00::turn_facts::TurnFacts::event(&self) -> coqui_acp_provider::kind::AgentEvent
 pub fn ai6::directorates::section_00::turn_facts::TurnFacts::from_meta(&alloc::collections::btree::map::BTreeMap<alloc::string::String, serde_json::value::Value>) -> Self
 pub fn ai6::directorates::section_00::turn_facts::TurnFacts::is_empty(&self) -> bool
@@ -24626,10 +24722,18 @@ pub ai6::UnexGatewayLimits::theater_grant_roots: alloc::vec::Vec<alloc::string::
 pub ai6::UnexGatewayLimits::write_lease_ttl: ai6::bounds::Seconds
 impl core::default::Default for ai6::directorates::m::unex_limits::UnexGatewayLimits
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimits::default() -> Self
+#[non_exhaustive] pub struct ai6::UnexLiaisonLimits
+pub ai6::UnexLiaisonLimits::dial_wait: ai6::bounds::Seconds
+pub ai6::UnexLiaisonLimits::max_page: ai6_api::limit::Limit
+pub ai6::UnexLiaisonLimits::page: ai6_api::limit::Limit
+pub ai6::UnexLiaisonLimits::proof_wait: ai6::bounds::Seconds
+impl core::default::Default for ai6::directorates::m::unex_limits::UnexLiaisonLimits
+pub fn ai6::directorates::m::unex_limits::UnexLiaisonLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::UnexLimits
 pub ai6::UnexLimits::attach: ai6::directorates::m::unex_limits::UnexAttachLimits
 pub ai6::UnexLimits::controls: ai6::directorates::m::unex_limits::ControlLimits
 pub ai6::UnexLimits::gateway: ai6::directorates::m::unex_limits::UnexGatewayLimits
+pub ai6::UnexLimits::liaison: ai6::directorates::m::unex_limits::UnexLiaisonLimits
 pub ai6::UnexLimits::login: ai6::directorates::m::unex_limits::LoginTable
 pub ai6::UnexLimits::moved_credentials: ai6::directorates::m::unex_limits::UnexMovedCredentialLimits
 pub ai6::UnexLimits::pairing: ai6::directorates::m::unex_limits::UnexPairingLimits
@@ -24686,6 +24790,7 @@ pub ai6::UnexRecord::directory: core::option::Option<alloc::string::String>
 pub ai6::UnexRecord::directory_config: core::option::Option<ai6::directorates::m::config::ProviderConfig>
 pub ai6::UnexRecord::gateway: ai6::directorates::m::unex_limits::UnexGatewayLimits
 pub ai6::UnexRecord::key_ttl: core::option::Option<f64>
+pub ai6::UnexRecord::liaison: ai6::directorates::m::unex_limits::UnexLiaisonLimits
 pub ai6::UnexRecord::login: ai6::directorates::m::unex_limits::LoginTable
 pub ai6::UnexRecord::login_tries_per_address: core::option::Option<u32>
 pub ai6::UnexRecord::login_tries_per_name: core::option::Option<u32>
@@ -24773,6 +24878,7 @@ pub ai6::UsageRequest::at: f64
 pub ai6::UsageRequest::by: alloc::string::String
 pub ai6::UsageRequest::done_at: core::option::Option<f64>
 pub ai6::UsageRequest::result: core::option::Option<alloc::string::String>
+pub ai6::UsageRequest::truncated: u64
 impl ai6::directorates::registry::accounts::UsageRequest
 pub fn ai6::directorates::registry::accounts::UsageRequest::new(impl core::convert::Into<alloc::string::String>, f64) -> Self
 pub fn ai6::directorates::registry::accounts::UsageRequest::waits(&self) -> bool
@@ -24917,6 +25023,7 @@ pub ai6::WorkspaceRollover::changes: u32
 pub ai6::WorkspaceRollover::kept: bool
 pub ai6::WorkspaceRollover::now: alloc::string::String
 pub ai6::WorkspaceRollover::reason: alloc::string::String
+pub ai6::WorkspaceRollover::truncated: u64
 pub struct ai6::WriteSpec
 pub ai6::WriteSpec::append: bool
 pub ai6::WriteSpec::create_dirs: bool

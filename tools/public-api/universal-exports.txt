@@ -318,6 +318,7 @@ pub fn universal_exports::AssistantConfig::limits(self, ai6::directorates::m::as
 pub fn universal_exports::AssistantConfig::new(impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::AssistantConfig::own_agent_limits(self, ai6::directorates::m::assistant::limits::AssistantOwnAgentLimits) -> core::result::Result<Self, universal_exports::GatewayError>
 pub fn universal_exports::AssistantConfig::route_text_bytes(self, usize) -> Self
+pub fn universal_exports::AssistantConfig::timeline_limits(self, ai6::directorates::m::unex_limits::UnexTimelineLimits) -> Self
 pub fn universal_exports::AssistantConfig::view_limits(self, universal_exports::ViewLimits) -> Self
 impl core::default::Default for universal_exports::AssistantConfig
 pub fn universal_exports::AssistantConfig::default() -> Self
