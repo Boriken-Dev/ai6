@@ -244,7 +244,7 @@ let x = 1;
           OoMarkdown(
             'See [the issue](https://github.com/o/r/issues/4).',
             trackers: const {'github.com'},
-            launcher: (url) async {
+            launcher: (context, url) async {
               opened.add(url);
               return true;
             },
@@ -262,7 +262,7 @@ let x = 1;
           OoMarkdown(
             '[the issue](https://evil.test/login)',
             trackers: const {'github.com'},
-            launcher: (url) async {
+            launcher: (context, url) async {
               opened.add(url);
               return true;
             },
@@ -285,7 +285,7 @@ let x = 1;
       tester,
     ) async {
       var opened = 0;
-      Future<bool> launcher(Uri url) async {
+      Future<bool> launcher(BuildContext context, Uri url) async {
         opened++;
         return true;
       }
@@ -330,7 +330,7 @@ let x = 1;
               'Follows M-12 and fixes ABC-7.',
               trackers: const {'github.com', 'acme.atlassian.net'},
               onOpen: routes.add,
-              launcher: (url) async {
+              launcher: (context, url) async {
                 opened.add(url);
                 return true;
               },

@@ -1,29 +1,20 @@
 import 'dart:async';
 
-import 'package:caney/web.dart' as caney;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../assistant/page_window.dart';
 import '../main.dart';
 import 'oo_freshness.dart';
 
 /// Tells [onActivity] about every key, pointer and scroll input in the window, and passes
-/// every one on untouched. A key or a button pressed here also marks this view's browser window
-/// as the one a link opens through ([ActiveWindow]).
+/// every one on untouched. Each window of the app, the page and the chat's own, wraps its view
+/// in one: a browser tells the page's document nothing of a pointer in another window, and
+/// whether the app has the focus is not asked, so input in any window is the person's.
 class OoActivity extends StatefulWidget {
-  const OoActivity({
-    required this.onActivity,
-    required this.child,
-    this.documentOf = caney.viewDocument,
-    super.key,
-  });
+  const OoActivity({required this.onActivity, required this.child, super.key});
 
   final VoidCallback onActivity;
   final Widget child;
-
-  /// The browser document of the view a context is in; null off the web. A test gives its own.
-  final Object? Function(BuildContext context) documentOf;
 
   @override
   State<OoActivity> createState() => _OoActivityState();
@@ -44,23 +35,13 @@ class _OoActivityState extends State<OoActivity> {
 
   bool _key(KeyEvent _) {
     widget.onActivity();
-    // The handler is the keyboard's, for every view: the key is this window's when the focus is
-    // inside this view.
-    final focused = FocusManager.instance.primaryFocus?.context;
-    if (focused != null &&
-        focused.findAncestorStateOfType<_OoActivityState>() == this) {
-      ActiveWindow.note(widget.documentOf(context));
-    }
     return false;
   }
 
   @override
   Widget build(BuildContext context) => Listener(
     behavior: HitTestBehavior.translucent,
-    onPointerDown: (_) {
-      ActiveWindow.note(widget.documentOf(context));
-      widget.onActivity();
-    },
+    onPointerDown: (_) => widget.onActivity(),
     onPointerMove: (_) => widget.onActivity(),
     onPointerHover: (_) => widget.onActivity(),
     onPointerSignal: (_) => widget.onActivity(),

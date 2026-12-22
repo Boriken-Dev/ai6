@@ -230,7 +230,6 @@ void main() {
       final (url, options) = launcher.launches.single;
       expect(url, 'https://pages.example/v/token-1/');
       expect(options.mode, PreferredLaunchMode.externalApplication);
-      expect(options.webOnlyWindowName, '_blank');
       expect(actions.opened, hasLength(1), reason: 'no second ask for a click');
     },
   );

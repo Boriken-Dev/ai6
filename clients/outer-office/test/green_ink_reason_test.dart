@@ -56,7 +56,7 @@ Future<List<Uri>> _shown(
             reason: reason,
             links: links,
             sources: Future.value(_pages),
-            launcher: (url) async {
+            launcher: (context, url) async {
               opened.add(url);
               return true;
             },
