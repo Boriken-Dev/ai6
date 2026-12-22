@@ -697,6 +697,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         ),
     ),
     (
+        "POST",
+        "/v1/user/operations/{operation_id}/source-items/{report_id}/follow-up",
+        Cover::Exempt(
+            "a person takes up work on an item whose Mission was deleted; the assistant does not queue it on their behalf",
+        ),
+    ),
+    (
         "GET",
         "/v1/user/operations/{operation_id}/issue-proposals",
         Cover::Tool("issue_proposals"),

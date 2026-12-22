@@ -390,6 +390,44 @@ pub fn awaiting_queue(store: &dyn RegistryBackend, operation: &str) -> io::Resul
         .collect())
 }
 
+/// Why [`follow_up_retired`] queued nothing.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FollowUpError {
+    /// The item (its ID) has no Mission to follow up.
+    NoMission(String),
+    /// The item's Mission is still there: it is reopened instead.
+    NotRetired {
+        /// The item's ID.
+        item: String,
+        /// Its Mission.
+        mission: String,
+    },
+    /// The Registry refused or could not be read, as it said.
+    Registry(String),
+}
+
+impl FollowUpError {
+    fn registry(error: io::Error) -> Self {
+        Self::Registry(error.to_string())
+    }
+}
+
+impl std::fmt::Display for FollowUpError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoMission(item) => write!(formatter, "item {item:?} has no Mission to follow up"),
+            Self::NotRetired { item, mission } => write!(
+                formatter,
+                "Mission {mission} of item {item:?} is not deleted: reopen it instead"
+            ),
+            Self::Registry(why) => formatter.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for FollowUpError {}
+
 /// Queues follow-up work on `item`, whose Mission was deleted, as a Mission of its own with a new
 /// key, on the say of `by`, and audits it as `mission.followed_up`. The deleted key stays
 /// retired. The item's Report, when it has one, is tied to the new Mission. Returns the new
@@ -397,35 +435,35 @@ pub fn awaiting_queue(store: &dyn RegistryBackend, operation: &str) -> io::Resul
 ///
 /// # Errors
 ///
-/// Says why: the item has no Mission to follow up, or its Mission is not deleted (it is reopened
-/// instead), or the Registry refused.
+/// [`FollowUpError`]: the item has no Mission to follow up, or its Mission is not deleted (it is
+/// reopened instead), or the Registry refused.
 pub fn follow_up_retired(
     registry: &dyn RegistryBackend,
     station: &str,
     (operation, provider): (&str, &str),
     item: &SourceItem,
     by: &str,
-) -> Result<String, String> {
+) -> Result<String, FollowUpError> {
     use super::mission_ids::MissionEntry;
     use super::sources::{source_brief, source_entry};
     let own = source_entry(operation, provider, item);
     let retired = registry
         .entered_mission_id(&own)
-        .map_err(|error| error.to_string())?
-        .ok_or_else(|| format!("item {:?} has no Mission to follow up", item.id))?;
+        .map_err(FollowUpError::registry)?
+        .ok_or_else(|| FollowUpError::NoMission(item.id.clone()))?;
     if !registry
         .mission_deleted(&retired)
-        .map_err(|error| error.to_string())?
+        .map_err(FollowUpError::registry)?
     {
-        return Err(format!(
-            "Mission {retired} of item {:?} is not deleted: reopen it instead",
-            item.id
-        ));
+        return Err(FollowUpError::NotRetired {
+            item: item.id.clone(),
+            mission: retired,
+        });
     }
     let mut brief = source_brief(operation, provider, item, &registry.limits().sources);
     let entered = registry
         .allot_mission_id(&MissionEntry::follow_up(operation, provider, &item.id))
-        .map_err(|error| error.to_string())?;
+        .map_err(FollowUpError::registry)?;
     brief.id = entered.mission_id.clone();
     brief.mission_id = Some(entered.mission_id);
     brief.handle = Some(entered.handle);
@@ -442,9 +480,7 @@ pub fn follow_up_retired(
         .reference(item.id.clone())
         .item_url(item.url.clone()),
     );
-    registry
-        .submit_brief(&brief)
-        .map_err(|error| error.to_string())?;
+    // Audited first, as every decision here is: a Mission nobody can account for is not queued.
     let now = super::bona_fides::now_secs() as f64;
     let audit = AuditRecord {
         id: format!("source-followed-up-{}", uuid::Uuid::new_v4().simple()),
@@ -455,9 +491,14 @@ pub fn follow_up_retired(
         target: format!("{key} {provider}:{} (retired {retired})", item.id),
         at: now,
     };
+    registry.record_audit(&audit).map_err(|error| {
+        FollowUpError::Registry(format!(
+            "the follow-up was not queued, as it could not be audited: {error}"
+        ))
+    })?;
     registry
-        .record_audit(&audit)
-        .map_err(|error| format!("the follow-up was queued but not audited: {error}"))?;
+        .submit_brief(&brief)
+        .map_err(FollowUpError::registry)?;
     let link = IssueLink {
         operation: operation.to_owned(),
         mission_id: key.clone(),

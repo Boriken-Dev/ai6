@@ -23,6 +23,7 @@ mod reviews;
 mod secret_answer;
 mod secret_prompts;
 mod secrets;
+mod sources;
 mod stations_host;
 mod stations_pairing;
 mod tls;
@@ -314,6 +315,12 @@ enum Command {
         compartment: Option<String>,
         #[command(subcommand)]
         command: Option<MissionsCommand>,
+    },
+    /// What a person may do with a Source item: queue follow-up work on one whose Mission was
+    /// deleted.
+    Sources {
+        #[command(subcommand)]
+        command: sources::SourcesCommand,
     },
     /// Show a Mission's reviews, or decide over a panel with a reason.
     Reviews {
@@ -2779,6 +2786,10 @@ async fn run() -> Result<(), String> {
         Command::Reviews { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             reviews::run(&client, &server, &token, command).await?;
+        }
+        Command::Sources { command } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            sources::run(&client, &server, &token, command).await?;
         }
         Command::Get(args) => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;

@@ -113,6 +113,9 @@ mod sleepers_tests;
 mod source_facts;
 #[cfg(test)]
 mod source_facts_tests;
+mod source_follow_up;
+#[cfg(test)]
+mod source_follow_up_tests;
 mod source_reads;
 #[cfg(test)]
 mod source_reads_tests;
@@ -2906,6 +2909,10 @@ impl Gateway {
             .route(
                 "/v1/user/operations/{operation_id}/held-briefs/{key}/confirm",
                 post(held::confirm),
+            )
+            .route(
+                "/v1/user/operations/{operation_id}/source-items/{report_id}/follow-up",
+                post(source_follow_up::follow_up),
             )
             .route(
                 "/v1/user/operations/{operation_id}/missions/{mission_id}/reviews",

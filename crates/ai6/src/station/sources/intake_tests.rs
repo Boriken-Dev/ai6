@@ -959,7 +959,10 @@ fn a_follow_up_of_a_retired_item_gets_a_new_key() {
     let live = item("o/r#2", "Another.");
     let error = source_items::follow_up_retired(&registry, "station-a", ids, &live, "person-1")
         .unwrap_err();
-    assert!(error.contains("no Mission to follow up"), "{error}");
+    assert!(
+        error.to_string().contains("no Mission to follow up"),
+        "{error}"
+    );
 }
 
 #[test]
