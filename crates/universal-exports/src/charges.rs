@@ -9,10 +9,12 @@
 //! Registry and the roster and are not audited, as the roster's reads are not.
 
 use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, unix_timestamp};
-use ai6::directorates::m::charges::{ChargeScope, EVERY_STATION_SCOPE, coverage_gaps};
+use ai6::directorates::m::charges::{
+    ChargeDefinition, ChargeScope, EVERY_STATION_SCOPE, coverage_gaps,
+};
 use ai6::directorates::registry::charges::{ChargeLogEntry, ChargeRecord, TURN_WINDOW_SECS};
 use ai6::directorates::registry::runs::RanOn;
-use ai6::wire::charges::{WakeAnswer, WakeState};
+use ai6::wire::charges::{WakeAnswer, WakeBlocked, WakeStage, WakeState, WakeView};
 use ai6::{ConfigRecord, ConfigScope, Person, StoredRecord};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -108,6 +110,99 @@ pub(crate) struct ChargeView {
     /// the charge has not answered, each with the wakes that passed it by.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unconsumed_approvals: Vec<ApprovalView>,
+    /// The wakes asked for that wait, and the recent ones a Station took with the turn each
+    /// started, oldest first; a waiting one says why it has not been taken.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    wakes: Vec<WakeView>,
+}
+
+/// Why a wake asked for now would not be taken, the first reason that is true: no Station holds the
+/// charge (no record), its holder's lease lapsed, its Agent cannot start (`unstartable` is what the
+/// Station or the roster says, or the charge is backing off after failed turns), or the hour's
+/// turns are used up. `None` when nothing stops the Station that holds it from taking it.
+fn blocked_by(
+    record: Option<&ChargeRecord>,
+    agent: Option<&str>,
+    unstartable: Option<&str>,
+    limit: ai6::Limit,
+    now: f64,
+) -> Option<WakeBlocked> {
+    let Some(record) = record else {
+        return Some(WakeBlocked::NoStation);
+    };
+    if record.lease_expires <= now {
+        return Some(WakeBlocked::LeaseLapsed {
+            station: record.station.clone(),
+            expired_at: record.lease_expires,
+        });
+    }
+    let agent = agent.map(str::to_owned);
+    if let Some(why) = unstartable {
+        return Some(WakeBlocked::AgentCannotStart {
+            agent,
+            why: why.to_owned(),
+            retry_after: None,
+        });
+    }
+    if let Some(failing) = record
+        .failing
+        .as_ref()
+        .filter(|failing| failing.retry_after > now)
+    {
+        return Some(WakeBlocked::AgentCannotStart {
+            agent,
+            why: failing.reason.clone(),
+            retry_after: Some(failing.retry_after),
+        });
+    }
+    let since = now - TURN_WINDOW_SECS;
+    let mut recent: Vec<f64> = record
+        .turns
+        .iter()
+        .copied()
+        .filter(|at| *at > since)
+        .collect();
+    recent.sort_by(f64::total_cmp);
+    let used = recent.len() as u64;
+    if limit.allows(used + 1) {
+        return None;
+    }
+    // The turn that frees room is the one that began `used - limit` places from the oldest.
+    let free = limit.get().map_or(0, |limit| (used - limit) as usize);
+    Some(WakeBlocked::TurnsUsed {
+        used,
+        limit: limit.get().unwrap_or(used),
+        next_at: recent.get(free).map_or(now, |at| at + TURN_WINDOW_SECS),
+    })
+}
+
+/// The wakes of `record`: those that wait, each with why `blocked` has not let a Station take it, and
+/// those a Station took with the turn each started.
+fn wakes_of(record: Option<&ChargeRecord>, blocked: Option<&WakeBlocked>) -> Vec<WakeView> {
+    let Some(record) = record else {
+        return Vec::new();
+    };
+    record
+        .taken
+        .iter()
+        .chain(record.controls.iter())
+        .map(|control| WakeView {
+            id: control.id.clone(),
+            by: control.by.clone(),
+            at: control.at,
+            restart: control.restart,
+            stage: if control.is_taken() {
+                WakeStage::Started
+            } else {
+                WakeStage::Waiting
+            },
+            taken_at: control.taken_at,
+            taken_by: control.taken_by.clone(),
+            turn_at: control.turn_at,
+            run: control.run.clone(),
+            blocked: blocked.filter(|_| !control.is_taken()).cloned(),
+        })
+        .collect()
 }
 
 /// An approval a person signed that no charge has acted on.
@@ -470,6 +565,20 @@ async fn view(
         .as_ref()
         .is_some_and(|record| record.lease_expires > sources.now);
     let (pending, more) = pending_messages(gateway, agent.as_deref()).await;
+    let limit = configured
+        .or(template)
+        .and_then(|(_, definition)| definition.read::<ChargeDefinition>().ok())
+        .map_or(
+            ChargeDefinition::DEFAULTS.max_turns_per_hour,
+            |definition| definition.max_turns_per_hour,
+        );
+    let blocked = blocked_by(
+        record.as_ref(),
+        agent.as_deref(),
+        why.as_deref(),
+        limit,
+        sources.now,
+    );
     let view = ChargeView {
         scope: scope.to_owned(),
         agent,
@@ -522,6 +631,7 @@ async fn view(
             })
             .unwrap_or_default(),
         from_template: template.is_some(),
+        wakes: wakes_of(record.as_ref(), blocked.as_ref()),
     };
     Some((view, record))
 }
@@ -682,12 +792,21 @@ pub(crate) async fn wake(
         ChargeWake::Running { since } => (WakeState::Running, None, Some(since)),
         _ => return Err(ApiError::internal()),
     };
+    let blocked = match (&control, view(&gateway, &person, &current, &scope).await) {
+        (Some(id), Some((shown, _))) => shown
+            .wakes
+            .into_iter()
+            .find(|wake| &wake.id == id)
+            .and_then(|wake| wake.blocked),
+        _ => None,
+    };
     Ok(Json(WakeAnswer {
         scope,
         state,
         control,
         running_since,
         held,
+        blocked,
     }))
 }
 
@@ -734,6 +853,7 @@ pub(crate) async fn restart(
         control,
         running_since,
         held,
+        blocked: None,
     }))
 }
 
@@ -805,10 +925,11 @@ mod tests {
     use std::time::Duration;
 
     use ai6::directorates::registry::backend::*;
-    use ai6::directorates::registry::charges::{ChargeLogEntry, ChargeUpdate};
+    use ai6::directorates::registry::charges::{ChargeFailing, ChargeLogEntry, ChargeUpdate};
     use reqwest::StatusCode;
     use serde_json::{Value, json};
 
+    use super::{WakeBlocked, blocked_by, unix_timestamp};
     use crate::controls::tests::{Served, served_with, served_with_roster};
 
     /// `operator-007` converses with G's charge and controls its Missions; `viewer-007` reads G
@@ -1332,5 +1453,139 @@ mod tests {
         assert_eq!(worker["from_template"], true, "{worker}");
         assert_eq!(worker["agent"], "007", "{worker}");
         assert!(worker.get("missing").is_none(), "{worker}");
+    }
+
+    /// The wake of `scope` the list shows for `id`.
+    async fn wake_listed(served: &Served, scope: &str, id: &str) -> Value {
+        let listed: Vec<Value> = get(served, &served.operator, "")
+            .await
+            .json()
+            .await
+            .unwrap();
+        let charge = listed.iter().find(|c| c["scope"] == scope).unwrap();
+        charge["wakes"]
+            .as_array()
+            .and_then(|wakes| wakes.iter().find(|wake| wake["id"] == id))
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    #[test]
+    fn no_record_means_no_station_holds_the_charge() {
+        let limit = ai6::Limit::at(30);
+        assert_eq!(
+            blocked_by(None, Some("kg"), None, limit, 100.0),
+            Some(WakeBlocked::NoStation)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_wake_nobody_can_take_says_why() {
+        let served = served_charges().await;
+        let now = unix_timestamp().ok().unwrap();
+        let wake: Value = post_wake(&served, &served.operator, "operation:G")
+            .await
+            .json()
+            .await
+            .unwrap();
+        let id = wake["control"].as_str().unwrap().to_owned();
+        // Nothing stops the Station that holds it.
+        assert!(wake.get("blocked").is_none(), "{wake}");
+        let listed = wake_listed(&served, "operation:G", &id).await;
+        assert_eq!(listed["stage"], "waiting", "{listed}");
+        assert!(listed.get("blocked").is_none(), "{listed}");
+
+        let record = served.registry.charge("operation:G").unwrap().unwrap();
+        let write = |update: ChargeUpdate, renew: Option<Duration>| {
+            served
+                .registry
+                .update_charge("operation:G", "worker", record.fence, renew, update)
+                .unwrap();
+        };
+        // The hour's turns are used: the next may start when the oldest leaves the hour.
+        for index in 0..30 {
+            let mut update = ChargeUpdate::default();
+            update.turn_at = Some(now - 600.0 + f64::from(index));
+            write(update, None);
+        }
+        let listed = wake_listed(&served, "operation:G", &id).await;
+        assert_eq!(listed["blocked"]["reason"], "turns_used", "{listed}");
+        assert_eq!(listed["blocked"]["used"], 30, "{listed}");
+        assert_eq!(listed["blocked"]["limit"], 30, "{listed}");
+        let next = listed["blocked"]["next_at"].as_f64().unwrap();
+        assert!((next - (now - 600.0 + 3_600.0)).abs() < 1.0, "{listed}");
+        let again: Value = post_wake(&served, &served.operator, "operation:G")
+            .await
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(again["state"], "pending", "{again}");
+        assert_eq!(again["blocked"]["reason"], "turns_used", "{again}");
+
+        // Its Agent cannot start: the first true reason wins over the hour's turns.
+        write(
+            ChargeUpdate::default()
+                .turn_ended(true)
+                .turn_failure(ChargeFailing::new("no key for the model").retry_after(now + 900.0)),
+            None,
+        );
+        let listed = wake_listed(&served, "operation:G", &id).await;
+        assert_eq!(
+            listed["blocked"]["reason"], "agent_cannot_start",
+            "{listed}"
+        );
+        assert_eq!(listed["blocked"]["why"], "no key for the model", "{listed}");
+        assert_eq!(listed["blocked"]["agent"], "kg", "{listed}");
+
+        // Its lease lapsed: nothing is running it, whatever else is so.
+        write(ChargeUpdate::default(), Some(Duration::from_millis(1)));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let listed = wake_listed(&served, "operation:G", &id).await;
+        assert_eq!(listed["blocked"]["reason"], "lease_lapsed", "{listed}");
+        assert_eq!(listed["blocked"]["station"], "worker", "{listed}");
+    }
+
+    #[tokio::test]
+    async fn a_wake_names_the_turn_it_started() {
+        let served = served_charges().await;
+        let wake: Value = post_wake(&served, &served.operator, "operation:G")
+            .await
+            .json()
+            .await
+            .unwrap();
+        let id = wake["control"].as_str().unwrap().to_owned();
+        let record = served.registry.charge("operation:G").unwrap().unwrap();
+        served
+            .registry
+            .update_charge(
+                "operation:G",
+                "worker",
+                record.fence,
+                None,
+                ChargeUpdate::default().started(2_000.0, vec![id.clone()]),
+            )
+            .unwrap();
+        let listed = wake_listed(&served, "operation:G", &id).await;
+        assert_eq!(listed["stage"], "started", "{listed}");
+        assert_eq!(listed["taken_by"], "worker", "{listed}");
+        assert_eq!(listed["taken_at"], 2_000.0, "{listed}");
+        assert_eq!(listed["turn_at"], 2_000.0, "{listed}");
+        assert!(listed.get("blocked").is_none(), "{listed}");
+        // The Station ends the turn: the wake is kept with the Run it took.
+        served
+            .registry
+            .update_charge(
+                "operation:G",
+                "worker",
+                record.fence,
+                None,
+                ChargeUpdate::default()
+                    .run("claude", "run-7")
+                    .took_controls(vec![id.clone()]),
+            )
+            .unwrap();
+        let listed = wake_listed(&served, "operation:G", &id).await;
+        assert_eq!(listed["stage"], "started", "{listed}");
+        assert_eq!(listed["run"], "run-7", "{listed}");
     }
 }

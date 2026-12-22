@@ -1,0 +1,22 @@
+[
+  {
+    "wire": {"reason": "no_station"},
+    "words": "no Station holds the charge"
+  },
+  {
+    "wire": {"reason": "lease_lapsed", "station": "worker", "expired_at": 4000.0},
+    "words": "the lease of Station worker has lapsed"
+  },
+  {
+    "wire": {"reason": "agent_cannot_start", "agent": "007", "why": "no key for the model", "retry_after": 5000.0},
+    "words": "its Agent 007 cannot start: no key for the model"
+  },
+  {
+    "wire": {"reason": "agent_cannot_start", "why": "the roster has no such Agent"},
+    "words": "its Agent cannot start: the roster has no such Agent"
+  },
+  {
+    "wire": {"reason": "turns_used", "used": 30, "limit": 30, "next_at": 5000.0},
+    "words": "the hour's turns are used (30 of 30); the next may start at 5000"
+  }
+]

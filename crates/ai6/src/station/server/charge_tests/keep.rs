@@ -2184,3 +2184,54 @@ async fn a_turn_whose_tool_calls_all_failed_names_the_spawn_error() {
     assert!(!charge_degradations(&state).is_empty());
     charges::close_all(&state).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charges_cancel_past_an_unreadable_run_names_it() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "n49";
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    let operation = names_of(tag);
+    let own = desk(
+        &state,
+        ChargeScope::Operation(operation.clone()),
+        &format!("k{tag}"),
+    );
+    // A Mission another Station holds, whose Run record nothing can read.
+    let brief: crate::directorates::registry::store::Brief = serde_json::from_value(json!({
+        "title": "work", "id": "n49-wedged", "source": "test", "operation": operation,
+    }))
+    .unwrap();
+    state.intake.submit_brief(&brief).unwrap();
+    let key = brief.key();
+    let meta = crate::LeaseMeta {
+        mission_id: Some(key.clone()),
+        operation: Some(operation.clone()),
+        ..crate::LeaseMeta::default()
+    };
+    state
+        .intake
+        .claim_with_lease(Some(&key), "elsewhere", Duration::from_secs(600), meta)
+        .unwrap()
+        .expect("the brief is claimed");
+    let runs = root.path().join("registry/runs");
+    std::fs::create_dir_all(&runs).unwrap();
+    let record = runs.join("record-n49.json");
+    std::fs::write(&record, "{\"number\": \"secret-value\"").unwrap();
+
+    let answer = own.cancel(&key, "it is wedged").await.unwrap();
+    let said: Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(said["cancel_asked"], true, "{answer}");
+    let passed = said["passed_over"].as_array().unwrap();
+    assert_eq!(passed.len(), 1, "{answer}");
+    assert_eq!(passed[0]["family"], "Run record", "{answer}");
+    assert_eq!(passed[0]["key"], "record-n49", "{answer}");
+    assert!(passed[0]["position"].as_str().is_some(), "{answer}");
+    assert!(!answer.contains("secret-value"), "never a value: {answer}");
+    assert_eq!(
+        std::fs::read_to_string(&record).unwrap(),
+        "{\"number\": \"secret-value\"",
+        "the record stays stored unchanged"
+    );
+    charges::close_all(&state).await;
+}

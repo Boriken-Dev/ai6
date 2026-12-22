@@ -951,6 +951,50 @@ async fn a_turn_left_recorded_by_a_station_that_restarted_is_cleared() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wake_left_taken_by_a_station_that_stopped_gets_one_turn() {
+    use crate::directorates::registry::charges::ChargeWake;
+
+    let root = tempfile::tempdir().unwrap();
+    let tag = "w15";
+    let state = station(root.path(), tag, "test", "", "");
+    charges::tend(&state, false, true).await;
+    let held = record(&state, tag);
+    let ChargeWake::Requested(wake) = state
+        .intake
+        .wake_charge_now(&scope(tag), "person-1")
+        .unwrap()
+    else {
+        panic!("an idle charge takes the wake");
+    };
+    // What a Station that stopped as its turn began leaves on the record.
+    state
+        .intake
+        .update_charge(
+            &scope(tag),
+            "test",
+            held.fence,
+            None,
+            ChargeUpdate::default().started(1.0, vec![wake.id.clone()]),
+        )
+        .unwrap();
+    tend_until(&state, "the wake's turn", || turns(&state, tag) == 1).await;
+    tend_for(&state, 25).await;
+    assert_eq!(calls(&key(tag)).len(), 1, "one turn, not one per Station");
+    let after = record(&state, tag);
+    assert!(after.controls.is_empty());
+    let kept = after.taken.last().unwrap();
+    assert_eq!(
+        (kept.id.as_str(), kept.lost_turn_at),
+        (wake.id.as_str(), Some(1.0))
+    );
+    assert!(
+        kept.turn_at.is_some_and(|at| at > 1.0),
+        "it names the turn that ran"
+    );
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restarted_station_resumes_the_charge_run() {
     let root = tempfile::tempdir().unwrap();
     let tag = "w2";

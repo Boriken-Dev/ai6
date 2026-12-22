@@ -3355,7 +3355,7 @@ async fn a_charge_is_woken_now_from_the_command_line_and_a_running_turn_is_repor
     let running = wake!("operation:station-01");
     assert_eq!(
         String::from_utf8(running.stdout).unwrap(),
-        "CHARGE\tWAKE\noperation:station-01\trunning\n"
+        "CHARGE\tWAKE\noperation:station-01\trunning\nTURN\trunning\t1\n"
     );
     assert!(
         registry

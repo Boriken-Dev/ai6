@@ -8,6 +8,7 @@
 //! and decides no Operation's outcome: a Mission waiting to be verified is its 00's.
 
 use crate::TimelineDetailKey;
+use crate::wire::controls::PassedOver;
 use serde::Serialize;
 
 use super::super::{DaemonState, unix_now};
@@ -161,18 +162,48 @@ impl AreaDesk {
     /// The Mission `name` names (a UID or a handle), as the Registry has it, when it is the
     /// charge's. Blocks.
     fn find(&self, name: &str) -> Result<MissionView, String> {
+        self.find_noting(name, None)
+    }
+
+    /// As [`find`](Self::find). With `passed`, a Run record that cannot be read is passed over and
+    /// named there (family, key and where it fails, never a value), and the Mission is found by the
+    /// brief its claim holds: a cancel ends work and starts none, so it does not depend on the
+    /// record that wedged the Mission. A Mission or brief record that cannot be read refuses,
+    /// naming its family and key.
+    fn find_noting(
+        &self,
+        name: &str,
+        mut passed: Option<&mut Vec<PassedOver>>,
+    ) -> Result<MissionView, String> {
         let intake = &self.state.intake;
+        let unreadable = |family: &str, key: &str, error: &std::io::Error| {
+            format!(
+                "the {} could not be read",
+                PassedOver::of(family, error).keyed(key)
+            )
+        };
         let id = match intake
             .resolve_mission(name)
-            .map_err(|error| error.to_string())?
+            .map_err(|error| unreadable("Mission record", name, &error))?
         {
             Some(found) => found.mission_id,
             None => name.to_owned(),
         };
         let now = unix_now();
-        let queue = intake.list_new().map_err(|error| error.to_string())?;
+        let queue = intake
+            .list_new()
+            .map_err(|error| unreadable("brief record", &id, &error))?;
         let waiting = queue.iter().find(|brief| brief.key() == id);
-        let view = match intake.latest_run(&id).map_err(|error| error.to_string())? {
+        let latest = match (intake.latest_run(&id), passed.as_deref_mut()) {
+            (Ok(latest), _) => latest,
+            (Err(error), Some(passed)) => {
+                passed.push(PassedOver::of("Run record", &error).keyed(&id));
+                None
+            }
+            (Err(error), None) => return Err(unreadable("Run record", &id, &error)),
+        };
+        let run_passed = passed.as_ref().is_some_and(|passed| !passed.is_empty());
+        let view = match latest {
             Some(run) => area::run_view(&run, waiting.is_some(), now).unwrap_or_else(|| {
                 let mut view = MissionView {
                     mission: run.mission_id.clone(),
@@ -200,6 +231,26 @@ impl AreaDesk {
                 });
                 view
             }),
+            None if run_passed && waiting.is_none() => {
+                let filed = intake
+                    .filed_brief(&id)
+                    .map_err(|error| unreadable("brief record", &id, &error))?
+                    .ok_or_else(|| not_yours(&self.scope))?;
+                MissionView {
+                    mission: id.clone(),
+                    handle: filed.brief.handle.clone(),
+                    operation: filed.brief.operation.clone(),
+                    station: None,
+                    agent: filed.brief.agent.clone(),
+                    state: filed.state.clone(),
+                    number: 0,
+                    run: None,
+                    since: None,
+                    unheld: false,
+                    decided: false,
+                    reason: None,
+                }
+            }
             None => {
                 let brief = waiting.ok_or_else(|| not_yours(&self.scope))?;
                 MissionView {
@@ -721,9 +772,13 @@ impl AreaDesk {
             return Err("cancelling needs its reason".to_owned());
         }
         let (desk, mission) = (self.clone(), name.to_owned());
-        let view = tokio::task::spawn_blocking(move || desk.find(&mission))
-            .await
-            .map_err(|_| "the call failed".to_owned())??;
+        let (view, passed) = tokio::task::spawn_blocking(move || {
+            let mut passed = Vec::new();
+            desk.find_noting(&mission, Some(&mut passed))
+                .map(|view| (view, passed))
+        })
+        .await
+        .map_err(|_| "the call failed".to_owned())??;
         self.not_an_outcome(&view)?;
         if self.holds_here(&view) {
             return self
@@ -751,6 +806,7 @@ impl AreaDesk {
                         reply(&Withdrawn {
                             withdrawn: true,
                             mission: &view.mission,
+                            passed_over: &passed,
                         })
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -780,6 +836,7 @@ impl AreaDesk {
             reply(&CancelAsked {
                 cancel_asked: asked,
                 mission: &view.mission,
+                passed_over: &passed,
             })
         })
         .await
@@ -1282,6 +1339,10 @@ struct Retried<'a> {
 struct Withdrawn<'a> {
     withdrawn: bool,
     mission: &'a str,
+    /// The records the cancel went on past because they could not be read, as the gateway's
+    /// answer names them.
+    #[serde(skip_serializing_if = "<[PassedOver]>::is_empty")]
+    passed_over: &'a [PassedOver],
 }
 
 /// A cancel asked of the Station that holds the Mission.
@@ -1289,6 +1350,8 @@ struct Withdrawn<'a> {
 struct CancelAsked<'a> {
     cancel_asked: bool,
     mission: &'a str,
+    #[serde(skip_serializing_if = "<[PassedOver]>::is_empty")]
+    passed_over: &'a [PassedOver],
 }
 
 /// A charge restarted.

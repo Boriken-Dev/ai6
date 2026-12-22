@@ -1514,9 +1514,23 @@ enum ChargeCommand {
     /// and the control that interrupts its turn on its scope). It says whether the wake was
     /// requested, is already waiting, or a turn is already running, in which case no second
     /// one is asked for.
+    ///
+    /// It prints the reason a wake that waits has not been taken (no Station holds the charge, its
+    /// lease lapsed, its Agent cannot start, the hour's turns are used), and with `--wait` waits for a
+    /// Station to take it and prints the turn it started. Exit codes: 0 the turn started (or was
+    /// already running), 1 the wake was refused or vanished, 3 the time limit ran out first.
     Wake {
         /// The charge's scope: `m`, `operation:CODENAME` or `station:ID`.
         scope: String,
+        /// Wait until a Station takes the wake and starts its turn.
+        #[arg(long)]
+        wait: bool,
+        /// Seconds `--wait` waits at most.
+        #[arg(long, value_name = "SECONDS", default_value_t = 60, requires = "wait")]
+        within: u64,
+        /// Seconds between looks while `--wait` waits.
+        #[arg(long, default_value_t = 2, requires = "wait", value_parser = clap::value_parser!(u64).range(1..))]
+        every: u64,
     },
     /// Ask a charge to end its standing Run and take its next turn in a fresh one, given its
     /// logbook (needs charge.converse and the control that interrupts its turn on its scope). A
@@ -3070,13 +3084,42 @@ async fn run() -> Result<(), String> {
             print_charge(&shown);
         }
         Command::Charge {
-            command: ChargeCommand::Wake { scope },
+            command:
+                ChargeCommand::Wake {
+                    scope,
+                    wait,
+                    within,
+                    every,
+                },
         } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             let woken: WakeAnswer =
                 post_to_charge(&client, &server, &token, &scope, "wake").await?;
             println!("CHARGE\tWAKE");
             println!("{}\t{}", plain(&woken.scope), woken.state.as_str());
+            for line in wake_answer_lines(&woken) {
+                println!("{line}");
+            }
+            if wait && let Some(id) = woken.control.as_deref() {
+                let ended = wait_for_wake(
+                    &client,
+                    &server,
+                    &token,
+                    &scope,
+                    id,
+                    std::time::Duration::from_secs(within),
+                    std::time::Duration::from_secs(every),
+                )
+                .await?;
+                for line in &ended.lines {
+                    println!("{line}");
+                }
+                if ended.code != 0 {
+                    use std::io::Write as _;
+                    let _ = std::io::stdout().flush();
+                    std::process::exit(ended.code);
+                }
+            }
         }
         Command::Quarantine { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
@@ -5178,6 +5221,97 @@ async fn quarantine(
     Ok(())
 }
 
+/// The exit code of `charge wake --wait` when the time limit ran out before a Station took the
+/// wake. A wake that was refused, or that vanished unanswered, ends with the failure code `1`.
+const EXIT_WAKE_TIMED_OUT: i32 = 3;
+
+/// What the answer to a wake says beyond its state: the reason it waits, or the turn under way.
+fn wake_answer_lines(woken: &WakeAnswer) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(since) = woken.running_since {
+        lines.push(format!("TURN\trunning\t{since:.0}"));
+    }
+    if let Some(blocked) = &woken.blocked {
+        lines.push(format!("BLOCKED\t{}", plain(&blocked.describe())));
+    }
+    lines
+}
+
+/// How a wake that was asked for stands in a charge's view.
+#[derive(Debug, PartialEq)]
+enum WakeProgress {
+    /// A Station took it and started this turn.
+    Started(Vec<String>),
+    /// It waits, for the reason given when there is one.
+    Waiting(Option<String>),
+    /// The view lists no such wake.
+    Gone,
+}
+
+fn wake_progress(charge: &ShownCharge, id: &str) -> WakeProgress {
+    let Some(wake) = charge.wakes.iter().find(|wake| wake.id == id) else {
+        return WakeProgress::Gone;
+    };
+    match wake.stage {
+        ai6::wire::charges::WakeStage::Started => WakeProgress::Started(vec![
+            "CHARGE\tTURN".to_owned(),
+            format!(
+                "{}\t{}\t{}\t{}",
+                plain(&charge.scope),
+                wake.turn_at.map_or("-".to_owned(), |at| format!("{at:.0}")),
+                plain(wake.taken_by.as_deref().unwrap_or("-")),
+                plain(wake.run.as_deref().unwrap_or("-")),
+            ),
+        ]),
+        ai6::wire::charges::WakeStage::Waiting => WakeProgress::Waiting(
+            wake.blocked
+                .as_ref()
+                .map(|blocked| format!("BLOCKED\t{}", plain(&blocked.describe()))),
+        ),
+    }
+}
+
+/// What `charge wake --wait` ended with: lines to print and the exit code.
+struct WakeEnd {
+    lines: Vec<String>,
+    code: i32,
+}
+
+/// Looks at the charge every `every` until the wake `id` has a turn, vanishes or `limit` runs out.
+async fn wait_for_wake(
+    client: &Client,
+    server: &Url,
+    access_token: &str,
+    scope: &str,
+    id: &str,
+    limit: std::time::Duration,
+    every: std::time::Duration,
+) -> Result<WakeEnd, String> {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        let shown: ShownCharge = get_charge(client, server, access_token, scope).await?;
+        let waiting = match wake_progress(&shown, id) {
+            WakeProgress::Started(lines) => return Ok(WakeEnd { lines, code: 0 }),
+            WakeProgress::Gone => {
+                return Ok(WakeEnd {
+                    lines: vec!["WAKE\tvanished before a Station started its turn".to_owned()],
+                    code: 1,
+                });
+            }
+            WakeProgress::Waiting(reason) => reason,
+        };
+        if std::time::Instant::now() + every > deadline {
+            let mut lines = vec![format!("WAKE\tstill waiting after {}s", limit.as_secs())];
+            lines.extend(waiting);
+            return Ok(WakeEnd {
+                lines,
+                code: EXIT_WAKE_TIMED_OUT,
+            });
+        }
+        tokio::time::sleep(every).await;
+    }
+}
+
 /// A charge as `GET /v1/user/charges/{scope}` answers, as far as `charge show` reads it.
 #[derive(Debug, Deserialize)]
 struct ShownCharge {
@@ -5186,6 +5320,9 @@ struct ShownCharge {
     agent: Option<String>,
     #[serde(default)]
     ran_on: Option<ai6::RanOn>,
+    /// The wakes asked for that wait, and recent ones a Station took.
+    #[serde(default)]
+    wakes: Vec<ai6::wire::charges::WakeView>,
 }
 
 /// The charge's Agent and what its last turn ran on, as data.
@@ -5211,6 +5348,20 @@ fn charge_row(charge: &ShownCharge) -> String {
 fn print_charge(charge: &ShownCharge) {
     println!("SCOPE	AGENT	REVISION	ROUTE");
     println!("{}", charge_row(charge));
+    for wake in &charge.wakes {
+        println!(
+            "WAKE\t{}\t{}\t{}\t{}",
+            plain(&wake.id),
+            match wake.stage {
+                ai6::wire::charges::WakeStage::Waiting => "waiting",
+                ai6::wire::charges::WakeStage::Started => "started",
+            },
+            wake.turn_at.map_or("-".to_owned(), |at| format!("{at:.0}")),
+            wake.blocked
+                .as_ref()
+                .map_or("-".to_owned(), |blocked| plain(&blocked.describe())),
+        );
+    }
 }
 
 async fn get_charge<T: DeserializeOwned>(

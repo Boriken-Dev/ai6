@@ -138,6 +138,37 @@ pub struct ChargeControl {
     /// with the logbook, rather than only to wake it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub restart: bool,
+    /// When a Station took it and began the turn it asked for, as Unix seconds; written in the
+    /// same write that records the turn as running. Absent while it waits. A build from before this
+    /// field refuses a record that holds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_at: Option<f64>,
+    /// The Station that took it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_by: Option<String>,
+    /// When the turn it started began, as Unix seconds: the entry of `turns` that counts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_at: Option<f64>,
+    /// The Run the turn took, once it ended and the harness had issued one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// When the turn it first started began, as Unix seconds, if the Station stopped before that
+    /// turn ended: the control then waited again, once. A second turn that never ends is its last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_turn_at: Option<f64>,
+}
+
+impl ChargeControl {
+    /// Whether a Station took it and began its turn.
+    pub fn is_taken(&self) -> bool {
+        self.taken_at.is_some()
+    }
+
+    fn wait_again(&mut self) {
+        self.taken_at = None;
+        self.taken_by = None;
+        self.turn_at = None;
+    }
 }
 
 fn is_false(value: &bool) -> bool {
@@ -206,6 +237,10 @@ pub struct ChargeRecord {
     /// Controls waiting for its Station, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub controls: Vec<ChargeControl>,
+    /// The controls its Station took, newest last and bounded: each says when it was taken and the
+    /// turn it started, so a person who asked sees what came of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub taken: Vec<ChargeControl>,
     /// Turns in a row that ended failed or took no harness; a turn that ends well, or an
     /// operator's acknowledgement, makes it `0`.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -367,6 +402,11 @@ pub struct ChargeUpdate {
     pub seen: Option<Vec<String>>,
     /// The controls its Station took, by ID.
     pub taken_controls: Vec<String>,
+    /// The controls whose turn began with this write, by ID; with `running_since` it marks each
+    /// taken and started at once.
+    pub started_controls: Vec<String>,
+    /// The controls a turn that did not run was to answer, by ID: they wait again.
+    pub untaken_controls: Vec<String>,
     /// Whether the turn that ended failed (or took no harness): counted, or with `false` reset.
     /// A turn's end also clears [`ChargeRecord::running_since`].
     pub turn_failed: Option<bool>,
@@ -493,6 +533,22 @@ impl ChargeUpdate {
     #[must_use]
     pub fn idle(mut self) -> Self {
         self.idle = true;
+        self
+    }
+
+    /// Returns the controls `ids` to waiting: the turn that took them ran no harness.
+    #[must_use]
+    pub fn not_taken(mut self, ids: Vec<String>) -> Self {
+        self.untaken_controls = ids;
+        self
+    }
+
+    /// Records that a turn began running at `at` for the controls `ids`, taking them in the same
+    /// write.
+    #[must_use]
+    pub fn started(mut self, at: f64, ids: Vec<String>) -> Self {
+        self.running_since = Some(at);
+        self.started_controls = ids;
         self
     }
 
@@ -681,6 +737,39 @@ fn keep_newest<T>(items: &mut Vec<T>, limit: Limit) {
     }
 }
 
+/// Settles the controls of a turn whose Station stopped before it ended: each waits again the first
+/// time, so an ask is not lost with the Station, and is kept as taken the second, so a turn that
+/// brings its Station down is not started for ever. The log entry says how many wait again.
+fn settle_unfinished(
+    record: &mut ChargeRecord,
+    now: f64,
+    limits: &ChargeLimits,
+) -> Option<ChargeLogEntry> {
+    let mut again = 0;
+    let (lost, mut waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut record.controls)
+        .into_iter()
+        .partition(|control| control.is_taken() && control.lost_turn_at.is_some());
+    for control in waiting.iter_mut().filter(|control| control.is_taken()) {
+        control.lost_turn_at = control.turn_at.or(control.taken_at);
+        control.wait_again();
+        again += 1;
+    }
+    record.controls = waiting;
+    let ended = lost.len();
+    record.taken.extend(lost);
+    keep_newest(&mut record.taken, limits.controls);
+    (again + ended > 0).then(|| {
+        ChargeLogEntry::new(
+            "wake",
+            format!(
+                "a turn began and its Station stopped before it ended: {again} of the wakes it was \
+                 for wait again, and {ended} that had already waited again do not"
+            ),
+            now,
+        )
+    })
+}
+
 fn append_log(record: &mut ChargeRecord, entries: Vec<ChargeLogEntry>, limits: &ChargeLimits) {
     for mut entry in entries {
         entry.text = cut(entry.text, limits.entry_bytes);
@@ -719,6 +808,7 @@ pub(super) fn claim(
             logbook: Vec::new(),
             seen: Vec::new(),
             controls: Vec::new(),
+            taken: Vec::new(),
             failed_turns: 0,
             failing: None,
             running_since: None,
@@ -743,6 +833,7 @@ pub(super) fn claim(
         record.station = station.to_owned();
         record.fence = record.fence.saturating_add(1);
         record.running_since = None;
+        log.extend(settle_unfinished(&mut record, now, limits));
     }
     if record.agent != agent {
         log.push(ChargeLogEntry::new(
@@ -846,9 +937,43 @@ pub(super) fn apply(
         keep_newest(&mut seen, limits.seen);
         record.seen = seen;
     }
-    record
+    // A turn that began took its wakes in the same write that records it running.
+    if let Some(at) = update.running_since {
+        for control in record
+            .controls
+            .iter_mut()
+            .filter(|control| update.started_controls.contains(&control.id))
+        {
+            control.taken_at.get_or_insert(at);
+            control.taken_by.get_or_insert_with(|| station.to_owned());
+            control.turn_at.get_or_insert(at);
+        }
+    }
+    for control in record
         .controls
-        .retain(|control| !update.taken_controls.contains(&control.id));
+        .iter_mut()
+        .filter(|control| update.untaken_controls.contains(&control.id))
+    {
+        control.wait_again();
+    }
+    // A turn that ended keeps the wakes it took: what came of them stays readable.
+    let run = record.provider_id.clone();
+    let (ended, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut record.controls)
+        .into_iter()
+        .partition(|control| update.taken_controls.contains(&control.id));
+    record.controls = waiting;
+    for mut control in ended {
+        control.taken_at.get_or_insert(now);
+        control.taken_by.get_or_insert_with(|| station.to_owned());
+        control.run = run.clone();
+        record.taken.push(control);
+    }
+    keep_newest(&mut record.taken, limits.controls);
+    if update.idle
+        && let Some(entry) = settle_unfinished(record, now, limits)
+    {
+        append_log(record, vec![entry], limits);
+    }
     if let Some(ttl) = renew {
         record.lease_expires = now + ttl.as_secs_f64();
     }
@@ -895,7 +1020,7 @@ pub(super) fn wake_now(
     if let Some(waiting) = record
         .controls
         .iter()
-        .find(|control| control.note.is_empty() && !control.restart)
+        .find(|control| control.note.is_empty() && !control.restart && !control.is_taken())
     {
         return Ok(ChargeWake::Pending(waiting.clone()));
     }
@@ -910,7 +1035,11 @@ pub(super) fn restart_now(
     now: f64,
     limits: &ChargeLimits,
 ) -> Result<ChargeWake, ChargeError> {
-    if let Some(waiting) = record.controls.iter().find(|control| control.restart) {
+    if let Some(waiting) = record
+        .controls
+        .iter()
+        .find(|control| control.restart && !control.is_taken())
+    {
         return Ok(ChargeWake::Pending(waiting.clone()));
     }
     let mut control = add_control(record, by, "", now, limits)?;
@@ -949,6 +1078,11 @@ pub(super) fn add_control(
         note: note.to_owned(),
         at: now,
         restart: false,
+        taken_at: None,
+        taken_by: None,
+        turn_at: None,
+        run: None,
+        lost_turn_at: None,
     };
     record.controls.push(control.clone());
     Ok(control)
@@ -1116,6 +1250,9 @@ mod tests {
         a_charge_is_claimed_renewed_and_taken_over_only_once_its_lease_lapses,
         only_the_holder_writes_and_the_logbook_keeps_the_newest,
         a_control_waits_until_the_holder_takes_it,
+        a_wake_names_the_turn_it_started,
+        a_wake_whose_station_stopped_mid_turn_is_taken_again_once_and_never_twice,
+        a_turn_that_ran_no_harness_gives_its_wakes_back,
         failed_turns_are_counted_and_an_acknowledgement_or_a_good_turn_clears_them,
         a_wake_now_waits_once_and_is_refused_while_a_turn_runs,
         a_restart_waits_once_is_taken_with_its_flag_and_a_next_wake_is_kept,
@@ -1344,6 +1481,160 @@ mod tests {
             )
             .unwrap();
         assert!(taken.controls.is_empty());
+    }
+
+    fn a_wake_names_the_turn_it_started(store: &dyn Store) {
+        let registry = store.handle();
+        let record = registry
+            .claim_charge("operation:G", "00", "station-a", LONG)
+            .unwrap();
+        let ChargeWake::Requested(wake) =
+            registry.wake_charge_now("operation:G", "person-1").unwrap()
+        else {
+            panic!("an idle charge takes the wake");
+        };
+        // Taken with the write that records the turn running: one write, not two.
+        let started = registry
+            .update_charge(
+                "operation:G",
+                "station-a",
+                record.fence,
+                None,
+                ChargeUpdate::default().started(2_000.0, vec![wake.id.clone()]),
+            )
+            .unwrap();
+        let taken = &started.controls[0];
+        assert_eq!(
+            (taken.taken_at, taken.turn_at, taken.taken_by.as_deref()),
+            (Some(2_000.0), Some(2_000.0), Some("station-a"))
+        );
+        assert_eq!(started.running_since, Some(2_000.0));
+        let kept = registry.charge("operation:G").unwrap().unwrap();
+        assert_eq!(kept.controls, started.controls, "a stored wake survives");
+        // The turn ends with no Run of its own: the wake still names the turn.
+        let over = registry
+            .update_charge(
+                "operation:G",
+                "station-a",
+                record.fence,
+                None,
+                ChargeUpdate::default()
+                    .took_controls(vec![wake.id.clone()])
+                    .turn_ended(false),
+            )
+            .unwrap();
+        assert!(over.controls.is_empty(), "a taken wake is never told again");
+        assert_eq!(over.taken.len(), 1);
+        assert_eq!(over.taken[0].id, wake.id);
+        assert_eq!(over.taken[0].turn_at, Some(2_000.0));
+        let ChargeWake::Requested(next) =
+            registry.wake_charge_now("operation:G", "person-2").unwrap()
+        else {
+            panic!("a taken wake does not answer a new ask");
+        };
+        assert_ne!(next.id, wake.id);
+        // A turn that ended names the Run it took.
+        let ended = registry
+            .update_charge(
+                "operation:G",
+                "station-a",
+                record.fence,
+                None,
+                ChargeUpdate::default()
+                    .run("claude", "run-1")
+                    .took_controls(vec![next.id.clone()]),
+            )
+            .unwrap();
+        assert_eq!(ended.taken.len(), 2);
+        assert_eq!(ended.taken[1].run.as_deref(), Some("run-1"));
+    }
+
+    fn a_wake_whose_station_stopped_mid_turn_is_taken_again_once_and_never_twice(
+        store: &dyn Store,
+    ) {
+        let registry = store.handle();
+        let first = registry
+            .claim_charge("operation:G", "00", "station-a", Duration::from_millis(40))
+            .unwrap();
+        let ChargeWake::Requested(wake) =
+            registry.wake_charge_now("operation:G", "person-1").unwrap()
+        else {
+            panic!("an idle charge takes the wake");
+        };
+        let start = |station: &str, fence: u64, at: f64| {
+            registry
+                .update_charge(
+                    "operation:G",
+                    station,
+                    fence,
+                    None,
+                    ChargeUpdate::default().started(at, vec![wake.id.clone()]),
+                )
+                .unwrap()
+        };
+        start("station-a", first.fence, 2_000.0);
+        // Its Station is gone and another takes the charge over: the ask is not lost with it.
+        std::thread::sleep(Duration::from_millis(60));
+        let second = registry
+            .claim_charge("operation:G", "00", "station-b", LONG)
+            .unwrap();
+        assert_eq!(second.controls.len(), 1);
+        assert_eq!(second.controls[0].id, wake.id);
+        assert!(!second.controls[0].is_taken(), "it waits again");
+        assert_eq!(second.controls[0].lost_turn_at, Some(2_000.0));
+        assert!(second.taken.is_empty());
+        assert_eq!(second.logbook.last().unwrap().kind, "wake");
+
+        // The second Station stops too, and starts again under its own lease: it is not taken a
+        // third time, and the record says which turn it last started.
+        start("station-b", second.fence, 3_000.0);
+        let over = registry
+            .update_charge(
+                "operation:G",
+                "station-b",
+                second.fence,
+                None,
+                ChargeUpdate::default().idle(),
+            )
+            .unwrap();
+        assert!(over.controls.is_empty(), "never twice");
+        assert_eq!(over.taken.len(), 1);
+        assert_eq!(
+            (over.taken[0].lost_turn_at, over.taken[0].turn_at),
+            (Some(2_000.0), Some(3_000.0))
+        );
+        assert!(matches!(
+            registry.wake_charge_now("operation:G", "person-1").unwrap(),
+            ChargeWake::Requested(next) if next.id != wake.id
+        ));
+    }
+
+    fn a_turn_that_ran_no_harness_gives_its_wakes_back(store: &dyn Store) {
+        let registry = store.handle();
+        let record = registry
+            .claim_charge("operation:G", "00", "station-a", LONG)
+            .unwrap();
+        let ChargeWake::Requested(wake) =
+            registry.wake_charge_now("operation:G", "person-1").unwrap()
+        else {
+            panic!("an idle charge takes the wake");
+        };
+        let write = |update: ChargeUpdate| {
+            registry
+                .update_charge("operation:G", "station-a", record.fence, None, update)
+                .unwrap()
+        };
+        assert!(
+            write(ChargeUpdate::default().started(5.0, vec![wake.id.clone()])).controls[0]
+                .is_taken()
+        );
+        let back = write(
+            ChargeUpdate::default()
+                .not_taken(vec![wake.id.clone()])
+                .turn_ended(true),
+        );
+        assert!(!back.controls[0].is_taken(), "it waits again");
+        assert!(back.taken.is_empty());
     }
 
     fn a_wake_now_waits_once_and_is_refused_while_a_turn_runs(store: &dyn Store) {

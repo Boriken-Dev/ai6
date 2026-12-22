@@ -900,21 +900,7 @@ fn control_target(
 /// What a read that failed says of the record it failed on: its family, its key when the read
 /// names it, and where decoding stopped; never a value.
 fn passed_over(family: &str, error: &std::io::Error) -> PassedOver {
-    if let Some(named) = error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<PassedOver>())
-    {
-        return named.clone();
-    }
-    let position = error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<serde_json::Error>())
-        .map(|error| format!("line {} column {}", error.line(), error.column()));
-    PassedOver {
-        family: family.to_owned(),
-        key: None,
-        position,
-    }
+    PassedOver::of(family, error)
 }
 
 fn route_control(

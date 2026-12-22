@@ -72,6 +72,35 @@ pub struct PassedOver {
     pub position: Option<String>,
 }
 
+impl PassedOver {
+    /// What a read that failed says of the record it failed on: `family`, the key the read names
+    /// (when it does) and where decoding stopped; never a value.
+    pub fn of(family: &str, error: &std::io::Error) -> Self {
+        if let Some(named) = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<Self>())
+        {
+            return named.clone();
+        }
+        let position = error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<serde_json::Error>())
+            .map(|error| format!("line {} column {}", error.line(), error.column()));
+        Self {
+            family: family.to_owned(),
+            key: None,
+            position,
+        }
+    }
+
+    /// The same, with `key` when the read named none.
+    #[must_use]
+    pub fn keyed(mut self, key: &str) -> Self {
+        self.key.get_or_insert_with(|| key.to_owned());
+        self
+    }
+}
+
 impl std::fmt::Display for PassedOver {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(formatter, "{}", self.family)?;

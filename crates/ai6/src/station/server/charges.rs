@@ -1622,7 +1622,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
     for control in record
         .controls
         .iter()
-        .filter(|control| !in_memory.contains(&control.id))
+        .filter(|control| !control.is_taken() && !in_memory.contains(&control.id))
     {
         // A request or an answer made through the tools is told as what it is; any other control
         // is a person's word.
@@ -2227,7 +2227,13 @@ async fn run_turn(
         }
     }
     // A person asking for a turn now reads this to learn one is already under way.
-    let _ = write(state, live, ChargeUpdate::default().running(now)).await;
+    // The wakes this turn answers are taken in the same write that records it running, so a Station
+    // that finds the turn begun and never ended knows which they were: each waits again once.
+    let started: Vec<String> = events
+        .iter()
+        .filter_map(|event| event.control.clone())
+        .collect();
+    let _ = write(state, live, ChargeUpdate::default().started(now, started)).await;
     let agent = live.settings().settings.agent;
     // The approvals no step has taken up ride on this turn, and are counted against it.
     let (standing, offered) = match &live.scope {
@@ -2260,6 +2266,10 @@ async fn run_turn(
     live.room.turn(false, "station");
     let kinds: Vec<&str> = events.iter().map(|event| event.kind).collect();
     let mut update = ChargeUpdate::default().woke(now, true);
+    let wake_ids: Vec<String> = events
+        .iter()
+        .filter_map(|event| event.control.clone())
+        .collect();
     for entry in outcome.log.iter().cloned() {
         update = update.log(entry);
     }
@@ -2303,6 +2313,8 @@ async fn run_turn(
         note_turn(state, live, true, &outcome.ended);
         wait_to_retry(state, live, now);
         live.tools_unanswered.store(false, Ordering::Release);
+        // No turn ran, so the wakes it was to answer wait again, for this Station or the next.
+        update = update.not_taken(wake_ids.clone());
         update = update.turn_failure(failing_of(live, &outcome.ended));
         let _ = write(state, live, update.turn_ended(true)).await;
         return;

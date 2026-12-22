@@ -431,6 +431,7 @@ mod tests {
             logbook,
             seen: Vec::new(),
             controls: Vec::new(),
+            taken: Vec::new(),
             failed_turns: 2,
             failing: None,
             running_since: Some(112.0),
