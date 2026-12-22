@@ -574,6 +574,7 @@ A claim is renewed while its Run is `verifying`; once the Registry's Run for the
 | `comment` | optional: text a comment carries; without it, any comment | the linked tracker item read back by id, its latest comments |
 | `artifact` | a URL | an HTTP GET, status only |
 | `approval` | optional: the kind of step | the Mission's green ink requests: one approved and not withdrawn |
+| `approval_used` | optional: the kind of step | the same, and a step ran under it (`used_at` or `spent_at` is set): an approval granted and never used is `unused`, no evidence of this one |
 | `file` | a path inside the working directory | the file, when the work is on the Station's own disk |
 
 ```toml
@@ -660,7 +661,21 @@ The decision turn reads the deliverables back: a charge's `done` first has any d
 it has not seen found read now, and one that is missing (a branch never pushed, an `approval` for a
 step nobody asked green ink for) or whose look failed holds the Mission. The decision is refused as
 "held, not passed" naming each, the Mission stays `verifying`, and the charge can redispatch or fail
-it, or leave it to a person. A kind this Station cannot look at does not hold it.
+it, or leave it to a person. A declared deliverable no Station could look at (`unprobed`, or a look that
+failed) is held as `unknown`; a claim in the Run's report whose look could not be made is looked at again and
+does not hold.
+
+A person's `done` is held to the same deliverables. One function (`ai6::directorates::m::deliverables::open`)
+decides which are open, for a charge and for a person: not read back for this Run, missing, `approval_used`
+approved but never used, or unknown because nothing could read it. `POST .../verify` with `done` (and a
+`confirmed` verdict) over any is refused `409`, naming each with why (`open`), and the Mission's detail lists the
+verifying run's as `open_deliverables`. A person who means it says so: `override_deliverables` (`ai6ctl missions
+verify ID done --reason R --override-deliverables WHY`) takes the reason, needs the same `mission.verify` as the
+decision, and is audited as `mission.verify.override` with every deliverable it passed over before the decision is
+recorded. Outer Office's decision dialog lists the open ones first and offers the override as a second step.
+Moneypenny's proposals show what is open in their card and never carry the override. A `failed` or `redispatch`
+decision is not held to what is owed, so a Mission whose deliverable nothing can ever read (its tracker is gone)
+still ends: the charge fails it, or a person passes over what cannot be read.
 
 **Where a finding comes from.** Each finding names the Run that read it (`run`) and the interval it was
 collected over (`collected`: `from`, `to`, Unix seconds), and the Mission's detail shows both beside the run's

@@ -3309,7 +3309,7 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
 #[non_exhaustive] pub struct PromptRecord { pub excerpt: String, pub chars: u64, pub sha256: String }
     // new(prompt, excerpt_chars): the first characters (cut again to prompt_excerpt_chars, 200, on write), the whole
     // prompt's length in characters and its lowercase hex SHA-256.
-#[non_exhaustive] pub enum ProbeResult { Found, Missing, Unprobed, Failed }   // kebab-case
+#[non_exhaustive] pub enum ProbeResult { Found, Missing, Unused, Unprobed, Failed }   // kebab-case; Unused: an `approval_used` approval granted, no step ran under it
     // Missing: the place was read and it is not there. Failed: the look failed or timed out, nothing is known.
 #[non_exhaustive] pub struct Evidence { pub deliverable: Deliverable, pub result: ProbeResult,
     pub detail: String /* one line, data: may quote a tracker or server */, pub at: f64,
@@ -3353,7 +3353,7 @@ pub struct RunUpdate  // default() .provider_id(id) .status(RunStatus) .parked_u
                           //   .deliverables(Vec<Deliverable>) (replaces) .evidence(Vec<Evidence>) (appends, bounded)
                           //   .derived(Vec<Deliverable>) .claimed(Vec<Deliverable>) (replace; each bounded by limits.deliverables)
                           //   .probed() (answers a probe request) .started(RunStart) (appends, bounded)
-#[non_exhaustive] pub enum RunError { NotFound, Exists, Ended, Unsettled(String), HeldBy(String), Stale,
+#[non_exhaustive] pub enum RunError { NotFound, Exists, Ended, Unsettled(String), HeldBy(String), Stale, Undelivered(Vec<m::deliverables::Open>) /* a `done` over open deliverables */,
     BriefMoved { key: String, station: String /* holds the brief now */, generation: u32 /* now */, launched: u32 },
     Io(io::Error) }
 
@@ -6934,11 +6934,13 @@ deciding charge) ends redispatching: Operation charge, then M, then a person (au
 which restores today's behaviour.
 
 ```rust
-#[non_exhaustive] pub enum DeliverableKind { Branch, CommitOn, Comment, Artifact, Approval, File }
-    // ALL; "branch", "commit_on", "comment", "artifact", "approval", "file"
+#[non_exhaustive] pub enum DeliverableKind { Branch, CommitOn, Comment, Artifact, Approval, ApprovalUsed, File }
+    // ALL; "branch", "commit_on", "comment", "artifact", "approval", "approval_used" (an approval that a step ran under: `used_at` or `spent_at`), "file"
 #[non_exhaustive] pub struct Deliverable { pub kind: DeliverableKind, pub target: Option<String>, pub accepts_prior: bool }
     // text `kind` or `kind:target` (serde, Display, Deliverable::parse); commit_on, comment, artifact
-    // and file need a target: `commit_on:BRANCH[@COMMIT]`, `comment:TEXT`, `artifact:URL`, `file:PATH`.
+    // and file need a target (`m::deliverables::open(&RunRecord, &[Evidence]) -> Vec<Open>`: the one rule for which
+    // declared deliverables and claims are open, `Open { deliverable, claimed, why: Why }`, `Why`: NotRead, NotFresh, Missing,
+    // Unused, Unknown; a charge's `done` and a person's share it); and file need a target: `commit_on:BRANCH[@COMMIT]`, `comment:TEXT`, `artifact:URL`, `file:PATH`.
     // `accepts_prior:` before the rest (`accepts_prior:file:out.txt`, .accepting_prior()) lets evidence marked
     // prior count as its coverage; default false.
 pub fn parse_all(&[String]) -> Result<Vec<Deliverable>, InvalidDeliverable>
@@ -6971,18 +6973,22 @@ route and for an Operation's charge alike:
 #[non_exhaustive] pub struct VerifyingDecision<'a> { pub operation: &'a str, pub mission: &'a str /* UID */,
     pub run: Option<&'a str> /* UID or handle; none takes the Run `judged_run` picks */,
     pub verdict: OutcomeVerdict /* Confirmed | FailedVerification | Redispatch */, pub reason: &'a str,
-    pub amendment: Option<&'a str>, pub by: &'a str /* person ID or `charge:operation:CODENAME` */, pub at: f64 }
+    pub amendment: Option<&'a str>, pub by: &'a str /* person ID or `charge:operation:CODENAME` */, pub at: f64,
+    pub override_deliverables: Option<&'a str> /* a person's reason to decide `done` over deliverables not found */ }
 impl<'a> VerifyingDecision<'a> {
     pub fn new(operation, mission, verdict, reason, by, at) -> Self; pub fn amendment(self, Option<&'a str>) -> Self;
-    pub fn run(self, Option<&'a str>) -> Self;
+    pub fn run(self, Option<&'a str>) -> Self; pub fn override_deliverables(self, Option<&'a str>) -> Self;
     pub fn verdict_named(word: &str) -> Option<OutcomeVerdict>;   // "done" | "failed" | "redispatch"
     pub fn word(&self) -> &'static str;
 }
 pub fn check_verifying(latest: &Option<RunRecord>, operation: &str) -> Result<(), RunError>;
 pub fn check_judged(store: &dyn RegistryBackend, operation, mission, run: Option<&str>, Judging) -> Result<RunRecord, RunError>;
     // `judged_run` over the Mission's Runs and the brief's lease, as read now; the write that follows checks again
+pub fn check_delivered(store: &dyn RegistryBackend, record: &RunRecord, passing: Option<&str>, (operation, by, at): (&str, &str, f64)) -> Result<(), RunError>;
+    // `m::deliverables::open(record, &record.evidence)`: none open is Ok; open and no `passing` is `RunError::Undelivered(open)`;
+    // with a reason, audit `mission.verify.override` (target `MISSION done over A; B: REASON`) and Ok
 pub fn decide(store: &dyn RegistryBackend, &VerifyingDecision) -> Result<RunRecord, RunError>;
-    // `check_judged`, audit `mission.verify`, then `record_verdict_on` (the decision's `run`), then the timeline entry (kind `verify`)
+    // `check_judged`, for `done` `check_delivered` (the decision's `override_deliverables`), audit `mission.verify`, then `record_verdict_on` (the decision's `run`), then the timeline entry (kind `verify`)
 pub fn recommend(store: &dyn RegistryBackend, &VerifyingDecision) -> Result<RunRecord, RunError>;
     // audit `mission.recommend`, `record_recommendation`, timeline kind `recommend`; settles nothing
 ```
