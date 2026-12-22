@@ -665,7 +665,7 @@ mod tests {
         ))
         .unwrap();
         let tables = schema["properties"].as_object().unwrap();
-        assert_eq!(tables.len(), 11);
+        assert_eq!(tables.len(), 12);
         for (table, node) in tables {
             assert!(node["title"].is_string(), "{table}");
             for (key, field) in node["properties"].as_object().unwrap() {
