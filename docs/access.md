@@ -560,22 +560,35 @@ a person who removes their last one signs in by another method the policy offers
 and every answer is counted in the login limits, so a client that guesses is held off with `429` as
 one that guesses passwords is.
 
-Outer Office on the web offers a **Passkey** tab (button **Sign in with a passkey**) on its sign-in page when `GET /v1/auth/methods`
-(or a waiting sign-in's `methods`) lists `passkey` and the browser has WebAuthn, and keeps a person's
-passkeys under **Passkeys** in the **API keys** tab of their account page: each with its name, when it was
-made and last used, and add, rename and remove. The options and the browser's answer pass through as
-text. The desktop app has no WebAuthn API: it lists no passkey tab beside other methods, and says passkeys are a web
-sign-in.
+Outer Office offers a **Passkey** tab (button **Use a passkey**) on its sign-in page when `GET /v1/auth/methods`
+(or a waiting sign-in's `methods`) lists `passkey` and the device can ask for one: a browser with WebAuthn, or the
+desktop app on Windows (webauthn.dll) and macOS (AuthenticationServices) when the gateway is at an `https` address.
+It keeps a person's passkeys under **Passkeys** in the **API keys** tab of their account page, in a browser: each with
+its name, when it was made and last used, and add, rename and remove. The gateway's options are read as WebAuthn's JSON
+and the answer goes back as `AuthenticationResponseJSON`. A desktop app lists no passkey tab beside other methods when it
+cannot use one, and says so when a passkey is the only way in.
+
+A browser states the page's own origin in what it signs. The Windows app writes the origin itself, the one it reached the gateway
+at (`https://` and the host, and the port when it is not the default), and macOS states `https://` and the relying party ID.
+The gateway accepts an answer only from an origin in `[unex.passkey] origins`, which defaults to `[unex] public_origin`. So a
+desktop passkey signs in when `public_origin` is the address the app is given; where `rp_id` is a parent domain of that host,
+macOS is refused by the app before it asks (the origin it would state is `https://` and the parent domain, which the gateway does
+not list unless `origins` names it), and Windows signs in because the app states the gateway's own.
 
 ## Signing in from a browser
 
 Outer Office on the web signs in at its own origin. `GET /v1/auth/methods`, which needs no
 token, says what `POST /v1/auth/login` accepts for this request, as [the sign-in policy](#the-sign-in-policy)
 offers it: `password` (a name and a secret) or `proxy` (an identity the reverse proxy asserts). The
-sign-in page shows the form, the proxy's button (a tab beside it) or both; when the gateway does not answer it shows the
-form. A wrong password and an unknown
+sign-in page shows the form, the proxy's button (a tab beside it) or both; when the route does not answer `200` it shows the
+form, and when the gateway cannot be reached it says so with **Try again**. A method it does not know is left out, and when
+no method is left it says this app cannot use what the gateway asks for. A wrong password and an unknown
 account read the same, a `429` counts its `Retry-After` down and holds **Continue** until then,
-and a `403` asks an administrator to check `public_origin` and the proxy. The token stays in the
+and a `403` asks an administrator to check `public_origin` and the proxy. A refusal that carries a `reason` (a word of
+`Refusal`: `failed`, `ended`, ...) is worded by it; a `401` at a later step with none still reads "that code did not work, or the
+sign-in ran out", since the gateway does not say yet which it was. A sign-in that ended, or whose `expires_in` ran out while
+somebody read their codes, goes back to the password with a notice; the app keeps the waiting sign-in's token in memory only and
+drops it before it shows that. The token stays in the
 tab's memory, and signing out revokes it; a reload or a new tab gets a new one from the run
 cookie below.
 

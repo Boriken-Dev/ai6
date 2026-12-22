@@ -69,6 +69,23 @@ for forms. The app must carry `flutterMaterialLocalizations` (a test that pumps 
 composer's field is Flutter's `TextField`, not `material_ui`'s: tests find it as `flutter.TextField`.
 The package's Copied note is a Flutter snack bar, which this app has no scaffold for, so none shows.
 
+## The sign-in page
+
+`lib/shell/sign_in_page.dart` is caney's `SignInFlow` with this app's words (`SignInStrings`, "nothing is set up here"), the wallpaper,
+the wordmark and why the last sign-in or Run ended as its notice (`MissionBoard.loginError`). The flow does the loading, the
+unreachable panel with a retry, the later step, the time that runs out and the refusals; the page and `OoSignInBackend`
+(`lib/shell/sign_in_backend.dart`) hold none of that. The backend calls `GET /v1/auth/methods`, `POST /v1/auth/login`,
+`POST /v1/auth/passkey/challenge` and the proxy as they are, through `MissionBoard.signInStep`; the board keeps the waiting
+sign-in's token, methods and end in memory, and the backend drops the token before it answers `ended`. A refusal's `reason` (a word
+of coqui-access-signin's `Refusal`) is passed on; a `401` at a later step with none is `failed_or_ended`, worded as before. Never put
+a password, code or token in a log, a widget or a string. The page's own reasons (`origin`, `unreachable`, `try_later`, `http_NNN`,
+`failed_or_ended`, `passkey_unusable`, `passkey_origin`) are worded in `_reasonText`.
+
+Passkeys sign in through caney's `PasskeyAuthenticator` (`MissionBoard.passkeyAuthenticator`, a fake in tests), wrapped in
+`GatewayPasskeys` (`lib/shell/sign_in_passkeys.dart`): on Windows the request states the gateway's own origin, on macOS a gateway
+whose origin is not `https://` and the relying party ID is refused before the prompt, a desktop over `http` is offered none.
+`PasskeyCredentials` is only the browser's `create`, for the passkeys section.
+
 ## Flutter windowing
 
 - Stable Flutter lacks the first-party Desktop Windowing API; use the Flutter `main` commit `tools/sdk/sdk.lock` names, installed as `README.md` describes.
