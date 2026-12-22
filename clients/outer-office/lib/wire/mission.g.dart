@@ -336,6 +336,7 @@ class WireBoardMissionHistory {
     this.verdict,
     this.deliverables = const [],
     this.evidence = const [],
+    this.openDeliverables = const [],
     this.evidenceFlags = const [],
     this.probeRequested,
     this.recommendation,
@@ -409,6 +410,9 @@ class WireBoardMissionHistory {
   /// What the Station's probes found of those, oldest first.
   final List<WireBoardMissionHistoryEvidence> evidence;
 
+  /// The deliverables of a verifying run that the findings do not bear out, each with why: what a `done` is refused over, for a person as for a charge, unless they pass over it explicitly.
+  final List<WireBoardMissionHistoryOpenDeliverables> openDeliverables;
+
   /// The findings among `evidence` that are not fresh coverage of this run: another Run's, read before its window, carried over from earlier work, or tied to no Run.
   final List<WireBoardMissionHistoryEvidenceFlags> evidenceFlags;
 
@@ -447,6 +451,7 @@ class WireBoardMissionHistory {
     verdict: json['verdict'] == null ? null : WireBoardMissionHistoryVerdict.fromJson(json['verdict'] as Map<String, dynamic>),
     deliverables: json['deliverables'] == null ? const [] : [for (final item0 in json['deliverables'] as List<dynamic>) item0 as String],
     evidence: json['evidence'] == null ? const [] : [for (final item0 in json['evidence'] as List<dynamic>) WireBoardMissionHistoryEvidence.fromJson(item0 as Map<String, dynamic>)],
+    openDeliverables: json['open_deliverables'] == null ? const [] : [for (final item0 in json['open_deliverables'] as List<dynamic>) WireBoardMissionHistoryOpenDeliverables.fromJson(item0 as Map<String, dynamic>)],
     evidenceFlags: json['evidence_flags'] == null ? const [] : [for (final item0 in json['evidence_flags'] as List<dynamic>) WireBoardMissionHistoryEvidenceFlags.fromJson(item0 as Map<String, dynamic>)],
     probeRequested: json['probe_requested'] == null ? null : (json['probe_requested'] as num).toDouble(),
     recommendation: json['recommendation'] == null ? null : WireBoardMissionHistoryRecommendation.fromJson(json['recommendation'] as Map<String, dynamic>),
@@ -635,6 +640,35 @@ class WireBoardMissionHistoryEvidenceCollected {
   factory WireBoardMissionHistoryEvidenceCollected.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryEvidenceCollected(
     from: (json['from'] as num).toDouble(),
     to: (json['to'] as num).toDouble(),
+  );
+}
+
+/// The `WireBoardMissionHistoryOpenDeliverables` shape.
+class WireBoardMissionHistoryOpenDeliverables {
+  const WireBoardMissionHistoryOpenDeliverables({
+    required this.deliverable,
+    required this.why,
+    required this.detail,
+    required this.claimed,
+  });
+
+  /// The deliverable as declared (`branch:fix-1`).
+  final String deliverable;
+
+  /// `not-read`, `not-fresh`, `missing`, `approved-not-used` or `unknown` (nothing could read it).
+  final String why;
+
+  /// What was read, when a look says anything.
+  final String detail;
+
+  /// Whether the Run's report claimed it and no role or brief declared it.
+  final bool claimed;
+
+  factory WireBoardMissionHistoryOpenDeliverables.fromJson(Map<String, dynamic> json) => WireBoardMissionHistoryOpenDeliverables(
+    deliverable: json['deliverable'] as String,
+    why: json['why'] as String,
+    detail: json['detail'] as String,
+    claimed: json['claimed'] as bool,
   );
 }
 

@@ -5843,21 +5843,28 @@ class MissionBoard extends ChangeNotifier
   }
 
   /// Decides a verifying Mission: `done`, `redispatch` (with an optional [amendment] for the
-  /// next run) or `failed`, each with its [reason]. Returns the decision as recorded, with
-  /// the run it is on.
+  /// next run) or `failed`, each with its [reason]. A `done` over deliverables the Station does not
+  /// find is refused, naming each, unless [overrideDeliverables] gives the reason to pass over
+  /// them. Returns the decision as recorded, with the run it is on.
   Future<Map<String, dynamic>> verifyMission({
     required String operationId,
     required String missionId,
     required String decision,
     required String reason,
     String? amendment,
+    String? overrideDeliverables,
   }) async {
     if (demo) throw StateError('A decision is unavailable in preview.');
     final response = await _userRequest(
       'POST',
       '/v1/user/operations/${Uri.encodeComponent(operationId)}'
           '/missions/${Uri.encodeComponent(missionId)}/verify',
-      body: {'decision': decision, 'reason': reason, 'amendment': ?amendment},
+      body: {
+        'decision': decision,
+        'reason': reason,
+        'amendment': ?amendment,
+        'override_deliverables': ?overrideDeliverables,
+      },
     );
     _requireOk(response, 'the decision');
     await refresh();
@@ -7789,6 +7796,49 @@ class ProbeEvidenceSummary {
       );
 }
 
+/// A deliverable a verifying Mission is still owed, and why: what a `done` is refused over unless
+/// the person passes over it on purpose.
+@immutable
+class OpenDeliverableSummary {
+  const OpenDeliverableSummary({
+    required this.deliverable,
+    required this.why,
+    this.detail = '',
+    this.claimed = false,
+  });
+
+  /// `kind` or `kind:target`.
+  final String deliverable;
+
+  /// `not-read`, `not-fresh`, `missing`, `approved-not-used` or `unknown`.
+  final String why;
+
+  /// What was read, in a line.
+  final String detail;
+
+  /// Whether the Run's report claimed it and nothing declared it.
+  final bool claimed;
+
+  factory OpenDeliverableSummary.fromWire(
+    WireBoardMissionHistoryOpenDeliverables wire,
+  ) => OpenDeliverableSummary(
+    deliverable: wire.deliverable,
+    why: wire.why,
+    detail: wire.detail,
+    claimed: wire.claimed,
+  );
+
+  /// Why it is open, in words.
+  String get whyWords => switch (why) {
+    'not-read' => 'not read back yet',
+    'not-fresh' => 'its last look was not for this Run',
+    'missing' => 'missing',
+    'approved-not-used' => 'approved, but no step ran under it',
+    'unknown' => 'unknown: nothing could read it',
+    final other => other,
+  };
+}
+
 /// How a Mission's filed brief stands in the Registry, apart from the state its latest Run
 /// reported: what the Overview's badges read.
 @immutable
@@ -7920,6 +7970,7 @@ class MissionRunSummary {
     required this.status,
     this.deliverables = const [],
     this.evidence = const [],
+    this.openDeliverables = const [],
     this.probeRequested,
     this.runId,
     this.handle,
@@ -7974,6 +8025,10 @@ class MissionRunSummary {
   /// What the Station's probes found of those, oldest first.
   final List<ProbeEvidenceSummary> evidence;
 
+  /// What a verifying run is still owed, each with why; a `done` is refused over them unless the
+  /// person passes over them on purpose.
+  final List<OpenDeliverableSummary> openDeliverables;
+
   /// When a probe was asked for, as Unix seconds, until the Station has run it.
   final double? probeRequested;
 
@@ -8014,6 +8069,9 @@ class MissionRunSummary {
         deliverables: wire.deliverables,
         evidence: wire.evidence
             .map(ProbeEvidenceSummary.fromWire)
+            .toList(growable: false),
+        openDeliverables: wire.openDeliverables
+            .map(OpenDeliverableSummary.fromWire)
             .toList(growable: false),
         probeRequested: wire.probeRequested,
         starts: wire.starts

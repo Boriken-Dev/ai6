@@ -383,6 +383,9 @@ class MissionActionsMenu extends StatelessWidget {
           missionId: missionId,
           decision: action.substring('verify-'.length),
           attempt: board.currentRun(operationId, missionId)?.number,
+          open:
+              board.currentRun(operationId, missionId)?.openDeliverables ??
+              const [],
         );
       } on Object catch (error) {
         messenger?.showSnackBar(SnackBar(content: Text(error.toString())));

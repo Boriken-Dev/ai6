@@ -28,6 +28,9 @@ class MissionVerificationPanel extends StatefulWidget {
 
 class _MissionVerificationPanelState extends State<MissionVerificationPanel> {
   late Future<MissionRunSummary?> _latest = _load();
+
+  /// What the latest run read for this panel says is still owed.
+  List<OpenDeliverableSummary> _open = const [];
   bool _busy = false;
   String? _refusal;
 
@@ -77,6 +80,7 @@ class _MissionVerificationPanelState extends State<MissionVerificationPanel> {
       missionId: widget.missionId,
       decision: decision,
       attempt: attempt,
+      open: _open,
     );
     if (said != null) _recorded = said;
   });
@@ -95,6 +99,7 @@ class _MissionVerificationPanelState extends State<MissionVerificationPanel> {
       final text = Theme.of(context).textTheme;
       final tokens = OoTokens.of(context);
       final attempt = snapshot.data;
+      _open = attempt?.openDeliverables ?? const [];
       final report = attempt?.finalReport;
       final number =
           attempt?.number ??
@@ -269,10 +274,15 @@ Future<String?> decideMission(
   required String missionId,
   required String decision,
   int? attempt,
+  List<OpenDeliverableSummary> open = const [],
 }) async {
   final answer = await showDialog<_Decision>(
     context: context,
-    builder: (context) => _DecisionDialog(decision: decision, attempt: attempt),
+    builder: (context) => _DecisionDialog(
+      decision: decision,
+      attempt: attempt,
+      open: decision == 'done' ? open : const [],
+    ),
   );
   if (answer == null || !context.mounted) return null;
   final messenger = ScaffoldMessenger.maybeOf(context);
@@ -282,6 +292,7 @@ Future<String?> decideMission(
     decision: decision,
     reason: answer.reason,
     amendment: answer.amendment,
+    overrideDeliverables: answer.overrideDeliverables,
   );
   final state = board.missionState(operationId, missionId);
   final next = (recorded['number'] as num?)?.toInt();
@@ -298,17 +309,27 @@ Future<String?> decideMission(
 }
 
 class _Decision {
-  const _Decision(this.reason, this.amendment);
+  const _Decision(this.reason, this.amendment, [this.overrideDeliverables]);
 
   final String reason;
   final String? amendment;
+
+  /// Why the person passes over the deliverables still open; set only on the second step.
+  final String? overrideDeliverables;
 }
 
 class _DecisionDialog extends StatefulWidget {
-  const _DecisionDialog({required this.decision, required this.attempt});
+  const _DecisionDialog({
+    required this.decision,
+    required this.attempt,
+    this.open = const [],
+  });
 
   final String decision;
   final int? attempt;
+
+  /// What a `done` would be refused over, shown before anything else.
+  final List<OpenDeliverableSummary> open;
 
   @override
   State<_DecisionDialog> createState() => _DecisionDialogState();
@@ -317,15 +338,22 @@ class _DecisionDialog extends StatefulWidget {
 class _DecisionDialogState extends State<_DecisionDialog> {
   final _reason = TextEditingController();
   final _amendment = TextEditingController();
+  final _passOver = TextEditingController();
+
+  /// Whether the person has taken the second step, to pass over what is still open.
+  bool _passing = false;
 
   @override
   void dispose() {
     _reason.dispose();
     _amendment.dispose();
+    _passOver.dispose();
     super.dispose();
   }
 
   bool get _redispatch => widget.decision == 'redispatch';
+
+  bool get _owed => widget.open.isNotEmpty;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -341,6 +369,23 @@ class _DecisionDialogState extends State<_DecisionDialog> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (_owed) ...[
+          Text(
+            'These deliverables are still open, and a done is refused over '
+            'them:',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: 4),
+          for (final found in widget.open)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Text(
+                '${found.deliverable}: ${found.whyWords}'
+                '${found.detail.isEmpty ? '' : ' (${found.detail})'}',
+              ),
+            ),
+          const SizedBox(height: 8),
+        ],
         if (_redispatch)
           const Padding(
             padding: EdgeInsets.only(bottom: 8),
@@ -357,6 +402,16 @@ class _DecisionDialogState extends State<_DecisionDialog> {
           onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(labelText: 'Reason (required)'),
         ),
+        if (_owed && _passing)
+          TextField(
+            controller: _passOver,
+            minLines: 1,
+            maxLines: 4,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: 'Why pass over what is open (required, audited)',
+            ),
+          ),
         if (_redispatch)
           TextField(
             controller: _amendment,
@@ -371,19 +426,29 @@ class _DecisionDialogState extends State<_DecisionDialog> {
         onPressed: () => Navigator.of(context).pop(),
         child: const Text('Cancel'),
       ),
-      FilledButton(
-        onPressed: _reason.text.trim().isEmpty
-            ? null
-            : () => Navigator.of(context).pop(
-                _Decision(
-                  _reason.text.trim(),
-                  _redispatch && _amendment.text.trim().isNotEmpty
-                      ? _amendment.text.trim()
-                      : null,
+      if (_owed && !_passing)
+        // The second step: never the default, and not offered until the open ones were read.
+        OutlinedButton(
+          onPressed: () => setState(() => _passing = true),
+          child: const Text('Pass over them…'),
+        )
+      else
+        FilledButton(
+          onPressed:
+              _reason.text.trim().isEmpty ||
+                  (_owed && _passOver.text.trim().isEmpty)
+              ? null
+              : () => Navigator.of(context).pop(
+                  _Decision(
+                    _reason.text.trim(),
+                    _redispatch && _amendment.text.trim().isNotEmpty
+                        ? _amendment.text.trim()
+                        : null,
+                    _owed ? _passOver.text.trim() : null,
+                  ),
                 ),
-              ),
-        child: const Text('Record it'),
-      ),
+          child: Text(_owed ? 'Record it over them' : 'Record it'),
+        ),
     ],
   );
 }

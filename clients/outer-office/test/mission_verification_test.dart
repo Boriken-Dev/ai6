@@ -40,6 +40,7 @@ Future<MissionBoard> _board(
   List<(String, Map<String, dynamic>?)>? calls,
   (int, String)? refuse,
   List<Map<String, Object?>> evidence = const [],
+  List<Map<String, Object?>> open = const [],
   double? probeRequested,
   int? conversation,
   String report = 'Pushed the branch.',
@@ -112,6 +113,7 @@ Future<MissionBoard> _board(
               'final_report': report,
               'deliverables': ['branch', 'file:docs/report.md'],
               'evidence': evidence,
+              'open_deliverables': open,
               'probe_requested': ?probeRequested,
             },
           ],
@@ -315,6 +317,95 @@ void main() {
       'decision': 'done',
       'reason': 'branch and file are there',
     });
+  });
+
+  testWidgets('a done over open deliverables names them first and passes over '
+      'them only as a second step with a reason', (tester) async {
+    final calls = <(String, Map<String, dynamic>?)>[];
+    final board = await _board(
+      ['mission.verify'],
+      calls: calls,
+      open: const [
+        {
+          'deliverable': 'branch',
+          'why': 'missing',
+          'detail': 'no branch m1',
+          'claimed': false,
+        },
+        {
+          'deliverable': 'approval_used',
+          'why': 'approved-not-used',
+          'detail': '',
+          'claimed': false,
+        },
+      ],
+    );
+    await _detail(tester, board);
+    await tester.tap(find.text('Verify done'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('branch: missing (no branch m1)'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('approval_used: approved, but no step ran under it'),
+      findsOneWidget,
+    );
+    // The first step offers no way to record: passing over them is never the default.
+    expect(find.text('Record it'), findsNothing);
+    expect(find.text('Record it over them'), findsNothing);
+    await tester.enterText(
+      find.byType(TextField),
+      'the owner shipped it by hand',
+    );
+    await tester.tap(find.text('Pass over them…'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Record it over them'),
+          )
+          .onPressed,
+      isNull,
+      reason: 'passing over needs its own reason',
+    );
+    await tester.enterText(
+      find.byType(TextField).last,
+      'checked on the remote',
+    );
+    await tester.pump();
+    await tester.tap(find.text('Record it over them'));
+    await tester.pumpAndSettle();
+    expect(calls.single.$2, {
+      'decision': 'done',
+      'reason': 'the owner shipped it by hand',
+      'override_deliverables': 'checked on the remote',
+    });
+  });
+
+  testWidgets('a failed decision is not held to what is open', (tester) async {
+    final calls = <(String, Map<String, dynamic>?)>[];
+    final board = await _board(
+      ['mission.verify'],
+      calls: calls,
+      open: const [
+        {
+          'deliverable': 'branch',
+          'why': 'missing',
+          'detail': '',
+          'claimed': false,
+        },
+      ],
+    );
+    await _detail(tester, board);
+    await tester.tap(find.text('Failed'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('still open'), findsNothing);
+    await tester.enterText(find.byType(TextField), 'never pushed');
+    await tester.pump();
+    await tester.tap(find.text('Record it'));
+    await tester.pumpAndSettle();
+    expect(calls.single.$2, {'decision': 'failed', 'reason': 'never pushed'});
   });
 
   testWidgets('Failed records its reason', (tester) async {
