@@ -264,6 +264,13 @@ pub ai6::bootstrap::oo::OoTerminal::scrollback_lines: u64
 impl core::default::Default for ai6::bootstrap::oo::OoTerminal
 pub fn ai6::bootstrap::oo::OoTerminal::default() -> Self
 pub mod ai6::bootstrap::public
+#[non_exhaustive] pub enum ai6::bootstrap::public::CheckError
+pub ai6::bootstrap::public::CheckError::AppPage
+pub ai6::bootstrap::public::CheckError::Refused(alloc::vec::Vec<alloc::string::String>)
+pub ai6::bootstrap::public::CheckError::Unreadable
+impl core::error::Error for ai6::bootstrap::public::CheckError
+impl core::fmt::Display for ai6::bootstrap::public::CheckError
+pub fn ai6::bootstrap::public::CheckError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum ai6::bootstrap::public::PublicError
 pub ai6::bootstrap::public::PublicError::Format(ai6::bootstrap::format::FormatError)
 pub ai6::bootstrap::public::PublicError::NotAnOrigin(&'static str)
@@ -273,6 +280,7 @@ pub fn ai6::bootstrap::public::PublicError::fmt(&self, &mut core::fmt::Formatter
 #[non_exhaustive] pub struct ai6::bootstrap::public::PublicFile
 pub ai6::bootstrap::public::PublicFile::left_out: alloc::vec::Vec<alloc::string::String>
 pub ai6::bootstrap::public::PublicFile::text: alloc::string::String
+pub fn ai6::bootstrap::public::check_public(&[u8], core::option::Option<&str>) -> core::result::Result<usize, ai6::bootstrap::public::CheckError>
 pub fn ai6::bootstrap::public::public_file(&ai6::bootstrap::Bootstrap) -> core::result::Result<ai6::bootstrap::public::PublicFile, ai6::bootstrap::public::PublicError>
 #[non_exhaustive] pub enum ai6::bootstrap::SecretRef
 pub ai6::bootstrap::SecretRef::Named(alloc::string::String)
@@ -1993,13 +2001,25 @@ pub fn ai6::directorates::m::cover::Covers::default() -> Self
 pub mod ai6::directorates::m::deliverables
 #[non_exhaustive] pub enum ai6::directorates::m::deliverables::DeliverableKind
 pub ai6::directorates::m::deliverables::DeliverableKind::Approval
+pub ai6::directorates::m::deliverables::DeliverableKind::ApprovalUsed
 pub ai6::directorates::m::deliverables::DeliverableKind::Artifact
 pub ai6::directorates::m::deliverables::DeliverableKind::Branch
 pub ai6::directorates::m::deliverables::DeliverableKind::Comment
 pub ai6::directorates::m::deliverables::DeliverableKind::CommitOn
 pub ai6::directorates::m::deliverables::DeliverableKind::File
 impl ai6::directorates::m::deliverables::DeliverableKind
-pub const ai6::directorates::m::deliverables::DeliverableKind::ALL: [Self; 6]
+pub const ai6::directorates::m::deliverables::DeliverableKind::ALL: [Self; 7]
+#[non_exhaustive] pub enum ai6::directorates::m::deliverables::Why
+pub ai6::directorates::m::deliverables::Why::Missing(alloc::string::String)
+pub ai6::directorates::m::deliverables::Why::NotFresh
+pub ai6::directorates::m::deliverables::Why::NotFresh::found: alloc::string::String
+pub ai6::directorates::m::deliverables::Why::NotFresh::from: &'static str
+pub ai6::directorates::m::deliverables::Why::NotRead
+pub ai6::directorates::m::deliverables::Why::Unknown(alloc::string::String)
+pub ai6::directorates::m::deliverables::Why::Unused(alloc::string::String)
+impl ai6::directorates::m::deliverables::Why
+pub fn ai6::directorates::m::deliverables::Why::detail(&self) -> &str
+pub const fn ai6::directorates::m::deliverables::Why::word(&self) -> &'static str
 #[non_exhaustive] pub struct ai6::directorates::m::deliverables::Deliverable
 pub ai6::directorates::m::deliverables::Deliverable::accepts_prior: bool
 pub ai6::directorates::m::deliverables::Deliverable::kind: ai6::directorates::m::deliverables::DeliverableKind
@@ -2020,7 +2040,14 @@ pub struct ai6::directorates::m::deliverables::InvalidDeliverable(_)
 impl core::error::Error for ai6::directorates::m::deliverables::InvalidDeliverable
 impl core::fmt::Display for ai6::directorates::m::deliverables::InvalidDeliverable
 pub fn ai6::directorates::m::deliverables::InvalidDeliverable::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::directorates::m::deliverables::Open
+pub ai6::directorates::m::deliverables::Open::claimed: bool
+pub ai6::directorates::m::deliverables::Open::deliverable: ai6::directorates::m::deliverables::Deliverable
+pub ai6::directorates::m::deliverables::Open::why: ai6::directorates::m::deliverables::Why
+impl core::fmt::Display for ai6::directorates::m::deliverables::Open
+pub fn ai6::directorates::m::deliverables::Open::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub fn ai6::directorates::m::deliverables::declared(&[alloc::string::String], &ai6::directorates::registry::brief_data::BriefData) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>, ai6::directorates::m::deliverables::InvalidDeliverable>
+pub fn ai6::directorates::m::deliverables::open(&ai6::directorates::registry::runs::RunRecord, &[ai6::directorates::registry::runs::Evidence]) -> alloc::vec::Vec<ai6::directorates::m::deliverables::Open>
 pub fn ai6::directorates::m::deliverables::parse_all(&[alloc::string::String]) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::deliverables::Deliverable>, ai6::directorates::m::deliverables::InvalidDeliverable>
 pub mod ai6::directorates::m::guides
 pub enum ai6::directorates::m::guides::GuideTopics
@@ -3948,6 +3975,7 @@ pub fn ai6::directorates::m::roster::RosterSettingsSetters::reports(self, impl c
 pub fn ai6::directorates::m::roster::RosterSettingsSetters::usage(self, impl core::convert::Into<ai6::directorates::m::roster::UsageSettings>) -> Self
 pub trait ai6::directorates::m::roster::UsageSettingsSetters: coqui_builder::builder::Holds<ai6::directorates::m::roster::UsageSettings> + core::marker::Sized
 pub fn ai6::directorates::m::roster::UsageSettingsSetters::keep(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::directorates::m::roster::exposure_in(&[(alloc::string::String, ai6::StoredRecord)], core::option::Option<&ai6::StoredRecord>, &str) -> core::result::Result<ai6::directorates::medical::exposure::ExposurePolicy, alloc::string::String>
 pub fn ai6::directorates::m::roster::stored_agent_routes(&ai6::StoredRecord) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::roster::StoredRoute>, alloc::string::String>
 pub mod ai6::directorates::m::scorecard
 #[non_exhaustive] pub enum ai6::directorates::m::scorecard::Judgment
@@ -5131,6 +5159,33 @@ pub fn ai6::directorates::q::inline_seal::sealed_stem(&str, &str, &str) -> alloc
 pub fn ai6::directorates::q::inline_seal::secret_record(&str, &str, &[alloc::string::String], &str, &str) -> ai6::StoredRecord
 pub fn ai6::directorates::q::inline_seal::valid_scope(&str) -> bool
 pub fn ai6::directorates::q::inline_seal::wipe(&mut alloc::string::String)
+pub mod ai6::directorates::q::loadout_check
+pub enum ai6::directorates::q::loadout_check::LoadoutRefusal
+pub ai6::directorates::q::loadout_check::LoadoutRefusal::Role
+pub ai6::directorates::q::loadout_check::LoadoutRefusal::Role::loadout: alloc::string::String
+pub ai6::directorates::q::loadout_check::LoadoutRefusal::Role::role: alloc::string::String
+pub ai6::directorates::q::loadout_check::LoadoutRefusal::Unavailable(alloc::string::String)
+pub ai6::directorates::q::loadout_check::LoadoutRefusal::Unreadable
+impl core::error::Error for ai6::directorates::q::loadout_check::LoadoutRefusal
+impl core::fmt::Display for ai6::directorates::q::loadout_check::LoadoutRefusal
+pub fn ai6::directorates::q::loadout_check::LoadoutRefusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::directorates::q::loadout_check::Equip<'a>
+pub ai6::directorates::q::loadout_check::Equip::agent: &'a str
+pub ai6::directorates::q::loadout_check::Equip::charge: bool
+pub ai6::directorates::q::loadout_check::Equip::exposed: bool
+pub ai6::directorates::q::loadout_check::Equip::loadouts: &'a [alloc::string::String]
+pub ai6::directorates::q::loadout_check::Equip::now: f64
+pub ai6::directorates::q::loadout_check::Equip::operation: core::option::Option<&'a str>
+pub struct ai6::directorates::q::loadout_check::LoadoutAsk<'a>
+pub ai6::directorates::q::loadout_check::LoadoutAsk::agent: core::option::Option<&'a str>
+pub ai6::directorates::q::loadout_check::LoadoutAsk::author_may_read: bool
+pub ai6::directorates::q::loadout_check::LoadoutAsk::exposed: bool
+pub ai6::directorates::q::loadout_check::LoadoutAsk::loadouts: &'a [alloc::string::String]
+pub ai6::directorates::q::loadout_check::LoadoutAsk::now: f64
+pub ai6::directorates::q::loadout_check::LoadoutAsk::operation: &'a str
+pub ai6::directorates::q::loadout_check::LoadoutAsk::role: core::option::Option<&'a str>
+pub fn ai6::directorates::q::loadout_check::check_loadouts(&ai6::directorates::m::roster::Roster, core::option::Option<&ai6::directorates::q::LoadoutCatalog>, &dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::loadout_check::LoadoutAsk<'_>) -> core::result::Result<core::option::Option<ai6::wire::quartermaster::LoadoutPreview>, ai6::directorates::q::loadout_check::LoadoutRefusal>
+pub fn ai6::directorates::q::loadout_check::equipment_for(&ai6::directorates::m::roster::Roster, &ai6::directorates::q::LoadoutCatalog, &dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::loadout_check::Equip<'_>) -> core::result::Result<ai6::wire::quartermaster::LoadoutPreview, alloc::string::String>
 pub mod ai6::directorates::q::login_admin
 pub enum ai6::directorates::q::login_admin::AdminError
 pub ai6::directorates::q::login_admin::AdminError::Audit(core::io::error::Error)
@@ -9300,8 +9355,15 @@ pub ai6::directorates::registry::charges::ChargeApproval::wakes: u32
 pub ai6::directorates::registry::charges::ChargeControl::at: f64
 pub ai6::directorates::registry::charges::ChargeControl::by: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeControl::id: alloc::string::String
+pub ai6::directorates::registry::charges::ChargeControl::lost_turn_at: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeControl::note: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeControl::restart: bool
+pub ai6::directorates::registry::charges::ChargeControl::run: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::charges::ChargeControl::taken_at: core::option::Option<f64>
+pub ai6::directorates::registry::charges::ChargeControl::taken_by: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::charges::ChargeControl::turn_at: core::option::Option<f64>
+impl ai6::directorates::registry::charges::ChargeControl
+pub fn ai6::directorates::registry::charges::ChargeControl::is_taken(&self) -> bool
 #[non_exhaustive] pub struct ai6::directorates::registry::charges::ChargeFailing
 pub ai6::directorates::registry::charges::ChargeFailing::reason: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeFailing::retry_after: f64
@@ -9347,6 +9409,7 @@ pub ai6::directorates::registry::charges::ChargeRecord::running_since: core::opt
 pub ai6::directorates::registry::charges::ChargeRecord::scope: alloc::string::String
 pub ai6::directorates::registry::charges::ChargeRecord::seen: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::charges::ChargeRecord::station: alloc::string::String
+pub ai6::directorates::registry::charges::ChargeRecord::taken: alloc::vec::Vec<ai6::directorates::registry::charges::ChargeControl>
 pub ai6::directorates::registry::charges::ChargeRecord::triage: ai6::directorates::registry::charges::ChargeTriage
 pub ai6::directorates::registry::charges::ChargeRecord::turns: alloc::vec::Vec<f64>
 impl ai6::directorates::registry::charges::ChargeRecord
@@ -9370,22 +9433,26 @@ pub ai6::directorates::registry::charges::ChargeUpdate::ran_on: core::option::Op
 pub ai6::directorates::registry::charges::ChargeUpdate::run: core::option::Option<core::option::Option<(alloc::string::String, alloc::string::String)>>
 pub ai6::directorates::registry::charges::ChargeUpdate::running_since: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::seen: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::directorates::registry::charges::ChargeUpdate::started_controls: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::charges::ChargeUpdate::taken_controls: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::charges::ChargeUpdate::triage_context_tokens: core::option::Option<u64>
 pub ai6::directorates::registry::charges::ChargeUpdate::triage_run: core::option::Option<(alloc::string::String, alloc::string::String, alloc::string::String)>
 pub ai6::directorates::registry::charges::ChargeUpdate::triage_turn_at: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::turn_at: core::option::Option<f64>
 pub ai6::directorates::registry::charges::ChargeUpdate::turn_failed: core::option::Option<bool>
+pub ai6::directorates::registry::charges::ChargeUpdate::untaken_controls: alloc::vec::Vec<alloc::string::String>
 impl ai6::directorates::registry::charges::ChargeUpdate
 pub fn ai6::directorates::registry::charges::ChargeUpdate::approvals(self, alloc::vec::Vec<ai6::directorates::registry::charges::ChargeApproval>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::forget_run(self) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::idle(self) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::log(self, ai6::directorates::registry::charges::ChargeLogEntry) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::next_wake(self, core::option::Option<f64>) -> Self
+pub fn ai6::directorates::registry::charges::ChargeUpdate::not_taken(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::ran_on(self, ai6::directorates::registry::runs::RanOn) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::run(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::running(self, f64) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::seen(self, alloc::vec::Vec<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::charges::ChargeUpdate::started(self, f64, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::took_controls(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::triage_run(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::charges::ChargeUpdate::triage_turn(self, f64) -> Self
@@ -9572,15 +9639,18 @@ pub ai6::directorates::registry::decisions::VerifyingDecision::at: f64
 pub ai6::directorates::registry::decisions::VerifyingDecision::by: &'a str
 pub ai6::directorates::registry::decisions::VerifyingDecision::mission: &'a str
 pub ai6::directorates::registry::decisions::VerifyingDecision::operation: &'a str
+pub ai6::directorates::registry::decisions::VerifyingDecision::override_deliverables: core::option::Option<&'a str>
 pub ai6::directorates::registry::decisions::VerifyingDecision::reason: &'a str
 pub ai6::directorates::registry::decisions::VerifyingDecision::run: core::option::Option<&'a str>
 pub ai6::directorates::registry::decisions::VerifyingDecision::verdict: ai6::directorates::registry::runs::OutcomeVerdict
 impl<'a> ai6::directorates::registry::decisions::VerifyingDecision<'a>
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::amendment(self, core::option::Option<&'a str>) -> Self
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::new(&'a str, &'a str, ai6::directorates::registry::runs::OutcomeVerdict, &'a str, &'a str, f64) -> Self
+pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::override_deliverables(self, core::option::Option<&'a str>) -> Self
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::run(self, core::option::Option<&'a str>) -> Self
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::verdict_named(&str) -> core::option::Option<ai6::directorates::registry::runs::OutcomeVerdict>
 pub fn ai6::directorates::registry::decisions::VerifyingDecision<'a>::word(&self) -> &'static str
+pub fn ai6::directorates::registry::decisions::check_delivered(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::runs::RunRecord, core::option::Option<&str>, (&str, &str, f64)) -> core::result::Result<(), ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::decisions::check_judged(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &str, core::option::Option<&str>, ai6::directorates::registry::runs::Judging) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::decisions::check_verifying(&core::option::Option<ai6::directorates::registry::runs::RunRecord>, &str) -> core::result::Result<(), ai6::directorates::registry::runs::RunError>
 pub fn ai6::directorates::registry::decisions::decide(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::decisions::VerifyingDecision<'_>) -> core::result::Result<ai6::directorates::registry::runs::RunRecord, ai6::directorates::registry::runs::RunError>
@@ -11688,6 +11758,7 @@ pub ai6::directorates::registry::runs::ProbeResult::Failed
 pub ai6::directorates::registry::runs::ProbeResult::Found
 pub ai6::directorates::registry::runs::ProbeResult::Missing
 pub ai6::directorates::registry::runs::ProbeResult::Unprobed
+pub ai6::directorates::registry::runs::ProbeResult::Unused
 #[non_exhaustive] pub enum ai6::directorates::registry::runs::RolloverCause
 pub ai6::directorates::registry::runs::RolloverCause::Missing
 pub ai6::directorates::registry::runs::RolloverCause::Refused
@@ -11710,6 +11781,7 @@ pub ai6::directorates::registry::runs::RunError::HeldBy(alloc::string::String)
 pub ai6::directorates::registry::runs::RunError::Io(core::io::error::Error)
 pub ai6::directorates::registry::runs::RunError::NotFound
 pub ai6::directorates::registry::runs::RunError::Stale
+pub ai6::directorates::registry::runs::RunError::Undelivered(alloc::vec::Vec<ai6::directorates::m::deliverables::Open>)
 pub ai6::directorates::registry::runs::RunError::Unsettled(alloc::string::String)
 pub ai6::directorates::registry::runs::RunError::WrongRun
 pub ai6::directorates::registry::runs::RunError::WrongRun::named: alloc::string::String
@@ -12127,6 +12199,7 @@ pub ai6::directorates::registry::sleepers::FireRequest::label: alloc::string::St
 pub ai6::directorates::registry::sleepers::FireRequest::supersede: bool
 pub struct ai6::directorates::registry::sleepers::Sleeper
 pub ai6::directorates::registry::sleepers::Sleeper::agent: core::option::Option<alloc::string::String>
+pub ai6::directorates::registry::sleepers::Sleeper::loadouts: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::registry::sleepers::Sleeper::on: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::sleepers::Sleeper::priority: i64
 pub ai6::directorates::registry::sleepers::Sleeper::prompt: alloc::string::String
@@ -12141,6 +12214,8 @@ impl ai6::directorates::registry::sleepers::Sleeper
 pub fn ai6::directorates::registry::sleepers::Sleeper::due_window(&self, i64, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::fingerprint(&self) -> alloc::string::String
 pub fn ai6::directorates::registry::sleepers::Sleeper::latest_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
+pub fn ai6::directorates::registry::sleepers::Sleeper::loadout_problem(&self, (&str, &str), (&ai6::directorates::m::roster::Roster, core::option::Option<&ai6::directorates::q::LoadoutCatalog>), &dyn ai6::directorates::registry::backend::RegistryBackend, (bool, i64)) -> core::option::Option<alloc::string::String>
+pub fn ai6::directorates::registry::sleepers::Sleeper::loadout_problem_via(&self, (&str, &str), &dyn ai6::directorates::m::config::ConfigProvider, (&ai6::directorates::m::roster::Roster, &ai6::directorates::q::LoadoutCatalog), &dyn ai6::directorates::registry::backend::RegistryBackend, (bool, i64)) -> core::option::Option<alloc::string::String>
 pub fn ai6::directorates::registry::sleepers::Sleeper::next_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::trigger(&self) -> core::option::Option<ai6::directorates::registry::sleepers::EventTrigger>
 pub fn ai6::directorates::registry::sleepers::Sleeper::validate(&self) -> core::result::Result<(), alloc::string::String>
@@ -12204,6 +12279,15 @@ pub fn ai6::directorates::registry::sleepers::sleeper_brief(&str, &str, &ai6::di
 pub fn ai6::directorates::registry::sleepers::window_label(i64) -> alloc::string::String
 pub fn ai6::directorates::registry::sleepers::window_of(&ai6::directorates::registry::store::Brief) -> core::option::Option<&str>
 pub mod ai6::directorates::registry::source_items
+#[non_exhaustive] pub enum ai6::directorates::registry::source_items::FollowUpError
+pub ai6::directorates::registry::source_items::FollowUpError::NoMission(alloc::string::String)
+pub ai6::directorates::registry::source_items::FollowUpError::NotRetired
+pub ai6::directorates::registry::source_items::FollowUpError::NotRetired::item: alloc::string::String
+pub ai6::directorates::registry::source_items::FollowUpError::NotRetired::mission: alloc::string::String
+pub ai6::directorates::registry::source_items::FollowUpError::Registry(alloc::string::String)
+impl core::error::Error for ai6::directorates::registry::source_items::FollowUpError
+impl core::fmt::Display for ai6::directorates::registry::source_items::FollowUpError
+pub fn ai6::directorates::registry::source_items::FollowUpError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum ai6::directorates::registry::source_items::ItemVerdict
 pub ai6::directorates::registry::source_items::ItemVerdict::Duplicate
 pub ai6::directorates::registry::source_items::ItemVerdict::Duplicate::of: alloc::string::String
@@ -12234,7 +12318,7 @@ pub fn ai6::directorates::registry::source_items::ItemDecision<'a>::new(&'a str,
 pub const ai6::directorates::registry::source_items::ITEM_KIND: &str
 pub fn ai6::directorates::registry::source_items::awaiting_queue(&dyn ai6::directorates::registry::backend::RegistryBackend, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::reports::Report>>
 pub fn ai6::directorates::registry::source_items::decide_item(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::registry::source_items::ItemDecision<'_>, &ai6::directorates::m::reports::ReportSettings) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
-pub fn ai6::directorates::registry::source_items::follow_up_retired(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, (&str, &str), &ai6_api::source::SourceItem, &str) -> core::result::Result<alloc::string::String, alloc::string::String>
+pub fn ai6::directorates::registry::source_items::follow_up_retired(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, (&str, &str), &ai6_api::source::SourceItem, &str) -> core::result::Result<alloc::string::String, ai6::directorates::registry::source_items::FollowUpError>
 pub fn ai6::directorates::registry::source_items::is_mission(&ai6::directorates::registry::reports::Report) -> bool
 pub fn ai6::directorates::registry::source_items::item_report(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &str) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::source_items::offer(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, &str, &ai6_api::source::SourceItem, f64) -> core::io::error::Result<ai6::directorates::registry::source_items::Offered>
@@ -17372,6 +17456,24 @@ pub struct ai6::wire::attach::AttachmentMission
 pub ai6::wire::attach::AttachmentMission::mission: alloc::string::String
 pub ai6::wire::attach::AttachmentMission::operation: alloc::string::String
 pub mod ai6::wire::charges
+pub enum ai6::wire::charges::WakeBlocked
+pub ai6::wire::charges::WakeBlocked::AgentCannotStart
+pub ai6::wire::charges::WakeBlocked::AgentCannotStart::agent: core::option::Option<alloc::string::String>
+pub ai6::wire::charges::WakeBlocked::AgentCannotStart::retry_after: core::option::Option<f64>
+pub ai6::wire::charges::WakeBlocked::AgentCannotStart::why: alloc::string::String
+pub ai6::wire::charges::WakeBlocked::LeaseLapsed
+pub ai6::wire::charges::WakeBlocked::LeaseLapsed::expired_at: f64
+pub ai6::wire::charges::WakeBlocked::LeaseLapsed::station: alloc::string::String
+pub ai6::wire::charges::WakeBlocked::NoStation
+pub ai6::wire::charges::WakeBlocked::TurnsUsed
+pub ai6::wire::charges::WakeBlocked::TurnsUsed::limit: u64
+pub ai6::wire::charges::WakeBlocked::TurnsUsed::next_at: f64
+pub ai6::wire::charges::WakeBlocked::TurnsUsed::used: u64
+impl ai6::wire::charges::WakeBlocked
+pub fn ai6::wire::charges::WakeBlocked::describe(&self) -> alloc::string::String
+pub enum ai6::wire::charges::WakeStage
+pub ai6::wire::charges::WakeStage::Started
+pub ai6::wire::charges::WakeStage::Waiting
 pub enum ai6::wire::charges::WakeState
 pub ai6::wire::charges::WakeState::Pending
 pub ai6::wire::charges::WakeState::Requested
@@ -17381,11 +17483,23 @@ pub const fn ai6::wire::charges::WakeState::as_str(self) -> &'static str
 pub struct ai6::wire::charges::ChargeScope
 pub ai6::wire::charges::ChargeScope::scope: alloc::string::String
 pub struct ai6::wire::charges::WakeAnswer
+pub ai6::wire::charges::WakeAnswer::blocked: core::option::Option<ai6::wire::charges::WakeBlocked>
 pub ai6::wire::charges::WakeAnswer::control: core::option::Option<alloc::string::String>
 pub ai6::wire::charges::WakeAnswer::held: bool
 pub ai6::wire::charges::WakeAnswer::running_since: core::option::Option<f64>
 pub ai6::wire::charges::WakeAnswer::scope: alloc::string::String
 pub ai6::wire::charges::WakeAnswer::state: ai6::wire::charges::WakeState
+pub struct ai6::wire::charges::WakeView
+pub ai6::wire::charges::WakeView::at: f64
+pub ai6::wire::charges::WakeView::blocked: core::option::Option<ai6::wire::charges::WakeBlocked>
+pub ai6::wire::charges::WakeView::by: alloc::string::String
+pub ai6::wire::charges::WakeView::id: alloc::string::String
+pub ai6::wire::charges::WakeView::restart: bool
+pub ai6::wire::charges::WakeView::run: core::option::Option<alloc::string::String>
+pub ai6::wire::charges::WakeView::stage: ai6::wire::charges::WakeStage
+pub ai6::wire::charges::WakeView::taken_at: core::option::Option<f64>
+pub ai6::wire::charges::WakeView::taken_by: core::option::Option<alloc::string::String>
+pub ai6::wire::charges::WakeView::turn_at: core::option::Option<f64>
 pub mod ai6::wire::compartments
 pub enum ai6::wire::compartments::Bound
 pub ai6::wire::compartments::Bound::Count(u64)
@@ -17467,6 +17581,9 @@ pub struct ai6::wire::controls::PassedOver
 pub ai6::wire::controls::PassedOver::family: alloc::string::String
 pub ai6::wire::controls::PassedOver::key: core::option::Option<alloc::string::String>
 pub ai6::wire::controls::PassedOver::position: core::option::Option<alloc::string::String>
+impl ai6::wire::controls::PassedOver
+pub fn ai6::wire::controls::PassedOver::keyed(self, &str) -> Self
+pub fn ai6::wire::controls::PassedOver::of(&str, &core::io::error::Error) -> Self
 impl core::error::Error for ai6::wire::controls::PassedOver
 impl core::fmt::Display for ai6::wire::controls::PassedOver
 pub fn ai6::wire::controls::PassedOver::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
@@ -17768,6 +17885,11 @@ pub struct ai6::wire::missions::NewMissionIssue
 pub ai6::wire::missions::NewMissionIssue::body: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::NewMissionIssue::title: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::NewMissionIssue::tracker: alloc::string::String
+pub struct ai6::wire::missions::OpenDeliverable
+pub ai6::wire::missions::OpenDeliverable::claimed: bool
+pub ai6::wire::missions::OpenDeliverable::deliverable: alloc::string::String
+pub ai6::wire::missions::OpenDeliverable::detail: alloc::string::String
+pub ai6::wire::missions::OpenDeliverable::why: alloc::string::String
 pub struct ai6::wire::missions::RenameMission
 pub ai6::wire::missions::RenameMission::handle: alloc::string::String
 pub struct ai6::wire::missions::RenamedMission
@@ -17780,13 +17902,20 @@ pub ai6::wire::missions::SettledMission::mission_id: alloc::string::String
 pub ai6::wire::missions::SettledMission::operation_id: alloc::string::String
 pub ai6::wire::missions::SettledMission::state: alloc::string::String
 pub ai6::wire::missions::SettledMission::station_id: alloc::string::String
+pub struct ai6::wire::missions::Undelivered
+pub ai6::wire::missions::Undelivered::error: alloc::string::String
+pub ai6::wire::missions::Undelivered::open: alloc::vec::Vec<ai6::wire::missions::OpenDeliverable>
+impl ai6::wire::missions::Undelivered
+pub fn ai6::wire::missions::Undelivered::of(&[ai6::directorates::m::deliverables::Open]) -> Self
 pub struct ai6::wire::missions::VerdictRequest
 pub ai6::wire::missions::VerdictRequest::note: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::VerdictRequest::override_deliverables: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::VerdictRequest::run: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::VerdictRequest::verdict: alloc::string::String
 pub struct ai6::wire::missions::VerifyRequest
 pub ai6::wire::missions::VerifyRequest::amendment: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::VerifyRequest::decision: alloc::string::String
+pub ai6::wire::missions::VerifyRequest::override_deliverables: core::option::Option<alloc::string::String>
 pub ai6::wire::missions::VerifyRequest::reason: alloc::string::String
 pub ai6::wire::missions::VerifyRequest::run: core::option::Option<alloc::string::String>
 pub mod ai6::wire::notes
@@ -18384,6 +18513,8 @@ pub ai6::wire::sleepers::SleeperView::authorization: ai6::wire::sleepers::Sleepe
 pub ai6::wire::sleepers::SleeperView::authorized_by: core::option::Option<alloc::string::String>
 pub ai6::wire::sleepers::SleeperView::enabled: bool
 pub ai6::wire::sleepers::SleeperView::last: core::option::Option<ai6::wire::sleepers::LastWindow>
+pub ai6::wire::sleepers::SleeperView::loadout_problem: core::option::Option<alloc::string::String>
+pub ai6::wire::sleepers::SleeperView::loadouts: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::sleepers::SleeperView::name: alloc::string::String
 pub ai6::wire::sleepers::SleeperView::next_window: core::option::Option<i64>
 pub ai6::wire::sleepers::SleeperView::not_fired: core::option::Option<alloc::string::String>
@@ -18667,6 +18798,7 @@ pub ai6::wire::MissionRun::last_activity_at: core::option::Option<f64>
 pub ai6::wire::MissionRun::loadouts: alloc::vec::Vec<ai6::directorates::registry::runs::RanLoadout>
 pub ai6::wire::MissionRun::lost: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::number: u32
+pub ai6::wire::MissionRun::open_deliverables: alloc::vec::Vec<ai6::wire::missions::OpenDeliverable>
 pub ai6::wire::MissionRun::predecessor: core::option::Option<alloc::string::String>
 pub ai6::wire::MissionRun::probe_requested: core::option::Option<f64>
 pub ai6::wire::MissionRun::provider_id: core::option::Option<alloc::string::String>
@@ -19106,6 +19238,15 @@ pub fn ai6::directorates::m::scorecard::Judgment::is_judged(self) -> bool
 #[non_exhaustive] pub enum ai6::LeaseRecovery
 pub ai6::LeaseRecovery::Failed
 pub ai6::LeaseRecovery::Requeued
+pub enum ai6::LoadoutRefusal
+pub ai6::LoadoutRefusal::Role
+pub ai6::LoadoutRefusal::Role::loadout: alloc::string::String
+pub ai6::LoadoutRefusal::Role::role: alloc::string::String
+pub ai6::LoadoutRefusal::Unavailable(alloc::string::String)
+pub ai6::LoadoutRefusal::Unreadable
+impl core::error::Error for ai6::directorates::q::loadout_check::LoadoutRefusal
+impl core::fmt::Display for ai6::directorates::q::loadout_check::LoadoutRefusal
+pub fn ai6::directorates::q::loadout_check::LoadoutRefusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub enum ai6::LoginRequestAction
 pub ai6::LoginRequestAction::AddStation
 pub ai6::LoginRequestAction::AddStation::station: alloc::string::String
@@ -19255,6 +19396,7 @@ pub ai6::ProbeResult::Failed
 pub ai6::ProbeResult::Found
 pub ai6::ProbeResult::Missing
 pub ai6::ProbeResult::Unprobed
+pub ai6::ProbeResult::Unused
 #[non_exhaustive] pub enum ai6::ProjectSettings
 pub ai6::ProjectSettings::Ignore
 pub ai6::ProjectSettings::Load
@@ -19386,6 +19528,7 @@ pub ai6::RunError::HeldBy(alloc::string::String)
 pub ai6::RunError::Io(core::io::error::Error)
 pub ai6::RunError::NotFound
 pub ai6::RunError::Stale
+pub ai6::RunError::Undelivered(alloc::vec::Vec<ai6::directorates::m::deliverables::Open>)
 pub ai6::RunError::Unsettled(alloc::string::String)
 pub ai6::RunError::WrongRun
 pub ai6::RunError::WrongRun::named: alloc::string::String
@@ -21443,6 +21586,13 @@ pub fn ai6::directorates::m::theaters::EphemeralAccess::keeping_failed(self, usi
 pub fn ai6::directorates::m::theaters::EphemeralAccess::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::m::theaters::EphemeralAccess::setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<guatiao::value::value::Value>) -> Self
 pub fn ai6::directorates::m::theaters::EphemeralAccess::settings(&self) -> &ai6::provider_settings::ChosenSettings
+pub struct ai6::Equip<'a>
+pub ai6::Equip::agent: &'a str
+pub ai6::Equip::charge: bool
+pub ai6::Equip::exposed: bool
+pub ai6::Equip::loadouts: &'a [alloc::string::String]
+pub ai6::Equip::now: f64
+pub ai6::Equip::operation: core::option::Option<&'a str>
 pub struct ai6::EventTrigger
 pub ai6::EventTrigger::event: alloc::string::String
 pub ai6::EventTrigger::source: alloc::string::String
@@ -22161,6 +22311,14 @@ pub fn ai6::directorates::q::Loadout::overlay_names(&self) -> &[alloc::string::S
 pub fn ai6::directorates::q::Loadout::parts(&self) -> &[alloc::string::String]
 pub fn ai6::directorates::q::Loadout::sandbox_name(&self) -> core::option::Option<&str>
 pub fn ai6::directorates::q::Loadout::secret_names(&self) -> &[alloc::string::String]
+pub struct ai6::LoadoutAsk<'a>
+pub ai6::LoadoutAsk::agent: core::option::Option<&'a str>
+pub ai6::LoadoutAsk::author_may_read: bool
+pub ai6::LoadoutAsk::exposed: bool
+pub ai6::LoadoutAsk::loadouts: &'a [alloc::string::String]
+pub ai6::LoadoutAsk::now: f64
+pub ai6::LoadoutAsk::operation: &'a str
+pub ai6::LoadoutAsk::role: core::option::Option<&'a str>
 pub struct ai6::LoadoutCatalog
 impl ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::builder() -> ai6::directorates::q::LoadoutCatalogBuilder
@@ -23859,6 +24017,7 @@ pub fn ai6::directorates::m::config::SignInProvider::config(self, ai6::directora
 pub fn ai6::directorates::m::config::SignInProvider::new(impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::Sleeper
 pub ai6::Sleeper::agent: core::option::Option<alloc::string::String>
+pub ai6::Sleeper::loadouts: alloc::vec::Vec<alloc::string::String>
 pub ai6::Sleeper::on: core::option::Option<alloc::string::String>
 pub ai6::Sleeper::priority: i64
 pub ai6::Sleeper::prompt: alloc::string::String
@@ -23873,6 +24032,8 @@ impl ai6::directorates::registry::sleepers::Sleeper
 pub fn ai6::directorates::registry::sleepers::Sleeper::due_window(&self, i64, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::fingerprint(&self) -> alloc::string::String
 pub fn ai6::directorates::registry::sleepers::Sleeper::latest_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
+pub fn ai6::directorates::registry::sleepers::Sleeper::loadout_problem(&self, (&str, &str), (&ai6::directorates::m::roster::Roster, core::option::Option<&ai6::directorates::q::LoadoutCatalog>), &dyn ai6::directorates::registry::backend::RegistryBackend, (bool, i64)) -> core::option::Option<alloc::string::String>
+pub fn ai6::directorates::registry::sleepers::Sleeper::loadout_problem_via(&self, (&str, &str), &dyn ai6::directorates::m::config::ConfigProvider, (&ai6::directorates::m::roster::Roster, &ai6::directorates::q::LoadoutCatalog), &dyn ai6::directorates::registry::backend::RegistryBackend, (bool, i64)) -> core::option::Option<alloc::string::String>
 pub fn ai6::directorates::registry::sleepers::Sleeper::next_window(&self, i64, &ai6::directorates::registry::limits::SleeperLimits) -> core::option::Option<i64>
 pub fn ai6::directorates::registry::sleepers::Sleeper::trigger(&self) -> core::option::Option<ai6::directorates::registry::sleepers::EventTrigger>
 pub fn ai6::directorates::registry::sleepers::Sleeper::validate(&self) -> core::result::Result<(), alloc::string::String>
@@ -26468,6 +26629,7 @@ pub fn ai6::acting_as(&str) -> ai6::directorates::m::config::Acting
 pub fn ai6::applicable_review(&ai6::directorates::m::review::PolicyLookup<'_>) -> core::result::Result<ai6::directorates::m::review::AppliedPolicy, ai6::directorates::m::review::ReviewRefusal>
 pub fn ai6::cable_source(&str, ai6_api::limit::Limit) -> alloc::string::String
 pub fn ai6::check_change(&ai6::AccessPolicy, &ai6::AccessPolicy, &ai6::Editor, &ai6::EffectiveAccess, &ai6::Lineage) -> core::result::Result<(), ai6::Refusal>
+pub fn ai6::check_loadouts(&ai6::directorates::m::roster::Roster, core::option::Option<&ai6::directorates::q::LoadoutCatalog>, &dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::loadout_check::LoadoutAsk<'_>) -> core::result::Result<core::option::Option<ai6::wire::quartermaster::LoadoutPreview>, ai6::directorates::q::loadout_check::LoadoutRefusal>
 pub fn ai6::check_operation_change(&str, &ai6::OperationAccess, &ai6::OperationAccess, &ai6::Editor, &ai6::EffectiveAccess, &ai6::AccessSet<'_>) -> core::result::Result<(), ai6::Refusal>
 pub fn ai6::choose_account<'a>(ai6::PoolStrategy, &'a [ai6::directorates::registry::accounts::AccountCandidate], &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::accounts::AccountState>, core::option::Option<&str>, f64, u16, &str) -> core::option::Option<&'a ai6::directorates::registry::accounts::AccountCandidate>
 pub fn ai6::choose_panel(&ai6::directorates::m::review::ReviewPolicy, &ai6::directorates::m::review::PanelCandidate, &[ai6::directorates::m::review::PanelCandidate]) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::review::Reviewer>, ai6::directorates::m::review::PanelRefusal>
@@ -26487,6 +26649,7 @@ pub fn ai6::decide_review(&ai6::directorates::m::review::ReviewPolicy, usize, &[
 pub fn ai6::default_delegable() -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::default_provider_of(&str) -> core::option::Option<&'static str>
 pub fn ai6::describe(&guatiao::library::kind::ProviderError) -> alloc::string::String
+pub fn ai6::equipment_for(&ai6::directorates::m::roster::Roster, &ai6::directorates::q::LoadoutCatalog, &dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::loadout_check::Equip<'_>) -> core::result::Result<ai6::wire::quartermaster::LoadoutPreview, alloc::string::String>
 pub fn ai6::execution_mode(&ai6::directorates::m::theaters::TheaterSummary) -> core::result::Result<ai6::directorates::m::placement::ExecutionMode, alloc::string::String>
 pub fn ai6::fitness(&ai6::directorates::m::theaters::TheaterSummary) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::harness_verdict(&ai6::directorates::m::theaters::TheaterSummary, ai6::directorates::m::placement::ExecutionMode, &str) -> core::result::Result<(), alloc::string::String>
