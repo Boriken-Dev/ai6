@@ -15204,7 +15204,7 @@
                 "type": "string"
               },
               "title": "Node listeners",
-              "description": "The endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`). Empty listens on none: a node that only dials.",
+              "description": "Further endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`), beside the Station's own ports: a Bohío link is also accepted on the Station's API and peers ports (first byte `0x00`), so none is needed. Empty opens no port of the node's own.",
               "default": []
             },
             "dial": {
@@ -15403,6 +15403,22 @@
               "title": "Repair answer grace",
               "description": "Seconds the node waits after answering a repair before it restarts a service, so the answer leaves first.",
               "default": 2.0
+            },
+            "first_byte_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "First byte time",
+              "description": "Seconds a connection to a port the Station shares with its node (the API port, and the peers port) has to send its first byte, which tells a Bohío link from HTTP and from TLS; a silent connection is closed.",
+              "default": 10.0
+            },
+            "first_byte_waiting": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Silent connections",
+              "description": "Connections to the API port that may be waiting to send their first byte at one time; past it the one that has waited longest is closed. The peers port has `[station.peers] max_connections`.",
+              "default": 256
             }
           },
           "additionalProperties": false,
@@ -15429,7 +15445,9 @@
             "health_stable": 3,
             "host_wait": 120.0,
             "host_output": 262144,
-            "answer_grace": 2.0
+            "answer_grace": 2.0,
+            "first_byte_wait": 10.0,
+            "first_byte_waiting": 256
           }
         },
         "ops": {

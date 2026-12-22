@@ -2063,7 +2063,7 @@ dark; a change applies at its restart.
 <!-- schema:record.station.node:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `listen` | none | **Node listeners.** The endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`). Empty listens on none: a node that only dials. |
+| `listen` | none | **Node listeners.** Further endpoints the node listens on, each one a Bohío endpoint (`tcp://ADDRESS:PORT`), beside the Station's own ports: a Bohío link is also accepted on the Station's API and peers ports (first byte `0x00`), so none is needed. Empty opens no port of the node's own. |
 | `dial` | `headquarters` | **Nodes this one dials.** The nodes this one keeps a link to: `headquarters` (the Station that holds the Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists `headquarters` and publishes no endpoint. |
 | `station_unit` | see meaning | **Station service.** The service unit (Linux) or scheduled task (Windows) that runs the Station. Default: none, which is the platform's usual name, `ai6-station.service` or `AI6 Station`. |
 | `node_unit` | see meaning | **Node service.** The service unit (Linux) or scheduled task (Windows) that runs the node. Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`. |
@@ -2085,6 +2085,8 @@ dark; a change applies at its restart.
 | `host_wait` | 120 | **Host command time.** Seconds a command asked of a host runs when the asker names no limit. |
 | `host_output` | 256 KiB | **Host command output.** Bytes of each output stream a command asked of a host keeps. |
 | `answer_grace` | 2 | **Repair answer grace.** Seconds the node waits after answering a repair before it restarts a service, so the answer leaves first. |
+| `first_byte_wait` | 10 | **First byte time.** Seconds a connection to a port the Station shares with its node (the API port, and the peers port) has to send its first byte, which tells a Bohío link from HTTP and from TLS; a silent connection is closed. |
+| `first_byte_waiting` | 256 | **Silent connections.** Connections to the API port that may be waiting to send their first byte at one time; past it the one that has waited longest is closed. The peers port has `[station.peers] max_connections`. |
 <!-- schema:record.station.node:end -->
 
 The `cables` record takes `grants`, `inbound` and `channels`, and the relay's limits:
