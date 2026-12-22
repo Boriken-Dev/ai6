@@ -32,6 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use coqui_acp_api::{Bucket, Coverage, Refill, Status, UsageReport};
 
 use super::{DaemonState, accounts, credentials, models, park_mission};
+use crate::bounds::Limit;
 use crate::directorates::m::limits::parked_until;
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::q::{AccountKind, AccountPool, harness_accounts, usage_standing};
@@ -179,6 +180,7 @@ pub(super) fn tend(state: &DaemonState) {
             ask.at,
             state.clock.now() as f64,
             &result,
+            state.station.limits().accounts.usage_result_chars,
         ) {
             tracing::warn!(
                 "the request for account {}'s usage was not answered: {error}",
@@ -423,10 +425,10 @@ fn credential_values(environment: &BTreeMap<String, String>) -> Vec<String> {
 }
 
 /// `read` with `values` removed from the words of its failure or its reason, and those words cut short.
-fn scrubbed(read: Read, values: &[String]) -> Read {
+fn scrubbed(read: Read, values: &[String], bytes: Limit) -> Read {
     match read {
-        Read::Failed(why) => Read::Failed(super::provided::scrub(&why, values)),
-        Read::NotPolled(why) => Read::NotPolled(super::provided::scrub(&why, values)),
+        Read::Failed(why) => Read::Failed(super::provided::scrub(&why, values, bytes)),
+        Read::NotPolled(why) => Read::NotPolled(super::provided::scrub(&why, values, bytes)),
         report => report,
     }
 }
@@ -463,6 +465,7 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
         return Read::NotPolled("this Station does not serve the account".to_owned());
     };
     let holder = format!("usage-{}", account.account);
+    let bytes = state.station.limits().accounts.error_bytes;
     // An account of a kind an account provider defines is read by that provider, with every credential it holds.
     if member.kind() == AccountKind::Provided {
         return match super::provided::usage(
@@ -519,10 +522,10 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
                 Some(skipped) => provider.unwrap_or(skipped),
             }
         })();
-        scrubbed(read, &values)
+        scrubbed(read, &values, bytes)
     }) {
         Ok(read) => read,
-        Err(reason) => Read::Failed(super::provided::scrub(&reason, &[])),
+        Err(reason) => Read::Failed(super::provided::scrub(&reason, &[], bytes)),
     }
 }
 

@@ -13,6 +13,7 @@ use coqui_acp_api::guatiao::library::Object;
 use coqui_acp_api::{AccountGrant, AccountKindInfo, AccountRef, Credentials};
 use guatiao::{Map, TryAsRef};
 
+use crate::bounds::Limit;
 use crate::directorates::q::GATEWAY_KIND;
 use crate::directorates::q::harness_accounts::{self, Applying};
 use crate::directorates::q::{
@@ -513,7 +514,8 @@ pub(super) fn usage(
     {
         tracing::warn!("a credential lease for {holder} was not revoked: {error}");
     }
-    read.map_err(|error| scrub(&error, &values))
+    let bytes = state.station.limits().accounts.error_bytes;
+    read.map_err(|error| scrub(&error, &values, bytes))
         .map(|report| scrub_report(report, &values))
 }
 
@@ -552,18 +554,16 @@ fn leased_values(lease: &SecretLease) -> Vec<String> {
         .collect()
 }
 
-/// The longest an error from a provider is kept, in bytes.
-const ERROR_BYTES: usize = 512;
-
-/// `text` with every one of `values` replaced by `[removed]` and cut to [`ERROR_BYTES`]: a provider's error is kept and
+/// `text` with every one of `values` replaced by `[removed]` and cut to `bytes` (`[accounts] error_bytes`): a provider's error is kept and
 /// shown, and it may echo what it was given.
-pub(super) fn scrub(text: &str, values: &[String]) -> String {
+pub(super) fn scrub(text: &str, values: &[String], bytes: Limit) -> String {
     let mut clean = text.to_owned();
     for value in values.iter().filter(|value| !value.is_empty()) {
         clean = clean.replace(value.as_str(), "[removed]");
     }
-    if clean.len() > ERROR_BYTES {
-        let mut end = ERROR_BYTES;
+    let bytes = bytes.or_max();
+    if clean.len() > bytes {
+        let mut end = bytes;
         while !clean.is_char_boundary(end) {
             end -= 1;
         }

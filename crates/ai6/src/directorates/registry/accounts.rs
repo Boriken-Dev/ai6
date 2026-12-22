@@ -302,6 +302,14 @@ pub struct UsageRequest {
     /// credential.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
+    /// How many characters of the answer were left out to keep it within `[accounts] usage_result_chars`;
+    /// 0 when it is whole.
+    #[serde(default, skip_serializing_if = "usage_zero")]
+    pub truncated: u64,
+}
+
+fn usage_zero(count: &u64) -> bool {
+    *count == 0
 }
 
 impl UsageRequest {
@@ -312,6 +320,7 @@ impl UsageRequest {
             at,
             done_at: None,
             result: None,
+            truncated: 0,
         }
     }
 
@@ -1204,7 +1213,16 @@ mod tests {
             "a request nobody answered is kept, so a burst of asks is one"
         );
         // An answer to a request that is not the waiting one changes nothing.
-        answer(registry.as_ref(), &account, NOW - 1.0, NOW + 6.0, "read").unwrap();
+        let chars = crate::bounds::Limit::at(300);
+        answer(
+            registry.as_ref(),
+            &account,
+            NOW - 1.0,
+            NOW + 6.0,
+            "read",
+            chars,
+        )
+        .unwrap();
         assert!(state(registry.as_ref(), "a").usage_request.unwrap().waits());
         answer(
             registry.as_ref(),
@@ -1212,6 +1230,7 @@ mod tests {
             NOW,
             NOW + 7.0,
             "read\nin two lines",
+            chars,
         )
         .unwrap();
         let held = state(registry.as_ref(), "a").usage_request.unwrap();
@@ -1227,6 +1246,20 @@ mod tests {
         assert!(next.waits());
         assert_eq!((next.by.as_str(), next.at), ("bo", NOW + 30.0));
         assert_eq!(next.result, None);
+        // An answer past `usage_result_chars` is cut, and the request says by how much.
+        let four = crate::bounds::Limit::at(4);
+        answer(
+            registry.as_ref(),
+            &account,
+            NOW + 30.0,
+            NOW + 31.0,
+            "0123456789",
+            four,
+        )
+        .unwrap();
+        let cut = state(registry.as_ref(), "a").usage_request.unwrap();
+        assert_eq!((cut.result.as_deref(), cut.truncated), (Some("0123"), 6));
+        assert_eq!(held.truncated, 0, "a whole answer says nothing was cut");
     }
 
     /// One Station claims first; the other, which read the same room, gets nothing and takes the

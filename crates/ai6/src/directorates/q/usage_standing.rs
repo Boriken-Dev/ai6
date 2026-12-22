@@ -3,11 +3,9 @@
 
 use std::io;
 
+use crate::bounds::Limit;
 use crate::directorates::registry::accounts::{AccountRef, UsageRequest};
 use crate::directorates::registry::backend::RegistryBackend;
-
-/// The most characters of a result kept in a request.
-const RESULT_CHARS: usize = 300;
 
 /// Records that `by` asked for `account`'s usage at `now`. A request no Station has answered is
 /// kept as it is, so a burst of asks is one; the request now on record.
@@ -31,7 +29,8 @@ pub fn request(
 
 /// Records that a Station answered the request made at `asked_at`, with `result`, a line that
 /// names no credential. A request made again since is left waiting; times match to the millisecond,
-/// since the Registry keeps them as JSON numbers.
+/// since the Registry keeps them as JSON numbers. At most `chars` characters of `result` are kept
+/// (`[accounts] usage_result_chars`); the request says how many were left out.
 ///
 /// # Errors
 ///
@@ -42,12 +41,12 @@ pub fn answer(
     asked_at: f64,
     done_at: f64,
     result: &str,
+    chars: Limit,
 ) -> io::Result<()> {
-    let result: String = result
-        .chars()
-        .filter(|each| !each.is_control())
-        .take(RESULT_CHARS)
-        .collect();
+    let flat: Vec<char> = result.chars().filter(|each| !each.is_control()).collect();
+    let kept = chars.or_max().min(flat.len());
+    let cut = (flat.len() - kept) as u64;
+    let result: String = flat.into_iter().take(kept).collect();
     registry.change_usage_request(account, &mut |request| {
         if let Some(request) = request
             && request.waits()
@@ -55,6 +54,7 @@ pub fn answer(
         {
             request.done_at = Some(done_at);
             request.result = Some(result.clone());
+            request.truncated = cut;
         }
     })?;
     Ok(())

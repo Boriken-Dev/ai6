@@ -5312,20 +5312,26 @@ api_key = { secret = "gw-key" }
     fn what_a_provider_says_is_cut_short() {
         let values = vec!["s3cret-value".to_owned()];
         let long = format!("{}s3cret-value{}", "a".repeat(600), "b".repeat(600));
-        let kept = super::super::provided::scrub(&long, &values);
+        let at = crate::bounds::Limit::at(512);
+        let kept = super::super::provided::scrub(&long, &values, at);
         assert!(
             kept.len() <= 515 && !kept.contains("s3cret-value"),
             "{}",
             kept.len()
         );
         assert_eq!(
-            super::super::provided::scrub("no value here", &values),
+            super::super::provided::scrub("no value here", &values, at),
             "no value here"
         );
         assert_eq!(
-            super::super::provided::scrub("an empty value", &[String::new()]),
+            super::super::provided::scrub("an empty value", &[String::new()], at),
             "an empty value"
         );
+        // A setting below today's default applies, and `none` keeps the whole.
+        let short = super::super::provided::scrub(&long, &values, crate::bounds::Limit::at(20));
+        assert_eq!(short, format!("{}...", "a".repeat(20)));
+        let whole = super::super::provided::scrub("abc", &values, crate::bounds::Limit::UNBOUNDED);
+        assert_eq!(whole, "abc");
     }
 
     #[test]
