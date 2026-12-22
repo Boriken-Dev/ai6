@@ -273,6 +273,17 @@ class _ChargeCard extends StatelessWidget {
                   '${approval.wakes} turns',
                   style: muted,
                 ),
+              for (final wake in charge.wakes)
+                Text(
+                  wake.started
+                      ? 'Run now by ${wake.by} started a turn'
+                            '${wake.turnAt == null ? '' : ' at ${_clock(wake.turnAt!)}'}'
+                            '${wake.run == null ? '' : ' (Run ${wake.run})'}'
+                      : 'Run now by ${wake.by} waits'
+                            '${wake.blocked == null ? '' : ': ${wake.blocked!.words(_clock)}'}',
+                  key: ValueKey('charge-wake-${wake.id}'),
+                  style: muted,
+                ),
             ],
           ),
         ),
@@ -782,4 +793,13 @@ class _ChargeOfScopeState extends State<ChargeOfScope> {
       );
     },
   );
+}
+
+/// A Unix time in seconds as the person's local date and time.
+String _clock(double seconds) {
+  final time = DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round())
+      .toLocal();
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${time.year}-${two(time.month)}-${two(time.day)} '
+      '${two(time.hour)}:${two(time.minute)}';
 }

@@ -38,6 +38,7 @@ class ChargeSummary {
     this.pendingMessages = 0,
     this.pendingMessagesMore = false,
     this.unconsumedApprovals = const [],
+    this.wakes = const [],
     this.agent,
     this.handler,
     this.model,
@@ -82,6 +83,10 @@ class ChargeSummary {
         for (final one
             in json['unconsumed_approvals'] as List<dynamic>? ?? const [])
           UnconsumedApproval.fromJson(one as Map<String, dynamic>),
+      ],
+      wakes: [
+        for (final one in json['wakes'] as List<dynamic>? ?? const [])
+          ChargeWake.fromJson(one as Map<String, dynamic>),
       ],
       logbook: [
         for (final line in json['logbook'] as List<dynamic>? ?? const [])
@@ -143,6 +148,10 @@ class ChargeSummary {
 
   /// Approvals a person signed that no charge has acted on, with the wakes that passed each by.
   final List<UnconsumedApproval> unconsumedApprovals;
+
+  /// The wakes a person asked for that wait, and recent ones a Station took with the turn each
+  /// started, oldest first.
+  final List<ChargeWake> wakes;
 
   /// Its logbook, oldest first; only in the detail read.
   final List<ChargeLogLine> logbook;
@@ -226,4 +235,91 @@ class UnconsumedApproval {
 
   /// The charge's turns that passed it by.
   final int wakes;
+}
+
+/// A wake a person asked for ("Run now"): waiting for a Station, or taken with the turn it started.
+@immutable
+class ChargeWake {
+  const ChargeWake({
+    required this.id,
+    required this.by,
+    required this.started,
+    this.turnAt,
+    this.takenBy,
+    this.run,
+    this.blocked,
+  });
+
+  factory ChargeWake.fromJson(Map<String, dynamic> json) => ChargeWake(
+    id: json['id'] as String? ?? '',
+    by: json['by'] as String? ?? '',
+    started: json['stage'] == 'started',
+    turnAt: (json['turn_at'] as num?)?.toDouble(),
+    takenBy: json['taken_by'] as String?,
+    run: json['run'] as String?,
+    blocked: json['blocked'] is Map<String, dynamic>
+        ? WakeBlocked.fromJson(json['blocked'] as Map<String, dynamic>)
+        : null,
+  );
+
+  final String id;
+  final String by;
+
+  /// Whether a Station took it and began the turn it asked for.
+  final bool started;
+
+  /// When that turn began, as Unix seconds.
+  final double? turnAt;
+  final String? takenBy;
+
+  /// The Run the turn took, once it ended.
+  final String? run;
+
+  /// Why a waiting wake has not been taken.
+  final WakeBlocked? blocked;
+}
+
+/// Why a waiting wake has not been taken: the first reason that is true, typed on the wire.
+@immutable
+class WakeBlocked {
+  const WakeBlocked({
+    required this.reason,
+    this.station,
+    this.agent,
+    this.why,
+    this.used,
+    this.limit,
+    this.nextAt,
+  });
+
+  factory WakeBlocked.fromJson(Map<String, dynamic> json) => WakeBlocked(
+    reason: json['reason'] as String? ?? '',
+    station: json['station'] as String?,
+    agent: json['agent'] as String?,
+    why: json['why'] as String?,
+    used: (json['used'] as num?)?.toInt(),
+    limit: (json['limit'] as num?)?.toInt(),
+    nextAt: (json['next_at'] as num?)?.toDouble(),
+  );
+
+  /// `no_station`, `lease_lapsed`, `agent_cannot_start` or `turns_used`.
+  final String reason;
+  final String? station;
+  final String? agent;
+  final String? why;
+  final int? used;
+  final int? limit;
+  final double? nextAt;
+
+  /// The reason in words; [format] says a Unix time (`nextAt`) as the person reads it.
+  String words(String Function(double seconds) format) => switch (reason) {
+    'no_station' => 'no Station holds the charge',
+    'lease_lapsed' => 'the lease of Station ${station ?? '?'} has lapsed',
+    'agent_cannot_start' =>
+      'its Agent${agent == null ? '' : ' $agent'} cannot start: ${why ?? ''}',
+    'turns_used' =>
+      'the hour\'s turns are used ($used of $limit)'
+          '${nextAt == null ? '' : '; the next may start at ${format(nextAt!)}'}',
+    _ => 'a reason this app does not know: $reason',
+  };
 }
