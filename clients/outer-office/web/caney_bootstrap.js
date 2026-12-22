@@ -1,10 +1,11 @@
 // Starts the engine for a page built with caney, in multi-view mode when measured to work, so that a window the app opens in
 // the browser is another view of the running app (caney's WindowsHost.run reads what this leaves on `window`).
 (function () {
-  // The shims a pop-up view needs were measured in Chromium (Chrome, Edge) and Gecko (Firefox). Chromium reports "Chromium"
-  // through `navigator.userAgentData`; Gecko has no `userAgentData` and is recognised by `window.mozInnerScreenX` and
-  // `-moz-orient`.
-  const measuredEngines = ["Chromium", "Gecko"];
+  // The shims a pop-up view needs were measured in Chromium (Chrome, Edge), Gecko (Firefox) and WebKit (Safari on a Mac).
+  // Chromium reports "Chromium" through `navigator.userAgentData`. Gecko has no `userAgentData` and is recognised by
+  // `window.mozInnerScreenX` and `-moz-orient`. Safari has none either and is recognised by the `safari` object, a
+  // `GestureEvent`, no `TouchEvent` and no touch points: an iPhone or iPad browser has touch events, and none of them was measured.
+  const measuredEngines = ["Chromium", "Gecko", "WebKit"];
   const knownOptions = ["viewsReason", "config", "engines", "engineFiles"];
 
   // The engine's own files come from the build: CanvasKit from `canvaskit/` and the fonts for glyphs the app's fonts lack from
@@ -41,6 +42,14 @@
     const brands = (navigator.userAgentData?.brands ?? []).map((each) => each.brand);
     if (typeof window.mozInnerScreenX === "number" && CSS?.supports?.("-moz-orient", "vertical")) {
       brands.push("Gecko");
+    }
+    if (
+      typeof window.safari === "object" &&
+      typeof window.GestureEvent === "function" &&
+      typeof window.TouchEvent === "undefined" &&
+      navigator.maxTouchPoints === 0
+    ) {
+      brands.push("WebKit");
     }
     return brands.some((each) => engines.includes(each)) ? null : "engine";
   }
