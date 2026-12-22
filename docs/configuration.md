@@ -1384,6 +1384,7 @@ pending_per_station = 8
 | `session_max` | none | **Longest renewed sign-in.** How long renewing keeps a sign-in going, in seconds from when it was made; the password is not asked again until then. `0` turns renewal off, `"none"` (the default) lets it run on while the person keeps working. |
 | `session_cookie` | `true` | **Keep a browser's sign-in in a cookie.** Whether a browser's sign-in also gets an HttpOnly cookie, so a reload signs it back in up to `session_max` after signing in; with `false`, or `session_max` at `0`, a sign-in lives in the app's memory alone. |
 | `compartment_audit` | 60 | **Between audit records of a compartment read.** Seconds between audit records of one person's reads of one resource allowed only by one compartment; the app polls, so `0` writes one for every read. |
+| `ready_answer_life` | 5 | **The readiness answer is kept.** Seconds `GET /ready` keeps its answer, so a probe asks the Registry no more often than that; `0` asks for every probe. |
 | `socket_buffer_bytes` | 256 KiB | **Smallest socket write buffer.** Bytes the write buffer of a browser's socket holds at least, whatever `frame_bytes` (it holds twice that when that is more). |
 | `browser_keys_per_sign_in` | 16 | **Browser keys per sign-in.** Browser Noise keys one sign-in may pair. |
 | `browser_links` | 64 | **Proven browser links at once.** Browser links served at once that have proven a paired key. |
@@ -1498,6 +1499,7 @@ pending_per_station = 8
 | `roster_target_bytes` | 512 | **Longest roster target line.** Bytes of a roster record's target line; longer text is cut. |
 | `attention_cause_bytes` | 160 | **Longest cause of an unread attention source.** Bytes of the cause the attention summary names for a source it could not read; longer text is cut. |
 | `roster_key_bytes` | 128 | **Longest roster key.** Bytes of a roster record's key. |
+| `roster_history` | 10 | **Definitions kept of a roster record.** How many definitions of a roster record the store keeps for `ai6ctl history` and `restore`: the last ones, each with its revision, time and person; `0` keeps none. |
 | `access_name_bytes` | 128 | **Longest role, Operation or account name.** Bytes of a role name, an Operation ID or an account name in the access and account routes. |
 | `mission_title_chars` | 512 | **Longest Mission title.** Characters of the title of a Mission a person starts. |
 | `mission_prompt_bytes` | 64 KiB | **Longest Mission instructions.** Bytes of the instructions of a Mission a person starts. |
@@ -1973,6 +1975,7 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | --- | --- | --- |
 | `refused_body_drain_bytes` | 64 KiB | **Refused request body read.** Bytes of a refused request's body the Station's own API reads before it answers. |
 | `audit_reads` | `true` | **Audit reads of Mission data on the Station API.** Whether a read of a Mission's data through the Station's own API (the Mission, and its Cable inbox and held list) is written to the audit log before it is answered. Off, such a read leaves no record. A weakening. |
+| `ready_answer_life` | 5 | **Ready answer kept.** How long the Station keeps its answer to `GET /ready`, so a probe asks the Registry no more often than that; 0 asks on every probe. |
 <!-- schema:record.station.api:end -->
 
 `[audit]`

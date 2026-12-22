@@ -9160,6 +9160,14 @@
               "description": "Seconds between audit records of one person's reads of one resource allowed only by one compartment; the app polls, so `0` writes one for every read.",
               "default": 60.0
             },
+            "ready_answer_life": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "The readiness answer is kept",
+              "description": "Seconds `GET /ready` keeps its answer, so a probe asks the Registry no more often than that; `0` asks for every probe.",
+              "default": 5.0
+            },
             "socket_buffer_bytes": {
               "anyOf": [
                 {
@@ -9518,6 +9526,7 @@
             "session_max": "none",
             "session_cookie": true,
             "compartment_audit": 60.0,
+            "ready_answer_life": 5.0,
             "socket_buffer_bytes": 262144,
             "browser_keys_per_sign_in": 16,
             "browser_links": 64,
@@ -10411,6 +10420,26 @@
               "description": "Bytes of a roster record's key.",
               "default": 128
             },
+            "roster_history": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Definitions kept of a roster record",
+              "description": "How many definitions of a roster record the store keeps for `ai6ctl history` and `restore`: the last ones, each with its revision, time and person; `0` keeps none.",
+              "default": 10
+            },
             "access_name_bytes": {
               "anyOf": [
                 {
@@ -10535,6 +10564,7 @@
             "roster_target_bytes": 512,
             "attention_cause_bytes": 160,
             "roster_key_bytes": 128,
+            "roster_history": 10,
             "access_name_bytes": 128,
             "mission_title_chars": 512,
             "mission_prompt_bytes": 65536,
@@ -14471,6 +14501,14 @@
               "title": "Audit reads of Mission data on the Station API",
               "description": "Whether a read of a Mission's data through the Station's own API (the Mission, and its Cable inbox and held list) is written to the audit log before it is answered. Off, such a read leaves no record. A weakening.",
               "default": true
+            },
+            "ready_answer_life": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Ready answer kept",
+              "description": "How long the Station keeps its answer to `GET /ready`, so a probe asks the Registry no more often than that; 0 asks on every probe.",
+              "default": 5.0
             }
           },
           "additionalProperties": false,
@@ -14478,7 +14516,8 @@
           "description": "`[api]`: the Station's own HTTP API.",
           "default": {
             "refused_body_drain_bytes": 65536,
-            "audit_reads": true
+            "audit_reads": true,
+            "ready_answer_life": 5.0
           }
         },
         "audit": {
