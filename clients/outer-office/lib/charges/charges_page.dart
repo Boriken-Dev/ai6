@@ -267,6 +267,12 @@ class _ChargeCard extends StatelessWidget {
                   'messages waiting for its next turn',
                   style: muted,
                 ),
+              for (final approval in charge.unconsumedApprovals)
+                Text(
+                  'Approval ${approval.request} waits: passed by '
+                  '${approval.wakes} turns',
+                  style: muted,
+                ),
             ],
           ),
         ),

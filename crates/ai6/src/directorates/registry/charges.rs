@@ -224,9 +224,36 @@ pub struct ChargeRecord {
     /// The triage Agent's own Run and turns, when the charge has one.
     #[serde(default, skip_serializing_if = "ChargeTriage::is_blank")]
     pub triage: ChargeTriage,
+    /// The approvals a person signed in its Operation that no step has taken up, with the wakes
+    /// that passed each by; kept here so a restart or a failover does not forget the count.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub approvals: Vec<ChargeApproval>,
     /// The roster revision and route the Run that took its last turn was started on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran_on: Option<RanOn>,
+}
+
+/// A decided approval that no step has taken up yet, and what its charge has done about it.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChargeApproval {
+    /// The approval request's ID.
+    pub request: String,
+    /// The Mission it is for.
+    pub mission: String,
+    /// The charge's turns that offered it and left it unused.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub wakes: u32,
+    /// When it lapses, as Unix seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<f64>,
+    /// Whether the charge answered it with `approval_not_enacted`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub answered: bool,
+    /// Whether a person has been told that the charge passed it by.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub reported: bool,
 }
 
 /// What a charge's run of failed turns left, beside the count ([`ChargeRecord::failed_turns`]).
@@ -356,11 +383,20 @@ pub struct ChargeUpdate {
     pub triage_turn_at: Option<f64>,
     /// The size of the triage conversation after the turn, in tokens.
     pub triage_context_tokens: Option<u64>,
+    /// The approvals standing, replacing what the record had.
+    pub approvals: Option<Vec<ChargeApproval>>,
     /// What the Run that took the turn was started on.
     pub ran_on: Option<RanOn>,
 }
 
 impl ChargeUpdate {
+    /// Records the approvals standing and what has passed each by.
+    #[must_use]
+    pub fn approvals(mut self, approvals: Vec<ChargeApproval>) -> Self {
+        self.approvals = Some(approvals);
+        self
+    }
+
     /// Records what the Run that took the turn was started on.
     #[must_use]
     pub fn ran_on(mut self, ran_on: RanOn) -> Self {
@@ -686,6 +722,7 @@ pub(super) fn claim(
             failed_turns: 0,
             failing: None,
             running_since: None,
+            approvals: Vec::new(),
             triage: ChargeTriage::default(),
             ran_on: None,
         });
@@ -801,6 +838,10 @@ pub(super) fn apply(
         record.failing = if failed { update.failure } else { None };
     }
     append_log(record, update.log, limits);
+    if let Some(mut approvals) = update.approvals {
+        keep_newest(&mut approvals, limits.seen);
+        record.approvals = approvals;
+    }
     if let Some(mut seen) = update.seen {
         keep_newest(&mut seen, limits.seen);
         record.seen = seen;

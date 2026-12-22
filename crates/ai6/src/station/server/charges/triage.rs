@@ -434,6 +434,7 @@ mod tests {
             failed_turns: 2,
             failing: None,
             running_since: Some(112.0),
+            approvals: Vec::new(),
             triage: crate::directorates::registry::charges::ChargeTriage::default(),
             ran_on: None,
         }

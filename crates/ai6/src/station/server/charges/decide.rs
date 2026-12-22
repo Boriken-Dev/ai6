@@ -48,6 +48,8 @@ pub(in crate::station::server) struct DecisionDesk {
     key: String,
     /// M's charge: it decides the Missions of every Operation, not one Operation's.
     any: bool,
+    /// The approvals standing on the charge, which a filed answer marks answered.
+    standing: Option<super::Standings>,
 }
 
 impl DecisionDesk {
@@ -63,7 +65,15 @@ impl DecisionDesk {
             agent,
             key,
             any: false,
+            standing: None,
         }
+    }
+
+    /// The desk answers into `standing`: an approval it files `approval_not_enacted` for is
+    /// answered, and is no longer offered.
+    pub(in crate::station::server) fn answering(mut self, standing: super::Standings) -> Self {
+        self.standing = Some(standing);
+        self
     }
 
     /// The desk of M's charge, kept by `agent`: it decides the Missions of every Operation.
@@ -78,6 +88,7 @@ impl DecisionDesk {
             agent,
             key,
             any: true,
+            standing: None,
         }
     }
 
@@ -830,6 +841,12 @@ impl DecisionDesk {
             .intake
             .record_audit(&audit)
             .map_err(|error| error.to_string())?;
+        if let Some(standing) = &self.standing
+            && let Ok(mut held) = standing.lock()
+            && let Some(held) = held.get_mut(&request.id)
+        {
+            held.record.answered = true;
+        }
         reply(&Filed {
             filed: true,
             report: report.id,

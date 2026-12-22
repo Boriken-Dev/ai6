@@ -80,7 +80,7 @@ pub(in crate::station::server) enum Control {
 
 /// An approval a person signed whose step is still to be taken: the charge enacts it, or says why
 /// it cannot with `approval_not_enacted`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub(in crate::station::server) struct ApprovalDecided {
     pub(super) request: String,
     pub(super) mission: String,
@@ -92,6 +92,8 @@ pub(in crate::station::server) struct ApprovalDecided {
     pub(super) expires_at: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) note: Option<String>,
+    /// Turns of the charge that offered it and left it unused.
+    pub(super) passed: u32,
     pub(super) tool: &'static str,
 }
 

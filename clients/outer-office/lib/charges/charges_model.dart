@@ -37,6 +37,7 @@ class ChargeSummary {
     this.turnUnderWay = false,
     this.pendingMessages = 0,
     this.pendingMessagesMore = false,
+    this.unconsumedApprovals = const [],
     this.agent,
     this.handler,
     this.model,
@@ -77,6 +78,11 @@ class ChargeSummary {
       turnUnderWay: json['running'] as bool? ?? false,
       pendingMessages: (json['pending_messages'] as num?)?.toInt() ?? 0,
       pendingMessagesMore: json['pending_messages_more'] as bool? ?? false,
+      unconsumedApprovals: [
+        for (final one
+            in json['unconsumed_approvals'] as List<dynamic>? ?? const [])
+          UnconsumedApproval.fromJson(one as Map<String, dynamic>),
+      ],
       logbook: [
         for (final line in json['logbook'] as List<dynamic>? ?? const [])
           ChargeLogLine.fromJson(line as Map<String, dynamic>),
@@ -135,6 +141,9 @@ class ChargeSummary {
   /// Whether more messages wait than [pendingMessages] counts.
   final bool pendingMessagesMore;
 
+  /// Approvals a person signed that no charge has acted on, with the wakes that passed each by.
+  final List<UnconsumedApproval> unconsumedApprovals;
+
   /// Its logbook, oldest first; only in the detail read.
   final List<ChargeLogLine> logbook;
 
@@ -192,3 +201,29 @@ Map<String, String> chargeRouteFields(String scope) =>
       ['station', ...final rest] => {'station_id': rest.join(':')},
       _ => const {},
     };
+
+/// An approval a person signed that no step has taken up and the charge has not answered.
+@immutable
+class UnconsumedApproval {
+  const UnconsumedApproval({
+    required this.request,
+    required this.mission,
+    required this.wakes,
+  });
+
+  factory UnconsumedApproval.fromJson(Map<String, dynamic> json) =>
+      UnconsumedApproval(
+        request: json['request'] as String? ?? '',
+        mission: json['mission'] as String? ?? '',
+        wakes: (json['wakes'] as num?)?.toInt() ?? 0,
+      );
+
+  /// The approval request's ID.
+  final String request;
+
+  /// The Mission it is for.
+  final String mission;
+
+  /// The charge's turns that passed it by.
+  final int wakes;
+}

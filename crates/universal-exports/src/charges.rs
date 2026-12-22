@@ -104,6 +104,24 @@ pub(crate) struct ChargeView {
     /// template.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     from_template: bool,
+    /// For an Operation's charge: the approvals a person signed that no step has taken up and
+    /// the charge has not answered, each with the wakes that passed it by.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unconsumed_approvals: Vec<ApprovalView>,
+}
+
+/// An approval a person signed that no charge has acted on.
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ApprovalView {
+    /// The approval request's ID.
+    request: String,
+    /// The Mission it is for.
+    mission: String,
+    /// The charge's turns that passed it by.
+    wakes: u32,
+    /// When it lapses, as Unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<f64>,
 }
 
 fn is_zero(count: &u64) -> bool {
@@ -487,6 +505,22 @@ async fn view(
         acknowledged: record.as_ref().is_some_and(acknowledged),
         missing,
         why,
+        unconsumed_approvals: record
+            .as_ref()
+            .map(|record| {
+                record
+                    .approvals
+                    .iter()
+                    .filter(|approval| !approval.answered)
+                    .map(|approval| ApprovalView {
+                        request: approval.request.clone(),
+                        mission: approval.mission.clone(),
+                        wakes: approval.wakes,
+                        expires_at: approval.expires_at,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
         from_template: template.is_some(),
     };
     Some((view, record))

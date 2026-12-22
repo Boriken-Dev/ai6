@@ -4,10 +4,11 @@
 use serde_json::json;
 
 use super::keep::seed;
-use super::station::{kit, names_of};
+use super::station::{acting, answered, call, kit, names_of};
 use super::*;
 use crate::directorates::m::charges::ChargeScope;
 use crate::directorates::m::mission::MissionState;
+use crate::directorates::registry::reports::{Report, ReportFilter, ReportScope};
 use crate::directorates::registry::store::Brief;
 use crate::station::server::head_of_station::tests::{lease_mission, start};
 
@@ -496,7 +497,8 @@ async fn an_approval_unused_after_two_wakes_is_a_health_event() {
     // The second wake finds it still unused.
     control(&state, tag, "second");
     tend_until(&state, "the second turn", || turns(&state, tag) >= 2).await;
-    // The scan after two wakes tells the charge.
+    // The wake after two have passed it by tells the charge.
+    control(&state, tag, "third");
     tend_until(&state, "the health event", || {
         calls(&key(tag))
             .iter()
@@ -565,4 +567,256 @@ async fn ms_charge_looks_for_dark_stations_as_far_back_as_the_setting_says() {
         !text.contains("station-dark"),
         "a Station dark for longer than the window is not looked for: {text}"
     );
+}
+
+/// The text of each prompt the charge `tag` was given, oldest first.
+fn prompts(tag: &str) -> Vec<String> {
+    calls(&key(tag)).into_iter().map(|call| call.text).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approval_the_turn_ignored_is_offered_again() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "e8";
+    let state = station(root.path(), tag, "test", "", "");
+    let operation = names_of(tag);
+    let id = approved(&state, &operation, "e8", "push", "origin:main");
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "the first turn", || turns(&state, tag) >= 1).await;
+    control(&state, tag, "second");
+    tend_until(&state, "the second turn", || turns(&state, tag) >= 2).await;
+    let told = prompts(tag);
+    charges::close_all(&state).await;
+    assert!(told.len() >= 2, "{told:?}");
+    for text in told.iter().take(2) {
+        assert!(text.contains("\"approval_decided\""), "{text}");
+        assert!(text.contains(&id), "{text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tick_with_nothing_else_does_not_wake_for_an_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "ed";
+    let state = station(root.path(), tag, "test", "", "");
+    let operation = names_of(tag);
+    approved(&state, &operation, "ed", "push", "origin:main");
+    for _ in 0..4 {
+        charges::tend(&state, false, true).await;
+    }
+    let taken = turns(&state, tag);
+    charges::close_all(&state).await;
+    assert_eq!(taken, 0, "a standing approval woke the charge");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_wakes_that_passed_an_approval_survive_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "ea";
+    let state = station(root.path(), tag, "test", "", "");
+    let operation = names_of(tag);
+    let id = approved(&state, &operation, "ea", "push", "origin:main");
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "the first turn", || turns(&state, tag) >= 1).await;
+    control(&state, tag, "second");
+    tend_until(&state, "the second turn", || turns(&state, tag) >= 2).await;
+    tend_until(&state, "the count on the record", || {
+        record(&state, tag)
+            .approvals
+            .iter()
+            .any(|kept| kept.request == id && kept.wakes >= 2)
+    })
+    .await;
+    // A Station that takes the charge up afresh reads the count from the record.
+    charges::close_all(&state).await;
+    let text = charges::wake_text(&state, &scope(tag)).await;
+    assert!(text.contains("\"passed\": 2"), "{text}");
+    assert!(text.contains("approval-unconsumed"), "{text}");
+}
+
+/// The Reports of kind `approval_unconsumed` in the Operation of `tag`.
+fn passed_by_reports(state: &DaemonState, tag: &str) -> Vec<Report> {
+    state
+        .intake
+        .reports(&ReportFilter::all().in_scope(ReportScope::Operation(names_of(tag))))
+        .unwrap()
+        .into_iter()
+        .filter(|report| report.kind == "approval_unconsumed")
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_person_is_told_once_that_the_charge_passed_an_approval_by() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "eb";
+    let state = station(root.path(), tag, "test", "", "");
+    let id = approved(&state, &names_of(tag), "eb", "push", "origin:main");
+    charges::tend(&state, false, true).await;
+    for (turn, note) in ["first", "second"].into_iter().enumerate() {
+        control(&state, tag, note);
+        tend_until(&state, note, || turns(&state, tag) > turn).await;
+    }
+    // Two turns have passed it by (the default `approval_unconsumed_wakes`): a Report says so.
+    tend_until(&state, "the Report", || {
+        !passed_by_reports(&state, tag).is_empty()
+    })
+    .await;
+    let told = passed_by_reports(&state, tag);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].text.contains(&id), "{}", told[0].text);
+    assert!(told[0].text.contains("by 2 times"), "{}", told[0].text);
+    // Two more turns pass it by; the person is not told again, and what the Report says does not
+    // change (a second filing would carry the larger count).
+    for (turn, note) in ["third", "fourth"].into_iter().enumerate() {
+        control(&state, tag, note);
+        tend_until(&state, note, || turns(&state, tag) > turn + 2).await;
+    }
+    let passed = record(&state, tag)
+        .approvals
+        .iter()
+        .find(|kept| kept.request == id)
+        .map(|kept| (kept.wakes, kept.reported));
+    charges::close_all(&state).await;
+    let told = passed_by_reports(&state, tag);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].text.contains("by 2 times"), "{}", told[0].text);
+    assert!(
+        passed.is_some_and(|(wakes, reported)| wakes >= 4 && reported),
+        "{passed:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approval_answered_as_not_enacted_is_no_longer_offered() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "ec";
+    let state = station(root.path(), tag, "test", "", "");
+    let id = approved(&state, &names_of(tag), "ec", "push", "origin:main");
+    let charge = key(tag);
+    let answering = charge.clone();
+    acting(charge.clone(), move |tools, event| {
+        if event["kind"] == "approval_decided" {
+            call(
+                tools,
+                &answering,
+                "approval_not_enacted",
+                json!({"approval": event["detail"]["request"], "reason": "the branch is gone"}),
+            );
+        }
+    });
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "the answer", || {
+        !answered(&charge, "approval_not_enacted").is_empty()
+    })
+    .await;
+    tend_until(&state, "the first turn", || turns(&state, tag) >= 1).await;
+    let said = answered(&charge, "approval_not_enacted").remove(0);
+    assert!(said.contains("filed"), "{said}");
+    // The next wake no longer carries it, and its count is not asked of the charge again.
+    control(&state, tag, "second");
+    tend_until(&state, "the second turn", || turns(&state, tag) >= 2).await;
+    control(&state, tag, "third");
+    tend_until(&state, "the third turn", || turns(&state, tag) >= 3).await;
+    let told = prompts(tag);
+    let kept = record(&state, tag).approvals;
+    charges::close_all(&state).await;
+    assert!(told[0].contains(&id), "{}", told[0]);
+    for text in &told[1..] {
+        assert!(!text.contains(&id), "offered again: {text}");
+        assert!(!text.contains("approval-unconsumed"), "{text}");
+    }
+    assert!(
+        kept.iter()
+            .all(|approval| approval.request != id || approval.answered),
+        "{kept:?}"
+    );
+    assert!(passed_by_reports(&state, tag).is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_charge_with_only_a_standing_approval_runs_no_more_turns_than_wake_every_allows() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "ee";
+    let state = station(root.path(), tag, "test", "wake_every = 1\n", "");
+    let id = approved(&state, &names_of(tag), "ee", "push", "origin:main");
+    let began = Instant::now();
+    // Every beat of about 20 ms finds the approval standing; only the timer wakes the charge.
+    tend_until(&state, "four turns", || turns(&state, tag) >= 4).await;
+    let spent = began.elapsed().as_secs_f64();
+    let taken = turns(&state, tag);
+    let told = prompts(tag);
+    charges::close_all(&state).await;
+    assert!(taken as f64 <= spent + 1.0, "{taken} turns in {spent}s");
+    for text in &told {
+        assert!(text.contains("\"timer\""), "{text}");
+        assert!(text.contains(&id), "{text}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answered_approval_is_no_open_work() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "ef";
+    let state = station(root.path(), tag, "test", "wake_every = 1\n", "");
+    approved(&state, &names_of(tag), "ef", "push", "origin:main");
+    let charge = key(tag);
+    let answering = charge.clone();
+    acting(charge.clone(), move |tools, event| {
+        if event["kind"] == "approval_decided" {
+            call(
+                tools,
+                &answering,
+                "approval_not_enacted",
+                json!({"approval": event["detail"]["request"], "reason": "the branch is gone"}),
+            );
+        }
+    });
+    tend_until(&state, "the answer", || {
+        !answered(&charge, "approval_not_enacted").is_empty()
+    })
+    .await;
+    tend_until(&state, "the turn's end", || turns(&state, tag) >= 1).await;
+    // A beat to see the answer, then three `wake_every` in which nothing is left to do.
+    tend_for(&state, 5).await;
+    let before = turns(&state, tag);
+    let until = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < until {
+        tend_for(&state, 5).await;
+    }
+    let after = turns(&state, tag);
+    charges::close_all(&state).await;
+    assert_eq!(after, before, "an answered approval kept waking the charge");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_approval_the_last_turn_took_up_is_not_said_to_be_passed_by() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "eg";
+    let state = station(root.path(), tag, "test", "", "");
+    let operation = names_of(tag);
+    let id = approved(&state, &operation, "eg", "push", "origin:main");
+    // The second turn that offers it is the one that uses it, as a resumed Mission would.
+    let (intake, approval, clock) = (state.intake.clone(), id.clone(), state.clock.now() as f64);
+    acting(key(tag), move |_, event| {
+        if event["kind"] == "approval_decided" && event["detail"]["passed"] == 1 {
+            intake
+                .mark_approval_used(&operation, &approval, clock)
+                .unwrap();
+        }
+    });
+    charges::tend(&state, false, true).await;
+    for (turn, note) in ["first", "second", "third"].into_iter().enumerate() {
+        control(&state, tag, note);
+        tend_until(&state, note, || turns(&state, tag) > turn).await;
+    }
+    let kept = record(&state, tag).approvals;
+    charges::close_all(&state).await;
+    assert!(
+        kept.iter().all(|approval| approval.request != id),
+        "{kept:?}"
+    );
+    assert!(passed_by_reports(&state, tag).is_empty(), "told in vain");
 }
