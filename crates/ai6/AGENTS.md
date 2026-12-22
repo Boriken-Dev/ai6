@@ -5261,7 +5261,7 @@ changed or dropped): the configuration error names the Agent and the variables.
 ```rust
 // [registry.limits.held]: per_operation (1,000; past it a brief stays queued), records
 // (10,000 read across Operations), results (500), reason_bytes (1,024), actor_bytes (256)
-#[non_exhaustive] pub struct HeldBrief { pub operation: String, pub brief: Brief, pub vetting: Vetting, pub held_at: f64 }
+#[non_exhaustive] pub struct HeldBrief { pub operation: String, pub brief: Brief, pub vetting: Vetting, pub held_at: f64, pub eligible_at: Option<f64> /* when a rate hold ends; None: kept for a person */ }
 impl HeldBrief { pub fn held_only_for_rate(&self) -> bool; }
 #[non_exhaustive] pub struct Clearance { pub kinds: BTreeSet<FindingKind>, pub digest: String, pub by: String, pub at: f64 }
 impl Clearance { pub fn kinds_for(&self, brief: &Brief) -> BTreeSet<FindingKind>; } // empty unless digest matches
@@ -5270,6 +5270,7 @@ VettingStore::hold_brief(operation, key, vetting: &Vetting, at: f64) -> io::Resu
 VettingStore::held_briefs(operation, limit /* 1..=results */) -> io::Result<Vec<HeldBrief>>     // oldest first
 VettingStore::release_held(operation, key, by, at) -> io::Result<Brief>   // again: same brief; AlreadyExists once claimed/finished
 VettingStore::refuse_held(operation, key, by, reason /* ≤ reason_bytes */, at) -> io::Result<Brief>  // idem
+VettingStore::set_held_eligible_at(operation, key, eligible_at: Option<f64>) -> io::Result<bool> // false: not held by `operation`; same value: no write; non-finite/negative: InvalidData
 VettingStore::requeue_held(operation, key) -> io::Result<bool>          // back to new/ with no clearance
 VettingStore::withdraw_brief(operation, key, by, note /* ≤ reason_bytes */, at) -> io::Result<Brief>
                                          // a queued or held brief of `operation` filed as failed;

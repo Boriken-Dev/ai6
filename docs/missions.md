@@ -1420,7 +1420,15 @@ brief is never claimed, and a Source that polls its item again leaves it alone.
 
 A brief held only for a rate limit returns to the queue on its own after the Operation's
 `rate_hold_hours` (24 by default) and is vetted again, so a burst does not leave work held
-for good; the timeline records it as `requeued`. An Operation holds at most 1,000 briefs;
+for good; the timeline records it as `requeued`. The summary says why and until when: `reason`
+is the Station's own words for the rate (counts and limit, never the brief's text) and
+`eligible_at` is when the brief is vetted again, the hold time plus `rate_hold_hours` or the
+vetting rate window (`[vetting] rate_window` of the Station's limits, 3,600 seconds) when that is shorter;
+both are absent for a brief held for anything else, and `eligible_at` is also absent when
+`rate_hold_hours = 0` keeps the hold for a person. The Station re-reads `eligible_at` from the
+Operation's settings every sweep, so changing `rate_hold_hours` moves the time shown without
+holding or ingesting the brief again (a held brief is one record, keyed by its Mission key).
+An Operation holds at most 1,000 briefs;
 past that, a brief that would be held waits in the queue.
 
 ## Sources

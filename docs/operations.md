@@ -511,7 +511,7 @@ max_proposal_reviews_per_run_per_hour = 5  # 0 is no limit
 | `screening` | `untrusted` | Which briefs are screened for invisible Unicode, forged fence lines and manipulation phrases |
 | `phrases` | none | Phrases screened for beside the built-in patterns, matched ignoring case, punctuation and spacing |
 | `html_comments` | `true` | Screening also holds a brief whose text outside its quoted item carries HTML comments, which render as nothing. A comment the Source's own issue templates carry (GitHub `.github/ISSUE_TEMPLATE/*.md` and `ISSUE_TEMPLATE.md`, GitLab `.gitlab/issue_templates/*.md`, read through the Source and remembered for the Station's `[vetting] template_age`) or one that matches the instance's `allowed_hidden` (a list of regular expressions under `[operation.ID.sources.NAME]`) passes; any other comment still holds the brief |
-| `rate_hold_hours` | `24` | How long a brief held only for a rate limit stays held before it returns to the queue to be vetted again |
+| `rate_hold_hours` | `24` | How long a brief held only for a rate limit stays held before it returns to the queue to be vetted again (or the vetting rate window when that is shorter); the held-brief summary shows the resulting `eligible_at`, and a change here moves it at the next sweep |
 | `review` | `untrusted` | Which briefs a qualified `chief-of-staff` Agent reviews before they are placed |
 | `max_proposal_reviews_per_hour` | `20` | Mission proposal reviews queued per rolling hour; the next proposal is held |
 | `max_proposal_reviews_per_run_per_hour` | `5` | The same, for the proposals of one Agent Run |

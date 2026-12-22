@@ -489,7 +489,7 @@ signed by the token's person and audited with the step, never the Agent's reason
   answer is `AGENT	LIFTED	MISSIONS	STALLS	BUDGET_STOPS	BLOWN	COUNT` (the incident counts held at
   the lift and `reset`, `kept` or `default`); `quarantine list` adds the same three counts.
 - `ai6ctl held-briefs summary --operation <ID>` (`mission.read`): `GET .../held-briefs/summary`, with no text of the
-  brief. Header `KEY\tSOURCE\tTITLE\tHELD_UNIX\tKINDS\tHANDLE`; the title is `-` when the gateway left it out;
+  brief. Header `KEY\tSOURCE\tTITLE\tHELD_UNIX\tKINDS\tHANDLE\tELIGIBLE_UNIX\tREASON`; the title is `-` when the gateway left it out; `ELIGIBLE_UNIX` (when a rate hold ends and the brief is vetted again) and `REASON` (the Station's words for the rate) are `-` for a brief held for anything else;
   kinds are joined by `,`; source and title are shown with invisible characters made visible, as `list` does.
 - `ai6ctl held-briefs list --operation <ID>` (`mission.create`): the briefs vetting held,
   oldest first, from `GET .../held-briefs`. Header `KEY\tSOURCE\tTITLE\tHELD_UNIX\tFINDINGS`;
