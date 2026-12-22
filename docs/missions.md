@@ -594,7 +594,7 @@ detail), the role's first, then the brief's, each once.
 **By default.** A Mission owes more than it declared, and the Station finds that out itself, with no one asking:
 
 - **Probes at entry.** The deliverables are probed when the Run goes `verifying`, and the findings (`findings` in the
-  Mission's detail, each `found`, `missing`, `unknown` or `not-read`) go to the deciding charge with the `verifying`
+  Mission's detail, each `found`, `missing`, `unknown` or `not_read`) go to the deciding charge with the `verifying`
   event, which is held back until the look is done. A look that failed (the remote did not answer, the tracker timed
   out) is `unknown`: it is never a missing claim, it is asked again after `[probes] retry_after`, and it is not by
   itself a reason to redispatch.

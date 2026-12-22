@@ -47,12 +47,22 @@
   "deliverables": [
     "branch:feature-x"
   ],
+  "derived": [],
+  "claimed": [],
   "evidence": [
     {
       "deliverable": "branch:feature-x",
       "result": "found",
       "detail": "the branch is there",
       "at": "<masked>"
+    }
+  ],
+  "findings": [
+    {
+      "deliverable": "branch:feature-x",
+      "from": "declared",
+      "status": "not_read",
+      "detail": ""
     }
   ],
   "verdict": null,
@@ -92,12 +102,22 @@
   "deliverables": [
     "branch:feature-x"
   ],
+  "derived": [],
+  "claimed": [],
   "evidence": [
     {
       "deliverable": "branch:feature-x",
       "result": "found",
       "detail": "the branch is there",
       "at": "<masked>"
+    }
+  ],
+  "findings": [
+    {
+      "deliverable": "branch:feature-x",
+      "from": "declared",
+      "status": "not_read",
+      "detail": ""
     }
   ],
   "verdict": {
@@ -127,12 +147,22 @@
   "deliverables": [
     "branch:feature-x"
   ],
+  "derived": [],
+  "claimed": [],
   "evidence": [
     {
       "deliverable": "branch:feature-x",
       "result": "found",
       "detail": "the branch is there",
       "at": "<masked>"
+    }
+  ],
+  "findings": [
+    {
+      "deliverable": "branch:feature-x",
+      "from": "declared",
+      "status": "not_read",
+      "detail": ""
     }
   ],
   "verdict": null,

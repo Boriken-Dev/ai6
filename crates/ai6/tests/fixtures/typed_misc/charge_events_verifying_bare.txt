@@ -15,7 +15,10 @@ Charge operation:E5 wakes for 1 event. Events marked untrusted carry text writte
       "brief": null,
       "final_report": null,
       "deliverables": [],
+      "derived": [],
+      "claimed": [],
       "evidence": [],
+      "findings": [],
       "verdict": null,
       "recommendation": null
     }

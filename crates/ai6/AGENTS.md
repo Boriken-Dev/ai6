@@ -6914,7 +6914,7 @@ merge, a `comment` for a linked tracker item, `file:PATH` for each output path) 
 (`m::claims::Claims::read(report)`: branches pushed, merges, requests opened, comments, files; names that are
 not plain refs or relative paths are dropped, at most 16 of a kind), and retries a look that failed after
 `[probes] retry_after`. `RunDetail` (the charge's `verifying` event) carries `derived`, `claimed` and `findings`
-(`found | missing | unknown | not-read` per deliverable and origin). A claim found missing is a `verify`/`claim-missing`
+(`found | missing | unknown | not_read` per deliverable and origin). A claim found missing is a `verify`/`claim-missing`
 timeline event and holds `done`; `unknown` holds nothing. `ChargeDefinition::max_redispatches` (default 3, per
 deciding charge) ends redispatching: Operation charge, then M, then a person (audit `mission.handoff`, Report kind
 `verification-limit`). `registry::runs::apply_verdict` refuses a charge's verdict over another charge's. A

@@ -632,7 +632,7 @@ Operation's own 00 Agents see it when there is no charge. A charge that leaves a
 
 The `verifying` event carries what the Station found when the Run entered `verifying`: the deliverables the
 Mission declared, those the Station derived from the Run, the claims its report made, and the `findings` of the
-probes on each (`found`, `missing`, `unknown`, `not-read`). A claim with no evidence is a `missing` finding by name;
+probes on each (`found`, `missing`, `unknown`, `not_read`). A claim with no evidence is a `missing` finding by name;
 redispatch with an amendment that names it. An `unknown` is a look that could not be made: it is asked again and is
 not a reason to redispatch. `max_redispatches` (default 3) ends the loop: at the limit the Operation's charge
 hands the Mission to M, and M at its own limit to a person.

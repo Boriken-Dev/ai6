@@ -39,7 +39,10 @@ Charge operation:E1 wakes for 4 events. Events marked untrusted carry text writt
       },
       "final_report": null,
       "deliverables": [],
+      "derived": [],
+      "claimed": [],
       "evidence": [],
+      "findings": [],
       "verdict": null,
       "recommendation": null
     }

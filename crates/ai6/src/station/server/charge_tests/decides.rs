@@ -357,7 +357,11 @@ async fn a_mission_whose_branch_is_missing_is_redispatched_with_the_reason_and_i
             .iter()
             .map(|found| (found.deliverable.to_string(), found.result))
             .collect::<Vec<_>>(),
-        [("branch:feature-x".to_owned(), ProbeResult::Missing)]
+        // The entry probe, before the remote existed, then the charge's own look.
+        [
+            ("branch:feature-x".to_owned(), ProbeResult::Failed),
+            ("branch:feature-x".to_owned(), ProbeResult::Missing),
+        ]
     );
     let verdict = first.verdict.clone().unwrap();
     assert_eq!(verdict.verdict, OutcomeVerdict::Redispatch);
@@ -445,7 +449,8 @@ async fn a_charge_cannot_pass_a_mission_whose_declared_branch_was_never_pushed()
     .await;
     let said = said_after(tag, 1).await;
     assert!(
-        said[0].contains("held, not passed") && said[0].contains("branch:feature-x: missing"),
+        said[0].contains("held, not passed")
+            && said[0].contains("branch:feature-x (declared): missing"),
         "{said:?}"
     );
     for _ in 0..3 {
@@ -488,7 +493,9 @@ async fn a_verified_mission_settles_done() {
     assert!(tools[1].starts_with("verify_mission=>"), "{tools:?}");
     let record = attempt(&state, &mission, 1);
     assert_eq!(record.verdict.unwrap().verdict, OutcomeVerdict::Confirmed);
-    assert_eq!(record.evidence.len(), 1);
+    // The entry probe looked before the remote had the branch, and the charge's after.
+    assert_eq!(record.evidence.len(), 2);
+    assert_eq!(record.evidence[1].result, ProbeResult::Found);
     assert_eq!(
         scorecard::judge(&attempt(&state, &mission, 1)),
         Judgment::Done

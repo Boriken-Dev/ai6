@@ -139,7 +139,10 @@ fn word(text: &str) -> Word {
         '`', '\'', '"', '(', ')', '[', ']', '{', '}', '<', '>', ',', ':', '*', ';', '!', '?',
     ];
     let quoted = text.starts_with(['`', '"', '\'']);
-    let trimmed = text.trim_matches(&marks[..]).trim_end_matches('.');
+    let trimmed = text
+        .trim_matches(&marks[..])
+        .trim_end_matches('.')
+        .trim_matches(&marks[..]);
     Word {
         text: trimmed.to_owned(),
         lower: trimmed.to_ascii_lowercase(),

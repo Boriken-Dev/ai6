@@ -703,3 +703,29 @@ pub(super) fn a_profile_a_person_chose_holds_and_refuses_station_charge_acts_by_
     let repairs = crate::station::node::host::tests::chosen(&["status"], &["status"]);
     assert_eq!(repairs.judge_station_host("exec").unwrap(), RepairWay::Take);
 }
+
+#[test]
+pub(super) fn what_the_station_verifies_by_itself_is_what_the_profile_lets_it() {
+    let (default, open) = judges();
+    let attended = PolicyLayers::fresh()
+        .unwrap()
+        .with_record(PoliciesRecord {
+            using: "attended".to_owned(),
+            ..PoliciesRecord::default()
+        })
+        .unwrap()
+        .effective()
+        .unwrap();
+    for what in [
+        "probe-on-entry",
+        "derived-deliverables",
+        "claims",
+        "unowned",
+    ] {
+        assert!(default.accepts_verification(what), "default {what}");
+        assert!(open.accepts_verification(what), "open {what}");
+        assert!(!attended.accepts_verification(what), "attended {what}");
+    }
+    // A kind the rule does not list is outside it, as a fact the Station reports.
+    assert!(!default.accepts_verification("something-else"));
+}

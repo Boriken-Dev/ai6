@@ -1157,6 +1157,9 @@ mod tests {
         let mission_id = mission_for(&state, "stale", "shipper");
         start_mission_by_id(&state, &mission_id).await;
         wait_for_verifying(&state, &mission_id).await;
+        while is_probing(&run_hold(&state, &mission_id).unwrap().id) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let record = latest(&state, &mission_id);
         let hold = run_hold(&state, &mission_id).unwrap();
         let wanted = record.deliverables[0].clone();
@@ -1196,9 +1199,10 @@ mod tests {
         assert!(Freshness::Prior.counts(true) && !Freshness::Prior.counts(false));
 
         // What the Station reads now is read for this Run, from its start to the probe.
+        let before = latest(&state, &mission_id).evidence.len();
         assert_eq!(probe_and_record(&state, &mission_id), Ok(2));
         let after = latest(&state, &mission_id);
-        let read: Vec<_> = after.evidence[2..].iter().collect();
+        let read: Vec<_> = after.evidence[before..].iter().collect();
         assert_eq!(read.len(), 2);
         for found in read {
             assert_eq!(found.run.as_deref(), Some(record.id.as_str()));
@@ -1472,6 +1476,23 @@ mod by_default {
         idle(state, mission).await;
     }
 
+    /// Starts a Mission that has no Operation in `dir` and waits for it to be verifying.
+    async fn verifying_free(state: &DaemonState, mission: &str, dir: &Path) {
+        super::super::start_mission(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(mission.to_owned()),
+            axum::Json(super::super::StartMission {
+                working_directory: Some(dir.to_string_lossy().into_owned()),
+                initial_context: Vec::new(),
+                environment: std::collections::BTreeMap::new(),
+            }),
+        )
+        .await
+        .unwrap_or_else(|error| panic!("start failed: {:?}", error.1.0.error));
+        wait_for_verifying(state, mission).await;
+        idle(state, mission).await;
+    }
+
     /// Files `text` as the Run's report and reads the Mission's deliverables and claims again,
     /// as the Station does when it goes `verifying`.
     async fn reported(state: &DaemonState, mission: &str, text: &str) {
@@ -1732,7 +1753,7 @@ mod by_default {
         let root = tempfile::tempdir().unwrap();
         let state = station(root.path(), M_CHARGE, "default");
         let free = create(&state, "free", None, None);
-        verifying(&state, &free).await;
+        verifying_free(&state, &free, &root.path().join("checkout")).await;
         m_desk(&state)
             .decide(&free, "done", "nothing to check", None)
             .unwrap();
@@ -1743,7 +1764,23 @@ mod by_default {
         let attended = tempfile::tempdir().unwrap();
         let state = station(attended.path(), M_CHARGE, "attended");
         let free = create(&state, "free-attended", None, None);
-        start_mission_by_id(&state, &free).await;
+        super::super::start_mission(
+            axum::extract::State(state.clone()),
+            axum::extract::Path(free.clone()),
+            axum::Json(super::super::StartMission {
+                working_directory: Some(
+                    attended
+                        .path()
+                        .join("checkout")
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
+                initial_context: Vec::new(),
+                environment: std::collections::BTreeMap::new(),
+            }),
+        )
+        .await
+        .unwrap();
         wait_for_state(&state, &free, MissionState::Done).await;
         stop(&state);
     }
