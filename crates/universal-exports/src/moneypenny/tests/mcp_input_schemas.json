@@ -109,7 +109,7 @@
       },
       "limit": {
         "type": "integer",
-        "description": "How many records, newest first; at most 500."
+        "description": "How many records, newest first; at most the `[timeline] max_audit_page` this deployment sets."
       },
       "before": {
         "type": "string",
@@ -2700,7 +2700,7 @@
       },
       "limit": {
         "type": "integer",
-        "description": "How many items; at most 200."
+        "description": "How many items; at most the `[timeline] max_page` this deployment sets."
       },
       "cursor": {
         "type": "string",

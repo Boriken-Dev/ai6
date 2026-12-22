@@ -436,7 +436,7 @@ struct AuditArgs {
     station_id: Option<String>,
     /// Only records whose action starts with this text.
     action: Option<String>,
-    /// How many records, newest first; at most 500.
+    /// How many records, newest first; at most the `[timeline] max_audit_page` this deployment sets.
     limit: Option<ToolInteger>,
     /// Only records older than one: its `at` and its `id` joined by `~`, as `1760000000.5~abc`. Read
     /// on past a page with the last record you were given.
@@ -577,7 +577,7 @@ struct TimelineArgs {
     operation_id: String,
     /// Only this Mission: its UID or any handle.
     mission_id: Option<String>,
-    /// How many items; at most 200.
+    /// How many items; at most the `[timeline] max_page` this deployment sets.
     limit: Option<ToolInteger>,
     /// The next_cursor of the page before, for older items.
     cursor: Option<String>,

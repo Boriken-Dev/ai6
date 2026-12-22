@@ -116,11 +116,11 @@ struct Conn {
     link: Mutex<Option<AgentLinkRecord>>,
     /// The place it holds while its key has no link.
     place: Mutex<Option<UnlinkedPlace>>,
-    /// The attached conversation's ACP line channel on `acp/1`.
     /// Messages each way the attachment queues (`stream_queue`).
     stream_queue: usize,
     /// How long an outbound message waits on a full queue (`send_wait`).
     send_wait: Duration,
+    /// The attached conversation's ACP line channel on `acp/1`.
     attached: Mutex<Option<StreamAttachment>>,
 }
 
