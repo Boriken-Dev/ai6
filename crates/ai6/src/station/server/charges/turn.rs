@@ -282,7 +282,9 @@ fn keeping(scope: &ChargeScope) -> String {
              has gone dark (`health`, flag `station-dark`) call `station_heal`: it reads the \
              node's status and log, restarts the Station, waits `[node] health_wait` for it to \
              check in, rolls back to the release before when it does not, and files a Report \
-             that closes itself when the Station checks in again; every step is audited, and \
+             that closes itself when the Station checks in again (a heal that outlasts the call \
+             answers `healing`: call `station_heal` again for its outcome); every step is \
+             audited, and \
              one the profile holds for a person ends it there with a request. \
              `station_host_status` and `station_host_logs` read it, `station_host_exec` runs one \
              command, `station_host_read`, `station_host_write` and `station_host_list` work on \

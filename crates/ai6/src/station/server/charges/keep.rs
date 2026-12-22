@@ -41,6 +41,8 @@ pub(in crate::station::server) struct AreaDesk {
     agent: String,
     /// The terminals M has open on other Stations' hosts and their Theaters.
     terminals: crate::station::server::head_of_station::Terminals,
+    /// The heals M started that outlasted their call.
+    heals: heal::Heals,
 }
 
 /// The reason a refused Mission answers with, whether it exists or not.
@@ -65,6 +67,7 @@ impl AreaDesk {
             scope,
             agent: agent.into(),
             terminals: Default::default(),
+            heals: heal::Heals::default(),
         }
     }
 

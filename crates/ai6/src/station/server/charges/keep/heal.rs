@@ -8,6 +8,9 @@
 //! scope (kind [`KIND`]) tied to the check-in it started from; it closes, as `no_action`, when the
 //! Station checks in after that one, whether in this heal or later.
 
+use std::collections::HashMap;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -34,6 +37,40 @@ const END: &str = "station.heal.end";
 /// How many lines of the Station's log the heal reads, and how many of them its Report keeps.
 const LOG_LINES: u32 = 40;
 const LOG_KEPT: usize = 12;
+
+/// How long `station_heal` waits for a heal before it answers that the heal goes on: below the 60
+/// seconds a harness's MCP client waits for a tool call when nothing sets it (Codex's
+/// `tool_timeout_sec`, Claude Code's `MCP_TOOL_TIMEOUT`), which a charge's Cable server does not.
+/// A heal waits `[node] health_wait` after the restart and again after a rollback.
+const HEAL_ANSWER_WITHIN: Duration = Duration::from_secs(45);
+
+/// Where a heal running on its own thread sends its outcome.
+type HealAnswer = Receiver<Result<String, String>>;
+
+/// The heals that outlasted the call that started them, by the Station each heals: the next
+/// `station_heal` for that Station reads its answer instead of starting another.
+#[derive(Clone, Default)]
+pub(in crate::station::server) struct Heals(Arc<Mutex<HashMap<String, HealAnswer>>>);
+
+impl Heals {
+    fn take(&self, station: &str) -> Option<HealAnswer> {
+        self.0.lock().ok()?.remove(station)
+    }
+
+    fn keep(&self, station: &str, answer: HealAnswer) {
+        if let Ok(mut running) = self.0.lock() {
+            running.insert(station.to_owned(), answer);
+        }
+    }
+}
+
+/// The answer of a heal still running when its call had to answer.
+#[derive(Debug, Serialize)]
+struct StillHealing {
+    station: String,
+    result: &'static str,
+    next: &'static str,
+}
 
 /// How a heal came out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -62,15 +99,54 @@ struct Healed {
 
 impl AreaDesk {
     /// Heals `station` as M: status, log, restart, and a rollback when the restart does not bring
-    /// it back within `[node] health_wait`; files the outcome as a Report. Blocks, for the health
-    /// wait twice at most.
+    /// it back within `[node] health_wait`; files the outcome as a Report. Answers within
+    /// [`HEAL_ANSWER_WITHIN`]: a heal still waiting then goes on, and the next call for `station`
+    /// reads how it ended.
     pub(in crate::station::server) fn heal_station(
         &self,
         station: &str,
         reason: &str,
     ) -> Result<String, String> {
         let wait = self.state.station.limits().node.health_wait.0;
-        self.heal_station_within(station, reason, (wait, HEALTH_POLL))
+        self.heal_answering(station, reason, (wait, HEALTH_POLL), HEAL_ANSWER_WITHIN)
+    }
+
+    /// [`heal_station_within`](Self::heal_station_within) on a thread of its own, answered within
+    /// `within`: its outcome when it ended by then, else that it goes on. A heal of `station` still
+    /// running from an earlier call is waited for again instead of starting a second one.
+    pub(in crate::station::server) fn heal_answering(
+        &self,
+        station: &str,
+        reason: &str,
+        pace: (Duration, Duration),
+        within: Duration,
+    ) -> Result<String, String> {
+        let answer = self.heals.take(station).unwrap_or_else(|| {
+            let (sender, answer) = mpsc::channel();
+            let desk = self.clone();
+            let (station, reason) = (station.to_owned(), reason.to_owned());
+            std::thread::spawn(move || {
+                let _ = sender.send(desk.heal_station_within(&station, &reason, pace));
+            });
+            answer
+        });
+        match answer.recv_timeout(within) {
+            Ok(outcome) => outcome,
+            Err(RecvTimeoutError::Timeout) => {
+                self.heals.keep(station, answer);
+                Ok(crate::directorates::m::knowledge::fenced(
+                    "station_heal",
+                    &StillHealing {
+                        station: station.to_owned(),
+                        result: "healing",
+                        next: "the heal goes on: call station_heal for this Station again to read how it ended",
+                    },
+                ))
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                Err("the heal stopped without an outcome".to_owned())
+            }
+        }
     }
 
     /// [`heal_station`](Self::heal_station) waiting `wait` for a check-in after each step, looking

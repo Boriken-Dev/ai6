@@ -332,6 +332,62 @@ async fn a_restart_the_profile_holds_ends_the_heal_at_a_request() {
     charges::close_all(&state).await;
 }
 
+/// A heal whose waits outlast the call answers that it goes on, within the time the call has; the
+/// next call for that Station reads how that heal ended rather than starting another.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_heal_that_outlasts_its_call_answers_healing_and_the_next_call_reads_its_outcome() {
+    let _only = M_CHARGE.lock().await;
+    let shared: Arc<std::sync::OnceLock<DaemonState>> = Arc::default();
+    let answers: Arc<Mutex<Vec<(String, std::time::Duration)>>> = Arc::default();
+    let (slot, said) = (shared.clone(), answers.clone());
+    let (state, _m_key, node, _root) = m_heals(
+        "g7",
+        |state| Node::new(state, &["rollback"]),
+        None,
+        move |_tools, _key| {
+            let state = loop {
+                if let Some(state) = slot.get() {
+                    break state.clone();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            let desk =
+                crate::station::server::charges::keep::AreaDesk::new(state, ChargeScope::M, "m-g7");
+            let pace = (
+                std::time::Duration::from_secs(1),
+                std::time::Duration::from_millis(20),
+            );
+            for within in [
+                std::time::Duration::from_millis(100),
+                std::time::Duration::from_secs(20),
+            ] {
+                let started = std::time::Instant::now();
+                let answer = desk
+                    .heal_answering(DARK, "no check-in", pace, within)
+                    .unwrap_or_else(|refused| refused);
+                said.lock().unwrap().push((answer, started.elapsed()));
+            }
+        },
+    )
+    .await;
+    shared.set(state.clone()).ok();
+    headquarters_until(&state, "M heals it", || answers.lock().unwrap().len() == 2).await;
+    let answers = answers.lock().unwrap().clone();
+    let first = data(&answers[0].0);
+    assert_eq!(first["result"], "healing", "{first}");
+    assert!(
+        answers[0].1 < std::time::Duration::from_secs(1),
+        "the first call answered after {:?}",
+        answers[0].1
+    );
+    let second = data(&answers[1].0);
+    assert_eq!(second["result"], "rolled_back", "{second}");
+    // One heal ran: the second call read the first heal's outcome.
+    assert_eq!(node.verbs(), ["status", "logs", "restart", "rollback"]);
+    assert_eq!(audited(&state, "station.heal.begin").len(), 1);
+    charges::close_all(&state).await;
+}
+
 /// Only M's charge heals a Station.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_station_charge_does_not_heal_another_station() {

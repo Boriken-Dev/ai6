@@ -596,7 +596,7 @@ impl CableTools {
 
     /// Heal a dark Station.
     #[tool(
-        description = "Heal a Station that has gone dark (health, flag station-dark): read its node's status and log, restart it, wait [node] health_wait for it to check in, and when it does not, roll it back to the release before. Every step is judged by the repair profile in force and audited first as station.host.act with you as the actor; a step the profile holds for a person files a request and ends the heal there (you are woken repair_decided:<id>). The outcome is filed as a Report of yours, which closes itself when the Station checks in again. Blocks until the Station is back or the waits are over. Inside <ai6-data>."
+        description = "Heal a Station that has gone dark (health, flag station-dark): read its node's status and log, restart it, wait [node] health_wait for it to check in, and when it does not, roll it back to the release before. Every step is judged by the repair profile in force and audited first as station.host.act with you as the actor; a step the profile holds for a person files a request and ends the heal there (you are woken repair_decided:<id>). The outcome is filed as a Report of yours, which closes itself when the Station checks in again. Answers within 45 seconds: a heal still waiting answers result healing and goes on, and calling station_heal again for that Station reads how it ended. Inside <ai6-data>."
     )]
     async fn station_heal(&self, Parameters(args): Parameters<HealArgs>) -> String {
         self.with_area(move |desk| {
