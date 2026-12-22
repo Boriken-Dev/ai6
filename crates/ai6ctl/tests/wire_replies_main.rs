@@ -551,6 +551,8 @@ const SLEEPERS: &str = r#"{"operation_id":"G","sleepers":[
    "agent":null,"role":"writer","stations":["hq"],"standing":true,"resume":true,"enabled":false,
    "authorization":"waiting","authorized_by":null,"next_window":null,"last":null,
    "not_fired":"disabled","pin_problem":"its pin is unqualified: Agent 009 is retired (on 2026-01-01)",
+   "loadouts":["review-tools","wide"],
+   "loadout_problem":"its loadouts are refused: role \"writer\" does not accept the loadout \"wide\"",
    "run_now_waiting":true}]}"#;
 const SLEEPER_STATE: &str = r#"{"operation_id":"G","name":"deps","state":"enabled"}"#;
 const SLEEPER_FIRED: &str =

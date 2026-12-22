@@ -26,6 +26,11 @@ use super::store::{
 };
 use super::sweeps::{self, SweepDelta};
 use super::timeline::{TimelineEvent, record_event_locked};
+use crate::directorates::m::config::ConfigProvider;
+use crate::directorates::m::roster::Roster;
+use crate::directorates::medical::exposure::brief_exposure;
+use crate::directorates::q::LoadoutCatalog;
+use crate::directorates::q::loadout_check::{LoadoutAsk, check_loadouts};
 use crate::directorates::registry::backend::*;
 
 /// The Brief `source` of every brief a sleeper queues.
@@ -113,6 +118,16 @@ pub struct Sleeper {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(title = "Source to sweep")]
     pub sweep: Option<String>,
+    /// The catalog loadouts (`[loadout.<id>]`) each brief asks for, in the order they combine;
+    /// empty asks for none. They are checked as a person's assignment to a Mission is: the role
+    /// must accept them, the catalog must declare and combine them, and the person who
+    /// authorizes the order must be able to read them. A refusal is written on the window that
+    /// would have fired, and editing the list withdraws the authorization, as editing the
+    /// schedule does.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schema(title = "Loadouts", format = "record:loadouts")]
+    #[map(default)]
+    pub loadouts: Vec<String>,
 }
 
 /// Leaves an unset flag out of a definition, so its fingerprint, and the approval that names
@@ -161,6 +176,13 @@ impl Sleeper {
             return Err(format!(
                 "stations entry {station:?} is not a valid Station ID"
             ));
+        }
+        if self
+            .loadouts
+            .iter()
+            .any(|loadout| loadout.trim().is_empty())
+        {
+            return Err("loadouts must not name an empty loadout".to_owned());
         }
         Ok(())
     }
@@ -214,6 +236,71 @@ impl Sleeper {
     /// The scheduled minute before `window`.
     pub fn window_before(&self, window: i64, limits: &SleeperLimits) -> Option<i64> {
         self.latest_window(window - 60, limits)
+    }
+
+    /// Why the loadouts this order asks for cannot be given to its Missions, when they cannot:
+    /// the check a person's assignment to a Mission gets ([`crate::check_loadouts`]), with the
+    /// role and Agent the order names and the exposure its brief carries. `catalog` is the one
+    /// of the Station that would run it, `None` when that is not known. `author_may_read` says
+    /// whether the person who authors the order may read the loadouts.
+    pub fn loadout_problem(
+        &self,
+        (operation, name): (&str, &str),
+        (roster, catalog): (&Roster, Option<&LoadoutCatalog>),
+        registry: &dyn RegistryBackend,
+        (author_may_read, now): (bool, i64),
+    ) -> Option<String> {
+        if self.loadouts.is_empty() {
+            return None;
+        }
+        let brief = sleeper_brief(operation, name, self, now);
+        let exposed = !brief_exposure(&brief, &registry.limits().runs).is_empty();
+        check_loadouts(
+            roster,
+            catalog,
+            registry,
+            &LoadoutAsk {
+                operation,
+                role: self.role.as_deref(),
+                agent: self.agent.as_deref(),
+                loadouts: &self.loadouts,
+                exposed,
+                author_may_read,
+                now: now as f64,
+            },
+        )
+        .err()
+        .map(|refusal| format!("its loadouts are refused: {refusal}"))
+    }
+
+    /// [`loadout_problem`](Self::loadout_problem) for a caller that has no Station of its own:
+    /// the roster and catalog are those of the one Station the order limits its briefs to,
+    /// loaded from `provider`, else the `global` ones when it limits them to none. For several
+    /// Stations the catalog is left to the one that claims the brief.
+    pub fn loadout_problem_via(
+        &self,
+        ids: (&str, &str),
+        provider: &dyn ConfigProvider,
+        global: (&Roster, &LoadoutCatalog),
+        registry: &dyn RegistryBackend,
+        asked: (bool, i64),
+    ) -> Option<String> {
+        if self.loadouts.is_empty() {
+            return None;
+        }
+        let held;
+        let chosen = match self.stations.as_slice() {
+            [] => (global.0, Some(global.1)),
+            [one] => match provider.load(one) {
+                Ok(loaded) => {
+                    held = loaded;
+                    (&held.roster, Some(&held.settings.loadouts))
+                }
+                Err(_) => (global.0, None),
+            },
+            _ => (global.0, None),
+        };
+        self.loadout_problem(ids, chosen, registry, asked)
     }
 
     /// Checks the prompt against `limits`.
@@ -641,6 +728,7 @@ fn labelled_brief(
     );
     let data = BriefData {
         sleeper: Some(origin),
+        loadouts: (!sleeper.loadouts.is_empty()).then(|| sleeper.loadouts.clone()),
         ..BriefData::default()
     };
     Brief {
@@ -999,6 +1087,7 @@ fn retarget_queued<R: BriefStore + ?Sized>(
     queued.role.clone_from(&brief.role);
     queued.stations.clone_from(&brief.stations);
     queued.priority = brief.priority;
+    queued.data.loadouts.clone_from(&brief.data.loadouts);
     if let Some(origin) = queued.data.sleeper.as_mut() {
         origin.definition = Some(sleeper.fingerprint());
     }
@@ -1272,6 +1361,8 @@ pub(super) mod tests {
         approval_covers_one_exact_definition,
         a_standing_sleeper_s_windows_are_runs_of_one_mission,
         a_pin_change_retargets_the_queued_standing_brief_and_the_next_run,
+        a_loadout_edit_retargets_the_queued_standing_brief_and_the_next_run,
+        an_existing_sleeper_keeps_its_authorisation,
         a_standing_sleeper_whose_mission_failed_or_was_cancelled_mints_again_at_its_next_window,
         a_standing_sleeper_past_the_run_limit_still_requeues_a_lapse,
         a_requeued_standing_run_is_waiting_to_be_claimed_and_a_failed_brief_is_refused,
@@ -1899,6 +1990,142 @@ pub(super) mod tests {
         );
     }
 
+    fn a_loadout_edit_retargets_the_queued_standing_brief_and_the_next_run(store: &dyn Store) {
+        let registry = store.handle();
+        let equipped = |loadouts: &[&str]| Sleeper {
+            standing: true,
+            agent: Some("007".to_owned()),
+            role: None,
+            loadouts: loadouts.iter().map(|name| (*name).to_owned()).collect(),
+            ..nightly()
+        };
+        let window = |day: i64| at("2026-10-25") + 3 * 3600 + day * 86_400;
+        let fire = |sleeper: &Sleeper, day: i64| {
+            registry
+                .fire_sleeper("G", "deps", sleeper, window(day), "hq")
+                .unwrap()
+        };
+        assert_eq!(fire(&equipped(&["review-tools"]), 0), Fire::Queued);
+        let queued = registry.list_new().unwrap().remove(0);
+        assert_eq!(queued.data.loadouts, Some(vec!["review-tools".to_owned()]));
+        assert_eq!(queued.data.loadouts_for_mission(), ["review-tools"]);
+
+        // The list is edited while the run waits for a Station: the run takes it.
+        assert_eq!(
+            fire(&equipped(&["review-tools", "read-only"]), 1),
+            Fire::InFlight
+        );
+        let queued = registry.list_new().unwrap().remove(0);
+        assert_eq!(
+            queued.data.loadouts,
+            Some(vec!["review-tools".to_owned(), "read-only".to_owned()])
+        );
+        assert_eq!(
+            window_of(&queued),
+            Some(window_label(window(0)).as_str()),
+            "it is still the first window's run"
+        );
+
+        // Emptied, the next run asks for none.
+        let lease = registry
+            .claim_with_lease(
+                None,
+                "hq",
+                crate::DEFAULT_LEASE,
+                crate::LeaseMeta::default(),
+            )
+            .unwrap()
+            .unwrap();
+        let claimed = registry.read_claimed(lease.key()).unwrap().unwrap();
+        registry
+            .finish(
+                &claimed,
+                &crate::MissionOutcome::bare(true),
+                true,
+                None,
+                None,
+            )
+            .unwrap();
+        assert_eq!(fire(&equipped(&[]), 1), Fire::Queued);
+        assert_eq!(registry.list_new().unwrap()[0].data.loadouts, None);
+    }
+
+    /// What an older build wrote for an order that has none of the flags added since, and the
+    /// digest of it that approvals recorded in production name.
+    const OLD_RECORD: &str = r#"{"schedule":"0 3 * * *","title":"Update dependencies","prompt":"Update the lockfile.","agent":null,"role":null,"priority":0,"stations":[]}"#;
+    const OLD_DIGEST: &str = "d2cd826833a7066fa65abb639aa2eee2af1637cc5c0e902f23f67d9ef6d47974";
+    /// The same with every flag an older build wrote.
+    const OLD_FLAGGED: &str = r#"{"schedule":"0 3 * * *","title":"Update dependencies","prompt":"Update the lockfile.","agent":"007","role":"intake","priority":2,"stations":["hq"],"standing":true}"#;
+    const OLD_FLAGGED_DIGEST: &str =
+        "4c17d60889c909de8750f0bde3ddbc2e990c1e85c57b0d07535c06bff0bad3a7";
+
+    fn an_existing_sleeper_keeps_its_authorisation(store: &dyn Store) {
+        let registry = store.handle();
+        for (record, digest) in [(OLD_RECORD, OLD_DIGEST), (OLD_FLAGGED, OLD_FLAGGED_DIGEST)] {
+            let old: Sleeper = serde_json::from_str(record).unwrap();
+            assert!(old.loadouts.is_empty());
+            assert_eq!(
+                old.fingerprint(),
+                digest,
+                "a Sleeper with no loadouts is fingerprinted as it was before they existed"
+            );
+            assert_eq!(
+                serde_json::to_string(&old).unwrap(),
+                record,
+                "and is written as it was"
+            );
+        }
+        let old: Sleeper = serde_json::from_str(OLD_RECORD).unwrap();
+        registry
+            .authorize_sleeper("G", "deps", &old, "operator", 100)
+            .unwrap();
+        let approval = registry
+            .sleeper_authorization("G", "deps")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            approval.fingerprint, OLD_DIGEST,
+            "the approval production holds"
+        );
+
+        // That approval still covers the definition: it runs now and its windows fire.
+        let now = at("2026-10-25") + 10 * 3600;
+        let RunNow::Fired(_) = run_sleeper_now(
+            registry.as_ref(),
+            ("G", "deps", &old),
+            ("ana", now, false),
+            "universal-exports",
+            true,
+        )
+        .unwrap() else {
+            panic!("the approval of an older build was withdrawn");
+        };
+        assert_eq!(
+            registry
+                .fire_sleeper("G", "deps", &old, now / 60 * 60 + 86_400, "hq")
+                .unwrap(),
+            Fire::Queued
+        );
+
+        // Naming a loadout is an edit, as editing the schedule is.
+        let equipped = Sleeper {
+            loadouts: vec!["review-tools".to_owned()],
+            ..old.clone()
+        };
+        assert_ne!(equipped.fingerprint(), approval.fingerprint);
+        let RunNow::Refused(why) = run_sleeper_now(
+            registry.as_ref(),
+            ("G", "deps", &equipped),
+            ("ana", now + 60, false),
+            "universal-exports",
+            true,
+        )
+        .unwrap() else {
+            panic!("naming a loadout is an edit");
+        };
+        assert!(why.contains("edited"), "{why}");
+    }
+
     fn a_standing_sleeper_whose_mission_failed_or_was_cancelled_mints_again_at_its_next_window(
         store: &dyn Store,
     ) {
@@ -2217,6 +2444,7 @@ pub(super) mod tests {
             resume: false,
             on: None,
             sweep: None,
+            loadouts: Vec::new(),
         }
     }
 

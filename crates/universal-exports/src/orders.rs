@@ -260,6 +260,7 @@ mod tests {
             resume: false,
             on: None,
             sweep: None,
+            loadouts: Vec::new(),
         }
     }
 

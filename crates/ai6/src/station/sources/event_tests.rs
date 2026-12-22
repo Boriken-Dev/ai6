@@ -302,3 +302,72 @@ fn an_order_hears_the_sources_its_trigger_names_by_instance_or_provider() {
         "by its provider"
     );
 }
+
+#[test]
+fn an_event_for_a_sleeper_whose_loadout_the_role_refuses_is_skipped_with_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("operations.toml"),
+        "[operation.G]\nintake = \"direct\"\nsources = { gh = { provider = \"github\" } }\n\
+         [operation.G.sleepers.fix-ci]\non = \"source:github:check_failed\"\n\
+         title = \"Fix the build\"\nprompt = \"Find why.\"\nrole = \"intake\"\n\
+         loadouts = [\"wide\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("agents.toml"),
+        "[role.intake]\npurpose = \"Take in.\"\npolicy = \"Report.\"\nloadouts = [\"read-only\"]\n",
+    )
+    .unwrap();
+    let roster = Roster::read_dir(dir.path()).unwrap();
+    let catalog = crate::directorates::q::LoadoutCatalog::from_text(
+        crate::bootstrap::format::Format::Toml,
+        "[loadout.read-only]\nenv = { A = \"1\" }\n[loadout.wide]\nenv = { B = \"1\" }\n",
+    )
+    .unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(state.path());
+    let sleeper = roster.operation("G").unwrap().sleepers["fix-ci"].clone();
+    registry
+        .authorize_sleeper("G", "fix-ci", &sleeper, "operator", 1)
+        .unwrap();
+    let operation = roster.operation("G").unwrap();
+    let setups: Vec<SourceSetup> = source_setups(operation, &SourceLimits::default())
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    let refs: Vec<&SourceSetup> = setups.iter().collect();
+    let orders = checked_event_orders(operation, &refs, (&roster, &catalog), (&registry, 10));
+    let items = Items(Mutex::new(vec![item(
+        "o/r#5",
+        Some("check_failed"),
+        "2026-11-01T00:00:00Z",
+    )]));
+    poll_source(
+        &registry,
+        "station-a",
+        ("G", "gh"),
+        false,
+        &items,
+        &Reopening::never(),
+        &Intake {
+            events: &orders,
+            ..Intake::direct()
+        },
+    )
+    .unwrap();
+    assert!(
+        registry
+            .list_new()
+            .unwrap()
+            .iter()
+            .all(|b| b.source != "sleeper"),
+        "nothing was queued for the Sleeper"
+    );
+    let skipped = timeline(&registry, "skipped");
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert!(
+        skipped[0].contains("role \"intake\" does not accept the loadout \"wide\""),
+        "{skipped:?}"
+    );
+}

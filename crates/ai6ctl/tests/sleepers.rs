@@ -63,6 +63,7 @@ fn sleeper(standing: bool) -> Sleeper {
         resume: false,
         on: None,
         sweep: None,
+        loadouts: Vec::new(),
     }
 }
 

@@ -3188,10 +3188,10 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
     let location = located
         .provider_location()
         .map_err(|error| error.to_string())?;
-    let roster = open_provider(&location, &located.value)?
-        .load("")
-        .map_err(|e| e.to_string())?
-        .roster;
+    let provider = open_provider(&location, &located.value)?;
+    let snapshot = provider.load("").map_err(|e| e.to_string())?;
+    let roster = snapshot.roster;
+    let catalog = snapshot.settings.loadouts;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs() as i64);
@@ -3206,6 +3206,23 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             .map(|problem| format!("pins Agent {}, which {}", problem.agent, problem.reason))
     };
     let registry = open_registry(&located)?;
+    // Why the loadouts a sleeper asks for are refused, as a person's assignment of them to a
+    // Mission is. The catalog is the one of the Station its briefs are limited to, the global
+    // one when they are not, and none (left to the Station that claims them) for several; the
+    // operator at this command may read every loadout.
+    let loadout_problem = |operation: &str, name: &str| -> Option<String> {
+        let sleeper = roster
+            .operation(operation)
+            .ok()
+            .and_then(|operation| operation.sleepers.get(name))?;
+        sleeper.loadout_problem_via(
+            (operation, name),
+            provider.as_ref(),
+            (&roster, &catalog),
+            registry.as_ref(),
+            (true, now),
+        )
+    };
     let find = |operation: &str, name: &str| -> Result<(String, ai6::Sleeper, bool), String> {
         let operation = roster.operation(operation).map_err(|e| e.to_string())?;
         let sleeper = operation
@@ -3247,6 +3264,10 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
                         Some(problem) => format!("{state}; its pin is unqualified: {problem}"),
                         None => state,
                     };
+                    let state = match loadout_problem(&operation.id, name) {
+                        Some(problem) => format!("{state}; {problem}"),
+                        None => state,
+                    };
                     output.push_str(&format!(
                         "{} {name}  [{}]  {}  {state}\n",
                         operation.id,
@@ -3267,6 +3288,9 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
                 .unwrap_or_else(|_| "operator".to_owned());
             if let Some(problem) = pin_problem(&operation, &name) {
                 return Err(format!("sleeper {name} {problem}"));
+            }
+            if let Some(problem) = loadout_problem(&operation, &name) {
+                return Err(format!("sleeper {name}: {problem}"));
             }
             registry
                 .authorize_sleeper(&operation, &name, &sleeper, &by, now)
@@ -3294,6 +3318,11 @@ fn sleeper_command(bootstrap: &BootstrapArg, command: SleeperCommand) -> Result<
             supersede,
         } => {
             let (operation, sleeper, pause_lane) = find(&operation, &name)?;
+            if let Some(problem) = loadout_problem(&operation, &name) {
+                return Err(format!(
+                    "Sleeper {name} of Operation {operation} was not run: {problem}"
+                ));
+            }
             let by = std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .unwrap_or_else(|_| "operator".to_owned());

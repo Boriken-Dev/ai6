@@ -1,9 +1,7 @@
 //! Loadout catalog and read-only equipment previews.
 use std::collections::{BTreeMap, BTreeSet};
 
-use ai6::directorates::m::promotion::grant_is_backed;
-use ai6::directorates::medical::exposure::{Restriction, brief_exposure};
-use ai6::directorates::section_00::agent::clearance_runs_commands;
+use ai6::directorates::medical::exposure::brief_exposure;
 use ai6::wire::quartermaster::{
     LoadoutEntry, LoadoutEquipment, LoadoutPreview, LoadoutPreviewAsk, LoadoutUse, LoadoutUseKind,
     LoadoutsListing,
@@ -94,35 +92,32 @@ pub(crate) async fn preview(
         let snapshot = source
             .load(asked.station.as_deref().unwrap_or_default())
             .map_err(|_| ApiError::unavailable())?;
-        if let Ok(operation) = snapshot.roster.operation(&asked.operation)
-            && let Some(role) = operation.intake_role.as_deref()
-            && let Ok(role) = snapshot.roster.role(role)
-            && let Some(refused) = asked.loadouts.iter().find(|id| !role.accepts_loadout(id))
-        {
-            return Err(ApiError::invalid(format!(
-                "role {:?} does not accept the loadout {refused:?}",
-                role.id
-            )));
-        }
-        let assignment = LoadoutUse {
-            kind: LoadoutUseKind::Mission,
-            id: String::new(),
-            label: String::new(),
-            operation: Some(asked.operation),
-            station: asked.station.clone(),
-            agent: Some(asked.agent),
-            loadouts: asked.loadouts,
-            preview: None,
-            preview_error: None,
-        };
-        let mut preview = effective(
-            &snapshot,
+        // The reader of this route may read the catalog (`reader` above), so it is the same
+        // check a Mission's loadouts and a Sleeper's get, at the Operation's intake role.
+        let mut preview = ai6::check_loadouts(
+            &snapshot.roster,
+            Some(&snapshot.settings.loadouts),
             registry.as_ref(),
-            &assignment,
-            asked.exposed,
-            now,
+            &ai6::LoadoutAsk {
+                operation: &asked.operation,
+                role: None,
+                agent: Some(&asked.agent),
+                loadouts: &asked.loadouts,
+                exposed: asked.exposed,
+                author_may_read: true,
+                now,
+            },
         )
-        .map_err(|error| ApiError::refused(StatusCode::BAD_REQUEST, error))?;
+        .map_err(|refusal| match refusal {
+            ai6::LoadoutRefusal::Unreadable => {
+                ApiError::refused(StatusCode::FORBIDDEN, refusal.to_string())
+            }
+            ai6::LoadoutRefusal::Role { .. } => ApiError::invalid(refusal.to_string()),
+            ai6::LoadoutRefusal::Unavailable(reason) => {
+                ApiError::refused(StatusCode::BAD_REQUEST, reason)
+            }
+        })?
+        .ok_or_else(ApiError::internal)?;
         preview.station = asked.station;
         Ok::<_, ApiError>(preview)
     })
@@ -323,82 +318,17 @@ fn effective(
     exposed: bool,
     now: f64,
 ) -> Result<LoadoutPreview, String> {
-    let operation = usage
-        .operation
-        .as_deref()
-        .map(|id| snapshot.roster.operation(id))
-        .transpose()
-        .map_err(|_| "Operation is not on the roster".to_owned())?;
-    let agent = snapshot
-        .roster
-        .agent(
-            usage.operation.as_deref(),
-            usage.agent.as_deref().unwrap_or_default(),
-        )
-        .map_err(|_| "The assigned Agent is not on the roster".to_owned())?;
-    let clearance = if usage.kind == LoadoutUseKind::Charge {
-        // A charge's own harness works at its configured clearance and carries the
-        // charge tools. It is not launched with the Mission loadout tool adapter.
-        agent.clearance.clone()
-    } else if let Some(operation) = operation {
-        let grant = registry.clearance_grant(&operation.id, &agent.id);
-        match grant {
-            Ok(grant) => {
-                let grant =
-                    grant.filter(|grant| grant_is_backed(registry, grant, now).unwrap_or(false));
-                agent.effective_clearance(operation, grant.as_ref(), now as i64)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
-                agent.effective_clearance(operation, None, now as i64)
-            }
-            Err(_) => "desk".to_owned(),
-        }
-    } else {
-        agent.clearance
-    };
-    let catalog = &snapshot.settings.loadouts;
-    let combined = catalog
-        .combine(&usage.loadouts)
-        .map_err(|error| error.to_string())?;
-    let mut equipment = combined
-        .as_ref()
-        .map(|loadout| LoadoutEquipment::describe(catalog, loadout))
-        .transpose()
-        .map_err(|_| "The loadout's equipment is unavailable".to_owned())?
-        .unwrap_or_default();
-    if usage.kind == LoadoutUseKind::Charge {
-        equipment = LoadoutEquipment::default();
-    } else if !clearance_runs_commands(&clearance) {
-        equipment.mcp.clear();
-        equipment.sandbox = None;
-    }
-    let lineage = operation
-        .map(|operation| snapshot.roster.lineage(&operation.id))
-        .unwrap_or_default();
-    let lineage: Vec<String> = lineage.into_iter().map(str::to_owned).collect();
-    let restrictions: Vec<Restriction> = if exposed && usage.kind == LoadoutUseKind::Mission {
-        operation
-            .into_iter()
-            .flat_map(|operation| operation.exposure.restrictions())
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let restricted = restrictions.contains(&Restriction::Secrets);
-    equipment.secrets.retain(|reference| {
-        let secret = catalog.secret(&reference.name);
-        secret.serves(usage.operation.as_deref(), &lineage)
-            && (!restricted
-                || (!secret.green_ink()
-                    && ai6::CREDENTIAL_VARIABLES
-                        .iter()
-                        .any(|name| name == secret.env())))
-    });
-    Ok(LoadoutPreview {
-        station: None,
-        clearance,
-        exposed,
-        restrictions,
-        equipment,
-    })
+    ai6::equipment_for(
+        &snapshot.roster,
+        &snapshot.settings.loadouts,
+        registry,
+        &ai6::Equip {
+            operation: usage.operation.as_deref(),
+            agent: usage.agent.as_deref().unwrap_or_default(),
+            loadouts: &usage.loadouts,
+            charge: usage.kind == LoadoutUseKind::Charge,
+            exposed: exposed && usage.kind == LoadoutUseKind::Mission,
+            now,
+        },
+    )
 }

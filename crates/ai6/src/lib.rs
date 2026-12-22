@@ -202,6 +202,9 @@ pub use directorates::medical::watchdog::{
 pub use directorates::q::ephemeral::{
     MadeTheater, MadeTheaters, TheaterMaker, TheaterProvider, TheaterRequest,
 };
+pub use directorates::q::loadout_check::{
+    Equip, LoadoutAsk, LoadoutRefusal, check_loadouts, equipment_for,
+};
 pub use directorates::q::mcp_listing::{
     McpServerInfo, McpTool, McpToolsAnswer, McpToolsRequest, OverlayReport,
 };

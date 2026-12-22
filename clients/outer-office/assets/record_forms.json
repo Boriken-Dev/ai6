@@ -2155,6 +2155,16 @@
                 ],
                 "title": "Source to sweep",
                 "description": "The Source whose items each brief lists: those that changed since the last window that settled `done`, oldest first and bounded by `[registry.limits.sleepers] sweep_items`, with how many were left out. It is the name of a Source of the Operation, whose items its Reports hold; a schedule runs it, not an event (`on`)."
+              },
+              "loadouts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "format": "record:loadouts",
+                "title": "Loadouts",
+                "description": "The catalog loadouts (`[loadout.<id>]`) each brief asks for, in the order they combine; empty asks for none. They are checked as a person's assignment to a Mission is: the role must accept them, the catalog must declare and combine them, and the person who authorizes the order must be able to read them. A refusal is written on the window that would have fired, and editing the list withdraws the authorization, as editing the schedule does.",
+                "default": []
               }
             },
             "additionalProperties": false,

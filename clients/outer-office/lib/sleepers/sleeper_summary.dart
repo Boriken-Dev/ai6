@@ -78,6 +78,8 @@ class SleeperSummary {
     this.last,
     this.notFired,
     this.pinProblem,
+    this.loadouts = const [],
+    this.loadoutProblem,
     this.runNowWaiting = false,
   });
 
@@ -116,6 +118,13 @@ class SleeperSummary {
   /// refuses to authorize it meanwhile.
   final String? pinProblem;
 
+  /// The catalog loadouts each of its briefs asks for, in the order they combine.
+  final List<String> loadouts;
+
+  /// Why those loadouts are refused (its role does not accept one, the catalog does not hold it),
+  /// when they are; the gateway refuses to authorize or run it meanwhile.
+  final String? loadoutProblem;
+
   /// Whether a run now waits for the Run in flight to be superseded.
   final bool runNowWaiting;
 
@@ -140,6 +149,8 @@ class SleeperSummary {
     },
     notFired: json['not_fired'] as String?,
     pinProblem: json['pin_problem'] as String?,
+    loadouts: [...?(json['loadouts'] as List<dynamic>?)?.cast<String>()],
+    loadoutProblem: json['loadout_problem'] as String?,
     runNowWaiting: json['run_now_waiting'] as bool? ?? false,
   );
 

@@ -93,6 +93,8 @@
       },
       "not_fired": null,
       "pin_problem": null,
+      "loadouts": [],
+      "loadout_problem": null,
       "run_now_waiting": false,
       "route": {
         "page": "sleepers",
@@ -119,6 +121,8 @@
       "last": null,
       "not_fired": "disabled",
       "pin_problem": null,
+      "loadouts": [],
+      "loadout_problem": null,
       "run_now_waiting": true,
       "route": {
         "page": "sleepers",

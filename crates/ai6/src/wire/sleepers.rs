@@ -81,6 +81,14 @@ pub struct SleeperView {
     /// Why the Agent it is pinned to cannot take its briefs (retired, not posted to the
     /// Operation, or without its role), when that is so; authorizing it is refused meanwhile.
     pub pin_problem: Option<String>,
+    /// The catalog loadouts each brief asks for, in the order they combine; empty asks for none.
+    #[serde(default)]
+    pub loadouts: Vec<String>,
+    /// Why those loadouts are refused (the role does not accept one, the catalog does not hold
+    /// it, two conflict), when they are; authorizing it and running it now are refused
+    /// meanwhile, and a window that comes is skipped with this reason.
+    #[serde(default)]
+    pub loadout_problem: Option<String>,
     /// Whether a run now is waiting for the Run in flight to be superseded.
     pub run_now_waiting: bool,
 }

@@ -4159,47 +4159,75 @@ fn audit_page(asked: Option<usize>, pages: &ai6::UnexTimelineLimits) -> Option<u
     (limit != 0 && pages.max_audit_page.allows(limit)).then_some(limit)
 }
 
-/// Whether a person may ask for `loadouts` for a Mission asking `role`: they have to be ones the
-/// person may read (`config.read` on `config:loadout`), and a role that lists the loadouts it
-/// accepts refuses another, naming the role. The charge that assigns the Mission and the Station
-/// check again.
+/// Whether a person may ask for `loadouts` for a Mission of `operation` asking `role`: they have to
+/// be ones the person may read (`config.read` on `config:loadout`), and a role that lists the
+/// loadouts it accepts (the Operation's intake role when the request names none) refuses another,
+/// naming the role. It is the check a Sleeper's loadouts get ([`ai6::check_loadouts`]); here no
+/// catalog is judged, because the Station that claims the Mission is not known: the charge that
+/// assigns the Mission and that Station check again.
 async fn check_named_loadouts(
     gateway: &Gateway,
     person: &Person,
-    role: Option<&str>,
+    operation: &str,
+    (role, agent): (Option<&str>, Option<&str>),
     loadouts: &[String],
 ) -> Result<(), ApiError> {
-    if !resource_action_allowed(
+    let author_may_read = resource_action_allowed(
         gateway,
         person.clone(),
         "config:loadout".to_owned(),
         "config.read",
     )
-    .await?
-    {
-        return Err(ApiError::refused(
-            StatusCode::FORBIDDEN,
-            "naming a loadout needs config.read on config:loadout".to_owned(),
-        ));
-    }
-    let (Some(source), Some(role)) = (gateway.roster.clone(), role) else {
-        return Ok(());
+    .await?;
+    let (Some(source), Some(registry)) = (gateway.roster.clone(), gateway.registry.clone()) else {
+        return if author_may_read {
+            Ok(())
+        } else {
+            Err(forbidden_loadouts())
+        };
     };
-    let (role, loadouts) = (role.to_owned(), loadouts.to_vec());
-    let refusal = tokio::task::spawn_blocking(move || {
+    let (operation, role, agent, loadouts) = (
+        operation.to_owned(),
+        role.map(str::to_owned),
+        agent.map(str::to_owned),
+        loadouts.to_vec(),
+    );
+    let now = unix_timestamp()?;
+    tokio::task::spawn_blocking(move || {
         let snapshot = source.load("").map_err(|_| ApiError::internal())?;
-        Ok::<_, ApiError>(snapshot.roster.role(&role).ok().and_then(|held| {
-            loadouts.iter().find_map(|loadout| {
-                (!held.accepts_loadout(loadout))
-                    .then(|| format!("role {:?} does not accept the loadout {loadout:?}", held.id))
-            })
-        }))
+        ai6::check_loadouts(
+            &snapshot.roster,
+            None,
+            registry.as_ref(),
+            &ai6::LoadoutAsk {
+                operation: &operation,
+                role: role.as_deref(),
+                agent: agent.as_deref(),
+                loadouts: &loadouts,
+                exposed: false,
+                author_may_read,
+                now,
+            },
+        )
+        .map(drop)
+        .map_err(refusal_error)
     })
     .await
-    .map_err(|_| ApiError::internal())??;
+    .map_err(|_| ApiError::internal())?
+}
+
+fn forbidden_loadouts() -> ApiError {
+    refusal_error(ai6::LoadoutRefusal::Unreadable)
+}
+
+/// The answer to a refused assignment of loadouts: 403 for one the person may not read, 400 for
+/// the rest.
+fn refusal_error(refusal: ai6::LoadoutRefusal) -> ApiError {
     match refusal {
-        Some(reason) => Err(ApiError::invalid(reason)),
-        None => Ok(()),
+        ai6::LoadoutRefusal::Unreadable => {
+            ApiError::refused(StatusCode::FORBIDDEN, refusal.to_string())
+        }
+        other => ApiError::invalid(other.to_string()),
     }
 }
 
@@ -4257,7 +4285,8 @@ async fn create_user_mission(
         check_named_loadouts(
             &gateway,
             &person,
-            request.role.as_deref(),
+            operation_id.as_str(),
+            (request.role.as_deref(), request.agent_id.as_deref()),
             &request.loadouts,
         )
         .await?;

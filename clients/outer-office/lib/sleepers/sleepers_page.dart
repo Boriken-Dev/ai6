@@ -447,6 +447,18 @@ class _SleepersPageState extends State<SleepersPage> {
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: tokens.warning),
           ),
+        if (sleeper.loadouts.isNotEmpty)
+          Text(
+            'Loadouts: ${sleeper.loadouts.join(', ')}',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: tokens.muted),
+          ),
+        if (sleeper.loadoutProblem case final problem?)
+          Text(
+            'Its loadouts cannot be given: $problem',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: tokens.warning),
+          ),
         if (may)
           Wrap(
             spacing: 4,

@@ -2445,6 +2445,7 @@ async fn scheduler_loop(base: DaemonState) {
     while !base.stopping.load(Ordering::Acquire) {
         let state = base.current();
         desk.set_limits(state.station.limits().sources.clone());
+        desk.set_catalog(state.station.credentials.shared_catalog());
         // Registry calls block on files or a database: they run on the blocking pool, so a
         // slow Registry never stalls the async workers that serve Runs.
         let check_in = Instant::now() >= next_station_check_in;

@@ -217,6 +217,7 @@ async fn her_sleepers_tool_lists_what_recurs_with_its_link_and_a_viewer_reads_on
             resume: false,
             on: None,
             sweep: None,
+            loadouts: Vec::new(),
         },
     );
     let roster = Roster::builder().operation(operation).build().unwrap();

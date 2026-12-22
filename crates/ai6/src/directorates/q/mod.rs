@@ -10,6 +10,7 @@ mod secrets;
 pub mod ephemeral;
 pub mod host;
 pub mod inline_seal;
+pub mod loadout_check;
 #[cfg(feature = "daemon")]
 pub(crate) mod loadout_migration;
 #[cfg(feature = "daemon")]

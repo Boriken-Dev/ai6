@@ -20,6 +20,7 @@ use crate::directorates::m::charges::ChargeScope;
 use crate::directorates::m::cover::Disclosure;
 use crate::directorates::m::intake::SourceIntake;
 use crate::directorates::m::roster::{Operation, Roster};
+use crate::directorates::q::LoadoutCatalog;
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::cables::{CablePrincipal, CableRelay};
 use crate::directorates::registry::mission_issues::{
@@ -353,6 +354,9 @@ pub(crate) struct EventOrder<'a> {
     /// The Operation's sources whose items it hears: those its `on` names by instance name or
     /// provider ID.
     pub sources: Vec<String>,
+    /// Why the loadouts it asks for are refused, when they are; an event that would fire it is
+    /// skipped with this reason on the timeline.
+    pub problem: Option<String>,
 }
 
 /// The Sleepers of `operation` that wait for an event, with the sources among `setups` each
@@ -377,9 +381,32 @@ pub(crate) fn event_orders<'a>(
                 pause_lane: operation.green_ink.pause_lane(),
                 event: trigger.event,
                 sources,
+                problem: None,
             })
         })
         .collect()
+}
+
+/// [`event_orders`], each with the reason its loadouts are refused when they are, by the check a
+/// person's assignment of them to a Mission gets. The approval names whoever read the loadouts
+/// when it was given, and the gateway refuses it to a person who may not, so the Station takes
+/// them as read.
+pub(crate) fn checked_event_orders<'a>(
+    operation: &'a crate::directorates::m::roster::Operation,
+    setups: &[&SourceSetup],
+    (roster, catalog): (&Roster, &LoadoutCatalog),
+    (registry, now): (&dyn RegistryBackend, i64),
+) -> Vec<EventOrder<'a>> {
+    let mut orders = event_orders(operation, setups);
+    for order in &mut orders {
+        order.problem = order.sleeper.loadout_problem(
+            (&operation.id, order.name),
+            (roster, Some(catalog)),
+            registry,
+            (true, now),
+        );
+    }
+    orders
 }
 
 /// Offers an item that reports `event` to the Sleepers waiting for it, and says whether any
@@ -445,6 +472,10 @@ fn fire_event_sleepers(
                 order.name,
                 item.id
             );
+            tell("skipped", Some(why));
+            continue;
+        }
+        if let Some(why) = &order.problem {
             tell("skipped", Some(why));
             continue;
         }
@@ -1924,9 +1955,28 @@ impl Order<'_> {
 /// Returns how many briefs were queued. A sleeper with no approval of its current definition does
 /// not fire and is named once in `warned`; an approval that an edit left behind keeps its windows
 /// on the record, and the approval given again may fire the latest of them late.
+#[cfg(test)]
 pub(crate) fn fire_due_sleepers(
     registry: &dyn RegistryBackend,
     roster: &Roster,
+    station: &str,
+    now: i64,
+    warned: &mut BTreeSet<String>,
+) -> usize {
+    fire_due_sleepers_with(
+        registry,
+        (roster, &LoadoutCatalog::default()),
+        station,
+        now,
+        warned,
+    )
+}
+
+/// [`fire_due_sleepers`] for a Station that holds `catalog`, which the loadouts a sleeper asks
+/// for are checked against, as a person's assignment of them to a Mission is.
+pub(crate) fn fire_due_sleepers_with(
+    registry: &dyn RegistryBackend,
+    (roster, catalog): (&Roster, &LoadoutCatalog),
     station: &str,
     now: i64,
     warned: &mut BTreeSet<String>,
@@ -1989,7 +2039,18 @@ pub(crate) fn fire_due_sleepers(
                 NOT_AUTHORIZED
             };
             let missed = latest > mark.window && order.pass_windows(&mut mark, latest, gap);
-            let pin = unplaceable_pin(roster, &operation.id, sleeper, now);
+            // The approval names whoever read the loadouts when it was given: the gateway
+            // refuses it to a person who may not. The Station takes it as read: the gateway's
+            // own chiefs, an authorizer plugin and a person's present groups are not in the
+            // Registry, so an answer from here could refuse someone who may.
+            let pin = unplaceable_pin(roster, &operation.id, sleeper, now).or_else(|| {
+                sleeper.loadout_problem(
+                    (&operation.id, name),
+                    (roster, Some(catalog)),
+                    registry,
+                    (true, now),
+                )
+            });
             if authorized {
                 match sleeper.due_window(now, mark.since, limits) {
                     Some(_) if paused.is_some() => {
@@ -2532,6 +2593,8 @@ pub(crate) struct SourceDesk {
     limits: RwLock<Arc<SourceLimits>>,
     /// How a charge is told of an item; without it, items wait for a person.
     cables: Option<Arc<CableRelay>>,
+    /// The loadouts this Station declares, which a sleeper's loadouts are checked against.
+    catalog: RwLock<Arc<LoadoutCatalog>>,
 }
 
 impl SourceDesk {
@@ -2541,6 +2604,21 @@ impl SourceDesk {
             .limits
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Arc::new(limits);
+    }
+
+    /// Checks the loadouts of sleepers against `catalog` from the next beat.
+    pub(crate) fn set_catalog(&self, catalog: Option<Arc<LoadoutCatalog>>) {
+        *self
+            .catalog
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = catalog.unwrap_or_default();
+    }
+
+    fn catalog(&self) -> Arc<LoadoutCatalog> {
+        self.catalog
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     #[cfg(test)]
@@ -2561,6 +2639,7 @@ impl SourceDesk {
             station: station.into(),
             limits: RwLock::new(Arc::new(limits)),
             cables: None,
+            catalog: RwLock::default(),
             board: Arc::default(),
             busy: AtomicBool::new(false),
             due: Mutex::new(BTreeMap::new()),
@@ -2737,7 +2816,12 @@ impl SourceDesk {
                 .collect();
             let notify = self.notify_for(roster, operation);
             let polled: Vec<&SourceSetup> = setups.iter().flatten().collect();
-            let orders = event_orders(operation, &polled);
+            let orders = checked_event_orders(
+                operation,
+                &polled,
+                (roster, &self.catalog()),
+                (registry, unix_seconds()),
+            );
             let intake = Intake {
                 mode: operation.intake,
                 notify: notify.as_deref(),
@@ -2962,7 +3046,13 @@ impl SourceDesk {
             })
             .unwrap_or(false);
         if sleepers_due && let Ok(mut warned) = self.warned.lock() {
-            fire_due_sleepers(registry, roster, &self.station, unix_seconds(), &mut warned);
+            fire_due_sleepers_with(
+                registry,
+                (roster, &self.catalog()),
+                &self.station,
+                unix_seconds(),
+                &mut warned,
+            );
         }
     }
 }
@@ -3934,6 +4024,102 @@ title = \"Update dependencies\"
                 && told.contains("it holds: review"),
             "{told}"
         );
+    }
+
+    #[test]
+    fn a_sleeper_whose_loadout_the_role_refuses_says_so_on_the_window() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("operations.toml"),
+            "[operation.G]\nclearance = \"field\"\n\
+             [operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\ntitle = \"Update dependencies\"\n\
+             agent = \"007\"\nrole = \"intake\"\nprompt = \"Go.\"\nloadouts = [\"wide\"]\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("agents.toml"),
+            "[role.intake]\npurpose = \"Take in.\"\npolicy = \"Report.\"\nloadouts = [\"read-only\"]\n\
+             [agent.007]\nhandler = \"mock-agent\"\nroles = [\"intake\"]\n",
+        )
+        .unwrap();
+        let roster = Roster::read_dir(dir.path()).unwrap();
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.read-only]\nenv = { A = \"1\" }\n[loadout.wide]\nenv = { B = \"1\" }\n",
+        )
+        .unwrap();
+        let sleeper = roster.operation("G").unwrap().sleepers["deps"].clone();
+        let state = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(state.path());
+        let mut warned = BTreeSet::new();
+        let window = sleeper.due_window(NOW, 0, &Default::default()).unwrap();
+        registry
+            .authorize_sleeper("G", "deps", &sleeper, "operator", window - 60)
+            .unwrap();
+        for tick in [NOW, NOW + 60] {
+            assert_eq!(
+                fire_due_sleepers_with(
+                    &registry,
+                    (&roster, &catalog),
+                    "station-a",
+                    tick,
+                    &mut warned
+                ),
+                0
+            );
+        }
+        assert!(registry.list_new().unwrap().is_empty(), "nothing queued");
+        let skipped: Vec<_> = registry
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "sleeper" && event.action == "skipped")
+            .collect();
+        assert_eq!(skipped.len(), 1, "told once");
+        assert_eq!(
+            skipped[0].detail[TimelineDetailKey::Why],
+            "its loadouts are refused: role \"intake\" does not accept the loadout \"wide\""
+        );
+
+        // The same order naming what the role accepts is no refusal, and fires.
+        let accepted = Sleeper {
+            loadouts: vec!["read-only".to_owned()],
+            ..sleeper.clone()
+        };
+        assert_eq!(
+            accepted.loadout_problem(
+                ("G", "deps"),
+                (&roster, Some(&catalog)),
+                &registry,
+                (true, NOW)
+            ),
+            None
+        );
+        // A loadout nothing declares is refused too, by the catalog.
+        let undeclared = Sleeper {
+            loadouts: vec!["absent".to_owned()],
+            role: None,
+            ..sleeper.clone()
+        };
+        let problem = undeclared
+            .loadout_problem(
+                ("G", "deps"),
+                (&roster, Some(&catalog)),
+                &registry,
+                (true, NOW),
+            )
+            .unwrap();
+        assert!(problem.contains("absent"), "{problem}");
+        // And one whose author may not read the loadouts.
+        let unread = accepted
+            .loadout_problem(
+                ("G", "deps"),
+                (&roster, Some(&catalog)),
+                &registry,
+                (false, NOW),
+            )
+            .unwrap();
+        assert!(unread.contains("config.read"), "{unread}");
     }
 
     #[test]

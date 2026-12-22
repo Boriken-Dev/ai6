@@ -1558,7 +1558,7 @@ pub trait BriefStore {
     fn requeue_failed(&self, key: &str, queued: &dyn Fn(&Brief) -> Brief) -> io::Result<Reentry>;
 
     /// Replaces the queued, unclaimed brief of the Mission `entry` names with `brief` when `brief`
-    /// asks for another Agent, role, Station list or priority. The Mission keeps its UID and its
+    /// asks for another Agent, role, Station list, priority or list of loadouts. The Mission keeps its UID and its
     /// handle. Returns whether the brief was replaced: `false` for a brief in any other state (a
     /// claimed one keeps its run), one that already asks for the same, or no Mission.
     ///
@@ -5092,12 +5092,14 @@ pub(super) fn invalid_data(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-/// Whether `new` asks for another Agent, role, Station list or priority than `filed` does.
+/// Whether `new` asks for another Agent, role, Station list, priority or list of loadouts than
+/// `filed` does.
 pub(super) fn asks_differently(filed: &Brief, new: &Brief) -> bool {
     filed.agent != new.agent
         || filed.role != new.role
         || filed.stations != new.stations
         || filed.priority != new.priority
+        || filed.data.loadouts != new.data.loadouts
 }
 
 #[cfg(test)]

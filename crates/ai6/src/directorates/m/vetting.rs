@@ -1757,6 +1757,7 @@ mod tests {
             resume: false,
             on: None,
             sweep: None,
+            loadouts: Vec::new(),
         };
         let window = |name: &str, at: i64| {
             let mut brief = sleeper_brief("G", name, &nightly, at);
@@ -1815,6 +1816,7 @@ mod tests {
             resume: false,
             on: None,
             sweep: None,
+            loadouts: Vec::new(),
         };
         let window = |agent: &str, at: i64| {
             let mut brief = sleeper_brief("G", "deps", &standing(agent), at);

@@ -708,6 +708,67 @@ mod tests {
         assert_ne!(revision("read-only"), revision("review-tools"));
     }
 
+    /// 2026-10-25T03:00:00Z, a window of the `0 3 * * *` Sleeper below.
+    const WINDOW: i64 = 1_792_897_200;
+
+    #[tokio::test]
+    async fn a_sleepers_loadouts_reach_its_run() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = super::super::tests::test_state(
+            root.path(),
+            "[operation.G.sleepers.deps]\nschedule = \"0 3 * * *\"\ntitle = \"Deps\"\n\
+             prompt = \"Update.\"\nagent = \"007\"\nrole = \"writer\"\n\
+             loadouts = [\"review-tools\", \"read-only\"]\n",
+            AGENTS,
+        );
+        state.missions = Default::default();
+        super::super::publish_station_check_in(&state);
+        let catalog = crate::directorates::q::LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            CATALOG,
+        )
+        .unwrap();
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(catalog.clone())
+            .build();
+        let sleeper = state.roster.operation("G").unwrap().sleepers["deps"].clone();
+        assert_eq!(sleeper.loadouts, ["review-tools", "read-only"]);
+        state
+            .intake
+            .authorize_sleeper("G", "deps", &sleeper, "operator", WINDOW - 86_400)
+            .unwrap();
+        let fired = crate::station::sources::fire_due_sleepers_with(
+            state.intake.as_ref(),
+            (&state.roster, &catalog),
+            "test",
+            WINDOW + 60,
+            &mut Default::default(),
+        );
+        assert_eq!(fired, 1, "the window fires: its loadouts are acceptable");
+        let key = state.intake.list_new().unwrap().remove(0).key();
+        schedule_intake_once(&state);
+        assert_eq!(
+            super::super::tests::mission_state(&state, &key).loadouts,
+            ["review-tools", "read-only"],
+            "the Mission is given the Sleeper's loadouts, in order"
+        );
+        schedule_queued_once(&state).await;
+        wait_for_verifying(&state, &key).await;
+        let revision = |id: &str| catalog.revision(catalog.entry(id).unwrap()).unwrap();
+        let run = state.intake.latest_run(&key).unwrap().unwrap();
+        assert_eq!(
+            run.loadouts,
+            [
+                RanLoadout::new("review-tools", revision("review-tools")),
+                RanLoadout::new("read-only", revision("read-only")),
+            ],
+            "the Run says which entries, at which revisions, it was handed"
+        );
+    }
+
     #[tokio::test]
     async fn a_choice_that_differs_from_the_request_is_written_on_the_timeline() {
         let root = tempfile::tempdir().unwrap();

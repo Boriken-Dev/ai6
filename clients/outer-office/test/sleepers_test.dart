@@ -18,6 +18,8 @@ Map<String, Object?> sleeper(
   Map<String, Object?>? last,
   double? next = 1_900_000_000,
   String? pinProblem,
+  List<String> loadouts = const [],
+  String? loadoutProblem,
 }) => {
   'name': name,
   'title': 'Title of $name',
@@ -36,6 +38,8 @@ Map<String, Object?> sleeper(
   'last': last,
   'not_fired': null,
   'pin_problem': pinProblem,
+  'loadouts': loadouts,
+  'loadout_problem': loadoutProblem,
   'run_now_waiting': false,
 };
 
@@ -270,6 +274,39 @@ void main() {
       problem,
     );
     expect(SleeperSummary.fromJson({'name': 'x'}).pinProblem, isNull);
+  });
+
+  testWidgets('a Sleeper names its loadouts and says when they are refused', (
+    tester,
+  ) async {
+    const problem =
+        'its loadouts are refused: role "maintenance" does not accept the loadout "wide"';
+    final board = await signedIn(
+      <Uri>[],
+      sleepers: [
+        sleeper(
+          'equipped',
+          loadouts: ['review-tools', 'wide'],
+          loadoutProblem: problem,
+        ),
+        sleeper('plain'),
+      ],
+    );
+    addTearDown(board.dispose);
+    await open(tester, board);
+
+    expect(find.text('Loadouts: review-tools, wide'), findsOneWidget);
+    expect(find.text('Its loadouts cannot be given: $problem'), findsOneWidget);
+    expect(find.textContaining('Loadouts:'), findsOneWidget);
+    final read = SleeperSummary.fromJson({
+      'name': 'x',
+      'loadouts': ['a', 'b'],
+      'loadout_problem': problem,
+    });
+    expect(read.loadouts, ['a', 'b']);
+    expect(read.loadoutProblem, problem);
+    expect(SleeperSummary.fromJson({'name': 'x'}).loadouts, isEmpty);
+    expect(SleeperSummary.fromJson({'name': 'x'}).loadoutProblem, isNull);
   });
 
   testWidgets('Authorize shows the 422 reason the gateway refused with', (

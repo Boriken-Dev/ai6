@@ -1945,6 +1945,7 @@ mod tests {
             resume: false,
             on: None,
             sweep: None,
+            loadouts: Vec::new(),
         };
         let mut placed = Vec::new();
         for window in [1_792_897_200, 1_792_983_600] {

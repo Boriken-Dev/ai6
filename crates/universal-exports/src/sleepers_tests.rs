@@ -23,6 +23,7 @@ fn nightly() -> Sleeper {
         resume: false,
         on: None,
         sweep: None,
+        loadouts: Vec::new(),
     }
 }
 
@@ -377,4 +378,162 @@ async fn run_now_on_a_standing_sleeper_with_a_run_in_flight_is_refused_unless_it
             .iter()
             .any(|record| record.action == "sleeper.fire" && record.target.contains("supersede"))
     );
+}
+
+/// The access rules that let the operator of `ROLES` also read the loadout catalog.
+const LOADOUT_READER: &str = r#"
+    [role.loadout-reader]
+    actions = ["config.read"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:loadout"
+    role = "loadout-reader"
+"#;
+
+/// Agent `007` holds the role `intake`, which accepts only the loadout `read-only`; `deps` asks
+/// for `loadouts`.
+fn equipped_roster(loadouts: &[&str]) -> Roster {
+    let mut operation = Operation::new("G");
+    operation.roster = vec!["007".to_owned()];
+    operation.sleepers.insert(
+        "deps".to_owned(),
+        Sleeper {
+            agent: Some("007".to_owned()),
+            role: Some("intake".to_owned()),
+            loadouts: loadouts.iter().map(|name| (*name).to_owned()).collect(),
+            ..nightly()
+        },
+    );
+    let mut agent = ai6::Agent::new("007");
+    agent.roles = vec!["intake".to_owned()];
+    Roster::builder()
+        .operation(operation)
+        .agent(agent)
+        .role(
+            ai6::AgentRole::new("intake", "Take in.", "Report.")
+                .loadouts(Some(vec!["read-only".to_owned()])),
+        )
+        .build()
+        .unwrap()
+}
+
+fn declared() -> ai6::Settings {
+    let mut settings = ai6::Settings::default();
+    settings.loadouts = ai6::LoadoutCatalog::from_text(
+        ai6::bootstrap::format::Format::Toml,
+        "[loadout.read-only]\nenv = { A = \"1\" }\n[loadout.wide]\nenv = { B = \"1\" }\n",
+    )
+    .unwrap();
+    settings
+}
+
+#[tokio::test]
+async fn a_sleeper_whose_loadouts_the_role_refuses_is_neither_authorized_nor_run_and_says_why() {
+    let source = Arc::new(MemoryProvider::new(equipped_roster(&["wide"])).settings(declared()));
+    let served = served_with_roster(
+        &format!("{}{LOADOUT_READER}", crate::controls::tests::ROLES),
+        Some(source.clone()),
+    )
+    .await;
+    let fixture = Fixture { served, source };
+    let listed = fixture.list().await;
+    assert_eq!(listed["loadouts"], json!(["wide"]));
+    assert_eq!(
+        listed["loadout_problem"],
+        "its loadouts are refused: role \"intake\" does not accept the loadout \"wide\"",
+        "{listed}"
+    );
+
+    let (status, body) = fixture.post("G/sleepers/deps/authorize", json!({})).await;
+    assert_eq!(status, 422, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("sleeper deps its loadouts are refused: role \"intake\""),
+        "{body}"
+    );
+    assert!(
+        fixture
+            .served
+            .registry
+            .sleeper_authorization("G", "deps")
+            .unwrap()
+            .is_none(),
+        "nothing was stored"
+    );
+    let (status, body) = fixture.post("G/sleepers/deps/fire", json!({})).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("was not run: its loadouts are refused"),
+        "{body}"
+    );
+
+    // Naming what the role accepts, and the catalog declares, the same route approves it, and
+    // the approval is what the loadouts are part of.
+    fixture.source.replace(equipped_roster(&["read-only"]));
+    let listed = fixture.list().await;
+    assert!(listed["loadout_problem"].is_null(), "{listed}");
+    assert_eq!(
+        fixture.post("G/sleepers/deps/authorize", json!({})).await.0,
+        200
+    );
+    fixture
+        .source
+        .replace(equipped_roster(&["read-only", "wide"]));
+    assert_eq!(fixture.list().await["authorization"], "changed");
+}
+
+#[tokio::test]
+async fn a_person_who_may_not_read_the_loadouts_cannot_authorize_a_sleeper_that_names_them() {
+    let source =
+        Arc::new(MemoryProvider::new(equipped_roster(&["read-only"])).settings(declared()));
+    // `ROLES` alone gives the operator no `config.read` on the catalog.
+    let served = served_with_roster(crate::controls::tests::ROLES, Some(source.clone())).await;
+    let fixture = Fixture { served, source };
+    assert!(
+        fixture.list().await["loadout_problem"].is_null(),
+        "the order itself is acceptable"
+    );
+    let (status, body) = fixture.post("G/sleepers/deps/authorize", json!({})).await;
+    assert_eq!(status, 422, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("config:loadout"),
+        "{body}"
+    );
+    let approval = || {
+        fixture
+            .served
+            .registry
+            .sleeper_authorization("G", "deps")
+            .unwrap()
+    };
+    assert!(approval().is_none());
+
+    // Approved while they could read it, and the right taken away since: the person can neither
+    // run it now nor give the approval again.
+    let sleeper = equipped_roster(&["read-only"])
+        .operation("G")
+        .unwrap()
+        .sleepers["deps"]
+        .clone();
+    fixture
+        .served
+        .registry
+        .authorize_sleeper("G", "deps", &sleeper, "operator-007", 1)
+        .unwrap();
+    let (status, body) = fixture.post("G/sleepers/deps/fire", json!({})).await;
+    assert_eq!(status, 409, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("config:loadout"),
+        "{body}"
+    );
+    assert!(fixture.served.registry.list_new().unwrap().is_empty());
+    let (status, body) = fixture.post("G/sleepers/deps/authorize", json!({})).await;
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(approval().unwrap().at, 1, "the approval was not renewed");
 }
