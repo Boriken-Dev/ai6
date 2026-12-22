@@ -21,16 +21,13 @@ pub(super) const NAMES: [&str; 4] = [
     "mission_products",
 ];
 
-/// How many Missions `missions_in` lists when it is not asked for a number.
-const DEFAULT_LIMIT: usize = 50;
-
 #[derive(Deserialize, JsonSchema)]
 struct MissionsInArgs {
     /// An Operation to list, from `compartments`.
     operation: Option<String>,
     /// A compartment whose Operations and Missions to list.
     compartment: Option<String>,
-    /// The most Missions to return; 50 unless asked.
+    /// The most Missions to return; the Station's `[oversight] missions_page` unless asked, and at most its `max_page`.
     limit: Option<usize>,
 }
 
@@ -111,7 +108,7 @@ impl CableTools {
                 reader,
                 args.operation.as_deref(),
                 args.compartment.as_deref(),
-                args.limit.unwrap_or(DEFAULT_LIMIT),
+                args.limit,
             )
         })
         .await

@@ -117,6 +117,41 @@ fn desk(state: &DaemonState) -> CompartmentDesk {
     CompartmentDesk::new(state.clone())
 }
 
+/// A listing that names no number gives `[oversight] missions_page` Missions (50 unless set), and a
+/// number past `max_page` is refused with the bound named.
+#[test]
+fn a_listing_is_held_to_the_oversight_page_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let mut state = station(root.path());
+    for number in 1..=3 {
+        filed(&state, &format!("B-{number}"), "B", true);
+    }
+    grant(
+        root.path(),
+        "KESTREL",
+        &["mission.status"],
+        "operation = \"B\"",
+        "operation:G",
+    );
+    let reader = reader("007");
+    let listed = |state: &DaemonState, asked: Option<usize>| {
+        desk(state)
+            .missions_in(&reader, Some("B"), None, asked)
+            .map(|answer| to_json(&answer)["missions"].as_array().unwrap().len())
+    };
+    let shipped = state.station.limits().oversight.clone();
+    assert_eq!(shipped.missions_page, 50, "today's default");
+    assert_eq!(listed(&state, None), Ok(3));
+    let mut limits = state.station.limits().clone();
+    limits.oversight.missions_page = 2;
+    limits.oversight.max_page = crate::bounds::Limit::at(3);
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    assert_eq!(listed(&state, None), Ok(2), "the setting is the page");
+    assert_eq!(listed(&state, Some(3)), Ok(3));
+    let refused = listed(&state, Some(4)).unwrap_err();
+    assert!(refused.contains("1 to 3"), "{refused}");
+}
+
 #[test]
 fn a_status_read_lists_exactly_the_status_fields_and_does_not_expose() {
     let root = tempfile::tempdir().unwrap();
@@ -132,7 +167,7 @@ fn a_status_read_lists_exactly_the_status_fields_and_does_not_expose() {
     );
     let reader = reader("007");
     let answer = desk(&state)
-        .missions_in(&reader, Some("B"), None, 50)
+        .missions_in(&reader, Some("B"), None, Some(50))
         .unwrap();
     let answer = to_json(&answer);
     let missions = answer["missions"].as_array().unwrap();
@@ -165,7 +200,7 @@ fn a_status_read_lists_exactly_the_status_fields_and_does_not_expose() {
     assert!(!text.contains("station-secret"), "{text}");
     assert!(!reader.exposure.is_exposed());
     let by_name = desk(&state)
-        .missions_in(&reader, None, Some("KESTREL"), 50)
+        .missions_in(&reader, None, Some("KESTREL"), Some(50))
         .unwrap();
     let by_name = to_json(&by_name);
     assert_eq!(by_name["missions"].as_array().unwrap().len(), 1);
@@ -175,7 +210,7 @@ fn a_status_read_lists_exactly_the_status_fields_and_does_not_expose() {
         assert_eq!(
             to_json(
                 &desk(&state)
-                    .missions_in(&reader, Some(other), None, 50)
+                    .missions_in(&reader, Some(other), None, Some(50))
                     .unwrap()
             ),
             json!({"missions": []}),
@@ -185,7 +220,7 @@ fn a_status_read_lists_exactly_the_status_fields_and_does_not_expose() {
     assert_eq!(
         to_json(
             &desk(&state)
-                .missions_in(&reader, None, Some("NOT-HELD"), 50)
+                .missions_in(&reader, None, Some("NOT-HELD"), Some(50))
                 .unwrap()
         ),
         json!({"missions": []})
@@ -435,7 +470,8 @@ fn each_allowed_call_leaves_one_record_naming_the_compartment() {
     );
     let reader = reader("007");
     let desk = desk(&state);
-    desk.missions_in(&reader, Some("B"), None, 50).unwrap();
+    desk.missions_in(&reader, Some("B"), None, Some(50))
+        .unwrap();
     desk.mission_brief(&reader, "B-1").unwrap();
     desk.mission_products(&reader, "B-1").unwrap();
     let mut records = audits(&state);
@@ -512,7 +548,7 @@ fn a_failing_audit_log_refuses_the_read() {
     );
     assert_eq!(
         desk(&state)
-            .missions_in(&reader, Some("B"), None, 50)
+            .missions_in(&reader, Some("B"), None, Some(50))
             .unwrap_err(),
         UNAVAILABLE
     );
@@ -1109,7 +1145,7 @@ fn the_replies_are_fixed_text() {
         ),
         (
             "missions_in",
-            desk.missions_in(&reader, Some("B"), None, 50)
+            desk.missions_in(&reader, Some("B"), None, Some(50))
                 .map(|a| canonical(&a)),
         ),
         (

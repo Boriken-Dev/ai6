@@ -193,9 +193,10 @@ impl CompartmentDesk {
         reader: &Reader,
         operation: Option<&str>,
         compartment: Option<&str>,
-        limit: usize,
+        limit: Option<usize>,
     ) -> Result<MissionsReply, String> {
         let (state, compiled, principal) = self.now(reader)?;
+        let limit = page_of(&state, limit)?;
         let action = CompartmentAction::MissionStatus;
         let (candidates, resource) = match (operation, compartment) {
             (Some(operation), None) => (
@@ -402,6 +403,17 @@ fn allowed<'a>(
             .then_some(id),
         None => compiled.field_allows(principal, action, &resource),
     }
+}
+
+/// How many Missions a listing gives: the `limit` asked for, else `[oversight] missions_page`; a number
+/// past `[oversight] max_page`, or 0, is refused with the bound named.
+fn page_of(state: &DaemonState, asked: Option<usize>) -> Result<usize, String> {
+    let limits = &state.station.limits().oversight;
+    let page = asked.unwrap_or_else(|| usize::try_from(limits.missions_page).unwrap_or(usize::MAX));
+    if page == 0 || !limits.max_page.allows(page) {
+        return Err(format!("a page is 1 to {} items", limits.max_page));
+    }
+    Ok(page)
 }
 
 /// A brief's Mission ID, which is its key.
