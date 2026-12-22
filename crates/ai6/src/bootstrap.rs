@@ -119,8 +119,10 @@ pub const PAGES_KEY_FILE: &str = ".key";
 pub struct GatewayKey {
     /// The secret that holds the key.
     pub reference: SecretRef,
-    /// Whether the configuration names it. The gateway makes no key at start: it stops at one it
-    /// cannot find, named or not, and `universal-exports config make-keys` makes a named one.
+    /// Whether the configuration names it. Beyond loopback the gateway makes no key at start: it
+    /// stops at one it cannot find, named or not, and `universal-exports config make-keys` makes a
+    /// named one. A gateway on loopback with no `[unex] station_token` makes each one it does not
+    /// find, for its owner alone.
     pub named: bool,
 }
 
@@ -763,8 +765,9 @@ pub struct UnexSettings {
     /// text of a PKCS#8 key), a reference to the secret that holds it. Gateways that serve the
     /// agent link behind one address must share it, or each relay must pin the gateway it dials.
     /// Default: the `file` provider's `moneypenny/agent-link-identity` in the gateway's state
-    /// directory. A key neither named here nor present there stops the start; a named one its
-    /// provider does not hold stops it too, until `universal-exports config make-keys` makes it.
+    /// directory. Beyond loopback, a key neither named here nor present there stops the start, and
+    /// so does a named one its provider does not hold, until `universal-exports config make-keys`
+    /// makes it; a gateway on loopback with no `station_token` makes it, for its owner alone.
     #[schema(title = "The gateway's key for agent links", sensitive)]
     pub agent_link_identity: Option<SecretRef>,
     /// The key file every gateway sharing a Registry seals what it mails with, so the database
@@ -775,16 +778,18 @@ pub struct UnexSettings {
     pub relay_key: Option<PathBuf>,
     /// The Noise key used on browser links (the PEM text of a PKCS#8 key), a reference to the
     /// secret that holds it. Replicas behind one origin share this key. Default: the `file`
-    /// provider's `browser-link-identity` in the gateway's state directory. A key neither named
-    /// here nor present there stops the start; a named one its provider does not hold stops it too,
-    /// until `universal-exports config make-keys` makes it.
+    /// provider's `browser-link-identity` in the gateway's state directory. Beyond loopback, a key
+    /// neither named here nor present there stops the start, and so does a named one its provider
+    /// does not hold, until `universal-exports config make-keys` makes it; a gateway on loopback
+    /// with no `station_token` makes it, for its owner alone.
     #[schema(title = "The gateway's key for browser links", sensitive)]
     pub browser_link_identity: Option<SecretRef>,
     /// The key that signs page cookies and view tokens (32 random bytes, written as base64), a
     /// reference to the secret that holds it. Gateways serving one set of pages share it. Default:
-    /// the 32 bytes of the file `.key` in the pages directory. A key neither named here nor present
-    /// there stops the start; a named one its provider does not hold stops it too, until
-    /// `universal-exports config make-keys` makes it.
+    /// the 32 bytes of the file `.key` in the pages directory. Beyond loopback, a key neither named
+    /// here nor present there stops the start, and so does a named one its provider does not hold,
+    /// until `universal-exports config make-keys` makes it; a gateway on loopback with no
+    /// `station_token` makes it, for its owner alone.
     #[schema(title = "The key for page cookies and view tokens", sensitive)]
     pub pages_key: Option<SecretRef>,
     /// Offer WebTransport for browser links. Default: false, with links on WebSocket.
@@ -835,9 +840,10 @@ pub struct LiaisonSettings {
     pub listen: Option<SocketAddr>,
     /// The key the gateway proves itself with to peers (Noise, the PEM text of a PKCS#8 key), a
     /// reference to the secret that holds it. Default: the `file` provider's `liaison/identity` in
-    /// the gateway's state directory. A key neither named here nor present there stops the start; a
-    /// named one its provider does not hold stops it too, until `universal-exports config
-    /// make-keys` makes it.
+    /// the gateway's state directory. Beyond loopback, a key neither named here nor present there
+    /// stops the start, and so does a named one its provider does not hold, until
+    /// `universal-exports config make-keys` makes it; a gateway on loopback with no
+    /// `[unex] station_token` makes it, for its owner alone.
     #[schema(title = "The gateway's link key", sensitive)]
     pub identity: Option<SecretRef>,
     /// Seconds between looks at the Registry: while an operation waits for a reply, and for
