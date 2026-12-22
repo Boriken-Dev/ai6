@@ -590,6 +590,7 @@ Headquarters Station sends the post using the Source's tracker identity.
 | --- | --- |
 | `issues` | Lists the Mission's links: relation, whether the Agent may write, the title (untrusted), the last status and whether a question is open |
 | `issue_read` | One issue's title and body as last read, and the recent comments from people allowed to answer for it, each fenced as untrusted data; reading exposes the Run |
+| `repo_ref` | What one ref of the Run's own Operation's repository points at: `ref` is a branch, a tag or `pull/N` or `merge-requests/N`, never a URL, remote or path; `expect` is an object ID to compare with. Answers `object_id`, `observed_at` and, with `expect`, `matches`; what it cannot read or find is `refused` with the reason |
 | `issue_comment` | Comments. `queued` (the Station sends it), `pending` (green ink first) or `refused` with the rule. Takes an optional `reason`, which the person approving reads |
 | `issue_request_info` | Asks a question and blocks the Mission (`blocked`, reason `issue`, the Watchdog paused) until a permitted reply or the timeout; the Agent ends its turn |
 | `issue_update` | Labels within the instance's `agent_labels`, a transition the instance lists in `agent_transitions`, assignees, close or reopen. The last three, and any other transition, need green ink (`issue-assign`, `issue-close`); an optional `reason` is what the person approving reads |
@@ -597,6 +598,14 @@ Headquarters Station sends the post using the Source's tracker identity.
 | `issue_create` | Asks for a new issue in one of the Operation's trackers; `proposed` until a person approves, or `queued` |
 | `issue_split` | Asks for up to 10 children of a linked issue, in its tracker |
 | `issue_mirror` | Asks for a copy of a linked issue in another tracker, and lists what the copy cannot carry |
+
+`repo_ref` is a read tool, the one of these that names no issue, so a reviewer can bind a review to
+a commit. It falls under the same grants as `issue_read`: listed to a Mission linked to an issue,
+and held by `desk` Agents too, since it writes nothing and reads only the Run's own Operation (an
+`operation` argument naming another is refused). The Station reads the ref through the remote its
+checkout of the Operation names, using the credentials its own `git` holds; the Agent is lent none,
+names no remote, and what a refusal says of a failure carries no address's user or password. Its
+arguments and answer have guatiao schemas (`RefCheck`, `RefAnswer`).
 
 `desk` Agents have the read tools and may ask for issues, never create them directly. The Mission's source issue, a related issue a person
 accepted and a child the Agent created are writable; a parent or a mirror is read-only. The

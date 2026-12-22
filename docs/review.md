@@ -91,6 +91,16 @@ Agents that are quarantined, retired, held or have no handler are passed over. A
 be filled, or cannot reach `distinct_models`, makes the Mission wait with the reason shown: it is
 never reviewed by fewer.
 
+Independence is read from the review's own record, not from the roster of the day: it lists every
+Agent that authored any iteration (`authors`), and each of them is out of the panel and of the
+arbiter's place, whether or not the roster still has it. Each time the work is put up the Mission's
+Agent of that moment is bound as the author, and a round that finds the Mission under another Agent
+puts the work up again under it (the timeline says `author_replaced`): a new iteration, written in
+one step, so a verdict a reviewer read before the change cannot be written over it and the review
+ends in one verdict. An author the roster no longer holds does not hold the review up. A record
+written before the list existed has none and reads as its one recorded author, the first
+iteration's Agent; the Mission's Agent of now is out in any case.
+
 ## The output gate
 
 Where a Mission would be `done`, it waits as `blocked`, reason `review-output`. Its Run is

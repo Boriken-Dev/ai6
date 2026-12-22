@@ -333,8 +333,8 @@ A reviewer's turn is a brief AI6 writes (`PANEL_SOURCE` `"ai6-review"`, data key
 any `=` run inside), `redo_message(gate, reasons, sent_back, limit) -> String`, `one_line`.
 
 `ai6::directorates::registry::reviews`: `MissionReview { mission_id, operation, gate, revision, policy_name,
-policy, author, status: ReviewStatus, why, iteration, sent_back, round, panel, asked, votes, material:
-ReviewMaterial, tokens, overrule }` (`open`, `vote_of`, `asked_of`, `record_vote` (one a seat a round),
+policy, author, authors (every Agent that authored an iteration; none in an older record, which reads as its `author`), status: ReviewStatus, why, iteration, sent_back, round, panel, asked, votes, material:
+ReviewMaterial, tokens, overrule }` (`open`, `authors()`, `bind_author(agent)`, `vote_of`, `asked_of`, `record_vote` (one a seat a round),
 `ballots`, `turns`, `others_reasons`, `redo_reasons`); `ReviewStatus { Reviewing, Waiting, Person,
 SendingBack, Redoing, Passed, Refused }`; `MissionReviewStore` on `RegistryBackend`: `mission_review`,
 `mission_reviews`, `put_mission_review` (written only over the revision read; `None` when another
@@ -4608,6 +4608,11 @@ pub struct SourceRead { pub id, operation: String, pub tracker, item, query: Opt
 pub struct SourceReadItem { pub tracker, id, title: String, pub state: Option<String>,
     pub labels, assignees: Vec<String>, pub url: Option<String>, pub updated: String,
     pub author, body: Option<String> }   // text untrusted
+// One ref of an Operation's configured repository, read by the Station through the checkout's own remote
+// (`repo_ref`; guatiao schemas; no remote, path or address in the question; a refusal holds no credential):
+pub struct RefCheck { pub operation, name: String, pub expect: Option<String> }   // name: main, v1.2, pull/N, merge-requests/N
+pub struct RefAnswer { pub name: String, pub kind: RefKind, pub object_id: String, pub observed_at: f64, pub matches: Option<bool> }
+pub enum RefKind { Branch, Tag, Pull }
 pub struct SourceReadComment { pub author, role /* ai6|answers|other */, at, body: String }
 impl SourceReadComment { pub fn of(reply: Reply) -> Self; }
 pub struct SourceReadAnswer { pub item: Option<SourceReadItem>, pub comments: Vec<SourceReadComment>,
