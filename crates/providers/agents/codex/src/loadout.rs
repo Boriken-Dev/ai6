@@ -16,6 +16,7 @@ const APPROVED_COMMANDS: &str =
 pub(crate) fn support() -> LoadoutSupport {
     LoadoutSupport {
         mcp: None,
+        mcp_attach: None,
         mcp_deny: None,
         sandbox_write: Some(APPROVED_COMMANDS.to_owned()),
         sandbox_no_network: Some(APPROVED_COMMANDS.to_owned()),
@@ -49,6 +50,7 @@ pub(crate) fn apply(
     environment: &BTreeMap<String, String>,
     cwd: &str,
     restricted: bool,
+    start_wait: std::time::Duration,
 ) -> Result<Vec<String>, ProviderError> {
     if loadout.is_empty() {
         return Ok(Vec::new());
@@ -85,11 +87,21 @@ pub(crate) fn apply(
             .collect::<Result<Vec<_>, _>>()?;
         let key = format!("mcp_servers.{}", server.name);
         // Codex asks about each MCP call otherwise, which fails it under approval `never`.
-        for (name, value) in [
+        // A granted server that is not `optional` is `required`: Codex then ends the thread's
+        // start when it does not come up, rather than going on without its tools.
+        let mut settings = vec![
             ("command", text(&command[0])?),
             ("args", format!("[{}]", args.join(","))),
             ("default_tools_approval_mode", "\"approve\"".to_owned()),
-        ] {
+            (
+                "startup_timeout_sec",
+                format!("{:.3}", start_wait.as_secs_f64()),
+            ),
+        ];
+        if !server.optional {
+            settings.push(("required", "true".to_owned()));
+        }
+        for (name, value) in settings {
             overrides.extend(["-c".to_owned(), format!("{key}.{name}={value}")]);
         }
         if !server.deny.is_empty() {
@@ -114,6 +126,9 @@ mod tests {
         ACCEPT_SANDBOX_NETWORK, ACCEPT_SANDBOX_WRITE, LoadoutMcp, LoadoutSandbox,
     };
 
+    /// The start wait the loadouts here are applied with.
+    const WAIT: std::time::Duration = std::time::Duration::from_millis(1_500);
+
     fn files(deny: &[&str]) -> LoadoutMcp {
         LoadoutMcp {
             name: "files".to_owned(),
@@ -124,7 +139,7 @@ mod tests {
     }
 
     fn go(loadout: &RunLoadout) -> Result<Vec<String>, ProviderError> {
-        apply(loadout, &BTreeMap::new(), "/work", false)
+        apply(loadout, &BTreeMap::new(), "/work", false, WAIT)
     }
 
     #[test]
@@ -183,6 +198,10 @@ mod tests {
                 "-c",
                 "mcp_servers.files.default_tools_approval_mode=\"approve\"",
                 "-c",
+                "mcp_servers.files.startup_timeout_sec=1.500",
+                "-c",
+                "mcp_servers.files.required=true",
+                "-c",
                 "mcp_servers.files.disabled_tools=[\"delete\",\"rm\"]",
             ]
         );
@@ -194,7 +213,7 @@ mod tests {
             mcp_servers: vec![files(&[])],
             ..RunLoadout::default()
         };
-        assert!(apply(&loadout, &BTreeMap::new(), "/work", true).is_err());
+        assert!(apply(&loadout, &BTreeMap::new(), "/work", true, WAIT).is_err());
     }
 
     #[test]
@@ -211,9 +230,9 @@ mod tests {
             ("AI6_THEATER_MCP_TOKEN".to_owned(), "token".to_owned()),
         ]);
         assert!(
-            apply(&loadout, &theater, "/work", false).is_err(),
+            apply(&loadout, &theater, "/work", false, WAIT).is_err(),
             "a Theater's thread must refuse a server the Station would start"
         );
-        assert!(apply(&loadout, &BTreeMap::new(), "/work", false).is_ok());
+        assert!(apply(&loadout, &BTreeMap::new(), "/work", false, WAIT).is_ok());
     }
 }

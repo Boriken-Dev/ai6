@@ -265,14 +265,16 @@ impl StreamLine {
         ))
     }
 
-    /// What a `system/init` says of each MCP server, or `None` for any other line (or an init
-    /// with no `mcp_servers` list). A status that is missing or not text is reported as
+    /// What a `system/init` says of each MCP server, or `None` for any other line. An init with no
+    /// `mcp_servers` list reports none, so a granted server is then not reported. A status that is missing or not text is reported as
     /// `"without a status"` and not attached.
     pub(crate) fn mcp_reports(&self) -> Option<Vec<ai6::ServerReport>> {
         if self.kind.text() != Some("system") || self.subtype.text() != Some("init") {
             return None;
         }
-        let servers = self.mcp_servers.get()?;
+        let Some(servers) = self.mcp_servers.get() else {
+            return Some(Vec::new());
+        };
         Some(
             servers
                 .iter()

@@ -240,6 +240,11 @@ pub struct CodexConfig {
     /// Milliseconds the app server may take to answer `initialize`. Default 20000.
     #[map(default = 20_000)]
     pub start_timeout_ms: u64,
+    /// Milliseconds Codex may take to start a granted MCP server of a Mission's loadout before it
+    /// gives up on it; a server that is not `optional` then ends the start as
+    /// `loadout-server-missing`. Default 30000.
+    #[map(default = 30_000)]
+    pub mcp_start_wait_ms: u64,
     /// Milliseconds the app server may take to answer a thread request (`thread/start`,
     /// `thread/resume`, `config/read`). Default 30000.
     #[map(default = 30_000)]
@@ -295,6 +300,7 @@ impl Default for CodexConfig {
             exit_wait_ms: 1_000,
             start_timeout_ms: 20_000,
             request_timeout_ms: 30_000,
+            mcp_start_wait_ms: 30_000,
             sandbox_probe_timeout_ms: 60_000,
             sandbox_probe_lifetime_secs: 900,
             sandbox_error_chars: 300,
@@ -545,6 +551,7 @@ impl AgentHandler for CodexHandler {
             &environment,
             &request.working_directory,
             request.answer_only || request.assistant.is_some() || desk,
+            self.config.millis(self.config.mcp_start_wait_ms),
         )?;
         let run = open(Opening {
             config: &self.config,
@@ -634,6 +641,7 @@ impl CodexHandler {
             &environment,
             &request.working_directory,
             request.answer_only || request.assistant.is_some() || desk,
+            self.config.millis(self.config.mcp_start_wait_ms),
         )?;
         let mut written: Option<(String, std::path::PathBuf)> = None;
         let thread = if let Some(ledger) = &request.ledger {
@@ -1039,6 +1047,9 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     } = opening;
     let scripts = Scripts::of(mode.assistant);
     let (mut argv, weakening) = prepare(&terminal, &config.executable, cwd, environment, mode)?;
+    let granted = loadout_overrides
+        .iter()
+        .any(|setting| setting.starts_with("mcp_servers."));
     argv.extend(loadout_overrides);
     let mut policy = ThreadPolicy::default();
     set_approval_policy(
@@ -1080,6 +1091,11 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     shared.weakened(weakening);
 
     let mut settings = session_settings(config);
+    if granted {
+        // The thread's start answers only once its servers came up or gave up, so Codex's own word on
+        // one that did not arrives before the request is given up on.
+        settings.request_timeout += config.millis(config.mcp_start_wait_ms);
+    }
     {
         let shared = Arc::clone(&shared);
         let kinds = config.limit_kinds.clone();
@@ -1170,8 +1186,26 @@ fn started_with(error: CodexError) -> ProviderError {
             Status::GUATIAO_ERR_BAD_VALUE,
             "Codex resumed a different thread than requested",
         ),
-        other => refuse(Status::GUATIAO_ERR_INTERNAL, polished(&other.to_string())),
+        other => {
+            let words = other.to_string();
+            match server_missing(&words) {
+                Some(missing) => refuse(Status::GUATIAO_ERR_INTERNAL, missing),
+                None => refuse(Status::GUATIAO_ERR_INTERNAL, polished(&words)),
+            }
+        }
     }
+}
+
+/// What Codex says when a server its thread needs does not come up, as the Run's
+/// `loadout-server-missing`.
+fn server_missing(words: &str) -> Option<String> {
+    const SAID: &str = "required MCP servers failed to initialize";
+    let at = words.find(SAID)?;
+    let rest = words[at + SAID.len()..].trim_start_matches([':', ' ']);
+    Some(format!(
+        "{}: MCP server did not attach: Codex reports it failed to initialize: {rest}",
+        ai6::SERVER_MISSING
+    ))
 }
 
 /// An exit reason in the words of a Run: how the driver words it, with a negative exit code also
@@ -3313,6 +3347,22 @@ mod tests {
                         stdout.flush().unwrap();
                     }
                     "thread/start" | "thread/resume" => {
+                        // A required server named by `CODEX_FIXTURE_FAIL_SERVER` that does not come up
+                        // ends the start, as Codex does.
+                        if let Ok(name) = std::env::var("CODEX_FIXTURE_FAIL_SERVER")
+                            && argv.contains(&format!("mcp_servers.{name}.required=true").as_str())
+                        {
+                            writeln!(
+                                stdout,
+                                "{}",
+                                json!({"id":id,"error":{"code":-32603,"message":format!(
+                                    "required MCP servers failed to initialize: {name}: the server exited"
+                                )}})
+                            )
+                            .unwrap();
+                            stdout.flush().unwrap();
+                            continue;
+                        }
                         // Reports the thread's policy as text, for tests that check it.
                         if std::env::var_os("CODEX_FIXTURE_SHOW_POLICY").is_some() {
                             let policy = json!({
@@ -7429,7 +7479,14 @@ mod tests {
             mcp_servers: vec![server],
             ..Default::default()
         };
-        let applied = loadout::apply(&loadout, &BTreeMap::new(), &cwd, false).unwrap();
+        let applied = loadout::apply(
+            &loadout,
+            &BTreeMap::new(),
+            &cwd,
+            false,
+            Duration::from_secs(30),
+        )
+        .unwrap();
         let environment = BTreeMap::from([
             (
                 "CODEX_FIXTURE_THREAD_ID".to_owned(),
@@ -7463,6 +7520,51 @@ mod tests {
                 .any(|a| a.starts_with("shell_environment_policy")),
             "a Mission's commands keep their environment: {argv:?}"
         );
+    }
+
+    #[test]
+    fn a_codex_start_whose_granted_server_fails_ends_naming_it() {
+        let cwd = std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let files = |optional| ai6::LoadoutMcp {
+            name: "files".to_owned(),
+            command: vec!["mcp-files".to_owned()],
+            deny: Vec::new(),
+            optional,
+        };
+        let environment = BTreeMap::from([
+            ("CODEX_FIXTURE_THREAD_ID".to_owned(), "t-1".to_owned()),
+            ("CODEX_FIXTURE_FAIL_SERVER".to_owned(), "files".to_owned()),
+        ]);
+        let start = |optional| {
+            let loadout = ai6::RunLoadout {
+                mcp_servers: vec![files(optional)],
+                ..Default::default()
+            };
+            let applied = loadout::apply(
+                &loadout,
+                &BTreeMap::new(),
+                &cwd,
+                false,
+                Duration::from_secs(5),
+            )
+            .unwrap();
+            assert!(
+                applied.iter().any(|argument| argument.starts_with("mcp_servers.files.startup_timeout_sec=5")),
+                "{applied:?}"
+            );
+            open_with_loadout(&ProcessTerminal::new(), &environment, &cwd, applied)
+        };
+        let failed = start(false)
+            .err()
+            .expect("the start went on without its server");
+        let text = failed.to_string();
+        assert!(text.contains(ai6::SERVER_MISSING), "{text}");
+        assert!(text.contains("files"), "{text}");
+        // An optional server is not required: the start goes on.
+        assert!(start(true).is_ok());
     }
 
     #[test]

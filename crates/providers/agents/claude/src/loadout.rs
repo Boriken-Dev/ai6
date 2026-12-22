@@ -23,6 +23,7 @@ pub(crate) fn support(path: Option<std::ffi::OsString>) -> LoadoutSupport {
     let sandbox = script_sandbox_missing(std::env::consts::OS, path);
     LoadoutSupport {
         mcp: None,
+        mcp_attach: None,
         mcp_deny: None,
         sandbox_write: sandbox.clone(),
         sandbox_no_network: sandbox.clone(),

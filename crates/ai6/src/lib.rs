@@ -366,7 +366,7 @@ pub use directorates::section_00::content::{MessageContent, MessageImage};
 pub use directorates::section_00::loadout::{
     ACCEPT_MCP_DENY, ACCEPT_SANDBOX_NETWORK, ACCEPT_SANDBOX_WRITE, LoadoutMcp, LoadoutSandbox,
     LoadoutSupport, RESERVED_SERVERS, ResolvedSandbox, RunLoadout, SERVER_MISSING,
-    SERVER_OPTIONAL_MISSING, ServerReport,
+    SERVER_OPTIONAL_MISSING, SERVER_UNVERIFIED, ServerReport,
 };
 pub use directorates::section_00::session_command::{
     CLEARED_EVENT, COMPACT_FAILED_EVENT, COMPACTED_EVENT, SESSION_COMMAND_PREFIX, SessionChange,

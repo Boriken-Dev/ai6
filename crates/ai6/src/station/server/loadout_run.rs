@@ -14,7 +14,7 @@ use crate::directorates::registry::runs::RanLoadout;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::agent::{AgentHandler, clearance_runs_commands};
 use crate::directorates::section_00::loadout::{
-    LoadoutSupport, RunLoadout, SERVER_MISSING, SERVER_OPTIONAL_MISSING,
+    LoadoutSupport, RunLoadout, SERVER_MISSING, SERVER_OPTIONAL_MISSING, SERVER_UNVERIFIED,
 };
 
 /// What the Station decided: the loadout to hand over and the weakenings to report.
@@ -22,7 +22,12 @@ use crate::directorates::section_00::loadout::{
 pub(super) struct Decided {
     pub(super) loadout: RunLoadout,
     pub(super) weakened: Vec<String>,
+    /// The granted servers whose attachment the handler cannot report.
+    pub(super) unverified: Vec<String>,
 }
+
+/// The timeline action of a loadout a Run below field clearance was not handed.
+const LOADOUT_DROPPED: &str = "loadout-dropped";
 
 /// Decides one Run's loadout from the catalog's, the clearance it works at, whether it works
 /// through a Theater's tools from the Station, and what its handler declares (`None` when the
@@ -43,9 +48,11 @@ pub(super) fn decide(
         Some(support) => declared.check(support, remote_hands)?,
         None => Vec::new(),
     };
+    let unverified = support.map_or_else(Vec::new, |support| declared.unverified(support));
     Ok(Decided {
         loadout: declared,
         weakened,
+        unverified,
     })
 }
 
@@ -128,33 +135,62 @@ pub(super) fn issue(
     let decided = decide(declared, &agent.clearance, remote_hands, support.as_ref())
         .map_err(|reason| format!("the loadout {id:?}: {reason}"))?;
     if wanted && decided.loadout.is_empty() {
-        tracing::warn!(
-            "Mission {mission_id:?} works at clearance {:?}, which runs no command, \
-             so it gets none of its loadout {id:?} (MCP servers and sandbox profile)",
-            agent.clearance
+        note(
+            state,
+            mission_id,
+            operation,
+            LOADOUT_DROPPED,
+            format!(
+                "the Agent works at clearance {:?}, which runs no command, so the Run gets none of \
+                 its loadout {id:?} (MCP servers and sandbox profile)",
+                agent.clearance
+            ),
         );
     }
     for line in &decided.weakened {
-        tracing::warn!("Mission {mission_id:?} loadout: {line}");
-        if let Some(operation) = operation {
-            let event = TimelineEvent::new(
-                "mission",
-                "loadout_weakened",
-                operation,
-                state.clock.now() as f64,
-            )
-            .station(state.station_id.clone())
-            .mission(mission_id)
-            .detail(TimelineDetailKey::Reason, line.clone());
-            if let Err(error) = state.intake.record_event(&event) {
-                tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
-            }
-        }
+        note(
+            state,
+            mission_id,
+            operation,
+            "loadout_weakened",
+            line.clone(),
+        );
+    }
+    for line in &decided.unverified {
+        note(
+            state,
+            mission_id,
+            operation,
+            SERVER_UNVERIFIED,
+            line.clone(),
+        );
     }
     Ok(Issued {
         loadout: decided.loadout,
         ran,
     })
+}
+
+/// Writes a line about a Run's loadout to the log and, for a Mission of an Operation, to its
+/// timeline under `action`.
+fn note(
+    state: &DaemonState,
+    mission_id: &str,
+    operation: Option<&str>,
+    action: &str,
+    line: String,
+) {
+    tracing::warn!("Mission {mission_id:?} loadout: {line}");
+    let Some(operation) = operation else {
+        return;
+    };
+    let event = TimelineEvent::new("mission", action, operation, state.clock.now() as f64)
+        .station(state.station_id.clone())
+        .mission(mission_id)
+        .detail(TimelineDetailKey::Reason, line);
+    if let Err(error) = state.intake.record_event(&event) {
+        tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
+    }
 }
 
 /// Why the Agent and the loadouts a charge chose for a Mission of `operation` cannot be assigned:
@@ -372,6 +408,33 @@ mod tests {
     }
 
     #[test]
+    fn a_granted_server_a_handler_cannot_report_is_unverified() {
+        let support = LoadoutSupport {
+            mcp_attach: Some("it reports no server status".to_owned()),
+            ..LoadoutSupport::full()
+        };
+        let decided = decide(declared(&[], &[]), "field", false, Some(&support)).unwrap();
+        assert_eq!(decided.unverified.len(), 1, "{decided:?}");
+        assert!(decided.unverified[0].contains("unverified"), "{decided:?}");
+        let reporting = decide(
+            declared(&[], &[]),
+            "field",
+            false,
+            Some(&LoadoutSupport::full()),
+        )
+        .unwrap();
+        assert!(
+            reporting.unverified.is_empty(),
+            "a harness that reports is verified"
+        );
+        // An optional server is not waited for, so nothing says it is unverified.
+        let mut optional = declared(&[], &[]);
+        optional.mcp_servers[0].optional = true;
+        let decided = decide(optional, "field", false, Some(&support)).unwrap();
+        assert!(decided.unverified.is_empty(), "{decided:?}");
+    }
+
+    #[test]
     fn a_handler_that_cannot_apply_a_part_refuses_the_run_unless_the_loadout_accepts_it() {
         let support = LoadoutSupport {
             mcp_deny: Some("it has no tool filter".to_owned()),
@@ -467,6 +530,8 @@ mod tests {
          [loadout.read-only]\nenv = { READ_ONLY = \"1\" }\n\
          [loadout.locked]\nsandbox = \"tight\"\n\
          [loadout.writable]\nsandbox = \"wide\"\n\
+         [loadout.served]\nmcp = [\"files\"]\n\
+         [mcp.files]\ncommand = [\"mcp-files\"]\n\
          [sandbox.tight]\nread_only = [\"$WORKTREE\"]\n\
          [sandbox.wide]\nread_write = [\"$WORKTREE\"]\n";
 
@@ -499,6 +564,84 @@ mod tests {
         state.intake.submit_brief(&brief).unwrap();
         schedule_intake_once(&state);
         (state, brief.key())
+    }
+
+    /// A handler that applies a loadout and cannot tell whether a server attached.
+    struct Mute;
+
+    impl AgentHandler for Mute {
+        fn start(
+            &self,
+            _: crate::AgentStart,
+            _: crate::guatiao::library::Object<dyn crate::AgentTerminal>,
+        ) -> Result<
+            crate::guatiao::library::Object<dyn crate::AgentSession>,
+            crate::guatiao::library::ProviderError,
+        > {
+            unreachable!("only its loadout support is asked")
+        }
+
+        fn resume(
+            &self,
+            _: crate::AgentResume,
+            _: crate::guatiao::library::Object<dyn crate::AgentTerminal>,
+        ) -> Result<
+            crate::guatiao::library::Object<dyn crate::AgentSession>,
+            crate::guatiao::library::ProviderError,
+        > {
+            unreachable!("only its loadout support is asked")
+        }
+
+        fn loadout_support(
+            &self,
+        ) -> Result<LoadoutSupport, crate::guatiao::library::ProviderError> {
+            Ok(LoadoutSupport {
+                mcp_attach: Some("it reports no server status".to_owned()),
+                ..LoadoutSupport::full()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unverified_server_is_on_the_timeline() {
+        let root = tempfile::tempdir().unwrap();
+        // Queued under a loadout its own handler takes; what is issued is asked of `Mute`.
+        let (state, key) = queued(root.path(), AGENTS, ("served", &["review-tools"], None));
+        let mut mission = super::super::tests::mission_state(&state, &key);
+        mission.loadouts = vec!["served".to_owned()];
+        let mut agent = state.roster.agent(Some("G"), "007").unwrap().clone();
+        let noted = |action: &str| -> Vec<String> {
+            state
+                .intake
+                .timeline_events("G")
+                .unwrap()
+                .iter()
+                .filter(|event| event.action == action)
+                .filter_map(|event| event.detail.get(TimelineDetailKey::Reason).cloned())
+                .collect()
+        };
+        agent.clearance = "field".to_owned();
+        let issued = issue(&state, &mission, &agent, false, Some(&Mute)).unwrap();
+        assert_eq!(
+            issued.loadout.mcp_servers.len(),
+            1,
+            "the Run starts with it"
+        );
+        let said = noted(SERVER_UNVERIFIED);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains("\"files\"") && said[0].contains("it reports no server status"),
+            "{said:?}"
+        );
+        assert!(noted(LOADOUT_DROPPED).is_empty());
+
+        // An Agent whose clearance runs no command is handed none of it, and that is written too.
+        agent.clearance = "desk".to_owned();
+        let issued = issue(&state, &mission, &agent, false, Some(&Mute)).unwrap();
+        assert!(issued.loadout.is_empty());
+        let said = noted(LOADOUT_DROPPED);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("served"), "{said:?}");
     }
 
     #[tokio::test]

@@ -1126,6 +1126,7 @@ fn mcp_rule_name(name: &str) -> bool {
 fn loadout_support() -> LoadoutSupport {
     LoadoutSupport {
         mcp: None,
+        mcp_attach: Some("agy reports no status for the servers in its configuration".into()),
         mcp_deny: None,
         sandbox_write: Some(
             "agy's terminal sandbox cannot select the loadout's write paths".into(),

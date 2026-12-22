@@ -48,6 +48,8 @@ pub struct LoadoutMcp {
 pub const SERVER_MISSING: &str = "loadout-server-missing";
 /// The timeline event, and the kind of handler event, for an `optional` server that did not attach.
 pub const SERVER_OPTIONAL_MISSING: &str = "loadout-server-optional-missing";
+/// The timeline event for a granted server whose attachment its harness cannot report.
+pub const SERVER_UNVERIFIED: &str = "loadout-server-unverified";
 
 /// What a harness reported of one MCP server it was asked to start, from its own initialisation
 /// report.
@@ -185,6 +187,10 @@ pub struct RunLoadout {
 pub struct LoadoutSupport {
     /// Starting a stdio MCP server of the loadout.
     pub mcp: Option<String>,
+    /// Saying whether a granted server attached: `None` for a harness that reports it (or ends the
+    /// start when a required one does not), else why it cannot, and the Run starts with the server
+    /// unverified.
+    pub mcp_attach: Option<String>,
     /// Keeping the Run from the tools a server's `deny` names.
     pub mcp_deny: Option<String>,
     /// Limiting the tools' writes to the profile's paths.
@@ -201,6 +207,7 @@ impl LoadoutSupport {
         let reason = reason.into();
         Self {
             mcp: Some(reason.clone()),
+            mcp_attach: Some(reason.clone()),
             mcp_deny: Some(reason.clone()),
             sandbox_write: Some(reason.clone()),
             sandbox_no_network: Some(reason.clone()),
@@ -212,6 +219,7 @@ impl LoadoutSupport {
     pub fn full() -> Self {
         Self {
             mcp: None,
+            mcp_attach: None,
             mcp_deny: None,
             sandbox_write: None,
             sandbox_no_network: None,
@@ -261,6 +269,24 @@ impl RunLoadout {
         } else {
             Err(format!("{SERVER_MISSING}: {}", missing.join("; ")))
         }
+    }
+
+    /// Each granted server that is not `optional` whose attachment a handler declaring `support`
+    /// cannot report, in a sentence: the Run starts, and its timeline says the server is unverified.
+    pub fn unverified(&self, support: &LoadoutSupport) -> Vec<String> {
+        let Some(why) = &support.mcp_attach else {
+            return Vec::new();
+        };
+        self.mcp_servers
+            .iter()
+            .filter(|server| !server.optional)
+            .map(|server| {
+                format!(
+                    "MCP server {:?} is unverified: the handler cannot tell whether it attached ({why})",
+                    server.name
+                )
+            })
+            .collect()
     }
 
     /// Decides whether a handler that declares `support` may start this loadout's Run.

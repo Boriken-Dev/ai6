@@ -9804,6 +9804,19 @@ denied_tools = [\"Bash(rm *)\"]
     }
 
     #[test]
+    fn an_init_with_no_server_list_leaves_a_granted_server_not_reported() {
+        let init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"s-1\"}\n";
+        let events = events_after_init(vec![files_server(&[])], init);
+        let failed = events
+            .iter()
+            .find(|event| event.kind == "failed")
+            .unwrap_or_else(|| panic!("the Run went on with no report: {events:?}"));
+        let text = failed.text.as_deref().unwrap_or_default();
+        assert!(text.starts_with(ai6::SERVER_MISSING), "{text}");
+        assert!(text.contains("did not report"), "{text}");
+    }
+
+    #[test]
     fn start_with_a_codex_ledger_writes_a_claude_transcript_and_resumes_it() {
         let config_dir = tempfile::tempdir().unwrap();
         let session = "7a1f0d3e-0c11-4a55-9d1e-2f6c4b8a9e10";

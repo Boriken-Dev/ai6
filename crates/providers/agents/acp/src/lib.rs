@@ -1028,6 +1028,7 @@ fn loadout_support() -> LoadoutSupport {
                    or none";
     LoadoutSupport {
         mcp: None,
+        mcp_attach: Some("ACP reports no status for the servers it was given".to_owned()),
         mcp_deny: Some("ACP has no way to deny an MCP server's tools to an agent".to_owned()),
         sandbox_write: Some(sandbox.to_owned()),
         sandbox_no_network: Some(sandbox.to_owned()),
