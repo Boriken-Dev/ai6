@@ -160,8 +160,14 @@ pub struct MissionReview {
     pub policy_name: String,
     /// The policy as it read when this work was put up: a change to it reaches the next review.
     pub policy: ReviewPolicy,
-    /// The Agent who wrote the work.
+    /// The Agent who wrote the work as it is up now: the Mission's Agent when the latest
+    /// iteration was put up.
     pub author: String,
+    /// Every Agent that authored any iteration, first to latest, each once. A record written
+    /// before this list existed has none: [`authors`](Self::authors) then reads the one `author`
+    /// it recorded, which is the Agent of its first iteration.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub authors: Vec<String>,
     /// Where it stands.
     pub status: ReviewStatus,
     /// Why it waits, for a person to read.
@@ -217,6 +223,11 @@ impl MissionReview {
             policy_name: policy_name.to_owned(),
             policy: policy.clone(),
             author: author.to_owned(),
+            authors: if author.is_empty() {
+                Vec::new()
+            } else {
+                vec![author.to_owned()]
+            },
             status: ReviewStatus::Reviewing,
             why: None,
             iteration: 1,
@@ -231,6 +242,34 @@ impl MissionReview {
             overrule: None,
             opened_at: now,
         }
+    }
+
+    /// Every Agent that authored any iteration, as this record says: the independence of a panel
+    /// is read from here, never from the roster, which has moved on since. A record with no
+    /// `authors` list reads as its `author` alone.
+    pub fn authors(&self) -> Vec<&str> {
+        let mut named: Vec<&str> = self.authors.iter().map(String::as_str).collect();
+        if !self.author.is_empty() && !named.contains(&self.author.as_str()) {
+            named.insert(0, self.author.as_str());
+        }
+        named
+    }
+
+    /// Binds the work now up to `agent`, the Mission's current Agent, and keeps every Agent that
+    /// authored an iteration. `true` when it was not the author already; an empty name changes
+    /// nothing.
+    pub fn bind_author(&mut self, agent: &str) -> bool {
+        if agent.is_empty() || self.author == agent {
+            return false;
+        }
+        if self.authors.is_empty() && !self.author.is_empty() {
+            self.authors.push(self.author.clone());
+        }
+        if !self.authors.iter().any(|known| known == agent) {
+            self.authors.push(agent.to_owned());
+        }
+        agent.clone_into(&mut self.author);
+        true
     }
 
     /// The seat's vote in the current iteration and round.
@@ -571,7 +610,149 @@ mod tests {
     backend_tests!(
         a_review_is_kept_per_gate_and_a_write_over_an_old_revision_loses,
         an_update_lands_over_whatever_was_written_meanwhile,
+        a_verdict_read_before_the_author_was_replaced_is_not_written,
+        two_reviewers_deciding_while_the_author_is_replaced_end_in_one_verdict,
     );
+
+    #[test]
+    fn every_author_of_an_iteration_stays_on_the_record_and_an_older_record_reads_its_one_author() {
+        let mut open = review("m", ReviewGate::Output);
+        assert_eq!(open.authors(), vec!["007"]);
+        assert!(!open.bind_author("007"), "the author again changes nothing");
+        assert!(!open.bind_author(""), "no Agent changes nothing");
+        assert!(open.bind_author("008"));
+        assert!(open.bind_author("007"), "007 again, after 008, is a change");
+        assert_eq!(
+            (open.author.as_str(), open.authors()),
+            ("007", vec!["007", "008"])
+        );
+
+        // A record written before the list existed has the one `author` it recorded.
+        let mut old = serde_json::to_value(review("m", ReviewGate::Output)).unwrap();
+        old.as_object_mut().unwrap().remove("authors");
+        let mut old: MissionReview = serde_json::from_value(old).unwrap();
+        assert!(old.authors.is_empty());
+        assert_eq!(old.authors(), vec!["007"]);
+        assert!(old.bind_author("008"));
+        assert_eq!(old.authors, vec!["007", "008"], "the one it knew is kept");
+    }
+
+    /// Two readers of one review decide: the author is replaced (a new iteration under the new
+    /// Agent) between the first one's read and its write, so its verdict on the old work is not
+    /// written, and the record holds one verdict, the replacement's.
+    fn a_verdict_read_before_the_author_was_replaced_is_not_written(store: &dyn Store) {
+        let registry = store.handle();
+        let read = registry
+            .put_mission_review(&review("m", ReviewGate::Output))
+            .unwrap()
+            .unwrap();
+        let mut replaced = read.clone();
+        assert!(replaced.bind_author("008"));
+        replaced.iteration += 1;
+        let replaced = registry.put_mission_review(&replaced).unwrap().unwrap();
+
+        let mut verdict = read.clone();
+        verdict.status = ReviewStatus::Passed;
+        assert!(
+            registry.put_mission_review(&verdict).unwrap().is_none(),
+            "a verdict on a read from before the replacement is refused"
+        );
+        let kept = registry
+            .mission_review("m", ReviewGate::Output)
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept, replaced);
+        assert_eq!(kept.status, ReviewStatus::Reviewing);
+        assert_eq!(kept.authors(), vec!["007", "008"]);
+    }
+
+    /// Two reviewers vote and decide, each through its own handle on the Registry, while a third
+    /// puts the work up again under another Agent. Whichever comes first, one verdict is written,
+    /// and it counts only votes on the iteration it decides.
+    fn two_reviewers_deciding_while_the_author_is_replaced_end_in_one_verdict(store: &dyn Store) {
+        const SEATS: [&str; 2] = ["r1", "r2"];
+        for attempt in 0..8 {
+            let mission = format!("m{attempt}");
+            let handles: Vec<_> = (0..3).map(|_| store.handle()).collect();
+            handles[0]
+                .put_mission_review(&review(&mission, ReviewGate::Output))
+                .unwrap()
+                .unwrap();
+            let verdicts = std::sync::atomic::AtomicUsize::new(0);
+            let started = std::sync::Barrier::new(3);
+            // One reviewer: it votes on what is up, and passes the work when both seats have.
+            let reviewer = |seat: usize, handle: &dyn MissionReviewStore| {
+                started.wait();
+                loop {
+                    let up = handle
+                        .mission_review(&mission, ReviewGate::Output)
+                        .unwrap()
+                        .unwrap();
+                    if up.status != ReviewStatus::Reviewing {
+                        return;
+                    }
+                    if up.vote_of(seat).is_none() {
+                        let vote = RecordedVote {
+                            iteration: up.iteration,
+                            round: up.round,
+                            seat,
+                            agent: SEATS[seat].to_owned(),
+                            model: SEATS[seat].to_owned(),
+                            weight: 1,
+                            arbiter: false,
+                            vote: Vote::Pass,
+                            reasons: Vec::new(),
+                            at: 2.0,
+                        };
+                        update_mission_review(handle, (&mission, ReviewGate::Output), 100, |now| {
+                            now.record_vote((up.iteration, up.round), vote.clone())
+                        })
+                        .unwrap();
+                    } else if (0..SEATS.len()).all(|seat| up.vote_of(seat).is_some()) {
+                        let mut verdict = up.clone();
+                        verdict.status = ReviewStatus::Passed;
+                        if handle.put_mission_review(&verdict).unwrap().is_some() {
+                            verdicts.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        }
+                    }
+                }
+            };
+            let replaced = std::thread::scope(|scope| {
+                scope.spawn(|| reviewer(0, handles[0].as_ref()));
+                scope.spawn(|| reviewer(1, handles[1].as_ref()));
+                scope
+                    .spawn(|| {
+                        started.wait();
+                        update_mission_review(
+                            handles[2].as_ref(),
+                            (&mission, ReviewGate::Output),
+                            100,
+                            |now| {
+                                let replaces =
+                                    now.status == ReviewStatus::Reviewing && now.bind_author("008");
+                                if replaces {
+                                    now.iteration += 1;
+                                }
+                                replaces
+                            },
+                        )
+                        .unwrap()
+                        .is_some()
+                    })
+                    .join()
+                    .unwrap()
+            });
+            assert_eq!(verdicts.into_inner(), 1, "one verdict");
+            let kept = handles[0]
+                .mission_review(&mission, ReviewGate::Output)
+                .unwrap()
+                .unwrap();
+            assert_eq!(kept.status, ReviewStatus::Passed);
+            let (author, iteration) = if replaced { ("008", 2) } else { ("007", 1) };
+            assert_eq!((kept.author.as_str(), kept.iteration), (author, iteration));
+            assert!((0..SEATS.len()).all(|seat| kept.vote_of(seat).is_some()));
+        }
+    }
 
     fn review(mission: &str, gate: ReviewGate) -> MissionReview {
         MissionReview::open(

@@ -292,6 +292,9 @@ fn open_review(
         };
         let review = match existing {
             Some(mut review) => {
+                // The work is up under the Mission's Agent of now, which may not be the one that
+                // opened the record; every Agent that authored an iteration stays on it.
+                review.bind_author(&author);
                 review.iteration += 1;
                 review.round = 1;
                 review.status = ReviewStatus::Reviewing;
@@ -526,6 +529,31 @@ fn round(state: &DaemonState, mission_id: &str, gate: Option<ReviewGate>) -> Opt
         }
         ReviewStatus::Person => return None,
         ReviewStatus::Reviewing | ReviewStatus::Waiting => {}
+    }
+    // The Mission's Agent was replaced since this work was put up: the work is up again under
+    // the new Agent, from the first round, in one write. A round that read the record before it
+    // cannot write a verdict over it.
+    if mission
+        .agent_id
+        .as_deref()
+        .is_some_and(|agent| review.bind_author(agent))
+    {
+        review.iteration += 1;
+        review.round = 1;
+        review.status = ReviewStatus::Reviewing;
+        review.why = None;
+        review.panel = Vec::new();
+        review.arbiter = None;
+        if let Some(written) = put(state, &review) {
+            let detail = format!("now by {}", written.author);
+            record(
+                state,
+                &written,
+                "author_replaced",
+                &[(TimelineDetailKey::Detail, text(state, &detail))],
+            );
+        }
+        return None;
     }
     let now = state.clock.now() as f64;
     let mut changed = false;
@@ -887,12 +915,28 @@ fn candidates(
         };
         candidates.push(PanelCandidate::of(&agent, unavailable));
     }
-    let author_agent = state
-        .roster
-        .agent(Some(&review.operation), &review.author)
-        .map_err(|error| error.to_string())?;
-    let mut author = PanelCandidate::of(&author_agent, None);
-    author.models.extend(models_of(&author_agent));
+    // Independence is read from the record: every Agent that authored an iteration is out, whether
+    // or not the roster still has it, and so is the Mission's Agent of now.
+    let mut authors = review.authors();
+    let current = mission
+        .agent_id
+        .as_deref()
+        .filter(|agent| !agent.is_empty())
+        .unwrap_or(&review.author);
+    if !authors.contains(&current) {
+        authors.push(current);
+    }
+    bar_authors(&mut candidates, &authors);
+    // The author as a panel sees it is the Agent the work is up under; one the roster no longer
+    // holds still has the models its Mission runs on.
+    let mut author = match state.roster.agent(Some(&review.operation), current) {
+        Ok(agent) => {
+            let mut author = PanelCandidate::of(&agent, None);
+            author.models.extend(models_of(&agent));
+            author
+        }
+        Err(_) => PanelCandidate::new(current, &[], &[], None),
+    };
     if let Some(model) = state
         .missions
         .lock()
@@ -903,6 +947,15 @@ fn candidates(
         author.models.insert(model);
     }
     Ok((candidates, author))
+}
+
+/// Takes every Agent in `authors` out of the panel: it wrote an iteration of this work.
+fn bar_authors(candidates: &mut [PanelCandidate], authors: &[&str]) {
+    for candidate in candidates {
+        if authors.contains(&candidate.id.as_str()) {
+            candidate.unavailable = Some("wrote an iteration of the work".to_owned());
+        }
+    }
 }
 
 /// The handlers the Stations that have checked in lately report; this Station's own when the

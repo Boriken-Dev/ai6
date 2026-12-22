@@ -1026,3 +1026,76 @@ async fn a_person_can_overrule_after_the_arbiters_decision() {
     assert_eq!(review.overrule.unwrap().by, "person-test");
     stop(&state);
 }
+
+#[test]
+fn every_agent_that_authored_an_iteration_is_barred_from_the_panel() {
+    use crate::directorates::m::review::{PanelSeat, ReviewPolicy};
+    let mut candidates = vec![
+        PanelCandidate::new("old", &[], &["m1"], None),
+        PanelCandidate::new("r1", &[], &["m2"], None),
+    ];
+    bar_authors(&mut candidates, &["old"]);
+    let author = PanelCandidate::new("new", &[], &["m0"], None);
+    let seated = |agent: &str| {
+        choose_panel(
+            &ReviewPolicy::new(vec![PanelSeat::agent(agent)]),
+            &author,
+            &candidates,
+        )
+    };
+    let refusal = seated("old").unwrap_err().to_string();
+    assert!(
+        refusal.contains("wrote an iteration of the work"),
+        "{refusal}"
+    );
+    assert_eq!(seated("r1").unwrap()[0].agent, "r1");
+}
+
+#[tokio::test]
+async fn a_review_continues_after_its_author_is_replaced() {
+    let root = tempfile::tempdir().unwrap();
+    let state = station(
+        root.path(),
+        "[review.one]\npanel = [{ agent = \"r1\" }]\n",
+        "[operation.G.review]\noutput = \"one\"\n",
+        // r1 shares the author's model, so no panel can be filled while 007 is the author.
+        &agents(&[("r1", "author-model")]),
+    );
+    submit(&state, "rv-swap", "the goals");
+    until(&state, "waiting", |state| {
+        status(state, "rv-swap") == Some(ReviewStatus::Waiting)
+    })
+    .await;
+    let waiting = output_review(&state, "rv-swap").unwrap();
+    assert_eq!((waiting.author.as_str(), waiting.iteration), ("007", 1));
+
+    // 007 is replaced by 008, on another model, and leaves the roster; r1 is on its own model.
+    fs::write(
+        root.path().join("agents.toml"),
+        "[agent.008]\nhandler = \"mock-author\"\nmodel = \"second-author\"\n\
+         [agent.r1]\nhandler = \"mock-reviewer\"\nmodel = \"pass\"\n",
+    )
+    .unwrap();
+    let mut state = state;
+    state.roster = Arc::new(crate::directorates::m::roster::Roster::read_dir(root.path()).unwrap());
+    state
+        .missions
+        .lock()
+        .unwrap()
+        .requeue_for("rv-swap", "008".to_owned())
+        .unwrap();
+    until(&state, "passed", |state| {
+        status(state, "rv-swap") == Some(ReviewStatus::Passed)
+    })
+    .await;
+    let review = output_review(&state, "rv-swap").unwrap();
+    assert_eq!(review.author, "008");
+    assert_eq!(review.authors(), vec!["007", "008"]);
+    assert_eq!(review.iteration, 2, "the work was put up again");
+    assert_eq!(
+        votes(&state, "rv-swap"),
+        vec![("r1".to_owned(), Vote::Pass)],
+        "one panel, one verdict"
+    );
+    stop(&state);
+}
