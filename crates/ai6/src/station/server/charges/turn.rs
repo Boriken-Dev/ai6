@@ -28,10 +28,6 @@ use crate::station::limits::CompactionMode;
 
 /// How long one read of the harness's events waits.
 const READ_SLICE_MS: i64 = 250;
-/// How long an interrupted turn has to end before the harness is closed.
-const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
-/// Bytes of what the charge said that its logbook keeps of one turn.
-const SAID_BYTES: usize = 1_024;
 /// Bytes of the first failed tool call's error that a failed turn quotes.
 const TOOL_ERROR_BYTES: usize = 300;
 
@@ -129,8 +125,10 @@ pub(super) struct Outcome {
     pub(super) ran: bool,
     /// How the turn ended (`completed`, `failed`, `limit`, `timed out`), or why none ran.
     pub(super) ended: String,
-    /// The start of what the charge said.
+    /// The start of what the charge said, cut at `[charges] said_bytes`.
     pub(super) said: String,
+    /// How many bytes of what the charge said the cut left out.
+    pub(super) said_cut: usize,
     /// The handler and the Run it ran on, once known.
     pub(super) run: Option<(String, String)>,
     /// What the logbook is to say of how its Run was opened.
@@ -161,6 +159,7 @@ impl Outcome {
             ran: false,
             ended: reason,
             said: String::new(),
+            said_cut: 0,
             run: None,
             log: Vec::new(),
             context_tokens: None,
@@ -785,6 +784,8 @@ fn start(
 struct Read {
     ended: String,
     said: String,
+    /// Bytes of everything the charge said, kept or not.
+    said_total: usize,
     /// The harness wrote or used a tool: it took the message.
     answered: bool,
     /// The harness is gone or failed, and must be opened again for the next turn.
@@ -809,6 +810,11 @@ fn read_turn(
 ) -> Read {
     let standing = standing_of(live, charge, seat);
     let run = &harness.run;
+    let limits = state.station.limits();
+    let (grace, said_bound) = (
+        limits.harness.interrupt_grace.0,
+        limits.charges.said_bytes.or_max(),
+    );
     let deadline = timeout.map(|timeout| Instant::now() + timeout);
     let mut interrupted: Option<Instant> = None;
     // Whether the Station cut the turn short for its time, rather than a person.
@@ -816,6 +822,7 @@ fn read_turn(
     let mut read = Read {
         ended: String::new(),
         said: String::new(),
+        said_total: 0,
         answered: false,
         lost: false,
         context: 0,
@@ -825,7 +832,7 @@ fn read_turn(
     };
     loop {
         if let Some(at) = interrupted {
-            if at.elapsed() > INTERRUPT_GRACE {
+            if at.elapsed() > grace {
                 read.ended = if timed { "timed out" } else { "interrupted" }.to_owned();
                 read.lost = true;
                 return read;
@@ -869,10 +876,11 @@ fn read_turn(
         match event.kind.as_str() {
             TEXT_EVENT => {
                 read.answered = true;
-                if let Some(text) = event.text
-                    && read.said.len() < SAID_BYTES
-                {
-                    read.said.push_str(&text);
+                if let Some(text) = event.text {
+                    read.said_total = read.said_total.saturating_add(text.len());
+                    if read.said.len() < said_bound {
+                        read.said.push_str(&text);
+                    }
                 }
             }
             TOOL_EVENT => read.answered = true,
@@ -1007,6 +1015,15 @@ fn one_line(text: &str) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     cut(flat, TOOL_ERROR_BYTES)
+}
+
+/// What a turn's reading kept of what the charge said, cut to `bound` bytes, and how many bytes
+/// of what it said were left out (the whitespace trimmed from the ends is not counted).
+fn said_within(read: &Read, bound: usize) -> (String, usize) {
+    let trimmed = read.said.trim();
+    let said = cut(trimmed.to_owned(), bound);
+    let unread = read.said_total.saturating_sub(read.said.len());
+    (said.clone(), trimmed.len() - said.len() + unread)
 }
 
 /// `text` cut to `bytes` on a character boundary.
@@ -1282,13 +1299,15 @@ fn take_unmasked(
     }
     let ran_on = harness.as_ref().and_then(|kept| kept.ran_on.clone());
     let acted = acted(live, seat, &read.ended);
+    let (said, said_cut) = said_within(&read, state.station.limits().charges.said_bytes.or_max());
     Outcome {
         ran: true,
         acted,
         tool_failures: read.tool_failures,
         first_tool_error: read.first_tool_error,
         ended: read.ended,
-        said: cut(read.said.trim().to_owned(), SAID_BYTES),
+        said,
+        said_cut,
         run,
         log: by(log, &agent),
         context_tokens: (compacted || window_compacted || read.context > 0).then_some(read.context),

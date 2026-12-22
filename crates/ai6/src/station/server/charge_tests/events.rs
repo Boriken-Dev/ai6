@@ -525,3 +525,44 @@ async fn an_approval_unused_after_two_wakes_is_a_health_event() {
     assert!(health.text.contains("\"wakes\": 2"), "{}", health.text);
     assert!(health.text.contains(&id), "{}", health.text);
 }
+
+/// M's charge is told of a Station that checked in and went dark only within `[head_of_station]
+/// dark_window` (a day unless set).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ms_charge_looks_for_dark_stations_as_far_back_as_the_setting_says() {
+    use crate::bounds::Seconds;
+    use crate::directorates::registry::limits::RegistryLimits;
+    use crate::directorates::registry::store::FileRegistry;
+    let _only = super::station::M_CHARGE.lock().await;
+    let told = |tag: &'static str, window: Option<Seconds>| async move {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = kit(root.path(), tag, &format!("stn-{tag}"), ("", true), "");
+        let mut registry = RegistryLimits::default();
+        registry.stations.gone_dark_after = Seconds(Duration::from_millis(10));
+        state.intake = Arc::new(
+            FileRegistry::builder(root.path().join("registry-dark"))
+                .limits(registry)
+                .build(),
+        );
+        if let Some(window) = window {
+            let mut limits = state.station.limits().clone();
+            limits.head_of_station.dark_window = window;
+            state.station = state.station.clone().into_builder().limits(limits).build();
+        }
+        state.intake.check_in("away", Default::default()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        charges::wake_text(&state, "m").await
+    };
+    assert_eq!(
+        crate::station::limits::HeadOfStationLimits::default().dark_window,
+        Seconds::new(86_400),
+        "today's default"
+    );
+    let text = told("e9", None).await;
+    assert!(text.contains("station-dark"), "{text}");
+    let text = told("e10", Some(Seconds(Duration::from_millis(50)))).await;
+    assert!(
+        !text.contains("station-dark"),
+        "a Station dark for longer than the window is not looked for: {text}"
+    );
+}

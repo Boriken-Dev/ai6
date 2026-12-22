@@ -74,8 +74,14 @@ use crate::directorates::section_00::hub::{HubError, RunTarget};
 use crate::station::sources::PollBoard;
 use crate::wire::{ChargeCoverage, CoverageState};
 
-/// How far back M's charge looks for Stations that checked in and went dark, in seconds.
-const DARK_WINDOW_SECS: u64 = 86_400;
+/// What a turn's log entry says when the answer it quotes was cut: how many bytes were left out.
+fn said_cut_note(cut: usize) -> String {
+    if cut == 0 {
+        String::new()
+    } else {
+        format!(" [{cut} more bytes cut]")
+    }
+}
 
 /// The charges running on this Station, by scope.
 #[derive(Default)]
@@ -1600,7 +1606,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         keep::close_healed(state);
         found.extend(frozen_polls(state, live));
         found.extend(unsettled_sleepers(state, live));
-        let window = std::time::Duration::from_secs(DARK_WINDOW_SECS);
+        let window = state.station.limits().head_of_station.dark_window.0;
         if let (Ok(known), Ok(alive)) = (
             state.intake.stations(window),
             state
@@ -2178,7 +2184,7 @@ async fn run_turn(
         ChargeLogEntry::new(
             "turn",
             format!(
-                "woke for {}; the turn ended {}{}{}",
+                "woke for {}; the turn ended {}{}{}{}",
                 kinds.join(", "),
                 outcome.ended,
                 if outcome.said.is_empty() {
@@ -2186,7 +2192,8 @@ async fn run_turn(
                 } else {
                     ". It said: "
                 },
-                outcome.said
+                outcome.said,
+                said_cut_note(outcome.said_cut)
             ),
             now,
         )

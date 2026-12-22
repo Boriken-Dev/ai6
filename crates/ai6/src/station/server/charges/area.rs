@@ -572,7 +572,7 @@ fn charges_not_kept(
     // The Stations heard from within the dark window, and the age that makes one dark.
     let known = state
         .intake
-        .stations(std::time::Duration::from_secs(super::DARK_WINDOW_SECS))
+        .stations(state.station.limits().head_of_station.dark_window.0)
         .unwrap_or_default();
     let dark_after = state
         .intake

@@ -377,6 +377,48 @@ async fn an_interrupt_ends_the_turn_under_way_and_nothing_else() {
     logged_prompt(&state, tag, "interrupted").await;
 }
 
+/// A harness that ignores an interrupt is closed after `[harness] interrupt_grace` (10 seconds
+/// unless set), and the turn ends then.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_harness_that_ignores_an_interrupt_is_closed_after_the_grace_the_setting_gives() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "hub5g";
+    let mut state = station(root.path(), tag, "test", "", "");
+    let mut limits = state.station.limits().clone();
+    assert_eq!(limits.harness.interrupt_grace.0, Duration::from_secs(10));
+    limits.harness.interrupt_grace = crate::bounds::Seconds(Duration::from_secs(1));
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    DEAF.lock().unwrap().insert(key(tag));
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "its first turn", || turns(&state, tag) == 1).await;
+    let hub: Arc<dyn RunHub> = state.hub.clone();
+    let attachment = hub.attach(&target(tag), "c1", "alice", None).unwrap();
+    hub.prompt(&target(tag), "c1", "alice", "hold").unwrap();
+    read_until(&attachment.live, "the turn to begin", |frame| {
+        frame.kind() == "turn" && frame_data(frame)["state"] == "begun"
+    });
+    tokio::task::block_in_place(|| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !calls(&key(tag)).iter().any(|call| call.text == "hold") {
+            assert!(Instant::now() < deadline, "the Run never took it");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    let asked = Instant::now();
+    hub.interrupt(&target(tag), "c1", "alice").unwrap();
+    read_until(&attachment.live, "the turn to end", |frame| {
+        turn_end_by(frame, "alice")
+    });
+    let waited = asked.elapsed();
+    DEAF.lock().unwrap().remove(&key(tag));
+    assert!(
+        waited >= Duration::from_secs(1) && waited < Duration::from_secs(8),
+        "the turn ended after {waited:?}, not at the one second the setting gives"
+    );
+    charges::close_all(&state).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_closed_run_tells_its_people_and_refuses_new_ones() {
     let root = tempfile::tempdir().unwrap();

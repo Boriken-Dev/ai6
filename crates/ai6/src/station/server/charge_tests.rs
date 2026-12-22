@@ -87,6 +87,10 @@ static WINDOW_ONCE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 /// The charges whose every turn ends at a full context window while they are listed.
 static WINDOW_ALWAYS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
+/// The charges, by Run name, whose stand-in ignores an interrupt while they are listed: the harness that
+/// does not end its turn when asked.
+static DEAF: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
 /// The charges, by Run name, whose turns the stand-in takes a while to start while they are listed.
 static SLOW: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
@@ -447,7 +451,7 @@ impl AgentSession for ChargeRun {
     }
 
     fn interrupt(&self) -> Result<(), ProviderError> {
-        if self.holding.swap(false, Ordering::AcqRel) {
+        if !DEAF.lock().unwrap().contains(&self.key) && self.holding.swap(false, Ordering::AcqRel) {
             self.events
                 .lock()
                 .unwrap()
@@ -1575,6 +1579,30 @@ fn logged<'a>(kept: &'a ChargeRecord, kind: &str) -> &'a str {
         .find(|entry| entry.kind == kind)
         .unwrap_or_else(|| panic!("no {kind} entry in {:?}", kept.logbook))
         .text
+}
+
+/// What a charge said is kept to `[charges] said_bytes` (1,024 unless set), and the logbook entry
+/// says how many bytes were left out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_a_charge_said_is_kept_to_the_setting_and_the_entry_says_how_much_was_cut() {
+    let root = tempfile::tempdir().unwrap();
+    let tag = "said1";
+    let mut state = station(root.path(), tag, "test", "", "");
+    let mut limits = state.station.limits().clone();
+    assert_eq!(limits.charges.said_bytes, crate::Limit::at(1_024));
+    limits.charges.said_bytes = crate::Limit::at(5);
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    charges::tend(&state, false, true).await;
+    control(&state, tag, "first");
+    tend_until(&state, "the first turn", || turns(&state, tag) == 1).await;
+    let run = calls(&key(tag))[0].run.clone();
+    let cut = "noted on ".len() + run.len() - "noted".len();
+    let said = logged(&record(&state, tag), "turn").to_owned();
+    assert!(
+        said.ends_with(&format!(". It said: noted [{cut} more bytes cut]")),
+        "{said}"
+    );
+    charges::close_all(&state).await;
 }
 
 /// The first step: the warm session compacts and takes the wake, with no new Run.
