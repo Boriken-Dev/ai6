@@ -6870,15 +6870,24 @@ async fn ha_login_a_registry_that_hangs_refuses_within_the_wait() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ha_login_with_another_relay_key_is_refused_and_a_try_with_the_same_key_is_not() {
+async fn ha_login_with_another_relay_key_counts_here_alone_and_writes_nothing() {
     for pair in pairs_keyed(test_limits(), 9).await {
         let name = pair.backing.name();
+        limit_tries(&pair, 2, 100);
         let (good, odd) = good_and_odd(&pair);
         assert_eq!(try_login(good, "ana").await.0, 401, "{name}");
-        let (status, wait) = try_login(odd, "bea").await;
-        assert_eq!(status, 429, "{name}: refused though its counts are empty");
-        assert!(wait.is_some(), "{name}");
-        assert_eq!(try_resume(odd).await, 429, "{name}");
+        let held = names_in(&pair, "throttle-login");
+        // Its own limits hold it, and the fault is reported; nobody is kept out for it.
+        let mut answers = Vec::new();
+        for _ in 0..3 {
+            answers.push(try_login(odd, "ana").await.0);
+        }
+        assert_eq!(answers, [401, 401, 429], "{name}");
+        assert_eq!(names_in(&pair, "throttle-login"), held, "{name}");
+        assert!(odd.relay().key_fault().is_some(), "{name}: reported");
+        // An unlock there reaches its own counts only, and says so.
+        let unlocked = odd.gateway.login_guard().unlock("ana", None).await;
+        assert!(unlocked.is_err(), "{name}");
     }
 }
 

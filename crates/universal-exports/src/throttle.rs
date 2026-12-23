@@ -200,8 +200,9 @@ fn encode(record: &Tries) -> Result<String, SourceError> {
 }
 
 /// The tries of one scope as documents of the Registry, sealed under the relay key and named by a
-/// keyed digest, so that a reader of the Registry learns no address and no name from them. Without
-/// a relay key every call says the table is not available, and the kit counts in this gateway.
+/// keyed digest, so that a reader of the Registry learns no address and no name from them. With a
+/// relay key that is not the others' every call says the table is not available, and the kit counts
+/// in this gateway.
 pub(crate) struct RelayTable {
     relay: Arc<Relay>,
     family: &'static str,
@@ -417,18 +418,21 @@ enum Who {
 }
 
 /// A throttle by `limits`, its records shared as `family` through the Registry `relay` reaches.
+/// A gateway that holds no relay key can seal none, so it counts for itself, and an unlock there
+/// has only its own counts to clear.
 fn kept(limits: ThrottleLimits, family: &'static str, relay: Option<&Arc<Relay>>) -> Throttle {
-    let mut throttle = Throttle::new(limits);
-    if let Some(key) = relay.and_then(|relay| relay.subkey(NAMES_LABEL)) {
-        match Throttle::new(limits).keyed(&key) {
-            Ok(keyed) => throttle = keyed,
-            Err(error) => tracing::warn!("the sign-in counts keep names unkeyed: {error}"),
+    let Some((relay, key)) = relay.and_then(|relay| Some((relay, relay.subkey(NAMES_LABEL)?)))
+    else {
+        return Throttle::new(limits);
+    };
+    let throttle = match Throttle::new(limits).keyed(&key) {
+        Ok(keyed) => keyed,
+        Err(error) => {
+            tracing::warn!("the sign-in counts keep names unkeyed: {error}");
+            Throttle::new(limits)
         }
-    }
-    match relay {
-        Some(relay) => throttle.shared(Arc::new(RelayTable::new(Arc::clone(relay), family))),
-        None => throttle,
-    }
+    };
+    throttle.shared(Arc::new(RelayTable::new(Arc::clone(relay), family)))
 }
 
 /// The counts of one budget, and the rules for reading an address and a device mark with them.
