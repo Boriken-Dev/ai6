@@ -21,7 +21,7 @@ dependencies:
   caney:
     git:
       url: https://github.com/Boriken-Dev/caney.git
-      ref: e9b3c9333d7b16d977b49cba24c2fdf37067b48a
+      ref: bd1e8a53194816d9337cd05e54c49611bb88e979
   # The chat's model and widgets, shared with the other agent apps; all three from one coqui-acp
   # commit, since the two packages name coqui_acp by path.
   coqui_acp:
