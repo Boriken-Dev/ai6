@@ -3799,9 +3799,11 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
     for (backend, location, _kept) in databases() {
         let dir = tempfile::tempdir().unwrap();
         at_version_two(&location);
+        // The roster in the directory, so that nothing but the rows decides how the check ends.
+        write_charges(dir.path(), M_AND_TEMPLATE);
         let file = bootstrap(
             dir.path(),
-            &format!("[provider]\nlocation = '{location}'\n"),
+            &format!("id = \"hq-1\"\n[registry]\nlocation = '{location}'\n"),
         );
         let run = |command: [&str; 3]| {
             let output = ai6()
@@ -3823,17 +3825,41 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
                 .read_one(&format!("SELECT count(*) FROM {table}"), &[])
                 .map(|rows| rows[0].int(0).unwrap())
         };
-        let (_, said) = run(["config", "check", "--config"]);
+        let (passed, said) = run(["config", "check", "--config"]);
         assert!(
-            said.contains("from 2 to 3") && said.contains("to this build's tables: 2"),
+            passed && said.contains("from 2 to 3") && said.contains("to this build's tables: 2"),
             "{backend}: {said}"
         );
         assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}: nothing moved");
+
+        // A row that would stop the start fails the check, which names it.
+        let execute = |sql: &str| {
+            open_raw(&location)
+                .write(|tx| tx.execute(sql, &[]))
+                .unwrap()
+        };
+        execute("INSERT INTO ai6_audit VALUES ('e-2', 1766000001.5, 'cut', 1)");
+        let (passed, said) = run(["config", "check", "--config"]);
+        assert!(
+            !passed
+                && said.contains("\"e-2\" of ai6_audit")
+                && said.contains("this build would stop at its first start")
+                && !said.contains("every record reads"),
+            "{backend}: {said}"
+        );
+        execute("DELETE FROM ai6_audit WHERE id = 'e-2'");
 
         // Before the rows moved there is nothing to return.
         let (_, said) = run(["registry", "move-back", "--config"]);
         assert!(said.contains("nothing to move back"), "{backend}: {said}");
 
+        for _ in 0..2 {
+            let (done, said) = run(["registry", "move", "--config"]);
+            assert!(
+                done && said.contains("is of this build's schema"),
+                "{backend}: {said}"
+            );
+        }
         let registry = ai6::SqlRegistry::open(&location).unwrap();
         assert_eq!(registry.runs().unwrap().len(), 1, "{backend}");
         drop(registry);

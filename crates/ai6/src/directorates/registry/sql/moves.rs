@@ -9,8 +9,13 @@
 //! that cannot be converted, or a process that dies on the way, leaves the database as it was,
 //! with the earlier build able to open it.
 //!
+//! Each row is a statement or two, so a process far from its database would hold it for as long as
+//! the link makes of that. Such a process waits for one beside the database to move the rows, and
+//! moves them itself only when a person says so ([`SqlOptions::move_rows`](super::SqlOptions::move_rows)).
+//!
 //! The kept tables are what [`move_back`] starts from; the move of the next release drops them.
 
+use std::collections::BTreeSet;
 use std::io;
 use std::time::{Duration, Instant};
 
@@ -30,6 +35,18 @@ const PAGE: usize = 1_000;
 /// statements may take: a Station's own timeouts are a share of its lease, and a large table
 /// takes longer to move than that.
 const PATIENCE: Duration = Duration::from_secs(3_600);
+
+/// How many statements a row takes to move.
+const STATEMENTS: u32 = 2;
+
+/// The longest a statement takes to a database on the same host or network, on a busy one too.
+const BESIDE: Duration = Duration::from_millis(5);
+
+/// How long a process that is not beside the database may hold it to move its rows.
+const SHORT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
+
+/// How often a process that waits for another's move looks whether it is done.
+const LOOK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5_000 });
 
 /// How often a move says how far it is. Each row is a round trip or two, so a process far from
 /// the database moves few.
@@ -78,11 +95,105 @@ pub(super) fn patient(mut settings: coqui_db::Settings) -> coqui_db::Settings {
     settings
 }
 
-/// Moves the rows of an earlier schema, when the database `builder` names holds one.
+/// A move this process leaves to one nearer the database.
+#[derive(Debug, PartialEq, Eq)]
+struct Far {
+    rows: u64,
+    statement: Duration,
+    takes: Duration,
+}
+
+impl Far {
+    /// `None` for a process that may move `rows` when a statement of its own takes `statement`.
+    fn of(rows: u64, statement: Duration) -> Option<Self> {
+        let takes = statement
+            .saturating_mul(STATEMENTS)
+            .saturating_mul(u32::try_from(rows).unwrap_or(u32::MAX));
+        (statement > BESIDE && takes > SHORT).then_some(Self {
+            rows,
+            statement,
+            takes,
+        })
+    }
+
+    /// Measures the statements of `database`, which holds rows to move.
+    fn measure(database: &coqui_db::Database) -> io::Result<Option<Self>> {
+        if database.dialect() != coqui_db::Dialect::Postgres {
+            return Ok(None);
+        }
+        let mut statement = Duration::MAX;
+        // The first may open the connection; the shortest is the link's.
+        for _ in 0..5 {
+            let asked = Instant::now();
+            database.read_one("SELECT 1", &[])?;
+            statement = statement.min(asked.elapsed());
+        }
+        if statement <= BESIDE {
+            return Ok(None);
+        }
+        let held = tables(database)?;
+        let mut rows = 0;
+        for family in FAMILIES.iter().filter(|family| held.contains(family.old)) {
+            let counted =
+                database.read_one(&format!("SELECT count(*) FROM {}", family.old), &[])?;
+            rows += counted
+                .first()
+                .map_or(Ok(0), |row| row.int(0))?
+                .unsigned_abs();
+        }
+        Ok(Self::of(rows, statement))
+    }
+}
+
+impl std::fmt::Display for Far {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the database is of an earlier schema and this process is far from it: a statement \
+             takes {} ms, so moving its {} rows from here would hold it for about {} minutes. \
+             Start a Station or the gateway of this build beside the database, which moves them, \
+             or run `ai6 registry move` to move them from here",
+            self.statement.as_millis(),
+            self.rows,
+            self.takes.as_secs().div_ceil(60),
+        )
+    }
+}
+
+/// Waits until `moved` says another process moved the rows, for as long as `patience`.
+fn wait_for_another(
+    far: &Far,
+    patience: Duration,
+    moved: impl Fn() -> io::Result<bool>,
+) -> io::Result<()> {
+    let started = Instant::now();
+    tracing::warn!("{far}; waiting up to {} minutes", patience.as_secs() / 60);
+    while !moved()? {
+        if started.elapsed() >= patience {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!(
+                    "{far}. Nobody did within {} minutes",
+                    patience.as_secs() / 60
+                ),
+            ));
+        }
+        std::thread::sleep(LOOK);
+    }
+    tracing::info!(
+        waited_seconds = started.elapsed().as_secs_f64(),
+        "another process moved the rows"
+    );
+    Ok(())
+}
+
+/// Moves the rows of an earlier schema, when the database `builder` names holds one; a process far
+/// from it moves them only when `anywhere` says so, and else waits for another to.
 pub(super) fn run(
     dialect: coqui_db::Dialect,
     settings: coqui_db::Settings,
     builder: &dyn Fn(coqui_db::Settings) -> coqui_db::DatabaseBuilder,
+    anywhere: bool,
 ) -> io::Result<()> {
     let settings = patient(settings);
     let schema = schema_at(dialect, SCHEMA_VERSION)?;
@@ -101,6 +212,11 @@ pub(super) fn run(
         Some(version) if version < SCHEMA_VERSION => {}
         // A new database is made in the shape of this build; a newer one is refused by its open.
         _ => return Ok(()),
+    }
+    if !anywhere && let Some(far) = Far::measure(&database)? {
+        return wait_for_another(&far, PATIENCE, || {
+            Ok(stored(&database)?.is_some_and(|version| version >= SCHEMA_VERSION))
+        });
     }
     drop(database);
     tracing::info!(
@@ -133,19 +249,24 @@ fn holds(tx: &mut Tx<'_>, postgres: bool, table: &str) -> io::Result<bool> {
     Ok(tx.query_opt(sql, &[table.into()])?.is_some())
 }
 
-/// The kept tables the database holds: all of them after a move, none in a database this build
-/// made.
-pub(super) fn kept(database: &Database) -> io::Result<Vec<&'static str>> {
-    let schema = if database.is_postgres() {
+/// The names of the tables `database` holds.
+fn tables(database: &coqui_db::Database) -> io::Result<BTreeSet<String>> {
+    let named = if database.dialect() == coqui_db::Dialect::Postgres {
         "SELECT tablename::text FROM pg_catalog.pg_tables WHERE schemaname = current_schema()"
     } else {
         "SELECT name FROM sqlite_master WHERE type = 'table'"
     };
-    let held: std::collections::BTreeSet<String> = database
-        .read_one(schema, &[])?
+    Ok(database
+        .read_one(named, &[])?
         .iter()
         .map(|row| row.text(0))
-        .collect::<io::Result<_>>()?;
+        .collect::<coqui_db::Result<_>>()?)
+}
+
+/// The kept tables the database holds: all of them after a move, none in a database this build
+/// made.
+pub(super) fn kept(database: &Database) -> io::Result<Vec<&'static str>> {
+    let held = tables(database.inner())?;
     Ok(FAMILIES
         .iter()
         .map(|family| family.kept)
@@ -457,5 +578,42 @@ impl<T: FromWalk> GiveBack<'_, T> {
             &[],
         )?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_move_is_left_to_another_process_by_its_link_and_its_length() {
+        let far = |rows, millis| Far::of(rows, Duration::from_millis(millis));
+        assert_eq!(far(5_000_000, 5), None, "beside the database, however many");
+        assert_eq!(far(3, 300), None, "far from it, a moment's work");
+        let said = far(2_105, 300).unwrap().to_string();
+        for part in [
+            "300 ms",
+            "2105 rows",
+            "22 minutes",
+            "beside",
+            "ai6 registry move",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_wait_ends_with_the_move_and_says_who_should_move_when_nobody_does() {
+        let far = Far::of(1_000_000, Duration::from_millis(300)).unwrap();
+        let looks = std::cell::Cell::new(0);
+        wait_for_another(&far, PATIENCE, || {
+            looks.set(looks.get() + 1);
+            Ok(looks.get() == 3)
+        })
+        .unwrap();
+        assert_eq!(looks.get(), 3);
+        let ended = wait_for_another(&far, Duration::ZERO, || Ok(false)).unwrap_err();
+        assert_eq!(ended.kind(), io::ErrorKind::TimedOut);
+        assert!(ended.to_string().contains("ai6 registry move"), "{ended}");
     }
 }

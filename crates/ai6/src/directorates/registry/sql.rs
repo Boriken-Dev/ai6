@@ -114,6 +114,8 @@ pub struct SqlOptions {
     databases: SqlDatabases,
     limits: RegistryLimits,
     migrate: bool,
+    /// Whether an open moves the rows of an earlier schema however far the database is.
+    anywhere: bool,
 }
 
 /// The connections of a database and how long each statement may take on them. A timeout left
@@ -149,6 +151,7 @@ impl fmt::Debug for SqlOptions {
             .field("pool", &self.pool)
             .field("limits", &self.limits)
             .field("migrate", &self.migrate)
+            .field("anywhere", &self.anywhere)
             .finish()
     }
 }
@@ -171,6 +174,7 @@ impl SqlOptions {
             databases: SqlDatabases::new(),
             limits: RegistryLimits::default(),
             migrate: true,
+            anywhere: false,
         }
     }
 
@@ -467,6 +471,24 @@ impl SqlOptions {
             return Ok(None);
         }
         moves::check(&database, 10).map(Some)
+    }
+
+    /// Moves the rows of an earlier schema at `location` into this build's tables, from wherever
+    /// this runs: an open that is far from its database, by the time its statements take, waits up
+    /// to an hour for a process beside it when the move would hold the database over a minute.
+    /// Does nothing when the database is of this build's schema.
+    ///
+    /// # Errors
+    ///
+    /// As [`open_sql_registry`](Self::open_sql_registry); `InvalidData` naming the table and key of
+    /// a row that cannot move, with nothing changed.
+    pub fn move_rows(&self, location: &str) -> io::Result<()> {
+        let options = Self {
+            migrate: true,
+            anywhere: true,
+            ..self.clone()
+        };
+        Database::open(location, &options).map(drop)
     }
 
     /// Gives the database at `location` back to the build before this one: the tables that build

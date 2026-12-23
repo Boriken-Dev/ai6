@@ -522,7 +522,7 @@ impl Database {
             kept: Kept::Plain(if reading {
                 builder(options.settings()).open()?
             } else {
-                moves::run(dialect, options.settings(), &builder)?;
+                moves::run(dialect, options.settings(), &builder, options.anywhere)?;
                 builder(options.settings()).schema(schema.clone()).open()?
             }),
             schema,
@@ -599,7 +599,7 @@ impl Database {
         })
     }
 
-    fn inner(&self) -> &coqui_db::Database {
+    pub(super) fn inner(&self) -> &coqui_db::Database {
         match &self.kept {
             Kept::Records(store) => store.database().expect("a store opened on a database"),
             Kept::Plain(inner) => inner,

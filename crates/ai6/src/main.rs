@@ -156,6 +156,9 @@ enum Command {
 /// An act on the database the Registry is kept in.
 #[derive(Debug, Clone, Copy, Subcommand)]
 enum RegistryCommand {
+    /// Move the rows an earlier build kept as text into this build's tables, now and from here. A
+    /// start does it by itself; one far from its database waits for a process beside it instead.
+    Move,
     /// Give the database back to the build before this one, with what was written since. Stop
     /// every Station and the gateway first; the next start of this build moves the rows again.
     MoveBack,
@@ -1635,8 +1638,9 @@ fn check_public_config(served: &str) -> Result<String, String> {
 /// record the Registry holds that does not read and how many are in an earlier shape (it writes
 /// nothing: a Station's open rewrites those), then judges what it
 /// loaded against the policy in force (the install's, the system file's and the stored `policies`
-/// record), as a Station starting on it would. Fails when a record is left out, when the
-/// configuration cannot be loaded at all, or when the policy refuses anything.
+/// record), as a Station starting on it would. Fails when a record is left out, when a row cannot
+/// move to this build's tables, when the configuration cannot be loaded at all, or when the policy
+/// refuses anything.
 fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitCode, String> {
     // Read as `serve` reads it: a key this release does not declare is left out and reported, and
     // the file still serves, so it still checks.
@@ -1651,7 +1655,8 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     // A Registry that does not open fails the check with the reason: nothing below is judged on a
     // store that could not be read.
     let registry = open_registry_reading(&located).map_err(|failure| failure.message)?;
-    for note in schema_moves(&located, &provider_location)? {
+    let (notes, rows_stop) = schema_moves(&located, &provider_location)?;
+    for note in notes {
         println!("{note}");
     }
     let station = station
@@ -1750,7 +1755,10 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     for line in check.lines() {
         println!("{line}");
     }
-    if unreadable.is_none() && !check.refused() && !state_files_stale {
+    if rows_stop {
+        println!("this build would stop at its first start: mend or remove the rows named above");
+    }
+    if unreadable.is_none() && !check.refused() && !state_files_stale && !rows_stop {
         println!("every record reads and the policy refuses nothing");
         Ok(ExitCode::SUCCESS)
     } else {
@@ -1859,13 +1867,13 @@ fn sql_databases<'a>(
 }
 
 /// What a Station's open would move in the schema of the roster and of the Registry, one line
-/// for each database that is behind this build; the check changes nothing. A newer schema is
-/// refused, naming both versions.
+/// for each database that is behind this build, and whether a row would stop that open; the check
+/// changes nothing. A newer schema is refused, naming both versions.
 fn schema_moves(
     located: &Located<Bootstrap>,
     provider_location: &str,
-) -> Result<Vec<String>, String> {
-    let mut notes = Vec::new();
+) -> Result<(Vec<String>, bool), String> {
+    let (mut notes, mut stops) = (Vec::new(), false);
     for NamedDatabase {
         location,
         password,
@@ -1892,6 +1900,7 @@ fn schema_moves(
                     "the {name}: rows its first start moves to this build's tables: {}",
                     to_move.rows
                 ));
+                stops |= !to_move.unmovable.is_empty();
                 notes.extend(to_move.unmovable.iter().map(|row| {
                     format!(
                         "the {name}: the first start would stop at the row keyed {:?} of {}: {}",
@@ -1901,7 +1910,7 @@ fn schema_moves(
             }
         }
     }
-    Ok(notes)
+    Ok((notes, stops))
 }
 
 fn open_provider_with(
@@ -3869,6 +3878,26 @@ fn registry_command(bootstrap: &BootstrapArg, command: RegistryCommand) -> Resul
         .provider_location()
         .map_err(|error| error.to_string())?;
     match command {
+        RegistryCommand::Move => {
+            let mut said = Vec::new();
+            for NamedDatabase {
+                location,
+                password,
+                what,
+                name,
+            } in sql_databases(&located, &provider)
+            {
+                let shown = coqui_db::location::redact(&location);
+                sql_options(&located.value.registry, password, what)?
+                    .move_rows(&location)
+                    .map_err(|error| format!("the {name} at {shown} was not moved: {error}"))?;
+                said.push(format!("The {name} at {shown} is of this build's schema."));
+            }
+            if said.is_empty() {
+                return Err("neither the Registry nor the roster is a SQL database".to_owned());
+            }
+            Ok(said.join("\n"))
+        }
         RegistryCommand::MoveBack => {
             let mut said = Vec::new();
             for NamedDatabase {

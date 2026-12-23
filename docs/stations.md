@@ -190,13 +190,19 @@ when it is opened and on every write.
 field (`ai6_rec_audit`, `ai6_rec_logbook`, `ai6_rec_runs`); an earlier build kept each record as text. The first process
 of this build to open the database (a Station, the gateway or an `ai6` command) moves the rows, in one transaction, and
 any other that starts meanwhile waits for it. Stop the Stations and gateways of the earlier build first: while the rows
-move their writes wait, and afterwards they are refused. Start one process beside the database first and let it finish:
-each row is sent on its own, so a million audit entries take about four minutes there (PostgreSQL; under one on SQLite)
-and far longer over a slow link. Allow the service that long to start; it logs how far it is.
+move their writes wait, and afterwards they are refused. Each row is sent on its own, so a million audit entries take
+about four minutes beside the database (PostgreSQL; under one on SQLite). Allow the service that long to start; it logs
+how far it is.
 
-- `ai6 config check`, which changes nothing, says how many rows will move and names those that would stop the start.
+- A process far from its PostgreSQL server (a statement takes over 5 ms) does not begin a move that would hold the
+  database over a minute. It says so in its log, waits up to an hour for a process beside the database to move the rows,
+  and then stops with the same words. Start a Station or the gateway beside the database, or, where none runs there, say
+  `ai6 registry move`, which moves the rows from wherever it runs.
+- `ai6 config check`, which changes nothing, says how many rows will move, and names those that would stop the start and
+  fails when there is one. The build before this one may go on running meanwhile.
 - A row that cannot move stops the start, naming its table, its key and the reason. Nothing has changed then, as after a
-  start that was killed on the way: the earlier build opens the database as before.
+  start that was killed, lost its connection or ran out of disk: the earlier build opens the database as before. The move
+  needs about as much room as the three tables take, and as much again for PostgreSQL's log.
 - The earlier build cannot open the database once the rows have moved. Its tables are kept as `ai6_kept_audit`,
   `ai6_kept_logbooks` and `ai6_kept_runs` until the next release, so the database and its dumps grow by about their size.
   Deleting a Mission or a Run, and the audit log's retention, remove the same rows there.
@@ -208,6 +214,19 @@ and far longer over a slow link. Allow the service that long to start; it logs h
 - To go back, stop every Station and gateway and run `ai6 registry move-back` with this build. It writes what was added,
   changed and removed since into the kept tables and gives them their names back; then start the earlier build. A later
   start of this build moves the rows again.
+
+To mend a row that cannot move, start the earlier build again if the work cannot wait, and look at the row in SQL. Its
+key is `id` in `ai6_audit`, `run_id` in `ai6_runs` and `station` in `ai6_logbooks`, and its text is `record` (`reports`
+in `ai6_logbooks`). Keep a copy of the text, correct what the reason names, or remove the row:
+
+```sql
+SELECT record FROM ai6_audit WHERE id = 'KEY';               -- keep this
+UPDATE ai6_audit SET record = 'CORRECTED' WHERE id = 'KEY';  -- mend it, or
+DELETE FROM ai6_audit WHERE id = 'KEY';                      -- go without it
+```
+
+Without its row an audit entry is missing from the log, a Run from its Mission's history (the Mission stays), and a
+logbook starts empty. Then ask `ai6 config check` again, until it names none, and start this build.
 
 Times in these tables are kept to the microsecond. In SQL they are `timestamptz` on PostgreSQL and whole microseconds
 since 1970 on SQLite.

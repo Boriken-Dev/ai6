@@ -671,3 +671,108 @@ fn a_move_is_given_time_a_station_s_statements_are_not() {
     assert!(moving.lock_timeout > station.lock_timeout);
     assert!(moving.idle_in_transaction_timeout > station.idle_in_transaction_timeout);
 }
+
+/// A way to the PostgreSQL server at `location` over a link that holds each packet up for `delay`,
+/// one way: the location through it.
+#[cfg(feature = "postgres")]
+fn over_a_slow_link(location: &str, delay: Duration) -> String {
+    use std::io::{Read as _, Write as _};
+    use std::net::{TcpListener, TcpStream};
+    let (scheme, rest) = location.split_once("://").unwrap();
+    let (authority, path) = rest.split_once('/').unwrap();
+    let (user, server) = authority
+        .rsplit_once('@')
+        .map_or(("", authority), |(user, server)| (user, server));
+    let server = server.to_owned();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let carry = move |mut from: TcpStream, mut to: TcpStream| {
+        let mut buffer = [0; 65_536];
+        while let Ok(read) = from.read(&mut buffer)
+            && read > 0
+        {
+            std::thread::sleep(delay);
+            if to.write_all(&buffer[..read]).is_err() {
+                break;
+            }
+        }
+        let _ = to.shutdown(std::net::Shutdown::Both);
+    };
+    std::thread::spawn(move || {
+        for near in listener.incoming().flatten() {
+            let Ok(far) = TcpStream::connect(&server) else {
+                continue;
+            };
+            let (from, to) = (near.try_clone().unwrap(), far.try_clone().unwrap());
+            std::thread::spawn(move || carry(from, to));
+            std::thread::spawn(move || carry(far, near));
+        }
+    });
+    format!("{scheme}://{user}@127.0.0.1:{port}/{path}")
+}
+
+#[cfg(feature = "postgres")]
+#[test]
+fn a_process_far_from_the_database_leaves_the_rows_to_one_beside_it() {
+    let Some(store) = crate::directorates::registry::suite::PostgresStore::new() else {
+        eprintln!("skipped a PostgreSQL test");
+        return;
+    };
+    let location = store.location();
+    make_earlier(&location);
+    let database = raw(&location);
+    for n in 0..200 {
+        insert_audit(&database, &entry(n));
+    }
+    let far = over_a_slow_link(&location, Duration::from_millis(10));
+    std::thread::scope(|scope| {
+        let starting =
+            scope.spawn(|| SqlRegistry::open(&far).map(|registry| registry.audit_records()));
+        // From there it is 200 rows of two statements of 20 ms, 8 seconds, once the start has
+        // looked at the tables, some seconds more: in none of ten does it hold the clock.
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(100));
+            database
+                .write(|tx| {
+                    tx.query(
+                        "SELECT 1 FROM ai6_clock WHERE name = 'registry' FOR UPDATE NOWAIT",
+                        &[],
+                    )
+                })
+                .expect("it holds nothing meanwhile");
+        }
+        assert!(!starting.is_finished(), "it waits");
+        assert_unmoved(&location, 200);
+        SqlRegistry::open(&location).unwrap();
+        let read = starting.join().unwrap().expect("it starts once they moved");
+        assert_eq!(read.unwrap().len(), 200);
+    });
+}
+
+#[cfg(feature = "postgres")]
+#[test]
+fn a_process_far_from_the_database_moves_a_few_rows_and_all_when_told_to() {
+    let Some(store) = crate::directorates::registry::suite::PostgresStore::new() else {
+        eprintln!("skipped a PostgreSQL test");
+        return;
+    };
+    let location = store.location();
+    let far = over_a_slow_link(&location, Duration::from_millis(10));
+    make_earlier(&location);
+    insert_audit(&raw(&location), &entry(1));
+    SqlRegistry::open(&far).unwrap();
+    assert_eq!(
+        int(&raw(&location), "SELECT count(*) FROM ai6_kept_audit"),
+        1
+    );
+
+    SqlOptions::default().move_back(&location).unwrap();
+    for n in 2..102 {
+        insert_audit(&raw(&location), &entry(n));
+    }
+    SqlOptions::default().move_rows(&far).unwrap();
+    assert_eq!(
+        int(&raw(&location), "SELECT count(*) FROM ai6_rec_audit"),
+        101
+    );
+}

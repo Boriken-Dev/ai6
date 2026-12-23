@@ -2755,6 +2755,9 @@ impl SqlOptions {
     pub fn schema_move(&self, location: &str) -> io::Result<Option<SchemaMove>>;   // for `migrate(false)`: what an open would move
     /// For `migrate(false)`: the rows the first start would move and the first ten it would stop at; None at this schema.
     pub fn rows_to_move(&self, location: &str) -> io::Result<Option<RowsToMove>>;  // reads each of them, changes nothing
+    /// Moves the rows of an earlier schema from wherever this runs. An open beside the database does it by itself; one whose
+    /// statements take over 5 ms leaves a move of over a minute to another process and waits an hour, then `TimedOut`.
+    pub fn move_rows(&self, location: &str) -> io::Result<()>;
     /// Gives the database back to the build before: the kept tables, with what was written since, under their old names.
     /// `ResourceBusy` while a Station checked in within a minute, `InvalidInput` at another schema, `NotFound` with no kept tables.
     pub fn move_back(&self, location: &str) -> io::Result<()>;
