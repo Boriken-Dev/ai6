@@ -3653,6 +3653,72 @@ async fn ha_run_a_mission_deleted_before_any_copy_read_its_run_is_on_no_board_an
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_mission_held_by_another_stations_run_is_seen_before_this_gateways_copy_reads_it() {
+    for pair in pairs(unpolled_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        // Registered at B for Station x; A's copy has read nothing since.
+        assert_eq!(register_run(b, "run-held", Some("x")).await.status(), 201);
+        let mission = ai6_diptel::MissionId::new("mission-g").unwrap();
+        let other = ai6_diptel::RunId::new("run-other").unwrap();
+        let reads = a.relay().stats().reads();
+        let held = a
+            .gateway
+            .mission_held_by_another(&mission, &other, "y")
+            .await;
+        assert_eq!(held, Ok(true), "{name}: another Station holds the Mission");
+        assert_eq!(
+            a.relay().stats().reads() - reads,
+            1,
+            "{name}: one Registry read for the decision"
+        );
+        assert_eq!(
+            a.gateway
+                .mission_held_by_another(&mission, &other, "x")
+                .await,
+            Ok(false),
+            "{name}: the holder itself"
+        );
+        let (by_run, _) = a.gateway.mission_claims("mission-g").await.unwrap();
+        assert_eq!(by_run, vec!["G".to_owned()], "{name}: the Run names the Mission");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_decision_about_another_gateways_run_is_refused_when_the_registry_does_not_answer() {
+    for pair in pairs(unpolled_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(b, "run-down", Some("x")).await.status(), 201);
+        // The copy of A has read the Run: it is what a decision must not be taken from.
+        sync_copies(a).await;
+        a.relay().reads_fail.store(true, Ordering::SeqCst);
+        let mission = ai6_diptel::MissionId::new("mission-g").unwrap();
+        let other = ai6_diptel::RunId::new("run-other").unwrap();
+        assert_eq!(
+            a.gateway
+                .mission_held_by_another(&mission, &other, "y")
+                .await,
+            Err(crate::GatewayError::RelayUnavailable),
+            "{name}: the registration"
+        );
+        assert_eq!(
+            a.gateway.mission_claims("mission-g").await,
+            Err(crate::GatewayError::RelayUnavailable),
+            "{name}: the claims"
+        );
+        a.relay().reads_fail.store(false, Ordering::SeqCst);
+        assert_eq!(
+            a.gateway
+                .mission_held_by_another(&mission, &other, "y")
+                .await,
+            Ok(true),
+            "{name}: once it answers"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn ha_run_a_writer_at_b_is_refused_while_a_connection_at_a_holds_the_lease_and_granted_after_it_closes()
  {
     for pair in pairs(test_limits()).await {
@@ -4512,7 +4578,7 @@ async fn ha_run_a_mission_is_claimed_by_a_run_of_a_gateway_that_is_up_though_the
         let (a, b) = (&pair.a, &pair.b);
         assert_eq!(register_run(b, "run-mc", Some("x")).await.status(), 201);
         let started = Instant::now();
-        while a.gateway.mission_claims("mission-g").await.0.is_empty() {
+        while a.gateway.mission_claims("mission-g").await.unwrap().0.is_empty() {
             assert!(
                 started.elapsed() < Duration::from_secs(10),
                 "{name}: A never listed B's Run"
@@ -4522,12 +4588,12 @@ async fn ha_run_a_mission_is_claimed_by_a_run_of_a_gateway_that_is_up_though_the
         // A has read nothing of B, which is up: its Run still names the Mission.
         a.relay().forget_presence_for_test();
         assert!(!a.relay().is_up(b.relay().instance()), "{name}");
-        let (by_run, _) = a.gateway.mission_claims("mission-g").await;
+        let (by_run, _) = a.gateway.mission_claims("mission-g").await.unwrap();
         assert_eq!(by_run, vec!["G".to_owned()], "{name}: a gateway that is up");
         // Once B stops saying it is up, its Run names nothing.
         b.relay().go_silent_for_test();
         tokio::time::sleep(ttl + Duration::from_millis(300)).await;
-        let (by_run, _) = a.gateway.mission_claims("mission-g").await;
+        let (by_run, _) = a.gateway.mission_claims("mission-g").await.unwrap();
         assert!(
             by_run.is_empty(),
             "{name}: a gateway that stopped: {by_run:?}"

@@ -1225,7 +1225,7 @@ pub(crate) async fn request_control(
     }
     let on_board = {
         // Whichever gateway a Station registered the Run at, it is on this one's board.
-        let (by_run, by_brief) = gateway.mission_claims(mission.as_str()).await;
+        let (by_run, by_brief) = gateway.mission_claims(mission.as_str()).await?;
         if by_run.iter().any(|held| held != operation.as_str()) {
             return Err(ApiError::not_found());
         }

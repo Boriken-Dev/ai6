@@ -1091,6 +1091,9 @@ pub struct Relay {
     /// Makes every document change fail as an unwritable Registry would, for a test.
     #[cfg(test)]
     pub(crate) writes_fail: AtomicBool,
+    /// Makes every document read fail as an unreadable Registry would, for a test.
+    #[cfg(test)]
+    pub(crate) reads_fail: AtomicBool,
     /// Makes every document change take this long before it starts, as a Registry that hangs would.
     #[cfg(test)]
     pub(crate) writes_stall: Mutex<Duration>,
@@ -1171,6 +1174,8 @@ impl Relay {
             presence_silent: AtomicBool::new(false),
             #[cfg(test)]
             writes_fail: AtomicBool::new(false),
+            #[cfg(test)]
+            reads_fail: AtomicBool::new(false),
             #[cfg(test)]
             writes_stall: Mutex::new(Duration::ZERO),
             #[cfg(test)]
@@ -1828,6 +1833,12 @@ impl Relay {
     /// [`RelayError::Registry`] when the Registry does not answer.
     pub(crate) fn doc_list(&self, family: &str) -> Result<Vec<(String, String)>, RelayError> {
         let sealing = self.sealing_key()?;
+        #[cfg(test)]
+        if self.reads_fail.load(Ordering::SeqCst) {
+            return Err(RelayError::Registry(io::Error::other(
+                "the Registry cannot be read",
+            )));
+        }
         self.stats.read();
         Ok(self
             .registry

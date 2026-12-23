@@ -1862,7 +1862,7 @@ impl Gateway {
     ) -> Result<(), GatewayError> {
         self.authenticate_station(station_token)?;
         if let StationCaller::Station { id, .. } = caller
-            && self.mission_held_by_another(&mission_id, &run_id, id).await
+            && self.mission_held_by_another(&mission_id, &run_id, id).await?
         {
             return Err(GatewayError::Forbidden);
         }
@@ -5280,7 +5280,7 @@ pub(crate) async fn acted_mission(gateway: &Gateway, id: &str) -> Result<Acted, 
         }),
         (None, None) => {
             let on_board = {
-                let (by_run, by_brief) = gateway.mission_claims(id).await;
+                let (by_run, by_brief) = gateway.mission_claims(id).await?;
                 !by_run.is_empty() || !by_brief.is_empty()
             };
             if with_runs || on_board {

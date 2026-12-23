@@ -258,7 +258,7 @@ async fn known_mission(
     let (store, wanted, operation_key) =
         (registry.clone(), mission.to_owned(), operation.to_string());
     let on_board = {
-        let (by_run, by_brief) = gateway.mission_claims(mission).await;
+        let (by_run, by_brief) = gateway.mission_claims(mission).await?;
         by_run
             .iter()
             .chain(&by_brief)

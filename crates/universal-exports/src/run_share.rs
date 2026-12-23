@@ -999,8 +999,39 @@ impl Gateway {
         briefs
     }
 
+    /// The Run documents of the Registry, read now (not this gateway's copy, which a poll feeds):
+    /// what a decision about another gateway's Run is taken from. One read.
+    ///
+    /// # Errors
+    ///
+    /// [`GatewayError::RelayUnavailable`] when the Registry does not answer: the copy is never what
+    /// a decision is taken from.
+    async fn registry_runs(&self) -> Result<Vec<(String, RunDoc)>, GatewayError> {
+        let Some((relay, _)) = self.sharing() else {
+            return Ok(Vec::new());
+        };
+        let asked = Arc::clone(relay);
+        match tokio::task::spawn_blocking(move || asked.doc_list(RUN_FAMILY)).await {
+            Ok(Ok(documents)) => Ok(documents
+                .into_iter()
+                .filter_map(|(run, text)| Some((run, serde_json::from_str::<RunDoc>(&text).ok()?)))
+                .collect()),
+            _ => Err(GatewayError::RelayUnavailable),
+        }
+    }
+
     /// The Operations that name the Mission by a Run, and those by a brief, on any gateway's board.
-    pub(crate) async fn mission_claims(&self, mission: &str) -> (Vec<String>, Vec<String>) {
+    /// The Runs are read from the Registry, so a Run another gateway registered and this one has not
+    /// polled yet counts.
+    ///
+    /// # Errors
+    ///
+    /// [`GatewayError::RelayUnavailable`] when the Registry does not answer.
+    pub(crate) async fn mission_claims(
+        &self,
+        mission: &str,
+    ) -> Result<(Vec<String>, Vec<String>), GatewayError> {
+        let registered = self.registry_runs().await?;
         let (mut by_run, mut by_brief) = (Vec::new(), Vec::new());
         {
             let inner = self.inner.lock().await;
@@ -1020,9 +1051,9 @@ impl Gateway {
             // one has not read yet: the Registry is asked, and a Registry that does not answer
             // leaves the claim standing.
             let mut unsure: Vec<(String, Vec<String>)> = Vec::new();
-            share.runs.visit(|_, doc| {
+            for (_, doc) in &registered {
                 if doc.mission != mission || doc.ended_at.is_some() {
-                    return;
+                    continue;
                 }
                 if run_lives(relay, doc) {
                     by_run.push(doc.operation.clone());
@@ -1035,7 +1066,7 @@ impl Gateway {
                         .collect();
                     unsure.push((doc.operation.clone(), gateways));
                 }
-            });
+            }
             if !unsure.is_empty() {
                 let relay = Arc::clone(relay);
                 let found = tokio::task::spawn_blocking(move || {
@@ -1062,7 +1093,7 @@ impl Gateway {
                 }
             });
         }
-        (by_run, by_brief)
+        Ok((by_run, by_brief))
     }
 
     /// Whether a Run of the Mission other than `run` is held by a Station other than `station`,
@@ -1072,27 +1103,22 @@ impl Gateway {
         mission: &MissionId,
         run: &RunId,
         station: &str,
-    ) -> bool {
+    ) -> Result<bool, GatewayError> {
         let other = |held: Option<&str>| held.is_some_and(|held| held != station);
         {
             let inner = self.inner.lock().await;
             if inner.runs.iter().any(|(id, record)| {
                 id != run && record.mission_id == *mission && other(record.station.as_deref())
             }) {
-                return true;
+                return Ok(true);
             }
         }
-        let Some((_, share)) = self.sharing() else {
-            return false;
-        };
-        let mut held = false;
-        share.runs.visit(|id, doc| {
-            held |= id != run.as_str()
+        Ok(self.registry_runs().await?.iter().any(|(id, doc)| {
+            id != run.as_str()
                 && doc.mission == mission.as_str()
                 && doc.ended_at.is_none()
-                && other(doc.station.as_deref());
-        });
-        held
+                && other(doc.station.as_deref())
+        }))
     }
 
     /// The brief of a Mission: this gateway's, else one another published.
