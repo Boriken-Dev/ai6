@@ -91,6 +91,8 @@ mod stewardship;
 mod stream_tests;
 mod subtree_caps;
 #[cfg(feature = "cables-mcp")]
+mod theater_links;
+#[cfg(feature = "cables-mcp")]
 mod theater_mcp;
 mod trials;
 mod usage_reads;

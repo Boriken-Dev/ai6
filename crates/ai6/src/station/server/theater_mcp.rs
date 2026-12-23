@@ -33,6 +33,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use super::cables_mcp::authorize;
+use super::theater_links::{self, names_below};
 use crate::directorates::m::approvals::{ActionScope, classify};
 use crate::directorates::q::transport::{Capabilities, RunSpec, TransportClient, describe};
 use crate::directorates::section_00::gate::{
@@ -173,8 +174,10 @@ impl Theater {
             .ok_or_else(|| {
                 std::io::Error::other("this Theater's transport has no environment to act on")
             })?;
+        let files = provider.clone();
         let env = Arc::new(Env::new("theater", provider).with_limits(tool_limits(&limits)));
         let policy = Arc::new(GreenInk {
+            files,
             client,
             check,
             limits: limits.clone(),
@@ -412,6 +415,8 @@ pub(super) fn instructions(root: Option<&str>, capabilities: &Capabilities) -> S
 /// The green ink gate as the Theater environment's policy: a command is read like a shell
 /// line and put to the Station, which holds it unless the Agent may take its steps.
 struct GreenInk {
+    /// The environment the tools act through, asked where a name on a path really leads.
+    files: Arc<dyn agentic_host::Environment>,
     client: Arc<TransportClient>,
     check: StepCheck,
     limits: TheaterToolLimits,
@@ -438,6 +443,33 @@ impl GreenInk {
     }
 }
 
+impl GreenInk {
+    /// Lets a read or listing of `path` through when it is under the working directory by its text and its real
+    /// path, once the links on it are followed, is too; says why not otherwise.
+    fn held_to_root(&self, path: &str) -> Result<(), String> {
+        let root = self.root.as_deref();
+        if !inside(root, path) {
+            return Err(format!(
+                "this Run reads only under its working directory, and {path} is not under it"
+            ));
+        }
+        let below = names_below(root, path).ok_or_else(|| {
+            format!("this Run reads only under its working directory, and {path} is not under it")
+        })?;
+        let cannot = |why: String| {
+            format!(
+                "this Run reads only under its working directory, and this Theater could not say whether {path} \
+                 leads out of it through a link: {why}"
+            )
+        };
+        let directory = self
+            .files
+            .open_dir(root.unwrap_or("."))
+            .map_err(|error| cannot(describe(&error)))?;
+        theater_links::stays_below(&theater_links::Held(directory), root, below)
+    }
+}
+
 impl CallPolicy for GreenInk {
     fn judge(&self, call: &Call<'_>) -> Result<(), String> {
         match call.action {
@@ -461,13 +493,7 @@ impl CallPolicy for GreenInk {
             Action::Terminal { .. } => Err(
                 "interactive terminals are off on this Theater: run commands with exec".to_owned(),
             ),
-            Action::Read(path) | Action::List(path)
-                if self.rooted && !inside(self.root.as_deref(), path) =>
-            {
-                Err(format!(
-                    "this Run reads only under its working directory, and {path} is not under it"
-                ))
-            }
+            Action::Read(path) | Action::List(path) if self.rooted => self.held_to_root(path),
             _ => Ok(()),
         }
     }
@@ -1001,6 +1027,59 @@ mod tests {
                 "{tool} {path} read outside the working directory: {answer}"
             );
             assert!(answer.contains("under its working directory"), "{answer}");
+        }
+        tools.cancel().await.unwrap();
+    }
+
+    /// On a real host, through its own environment: a link of the checkout that leads out is refused
+    /// for a read and a listing, and one that stays inside is followed.
+    #[cfg(all(unix, feature = "host-providers"))]
+    #[tokio::test]
+    async fn a_desk_runs_reads_on_a_real_host_follow_links_only_inside_its_directory() {
+        use std::os::unix::fs::symlink;
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path().canonicalize().unwrap();
+        let work = home.join("work");
+        std::fs::create_dir_all(work.join("docs")).unwrap();
+        std::fs::write(home.join("key"), "outside\n").unwrap();
+        std::fs::write(work.join("docs/a.md"), "inside\n").unwrap();
+        symlink(home.join("key"), work.join("docs/notes.md")).unwrap();
+        symlink("../../key", work.join("docs/up.md")).unwrap();
+        symlink(&home, work.join("out")).unwrap();
+        symlink("docs/a.md", work.join("README.md")).unwrap();
+        let client = crate::station::plugins::Plugins::scan(&[])
+            .theater_transport(
+                "local",
+                &crate::directorates::m::theaters::TheaterAccess::Local,
+            )
+            .unwrap();
+        let capabilities = client.probe().unwrap();
+        let endpoint = Endpoint::start_rooted(
+            Arc::new(client),
+            capabilities,
+            Some(work.to_string_lossy().into_owned()),
+            unchecked(),
+            (TheaterToolLimits::default(), 4),
+        )
+        .await
+        .unwrap();
+        let tools = connect(&endpoint).await;
+        for path in ["docs/a.md", "README.md"] {
+            let (failed, read) = call(&tools, "fs_read", serde_json::json!({ "path": path })).await;
+            assert!(!failed && read.contains("inside"), "{path}: {read}");
+        }
+        for (tool, path) in [
+            ("fs_read", "docs/notes.md"),
+            ("fs_read", "docs/up.md"),
+            ("fs_read", "out/key"),
+            ("fs_list", "out"),
+        ] {
+            let (failed, answer) = call(&tools, tool, serde_json::json!({ "path": path })).await;
+            assert!(
+                failed && !answer.contains("outside\n"),
+                "{tool} {path}: {answer}"
+            );
+            assert!(answer.contains("leads out"), "{tool} {path}: {answer}");
         }
         tools.cancel().await.unwrap();
     }
