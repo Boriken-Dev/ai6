@@ -59,6 +59,7 @@ pub mod sql;
 pub mod station_links;
 #[cfg(test)]
 mod station_rows;
+pub mod stops;
 pub mod store;
 #[cfg(test)]
 mod stored_rows;

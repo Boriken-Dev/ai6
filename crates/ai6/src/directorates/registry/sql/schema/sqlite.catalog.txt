@@ -480,6 +480,13 @@ column ai6_rec_runs verdict_by TEXT 0 0
 column ai6_rec_runs verdict_note TEXT 0 0 
 column ai6_rec_runs verdict_verdict TEXT 0 0 
 column ai6_rec_runs window TEXT 0 0 
+column ai6_rec_station_stops by TEXT 1 0 
+column ai6_rec_station_stops coqui_db_revision INTEGER 1 0 0
+column ai6_rec_station_stops reason TEXT 1 0 
+column ai6_rec_station_stops set_at INTEGER 1 0 
+column ai6_rec_station_stops station TEXT 1 1 
+column ai6_rec_station_stops until INTEGER 1 0 
+column ai6_rec_station_stops until_nsec INTEGER 1 0 
 column ai6_report_clearances record TEXT 1 0 
 column ai6_report_clearances revision INTEGER 1 0 
 column ai6_report_clearances subject TEXT 0 1 
@@ -703,6 +710,7 @@ index sqlite_autoindex_ai6_rec_charges_1 ai6_rec_charges
 index sqlite_autoindex_ai6_rec_class_authorizations_1 ai6_rec_class_authorizations 
 index sqlite_autoindex_ai6_rec_final_reports_1 ai6_rec_final_reports 
 index sqlite_autoindex_ai6_rec_runs_1 ai6_rec_runs 
+index sqlite_autoindex_ai6_rec_station_stops_1 ai6_rec_station_stops 
 index sqlite_autoindex_ai6_report_clearances_1 ai6_report_clearances 
 index sqlite_autoindex_ai6_report_links_1 ai6_report_links 
 index sqlite_autoindex_ai6_report_sources_1 ai6_report_sources 

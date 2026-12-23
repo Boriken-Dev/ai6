@@ -73,6 +73,7 @@ mod sealed;
 #[cfg(all(test, feature = "postgres"))]
 mod slow_link;
 mod stations;
+mod stops;
 mod transcripts;
 mod trials;
 
@@ -361,6 +362,16 @@ fn records_2() -> io::Result<RecordSchema> {
         .table(&approvals::CLASS_TABLE)
         .table(&final_reports::TABLE)
         .table(&charges::TABLE)
+        .require_hold()
+        .build()?)
+}
+
+/// The tables of records a later build added to schema version 4 without moving a row: a table
+/// with no earlier table is made empty where it is missing, and an earlier build, which does not
+/// know the schema, leaves it alone.
+fn records_3() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_3", 1)
+        .table(&stops::TABLE)
         .require_hold()
         .build()?)
 }

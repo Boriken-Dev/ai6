@@ -57,10 +57,12 @@ impl StationStore for SqlRegistry {
     fn check_in(&self, station: &str, check_in: crate::wire::CheckIn) -> io::Result<()> {
         validate_station_id(station)?;
         self.write(|tx, revision| {
+            let now = tx.now()?;
+            self.end_stop_on_check_in(tx, station, now)?;
             let record = String::from_utf8(check_in_record(
                 station,
                 check_in,
-                tx.now()?,
+                now,
                 &self.current_limits().stations,
             )?)
             .map_err(|_| invalid_data("station record is not UTF-8"))?;

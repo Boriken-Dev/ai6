@@ -1481,6 +1481,23 @@ pub struct StationLimits {
     #[map(default = StationLimits::default().gone_dark_after)]
     #[builder(rank = "descending")]
     pub gone_dark_after: Seconds,
+    /// Seconds a Station is marked stopped on purpose for when the person or the deploy names no
+    /// time. Nobody is woken for its silence until then.
+    #[schema(title = "A Station is stopped on purpose for")]
+    #[map(default = StationLimits::default().stop_usual)]
+    #[builder(rank = "descending")]
+    pub stop_usual: Seconds,
+    /// The longest a Station may be marked stopped on purpose. A call for more is refused naming
+    /// this limit: the mark hides a Station's silence, so its length is bounded.
+    #[schema(title = "Longest a Station may be stopped on purpose")]
+    #[map(default = StationLimits::default().stop_longest)]
+    #[builder(rank = "descending")]
+    pub stop_longest: Seconds,
+    /// Bytes of the reason, and of the name of who set it, in a Station's stop mark.
+    #[schema(title = "Longest reason for a Station's stop", format = "bytes")]
+    #[map(default = StationLimits::default().stop_text_bytes)]
+    #[builder(rank = "descending")]
+    pub stop_text_bytes: Limit,
     /// Seconds after its last check-in that a Station which holds a verifying Mission counts as
     /// gone for it: the Headquarters Station then files a Report for a person. The Mission is
     /// never failed by it; `none` never reports one, and a Station counts only once it is dark
@@ -1506,6 +1523,9 @@ impl Default for StationLimits {
             settings_bytes: Limit::at(4_096),
             mission_capacity: Limit::at(1_024),
             gone_dark_after: Seconds::new(180),
+            stop_usual: Seconds::new(15 * 60),
+            stop_longest: Seconds::new(2 * 3_600),
+            stop_text_bytes: Limit::at(512),
             verifying_gone_after: TimeLimit::secs(6 * 3_600),
             verifying_report_after: TimeLimit::secs(24 * 3_600),
         }

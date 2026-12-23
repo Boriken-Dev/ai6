@@ -480,6 +480,13 @@ column ai6_rec_runs verdict_by text YES
 column ai6_rec_runs verdict_note text YES 
 column ai6_rec_runs verdict_verdict text YES 
 column ai6_rec_runs window text YES 
+column ai6_rec_station_stops by text NO 
+column ai6_rec_station_stops coqui_db_revision bigint NO 0
+column ai6_rec_station_stops reason text NO 
+column ai6_rec_station_stops set_at timestamp with time zone NO 
+column ai6_rec_station_stops station text NO 
+column ai6_rec_station_stops until bigint NO 
+column ai6_rec_station_stops until_nsec integer NO 
 column ai6_report_clearances record text NO 
 column ai6_report_clearances revision bigint NO 
 column ai6_report_clearances subject text NO 
@@ -666,6 +673,7 @@ index ai6_rec_class_authorizations_pkey ai6_rec_class_authorizations CREATE UNIQ
 index ai6_rec_final_reports_pkey ai6_rec_final_reports CREATE UNIQUE INDEX ai6_rec_final_reports_pkey ON ai6_rec_final_reports USING btree (run_id)
 index ai6_rec_logbook_pkey ai6_rec_logbook CREATE UNIQUE INDEX ai6_rec_logbook_pkey ON ai6_rec_logbook USING btree (id)
 index ai6_rec_runs_pkey ai6_rec_runs CREATE UNIQUE INDEX ai6_rec_runs_pkey ON ai6_rec_runs USING btree (id)
+index ai6_rec_station_stops_pkey ai6_rec_station_stops CREATE UNIQUE INDEX ai6_rec_station_stops_pkey ON ai6_rec_station_stops USING btree (station)
 index ai6_report_clearances_pkey ai6_report_clearances CREATE UNIQUE INDEX ai6_report_clearances_pkey ON ai6_report_clearances USING btree (subject)
 index ai6_report_links_pkey ai6_report_links CREATE UNIQUE INDEX ai6_report_links_pkey ON ai6_report_links USING btree (report_id, kind, target)
 index ai6_report_links_target ai6_report_links CREATE INDEX ai6_report_links_target ON ai6_report_links USING btree (kind, target)

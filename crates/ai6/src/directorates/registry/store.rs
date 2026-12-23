@@ -3014,18 +3014,25 @@ impl FileRegistry {
 
 impl StationStore for FileRegistry {
     fn check_in(&self, station: &str, check_in: crate::wire::CheckIn) -> io::Result<()> {
-        let bytes = check_in_record(
-            station,
-            check_in,
-            unix_time()?,
-            &self.current_limits().stations,
-        )?;
+        let now = unix_time()?;
+        let bytes = check_in_record(station, check_in, now, &self.current_limits().stations)?;
         let _registry_lock = self.lock()?;
         let path = self
             .root
             .join("stations")
             .join(format!("{}.json", registry_station_component(station)));
-        self.write_atomic(&path, &bytes)
+        // Only a Station with a mark needs its last check-in read.
+        let previous_seen = self.stop_file(station)?.map(|_| {
+            fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<StationRecord>(&bytes).ok())
+                .map(|record| record.seen)
+        });
+        self.write_atomic(&path, &bytes)?;
+        if let Some(previous_seen) = previous_seen {
+            self.end_stop_on_check_in(station, previous_seen, now)?;
+        }
+        Ok(())
     }
 
     fn stations(&self, within: Duration) -> io::Result<Vec<StationRecord>> {

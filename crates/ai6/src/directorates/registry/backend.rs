@@ -50,6 +50,7 @@ pub use super::sealed::SealedStore;
 pub use super::sleepers::SleeperStore;
 pub use super::sources::SourceStore;
 pub use super::station_links::StationLinkStore;
+pub use super::stops::StationStopStore;
 pub use super::store::{
     AccessTokenStore, AgentRoleStore, AuditStore, BriefStore, CableStore, StationStore,
 };
@@ -119,6 +120,7 @@ pub trait RegistryBackend:
     + TrialStore
     + UsageStore
     + VettingStore
+    + StationStopStore
     + ChargeStore
     + Send
     + Sync
@@ -222,6 +224,7 @@ impl<T> RegistryBackend for T where
         + TrialStore
         + UsageStore
         + VettingStore
+        + StationStopStore
         + ChargeStore
         + Send
         + Sync

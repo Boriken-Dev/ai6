@@ -25,7 +25,9 @@ use coqui_db::records::{AnyTable, Filter, Order, Query, Store, Table};
 use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
-use super::{approvals, audit, charges, final_reports, logbook, records_1, records_2, runs};
+use super::{
+    approvals, audit, charges, final_reports, logbook, records_1, records_2, records_3, runs,
+};
 
 /// The last schema version whose families were all text.
 const TEXT_VERSION: i64 = 2;
@@ -282,6 +284,7 @@ pub(super) fn run(
 pub(super) fn store_over(database: coqui_db::Database) -> io::Result<Store> {
     let mut store = Store::with_database(database, &records_1()?)?;
     store.attach(&records_2()?)?;
+    store.attach(&records_3()?)?;
     Ok(store)
 }
 

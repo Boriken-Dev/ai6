@@ -110,6 +110,7 @@ pub(super) fn make_earlier(location: &str) {
             for table in NEW_TABLES.iter().chain(NEW_TABLES_4).chain(&versions) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
+            tx.batch("DROP TABLE ai6_rec_station_stops")?;
             for statement in OLD_TABLES.iter().chain(OLD_TABLES_4) {
                 tx.batch(statement)?;
             }
@@ -127,6 +128,9 @@ pub(super) fn make_version_3(location: &str) {
             for table in NEW_TABLES_4 {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
+            tx.batch("DROP TABLE ai6_rec_station_stops")?;
+            tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_3'")?;
+            tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_3'")?;
             tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_2'")?;
             tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_2'")?;
             for statement in OLD_TABLES.iter().chain(OLD_TABLES_4) {

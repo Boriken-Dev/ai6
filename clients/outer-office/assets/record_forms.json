@@ -20183,6 +20183,43 @@
                   "description": "Seconds after its last check-in that a Station counts as dark.",
                   "default": 180.0
                 },
+                "stop_usual": {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds",
+                  "title": "A Station is stopped on purpose for",
+                  "description": "Seconds a Station is marked stopped on purpose for when the person or the deploy names no time. Nobody is woken for its silence until then.",
+                  "default": 900.0
+                },
+                "stop_longest": {
+                  "type": "number",
+                  "minimum": 0,
+                  "format": "seconds",
+                  "title": "Longest a Station may be stopped on purpose",
+                  "description": "The longest a Station may be marked stopped on purpose. A call for more is refused naming this limit: the mark hides a Station's silence, so its length is bounded.",
+                  "default": 7200.0
+                },
+                "stop_text_bytes": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "bytes",
+                  "title": "Longest reason for a Station's stop",
+                  "description": "Bytes of the reason, and of the name of who set it, in a Station's stop mark.",
+                  "default": 512
+                },
                 "verifying_gone_after": {
                   "anyOf": [
                     {
@@ -20237,6 +20274,9 @@
                 "settings_bytes": 4096,
                 "mission_capacity": 1024,
                 "gone_dark_after": 180.0,
+                "stop_usual": 900.0,
+                "stop_longest": 7200.0,
+                "stop_text_bytes": 512,
                 "verifying_gone_after": 21600.0,
                 "verifying_report_after": 86400.0
               }
@@ -20797,6 +20837,9 @@
               "settings_bytes": 4096,
               "mission_capacity": 1024,
               "gone_dark_after": 180.0,
+              "stop_usual": 900.0,
+              "stop_longest": 7200.0,
+              "stop_text_bytes": 512,
               "verifying_gone_after": 21600.0,
               "verifying_report_after": 86400.0
             },

@@ -336,6 +336,7 @@ pub use directorates::registry::sql::{
     UnmovableRow,
 };
 pub use directorates::registry::station_links::{StationLinkRecord, StationLinkStore};
+pub use directorates::registry::stops::{StationStop, StationStopStore};
 pub use directorates::registry::store::{
     AuditCursor, AuditPage, AuditQuery, AuditRecord, Brief, BriefSearch, DEFAULT_LEASE,
     FileRegistry, FileRegistryBuilder, FiledBrief, HeadquartersLease, Lease, LeaseRecovery,
