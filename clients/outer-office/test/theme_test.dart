@@ -1,5 +1,7 @@
 import 'dart:ui' show Brightness, Color, Size;
 
+import 'package:caney/look.dart' show LookTokens;
+import 'package:caney/testing.dart' show checkContrast;
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
@@ -83,6 +85,39 @@ void main() {
     });
   }
 
+  // Status colours that read below 4.5:1 as text on `bg`, as the themes ship them; they pass
+  // on `surface` and `raised`, where OO draws them. Not changed here: the owner decides.
+  const belowOnBg = {
+    OoThemeId.classic: ['success on bg', 'warning on bg'],
+    OoThemeId.light: ['success on bg', 'warning on bg', 'danger on bg'],
+  };
+  group("caney's look", () {
+    for (final theme in OoThemeId.values) {
+      test(
+        '${theme.label} passes caney\'s contrast check, but what is named',
+        () {
+          for (final tokens in [theme.tokens, theme.tokens.highContrast()]) {
+            expect(
+              [
+                for (final line in checkContrast(tokens.look))
+                  line.split(':').first,
+              ],
+              belowOnBg[theme] ?? isEmpty,
+              reason:
+                  '${theme.label}${tokens.decorated ? '' : ' (high contrast)'}',
+            );
+          }
+        },
+      );
+
+      test('${theme.label} puts its look in the Material theme', () {
+        final data = ooTheme(theme);
+        expect(data.extension<LookTokens>(), theme.tokens.look);
+        expect(data.extension<OoTokens>()!.look, theme.tokens.look);
+      });
+    }
+  });
+
   test('the series check fails the palette it was written to catch', () {
     // Night Ops' first two series before: its gold accent and an orange.
     final before = [
@@ -112,7 +147,10 @@ void main() {
       expect(plain.hero, isNull, reason: theme.label);
       expect(plain.backdrop, isNull, reason: theme.label);
       // Carried by copyWith; lerp keeps it off from either side.
-      expect(plain.copyWith(accent: white).decorated, isFalse);
+      expect(
+        plain.copyWith(look: plain.look.copyWith(accent: white)).decorated,
+        isFalse,
+      );
       for (final t in [0.0, 0.5, 1.0]) {
         expect(theme.tokens.lerp(plain, t).decorated, isFalse);
         expect(plain.lerp(theme.tokens, t).decorated, isFalse);

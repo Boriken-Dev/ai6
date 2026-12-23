@@ -133,18 +133,7 @@ void main() {
   testWidgets('a map whose art is missing leaves the page and its content', (
     tester,
   ) async {
-    final tokens = OoTokens(
-      bg: OoThemeId.light.tokens.bg,
-      surface: OoThemeId.light.tokens.surface,
-      raised: OoThemeId.light.tokens.raised,
-      text: OoThemeId.light.tokens.text,
-      muted: OoThemeId.light.tokens.muted,
-      accent: OoThemeId.light.tokens.accent,
-      border: OoThemeId.light.tokens.border,
-      success: OoThemeId.light.tokens.success,
-      warning: OoThemeId.light.tokens.warning,
-      danger: OoThemeId.light.tokens.danger,
-      series: OoThemeId.light.tokens.series,
+    final tokens = OoThemeId.light.tokens.copyWith(
       hero: const OoArt([OoArtFile('assets/heroes/missing.jpg', 940, 278)]),
     );
     await tester.pumpWidget(

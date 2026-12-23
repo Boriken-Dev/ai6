@@ -23,7 +23,9 @@ TextStyle ooSectionLabel(BuildContext context) => TextStyle(
 ButtonStyle ooDangerButton(OoTokens tokens) => FilledButton.styleFrom(
   backgroundColor: tokens.danger,
   foregroundColor: ooReadableOn(tokens.danger, tokens),
-  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+  shape: RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(tokens.controlRadius),
+  ),
 ).copyWith(backgroundBuilder: (context, states, child) => child!);
 
 /// Whichever of `bg`, `surface` and `text` reads best on [color].
@@ -45,11 +47,11 @@ ThemeData ooTheme(
   final scheme = ColorScheme(
     brightness: id.brightness,
     primary: tokens.accent,
-    onPrimary: tokens.bg,
+    onPrimary: tokens.onAccent,
     primaryContainer: tokens.raised,
     onPrimaryContainer: tokens.text,
     secondary: tokens.accent,
-    onSecondary: tokens.bg,
+    onSecondary: tokens.onAccent,
     secondaryContainer: tokens.raised,
     onSecondaryContainer: tokens.text,
     tertiary: tokens.success,
@@ -88,14 +90,14 @@ ThemeData ooTheme(
   // Cards and panels have neutral edges: accent edges and glow mark only the selection and
   // the primary action.
   final rounded = RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(14),
+    borderRadius: BorderRadius.circular(tokens.radius),
     side: BorderSide(color: tokens.border),
   );
   final buttonShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(10),
+    borderRadius: BorderRadius.circular(tokens.controlRadius),
   );
   final selectedShape = RoundedRectangleBorder(
-    borderRadius: BorderRadius.circular(10),
+    borderRadius: BorderRadius.circular(tokens.controlRadius),
     side: BorderSide(color: tokens.accent.withValues(alpha: 0.6)),
   );
   // The rail merges its label styles with no text theme, so they start from one.
@@ -144,15 +146,16 @@ ThemeData ooTheme(
               : tokens.accent,
         ),
         foregroundColor: WidgetStateProperty.resolveWith(
-          (states) =>
-              states.contains(WidgetState.disabled) ? tokens.muted : tokens.bg,
+          (states) => states.contains(WidgetState.disabled)
+              ? tokens.muted
+              : tokens.onAccent,
         ),
         backgroundBuilder: (context, states, child) =>
             states.contains(WidgetState.disabled)
             ? child!
             : DecoratedBox(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
@@ -212,7 +215,7 @@ ThemeData ooTheme(
             },
           )
         : const PageTransitionsTheme(),
-    extensions: [tokens],
+    extensions: [tokens, tokens.look],
   );
 }
 
