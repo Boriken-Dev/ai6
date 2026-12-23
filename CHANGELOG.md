@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A desk Run's `fs_read` and `fs_list` on a remote-hands Theater are judged on the path after its links, not on the text of the path: a link under the working directory that leads out of it was read, and is now refused, as is a path whose links the Theater cannot be asked about (at most 40 are followed, and a loop is refused). A link that stays inside the working directory is read as before.
 - Removing an account no longer strips a person who is still in the directory. `DELETE /v1/user/accounts/{name}` asks the directory about each person ID that went by the name (the account's own, and those the roster of people seen has under it) and clears only a person it no longer has; one it still has, under that name or another, and one it did not answer for, keep their second factor, passkeys, sign-ins and keys, and the answer (`kept`: `id`, `name`, `because`, `now`) and the audit record (`account.remove.cleared`) name who was left and why. Before, removing a key account that shared a person's name ended that person's sign-ins and took their second factor, a chief's among them. Every person that would be cleared is judged as a chief by the roster's ID, name and groups (a chief named by `person:` or `group:` was not recognised by the account's name alone), and `DELETE /v1/user/access/factors/{person}` has the same check: only a chief resets a chief's second factor.
 
 ### Changed

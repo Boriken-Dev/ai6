@@ -198,7 +198,7 @@ hook of a plugin the Station writes runs each command on the Theater (without th
 Run's first message waits until that hook reports that Claude Code started with it, within `[theater_tools]
 take_over_wait`; past that the Run does not start, and it never goes on with the shell on the Station. At
 `desk` it is also denied `exec`, a command, and the Theater's writing tools (`fs_write`, `edit`, `apply_patch`),
-which take any path on the Theater, so it reads the Theater with `fs_read` and `fs_list`. Answer-only Runs and
+which take any path on the Theater, so it reads the Theater with `fs_read` and `fs_list`, which are judged on the path after its links: a link under the working directory that leads out of it (or one the Theater cannot be asked about) is refused, and one that stays inside is read. The Run cannot make a link, so the check and the read are one step for it; another writer on the Theater could swap one in between, which only the environment opening the file beneath the directory closes. Answer-only Runs and
 [Moneypenny](assistant.md) have lists of their own, which this does not change.
 
 **What this does not give.** `Bash` runs as the Theater's OS user. On a local Theater that is the
