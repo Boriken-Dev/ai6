@@ -1129,6 +1129,11 @@ async fn a_code_asked_on_one_gateway_binds_on_another_and_a_revoke_reaches_it() 
     relay.dial_at(&serving.base, &gateway, hello(&code, "laptop"));
     let link = bound_link(&served, &relay, "operator-007").await;
     until("the link to be up", || relay.up()).await;
+    // The binding stands in the Registry a moment before its audit record does.
+    until("the binding to be audited", || {
+        !audits(&served, "moneypenny.own_agent.linked").is_empty()
+    })
+    .await;
     assert_eq!(
         audits(&served, "moneypenny.own_agent.linked").len(),
         1,
