@@ -7371,6 +7371,22 @@ async fn ha_a_change_of_related_documents_is_decided_from_what_the_other_gateway
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_gateway_follows_how_long_a_sign_in_waits_and_its_tries() {
+    let pair = pair(Backing::File, test_limits()).await.unwrap();
+    let mut login = crate::LoginLimits::tries(3, 100);
+    login.pending_seconds = Duration::from_secs(7);
+    login.pending_tries = 2;
+    login.max_pins = 9;
+    pair.a.gateway.set_login_limits(&login);
+    let flow = format!("{:?}", pair.a.gateway.flow().ok().unwrap());
+    assert!(
+        flow.contains("lasts_s: 7") && flow.contains("tries: 2"),
+        "{flow}"
+    );
+    assert_eq!(pair.a.gateway.login_guard().login().max_pins, 9);
+}
+
 /// Two right steps at the same moment at two gateways, one at each, end in one completed
 /// sign-in: whichever settles first receives it, and the other finds it gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -966,7 +966,11 @@ async fn begin_enrolment_of(
     let (enrolled, _) = held_by(accounts.clone(), signed.person.id.clone()).await?;
     if enrolled {
         let fresh = unix_timestamp()? - signed.issued_at
-            <= gateway.config.login.enrol_fresh_seconds.as_secs_f64();
+            <= gateway
+                .login_guard()
+                .login()
+                .enrol_fresh_seconds
+                .as_secs_f64();
         if !fresh {
             let code = body.and_then(|Json(begin)| begin.code).ok_or_else(|| {
                 refused_because(

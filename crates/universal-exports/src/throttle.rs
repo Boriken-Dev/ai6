@@ -564,8 +564,8 @@ pub(crate) struct SignInThrottle {
     forwarding: Forwarding,
     /// What the counts refuse whoever asks, so a flood of it does not reach the Registry.
     holds: Holds,
-    name_bytes: usize,
-    limits: ThrottleLimits,
+    /// The settings all of it runs by, which a change of the record replaces with the throttle.
+    login: LoginLimits,
     registry_wait: Option<Duration>,
     marks: Option<Marks>,
 }
@@ -588,11 +588,15 @@ impl SignInThrottle {
             asks: Arc::new(asks),
             forwarding: Forwarding::new(limits),
             holds: Holds::new(Duration::from_secs(limits.tries.refusal_s)),
-            name_bytes: limits.name_bytes,
-            limits: limits.tries,
+            login: limits.clone(),
             registry_wait,
             marks,
         }
+    }
+
+    /// The `[login]` settings in force now.
+    pub(crate) fn login(&self) -> &LoginLimits {
+        &self.login
     }
 
     /// The address a request came from, for a sign-in policy (see [`Forwarding::address`]).
@@ -619,7 +623,7 @@ impl SignInThrottle {
     /// other people's tries (the account from everywhere, a network, the unknown) or when the
     /// counts did not answer, it is the whole window, so the time shows nobody's tries.
     fn told(&self, refused: Option<&Refused>) -> Duration {
-        let window = Duration::from_secs(self.limits.window_s.max(1));
+        let window = Duration::from_secs(self.login.tries.window_s.max(1));
         match refused {
             Some(refused)
                 if matches!(refused.limit, Limit::Address | Limit::Device | Limit::Held) =>
@@ -632,7 +636,7 @@ impl SignInThrottle {
 
     /// The name as it is counted: no longer than `name_bytes`, at a character boundary.
     fn cut<'a>(&self, name: &'a str) -> &'a str {
-        let mut end = name.len().min(self.name_bytes);
+        let mut end = name.len().min(self.login.name_bytes);
         while !name.is_char_boundary(end) {
             end -= 1;
         }

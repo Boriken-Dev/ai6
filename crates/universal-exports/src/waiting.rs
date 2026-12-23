@@ -100,7 +100,8 @@ impl Gateway {
     /// The flow that keeps waiting sign-ins, by the limits the record sets now.
     pub(crate) fn flow(&self) -> Result<Arc<Flow>, ApiError> {
         let registry = self.registry.clone().ok_or_else(ApiError::unavailable)?;
-        let login = &self.config.login;
+        let guard = self.login_guard();
+        let login = guard.login();
         let lasts = login.pending_seconds.as_secs_f64().ceil();
         let limits = FlowLimits::DEFAULT
             .lasts_s(

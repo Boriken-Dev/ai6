@@ -67,7 +67,10 @@ pub(crate) async fn pins_of(
         .await
         .map_err(|_| AdminError::Api(ApiError::internal()))?
         .map_err(|_| AdminError::Api(ApiError::unavailable()))?;
-    Ok(Json(pins_view(held, gateway.config.login.max_pins)))
+    Ok(Json(pins_view(
+        held,
+        gateway.login_guard().login().max_pins,
+    )))
 }
 
 /// `POST /v1/user/accounts/{name}/pins`: takes away what `remove` and `match_remove` name, then
@@ -144,7 +147,7 @@ pub(crate) async fn change_pins(
         }
     }
     let registry = registry(&gateway)?;
-    let max = gateway.config.login.max_pins;
+    let max = gateway.login_guard().login().max_pins;
     let change = PinChange {
         add: body.add,
         remove: body.remove,
