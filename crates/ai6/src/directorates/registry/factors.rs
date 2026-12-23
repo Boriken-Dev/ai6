@@ -38,6 +38,11 @@ pub type FactorTimedEdit<'a> = dyn FnMut(Option<&str>, f64) -> io::Result<Factor
 /// Whether to keep a document: sees its key and text.
 pub type FactorKeep<'a> = dyn FnMut(&str, &str) -> bool + 'a;
 
+/// A change of several documents of one family: sees every document (key and text) and answers
+/// what to do with the keys it names; a key it leaves out stays as it is.
+pub type FactorMutate<'a> =
+    dyn FnMut(&[(String, String)]) -> io::Result<Vec<(String, FactorChange)>> + 'a;
+
 /// Documents the sign-in factors keep in the Registry.
 pub trait FactorStore {
     /// Every document of `family` as its key and text.
@@ -102,6 +107,21 @@ pub trait FactorStore {
     ///
     /// As [`factor_documents`](Self::factor_documents).
     fn factor_retain(&self, family: &str, keep: &mut FactorKeep<'_>) -> io::Result<usize>;
+
+    /// Changes several documents of `family`, from every document held now, under the lock
+    /// (file Registry) or in the transaction (SQL Registry) that serializes every other write: no
+    /// other gateway's write comes between the read and the writes, so a change of related
+    /// documents is decided from what is there and made whole. `edit` may run more than once
+    /// where the store retries; it must not keep state between runs. A SQL Registry writes the
+    /// changes in one transaction; the file Registry writes them one by one under its lock, and a
+    /// reader that takes no lock (`factor_get`) may see some of them before the rest.
+    ///
+    /// # Errors
+    ///
+    /// What `edit` returns, `InvalidInput` for a family or a key that is not allowed,
+    /// `InvalidData` for a document past the size limit, and the store's own errors. Nothing is
+    /// written when `edit` or the check of a key or size fails.
+    fn factor_mutate(&self, family: &str, edit: &mut FactorMutate<'_>) -> io::Result<()>;
 }
 
 /// The most bytes in a document's key.
@@ -274,6 +294,59 @@ impl FactorStore for FileRegistry {
         }
     }
 
+    fn factor_mutate(&self, family: &str, edit: &mut FactorMutate<'_>) -> io::Result<()> {
+        validate_registry_key(family)?;
+        let _lock = self.lock()?;
+        let mut held = Vec::new();
+        for key in self.factor_keys(family)? {
+            if let Some(stored) = self.read_factor(&self.factor_path(family, &key))?
+                && stored.key == key
+            {
+                held.push((stored.key, stored.text));
+            }
+        }
+        held.sort();
+        let changes = edit(&held)?;
+        // Every key and size is checked before the first write, so a refusal changes nothing.
+        let mut writes = Vec::new();
+        for (key, change) in changes {
+            validate_factor_key(&key)?;
+            let path = self.factor_path(family, &key);
+            match change {
+                FactorChange::Keep => {}
+                FactorChange::Put(text) => {
+                    let bytes = serde_json::to_vec(&Stored {
+                        key,
+                        text,
+                        revision: self.next_revision()?,
+                    })
+                    .map_err(io::Error::other)?;
+                    if !self
+                        .current_limits()
+                        .tokens
+                        .record_bytes
+                        .allows(bytes.len())
+                    {
+                        return Err(invalid_data("a factor document exceeds the size limit"));
+                    }
+                    writes.push((path, Some(bytes)));
+                }
+                FactorChange::Remove => writes.push((path, None)),
+            }
+        }
+        for (path, bytes) in writes {
+            match bytes {
+                Some(bytes) => self.write_atomic(&path, &bytes)?,
+                None => match fs::remove_file(&path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(error),
+                },
+            }
+        }
+        Ok(())
+    }
+
     fn factor_retain(&self, family: &str, keep: &mut FactorKeep<'_>) -> io::Result<usize> {
         validate_registry_key(family)?;
         let _lock = self.lock()?;
@@ -308,7 +381,9 @@ mod tests {
     backend_tests!(
         a_document_is_changed_from_what_is_held_and_removed,
         documents_are_kept_per_family_and_swept_by_what_they_say,
-        a_persons_other_logins_end_and_the_one_kept_goes_on
+        a_persons_other_logins_end_and_the_one_kept_goes_on,
+        several_documents_change_in_one_step_from_what_is_held,
+        a_change_of_several_documents_that_is_refused_changes_none
     );
 
     fn a_persons_other_logins_end_and_the_one_kept_goes_on(store: &dyn Store) {
@@ -407,6 +482,68 @@ mod tests {
         );
         assert_eq!(registry.factor_get("totp", "id-nobody").unwrap(), None);
         assert!(registry.factor_get("../x", "k").is_err());
+    }
+
+    fn several_documents_change_in_one_step_from_what_is_held(store: &dyn Store) {
+        let registry = store.handle();
+        put(registry.as_ref(), "session", "a", "1");
+        put(registry.as_ref(), "session", "b", "2");
+        put(registry.as_ref(), "other", "a", "kept");
+        let mut seen = Vec::new();
+        registry
+            .factor_mutate("session", &mut |held| {
+                seen = held.to_vec();
+                Ok(vec![
+                    ("a".to_owned(), FactorChange::Remove),
+                    ("b".to_owned(), FactorChange::Put("22".to_owned())),
+                    ("c".to_owned(), FactorChange::Put("3".to_owned())),
+                    ("d".to_owned(), FactorChange::Keep),
+                ])
+            })
+            .unwrap();
+        assert_eq!(
+            seen,
+            [
+                ("a".to_owned(), "1".to_owned()),
+                ("b".to_owned(), "2".to_owned())
+            ]
+        );
+        // A second handle, as another gateway's, decides from what the first left.
+        let mut seen = Vec::new();
+        store
+            .handle()
+            .factor_mutate("session", &mut |held| {
+                seen = held.to_vec();
+                Ok(Vec::new())
+            })
+            .unwrap();
+        assert_eq!(
+            seen,
+            [
+                ("b".to_owned(), "22".to_owned()),
+                ("c".to_owned(), "3".to_owned())
+            ]
+        );
+        assert_eq!(registry.factor_documents("other").unwrap().len(), 1);
+    }
+
+    fn a_change_of_several_documents_that_is_refused_changes_none(store: &dyn Store) {
+        let registry = store.handle();
+        put(registry.as_ref(), "session", "a", "1");
+        let refused = registry.factor_mutate("session", &mut |_| Err(io::Error::other("no")));
+        assert!(refused.is_err());
+        let bad_key = registry.factor_mutate("session", &mut |_| {
+            Ok(vec![
+                ("a".to_owned(), FactorChange::Remove),
+                ("b\nc".to_owned(), FactorChange::Put("x".to_owned())),
+            ])
+        });
+        assert!(bad_key.is_err(), "a key with a control character");
+        assert_eq!(
+            registry.factor_documents("session").unwrap(),
+            [("a".to_owned(), "1".to_owned())],
+            "nothing was written"
+        );
     }
 
     fn documents_are_kept_per_family_and_swept_by_what_they_say(store: &dyn Store) {

@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use ai6::RegistryBackend;
 use ai6::directorates::registry::factors::FactorChange;
-use coqui_access_kit::{Keyed, Revision, Snapshot, SourceError, Table, Update, UpdateOne};
+use coqui_access_kit::{Keyed, Mutate, Revision, Snapshot, SourceError, Table, Update, UpdateOne};
 use coqui_access_totp::{PendingTotp, TotpRecord};
 use guatiao::{FromWalk, Walk};
 use guatiao_serde::{Presentation, Walked, from_deserializer};
@@ -277,6 +277,56 @@ where
         }
     }
 
+    /// Decides from every record and writes the whole change in one step of the Registry (one
+    /// transaction in SQL, one hold of the lock on the files), so that gateways changing related
+    /// records at the same moment each decide from what the other left. A record that cannot be
+    /// opened is never written over; removing one is allowed.
+    fn mutate(&self, make: &mut Mutate<'_, T>) -> Result<(), SourceError> {
+        let mut failure = None;
+        let result = self.registry.factor_mutate(self.family, &mut |documents| {
+            failure = None;
+            let (records, unreadable) = match self.read_all(documents) {
+                Ok(read) => read,
+                Err(error) => {
+                    failure = Some(error);
+                    return Err(io::Error::other("the records cannot be read"));
+                }
+            };
+            let change = match make(&records) {
+                Ok(change) => change,
+                Err(error) => {
+                    failure = Some(error);
+                    return Err(io::Error::other("the change was refused"));
+                }
+            };
+            let mut changes = Vec::with_capacity(change.remove.len() + change.put.len());
+            for key in change.remove {
+                changes.push((key, FactorChange::Remove));
+            }
+            for record in &change.put {
+                let key = record.key().into_owned();
+                if unreadable.contains(&key) {
+                    failure = Some(SourceError::invalid(
+                        "a record that cannot be opened is not rewritten",
+                    ));
+                    return Err(io::Error::other("a record cannot be rewritten"));
+                }
+                match self.encode(record) {
+                    Ok(text) => changes.push((key, FactorChange::Put(text))),
+                    Err(error) => {
+                        failure = Some(error);
+                        return Err(io::Error::other("a record cannot be encoded"));
+                    }
+                }
+            }
+            Ok(changes)
+        });
+        match (result, failure) {
+            (_, Some(error)) => Err(error),
+            (result, None) => result.map_err(unavailable),
+        }
+    }
+
     /// Reads and writes the one document under `key`, as [`update`](Table::update) does.
     fn update_one(&self, key: &str, make: &mut UpdateOne<'_, T>) -> Result<(), SourceError> {
         loop {
@@ -459,6 +509,74 @@ mod tests {
             ),
         );
         assert_eq!(asked.state, "what was asked");
+    }
+
+    /// Two gateways, each deciding from every record that the one account may hold one record
+    /// only, at the same moment: whichever writes first leaves the other nothing to add.
+    #[test]
+    fn two_gateways_changing_related_records_at_once_leave_one() {
+        for round in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let (registry, first) = table(dir.path());
+            let (_, second) = table(dir.path());
+            let barrier = std::sync::Barrier::new(2);
+            let claim = |table: &RegistryTable<TotpRecord>, name: &str| {
+                barrier.wait();
+                table
+                    .mutate(&mut |records| {
+                        if records.iter().any(|held| held.name.starts_with("held-")) {
+                            return Ok(coqui_access_kit::TableChange::none());
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                        Ok(coqui_access_kit::TableChange::put_one(record(name)))
+                    })
+                    .unwrap();
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(|| claim(&first, "held-first"));
+                scope.spawn(|| claim(&second, "held-second"));
+            });
+            let held = registry.factor_documents(ACCOUNTS).unwrap();
+            assert_eq!(held.len(), 1, "round {round}: {held:?}");
+        }
+    }
+
+    #[test]
+    fn a_change_of_several_records_is_one_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, table) = table(dir.path());
+        table.put(record("old-a")).unwrap();
+        table.put(record("old-b")).unwrap();
+        table
+            .mutate(&mut |records| {
+                assert_eq!(records.len(), 2);
+                Ok(coqui_access_kit::TableChange::replace_with(
+                    vec!["old-a".to_owned(), "old-b".to_owned()],
+                    vec![record("new-a"), record("new-b")],
+                ))
+            })
+            .unwrap();
+        let keys: Vec<_> = registry
+            .factor_documents(ACCOUNTS)
+            .unwrap()
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(keys, ["new-a", "new-b"]);
+        // A record the table cannot open is not written over, and then nothing is written.
+        registry
+            .factor_update(ACCOUNTS, "bad", &mut |_| {
+                Ok(FactorChange::Put("not a record".to_owned()))
+            })
+            .unwrap();
+        let refused = table.mutate(&mut |_| {
+            Ok(coqui_access_kit::TableChange::replace_with(
+                vec!["new-a".to_owned()],
+                vec![record("bad")],
+            ))
+        });
+        assert!(refused.is_err());
+        assert!(registry.factor_get(ACCOUNTS, "new-a").unwrap().is_some());
     }
 
     #[test]

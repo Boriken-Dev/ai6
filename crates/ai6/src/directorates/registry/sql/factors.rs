@@ -4,7 +4,8 @@ use std::io;
 
 use super::SqlRegistry;
 use crate::directorates::registry::factors::{
-    FactorChange, FactorEdit, FactorKeep, FactorStore, FactorTimedEdit, validate_factor_key,
+    FactorChange, FactorEdit, FactorKeep, FactorMutate, FactorStore, FactorTimedEdit,
+    validate_factor_key,
 };
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
 
@@ -71,6 +72,54 @@ impl FactorStore for SqlRegistry {
         edit: &mut FactorTimedEdit<'_>,
     ) -> io::Result<()> {
         update_factor(self, family, key, true, edit)
+    }
+
+    fn factor_mutate(&self, family: &str, edit: &mut FactorMutate<'_>) -> io::Result<()> {
+        validate_registry_key(family)?;
+        self.write(|tx, revision| {
+            let rows = tx.query(
+                "SELECT doc_key, text FROM ai6_factors WHERE family = $1 ORDER BY doc_key",
+                &[family.into()],
+            )?;
+            let held = rows
+                .into_iter()
+                .map(|row| Ok((row.text(0)?, row.text(1)?)))
+                .collect::<io::Result<Vec<_>>>()?;
+            let changes = edit(&held)?;
+            for (key, change) in &changes {
+                validate_factor_key(key)?;
+                if let FactorChange::Put(text) = change
+                    && !self.current_limits().tokens.record_bytes.allows(text.len())
+                {
+                    return Err(invalid_data("a factor document exceeds the size limit"));
+                }
+            }
+            for (key, change) in changes {
+                match change {
+                    FactorChange::Keep => {}
+                    FactorChange::Put(text) => {
+                        tx.execute(
+                            "INSERT INTO ai6_factors (family, doc_key, text, revision) \
+                             VALUES ($1, $2, $3, $4) ON CONFLICT (family, doc_key) \
+                             DO UPDATE SET text = excluded.text, revision = excluded.revision",
+                            &[
+                                family.into(),
+                                key.as_str().into(),
+                                text.into(),
+                                revision.into(),
+                            ],
+                        )?;
+                    }
+                    FactorChange::Remove => {
+                        tx.execute(
+                            "DELETE FROM ai6_factors WHERE family = $1 AND doc_key = $2",
+                            &[family.into(), key.as_str().into()],
+                        )?;
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 
     fn factor_retain(&self, family: &str, keep: &mut FactorKeep<'_>) -> io::Result<usize> {

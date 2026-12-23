@@ -1183,6 +1183,14 @@ impl ai6::directorates::registry::factors::FactorStore for Counting {
     ) -> std::io::Result<usize> {
         self.inner.factor_retain(family, keep)
     }
+
+    fn factor_mutate(
+        &self,
+        family: &str,
+        edit: &mut ai6::directorates::registry::factors::FactorMutate<'_>,
+    ) -> std::io::Result<()> {
+        self.inner.factor_mutate(family, edit)
+    }
 }
 
 #[test]
