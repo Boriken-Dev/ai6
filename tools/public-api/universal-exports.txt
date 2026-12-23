@@ -214,6 +214,7 @@ impl universal_exports::relay::WatchGuard
 pub async fn universal_exports::relay::WatchGuard::next(&mut self) -> core::option::Option<ai6::directorates::registry::gateway_relay::FrameRow>
 impl core::fmt::Debug for universal_exports::relay::WatchGuard
 pub fn universal_exports::relay::WatchGuard::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub fn universal_exports::relay::frames_rows_notice(u64) -> core::option::Option<alloc::string::String>
 #[non_exhaustive] pub enum universal_exports::AttachMode
 pub universal_exports::AttachMode::Read
 pub universal_exports::AttachMode::Write

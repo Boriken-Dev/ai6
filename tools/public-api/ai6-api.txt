@@ -198,6 +198,7 @@ pub ai6_api::safehouse::SafeHouseSpec::isolate: bool
 pub ai6_api::safehouse::SafeHouseSpec::mission_id: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::operation_id: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::reopen: core::option::Option<ai6_api::safehouse::SafeHouseReport>
+pub ai6_api::safehouse::SafeHouseSpec::repository: core::option::Option<alloc::string::String>
 pub ai6_api::safehouse::SafeHouseSpec::source: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::state_root: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::title: alloc::string::String
