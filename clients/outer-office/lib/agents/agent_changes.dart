@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../settings/oo_config.dart';
+import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 import 'agents_page.dart';
 
@@ -12,13 +13,13 @@ Future<bool> runAgentChange(
   Future<void> Function() change,
   String done,
 ) async {
-  final messenger = ScaffoldMessenger.of(context);
+  final notices = OoNotice.of(context);
   try {
     await change();
-    messenger.showSnackBar(SnackBar(content: Text(done)));
+    notices.show(done);
     return true;
   } on StateError catch (error) {
-    messenger.showSnackBar(SnackBar(content: Text(error.message)));
+    notices.error(error.message);
     return false;
   }
 }

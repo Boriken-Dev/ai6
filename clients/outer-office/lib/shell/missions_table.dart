@@ -12,6 +12,7 @@ import 'mission_pending.dart';
 import 'missions_board.dart';
 import 'oo_freshness.dart';
 import 'oo_link.dart';
+import 'oo_notices.dart';
 
 /// The Missions a Missions route selects, as a table. The page narrows and sorts them by the
 /// route (its rules decide what a state, a text or a sort means); the table shows them as given
@@ -227,11 +228,9 @@ class MissionsTable extends StatelessWidget {
       for (final row in rows)
         if (_allows(row, action)) row,
     ];
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final notices = OoNotice.of(context);
     if (eligible.isEmpty) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text('None of the selected Missions can be $label.')),
-      );
+      notices.show('None of the selected Missions can be $label.');
       return;
     }
     final skipped = rows.length - eligible.length;
@@ -270,6 +269,6 @@ class MissionsTable extends StatelessWidget {
         said.add('${mission.missionId}: ${error.message}');
       }
     }
-    messenger?.showSnackBar(SnackBar(content: Text(said.join('\n'))));
+    notices.show(said.join('\n'));
   }
 }

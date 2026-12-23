@@ -4,6 +4,7 @@ import '../assistant/pages.dart' show openLink;
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
 import '../shell/oo_link.dart';
+import '../shell/oo_notices.dart';
 import '../theme/oo_theme.dart';
 
 /// A question on a linked issue that waits for an answer.
@@ -285,11 +286,11 @@ class _LinkedIssuesSectionState extends State<LinkedIssuesSection> {
       widget.board.hasOperationAction(widget.operationId, action);
 
   Future<void> _write(Future<void> Function() work) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = OoNotice.of(context);
     try {
       await work();
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(error.toString())));
+      notices.error(error.toString());
     }
     if (mounted) {
       setState(() {
@@ -592,7 +593,7 @@ class _IssueProposalsPanelState extends State<IssueProposalsPanel> {
   }
 
   Future<void> _decide(IssueProposalSummary proposal, bool approve) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = OoNotice.of(context);
     setState(() => _deciding = true);
     try {
       await widget.board.decideIssueProposal(
@@ -602,7 +603,7 @@ class _IssueProposalsPanelState extends State<IssueProposalsPanel> {
         markReady: approve && _ready.contains(proposal.id),
       );
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(error.toString())));
+      notices.error(error.toString());
     }
     if (mounted) {
       setState(() {

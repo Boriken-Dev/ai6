@@ -6,6 +6,7 @@ import '../routes/oo_route.dart';
 import '../theme/oo_tokens.dart';
 import 'oo_link.dart';
 import 'oo_markdown.dart';
+import 'oo_notices.dart';
 
 /// A document Universal Exports serves, read when shown: its frontmatter panel and rendered
 /// body from [OoMarkdown], and an action that copies the whole text as Markdown.
@@ -44,11 +45,9 @@ class _OoDocumentViewState extends State<OoDocumentView> {
   }
 
   Future<void> _copy(OoDocument document) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final notices = OoNotice.of(context);
     await Clipboard.setData(ClipboardData(text: document.markdown));
-    messenger?.showSnackBar(
-      const SnackBar(content: Text('Copied as Markdown')),
-    );
+    notices.show('Copied as Markdown');
   }
 
   @override

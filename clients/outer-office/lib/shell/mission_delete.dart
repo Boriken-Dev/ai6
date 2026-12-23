@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
+import 'oo_notices.dart';
 import 'operation_names.dart';
 
 /// The Mission states a Delete is offered in: the work is over, and nothing runs. The gateway
@@ -219,7 +220,7 @@ class DeleteRunButton extends StatelessWidget {
   }
 
   Future<void> _confirm(BuildContext context) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final notices = OoNotice.of(context);
     final sure = await showDialog<bool>(
       context: context,
       builder: (dialog) => AlertDialog(
@@ -248,13 +249,9 @@ class DeleteRunButton extends StatelessWidget {
         runId: runId,
       );
     } on GatewayRefused catch (refusal) {
-      messenger?.showSnackBar(SnackBar(content: Text(refusal.message)));
+      notices.error(refusal.message);
     } on Object {
-      messenger?.showSnackBar(
-        const SnackBar(
-          content: Text('Universal Exports could not be reached.'),
-        ),
-      );
+      notices.show('Universal Exports could not be reached.');
     }
   }
 }

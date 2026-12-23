@@ -4,6 +4,7 @@ import '../assistant/surface_text.dart';
 import '../main.dart';
 import '../theme/oo_theme.dart';
 import 'oo_markdown.dart';
+import 'oo_notices.dart';
 
 /// How a Mission ended, as far as a person can check it: its Agent's final message, what a person
 /// found, and, for one with `mission.verify`, a way to say what they found.
@@ -51,7 +52,7 @@ class _MissionOutcomeSectionState extends State<MissionOutcomeSection> {
       widget.board.hasOperationAction(widget.operationId, 'mission.verify');
 
   Future<void> _judge(String verdict) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = OoNotice.of(context);
     final note = await showDialog<String>(
       context: context,
       builder: (context) => _VerdictDialog(verdict: verdict),
@@ -65,7 +66,7 @@ class _MissionOutcomeSectionState extends State<MissionOutcomeSection> {
         note: note.trim().isEmpty ? null : note.trim(),
       );
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(error.toString())));
+      notices.error(error.toString());
     }
     if (mounted) {
       setState(() {

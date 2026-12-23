@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../routes/oo_filters.dart';
+import '../shell/oo_notices.dart';
 import '../widgets/oo_data_table.dart';
 import '../routes/oo_route.dart';
 import '../routes/oo_scope.dart';
@@ -595,7 +596,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
     PoolAccountSummary account,
     PoolLoginChange change,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = OoNotice.of(context);
     String outcome;
     try {
       outcome = await widget.board.changePoolLogin(
@@ -609,7 +610,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
           ? error.message
           : 'The change could not be sent.';
     }
-    messenger.showSnackBar(SnackBar(content: Text(outcome)));
+    notices.show(outcome);
     if (mounted) unawaited(_load());
   }
 
@@ -623,7 +624,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
   }
 
   Future<void> _readUsage(String operation, PoolAccountSummary account) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = OoNotice.of(context);
     String outcome;
     try {
       outcome = await widget.board.readPoolUsage(
@@ -636,7 +637,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
           ? error.message
           : 'The usage could not be read.';
     }
-    messenger.showSnackBar(SnackBar(content: Text(outcome)));
+    notices.show(outcome);
     if (mounted) unawaited(_load());
   }
 

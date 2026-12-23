@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
-    show FilledButton, Key, ScaffoldMessenger, Tab, SwitchListTile, TextField;
+    show FilledButton, Key, Tab, SwitchListTile, TextField;
 import 'package:outer_office/main.dart';
 
 import 'shell_navigation.dart';
@@ -486,8 +486,8 @@ void main() {
         findsOneWidget,
         reason: '$key=$value',
       );
-      ScaffoldMessenger.of(tester.element(find.text('Save settings')))
-          .removeCurrentSnackBar();
+      // An error stays until it is dismissed.
+      await tester.tap(find.byTooltip('Dismiss'));
       await tester.pumpAndSettle();
     }
     expect(requests.where((request) => request.method == 'PUT'), isEmpty);

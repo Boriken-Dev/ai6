@@ -10,6 +10,7 @@ import '../settings/oo_config.dart';
 import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
 import '../shell/oo_link.dart';
+import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
@@ -110,7 +111,7 @@ class _SleepersPageState extends State<SleepersPage> {
     String verb, {
     bool supersede = false,
   }) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = OoNotice.of(context);
     String outcome;
     try {
       outcome = await widget.board.sleeperVerb(
@@ -126,7 +127,7 @@ class _SleepersPageState extends State<SleepersPage> {
           ? error.message
           : 'The request could not be sent.';
     }
-    messenger.showSnackBar(SnackBar(content: Text(outcome)));
+    notices.show(outcome);
     if (mounted) unawaited(_load());
   }
 

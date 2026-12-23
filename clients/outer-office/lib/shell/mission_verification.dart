@@ -5,6 +5,7 @@ import '../main.dart';
 import '../theme/oo_theme.dart';
 import 'oo_freshness.dart';
 import 'oo_markdown.dart';
+import 'oo_notices.dart';
 
 /// A Mission whose Run ended done and that waits for a decision: what it was to deliver
 /// with what the Station's probes found of each, the Agent's final report, and, for a person
@@ -285,7 +286,7 @@ Future<String?> decideMission(
     ),
   );
   if (answer == null || !context.mounted) return null;
-  final messenger = ScaffoldMessenger.maybeOf(context);
+  final notices = OoNotice.of(context);
   final recorded = await board.verifyMission(
     operationId: operationId,
     missionId: missionId,
@@ -304,7 +305,7 @@ Future<String?> decideMission(
     if (state != null) 'Mission is $state',
     if (state == 'verifying') 'its Station settles it next',
   ].join(' · ');
-  messenger?.showSnackBar(SnackBar(content: Text(said)));
+  notices.show(said);
   return said;
 }
 

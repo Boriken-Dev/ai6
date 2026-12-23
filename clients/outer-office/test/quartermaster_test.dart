@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/shell/oo_notices.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/quartermaster/loadouts_page.dart';
 import 'package:outer_office/quartermaster/board_quartermaster.dart';
@@ -141,7 +142,13 @@ Future<void> show(WidgetTester tester, Widget page) async {
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(MaterialApp(home: Scaffold(body: page)));
+  await tester.pumpWidget(
+    MaterialApp(
+      builder: (context, child) =>
+          OoNoticeHost(main: true, child: child ?? const SizedBox()),
+      home: Scaffold(body: page),
+    ),
+  );
   await tester.pumpAndSettle();
 }
 

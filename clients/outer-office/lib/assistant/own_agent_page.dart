@@ -7,6 +7,7 @@ import '../routes/socket_uri.dart';
 import '../settings/oo_config.dart' show AgentSettings, RefreshSettings;
 import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
+import '../shell/oo_notices.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import 'agent_connector.dart' show AgentSources;
@@ -298,8 +299,7 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
   Future<void> _copy(String text, String confirmation) async {
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(confirmation)));
+    OoNotice.of(context).show(confirmation);
   }
 
   Future<void> _confirmLink(AgentLink link) async {
@@ -336,16 +336,12 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
     try {
       await widget.api.confirmAgentLink(link.linkId);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Confirmed ${link.label}.')));
+      OoNotice.of(context).show('Confirmed ${link.label}.');
       await _load();
     } on Object catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_errorText(error, 'The link could not be confirmed.')),
-        ),
-      );
+      OoNotice.of(context)
+          .error(_errorText(error, 'The link could not be confirmed.'));
     } finally {
       if (mounted) setState(() => _acting = false);
     }
@@ -380,18 +376,12 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
     try {
       await widget.api.revokeAgentLink(link.linkId);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Disconnected ${link.label}.')));
+      OoNotice.of(context).show('Disconnected ${link.label}.');
       await _load();
     } on Object catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            _errorText(error, 'The link could not be disconnected.'),
-          ),
-        ),
-      );
+      OoNotice.of(context)
+          .error(_errorText(error, 'The link could not be disconnected.'));
     } finally {
       if (mounted) setState(() => _acting = false);
     }

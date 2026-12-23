@@ -10,6 +10,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart' show WorkingRow;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/shell/oo_notices.dart';
 import 'package:outer_office/assistant/ai6_catalog.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/assistant_panel.dart';
@@ -42,6 +43,8 @@ Future<void> showView(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) =>
+          OoNoticeHost(main: true, child: child ?? const SizedBox()),
       home: Scaffold(
         body: SingleChildScrollView(
           child: AssistantViewCard(
@@ -97,6 +100,8 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          builder: (context, child) =>
+              OoNoticeHost(main: true, child: child ?? const SizedBox()),
           home: Scaffold(body: AssistantPanel(controller: controller)),
         ),
       );
@@ -161,6 +166,8 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) =>
+            OoNoticeHost(main: true, child: child ?? const SizedBox()),
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -545,6 +552,8 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) =>
+            OoNoticeHost(main: true, child: child ?? const SizedBox()),
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -578,6 +587,8 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) =>
+            OoNoticeHost(main: true, child: child ?? const SizedBox()),
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -625,6 +636,8 @@ void main() {
     final saved = <(String, String)>[];
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) =>
+            OoNoticeHost(main: true, child: child ?? const SizedBox()),
         home: Scaffold(
           body: AssistantPanel(
             controller: controller,
@@ -691,6 +704,8 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) =>
+            OoNoticeHost(main: true, child: child ?? const SizedBox()),
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -727,6 +742,8 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) =>
+            OoNoticeHost(main: true, child: child ?? const SizedBox()),
         home: Scaffold(
           body: AssistantPanel(
             controller: controller,
@@ -959,6 +976,8 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          builder: (context, child) =>
+              OoNoticeHost(main: true, child: child ?? const SizedBox()),
           home: Scaffold(body: AssistantPanel(controller: controller)),
         ),
       );
@@ -1015,6 +1034,8 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) =>
+            OoNoticeHost(main: true, child: child ?? const SizedBox()),
         home: Scaffold(
           body: ProposalCard(
             proposal: {
@@ -1061,6 +1082,8 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) =>
+            OoNoticeHost(main: true, child: child ?? const SizedBox()),
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -1123,6 +1146,8 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         MaterialApp(
+          builder: (context, child) =>
+              OoNoticeHost(main: true, child: child ?? const SizedBox()),
           home: Scaffold(body: AssistantPanel(controller: controller)),
         ),
       );

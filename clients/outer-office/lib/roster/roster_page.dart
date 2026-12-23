@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart';
+import '../shell/oo_notices.dart';
 import 'config_status.dart';
 import 'record_summary.dart';
 import '../main.dart';
@@ -427,7 +428,7 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
   }
 
   void _say(String text) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    OoNotice.of(context).show(text);
   }
 
   Future<void> _edit(RosterRecord? record) async {

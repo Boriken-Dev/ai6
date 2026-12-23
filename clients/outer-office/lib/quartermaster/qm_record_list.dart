@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../shell/oo_notices.dart';
 import 'quartermaster_api.dart';
 
 /// The records of one kind as cards: each with what [details] draws under its key, and, for a
@@ -98,8 +99,7 @@ class _QmRecordListState<E> extends State<QmRecordList<E>> {
     }
   }
 
-  void _say(String text) =>
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text) => OoNotice.of(context).show(text);
 
   Future<void> _edit(String? key, {String? station}) async {
     try {

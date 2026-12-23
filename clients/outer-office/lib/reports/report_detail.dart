@@ -8,6 +8,7 @@ import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_freshness.dart';
+import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 import '../shell/oo_link.dart';
 import '../shell/oo_shell.dart';
@@ -572,8 +573,7 @@ class _Facts extends StatelessWidget {
   ];
 
   void _say(BuildContext context, String words) =>
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(words)));
+      OoNotice.of(context).show(words);
 
   Future<void> _reload(BuildContext context) async {
     try {

@@ -1,6 +1,7 @@
 // ignore_for_file: invalid_use_of_internal_member
 // ignore_for_file: implementation_imports
 
+import 'shell/oo_notices.dart';
 import 'shell/operation_names.dart';
 
 import 'dart:async';
@@ -8816,8 +8817,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     final link = '${widget.board.apiOrigin.origin}/#${route.location}';
     await Clipboard.setData(ClipboardData(text: link));
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Copied $link')));
+      OoNotice.of(context).show('Copied $link');
     }
   }
 
@@ -9267,17 +9267,12 @@ class _MissionProposalsPageState extends State<MissionProposalsPage> {
       setState(() {
         _proposals = widget.board.loadMissionProposals(proposal.operationId);
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            approve ? 'Proposal queued as a Mission.' : 'Proposal rejected.',
-          ),
-        ),
-      );
+      OoNotice.of(
+        context,
+      ).show(approve ? 'Proposal queued as a Mission.' : 'Proposal rejected.');
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        OoNotice.of(context).error(error.toString());
       }
     } finally {
       if (mounted) setState(() => _deciding = false);
@@ -9624,9 +9619,7 @@ class _StationSettingsPageState extends State<StationSettingsPage> {
       problem = 'Maximum CPU must be a whole percent from 0 to 100.';
     }
     if (stationId == null || problem != null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(problem ?? 'Choose a Station.')));
+      OoNotice.of(context).error(problem ?? 'Choose a Station.');
       return;
     }
     setState(() => _saving = true);
@@ -9639,13 +9632,10 @@ class _StationSettingsPageState extends State<StationSettingsPage> {
       );
       if (!mounted) return;
       setState(() => _settings = widget.board.loadStationSettings(stationId));
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Station settings saved.')));
+      OoNotice.of(context).show('Station settings saved.');
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        OoNotice.of(context).error(error.toString());
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -9861,8 +9851,7 @@ class _StationSettingsPageState extends State<StationSettingsPage> {
       if (records.records.isNotEmpty) key = records.records.first.key;
     } on StateError catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+        OoNotice.of(context).error(error.message);
       }
       return;
     }
@@ -9962,13 +9951,11 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
       await widget.board.saveAgentRole(operationId, edited);
       setState(() => _roles = widget.board.loadAgentRoles(operationId));
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('Agent role saved.')));
+        OoNotice.of(context).show('Agent role saved.');
       }
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        OoNotice.of(context).error(error.toString());
       }
     }
   }
@@ -10004,8 +9991,7 @@ class _AgentRolesPageState extends State<AgentRolesPage> {
       setState(() => _roles = widget.board.loadAgentRoles(operationId));
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        OoNotice.of(context).error(error.toString());
       }
     }
   }

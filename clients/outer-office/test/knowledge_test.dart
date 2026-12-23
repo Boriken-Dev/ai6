@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:outer_office/shell/oo_notices.dart';
 import 'package:outer_office/reports/report_detail.dart';
 import 'package:outer_office/reports/reports_model.dart';
 import 'package:outer_office/shell/operation_names.dart';
@@ -242,6 +243,8 @@ void main() {
     final saved = <(String, String)>[];
     await tester.pumpWidget(
       MaterialApp(
+        builder: (context, child) =>
+            OoNoticeHost(main: true, child: child ?? const SizedBox()),
         theme: ooTheme(OoThemeId.values.first),
         home: Scaffold(
           body: ReportDetail(

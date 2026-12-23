@@ -11,6 +11,7 @@ import '../roster/roster_page.dart';
 import '../routes/oo_route.dart';
 import '../shell/missions_board.dart' show DemoBanner, ErrorBanner;
 import '../shell/oo_freshness.dart';
+import '../shell/oo_notices.dart';
 import '../shell/oo_shell.dart' show OoPage;
 import '../shell/station_watch.dart';
 import '../theme/oo_icon.dart';
@@ -732,7 +733,7 @@ class _StationOverridesState extends State<StationOverrides> {
   }
 
   Future<void> _revert(StationRecordRow row) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final notices = OoNotice.of(context);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -764,7 +765,7 @@ class _StationOverridesState extends State<StationOverrides> {
       );
       if (mounted) _reload();
     } on Object catch (error) {
-      messenger?.showSnackBar(SnackBar(content: Text('$error')));
+      notices.error('$error');
     }
   }
 

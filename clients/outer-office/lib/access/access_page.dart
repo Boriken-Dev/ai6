@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../forms/form_host.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
+import '../shell/oo_notices.dart';
 import '../widgets/oo_principals.dart';
 import 'access_api.dart';
 import 'accounts_page.dart';
@@ -129,8 +130,7 @@ class _AccessPageState extends State<AccessPage> {
       if (error.stale) {
         setState(() => _stale = true);
       } else {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.reason)));
+        OoNotice.of(context).error(error.reason);
       }
     }
   }

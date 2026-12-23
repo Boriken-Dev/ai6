@@ -1,3 +1,4 @@
+import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 
 import 'dart:async';
@@ -433,13 +434,11 @@ class _ScorecardSectionState extends State<ScorecardSection> {
         choice.$2,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Queued $handle')));
+      OoNotice.of(context).show('Queued $handle');
       await _load();
     } on StateError catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+        OoNotice.of(context).error(error.message);
       }
     }
   }

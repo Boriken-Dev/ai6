@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../shell/mission_verification.dart' show decideMission;
+import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 
 /// Mission states after which a Mission has ended.
@@ -374,7 +375,7 @@ class MissionActionsMenu extends StatelessWidget {
     RunSummary? current,
   ) async {
     if (action.startsWith('verify-')) {
-      final messenger = ScaffoldMessenger.maybeOf(context);
+      final notices = OoNotice.of(context);
       try {
         await decideMission(
           context,
@@ -388,7 +389,7 @@ class MissionActionsMenu extends StatelessWidget {
               const [],
         );
       } on Object catch (error) {
-        messenger?.showSnackBar(SnackBar(content: Text(error.toString())));
+        notices.error(error.toString());
       }
       return;
     }
@@ -397,7 +398,7 @@ class MissionActionsMenu extends StatelessWidget {
       builder: (_) => _ControlDialog(action: action, missionId: missionId),
     );
     if (request == null || !context.mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final notices = OoNotice.of(context);
     try {
       final status = await board.requestControl(
         operationId: operationId,
@@ -407,9 +408,9 @@ class MissionActionsMenu extends StatelessWidget {
         message: request.message,
         runId: action == 'interrupt' ? current?.runId : null,
       );
-      messenger?.showSnackBar(SnackBar(content: Text(status.describe())));
+      notices.show(status.describe());
     } on StateError catch (error) {
-      messenger?.showSnackBar(SnackBar(content: Text(error.message)));
+      notices.error(error.message);
     }
   }
 }

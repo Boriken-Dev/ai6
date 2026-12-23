@@ -12,6 +12,7 @@ import '../shell/missions_board.dart';
 import '../shell/missions_table.dart';
 import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
+import '../shell/oo_notices.dart';
 import '../shell/oo_shell.dart';
 import '../shell/top_bar.dart' show attentionIcon;
 import '../theme/oo_icon.dart';
@@ -201,9 +202,7 @@ class _TasksPageState extends State<TasksPage> {
         : 'Proposed through the key "$name" ($id).';
   }
 
-  void _say(String text) =>
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text(text)));
+  void _say(String text) => OoNotice.of(context).show(text);
 
   Future<void> _confirm(AssistantProposal proposal) async {
     setState(() => _busy.add(proposal.id));

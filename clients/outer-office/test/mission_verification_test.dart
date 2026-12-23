@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/shell/oo_notices.dart';
 import 'package:outer_office/controls/mission_actions.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
@@ -133,6 +134,8 @@ Future<void> _show(WidgetTester tester, Widget child) async {
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) =>
+          OoNoticeHost(main: true, child: child ?? const SizedBox()),
       theme: ooTheme(OoThemeId.values.first),
       home: Scaffold(body: child),
     ),

@@ -1,3 +1,4 @@
+import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 
 import 'dart:async';
@@ -409,12 +410,10 @@ class _GreenInkPageState extends State<GreenInkPage> {
       await action();
       if (!mounted) return;
       _reload();
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(successMessage)));
+      OoNotice.of(context).show(successMessage);
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        OoNotice.of(context).error(error.toString());
       }
     } finally {
       if (mounted) setState(() => _deciding = false);
@@ -733,13 +732,10 @@ class _ExpiredGreenInkPageState extends State<ExpiredGreenInkPage> {
       );
       if (!mounted) return;
       _reload();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('It is waiting for a decision again.')),
-      );
+      OoNotice.of(context).show('It is waiting for a decision again.');
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        OoNotice.of(context).error(error.toString());
       }
     } finally {
       if (mounted) setState(() => _rearming = false);
@@ -1687,8 +1683,7 @@ class _ClassAuthorizationsPageState extends State<ClassAuthorizationsPage> {
       if (mounted) _reload();
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        OoNotice.of(context).error(error.toString());
       }
     } finally {
       if (mounted) setState(() => _revoking = false);

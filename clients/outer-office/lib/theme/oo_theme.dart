@@ -1,6 +1,8 @@
 import 'package:caney/shell.dart' show ShellLook;
 import 'package:material_ui/material_ui.dart';
 
+import '../shell/oo_notices.dart';
+
 import 'oo_tokens.dart';
 
 export 'oo_tokens.dart';
@@ -297,7 +299,13 @@ class OoMaterialApp extends StatelessWidget {
   final Widget Function(Widget child)? around;
 
   Widget _builder(BuildContext context, Widget? child) {
-    final inner = _selectable(context, child);
+    final inner = _selectable(
+      context,
+      OoNoticeHost(
+        main: around != null,
+        child: child ?? const SizedBox.shrink(),
+      ),
+    );
     return around?.call(inner) ?? inner;
   }
 

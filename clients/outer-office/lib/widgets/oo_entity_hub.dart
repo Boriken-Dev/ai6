@@ -2,6 +2,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../routes/oo_filters.dart' show OoTabs;
+import '../shell/oo_notices.dart';
 import '../theme/oo_tokens.dart';
 
 /// One step of an entity's breadcrumb: where it leads, or `null` for the current page.
@@ -120,8 +121,7 @@ class _CopyChip extends StatelessWidget {
     onPressed: () async {
       await Clipboard.setData(ClipboardData(text: id));
       if (!context.mounted) return;
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(SnackBar(content: Text('Copied $id')));
+      OoNotice.of(context).show('Copied $id');
     },
   );
 }

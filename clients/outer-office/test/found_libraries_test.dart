@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/shell/oo_notices.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/found_libraries.dart';
 
@@ -128,6 +129,8 @@ Future<void> _show(
   addTearDown(board.dispose);
   await tester.pumpWidget(
     MaterialApp(
+      builder: (context, child) =>
+          OoNoticeHost(main: true, child: child ?? const SizedBox()),
       home: Scaffold(
         body: FoundLibrariesPanel(
           board: board,

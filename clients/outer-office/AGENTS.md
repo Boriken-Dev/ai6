@@ -67,7 +67,7 @@ The app's `Theme` and `Material` are `material_ui`'s, the package's are Flutter'
 (`chat_look.dart`) wraps the chat in Flutter's theme made from the app's tokens, as `OoFormView` does
 for forms. The app must carry `flutterMaterialLocalizations` (a test that pumps the chat does too), and the
 composer's field is Flutter's `TextField`, not `material_ui`'s: tests find it as `flutter.TextField`.
-The package's Copied note is a Flutter snack bar, which this app has no scaffold for, so none shows.
+The package's Copied note goes through `ShellNotices`, like every message of the app (`OoNotice.of(context)`, `lib/shell/oo_notices.dart`): each window (the main one, a Run's, Moneypenny's) has its own queue; one asked for before an `await` and shown after it finds that queue again, or the main window's when its window has closed. An error stays until dismissed.
 
 ## The sign-in page
 

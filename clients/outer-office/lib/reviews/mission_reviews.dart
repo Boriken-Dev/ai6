@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../shell/oo_document_view.dart';
+import '../shell/oo_notices.dart';
 import '../theme/oo_theme.dart';
 
 /// One reviewer's vote in a round. Its reasons are the reviewer's own words: data.
@@ -163,7 +164,7 @@ class _MissionReviewsSectionState extends State<MissionReviewsSection> {
       widget.board.hasOperationAction(widget.operationId, 'mission.review');
 
   Future<void> _overrule(MissionReviewSummary review, String decision) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = OoNotice.of(context);
     final reason = await showDialog<String>(
       context: context,
       builder: (context) =>
@@ -179,7 +180,7 @@ class _MissionReviewsSectionState extends State<MissionReviewsSection> {
         reason.trim(),
       );
     } on Object catch (error) {
-      messenger.showSnackBar(SnackBar(content: Text(error.toString())));
+      notices.error(error.toString());
     }
     if (mounted) {
       setState(() {

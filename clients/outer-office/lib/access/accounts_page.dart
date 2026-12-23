@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../forms/form_host.dart';
 import '../main.dart';
 import '../routes/oo_route.dart';
+import '../shell/oo_notices.dart';
 import '../widgets/oo_data_table.dart';
 import '../widgets/oo_principals.dart';
 import 'access_api.dart';
@@ -89,8 +90,7 @@ class _AccountsTabState extends State<AccountsTab> {
       await _load();
     } on AccessRefused catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.reason)));
+      OoNotice.of(context).error(error.reason);
     }
   }
 
@@ -116,12 +116,10 @@ class _AccountsTabState extends State<AccountsTab> {
     try {
       await widget.api.unlock(name);
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Unlocked $name.')));
+      OoNotice.of(context).show('Unlocked $name.');
     } on AccessRefused catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.reason)));
+      OoNotice.of(context).error(error.reason);
     }
   }
 
@@ -136,8 +134,7 @@ class _AccountsTabState extends State<AccountsTab> {
       );
     } on AccessRefused catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(error.reason)));
+      OoNotice.of(context).error(error.reason);
     }
   }
 

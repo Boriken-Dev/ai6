@@ -8,6 +8,7 @@ import '../main.dart';
 import '../operations/operation_tree.dart';
 import '../settings/settings_status.dart';
 import '../pools/models_section.dart';
+import '../shell/oo_notices.dart';
 import 'changes_panel.dart';
 import 'config_status.dart';
 import 'form_toolbar.dart';
@@ -1275,9 +1276,8 @@ mixin RecordActions<T extends StatefulWidget> on State<T> {
   }
 
   Future<void> removeRecord(String key) async {
-    final messenger = ScaffoldMessenger.of(context);
-    void say(String text) =>
-        messenger.showSnackBar(SnackBar(content: Text(text)));
+    final notices = OoNotice.of(context);
+    void say(String text) => notices.show(text);
     try {
       final records = await recordBoard.loadRoster(recordKind);
       final found = records.records.where((record) => record.key == key);

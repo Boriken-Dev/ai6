@@ -1,4 +1,7 @@
 import 'package:caney/shell.dart';
+
+import 'oo_notices.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/oo_decor.dart';
@@ -410,24 +413,50 @@ class OoShell extends StatelessWidget {
     final shown = ids.contains(page.id)
         ? page
         : (host != null && ids.contains(host!.id) ? host! : null);
-    return ShellFrame(
-      sections: sections,
-      layout: layout,
-      breakpoints: OoBreakpoints.frame,
-      section: shown?.id ?? ids.firstOrNull ?? page.id,
-      onSection: (id) {
-        for (final each in pages) {
-          if (each.id == id) return onSelect(each);
-        }
-      },
-      topBar: _TopBar(page: page, actions: actions, search: search),
-      strips: strips,
-      right: right,
-      over: over,
-      controller: controller,
-      wrapWindow: wrapWindow,
+    return _WithNotices(
+      builder: (notices) => ShellFrame(
+        notices: notices,
+        sections: sections,
+        layout: layout,
+        breakpoints: OoBreakpoints.frame,
+        section: shown?.id ?? ids.firstOrNull ?? page.id,
+        onSection: (id) {
+          for (final each in pages) {
+            if (each.id == id) return onSelect(each);
+          }
+        },
+        topBar: _TopBar(page: page, actions: actions, search: search),
+        strips: strips,
+        right: right,
+        over: over,
+        controller: controller,
+        wrapWindow: wrapWindow,
+      ),
     );
   }
+}
+
+/// Owns the notices of the frame while it stands, and tells [OoNotice] so.
+class _WithNotices extends StatefulWidget {
+  const _WithNotices({required this.builder});
+
+  final Widget Function(ShellNotices notices) builder;
+
+  @override
+  State<_WithNotices> createState() => _WithNoticesState();
+}
+
+class _WithNoticesState extends State<_WithNotices> {
+  final _notices = OoFrameNotices();
+
+  @override
+  void dispose() {
+    _notices.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(_notices.queue);
 }
 
 /// The top bar: the wordmark, the page's name where the rail does not show it, the search

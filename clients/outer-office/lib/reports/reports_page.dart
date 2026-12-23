@@ -8,6 +8,7 @@ import '../main.dart';
 import '../routes/oo_route.dart';
 import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
+import '../shell/oo_notices.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
@@ -90,8 +91,7 @@ class _ReportsPageState extends State<ReportsPage> {
       ),
     );
     if (done == null || !mounted) return;
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(done)));
+    OoNotice.of(context).show(done);
     _refresh();
   }
 

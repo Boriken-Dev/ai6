@@ -30,6 +30,7 @@ import '../held/held_briefs_page.dart' show revealInvisible;
 import '../routes/oo_route.dart';
 import '../shell/oo_markdown.dart';
 import '../settings/oo_config.dart' show ControlSettings;
+import '../shell/oo_notices.dart';
 import '../shell/oo_shell.dart' show OoPage;
 import '../settings/settings_status.dart';
 import '../theme/oo_theme.dart';
@@ -315,7 +316,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
   /// Saves the conversation the app holds as Markdown and says where it went.
   Future<void> _export() async {
     final controller = widget.controller;
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final notices = OoNotice.of(context);
     final text = exporting.conversationMarkdown(
       conversationId: controller.conversationId,
       entries: controller.entries,
@@ -327,17 +328,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
         exporting.exportFileName(controller.conversationId),
         text,
       );
-      messenger?.showSnackBar(
-        SnackBar(
-          content: Text(
-            where == null ? 'Conversation exported.' : 'Saved to $where',
-          ),
-        ),
+      notices.show(
+        where == null ? 'Conversation exported.' : 'Saved to $where',
       );
     } on Object catch (error) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text('The conversation was not exported: $error')),
-      );
+      notices.error('The conversation was not exported: $error');
     }
   }
 

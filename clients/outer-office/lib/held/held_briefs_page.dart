@@ -6,6 +6,7 @@ import '../routes/oo_route.dart';
 import '../shell/oo_document_view.dart';
 import '../shell/oo_freshness.dart';
 import '../shell/oo_link.dart';
+import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
 
 /// One thing vetting found in a brief.
@@ -223,17 +224,11 @@ class _HeldBriefsPageState extends State<HeldBriefsPage> {
       );
       if (!mounted) return;
       _reload();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            release ? 'Brief released to the queue.' : 'Brief refused.',
-          ),
-        ),
-      );
+      OoNotice.of(context)
+          .show(release ? 'Brief released to the queue.' : 'Brief refused.');
     } on Object catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.toString())));
+        OoNotice.of(context).error(error.toString());
       }
     } finally {
       if (mounted) setState(() => _deciding = false);

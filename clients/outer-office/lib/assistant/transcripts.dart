@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../shell/oo_notices.dart';
 import 'export.dart' as exporting;
 
 const _mono = TextStyle(fontFamily: 'monospace');
@@ -162,7 +163,7 @@ class ContextView extends StatelessWidget {
   final exporting.SaveText saveText;
 
   Future<void> _download(BuildContext context) async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final notices = OoNotice.of(context);
     final run = data['run'] as String? ?? 'run';
     try {
       final where = await saveText(
@@ -170,15 +171,9 @@ class ContextView extends StatelessWidget {
         'context-$run.jsonl',
         data['content'] as String? ?? '',
       );
-      messenger?.showSnackBar(
-        SnackBar(
-          content: Text(where == null ? 'Context saved.' : 'Saved to $where'),
-        ),
-      );
+      notices.show(where == null ? 'Context saved.' : 'Saved to $where');
     } on Object catch (error) {
-      messenger?.showSnackBar(
-        SnackBar(content: Text('The context was not saved: $error')),
-      );
+      notices.error('The context was not saved: $error');
     }
   }
 

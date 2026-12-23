@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../settings/settings_status.dart';
+import '../shell/oo_notices.dart';
 import 'record_editor.dart';
 import 'roster_page.dart';
 
@@ -197,7 +198,7 @@ class _FoundLibrariesPanelState extends State<FoundLibrariesPanel> {
 
   void _say(String text) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    OoNotice.of(context).show(text);
   }
 
   @override
