@@ -183,20 +183,44 @@ opening together wait on, and makes only what is missing, so a new table needs n
 runs when nothing is missing, so a role with no `CREATE` right starts on a database someone else
 keeps up to date. A role that cannot make what is missing stops at start, naming itself, the schema
 and what is missing: start that build once as a role that may, or create them from
-`crates/ai6/src/directorates/registry/sql/schema/postgres.sql`, and grant them to it. A script still
-does what moves data. A database whose schema version is newer than the Station knows is refused,
+`crates/ai6/src/directorates/registry/sql/schema/postgres.sql`, and grant them to it. A database whose schema version is newer than the Station knows is refused,
 when it is opened and on every write.
+
+**Moving to schema 3.** The audit log, the Station logbooks and the Runs are kept in tables with a column for each
+field (`ai6_rec_audit`, `ai6_rec_logbook`, `ai6_rec_runs`); an earlier build kept each record as text. The first process
+of this build to open the database (a Station, the gateway or an `ai6` command) moves the rows, in one transaction, and
+any other that starts meanwhile waits for it. Stop the Stations and gateways of the earlier build first: while the rows
+move their writes wait, and afterwards they are refused. Start one process beside the database first and let it finish:
+each row is sent on its own, so a million audit entries take about four minutes there (PostgreSQL; under one on SQLite)
+and far longer over a slow link. Allow the service that long to start; it logs how far it is.
+
+- `ai6 config check`, which changes nothing, says how many rows will move and names those that would stop the start.
+- A row that cannot move stops the start, naming its table, its key and the reason. Nothing has changed then, as after a
+  start that was killed on the way: the earlier build opens the database as before.
+- The earlier build cannot open the database once the rows have moved. Its tables are kept as `ai6_kept_audit`,
+  `ai6_kept_logbooks` and `ai6_kept_runs` until the next release, so the database and its dumps grow by about their size.
+  Deleting a Mission or a Run, and the audit log's retention, remove the same rows there.
+- A process that starts while the rows move waits up to an hour, says so in its log, and does not listen until it has
+  opened the Registry: `/ready` refuses the connection rather than answering early.
+- A `pg_dump` holds the database as it was before the move or after it, never half of it. The move waits for a dump that
+  is running. Restore one from before with either build; one from after with this build, or after `ai6 registry move-back`
+  with the earlier one.
+- To go back, stop every Station and gateway and run `ai6 registry move-back` with this build. It writes what was added,
+  changed and removed since into the kept tables and gives them their names back; then start the earlier build. A later
+  start of this build moves the rows again.
+
+Times in these tables are kept to the microsecond. In SQL they are `timestamptz` on PostgreSQL and whole microseconds
+since 1970 on SQLite.
 
 The schema files alone make a column or table: a table a database lacks is made when it opens,
 and every table is then compared with the columns this build makes it with. One that lacks a
 column, such as a database from before the Session-to-Run rename or one with a column dropped by
-hand, stops the Station naming the table and column, and nothing is moved or altered: what moves
-data is a script run by hand. A column the build does not know, as a later build leaves after a
+hand, stops the Station naming the table and column, and nothing is moved or altered. A column the build does not know, as a later build leaves after a
 rollback, is allowed. A database made before this build may hold an `ai6_schema_steps` table; it
 is left as it is and nothing reads it.
 
-Every write first takes the Registry's row in `ai6_clock`, so writers queue as they do on the directory's lock, and leases, the Headquarters term and Run
-fencing behave the same on every backend. A Station that stalls inside a write (a paused
+Every write but an audit entry's and a logbook's first takes the Registry's row in `ai6_clock`, so writers queue as they do on the directory's lock, and leases, the Headquarters term and Run
+fencing behave the same on every backend. Audit entries and Station reports wait only for others of their own kind. A Station that stalls inside a write (a paused
 VM, a half-open connection) loses its run after a quarter of the Headquarters lease,
 so it cannot hold the others back from taking over: the statement, lock and idle
 timeouts, and the connection's own, are derived from the Headquarters lease, and a
@@ -291,7 +315,7 @@ A harness may start a program from the directory of its own executable. A Statio
 - **One Run, a logbook.** A single endless Run would hit context limits and spend tokens idling, so
   the Station wakes the charge only for events (and every `wake_every`); the Run is resumed across
   turns and restarts, and a fresh one is given the charge's logbook. The Station's own logbook of
-  filed reports (the newest 20, kept in the Registry as `logbook/<station>.json` or the `ai6_logbooks`
+  filed reports (the newest 20, kept in the Registry as `logbook/<station>.json` or the `ai6_rec_logbook`
   table) is what the next check-in publishes.
 - **What wakes it.** A Run that has made no progress for `stall_after`, or that its own watchdog
   judged stalled (`health`, flag `run-stalled`, told once per Run); a request of an Operation's 00

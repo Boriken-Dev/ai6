@@ -2752,7 +2752,15 @@ impl SqlOptions {
     /// Opens the Registry at `location` with these options (creating or upgrading its tables, and
     /// running `ApprovalStore::migrate_approvals` unless `migrate(false)`).
     pub fn open_sql_registry(&self, location: &str) -> io::Result<SqlRegistry>;
+    pub fn schema_move(&self, location: &str) -> io::Result<Option<SchemaMove>>;   // for `migrate(false)`: what an open would move
+    /// For `migrate(false)`: the rows the first start would move and the first ten it would stop at; None at this schema.
+    pub fn rows_to_move(&self, location: &str) -> io::Result<Option<RowsToMove>>;  // reads each of them, changes nothing
+    /// Gives the database back to the build before: the kept tables, with what was written since, under their old names.
+    /// `ResourceBusy` while a Station checked in within a minute, `InvalidInput` at another schema, `NotFound` with no kept tables.
+    pub fn move_back(&self, location: &str) -> io::Result<()>;
 }
+#[non_exhaustive] pub struct RowsToMove { pub rows: u64, pub unmovable: Vec<UnmovableRow> }       // at the crate root too
+#[non_exhaustive] pub struct UnmovableRow { pub table: String, pub key: String, pub reason: String }
 impl SqlOptionsBuilder {
     pub fn password(self, password: impl Into<String>) -> Self;
     pub fn migrate(self, migrate: bool) -> Self;   // default true (a Station, the gateway); false for a reader that writes nothing (`ai6 config check`)
@@ -2789,7 +2797,9 @@ such as which certificate check failed) when it cannot be reached; a PostgreSQL 
 connects at once. It makes what the database lacks and runs no DDL when nothing is, so a role with
 no `CREATE` right starts on a whole database; `PermissionDenied`, naming the role, the schema and
 what is missing, when that role cannot make it. Writes also refuse, `Unsupported`, while the database's schema version is
-newer than this build's.
+newer than this build's, or lower after a `move_back`. The first open of a version 2 database that migrates moves the audit
+log, the logbooks and the Runs into tables of records in one transaction, with its own timeouts (an hour); a row that cannot
+move is `InvalidData` naming its table and key, and nothing has changed.
 
 TLS: `sslmode=verify-full` is the default: TLS (rustls, ring), with the server's certificate
 checked against the platform's roots (`coqui-db`'s `rustls-native-certs`), or, as libpq does, only
@@ -2812,10 +2822,14 @@ location that sets one itself (the parameter, or `-c name=…` in `options`) kee
 to `TimedOut`.
 
 Each record family
-has its own table (`ai6_briefs`, `ai6_brief_leases`, `ai6_runs`,
-`ai6_approvals` and so on), holding the record as JSON text in the file Registry's shape
-beside the columns a lookup needs, and a `revision` column. Every write transaction first
-advances its row of `ai6_clock` (`registry`): that row lock serializes writers across
+has its own table. The audit log, the Station logbooks and the Runs are `coqui_db::records` tables
+(`ai6_rec_audit`, `ai6_rec_logbook`, `ai6_rec_runs`): a column a field, a struct's fields each their own,
+a list one column of guatiao's wire form, instants in the store's own type to the microsecond (a Run a
+writer answers has its times as they were kept). The others (`ai6_briefs`, `ai6_brief_leases`,
+`ai6_approvals` and so on) hold the record as JSON text in the file Registry's shape
+beside the columns a lookup needs, and a `revision` column. A write that touches one of those first
+advances its row of `ai6_clock` (`registry`), then holds the record tables it writes; an audit entry or a
+report holds its own table alone. That row lock serializes writers across
 Stations as the directory lock does, so claims, brief leases, the Headquarters election and
 term, and Run fencing keep the file Registry's guarantees, and its new value is the
 revision stamped on each row written. SQLite runs writes as `BEGIN IMMEDIATE` with a 30 s
@@ -3362,11 +3376,20 @@ pub struct RunUpdate  // default() .provider_id(id) .status(RunStatus) .parked_u
     BriefMoved { key: String, station: String /* holds the brief now */, generation: u32 /* now */, launched: u32 },
     Io(io::Error) }
 
+/// Which Runs a read answers: those every condition given names. Default, new(): every Run.
+#[non_exhaustive] #[derive(Debug, Clone, Default, PartialEq)] pub struct RunQuery;
+    // .operation(id) .missions(uids) .provider(id) .providers(ids) (none listed: none answered)
+    // .since(at) (closed then or later; with no closing time, opened) .open() (neither Ended nor Lost)
+    // .unsettled() (its result does not end it) .provided() (its provider named it)
+    // .latest() (of those the rest names, each Mission's one of the greatest number)
+
 pub trait RunStore {
     fn open_run(&self, new: NewRun, ttl: Duration) -> Result<RunRecord, RunError>  // Exists: the ID, or the Mission's run, has a record
     fn run(&self, id: &str) -> io::Result<Option<RunRecord>>
-    fn runs(&self) -> io::Result<Vec<RunRecord>>          // stable ID order
+    fn runs(&self) -> io::Result<Vec<RunRecord>>          // every one, stable ID order: ask find_runs for some
     fn mission_runs(&self, mission_id: &str) -> io::Result<Vec<RunRecord>>  // one Mission's, stable ID order (SQL: by index)
+    fn find_runs(&self, query: &RunQuery) -> io::Result<Vec<RunRecord>>     // those `query` names, stable ID order; the store reads no others
+    fn run_counts(&self) -> io::Result<BTreeMap<String, u64>>               // Runs of each Mission that has one
     fn mission_exposure(&self, mission_id: &str) -> io::Result<Vec<Exposure>>  // every Run of the Mission, earliest first
     fn take_run(&self, id: &str, station: &str, ttl: Duration) -> Result<RunRecord, RunError>
     fn renew_run(&self, id: &str, station: &str, fence: u64, ttl: Duration) -> Result<RunRecord, RunError>
@@ -4928,7 +4951,7 @@ audits `sleeper.superseded` (target `<mission> <window>`) and records `sleeper`/
 ## Station logbooks (`ai6::directorates::registry::logbook`)
 
 Each Station's logbook keeps the newest `[registry.limits.logbook] entries` (20) reports its charge
-filed, oldest first, under `logbook/<station>.json` (SQL table `ai6_logbooks`); the newest is
+filed, oldest first, under `logbook/<station>.json` (SQL table `ai6_rec_logbook`); the newest is
 published with the Station's check-in.
 
 ```rust
