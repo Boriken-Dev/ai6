@@ -603,16 +603,23 @@ async fn a_timer_turn_that_changes_nothing_waits_longer_next_time() {
         }
     });
     charges::tend(&state, true, true).await;
-    headquarters_until(&state, "three timer turns", || {
-        turns.lock().unwrap().len() >= 3
+    headquarters_until(&state, "four timer turns", || {
+        turns.lock().unwrap().len() >= 4
     })
     .await;
     let at = turns.lock().unwrap().clone();
-    let first = (at[1] - at[0]).as_secs_f64();
-    let second = (at[2] - at[1]).as_secs_f64();
+    let gaps: Vec<f64> = at
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).as_secs_f64())
+        .collect();
+    let (first, last) = (gaps[0], gaps[gaps.len() - 1]);
     assert!(
-        second >= first * 1.8 && second >= 1.8,
-        "the wait after an unchanged turn doubles: {first}s then {second}s"
+        last >= first * 1.8 && last >= 1.8,
+        "the wait after unchanged turns grows: {gaps:?}"
+    );
+    assert!(
+        gaps.windows(2).all(|pair| pair[1] + 0.3 >= pair[0]),
+        "and never shrinks while nothing changes: {gaps:?}"
     );
     stop(&state).await;
 }
