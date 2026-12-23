@@ -1,0 +1,28 @@
+pub mod guatiao_libffi
+pub mod guatiao_libffi::gate
+pub struct guatiao_libffi::gate::Gate
+impl core::marker::Send for guatiao_libffi::gate::Gate
+impl core::marker::Sync for guatiao_libffi::gate::Gate
+pub struct guatiao_libffi::gate::GateCall
+#[no_mangle] pub unsafe c fn guatiao_libffi::gate::guatiao_gate_close(*mut guatiao_libffi::gate::Gate)
+#[no_mangle] pub unsafe c fn guatiao_libffi::gate::guatiao_gate_enter(*mut guatiao_libffi::gate::Gate)
+#[no_mangle] pub unsafe c fn guatiao_libffi::gate::guatiao_gate_leave(*mut guatiao_libffi::gate::Gate)
+#[no_mangle] pub unsafe c fn guatiao_libffi::gate::guatiao_gate_new(core::option::Option<fn() -> *mut core::ffi::c_void>, core::option::Option<fn(*mut guatiao_libffi::gate::GateCall)>, u32, u32) -> *mut guatiao_libffi::gate::Gate
+#[no_mangle] pub unsafe c fn guatiao_libffi::gate::guatiao_gate_run(*mut guatiao_libffi::gate::GateCall)
+#[no_mangle] pub unsafe c fn guatiao_libffi::gate::guatiao_gate_wrap(*mut guatiao_libffi::gate::Gate, *mut core::ffi::c_void, guatiao::value::types::text::Str<'_>) -> *mut core::ffi::c_void
+pub struct guatiao_libffi::Libffi
+impl core::clone::Clone for guatiao_libffi::Libffi
+pub fn guatiao_libffi::Libffi::clone(&self) -> Self
+impl core::cmp::Eq for guatiao_libffi::Libffi
+impl core::cmp::PartialEq for guatiao_libffi::Libffi
+pub fn guatiao_libffi::Libffi::eq(&self, &Self) -> bool
+impl core::default::Default for guatiao_libffi::Libffi
+pub fn guatiao_libffi::Libffi::default() -> Self
+impl core::fmt::Debug for guatiao_libffi::Libffi
+pub fn guatiao_libffi::Libffi::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::hash::Hash for guatiao_libffi::Libffi
+pub fn guatiao_libffi::Libffi::hash<__H: core::hash::Hasher>(&self, &mut __H)
+impl core::marker::Copy for guatiao_libffi::Libffi
+impl core::marker::StructuralPartialEq for guatiao_libffi::Libffi
+impl guatiao::library::kind::runtime::Mechanism for guatiao_libffi::Libffi
+pub fn guatiao_libffi::Libffi::prepare(&self, &guatiao::library::kind::runtime::CSignature) -> core::result::Result<alloc::sync::Arc<dyn guatiao::library::kind::runtime::Prepared>, guatiao::library::kind::runtime::TableError>
