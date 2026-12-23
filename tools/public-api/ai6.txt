@@ -4344,13 +4344,29 @@ impl core::default::Default for ai6::directorates::m::unex_limits::ControlLimits
 pub fn ai6::directorates::m::unex_limits::ControlLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::unex_limits::LoginTable
 pub ai6::directorates::m::unex_limits::LoginTable::address_window: ai6::bounds::Seconds
+pub ai6::directorates::m::unex_limits::LoginTable::day: ai6::bounds::Seconds
+pub ai6::directorates::m::unex_limits::LoginTable::device_days: u64
 pub ai6::directorates::m::unex_limits::LoginTable::enrol_fresh_seconds: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::LoginTable::forget_every: u64
+pub ai6::directorates::m::unex_limits::LoginTable::held_most: u64
 pub ai6::directorates::m::unex_limits::LoginTable::max_pins: u64
 pub ai6::directorates::m::unex_limits::LoginTable::name_bytes: ai6_api::limit::Limit
 pub ai6::directorates::m::unex_limits::LoginTable::name_window: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::LoginTable::pending_seconds: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::LoginTable::pending_tries: u64
+pub ai6::directorates::m::unex_limits::LoginTable::per_account: u64
+pub ai6::directorates::m::unex_limits::LoginTable::per_account_all: u64
+pub ai6::directorates::m::unex_limits::LoginTable::per_device: u64
+pub ai6::directorates::m::unex_limits::LoginTable::per_network: u64
+pub ai6::directorates::m::unex_limits::LoginTable::per_person: u64
+pub ai6::directorates::m::unex_limits::LoginTable::per_person_day: u64
+pub ai6::directorates::m::unex_limits::LoginTable::per_unknown: u64
+pub ai6::directorates::m::unex_limits::LoginTable::records_most: u64
+pub ai6::directorates::m::unex_limits::LoginTable::refusal: ai6::bounds::Seconds
+pub ai6::directorates::m::unex_limits::LoginTable::slow: ai6::bounds::Seconds
+pub ai6::directorates::m::unex_limits::LoginTable::slow_after: u64
+pub ai6::directorates::m::unex_limits::LoginTable::slow_most: ai6::bounds::Seconds
+pub ai6::directorates::m::unex_limits::LoginTable::window: ai6::bounds::Seconds
 impl core::default::Default for ai6::directorates::m::unex_limits::LoginTable
 pub fn ai6::directorates::m::unex_limits::LoginTable::default() -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::unex_limits::TextLimits
@@ -4528,13 +4544,29 @@ pub fn ai6::directorates::m::unex_limits::ControlLimitsSetters::reason_chars(sel
 pub fn ai6::directorates::m::unex_limits::ControlLimitsSetters::ttl(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub trait ai6::directorates::m::unex_limits::LoginTableSetters: coqui_builder::builder::Holds<ai6::directorates::m::unex_limits::LoginTable> + core::marker::Sized
 pub fn ai6::directorates::m::unex_limits::LoginTableSetters::address_window(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::day(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::device_days(self, u64) -> Self
 pub fn ai6::directorates::m::unex_limits::LoginTableSetters::enrol_fresh_seconds(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::unex_limits::LoginTableSetters::forget_every(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::held_most(self, u64) -> Self
 pub fn ai6::directorates::m::unex_limits::LoginTableSetters::max_pins(self, u64) -> Self
 pub fn ai6::directorates::m::unex_limits::LoginTableSetters::name_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::LoginTableSetters::name_window(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::unex_limits::LoginTableSetters::pending_seconds(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::m::unex_limits::LoginTableSetters::pending_tries(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::per_account(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::per_account_all(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::per_device(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::per_network(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::per_person(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::per_person_day(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::per_unknown(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::records_most(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::refusal(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::slow(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::slow_after(self, u64) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::slow_most(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::directorates::m::unex_limits::LoginTableSetters::window(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub trait ai6::directorates::m::unex_limits::TextLimitsSetters: coqui_builder::builder::Holds<ai6::directorates::m::unex_limits::TextLimits> + core::marker::Sized
 pub fn ai6::directorates::m::unex_limits::TextLimitsSetters::access_name_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::directorates::m::unex_limits::TextLimitsSetters::agent_reason_chars(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
@@ -8290,6 +8322,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::update_control(&self, &
 pub trait ai6::directorates::registry::backend::FactorStore
 pub fn ai6::directorates::registry::backend::FactorStore::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::backend::FactorStore::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::backend::FactorStore::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::FactorStore::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::backend::FactorStore::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::backend::FactorStore::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
@@ -8297,6 +8330,7 @@ pub fn ai6::directorates::registry::backend::FactorStore::factor_update_timed(&s
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
@@ -8304,6 +8338,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update_timed(&self,
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::store::FileRegistry::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
@@ -9692,6 +9727,7 @@ pub ai6::directorates::registry::factors::FactorChange::Remove
 pub trait ai6::directorates::registry::factors::FactorStore
 pub fn ai6::directorates::registry::factors::FactorStore::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::factors::FactorStore::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::factors::FactorStore::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::factors::FactorStore::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::factors::FactorStore::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::factors::FactorStore::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
@@ -9699,6 +9735,7 @@ pub fn ai6::directorates::registry::factors::FactorStore::factor_update_timed(&s
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
@@ -9706,12 +9743,14 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update_timed(&self,
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::store::FileRegistry::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update_timed(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorTimedEdit<'_>) -> core::io::error::Result<()>
 pub type ai6::directorates::registry::factors::FactorEdit<'a> = (dyn core::ops::function::FnMut(core::option::Option<&str>) -> core::io::error::Result<ai6::directorates::registry::factors::FactorChange> + 'a)
 pub type ai6::directorates::registry::factors::FactorKeep<'a> = (dyn core::ops::function::FnMut(&str, &str) -> bool + 'a)
+pub type ai6::directorates::registry::factors::FactorMutate<'a> = (dyn core::ops::function::FnMut(&[(alloc::string::String, alloc::string::String)]) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, ai6::directorates::registry::factors::FactorChange)>> + 'a)
 pub type ai6::directorates::registry::factors::FactorTimedEdit<'a> = (dyn core::ops::function::FnMut(core::option::Option<&str>, f64) -> core::io::error::Result<ai6::directorates::registry::factors::FactorChange> + 'a)
 pub mod ai6::directorates::registry::gateway_relay
 #[non_exhaustive] pub struct ai6::directorates::registry::gateway_relay::FrameRow
@@ -12609,6 +12648,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::update_control(&self, &str
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
@@ -13091,6 +13131,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::update_control(&self, &
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::store::FileRegistry::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
@@ -17252,6 +17293,8 @@ pub ai6::wire::access::AccountBody::groups: core::option::Option<alloc::vec::Vec
 pub struct ai6::wire::access::AccountChanged
 pub ai6::wire::access::AccountChanged::account: ai6::wire::access::AccountView
 pub ai6::wire::access::AccountChanged::secret: core::option::Option<alloc::string::String>
+pub struct ai6::wire::access::AccountUnlocked
+pub ai6::wire::access::AccountUnlocked::account: alloc::string::String
 pub struct ai6::wire::access::AccountView
 pub ai6::wire::access::AccountView::disabled: bool
 pub ai6::wire::access::AccountView::expires_unix: core::option::Option<i64>
@@ -21906,6 +21949,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::update_control(&self, &
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::store::FileRegistry::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::store::FileRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
@@ -22523,13 +22567,29 @@ pub fn ai6::directorates::registry::accounts::LoginState::leased_at(&self, f64) 
 pub fn ai6::directorates::registry::accounts::LoginState::usable_by(&self, &str) -> bool
 #[non_exhaustive] pub struct ai6::LoginTable
 pub ai6::LoginTable::address_window: ai6::bounds::Seconds
+pub ai6::LoginTable::day: ai6::bounds::Seconds
+pub ai6::LoginTable::device_days: u64
 pub ai6::LoginTable::enrol_fresh_seconds: ai6::bounds::Seconds
 pub ai6::LoginTable::forget_every: u64
+pub ai6::LoginTable::held_most: u64
 pub ai6::LoginTable::max_pins: u64
 pub ai6::LoginTable::name_bytes: ai6_api::limit::Limit
 pub ai6::LoginTable::name_window: ai6::bounds::Seconds
 pub ai6::LoginTable::pending_seconds: ai6::bounds::Seconds
 pub ai6::LoginTable::pending_tries: u64
+pub ai6::LoginTable::per_account: u64
+pub ai6::LoginTable::per_account_all: u64
+pub ai6::LoginTable::per_device: u64
+pub ai6::LoginTable::per_network: u64
+pub ai6::LoginTable::per_person: u64
+pub ai6::LoginTable::per_person_day: u64
+pub ai6::LoginTable::per_unknown: u64
+pub ai6::LoginTable::records_most: u64
+pub ai6::LoginTable::refusal: ai6::bounds::Seconds
+pub ai6::LoginTable::slow: ai6::bounds::Seconds
+pub ai6::LoginTable::slow_after: u64
+pub ai6::LoginTable::slow_most: ai6::bounds::Seconds
+pub ai6::LoginTable::window: ai6::bounds::Seconds
 impl core::default::Default for ai6::directorates::m::unex_limits::LoginTable
 pub fn ai6::directorates::m::unex_limits::LoginTable::default() -> Self
 pub struct ai6::Lost
@@ -24384,6 +24444,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::update_control(&self, &str
 impl ai6::directorates::registry::factors::FactorStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_documents(&self, &str) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_get(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::factor_mutate(&self, &str, &mut ai6::directorates::registry::factors::FactorMutate<'_>) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_retain(&self, &str, &mut ai6::directorates::registry::factors::FactorKeep<'_>) -> core::io::error::Result<usize>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_since(&self, &str, u64, usize) -> core::io::error::Result<alloc::vec::Vec<(alloc::string::String, alloc::string::String, u64)>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::factor_update(&self, &str, &str, &mut ai6::directorates::registry::factors::FactorEdit<'_>) -> core::io::error::Result<()>
