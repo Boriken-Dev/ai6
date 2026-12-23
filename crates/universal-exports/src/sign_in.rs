@@ -331,6 +331,22 @@ impl AccessProviders {
         self.keys.is_some()
     }
 
+    /// The purpose a person's registering a passkey is judged under: `enrol` where a `sign_in_policy`
+    /// is configured, so its `enrol` rules govern who may add a standing first factor, and `resume`
+    /// where none is, since without a policy there is no rule an `enrol` could be written in.
+    pub(crate) fn passkey_registration_purpose(&self) -> &'static str {
+        if self
+            .sign_in
+            .as_ref()
+            .and_then(|live| live.policy())
+            .is_some()
+        {
+            ai6::directorates::m::access::purposes::ENROL
+        } else {
+            ai6::directorates::m::access::purposes::RESUME
+        }
+    }
+
     /// The methods a page's viewer may be named by when no policy says otherwise: those a sign-in
     /// may have used, and the page authenticator's own, whichever it uses.
     pub(crate) fn page_methods(&self) -> Vec<&'static str> {

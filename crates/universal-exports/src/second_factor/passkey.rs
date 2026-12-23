@@ -440,7 +440,8 @@ pub(crate) async fn first_step(
     }
 }
 
-/// The signed-in person whom the policy still lets sign in as they did, with the provider, and
+/// The signed-in person whom the policy lets register a passkey (`enrol` where a `sign_in_policy`
+/// is configured, `resume` where none is), with the provider, and
 /// the count of this request, which the caller settles by how it ends.
 async fn registering(
     gateway: &Gateway,
@@ -456,7 +457,7 @@ async fn registering(
         gateway,
         headers,
         address,
-        purposes::RESUME,
+        providers.passkey_registration_purpose(),
         &signed.person,
         &signed.factors,
     )
@@ -589,7 +590,7 @@ pub(crate) async fn list(
         &gateway,
         &headers,
         address,
-        purposes::RESUME,
+        providers.passkey_registration_purpose(),
         &signed.person,
         &signed.factors,
     )

@@ -539,7 +539,7 @@ async fn every_shared_flow_goes_the_same_through_the_routes() {
         // A flow that signs in with a passkey runs on a gateway that loads the provider, with
         // the people it names holding a software device each.
         let h = if by_passkey {
-            serve_passkeys_with(config, ldap, flow_limits()).await
+            serve_passkeys_with(with_enrol_rule(config), ldap, flow_limits()).await
         } else {
             serve_with(Some(config), ldap, flow_limits()).await
         };
@@ -2600,6 +2600,15 @@ async fn serve_passkeys(policy: Value) -> Served {
 
 /// [`serve_passkeys`] with the directory `ldap` is asked first when `with_ldap`, and `login`.
 async fn serve_passkeys_with(policy: Value, with_ldap: bool, login: LoginLimits) -> Served {
+    serve_passkeys_under(Some(policy), with_ldap, login).await
+}
+
+/// [`serve_passkeys_with`] with no `sign_in_policy` at all when `policy` is `None`.
+async fn serve_passkeys_under(
+    policy: Option<Value>,
+    with_ldap: bool,
+    login: LoginLimits,
+) -> Served {
     let dir = tempfile::tempdir().unwrap();
     let registry = FileRegistry::open(dir.path());
     let shared: Arc<dyn ai6::RegistryBackend> = Arc::new(registry.clone());
@@ -2622,7 +2631,7 @@ async fn serve_passkeys_with(policy: Value, with_ldap: bool, login: LoginLimits)
         with_ldap,
         &registry,
         login,
-        Some(rules(&policy).unwrap()),
+        policy.map(|policy| rules(&policy).unwrap()),
         Some(second),
         Some(passkeys),
     );
@@ -2739,11 +2748,27 @@ async fn person_of(h: &Served, token: &str) -> String {
     session["person_id"].as_str().unwrap().to_owned()
 }
 
+/// Who may add a passkey under a policy that has an `enrol` rule: a person signed in by password
+/// from the office network.
+fn enrol_from_the_office() -> Value {
+    json!({"purposes": ["enrol"], "networks": ["10.0.0.0/8"], "allow": [["password"]]})
+}
+
+/// `config` with a rule letting a password enrol anywhere, for the shared flows, whose rules say
+/// nothing of enrolment.
+fn with_enrol_rule(mut config: Value) -> Value {
+    if let Some(rules) = config.get_mut("rule").and_then(Value::as_array_mut) {
+        rules.push(json!({"purposes": ["enrol"], "allow": [["password"]]}));
+    }
+    config
+}
+
 /// The office network signs in by password or passkey; from anywhere else a passkey alone does.
 fn passkey_rule() -> Value {
     json!({"rule": [
         {"networks": ["10.0.0.0/8"], "allow": [["password"], ["passkey"]]},
-        {"allow": [["passkey"]]}
+        {"allow": [["passkey"]]},
+        enrol_from_the_office()
     ]})
 }
 
@@ -2802,7 +2827,8 @@ async fn a_passkey_alone_signs_in_from_outside_ten_slash_eight() {
 async fn a_passkey_after_a_password_completes_the_sign_in() {
     let policy = json!({"rule": [
         {"networks": ["10.0.0.0/8"], "allow": [["password"]]},
-        {"allow": [["password", "passkey"]]}
+        {"allow": [["password", "passkey"]]},
+        enrol_from_the_office()
     ]});
     let h = serve_passkeys(policy).await;
     let mut alice = Device::new();
@@ -2970,4 +2996,53 @@ async fn registering_a_passkey_needs_a_signed_in_person() {
     let body = passkey_body(&h, "203.0.113.7", &mut device, None).await;
     let (status, _) = login_as_browser(&h, Some("203.0.113.7"), &[], &body).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_policys_enrol_rules_say_who_may_add_a_passkey() {
+    // A password signs in from anywhere, but only the office may set a factor up.
+    let policy = json!({"rule": [
+        {"allow": [["password"]]},
+        enrol_from_the_office()
+    ]});
+    let h = serve_passkeys(policy).await;
+    let token = signed_in_by_password(&h, "203.0.113.7", "alice").await;
+
+    // Signed in and still accepted from outside, she may not add a passkey from there, and the
+    // list says so.
+    let (status, _) = post_json(
+        &h,
+        "/v1/user/passkeys/begin",
+        Some("203.0.113.7"),
+        Some(&token),
+        &json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, list) = send_json(
+        &h,
+        Method::GET,
+        "/v1/user/passkeys",
+        Some("203.0.113.7"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(list["may_register"], false, "{list}");
+
+    // From the office the same sign-in may.
+    let mut device = Device::new();
+    let list = register_passkey(&h, "10.1.2.3", &token, &mut device, "laptop").await;
+    assert_eq!(list["may_register"], true);
+}
+
+#[tokio::test]
+async fn without_a_policy_any_signed_in_person_may_add_a_passkey() {
+    let h = serve_passkeys_under(None, false, limits(50)).await;
+    let token = signed_in_by_password(&h, "203.0.113.7", "alice").await;
+    let mut device = Device::new();
+    let list = register_passkey(&h, "203.0.113.7", &token, &mut device, "laptop").await;
+    assert_eq!(list["may_register"], true);
+    assert_eq!(list["passkeys"].as_array().unwrap().len(), 1, "{list}");
 }
