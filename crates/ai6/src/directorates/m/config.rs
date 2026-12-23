@@ -1782,8 +1782,11 @@ pub trait ConfigProvider: Send + Sync {
     }
 }
 
-/// How a record is shown in the history a provider keeps: it changes the definition in place.
-pub type ConfigShow = std::sync::Arc<dyn Fn(ConfigRecord, &mut StoredRecord) + Send + Sync>;
+/// How a record is shown in the history a provider keeps: it changes the definition in place. The second
+/// argument is the record as it stands once the write is done (`None` for a removal), so what the live
+/// record names a secret, a version kept before it did is hidden as well.
+pub type ConfigShow =
+    std::sync::Arc<dyn Fn(ConfigRecord, Option<&StoredRecord>, &mut StoredRecord) + Send + Sync>;
 
 thread_local! {
     static ACTOR: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };

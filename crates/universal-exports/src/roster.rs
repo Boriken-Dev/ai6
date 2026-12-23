@@ -660,11 +660,15 @@ pub(crate) async fn audit_actor(
 /// A record as the history keeps it: as a read of it shows it, a credential as `<redacted>`, so no kept
 /// definition holds a secret the live record has since lost. A pool's kinds are not asked of the hosts here, so
 /// every text of an account's settings is taken for a credential.
-pub(crate) fn shown_in_history(record: ConfigRecord, definition: &mut StoredRecord) {
+pub(crate) fn shown_in_history(
+    record: ConfigRecord,
+    live: Option<&StoredRecord>,
+    definition: &mut StoredRecord,
+) {
     match record {
-        ConfigRecord::Unex => crate::config_secrets::redact_unex(definition),
+        ConfigRecord::Unex => crate::config_secrets::redact_unex_as(definition, live),
         ConfigRecord::Pool => crate::config_secrets::redact_pool(definition, &[]),
-        _ => {}
+        other => crate::config_secrets::redact_family(other, definition),
     }
 }
 
@@ -1330,6 +1334,16 @@ async fn provider_refusal(
     Ok(None)
 }
 
+/// The reason a definition cannot be stored while it still holds the text `<redacted>`: the history shows a
+/// credential so, and a version put back as it was shown would store the placeholder in its place.
+fn placeholder_refusal(definition: &StoredRecord) -> Option<String> {
+    crate::config_secrets::placeholder_at(definition).map(|path| {
+        format!(
+            "{path} holds the text <redacted>, which stands for a credential that is not stored here; write the credential or a reference to it"
+        )
+    })
+}
+
 /// `PUT /v1/user/roster/{kind}/{key}` with the record's definition as a JSON object: needs
 /// `roster.manage`. 200 with the new revision, what the stored record is outside the policy in
 /// force that the one it replaces was not (`findings`) and, for the `assistant` record, what it
@@ -1427,6 +1441,17 @@ pub(crate) async fn put_record(
                 }
             }
         }
+    }
+    if let Some(refused) = placeholder_refusal(&definition) {
+        audit(
+            &gateway,
+            &person,
+            &family.resource,
+            "roster.refused",
+            &format!("{target}: {refused}"),
+        )
+        .await?;
+        return Ok((StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response());
     }
     if let Some(refused) = provider_refusal(&gateway, record, &definition).await? {
         audit(
@@ -2159,6 +2184,24 @@ pub(crate) async fn apply(
             restore_redacted(&source, family.record, &scope, key, definition.clone()).await?;
     }
     for (family, key, definition) in &records {
+        if let Some(refused) = placeholder_refusal(definition) {
+            let target = format!("{} {key}", family.record.name());
+            audit(
+                &gateway,
+                &person,
+                &family.resource,
+                "roster.refused",
+                &format!("{target}: {refused}"),
+            )
+            .await?;
+            return Ok((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(Refused {
+                    refused: format!("{target}: {refused}"),
+                }),
+            )
+                .into_response());
+        }
         if let Some(refused) = provider_refusal(&gateway, family.record, definition).await? {
             let target = format!("{} {key}", family.record.name());
             audit(
@@ -5023,6 +5066,100 @@ mod tests {
             assert!(!text.contains(first) && !text.contains(second), "{text}");
             assert!(text.contains("<redacted>"), "{text}");
         }
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn naming_a_secret_field_hides_it_in_the_versions_kept_before() {
+        use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+        let roles = CONFIG_ROLES.replace("config:charge", "config:unex");
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        let served = served_with_roster(&roles, Some(source.clone())).await;
+        let planted = "hunter2-planted";
+        // First written with no field named a secret, then with it named and the literal gone.
+        for definition in [
+            json!({"directory_config": {"url": "ldaps://dc", "bind_password": planted}}),
+            json!({"secret_fields": ["bind_password"],
+                "directory_config": {"url": "ldaps://dc", "bind_password":
+                    {"provider": "file", "key": "ldap-bind"}}}),
+        ] {
+            let set = call(
+                &served,
+                &served.operator,
+                reqwest::Method::PUT,
+                "roster/unex/settings?confirm=true",
+                Some(definition),
+            )
+            .await;
+            assert_eq!(
+                set.status(),
+                StatusCode::OK,
+                "{}",
+                set.text().await.unwrap()
+            );
+        }
+        let versions = source
+            .versions(ConfigRecord::Unex, &ConfigScope::Global, "settings")
+            .unwrap();
+        assert!(versions.len() >= 2);
+        for version in &versions {
+            let text = version.definition.text();
+            assert!(!text.contains(planted), "{text}");
+        }
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_credential_in_any_family_is_not_kept_and_a_shown_version_is_not_put_back() {
+        use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (source, location) = sql_source(&directory);
+        let station = SqlProvider::open(&location).unwrap();
+        let served = served_with_roster(&format!("{ROLES}{CONFIG_ROLES}"), Some(source)).await;
+        let planted = format!("ghp_{}", "A1b2C3d4E5f6G7h8I9j0K1l2");
+        for policy in [
+            format!("Report. Use {planted} to push."),
+            "Report.".to_owned(),
+        ] {
+            let (status, answer) = post_apply(
+                &served,
+                json!({"records": [{"kind": "role", "key": "r", "definition":
+                    {"purpose": "Keep.", "policy": policy}}]}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+        }
+        let versions = station
+            .versions(ConfigRecord::Role, &ConfigScope::Global, "r")
+            .unwrap();
+        assert!(versions.len() >= 2);
+        let mut shown = None;
+        for version in &versions {
+            let text = version.definition.text();
+            assert!(!text.contains(&planted), "{text}");
+            if text.contains("<redacted>") {
+                shown = Some(serde_json::to_value(&version.definition).unwrap());
+            }
+        }
+        // Put back as it was shown, it would store the placeholder: refused, naming the field.
+        let put = call(
+            &served,
+            &served.operator,
+            reqwest::Method::PUT,
+            "roster/role/r",
+            Some(shown.expect("a version shows the credential as redacted")),
+        )
+        .await;
+        assert_eq!(put.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let answer = put.text().await.unwrap();
+        assert!(
+            answer.contains("policy") && answer.contains("<redacted>"),
+            "{answer}"
+        );
     }
 
     #[cfg(feature = "cli")]

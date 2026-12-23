@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 
 use ai6::StoredRecord;
 use ai6::directorates::m::provider_secrets::{REDACTED, SecretBearing};
-use ai6::guatiao::{List, Map, TryAsMut, TryAsRef, Value};
+use ai6::guatiao::schema::read::{FieldRef, Kind};
+use ai6::guatiao::{FromValue, List, Map, TryAsMut, TryAsRef, Value};
 
 /// Each account of a pool record that holds `settings`, with the provider and kind it names.
 fn pool_settings(definition: &mut StoredRecord) -> Vec<(Option<String>, String, &mut Map)> {
@@ -174,7 +175,16 @@ fn listed(definition: &StoredRecord) -> Vec<String> {
 
 /// `definition` as it is shown: every secret-bearing literal is `<redacted>`.
 pub(crate) fn redact_unex(definition: &mut StoredRecord) {
-    let listed = listed(definition);
+    redact_unex_as(definition, None);
+}
+
+/// [`redact_unex`] for a version kept of a record whose live definition is `live`: a field either of them
+/// lists as a secret is one in both.
+pub(crate) fn redact_unex_as(definition: &mut StoredRecord, live: Option<&StoredRecord>) {
+    let mut listed = listed(definition);
+    if let Some(live) = live {
+        listed.extend(self::listed(live));
+    }
     let bearing = SecretBearing {
         schema: None,
         listed: &listed,
@@ -182,6 +192,167 @@ pub(crate) fn redact_unex(definition: &mut StoredRecord) {
     for (_, config) in configs(definition.value_mut()) {
         bearing.redact(config);
     }
+}
+
+/// The schema of a family's record with its references inlined, read once; none for a family that has no
+/// form or whose schema cannot be read.
+fn family_schema(record: ai6::ConfigRecord) -> std::sync::Arc<Option<Value>> {
+    use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+    static KNOWN: OnceLock<Mutex<BTreeMap<String, Arc<Option<Value>>>>> = OnceLock::new();
+    let known = KNOWN.get_or_init(Default::default);
+    if let Some(schema) = known
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(record.name())
+    {
+        return schema.clone();
+    }
+    let schema = Arc::new(record.form().ok().flatten().and_then(|form| {
+        let schema = form.schema.to_value().ok()?;
+        ai6::guatiao::schema::inline_refs(&schema).ok()
+    }));
+    known
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(record.name().to_owned(), schema.clone());
+    schema
+}
+
+/// Whether a setting called `name` says it holds a credential: its last word does (`bind_password`,
+/// `GITHUB_TOKEN`, `apiKey`), so what only speaks of one (`context_tokens`, `token_budget`,
+/// `password_file`) does not.
+fn credential_name(name: &str) -> bool {
+    let mut words = vec![String::new()];
+    let mut lower = false;
+    for letter in name.chars() {
+        if !letter.is_alphanumeric() || (lower && letter.is_uppercase()) {
+            words.push(String::new());
+        }
+        lower = letter.is_lowercase();
+        if letter.is_alphanumeric()
+            && let Some(word) = words.last_mut()
+        {
+            word.extend(letter.to_lowercase());
+        }
+    }
+    // `TOKEN_2` is a token as `TOKEN` is.
+    words.retain(|word| !word.is_empty() && !word.chars().all(|letter| letter.is_ascii_digit()));
+    let Some((last, before)) = words.split_last() else {
+        return false;
+    };
+    let ends = |endings: &[&str]| endings.iter().any(|ending| last.ends_with(ending));
+    ends(&[
+        "password",
+        "passwd",
+        "passphrase",
+        "secret",
+        "token",
+        "credential",
+        "credentials",
+        "authorization",
+        "apikey",
+        "privatekey",
+        "secretkey",
+    ]) || (last == "key"
+        && before
+            .last()
+            .is_some_and(|word| ["api", "private", "secret", "access"].contains(&word.as_str())))
+}
+
+/// The field `kind` declares under `key`; of a value that may have several shapes, one that says it is a
+/// secret wins.
+fn declared<'a>(kind: Kind<'a>, key: &str) -> Option<FieldRef<'a>> {
+    let mut found = None;
+    let mut take = |field: Option<FieldRef<'a>>| {
+        if let Some(field) = field
+            && (found.is_none() || field.is_sensitive())
+        {
+            found = Some(field);
+        }
+    };
+    match kind {
+        Kind::Variant { .. } => kind
+            .arms()
+            .for_each(|arm| take(arm.fields().find(|field| field.key() == key))),
+        Kind::Union(_) => kind
+            .alternatives()
+            .for_each(|kind| take(declared(kind, key))),
+        _ => take(kind.fields().find(|field| field.key() == key)),
+    }
+    found
+}
+
+/// A record of any family as the history keeps it: a text is `<redacted>` when the family's schema marks the
+/// field it sits in as a secret, or when it is shaped like a credential (a host's token, a private key, a
+/// signed token). Where the schema declares no field (an environment, a provider's settings, whose schema is
+/// the provider's own and may not be held here) the field's name decides ([`credential_name`]). A number, a
+/// switch and a reference (`{provider, key}`) show as they are.
+pub(crate) fn redact_family(record: ai6::ConfigRecord, definition: &mut StoredRecord) {
+    fn walk(value: &mut Value, kind: Option<Kind<'_>>, secret: bool) {
+        if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
+            let shaped =
+                || ai6::directorates::q::outbound::mask(text, &Default::default()).as_str() != text;
+            if text != REDACTED && (secret || shaped()) {
+                *value = Value::from(REDACTED);
+            }
+        } else if let Some(items) = TryAsMut::<List>::try_as_mut(value) {
+            for item in items.iter_mut() {
+                walk(item, kind.map(Kind::items), secret);
+            }
+        } else if TryAsRef::<Map>::try_as_ref(value).is_some() {
+            // What a reference names is no credential, whatever field the reference is under.
+            let reference = ai6::bootstrap::SecretRef::from_value(value).is_ok();
+            let Some(fields) = TryAsMut::<Map>::try_as_mut(value) else {
+                return;
+            };
+            for (name, inner) in fields.iter_mut() {
+                match kind.and_then(|kind| declared(kind, name)) {
+                    Some(field) => walk(inner, Some(field.kind()), field.is_sensitive()),
+                    None if reference && ["provider", "key", "secret"].contains(&&**name) => {
+                        walk(inner, None, false);
+                    }
+                    None => walk(
+                        inner,
+                        kind.map(Kind::values),
+                        (secret && !reference) || credential_name(name),
+                    ),
+                }
+            }
+        }
+    }
+    let schema = family_schema(record);
+    let kind = Option::as_ref(&schema)
+        .and_then(|schema| FieldRef::new("", schema))
+        .map(|field| field.kind());
+    walk(definition.value_mut(), kind, false);
+}
+
+/// Where `definition` holds the text `<redacted>`, as a path of names, for a refusal.
+pub(crate) fn placeholder_at(definition: &StoredRecord) -> Option<String> {
+    fn find(value: &Value, path: &mut Vec<String>) -> bool {
+        let mut inner = |name: String, value: &Value| {
+            path.push(name);
+            let found = find(value, path);
+            if !found {
+                path.pop();
+            }
+            found
+        };
+        if let Some(fields) = TryAsRef::<Map>::try_as_ref(value) {
+            fields
+                .iter()
+                .any(|entry| inner(entry.key().to_owned(), entry.value()))
+        } else if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
+            items
+                .iter()
+                .enumerate()
+                .any(|(at, value)| inner(at.to_string(), value))
+        } else {
+            TryAsRef::<str>::try_as_ref(value) == Some(REDACTED)
+        }
+    }
+    let mut path = Vec::new();
+    find(definition.value(), &mut path).then(|| path.join("."))
 }
 
 /// Puts the literals `stored` holds back where `definition` sends `<redacted>`.
@@ -245,6 +416,112 @@ mod tests {
             shown["authenticators"][0]["config"]["bind_password"],
             "<redacted>"
         );
+    }
+
+    #[test]
+    fn a_name_says_it_holds_a_credential_by_its_last_word() {
+        for name in [
+            "bind_password",
+            "GITHUB_TOKEN",
+            "TOKEN_2",
+            "authToken",
+            "x-api-key",
+            "apiKey",
+            "AWS_SECRET_ACCESS_KEY",
+            "PGPASSWORD",
+            "Authorization",
+        ] {
+            assert!(credential_name(name), "{name}");
+        }
+        for name in [
+            "context_tokens",
+            "max_tokens",
+            "token_budget",
+            "tokenizer",
+            "password_file",
+            "secret_fields",
+            "AWS_ACCESS_KEY_ID",
+            "key",
+            "",
+        ] {
+            assert!(!credential_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_family_shows_a_credential_redacted_and_everything_else_as_it_is() {
+        let route = json!({
+            "handler": "acp", "model": "m",
+            "env": {"GITHUB_TOKEN": PLANTED, "LANG": "C", "MAX_TOKENS": "8000"},
+            "handler_settings": {
+                "context_tokens": "large", "max_tokens": 8000, "token_budget": "none",
+                "auth_token": PLANTED,
+                "password": {"provider": "file", "key": "harness"},
+                "api_key": {"provider": "vault", "key": "harness", "field": "value"},
+                "link": {"provider": "vault", "url": "https://vault.example", "token": PLANTED},
+                "headers": [{"token": PLANTED}, "plain"],
+                "token": 12,
+            },
+        });
+        let mut shown = crate::rec(json!({ "roles": ["r"], "route": [route.clone()] }));
+        redact_family(ai6::ConfigRecord::Agent, &mut shown);
+        let mut wanted = route;
+        for at in [
+            "/env/GITHUB_TOKEN",
+            "/handler_settings/auth_token",
+            "/handler_settings/link/token",
+            "/handler_settings/headers/0/token",
+        ] {
+            *wanted.pointer_mut(at).unwrap() = json!(REDACTED);
+        }
+        assert_eq!(as_json(&shown)["route"][0], wanted);
+        // Shown again, it is the same.
+        let mut again = shown.clone();
+        redact_family(ai6::ConfigRecord::Agent, &mut again);
+        assert_eq!(again, shown);
+        assert_eq!(
+            placeholder_at(&shown).as_deref(),
+            Some("route.0.env.GITHUB_TOKEN")
+        );
+    }
+
+    /// The field a family declares is what its schema says it is: one whose name speaks of a credential and
+    /// that is not marked is shown, so each of them is looked at here once.
+    #[test]
+    fn a_declared_field_named_as_a_credential_and_not_marked_is_known_to_hold_none() {
+        fn collect(kind: Kind<'_>, path: &str, found: &mut Vec<String>) {
+            let mut fields: Vec<FieldRef<'_>> = kind.fields().collect();
+            kind.arms().for_each(|arm| fields.extend(arm.fields()));
+            for field in fields {
+                let path = format!("{path}.{}", field.key());
+                let text = matches!(field.kind(), Kind::Str { .. } | Kind::Union(_));
+                if text && credential_name(field.key()) && !field.is_sensitive() {
+                    found.push(path.clone());
+                }
+                collect(field.kind(), &path, found);
+            }
+            if matches!(kind, Kind::List { .. }) {
+                collect(kind.items(), path, found);
+            }
+            if matches!(kind, Kind::MapOf(_)) {
+                collect(kind.values(), path, found);
+            }
+            for kind in kind.alternatives() {
+                collect(kind, path, found);
+            }
+        }
+        let mut found = Vec::new();
+        for record in ai6::ConfigRecord::ALL {
+            let schema = family_schema(record);
+            if let Some(schema) = Option::as_ref(&schema) {
+                let root = FieldRef::new("", schema).unwrap();
+                collect(root.kind(), record.name(), &mut found);
+            }
+        }
+        found.sort();
+        found.dedup();
+        // The name of a sealed value, not the value; a pool's record has a rule of its own.
+        assert_eq!(found, ["pool.account.secret"]);
     }
 
     #[test]

@@ -222,7 +222,7 @@ fn archive(
     )?;
     let shown = |text: &str| -> Option<String> {
         let mut definition = StoredRecord::from_text(text).ok()?;
-        (history.show)(record, &mut definition);
+        (history.show)(record, new, &mut definition);
         Some(definition.text())
     };
     let insert = |tx: &mut Tx<'_>, text: String, (at_revision, at, person): (i64, f64, &str)| {
@@ -251,7 +251,7 @@ fn archive(
     }
     if let Some(new) = new {
         let mut definition = new.clone();
-        (history.show)(record, &mut definition);
+        (history.show)(record, Some(new), &mut definition);
         let text = definition.text();
         if newest.as_deref() != Some(text.as_str()) {
             let at = std::time::SystemTime::now()
@@ -260,6 +260,7 @@ fn archive(
             insert(tx, text, (revision, at, actor))?;
         }
     }
+    reshow(tx, history, (record, scope, key), new)?;
     let keep = i64::try_from(history.keep).unwrap_or(i64::MAX);
     tx.execute(
         "DELETE FROM ai6_config_history WHERE record = $1 AND scope = $2 AND key = $3 AND revision NOT IN \
@@ -278,6 +279,60 @@ fn archive(
     Ok(())
 }
 
+/// Each version kept of one record that `history.show` shows otherwise now, with `live` the record's
+/// definition, by its revision and as it is shown: a version kept before the live record named a secret, or
+/// before this build judged the family. Showing a shown version again changes nothing.
+fn shown_otherwise(
+    tx: &mut Tx<'_>,
+    history: &History,
+    (record, scope, key): (ConfigRecord, &str, &str),
+    live: Option<&StoredRecord>,
+) -> io::Result<Vec<(i64, String)>> {
+    let kept = tx.query(
+        "SELECT revision, definition FROM ai6_config_history WHERE record = $1 AND scope = $2 AND key = $3",
+        &[record.name().into(), scope.into(), key.into()],
+    )?;
+    let mut changed = Vec::new();
+    for row in kept {
+        let (at, text) = (row.int(0)?, row.text(1)?);
+        let Ok(kept) = StoredRecord::from_text(&text) else {
+            continue;
+        };
+        let mut definition = kept.clone();
+        (history.show)(record, live, &mut definition);
+        // Compared as records: a version whose text another build spelled otherwise is left alone.
+        if definition != kept {
+            changed.push((at, definition.text()));
+        }
+    }
+    Ok(changed)
+}
+
+/// Keeps every version [`shown_otherwise`] names as it is shown now; whether there was one.
+fn reshow(
+    tx: &mut Tx<'_>,
+    history: &History,
+    place: (ConfigRecord, &str, &str),
+    live: Option<&StoredRecord>,
+) -> io::Result<bool> {
+    let changed = shown_otherwise(tx, history, place, live)?;
+    let (record, scope, key) = place;
+    for (at, text) in &changed {
+        tx.execute(
+            "UPDATE ai6_config_history SET definition = $1 \
+             WHERE record = $2 AND scope = $3 AND key = $4 AND revision = $5",
+            &[
+                text.as_str().into(),
+                record.name().into(),
+                scope.into(),
+                key.into(),
+                (*at).into(),
+            ],
+        )?;
+    }
+    Ok(!changed.is_empty())
+}
+
 impl fmt::Debug for SqlProvider {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
@@ -287,6 +342,46 @@ impl fmt::Debug for SqlProvider {
 }
 
 impl SqlProvider {
+    /// [`reshow`] for every record that has versions kept. The configuration is written, and its revision
+    /// moves, only when a version changes.
+    fn reshow_all(&self, history: &History) -> io::Result<()> {
+        type Place = (ConfigRecord, String, String);
+        fn live(tx: &mut Tx<'_>, (record, scope, key): &Place) -> io::Result<Option<StoredRecord>> {
+            Ok(live_row(tx, *record, scope, key)?
+                .and_then(|(text, _)| StoredRecord::from_text(&text).ok()))
+        }
+        let places: Vec<Place> = self.db.read(|tx| {
+            let rows = tx.query(
+                "SELECT DISTINCT record, scope, key FROM ai6_config_history",
+                &[],
+            )?;
+            let mut places = Vec::new();
+            for row in rows {
+                let Some(record) = ConfigRecord::from_name(&row.text(0)?) else {
+                    continue;
+                };
+                let place = (record, row.text(1)?, row.text(2)?);
+                let live = live(tx, &place)?;
+                if !shown_otherwise(tx, history, (record, &place.1, &place.2), live.as_ref())?
+                    .is_empty()
+                {
+                    places.push(place);
+                }
+            }
+            Ok::<_, io::Error>(places)
+        })?;
+        if places.is_empty() {
+            return Ok(());
+        }
+        self.db.write(Clock::Config, |tx, _| {
+            for place in &places {
+                let live = live(tx, place)?;
+                reshow(tx, history, (place.0, &place.1, &place.2), live.as_ref())?;
+            }
+            Ok::<_, io::Error>(())
+        })
+    }
+
     /// Opens the configuration at `location` with the default [`SqlOptions`].
     ///
     /// # Errors
@@ -663,10 +758,21 @@ impl ConfigProvider for SqlProvider {
     }
 
     fn keep_history(&self, keep: usize, show: ConfigShow) {
+        let history = History { keep, show };
+        // What is already kept is shown as this build shows it, once, so a version kept by an older one
+        // loses what it did not hide. A handle that cannot write leaves them as they are.
+        if keep > 0
+            && let Err(reason) = self.reshow_all(&history)
+            && reason.kind() != io::ErrorKind::PermissionDenied
+        {
+            eprintln!(
+                "ai6: the versions kept of the configuration's records are not all shown as this build shows them: {reason}"
+            );
+        }
         *self
             .history
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(History { keep, show });
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(history);
     }
 
     fn versions(
@@ -2104,9 +2210,13 @@ mod tests {
         // From now on, three are kept, and a secret is not among them.
         provider.keep_history(
             3,
-            std::sync::Arc::new(|_record: ConfigRecord, definition: &mut StoredRecord| {
-                definition.insert("policy", "<redacted>");
-            }),
+            std::sync::Arc::new(
+                |_record: ConfigRecord,
+                 _live: Option<&StoredRecord>,
+                 definition: &mut StoredRecord| {
+                    definition.insert("policy", "<redacted>");
+                },
+            ),
         );
         let _acting = crate::directorates::m::config::acting_as("someone");
         for round in 0..4 {
@@ -2134,6 +2244,41 @@ mod tests {
         assert!(kept.iter().all(|version| version.person == "someone"
             && version.definition.get_str("policy") == Some("<redacted>")));
         assert!(kept[0].revision > kept[1].revision);
+
+        // Opened again and shown alike, nothing is written; shown otherwise, each version kept is, once.
+        let clock = || {
+            provider
+                .db
+                .write(Clock::Config, |_, revision| {
+                    Err::<(), _>(io::Error::other(revision.to_string()))
+                })
+                .unwrap_err()
+                .to_string()
+        };
+        let before = clock();
+        let shows = |field: &'static str| -> ConfigShow {
+            std::sync::Arc::new(move |_, live: Option<&StoredRecord>, definition| {
+                assert!(live.is_some(), "the record as it stands is given");
+                definition.insert(field, "<redacted>");
+            })
+        };
+        SqlProvider::open(location)
+            .unwrap()
+            .keep_history(3, shows("policy"));
+        assert_eq!(clock(), before, "nothing to hide moves no revision");
+        SqlProvider::open(location)
+            .unwrap()
+            .keep_history(3, shows("purpose"));
+        assert_ne!(clock(), before);
+        let hidden = provider
+            .versions(ConfigRecord::Role, &ConfigScope::Global, "r")
+            .unwrap();
+        assert_eq!(hidden.len(), 3);
+        assert!(
+            hidden
+                .iter()
+                .all(|version| version.definition.get_str("purpose") == Some("<redacted>"))
+        );
 
         // A record first written before any version was kept has that definition kept first.
         provider
