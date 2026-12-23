@@ -1189,11 +1189,12 @@ pub struct UnexRecord {
     #[schema(title = "Credential fields of the provider configurations")]
     #[map(default)]
     pub secret_fields: Vec<String>,
-    /// Password or key tries a minute from one client address. Default: 5.
-    #[schema(title = "Tries a minute per client address")]
+    /// Failed password or key tries one client address may make in `[login] window`. Default: 10.
+    #[schema(title = "Failed tries per client address")]
     pub login_tries_per_address: Option<u32>,
-    /// Tries in ten minutes for one account name, from anywhere. Default: 10.
-    #[schema(title = "Tries in ten minutes per account name")]
+    /// No longer used: read, ignored and named in a notice at start. A name's tries from
+    /// everywhere are `[login] per_account_all`.
+    #[schema(title = "Tries per account name (no longer used)")]
     pub login_tries_per_name: Option<u32>,
     /// The header a trusted proxy sets to the client address. Default: none.
     #[schema(title = "Reverse proxy's client address header")]

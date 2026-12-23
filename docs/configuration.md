@@ -1179,9 +1179,11 @@ started with:
   `[gateway]` keys read per request (`board_runs`, the access-token and session keys,
   `compartment_audit`); `attach_token_ttl` and `write_lease_ttl`, which last that long for the
   tokens and leases issued after the change; and `station_token_min_bytes` and `origin_bytes`.
-- The `unex` record's `[login]` table, `login_tries_per_address`, `login_tries_per_name`,
-  `client_address_header` and `trusted_proxies`: the login and resume guards are rebuilt when any of them changes, so
-  the counts they hold start over and an address or name being held off is let through once.
+- The `unex` record's `[login]` table, `login_tries_per_address`, `client_address_header` and
+  `trusted_proxies`: the login and resume throttles are rebuilt when any of them changes. The counts
+  the Registry holds stand, so nobody held off is let through; what one gateway holds in its own
+  memory starts over. `login_tries_per_name`, `[login] address_window` and `[login] name_window` are
+  read and ignored (a notice names them at start).
 
 The gateway's Station token and public origin come from `ai6.cfg` and cannot change while it runs,
 so a `station_token_min_bytes` or `origin_bytes` they do not satisfy is refused and logged by Universal Exports,

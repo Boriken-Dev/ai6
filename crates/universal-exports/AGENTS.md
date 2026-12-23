@@ -62,20 +62,23 @@ impl GatewayConfig {
 }
 
 pub struct LoginLimits {
-    pub per_address: std::num::NonZeroU32,       // tries a minute from one address; default 5
-    pub per_name: std::num::NonZeroU32,          // tries in ten minutes for one name; default 10
+    pub tries: coqui_access_kit::throttle::ThrottleLimits, // the kit's counts, from `[login]` and `login_tries_per_address`
+    pub device_lasts: std::time::Duration,       // how long a device mark stands; default 30 days, zero sets none
     pub address_header: Option<axum::http::HeaderName>,  // default None
     pub trusted_proxies: TrustedProxies,         // connections the header is believed from; default loopback
     pub proxy_secret: Option<ProxySecret>,       // `[unex] proxy_secret`: with it, the header is believed only from a request that carries it; default None
     pub name_bytes: usize,                       // 64: a longer name is counted by its first bytes
     pub max_pins: usize,                         // 4 certificate pins, and as many map entries, per account
-    pub forget_every: u32,                       // 256 tries between sweeps, at least 1
-    pub address_window: std::time::Duration,     // 60 s
-    pub name_window: std::time::Duration,        // 600 s
+    pub forget_every: u32,                       // 256 sign-ins between sweeps of stale pending sign-ins, at least 1
     pub pending_seconds: std::time::Duration,    // 300 s a sign-in waits for its next step
     pub pending_tries: u32,                      // 5 tries at a waiting sign-in's next step
     pub enrol_fresh_seconds: std::time::Duration, // 300 s a sign-in may replace its person's factor without a code from it
 }
+impl LoginLimits {
+    pub fn from_table(table: &ai6::LoginTable, per_address: Option<u32>) -> Self;
+}
+/// The keys of `[login]` and `login_tries_per_name` that no longer count anything, as a notice; `None` when none is set.
+pub fn retired_login_keys_notice(table: &ai6::LoginTable, per_name: Option<u32>) -> Option<String>;
 ```
 
 `Gateway::browser_links(path: &Path, webtransport: bool)` enables the
@@ -261,26 +264,29 @@ address (none when it does not read; what stands further left is never looked at
 it gives none, the connection's address is used. The address is also given to the Authenticator as `Attempt::peer`. This process's counts
 are in memory and start empty at every restart; the site's, below, are in the Registry.
 
-A gateway with a Registry and a relay key also counts each try its own counts admit in the Registry,
-as the site's budget (`login-tries/<name>` for the address and for the name, `scope` being `login` or
-`resume`; `{count, window_start, expires}` sealed under the relay key, changed by one compare-and-swap
-under the same `LoginLimits`, the address first, read and stamped with the Registry's clock
-(`Relay::doc_update_timed`)). `<name>` is an HMAC-SHA-256 under a subkey of the relay key
-(`RelayKey::doc_key`, label `ai6 gateway doc key v1`) of the family and parts, not a plain hash, so
-the Registry holds no address, account name or peer in a form a reader can guess. Tries that alternate
-between gateways are refused after exactly the count. A try the Registry cannot count (not writable,
-no answer within `[unex.relay] registry_wait`, a relay key the others do not hold) is refused with the
-`429` and `Retry-After` of a counted refusal, waiting the address window divided by `per_address` (at
-least one second). A gateway that holds no relay key counts for itself alone; `Relay::key_fault`
-reports that while other gateways are up (a fault, not a supported mode; what to do about it is the
-profile's). `LoginGuard::counted`, `counted_name` and `counted_address` are the routes'
-calls (`tried*` count this process only). The attach and agent-link counts stay per process. A
-`Sweep` driver removes, at each `resync`, the documents of `login-tries`, `station-proof`,
-`liaison-carry` and `liaison-link` that lapsed more than `presence_ttl` ago on the Registry's clock and
-those that do not open (under another key, or damaged), once this gateway's key is checked. A process
-that can write the Registry's factor rows can delete `login-tries` and `station-proof` documents (the
-budget goes back to each gateway's, a captured proof can be used at another gateway until it ends); it
-cannot forge one, until the gateways have a database role of their own.
+Tries are counted by `coqui_access_kit::throttle` (`src/throttle.rs`, `SignInThrottle`): one throttle each
+for login, resume and attach (`Scope`), with the counts of `[login]`. `source`/`address` read the client
+address by `coqui_access_claims::forwarded` (`src/forwarded.rs`); `password`, `step` and the settled `Counted`
+(`succeeded`, `not_judged`, `settle`) are the sign-in routes' calls, `counted_address`, `counted_passkey`,
+`counted` and `counted_name` the probes' (counted and left a failure), `tried_address` for a caller that is not
+async. A try that signs somebody in, or that nobody could judge, is taken back. With a Registry and a relay key
+the counts are sealed Registry documents (`RelayTable`: families `throttle-login`, `throttle-resume` and
+`throttle-attach`, named by an HMAC under the relay key, `{key, tries}` sealed under it), shared by every
+gateway; a refused try writes nothing, a let-through try writes up to three documents and settling it
+writes them again (about `3 x per_address` a window from one flood). A Registry that cannot be written
+leaves the kit counting in this process; one that does not answer within `[unex.relay] registry_wait`
+refuses the try with the `429` of a counted refusal, whose `Retry-After` is the window (`slow_most` for a
+held-off account). `unlock(name, person)` removes the account's count from everywhere and the person's
+later steps. A gateway that holds no relay key counts for itself alone; `Relay::key_fault` reports that
+while other gateways are up. The device cookie `__Secure-ai6_device` (`device`, `mark`, `forget_devices`)
+is a kit mark bound to the person and a per-person generation kept in Registry family `device-generation`;
+a password change, a removed account and `account.factor.revoke` raise it. `Sweep` removes, at each `resync`,
+the documents of `station-proof`, `liaison-carry` and `liaison-link` that lapsed more than `presence_ttl`
+ago on the Registry's clock and those that do not open (under another key, or damaged), once this gateway's
+key is checked, and removes the retired family `login-tries` once. A process that can write the Registry's
+factor rows can delete `throttle-*` and `station-proof` documents (the budget goes back to each
+gateway's, a captured proof can be used at another gateway until it ends); it cannot forge one, until
+the gateways have a database role of their own.
 
 A Station proof's nonce is also taken in the Registry after the local replay table admits it
 (`station-proof/<name>`, an HMAC of Station, serial and nonce; `{expires}` = the proof's time plus twice

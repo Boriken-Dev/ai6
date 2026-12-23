@@ -806,7 +806,7 @@ every request under `/v1/` the proxy must:
 - set the header `client_address_header` names to the client's address, as its own line added
   after any the client sent. The gateway believes the header only from a connection that is a trusted
   proxy (`trusted_proxies`: addresses and networks, loopback when unset; `any` and a network of every
-  address are refused); from any other connection the address is the connection's own, for the sign-in
+  address are refused; the rule is `coqui_access_claims::forwarded`'s, and a hop that carries a port is not read); from any other connection the address is the connection's own, for the sign-in
   policy and the limits. From a trusted proxy it walks the header from the right and stops at the
   first hop that is not itself a trusted proxy: that hop is the client's address, or none when it does
   not read (a rule on `networks` does not match none), and what stands further left is never looked
@@ -1072,30 +1072,62 @@ own rights.
 
 ## Login limits
 
-Universal Exports counts every password or key try against the client address and against
-the account name before an Authenticator is asked. A try past either count is refused with
-`429 Too Many Requests` and a `Retry-After`, even if its secret is right. The defaults are 5 a
-minute per address and 10 in ten minutes per name; a method the sign-in policy does not offer from here
-is refused before it is counted, so it costs its address and its name nothing; the `unex` record's
-`login_tries_per_address`, `login_tries_per_name`, `client_address_header` and `trusted_proxies` change them. The gateway listens on
+Universal Exports counts every password or key try before an Authenticator is asked, with the
+`coqui-access-kit` throttle. A try is counted against its client address (and, for IPv6, its /48
+network), against the account from everywhere, and against the address at that account. A try past
+a count is refused with `429 Too Many Requests` and a `Retry-After` (the window, 15 minutes by
+default; the kit does not say sooner), even if its secret is right, and an account's failures from
+anywhere make each try at it slower (`slow_after`, `slow`, `slow_most`). A try that signs somebody in
+is taken back, and so is one nobody could judge (the directory, a provider or the Registry did not
+answer, or the waiting sign-in it was counted at is gone): an outage uses up nobody's tries. A person
+held off is told how long to wait, the same whether the name exists or not. A method the sign-in policy
+does not offer from here is refused before it is counted. The `[login]` table holds the counts
+(`window`, `per_account`, `per_network`, `per_account_all`, `per_device`, `per_unknown`, `slow_after`,
+`slow`, `slow_most`, `refusal`, `per_person`, `per_person_day`, `day`, `held_most`, `records_most`,
+`device_days`); `login_tries_per_address`, `client_address_header` and `trusted_proxies` stay as keys of
+the record. `login_tries_per_name`, `[login] address_window` and `[login] name_window` no longer
+count anything: they are read, and the gateway names each one a record still sets in a notice at
+start, so a record written for an older build still starts. A name's tries from everywhere are now
+`[login] per_account_all`, one address's at one account `[login] per_account`, and every try is
+counted over `[login] window`. The settings are read live: a change rebuilds the throttles, the
+shared counts stand in the Registry and what this process holds starts over. The gateway listens on
 loopback behind a reverse proxy, so name the header the proxy fills with the client address
 (`x-forwarded-for` or `x-real-ip`) or all clients share one count.
 
+**The device mark.** A complete sign-in from a browser sets the cookie `__Secure-ai6_device` (`Path=/v1/auth`,
+`HttpOnly`, `Secure`, `SameSite=Strict`, `[login] device_days` long, 30 by default; 0 sets none). It is
+a mark of the kit, bound to the person and to a generation the gateway keeps for them, and it gives that
+browser a budget of its own (`per_device`) at that person's account that guessing from elsewhere cannot
+use up. It is never a factor and never a session: a wrong password with it is a wrong password. A
+password change, a removed account and every sign-in ended at once (`account.factor.revoke`) raise the
+person's generation and so drop every mark; a mark copied to a sign-in at another account buys that
+account nothing.
+
+**An administrator's unlock.** `POST /v1/user/accounts/{name}/unlock` (`account.manage` at
+`config:accounts`, audited as `account.unlock`; `ai6ctl accounts unlock NAME`; the Unlock button on the
+account in Outer Office) forgets what was counted against the account from everywhere and against its
+person's later steps, at every gateway that shares the Registry. What one address counted at the account
+stays and ends with the window.
+
+**What a flood costs the Registry.** A try that is refused writes nothing. A try that is let through
+writes up to three documents (its address, its /48 network, the account from everywhere), and settling a
+try that was no failure writes them again. A flood from one address therefore costs about
+`3 x per_address` writes a window (30 by default), however many tries it makes; from many addresses it is
+bounded by `records_most` documents, past which new addresses share one record of `per_unknown` tries.
+
 The limits are the site's, not each gateway's. Several gateways that share a Registry and the same
-`[unex] relay_key` also count each try one gateway's own count admits in the Registry
-(`login-tries/<name>`, one document for the address and one for the name, sealed under the relay
-key and named by an HMAC under a key made from it, so the Registry holds no address or account name
-in a form a reader can guess, in the window `address_window` or `name_window` of the same limits,
-read and stamped with the Registry's own clock so gateways whose clocks differ agree), so tries that alternate
-between gateways are refused after exactly the count above, not after it at each gateway. Sign-in
-and cookie resumes are counted apart. A try the Registry cannot count (it cannot be written, does not answer within `[unex.relay]
-registry_wait`, 5 seconds, or the gateway's relay key is not the one the others hold) is refused,
-with `429` and a `Retry-After`, as a counted refusal is: a try that may exceed the budget is never
-let through. Every gateway that shares a Registry holds the same relay key; a gateway that holds
-none cannot count for the site, so it counts for itself alone and reports it while other gateways
-are up (`gateway-relay-key`, "no relay key is loaded while other gateways are up"): that is a fault
-to correct, not a mode, and what a profile does about it is the profile's. The counts of lapsed
-windows, and any document that does not open, are swept from the Registry as the gateways resync.
-While a process other than the gateways can write the Registry's factor rows (a Station, until the
-gateways have their own database role), a writer that deletes `login-tries` documents puts the
-budget back to each gateway's own; it cannot forge one.
+`[unex] relay_key` count in the Registry (families `throttle-login`, `throttle-resume` and
+`throttle-attach`, one sealed document for each record the kit keeps, named by an HMAC under a key made from
+the relay key, so the Registry holds no address or account name in a form a reader can guess), so tries that alternate
+between gateways are refused after exactly the count above, not after it at each gateway. Sign-in,
+cookie resumes and attach are counted apart. A try the Registry cannot count (it cannot be written, or the
+gateway's relay key is not the one the others hold) is counted by this gateway alone and writes nothing; one
+that does not answer within `[unex.relay] registry_wait` (5 seconds) is refused with `429`, as a
+counted refusal is: a try that may exceed the budget is never let through by a Registry that hangs. Every
+gateway that shares a Registry holds the same relay key; a gateway that holds none cannot count for the site, so it
+counts for itself alone and reports it while other gateways are up (`gateway-relay-key`, "no relay key is
+loaded while other gateways are up"): that is a fault to correct, not a mode. The documents of the
+retired family `login-tries` are removed once, the first time a gateway with a verified key sweeps; nobody is
+locked out by the change, and sessions are untouched. While a process other than the gateways can write
+the Registry's factor rows (a Station, until the gateways have their own database role), a writer
+that deletes `throttle-*` documents puts the budget back to each gateway's own; it cannot forge one.
