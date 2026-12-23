@@ -116,6 +116,11 @@ void main() {
           reason: 'a button with no name',
         );
         final open = buttons[search]!;
+        expect(
+          open.getSemanticsData().hasAction(SemanticsAction.focus),
+          isTrue,
+          reason: 'a screen reader follows the focus to it',
+        );
         open.owner!.performAction(open.id, SemanticsAction.tap);
         await tester.pumpAndSettle();
         expect(find.byType(CommandPalette), findsOneWidget);

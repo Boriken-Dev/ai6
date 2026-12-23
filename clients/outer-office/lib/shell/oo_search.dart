@@ -252,33 +252,33 @@ class _OoSearchState extends State<OoSearch> {
             container: true,
             button: true,
             label: 'Search',
-            onTap: _open,
-            excludeSemantics: true,
             child: Material(
               color: tokens.raised,
               shape: StadiumBorder(side: BorderSide(color: tokens.border)),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: _open,
-                child: SizedBox(
-                  height: 44,
-                  child: Row(
-                    children: [
-                      const SizedBox(width: 16),
-                      IconTheme.merge(
-                        data: IconThemeData(color: tokens.muted, size: 18),
-                        child: const OoIcon(OoIconName.search),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          OoSearch.hint,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: tokens.muted, fontSize: 14),
+                child: ExcludeSemantics(
+                  child: SizedBox(
+                    height: 44,
+                    child: Row(
+                      children: [
+                        const SizedBox(width: 16),
+                        IconTheme.merge(
+                          data: IconThemeData(color: tokens.muted, size: 18),
+                          child: const OoIcon(OoIconName.search),
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            OoSearch.hint,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: tokens.muted, fontSize: 14),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
