@@ -6,7 +6,6 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/attention_summary.dart';
-import 'package:outer_office/tasks/tasks_page.dart';
 
 import 'address_bar_test.dart' show FakeBar, keepAddress;
 import 'attention_fake.dart';
