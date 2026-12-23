@@ -228,6 +228,14 @@ pub struct Refused {
     /// How long to wait before answering: `refusal_s`, or nothing for [`Limit::Held`], whose
     /// point is that nothing more waits.
     pub answer_in: Duration,
+    /// How long until the limit lets a try through again if nobody makes one before, for a
+    /// `Retry-After`: until enough of the failures it counted have left their window, never
+    /// zero. For [`Limit::Held`], which counts nothing, the longest a held try waits. Another
+    /// limit may still refuse then.
+    ///
+    /// After [`Limit::AccountAll`], [`Limit::Network`] and [`Limit::Unknown`] it tells when
+    /// other people's tries were made; say the whole window there if visitors should not know.
+    pub clears_in: Duration,
 }
 
 /// A try that was let through. It counts as a failure until it is given to
@@ -275,7 +283,7 @@ struct Tried {
     id: i64,
     /// When, in seconds since the Unix epoch on the throttle's clock.
     at: i64,
-    /// The digest of the account tried, for a record of an address.
+    /// The digest of the account tried, for a record of an address or a known device.
     account: Option<String>,
 }
 
@@ -585,10 +593,56 @@ impl Table<Tries> for Local {
 
 type Clock = Box<dyn Fn() -> i64 + Send + Sync>;
 
+/// A limit that refuses a try, and the second it stops to.
+#[derive(Clone, Copy)]
+struct Reached {
+    limit: Limit,
+    until: i64,
+}
+
+impl Reached {
+    /// `limit` when the tries made `at` these seconds, each counting for `horizon`, reach
+    /// `most`.
+    fn of(limit: Limit, at: impl Iterator<Item = i64>, most: usize, horizon: i64) -> Option<Self> {
+        let mut at: Vec<i64> = at.collect();
+        let over = at.len().checked_sub(most)?;
+        at.sort_unstable();
+        // A limit of none has no try whose end would let one through.
+        let last = at.get(over).copied().unwrap_or(i64::MAX);
+        Some(Self {
+            limit,
+            until: last.saturating_add(horizon),
+        })
+    }
+
+    /// `limit`, reached for a whole `horizon` from `now`.
+    fn for_all_of(limit: Limit, now: i64, horizon: i64) -> Self {
+        Self {
+            limit,
+            until: now.saturating_add(horizon),
+        }
+    }
+
+    /// The first of two limits on one record, until both let a try through.
+    fn both(first: Option<Self>, second: Option<Self>) -> Option<Self> {
+        match (first, second) {
+            (Some(first), Some(second)) => Some(Self {
+                limit: first.limit,
+                until: first.until.max(second.until),
+            }),
+            (first, second) => first.or(second),
+        }
+    }
+}
+
+fn times(tries: &[Tried]) -> impl Iterator<Item = i64> {
+    tries.iter().map(|tried| tried.at)
+}
+
 /// What one record answered.
 enum Step {
     Counted(Counted),
-    Refused(Limit),
+    Refused(Reached),
     /// The record is not there and there is no room to make it.
     Full,
 }
@@ -598,7 +652,7 @@ struct Rule<'a> {
     /// How far back a try counts.
     horizon: i64,
     /// The limit refusing a try, given the live tries of the record.
-    check: &'a dyn Fn(&[Tried]) -> Option<Limit>,
+    check: &'a dyn Fn(&[Tried]) -> Option<Reached>,
     /// Whether the record counts against `records_most`.
     bounded: bool,
 }
@@ -718,13 +772,22 @@ impl Throttle {
         &self.limits
     }
 
-    fn refused(&self, limit: Limit) -> Refused {
-        let answer_in = if limit == Limit::Held {
-            Duration::ZERO
-        } else {
-            Duration::from_secs(self.limits.refusal_s)
+    fn refused(&self, reached: Reached, now: i64) -> Refused {
+        let limits = &self.limits;
+        let (answer_s, clears_s) = match (reached.limit, reached.until) {
+            (Limit::Held, _) => (0, limits.slow_most_s),
+            // A limit of none never clears: the window is the longest wait that says anything.
+            (_, i64::MAX) => (limits.refusal_s, limits.window_s),
+            (_, until) => (
+                limits.refusal_s,
+                u64::try_from(until.saturating_sub(now)).unwrap_or(0),
+            ),
         };
-        Refused { limit, answer_in }
+        Refused {
+            limit: reached.limit,
+            answer_in: Duration::from_secs(answer_s),
+            clears_in: Duration::from_secs(clears_s.max(1)),
+        }
     }
 
     fn id(&self) -> i64 {
@@ -850,7 +913,7 @@ impl Throttle {
             return step;
         }
         self.count_in(&self.local, false, now, key, account, rule)
-            .unwrap_or(Step::Refused(Limit::Held))
+            .unwrap_or(Step::Refused(Reached::for_all_of(Limit::Held, now, 0)))
     }
 
     fn count_in(
@@ -885,8 +948,8 @@ impl Throttle {
                             .collect()
                     })
                     .unwrap_or_default();
-                if let Some(limit) = (rule.check)(&tries) {
-                    step = Some(Step::Refused(limit));
+                if let Some(reached) = (rule.check)(&tries) {
+                    step = Some(Step::Refused(reached));
                     return Ok(None);
                 }
                 tries.push(tried.clone());
@@ -973,39 +1036,42 @@ impl Throttle {
         let mut counted = Vec::new();
 
         // A device known for this account has its own budget, and nothing else counts it.
-        if let (Some(account), Some(device)) = (&device_of, from.device)
-            && device.account == *account
+        if let (Some(its), Some(device)) = (&device_of, from.device)
+            && device.account == *its
         {
             let per_device = count(limits.per_device);
-            let check = |tries: &[Tried]| (tries.len() >= per_device).then_some(Limit::Device);
+            let check =
+                |tries: &[Tried]| Reached::of(Limit::Device, times(tries), per_device, window);
             let rule = Rule {
                 horizon: window,
                 check: &check,
                 bounded: false,
             };
-            return match self.count_on(now, &format!("device:{}", device.id), None, &rule) {
+            // With the account, so its unlock finds the record.
+            let key = format!("device:{}", device.id);
+            return match self.count_on(now, &key, account.as_deref(), &rule) {
                 Step::Counted(one) => Ok(Attempt {
                     wait: Duration::ZERO,
                     counted: vec![one],
                     held: None,
                 }),
-                Step::Refused(limit) => Err(self.refused(limit)),
-                Step::Full => Err(self.refused(Limit::Device)),
+                Step::Refused(reached) => Err(self.refused(reached, now)),
+                Step::Full => {
+                    Err(self.refused(Reached::for_all_of(Limit::Device, now, window), now))
+                }
             };
         }
 
         let per_account = count(limits.per_account);
         let by_account = |tries: &[Tried], most: usize, limit: Limit| {
-            if let Some(account) = &account
-                && tries
+            let at_account = account.as_ref().and_then(|account| {
+                let its = tries
                     .iter()
                     .filter(|tried| tried.account.as_ref() == Some(account))
-                    .count()
-                    >= per_account
-            {
-                return Some(Limit::Account);
-            }
-            (tries.len() >= most).then_some(limit)
+                    .map(|tried| tried.at);
+                Reached::of(Limit::Account, its, per_account, window)
+            });
+            Reached::both(at_account, Reached::of(limit, times(tries), most, window))
         };
         let per_unknown = count(limits.per_unknown);
         let shared_budget = |tries: &[Tried]| by_account(tries, per_unknown, Limit::Unknown);
@@ -1057,14 +1123,17 @@ impl Throttle {
         };
         match step {
             Step::Counted(one) => counted.push(one),
-            Step::Refused(limit) => return Err(self.refused(limit)),
-            Step::Full => return Err(self.refused(Limit::Unknown)),
+            Step::Refused(reached) => return Err(self.refused(reached, now)),
+            Step::Full => {
+                return Err(self.refused(Reached::for_all_of(Limit::Unknown, now, window), now));
+            }
         }
 
         // An IPv6 client's /48 too, with a budget of its own.
         if let Some(network) = network {
             let per_network = count(limits.per_network);
-            let check = |tries: &[Tried]| (tries.len() >= per_network).then_some(Limit::Network);
+            let check =
+                |tries: &[Tried]| Reached::of(Limit::Network, times(tries), per_network, window);
             let rule = Rule {
                 horizon: window,
                 check: &check,
@@ -1072,9 +1141,9 @@ impl Throttle {
             };
             match self.count_on(now, &format!("net:{method}:{network}"), None, &rule) {
                 Step::Counted(one) => counted.push(one),
-                Step::Refused(limit) => {
+                Step::Refused(reached) => {
                     self.give_back(&counted);
-                    return Err(self.refused(limit));
+                    return Err(self.refused(reached, now));
                 }
                 // No room for a new network: the address was counted where room was left.
                 Step::Full => {}
@@ -1088,7 +1157,7 @@ impl Throttle {
             let failures = AtomicUsize::new(0);
             let check = |tries: &[Tried]| {
                 failures.store(tries.len(), Ordering::SeqCst);
-                (tries.len() >= per_all).then_some(Limit::AccountAll)
+                Reached::of(Limit::AccountAll, times(tries), per_all, window)
             };
             let rule = Rule {
                 horizon: window,
@@ -1100,9 +1169,9 @@ impl Throttle {
                     counted.push(one);
                     wait = limits.wait(failures.load(Ordering::SeqCst));
                 }
-                Step::Refused(limit) => {
+                Step::Refused(reached) => {
                     self.give_back(&counted);
-                    return Err(self.refused(limit));
+                    return Err(self.refused(reached, now));
                 }
                 Step::Full => {}
             }
@@ -1114,7 +1183,7 @@ impl Throttle {
             if self.held.fetch_add(1, Ordering::SeqCst) >= count(limits.held_most) {
                 self.held.fetch_sub(1, Ordering::SeqCst);
                 self.give_back(&counted);
-                return Err(self.refused(Limit::Held));
+                return Err(self.refused(Reached::for_all_of(Limit::Held, now, 0), now));
             }
             held = Some(self.held.clone());
         }
@@ -1136,18 +1205,20 @@ impl Throttle {
         let now = (self.clock)();
         self.sweep(now);
         let limits = self.limits;
-        let window_from = now.saturating_sub(limits.window());
+        let window = limits.window();
+        let day = limits.day().max(window);
+        let window_from = now.saturating_sub(window);
         let per_person = count(limits.per_person);
         let per_day = count(limits.per_person_day);
         let check = |tries: &[Tried]| {
-            if tries.iter().filter(|tried| tried.at > window_from).count() >= per_person {
-                Some(Limit::Person)
-            } else {
-                (tries.len() >= per_day).then_some(Limit::PersonDay)
-            }
+            let lately = times(tries).filter(|at| *at > window_from);
+            Reached::both(
+                Reached::of(Limit::Person, lately, per_person, window),
+                Reached::of(Limit::PersonDay, times(tries), per_day, day),
+            )
         };
         let rule = Rule {
-            horizon: limits.day().max(limits.window()),
+            horizon: day,
             check: &check,
             bounded: false,
         };
@@ -1157,8 +1228,8 @@ impl Throttle {
                 counted: vec![one],
                 held: None,
             }),
-            Step::Refused(limit) => Err(self.refused(limit)),
-            Step::Full => Err(self.refused(Limit::Person)),
+            Step::Refused(reached) => Err(self.refused(reached, now)),
+            Step::Full => Err(self.refused(Reached::for_all_of(Limit::Person, now, window), now)),
         }
     }
 
@@ -1174,12 +1245,67 @@ impl Throttle {
     }
 
     /// Forgets what was counted against `person`'s later steps: an administrator's unlock.
-    pub fn clear_person(&self, person: &str) {
+    ///
+    /// # Errors
+    ///
+    /// The shared table's, when it could not be cleared: the person may still be refused.
+    pub fn clear_person(&self, person: &str) -> Result<(), SourceError> {
         let key = format!("person:{}", self.digest(person));
-        let _ = self.local.remove(&key);
+        self.local.remove(&key)?;
         if let Some(shared) = &self.shared {
-            let _ = shared.remove(&key);
+            shared.remove(&key)?;
         }
+        Ok(())
+    }
+
+    /// Forgets what was counted against the account of this name, from everywhere: an
+    /// administrator's unlock. The failures any one address and any known device made at it no
+    /// longer hold it, nor do they slow it.
+    ///
+    /// What an address, a network or the visitors of unknown address failed in all stays
+    /// counted: an unlock gives nobody a new budget at other accounts. Reads the whole table.
+    ///
+    /// # Errors
+    ///
+    /// The shared table's, when it could not be cleared: the account may still be refused.
+    pub fn clear_account(&self, name: &str) -> Result<(), SourceError> {
+        let account = self.digest(name);
+        Self::clear_account_in(&self.local, &account)?;
+        match &self.shared {
+            Some(shared) => Self::clear_account_in(&**shared, &account),
+            None => Ok(()),
+        }
+    }
+
+    fn clear_account_in(table: &dyn Table<Tries>, account: &str) -> Result<(), SourceError> {
+        table.remove(&format!("all:{account}"))?;
+        let its = |tried: &Tried| tried.account.as_deref() == Some(account);
+        for record in table.load()?.records {
+            if !record.tries.iter().any(its) {
+                continue;
+            }
+            // A known device's record is this account's alone; any other keeps the try, no
+            // longer as one at the account.
+            let device = record.key.starts_with("device:");
+            table.update_one(&record.key, &mut |current| {
+                Ok(current.map(|record| Tries {
+                    key: record.key.clone(),
+                    tries: record
+                        .tries
+                        .iter()
+                        .filter(|tried| !(device && its(tried)))
+                        .cloned()
+                        .map(|mut tried| {
+                            if its(&tried) {
+                                tried.account = None;
+                            }
+                            tried
+                        })
+                        .collect(),
+                }))
+            })?;
+        }
+        Ok(())
     }
 
     /// How many records this process holds, of every kind: those `records_most` bounds and

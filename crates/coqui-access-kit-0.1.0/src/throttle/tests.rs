@@ -305,13 +305,13 @@ fn a_person_has_five_later_steps_a_window_and_twenty_a_day() {
             Limit::PersonDay
         );
         assert!(rig.throttle.begin_step("id-ben").is_ok());
-        rig.throttle.clear_person("id-ana");
+        rig.throttle.clear_person("id-ana").unwrap();
         assert!(
             rig.throttle.begin_step("id-ana").is_ok(),
             "an administrator's unlock"
         );
         rig.at(START + 86_400);
-        rig.throttle.clear_person("id-ana");
+        rig.throttle.clear_person("id-ana").unwrap();
         assert_eq!(
             (0..10)
                 .take_while(|_| rig.throttle.begin_step("id-ana").is_ok())
@@ -602,6 +602,7 @@ fn held_tries_are_capped_and_a_refused_one_is_not_counted() {
         let refused = rig.try_from(Some("10.0.0.3"), ANA).unwrap_err();
         assert_eq!(refused.limit, Limit::Held, "{counts:?}");
         assert_eq!(refused.answer_in, Duration::ZERO);
+        assert_eq!(refused.clears_in, Duration::from_secs(30), "slow_most_s");
         drop(first);
         rig.throttle.succeeded(second);
         // Nothing refused for being held was counted: the address has its five.
@@ -704,4 +705,107 @@ fn a_keyed_throttle_keeps_keyed_digests_counts_with_its_peers_and_knows_a_device
         .begin(origin.device(&device), ANA)
         .expect("the owner's device is known when the throttle is keyed");
     keyed.succeeded(attempt);
+}
+
+#[test]
+fn a_refusal_says_when_its_limit_lets_a_try_through_again() {
+    let clears = |refused: Refused| i64::try_from(refused.clears_in.as_secs()).unwrap();
+    for counts in BOTH {
+        // One address at one account: the first of its five tries leaves first.
+        let rig = rig(counts, limits());
+        for n in 0..5 {
+            rig.at(START + n * 60);
+            let _ = rig.try_from(Some("10.0.0.9"), ANA).unwrap();
+        }
+        rig.at(START + 780);
+        let refused = rig.try_from(Some("10.0.0.9"), ANA).unwrap_err();
+        assert_eq!((refused.limit, clears(refused)), (Limit::Account, 120));
+        rig.at(START + 899);
+        assert_eq!(
+            clears(rig.try_from(Some("10.0.0.9"), ANA).unwrap_err()),
+            1,
+            "{counts:?}"
+        );
+        rig.at(START + 900);
+        assert_eq!(rig.failures(Some("10.0.0.9"), ANA, 10), 1);
+        let refused = rig.try_from(Some("10.0.0.9"), ANA).unwrap_err();
+        assert_eq!(clears(refused), 60, "the next of them");
+    }
+    for counts in BOTH {
+        // Both limits of a person's steps reached: the later of the two is when a step passes.
+        let rig = rig(counts, limits());
+        for n in 0..4 {
+            rig.at(START + n * 900);
+            for _ in 0..5 {
+                let _ = rig.throttle.begin_step("id-ana").unwrap();
+            }
+        }
+        let refused = rig.throttle.begin_step("id-ana").unwrap_err();
+        assert_eq!(refused.limit, Limit::Person);
+        let wait = clears(refused);
+        assert_eq!(wait, 86_400 - 2_700, "{counts:?}");
+        rig.at(START + 2_700 + wait - 1);
+        assert_eq!(clears(rig.throttle.begin_step("id-ana").unwrap_err()), 1);
+        rig.at(START + 2_700 + wait);
+        assert!(rig.throttle.begin_step("id-ana").is_ok());
+    }
+    let mut none = limits();
+    none.per_address = 0;
+    let refused = rig(Counts::Process, none)
+        .try_from(Some("10.0.0.9"), ANA)
+        .unwrap_err();
+    assert_eq!((refused.limit, clears(refused)), (Limit::Address, 900));
+}
+
+#[test]
+fn an_unlocked_account_is_let_in_from_everywhere_and_no_other_budget_grows() {
+    let ben = Subject::Account("ben");
+    let devices = Devices::new(NAMES, Duration::from_secs(86_400)).unwrap();
+    let mark = devices.mark("ana", 1, START);
+    let device = devices.known(&mark, "ana", 1, START).unwrap();
+    for counts in BOTH {
+        for keyed in [false, true] {
+            let mut rig = rig(counts, limits());
+            if keyed {
+                rig.throttle = rig.throttle.keyed(NAMES).unwrap();
+            }
+            let at_device = |rig: &Rig| {
+                let origin = Origin::new("10.0.0.1".parse().ok()).device(&device);
+                (0..10)
+                    .take_while(|_| rig.throttle.begin(origin, ANA).is_ok())
+                    .count()
+            };
+            assert_eq!(at_device(&rig), 5);
+            assert_eq!(rig.failures(Some("10.0.0.9"), ANA, 10), 5);
+            assert_eq!(rig.failures(None, ANA, 10), 5);
+            assert_eq!(rig.failures(Some("10.0.0.8"), ben, 10), 5);
+            for n in 0..90 {
+                let _ = rig.try_from(Some(&format!("192.0.2.{n}")), ANA).unwrap();
+            }
+            assert_eq!(rig.refusal(Some("10.0.0.7"), ANA), Limit::AccountAll);
+
+            rig.throttle.clear_account(" ANA ").unwrap();
+            let attempt = rig.try_from(Some("10.0.0.7"), ANA).unwrap();
+            assert_eq!(attempt.wait, Duration::ZERO, "not slowed either");
+            rig.throttle.succeeded(attempt);
+            assert_eq!(at_device(&rig), 5, "{counts:?} keyed {keyed}");
+            assert_eq!(rig.failures(None, ANA, 10), 5);
+            assert_eq!(rig.failures(Some("10.0.0.9"), ANA, 10), 5);
+            // The address has failed ten times in all, at whichever account.
+            assert_eq!(rig.refusal(Some("10.0.0.9"), ben), Limit::Address);
+            assert_eq!(rig.refusal(Some("10.0.0.8"), ben), Limit::Account);
+        }
+    }
+}
+
+#[test]
+fn an_unlock_the_table_did_not_take_is_an_error() {
+    let rig = rig(Counts::Shared, limits());
+    rig.table
+        .as_ref()
+        .unwrap()
+        .down
+        .store(true, Ordering::SeqCst);
+    assert!(rig.throttle.clear_account("ana").is_err());
+    assert!(rig.throttle.clear_person("id-ana").is_err());
 }

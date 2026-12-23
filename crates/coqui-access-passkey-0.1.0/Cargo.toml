@@ -1,4 +1,4 @@
-# coqui-access/providers/access/passkey at df8187e3aaa649132bbcdaa00e1e509fcd113c56, with what it inherits written out.
+# coqui-access/providers/access/passkey at b53c85f0a0db898a492b8b76f26db23c67da8d29, with what it inherits written out.
 [package]
 name = "coqui-access-passkey"
 description = "Passkeys (WebAuthn) as a sign-in: registration through the Accounts kind, the challenge through the Challenger kind and the signed answer through the Authenticator kind"

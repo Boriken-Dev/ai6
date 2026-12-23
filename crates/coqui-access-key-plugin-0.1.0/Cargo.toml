@@ -1,4 +1,4 @@
-# coqui-access/providers/access/key/plugin at df8187e3aaa649132bbcdaa00e1e509fcd113c56, with what it inherits written out.
+# coqui-access/providers/access/key/plugin at b53c85f0a0db898a492b8b76f26db23c67da8d29, with what it inherits written out.
 [package]
 name = "coqui-access-key-plugin"
 description = "coqui-access-key as a library a host loads"
