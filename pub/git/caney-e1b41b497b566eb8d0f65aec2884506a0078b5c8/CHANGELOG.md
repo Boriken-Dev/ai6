@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `package:caney/look.dart` (also in `caney.dart`): `LookTokens`, a `ThemeExtension` of the semantic colours (`bg`, `surface`, `raised`, `border`, `text`, `muted`, `accent`, `onAccent`, `success`, `warning`, `danger`), `radius`, `controlRadius`, `gap`, `padding` and `density`, with `fromScheme`, `of(context)`, `copyWith`, `lerp` and value equality. `package:caney/testing.dart`: `checkContrast` names each pair below 4.5:1.
+- `package:caney/shell.dart` (also in `caney.dart`): the pieces a shell is built from, over data and callbacks, in `LookTokens` colours, with every word through a replaceable `ShellWords`.
+  - `ShellFrame`: the frame of a window over `AppSection`s, a `ShellLayout` and `ShellBreakpoints`, with the slots `topBar` (over the sections where `topBarOver` says), `strips`, `railHead` and `railFoot`, `right` and `bottom` panels, `dock`, `statusBar`, `notices` and `over`. A labelled or icon rail, a drawer (rail and side pane) or a phone bar with More by width; each section's main kept alive in a `Navigator` of the frame's own, so a pushed route stays under the bars and the dock; the dock keeps its state through sections, widths and forms; safe areas counted once; back closes the drawer, a sheet or a full-screen panel first. The app may own the section (`section`, `onSection`). Every part of the frame is read out by a screen reader, and panels close and move with one on. `AppSection.keep: false` disposes a section when another is chosen, `listed: false` leaves one out of the rail and the phone bar, and `dividerStep` is how far an arrow key moves a divider. `ShellFrame.of` and `ShellFrame.areaOf`, a `ShellFrameController` for what is above the frame, `wrapWindow` for the app's own widgets around a panel's window, and `drawerIcons` for the icon rail beside the side pane in the drawer.
+  - `ShellPanel`, `PanelFocus` and `LayoutControls`: a panel beside the main view, as a sheet or full screen by width unless pinned, or in a window of its own opened in the click (beside when none opens, its room given back while out, back as it was when the window closes); at the end or, with `atStart`, between the rail and the section; a section may give its own (`AppSection.right`, `bottom`); a body stays built while closed unless `keep` is false; `header` draws the app's own bar; `maxShare` holds it to a part of the frame; one part takes the work area, with its state and the focus kept, and gives back each size to the pixel. `LayoutControls` draws the `buttons` named, with their `shortcuts` in the tooltips; `ShellPanel.windowed: false` keeps a panel in the frame.
+  - `ShellLook` (rail and bar grounds, the selected entry as a fill or a `selectedDecoration` with its own `selectedIcon`, rail widths 56 and 226, bar height, and the rail's `railPadding`, `rowHeight` and `rowGap`, and the text styles of a `SideRow`) and `ShellWords` with a `ShellWordsScope`.
+  - `AppSection`, `SectionGroup` and `SectionRail`: icon or labelled, group headings, entries at the foot, `head` and `foot` slots, badges, arrow keys, Home and End; a list longer than the rail scrolls between the slots, by the least that shows the selected entry whole.
+  - `KeptAlive`: built when first shown, then laid out at the full size with its ticker off and no pointer, focus or reading while hidden, never an `Offstage`.
+  - `ResizeDivider` (drag, arrow keys, Shift for larger steps, Home and double click reset, a spoken label and value), `SplitPane` (either axis, nestable, minimum and maximum, no overflow when both minimums do not fit), `SidePane` and `SideRow`.
+  - `ShellBreakpoints` and `ShellForm`: phone bar, drawer, icon rail or labelled rail for a width; neighbouring numbers may be equal and that step is then never answered. `panelBeside` and `panelSheet` place panels apart from the rail's widths.
+  - `ShellLayout` over a `LayoutStore` (and `MemoryLayoutStore`): the section, each section's side width, collapse, item and scroll, each panel's open state, size and placement, as one JSON text written on a choice and at a drag's end, one write at a time. A text that is not a layout is ignored; sections may be unknown when it is read; a store that fails is told to `onError`. `reset` puts the arrangement back.
+  - `CommandPalette` and `showCommandPalette` over `CommandItem`s or an async source (a late answer to an old query is dropped), `ShortcutTable` and `ShortcutSpec` (overrides as chord text with bad ones named in `rejected`, keys shown in Apple's symbols on a Mac, `chord` is Cmd on macOS and Ctrl elsewhere, a shortcut of a key a field uses does not fire while one has the focus).
+  - `CommandItem` takes an `id`, a `symbol`, `keywords` (matched, never shown) and a `group` (a heading over its rows); past `limit` the count says how many match; `CommandPalette` and `showCommandPalette` take a `refresh` that asks the items or the source again, keeping the chosen row.
+  - A chord with Ctrl and Alt does not fire for a character typed with AltGr.
+  - `ShortcutTable.bindings(leaveTo:)`: no shortcut of the table fires while the focused widget keeps its keys.
+  - `ShellNotices` and `NoticeView`: one queue of short notices, one at a time, announced to screen readers, held while the pointer or the focus is on one, longer with an action. How long one stays goes by its kind (`durations`); an error stays until it is dismissed, and the card shows how many wait. `ShellNoticesScope` and `ShellNotices.of` give each window its queue; two views over one queue are an assertion.
+
+- `openLinkWhen` that answers false at once drops what the address comes to, so an address that then fails is no unhandled error. The splash leaves the words the page set meanwhile at a stage that has none of its own.
 - `AppWindows.attended`, a `ValueListenable<bool>`: whether any window of the app, the main one included, has the keyboard focus.
 - `package:caney/window_files.dart` (also in `caney.dart`): files and links from any window.
   - `FileDropArea` and `FilePasteArea` take files dropped or pasted in the document of the window they are drawn in and look it up again when they
@@ -21,14 +38,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
     `http`, `https` and `mailto`; `saveFile` takes a file name with no folder, drive or control character.
   - On a desktop they are `file_selector` (1.0.0 and later) and `url_launcher` (6.2.0 and later), new dependencies that every app gets on every
     platform (web build: +2,151 bytes of `main.dart.js`, +13,166 bytes of licence list). `saveFile(folder:)` saves without asking and never over a
-    file that is there (`name (2).txt`). `FileDropArea` does nothing on a desktop: `desktop_drop` registers a drop target on the first window only
-    (measured on Windows 11 with Flutter's windowing), so it is not a dependency.
+    file that is there (`name (2).txt`). `desktop_drop` registers a drop target on the first window only (measured on Windows 11 with
+    Flutter's windowing), so it is not a dependency.
+  - On Windows, `FileDropArea` takes the files dropped from another program on any window of the app, through an `IDropTarget` of Dart over
+    `dart:ffi` (no plug-in) on each window that has an area: the innermost area at the point, once, copy where the source allows it and
+    none elsewhere, `over` as in a browser, the point at the window's own scale. A drag with no paths (an Outlook attachment, a file in an
+    archive) is not taken. A window with another drop target is left alone, and a Flutter that runs Dart on another thread than the
+    window's is refused, each said once. `FilePasteArea` takes Ctrl+V and Shift+Insert: files, else a picture (`PNG`, or a bitmap made into
+    a PNG in Dart), as the browser's rule says for text. macOS and Linux take nothing. A folder dropped or pasted is given with its path, a
+    null size and bytes that cannot be read. Drops keep working through a hot restart: the hook goes with the isolate, and the next one
+    takes over the target the earlier one left (named by the window property `CaneyDropTarget`).
 - `WindowsHost` answers every drag of files over the page and over each browser window of the app, with or without a `FileDropArea`, so a file
   dropped where nothing takes it does not open in the browser and take the app away; a drag of text is left to the browser.
 - `tool/browser_test/window_files.mjs` runs the cases in Chrome, Edge and Firefox (66, 66 and 62 with 4 not measurable), each in the page and in
   a window of its own, and says which inputs are the browser's own (the drag over the DevTools protocol, the clicks) and which the test makes
   (the drag over WebDriver BiDi, every paste). `bidi.mjs` and `cdp.mjs` gained `drag` and the chooser's answer.
 - `tool/desktop_test/app`, a small Windows app of two windows that draws the calls; `flutter build windows` builds it.
+  `tool/desktop_test/check.ps1` runs its checks of drops and pastes in both windows and calls their drop targets from another process;
+  its pastes read a stand-in clipboard unless `-Clipboard` is given. `tool/desktop_test/restart.ps1` hot restarts it under `flutter run`
+  and drops and pastes afterwards.
 
 - `tool/browser_test/window_calls.mjs` measures, in Chrome, Edge and Firefox, what a browser does with a `window.open`, a `target="_blank"`
   link, a download and a file chooser made from a click in a page's view and in a pop-up's view, on the page's own window and document and

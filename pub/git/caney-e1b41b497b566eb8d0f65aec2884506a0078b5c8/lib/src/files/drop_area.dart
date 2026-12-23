@@ -1,7 +1,8 @@
 import 'package:flutter/rendering.dart' show HitTestResult;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
-import 'listen_none.dart' if (dart.library.js_interop) 'listen_web.dart';
+import 'listen_io.dart' if (dart.library.js_interop) 'listen_web.dart';
 import 'window_file.dart';
 
 /// Takes the files dropped on it, in whichever window it is drawn.
@@ -10,7 +11,10 @@ import 'window_file.dart';
 /// a dialog and one scrolled out of sight take nothing. Each file goes to one place only. [WindowsHost] answers every drag of files
 /// over the app's windows, so a file dropped elsewhere does not open in the browser.
 ///
-/// Only a browser delivers drops (see `AGENTS.md` for the desktop); elsewhere this draws [child].
+/// A browser and Windows deliver drops (a Windows drop that has a path: see `AGENTS.md`); elsewhere this draws [child].
+///
+/// On Windows a folder dropped is given too, as a [WindowFile] with its `path`, a null `size` and bytes that cannot be read:
+/// `readAsBytes` throws a `FileSystemException`. `FileSystemEntity.isDirectorySync(file.path!)` tells one.
 class FileDropArea extends StatefulWidget {
   const FileDropArea({
     super.key,
@@ -70,10 +74,19 @@ class _FileDropAreaState extends State<FileDropArea> {
       view,
       hit: _hit,
       onFiles: (files) => widget.onFiles(files),
-      onOver: (over) {
-        if (mounted && _over != over) setState(() => _over = over);
-      },
+      onOver: _setOver,
     );
+  }
+
+  // A window destroyed in the middle of a frame tells the area then: it is built again after the frame.
+  void _setOver(bool over) {
+    if (!mounted || _over == over) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) => _setOver(over));
+      return;
+    }
+    setState(() => _over = over);
   }
 
   @override
@@ -108,7 +121,10 @@ class _FileDropAreaState extends State<FileDropArea> {
 /// A paste goes to the innermost area that has the focus, and to none when nobody has. A paste of files alone puts nothing into
 /// the field. One with text and files together puts the text in and gives the files only with [alsoWithText].
 ///
-/// Only a browser delivers pastes through its document; elsewhere this draws [child].
+/// A browser delivers pastes through its document, and Windows through Ctrl+V and Shift+Insert, whose key goes to the field
+/// exactly when the browser's paste would; elsewhere this draws [child].
+///
+/// A folder pasted on Windows is given as a [FileDropArea] gives one: a path, no size, and bytes that cannot be read.
 class FilePasteArea extends StatefulWidget {
   const FilePasteArea({
     super.key,
@@ -190,6 +206,10 @@ class _FilePasteAreaState extends State<FilePasteArea> {
     focusNode: _node,
     canRequestFocus: false,
     skipTraversal: true,
+    // Seen on the way up from the field, before the app's paste shortcut above.
+    onKeyEvent: (node, event) => widget.enabled && takeFilePasteKey(event)
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored,
     child: widget.child,
   );
 }

@@ -1,0 +1,330 @@
+// How the frame draws a panel: beside the main view, as a sheet, over the whole frame or in a window
+// of its own. Private to the package.
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../look.dart';
+import 'layout.dart';
+import 'moved.dart';
+import 'notices.dart';
+import 'panels.dart';
+import 'shell_words.dart';
+
+/// A panel as the frame draws it: its title and [controls] over its body, which [bodyKey] keeps
+/// between placements.
+class PanelView extends StatelessWidget {
+  const PanelView({
+    super.key,
+    required this.panel,
+    required this.bodyKey,
+    required this.controls,
+  });
+
+  final ShellPanel panel;
+  final GlobalKey bodyKey;
+  final Widget controls;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = LookTokens.of(context);
+    return Semantics(
+      container: true,
+      explicitChildNodes: true,
+      label: panel.title,
+      child: Material(
+        color: tokens.surface,
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PanelBar(panel: panel, controls: controls),
+              Divider(height: 1, color: tokens.border),
+              Expanded(
+                child: KeyedSubtree(
+                  key: bodyKey,
+                  child: Moved(child: Builder(builder: panel.body)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The app's own bar of [panel], or its title with [controls].
+class PanelBar extends StatelessWidget {
+  const PanelBar({super.key, required this.panel, required this.controls});
+
+  final ShellPanel panel;
+  final Widget controls;
+
+  @override
+  Widget build(BuildContext context) =>
+      panel.header?.call(context, controls) ??
+      PanelHeader(title: panel.title, trailing: controls);
+}
+
+/// A panel's title, a semantics header, with [trailing] controls at its end.
+class PanelHeader extends StatelessWidget {
+  const PanelHeader({super.key, required this.title, required this.trailing});
+
+  final String title;
+  final Widget trailing;
+
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: 44),
+    child: Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 2, 4, 2),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(color: LookTokens.of(context).text),
+              ),
+            ),
+          ),
+          trailing,
+        ],
+      ),
+    ),
+  );
+}
+
+/// The width of a right panel's sheet, or the height of a bottom one's, asked to be [size] in a frame
+/// [room] wide or high: some of the scrim is always left to close it by.
+double sheetSize(PanelSlot slot, double size, double room) => size.clamp(
+  0,
+  slot == PanelSlot.right ? math.max(0, room - 48) : room * .85,
+);
+
+/// A panel over the frame at its end (its start when [atStart]) or its bottom, [size] wide or high, over a scrim that closes
+/// it. Escape closes it too.
+class PanelSheet extends StatelessWidget {
+  const PanelSheet({
+    super.key,
+    required this.slot,
+    this.atStart = false,
+    required this.size,
+    required this.onClose,
+    required this.child,
+  });
+
+  final PanelSlot slot;
+  final bool atStart;
+  final double size;
+  final VoidCallback onClose;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = ShellWords.of(context);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final panel = BlockSemantics(
+          child: Material(
+            elevation: 8,
+            child: _Closing(onClose: onClose, child: child),
+          ),
+        );
+        return Stack(
+          children: [
+            ModalBarrier(
+              color: Colors.black54,
+              dismissible: true,
+              onDismiss: onClose,
+              semanticsLabel: words.panelClose,
+            ),
+            if (slot == PanelSlot.right)
+              PositionedDirectional(
+                start: atStart ? 0 : null,
+                end: atStart ? null : 0,
+                top: 0,
+                bottom: 0,
+                width: sheetSize(slot, size, box.maxWidth),
+                child: panel,
+              )
+            else
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                height: sheetSize(slot, size, box.maxHeight),
+                child: panel,
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// A panel over the whole frame. Escape closes it.
+class PanelFullScreen extends StatelessWidget {
+  const PanelFullScreen({
+    super.key,
+    required this.onClose,
+    required this.child,
+  });
+
+  final VoidCallback onClose;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => BlockSemantics(
+    child: _Closing(onClose: onClose, child: child),
+  );
+}
+
+/// [child] in a focus scope of its own that takes the focus, closed by Escape.
+class _Closing extends StatelessWidget {
+  const _Closing({required this.onClose, required this.child});
+
+  final VoidCallback onClose;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {const SingleActivator(LogicalKeyboardKey.escape): onClose},
+    child: FocusScope(autofocus: true, child: child),
+  );
+}
+
+/// A panel in a window of its own: the app's theme, words and direction, its own notices, and a
+/// button that brings it back. Its body is built here again, so its state starts afresh.
+///
+/// [app] is the frame's context, null once the frame is gone; [changes] tells when the frame was
+/// built again (a new panel, theme or direction).
+class PanelWindow extends StatefulWidget {
+  const PanelWindow({
+    super.key,
+    required this.panel,
+    required this.app,
+    required this.changes,
+    required this.wrap,
+    required this.onBack,
+  });
+
+  final ShellPanel? Function() panel;
+  final BuildContext? Function() app;
+  final Listenable changes;
+
+  /// The app's own widgets to put around the window's content, given [app].
+  final Widget Function(BuildContext app, Widget child)? Function() wrap;
+  final VoidCallback onBack;
+
+  @override
+  State<PanelWindow> createState() => _PanelWindowState();
+}
+
+class _PanelWindowState extends State<PanelWindow> {
+  final _notices = ShellNotices();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.changes.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(PanelWindow old) {
+    super.didUpdateWidget(old);
+    if (old.changes != widget.changes) {
+      old.changes.removeListener(_changed);
+      widget.changes.addListener(_changed);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.changes.removeListener(_changed);
+    _notices.dispose();
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final panel = widget.panel();
+    final app = widget.app();
+    if (app == null || panel == null) return const SizedBox.shrink();
+    final words = ShellWords.of(app);
+    final content = Shortcuts(
+      shortcuts: WidgetsApp.defaultShortcuts,
+      child: DefaultTextEditingShortcuts(
+        child: Actions(
+          actions: WidgetsApp.defaultActions,
+          child: FocusTraversalGroup(
+            child: Overlay.wrap(
+              child: Builder(
+                builder: (context) => _windowContent(context, panel, words),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // The window's view is not under the app's MaterialApp: its theme, localizations, words and
+    // direction come from the frame, and the text editing keys and an overlay are its own.
+    return Localizations.override(
+      context: app,
+      child: ShellWordsScope(
+        words: words,
+        child: ShellNoticesScope(
+          notices: _notices,
+          child: Directionality(
+            textDirection: Directionality.of(app),
+            child: InheritedTheme.captureAll(
+              app,
+              widget.wrap()?.call(app, content) ?? content,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _windowContent(
+    BuildContext context,
+    ShellPanel panel,
+    ShellWords words,
+  ) {
+    final tokens = LookTokens.of(context);
+    return Material(
+      color: tokens.surface,
+      child: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            PanelBar(
+              panel: panel,
+              controls: IconButton(
+                tooltip: words.panelBack,
+                visualDensity: VisualDensity.compact,
+                color: tokens.muted,
+                icon: const Icon(Icons.input, size: 18),
+                onPressed: widget.onBack,
+              ),
+            ),
+            Divider(height: 1, color: tokens.border),
+            Expanded(child: Builder(builder: panel.body)),
+            NoticeView(notices: _notices),
+          ],
+        ),
+      ),
+    );
+  }
+}

@@ -6,7 +6,7 @@
   var text = splash.querySelector(".caney-splash-text");
   var stages = ["script", "engine", "app"];
   // The words are the page's (`data-text-script`, `data-text-engine`, `data-text-app`, `data-text-slow`, `data-text-failed`,
-  // `data-text-reload`); where it gives none, the text it started with (stages) or these.
+  // `data-text-reload`); where it gives none, the text that is there (stages) or these.
   var plain = { slow: "The app is taking longer than usual to start.", failed: "The app could not start.", reload: "Reload" };
   function words(name) {
     return splash.getAttribute("data-text-" + name) || plain[name] || "";
@@ -15,7 +15,8 @@
   var seconds = 20;
   var given = splash.getAttribute("data-slow-seconds");
   if (given !== null && given.trim() !== "" && isFinite(Number(given)) && Number(given) >= 0) seconds = Number(given);
-  var reached = text ? text.textContent : "";
+  // What the slow words took the place of.
+  var before = "";
   var timer = 0;
   var button = null;
   var failed = false;
@@ -45,12 +46,13 @@
     if (seconds > 0) timer = setTimeout(slow, seconds * 1000);
     if (splash.getAttribute("data-state") === "slow") {
       splash.removeAttribute("data-state");
-      say(reached);
+      say(before);
       if (button) button.hidden = true;
     }
   }
   function slow() {
     if (failed) return;
+    before = text ? text.textContent : "";
     splash.setAttribute("data-state", "slow");
     say(words("slow"));
     offer();
@@ -74,10 +76,9 @@
     if (index < 0 || failed) return;
     splash.setAttribute("data-stage", String(index + 1));
     var own = splash.getAttribute("data-text-" + stages[index]);
-    if (own) reached = own;
     // Clears the slow words first, so the stage's own are the ones left.
     calm();
-    say(reached);
+    if (own) say(own);
   });
   function remove() {
     clearTimeout(timer);

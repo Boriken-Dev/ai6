@@ -1,6 +1,7 @@
 import 'dart:js_interop';
 import 'dart:ui' show Offset, VoidCallback;
 
+import 'package:flutter/services.dart' show KeyEvent;
 import 'package:web/web.dart' as web;
 
 import '../web/view_document_web.dart';
@@ -216,3 +217,6 @@ VoidCallback listenFilePastes(
     hub.release();
   };
 }
+
+/// A browser gives a paste through its document, not a key.
+bool takeFilePasteKey(KeyEvent event) => false;

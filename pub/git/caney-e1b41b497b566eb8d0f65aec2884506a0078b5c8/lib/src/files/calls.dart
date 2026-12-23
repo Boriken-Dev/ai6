@@ -33,8 +33,8 @@ Future<bool> openLink(BuildContext context, Uri address) {
 ///
 /// In a browser an empty tab is opened in the click itself, with no way back to the app, and sent to the address when it comes. It
 /// is closed when [address] fails, whose error is thrown here, and when the person closed the window meanwhile. A tab the person
-/// closed gets nothing and the result is false. Without a click that counts, the result is false at once and nobody awaits
-/// [address]. Throws an [ArgumentError] for an address that is not `http`, `https` or `mailto`.
+/// closed gets nothing and the result is false. Without a click that counts, or where the browser refuses the tab, the result is false
+/// at once and what [address] comes to is dropped, an error too. Throws an [ArgumentError] for an address that is not `http`, `https` or `mailto`.
 Future<bool> openLinkWhen(BuildContext context, Future<Uri> address) =>
     calls.openLinkWhenIn(context, address);
 

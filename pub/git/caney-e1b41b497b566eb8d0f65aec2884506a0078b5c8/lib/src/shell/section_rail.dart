@@ -1,0 +1,423 @@
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../look.dart';
+import 'focus_ring.dart';
+import 'reveal.dart';
+import 'section.dart';
+import 'shell_look.dart';
+import 'shell_words.dart';
+
+/// The rail of sections: an icon for each, or an icon and a label, in groups, with entries that
+/// sit at the foot and slots the app fills above and below.
+///
+/// Arrow keys, Home and End move between entries; Tab stops only on the selected one. The entries
+/// are in one scrolling column, built together, between [head] and the foot, which stay in place;
+/// the rail needs a bounded height.
+class SectionRail extends StatefulWidget {
+  const SectionRail({
+    super.key,
+    required this.sections,
+    required this.selected,
+    required this.onSelect,
+    this.labelled = false,
+    this.head,
+    this.foot,
+  });
+
+  /// The key of the entry for the section [id].
+  static Key entryKey(String id) => ValueKey('section $id');
+
+  final List<AppSection> sections;
+
+  /// The [AppSection.id] shown.
+  final String selected;
+
+  /// The person chose the section with this id.
+  final ValueChanged<String> onSelect;
+
+  /// Whether labels sit beside the icons ([ShellLook.railWidth] wide) or the icons stand alone
+  /// ([ShellLook.iconRailWidth]).
+  final bool labelled;
+
+  /// Above the entries, and below them (after the entries at the foot): the app's own, such as
+  /// an account or an assistant.
+  final Widget? head, foot;
+
+  @override
+  State<SectionRail> createState() => _SectionRailState();
+}
+
+class _SectionRailState extends State<SectionRail> {
+  final _scroll = ScrollController();
+  final _nodes = <String, FocusNode>{};
+
+  List<AppSection> get _top => [
+    for (final s in widget.sections)
+      if (!s.atFoot) s,
+  ];
+  List<AppSection> get _bottom => [
+    for (final s in widget.sections)
+      if (s.atFoot) s,
+  ];
+  List<String> get _order => [
+    for (final s in [..._top, ..._bottom]) s.id,
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _syncNodes();
+    _reveal();
+  }
+
+  @override
+  void didUpdateWidget(SectionRail old) {
+    super.didUpdateWidget(old);
+    _syncNodes();
+    if (old.selected != widget.selected) _reveal();
+  }
+
+  @override
+  void dispose() {
+    for (final node in _nodes.values) {
+      node.dispose();
+    }
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _syncNodes() {
+    final ids = _order.toSet();
+    for (final id in _nodes.keys.where((id) => !ids.contains(id)).toList()) {
+      _nodes.remove(id)!.dispose();
+    }
+    for (final id in ids) {
+      _nodes.putIfAbsent(id, () => FocusNode(debugLabel: 'section $id'));
+    }
+    for (final MapEntry(:key, :value) in _nodes.entries) {
+      value.skipTraversal = key != widget.selected;
+    }
+    if (!_nodes.containsKey(widget.selected) && _nodes.isNotEmpty) {
+      _nodes[_order.first]!.skipTraversal = false;
+    }
+  }
+
+  void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted) _show(widget.selected);
+  });
+
+  /// Brings the entry [id] into view; one at the foot always is.
+  void _show(String id) {
+    final top = _top;
+    final at = top.indexWhere((section) => section.id == id);
+    if (at < 0) return;
+    revealRow(
+      _scroll,
+      _nodes[id]?.context,
+      first: at == 0,
+      last: at == top.length - 1,
+    );
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final order = _order;
+    final at = order.indexWhere((id) => _nodes[id]!.hasPrimaryFocus);
+    if (at < 0) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final to = key == LogicalKeyboardKey.arrowDown
+        ? math.min(at + 1, order.length - 1)
+        : key == LogicalKeyboardKey.arrowUp
+        ? math.max(at - 1, 0)
+        : key == LogicalKeyboardKey.home
+        ? 0
+        : key == LogicalKeyboardKey.end
+        ? order.length - 1
+        : null;
+    if (to == null) return KeyEventResult.ignored;
+    _nodes[order[to]]!.requestFocus();
+    _show(order[to]);
+    return KeyEventResult.handled;
+  }
+
+  Widget _entry(AppSection section) => _Entry(
+    section: section,
+    selected: section.id == widget.selected,
+    labelled: widget.labelled,
+    node: _nodes[section.id]!,
+    onTap: () => widget.onSelect(section.id),
+  );
+
+  List<Widget> _topEntries(BuildContext context) {
+    final tokens = LookTokens.of(context);
+    final out = <Widget>[];
+    SectionGroup? previous;
+    for (final (index, section) in _top.indexed) {
+      final group = section.group;
+      if (group != null && group != previous) {
+        out.add(
+          widget.labelled
+              ? _Heading(group.label)
+              : Semantics(
+                  container: true,
+                  label: group.label,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 6,
+                      horizontal: 4,
+                    ),
+                    child: Divider(height: 1, color: tokens.border),
+                  ),
+                ),
+        );
+      } else if (group == null && previous != null && index > 0) {
+        out.add(
+          widget.labelled
+              ? const SizedBox(height: 8)
+              : Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 6,
+                    horizontal: 4,
+                  ),
+                  child: Divider(height: 1, color: tokens.border),
+                ),
+        );
+      }
+      previous = group;
+      out.add(_entry(section));
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final look = ShellLook.of(context);
+    final words = ShellWords.of(context);
+    final padding = look.railPadding.resolve(Directionality.of(context));
+    return Material(
+      color: look.rail,
+      child: SizedBox(
+        width: widget.labelled ? look.railWidth : look.iconRailWidth,
+        child: Semantics(
+          container: true,
+          label: words.sections,
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _key,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ?widget.head,
+                Expanded(
+                  child: SingleChildScrollView(
+                    controller: _scroll,
+                    primary: false,
+                    padding: padding,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: _topEntries(context),
+                    ),
+                  ),
+                ),
+                for (final section in _bottom)
+                  Padding(
+                    padding: padding.copyWith(top: 0, bottom: 0),
+                    child: _entry(section),
+                  ),
+                ?widget.foot,
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A group's quiet heading in the labelled rail.
+class _Heading extends StatelessWidget {
+  const _Heading(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsetsDirectional.fromSTEB(12, 14, 8, 6),
+    child: Semantics(
+      header: true,
+      label: text,
+      excludeSemantics: true,
+      child: Text(
+        text.toUpperCase(),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: LookTokens.of(context).muted, letterSpacing: 1.1),
+      ),
+    ),
+  );
+}
+
+final _noBadge = ValueNotifier<int>(0);
+
+class _Entry extends StatelessWidget {
+  const _Entry({
+    required this.section,
+    required this.selected,
+    required this.labelled,
+    required this.node,
+    required this.onTap,
+  });
+
+  final AppSection section;
+  final bool selected, labelled;
+  final FocusNode node;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = ShellLook.of(context);
+    final tokens = LookTokens.of(context);
+    final words = ShellWords.of(context);
+    final color = selected ? look.onSelected : tokens.muted;
+    final decoration = selected ? look.selectedDecoration : null;
+    final radius =
+        _radiusOf(decoration)?.resolve(Directionality.of(context)) ??
+        BorderRadius.circular(tokens.controlRadius + 2);
+    return ValueListenableBuilder<int>(
+      valueListenable: section.badge ?? _noBadge,
+      builder: (context, count, _) {
+        final icon = IconTheme.merge(
+          data: IconThemeData(
+            color: selected ? look.selectedIcon ?? color : color,
+            size: labelled ? 20 : 22,
+          ),
+          child: section.symbol ?? Icon(section.icon),
+        );
+        final pill = count > 0 ? _Pill(count) : null;
+        final Widget content = labelled
+            ? ConstrainedBox(
+                constraints: BoxConstraints(minHeight: look.rowHeight),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    children: [
+                      icon,
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          section.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelLarge
+                              ?.copyWith(
+                                color: color,
+                                fontWeight: selected ? FontWeight.w600 : null,
+                              ),
+                        ),
+                      ),
+                      if (pill != null) ...[const SizedBox(width: 8), pill],
+                    ],
+                  ),
+                ),
+              )
+            : SizedBox(
+                height: look.rowHeight,
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    icon,
+                    if (pill != null)
+                      PositionedDirectional(top: 3, end: 3, child: pill),
+                  ],
+                ),
+              );
+        Widget entry = DecoratedBox(
+          decoration: decoration ?? const BoxDecoration(),
+          child: Material(
+            color: selected && decoration == null
+                ? look.selected
+                : Colors.transparent,
+            borderRadius: radius,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: SectionRail.entryKey(section.id),
+              focusNode: node,
+              borderRadius: radius,
+              onTap: onTap,
+              child: content,
+            ),
+          ),
+        );
+        entry = FocusRing(radius: radius, child: entry);
+        final tip = section.tooltip ?? (labelled ? null : section.label);
+        if (tip != null) {
+          entry = Tooltip(
+            message: tip,
+            excludeFromSemantics: true,
+            child: entry,
+          );
+        }
+        return Padding(
+          padding: EdgeInsets.symmetric(vertical: look.rowGap / 2),
+          child: Semantics(
+            container: true,
+            button: true,
+            selected: selected,
+            label: count > 0
+                ? '${section.label}, ${words.badge(count)}'
+                : section.label,
+            onTap: onTap,
+            excludeSemantics: true,
+            child: entry,
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// The corners [decoration] draws, which the ink and the focus ring follow.
+BorderRadiusGeometry? _radiusOf(Decoration? decoration) => switch (decoration) {
+  BoxDecoration(:final borderRadius) => borderRadius,
+  ShapeDecoration(shape: RoundedRectangleBorder(:final borderRadius)) =>
+    borderRadius,
+  _ => null,
+};
+
+class _Pill extends StatelessWidget {
+  const _Pill(this.count);
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = LookTokens.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.accent,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        child: Text(
+          count > 99 ? '99+' : '$count',
+          maxLines: 1,
+          style: TextStyle(
+            color: tokens.onAccent,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            height: 1.2,
+          ),
+        ),
+      ),
+    );
+  }
+}

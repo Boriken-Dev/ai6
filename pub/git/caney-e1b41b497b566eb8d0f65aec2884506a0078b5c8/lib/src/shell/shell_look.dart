@@ -1,0 +1,201 @@
+import 'dart:ui' show lerpDouble;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../look.dart';
+
+/// The values of the shell's own parts, built from [LookTokens]: the rail and bar grounds, the
+/// selected entry, and the sizes the shell is laid out in.
+///
+/// An app puts one in `ThemeData.extensions`, or leaves it out and [ShellLook.of] derives it from
+/// the theme's [LookTokens].
+@immutable
+final class ShellLook extends ThemeExtension<ShellLook> {
+  const ShellLook({
+    required this.rail,
+    required this.bar,
+    required this.selected,
+    required this.onSelected,
+    this.iconRailWidth = 56,
+    this.railWidth = 226,
+    this.barHeight = 56,
+    this.selectedDecoration,
+    this.selectedIcon,
+    this.railPadding = const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+    this.rowHeight = 44,
+    this.rowGap = 4,
+    this.sideTitle,
+    this.sideSubtitle,
+    this.sideTitleSelected,
+    this.sideSubtitleSelected,
+  });
+
+  /// The shell's grounds from [look]: the rail and the bar on `surface`, the selected entry a wash
+  /// of `accent` on it with `text` over it.
+  factory ShellLook.fromLook(LookTokens look) => ShellLook(
+    rail: look.surface,
+    bar: look.surface,
+    selected: Color.alphaBlend(
+      look.accent.withValues(alpha: .16),
+      look.surface,
+    ),
+    onSelected: look.text,
+  );
+
+  /// The theme's own [ShellLook], else [ShellLook.fromLook] of [LookTokens.of].
+  static ShellLook of(BuildContext context) =>
+      Theme.of(context).extension<ShellLook>() ??
+      ShellLook.fromLook(LookTokens.of(context));
+
+  /// The ground of the rail and its side pane, and of the top bar.
+  final Color rail, bar;
+
+  /// The ground of the selected entry, and the colour of its icon and text.
+  final Color selected, onSelected;
+
+  /// The rail's width with icons alone, and with labels beside them.
+  final double iconRailWidth, railWidth;
+
+  /// The top bar's height.
+  final double barHeight;
+
+  /// What the rail draws behind its selected entry in place of the fill [selected]: a border, a
+  /// gradient, a glow. The ink and the focus ring follow the corners of a [BoxDecoration], or of a
+  /// [ShapeDecoration] with a [RoundedRectangleBorder]. [onSelected] must read over it.
+  final Decoration? selectedDecoration;
+
+  /// The colour of the selected entry's icon in the rail; null: [onSelected].
+  final Color? selectedIcon;
+
+  /// Around the rail's entries, inside what scrolls. The entries at the foot take the sides alone.
+  final EdgeInsetsGeometry railPadding;
+
+  /// The least height of a rail entry (text enlarged by the person makes it taller), and the room
+  /// between two.
+  final double rowHeight, rowGap;
+
+  /// The text of a `SideRow`, over the theme's `bodyLarge` in [LookTokens.text] for its title and
+  /// `bodySmall` in [LookTokens.muted] for its second line: what one gives wins, the rest stays.
+  final TextStyle? sideTitle, sideSubtitle;
+
+  /// The same while the row is selected, over [sideTitle] and [sideSubtitle] in [onSelected].
+  final TextStyle? sideTitleSelected, sideSubtitleSelected;
+
+  @override
+  ShellLook copyWith({
+    Color? rail,
+    Color? bar,
+    Color? selected,
+    Color? onSelected,
+    double? iconRailWidth,
+    double? railWidth,
+    double? barHeight,
+    Decoration? selectedDecoration,
+    Color? selectedIcon,
+    EdgeInsetsGeometry? railPadding,
+    double? rowHeight,
+    double? rowGap,
+    TextStyle? sideTitle,
+    TextStyle? sideSubtitle,
+    TextStyle? sideTitleSelected,
+    TextStyle? sideSubtitleSelected,
+  }) => ShellLook(
+    rail: rail ?? this.rail,
+    bar: bar ?? this.bar,
+    selected: selected ?? this.selected,
+    onSelected: onSelected ?? this.onSelected,
+    iconRailWidth: iconRailWidth ?? this.iconRailWidth,
+    railWidth: railWidth ?? this.railWidth,
+    barHeight: barHeight ?? this.barHeight,
+    selectedDecoration: selectedDecoration ?? this.selectedDecoration,
+    selectedIcon: selectedIcon ?? this.selectedIcon,
+    railPadding: railPadding ?? this.railPadding,
+    rowHeight: rowHeight ?? this.rowHeight,
+    rowGap: rowGap ?? this.rowGap,
+    sideTitle: sideTitle ?? this.sideTitle,
+    sideSubtitle: sideSubtitle ?? this.sideSubtitle,
+    sideTitleSelected: sideTitleSelected ?? this.sideTitleSelected,
+    sideSubtitleSelected: sideSubtitleSelected ?? this.sideSubtitleSelected,
+  );
+
+  @override
+  ShellLook lerp(ShellLook? other, double t) {
+    if (other == null) return this;
+    return ShellLook(
+      rail: Color.lerp(rail, other.rail, t)!,
+      bar: Color.lerp(bar, other.bar, t)!,
+      selected: Color.lerp(selected, other.selected, t)!,
+      onSelected: Color.lerp(onSelected, other.onSelected, t)!,
+      iconRailWidth: lerpDouble(iconRailWidth, other.iconRailWidth, t)!,
+      railWidth: lerpDouble(railWidth, other.railWidth, t)!,
+      barHeight: lerpDouble(barHeight, other.barHeight, t)!,
+      selectedDecoration: Decoration.lerp(
+        selectedDecoration,
+        other.selectedDecoration,
+        t,
+      ),
+      selectedIcon: selectedIcon == null && other.selectedIcon == null
+          ? null
+          : Color.lerp(
+              selectedIcon ?? onSelected,
+              other.selectedIcon ?? other.onSelected,
+              t,
+            ),
+      railPadding: EdgeInsetsGeometry.lerp(railPadding, other.railPadding, t)!,
+      rowHeight: lerpDouble(rowHeight, other.rowHeight, t)!,
+      rowGap: lerpDouble(rowGap, other.rowGap, t)!,
+      sideTitle: TextStyle.lerp(sideTitle, other.sideTitle, t),
+      sideSubtitle: TextStyle.lerp(sideSubtitle, other.sideSubtitle, t),
+      sideTitleSelected: TextStyle.lerp(
+        sideTitleSelected,
+        other.sideTitleSelected,
+        t,
+      ),
+      sideSubtitleSelected: TextStyle.lerp(
+        sideSubtitleSelected,
+        other.sideSubtitleSelected,
+        t,
+      ),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ShellLook &&
+      other.rail == rail &&
+      other.bar == bar &&
+      other.selected == selected &&
+      other.onSelected == onSelected &&
+      other.iconRailWidth == iconRailWidth &&
+      other.railWidth == railWidth &&
+      other.barHeight == barHeight &&
+      other.selectedDecoration == selectedDecoration &&
+      other.selectedIcon == selectedIcon &&
+      other.railPadding == railPadding &&
+      other.rowHeight == rowHeight &&
+      other.rowGap == rowGap &&
+      other.sideTitle == sideTitle &&
+      other.sideSubtitle == sideSubtitle &&
+      other.sideTitleSelected == sideTitleSelected &&
+      other.sideSubtitleSelected == sideSubtitleSelected;
+
+  @override
+  int get hashCode => Object.hash(
+    rail,
+    bar,
+    selected,
+    onSelected,
+    iconRailWidth,
+    railWidth,
+    barHeight,
+    selectedDecoration,
+    selectedIcon,
+    railPadding,
+    rowHeight,
+    rowGap,
+    sideTitle,
+    sideSubtitle,
+    sideTitleSelected,
+    sideSubtitleSelected,
+  );
+}

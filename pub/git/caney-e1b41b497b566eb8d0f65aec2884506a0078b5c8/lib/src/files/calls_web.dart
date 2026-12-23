@@ -98,11 +98,16 @@ Future<bool> openLinkWhenIn(BuildContext context, Future<Uri> address) async {
   final document = _documentOf(context);
   final window = _windowOf(document);
   if (window == null || document.body == null || !_counts(window)) {
+    // Nobody waits for it then, so its failure is nobody's error.
+    address.ignore();
     return false;
   }
   // Opened in the click itself: after an await a browser takes it for a pop-up nobody asked for.
   final tab = window.open('', '_blank');
-  if (tab == null) return false;
+  if (tab == null) {
+    address.ignore();
+    return false;
+  }
   tab.opener = null;
   var windowGone = false;
   final leaves = ((web.Event _) {
