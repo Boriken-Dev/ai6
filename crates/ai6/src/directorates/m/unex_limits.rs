@@ -602,8 +602,8 @@ impl Default for UnexSearchLimits {
 /// `[login]`. The tries allowed from one address are the flat `login_tries_per_address`; the
 /// rest of the limits on tries are the keys below.
 ///
-/// `address_window` and `name_window` are kept so that a record that holds them is still read;
-/// they no longer count anything (see their docs), and the gateway names each one that differs
+/// `address_window`, `name_window` and `forget_every` are kept so that a record that holds them is
+/// still read; they no longer do anything (see their docs), and the gateway names each one that differs
 /// from its default in a notice.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
@@ -614,8 +614,9 @@ pub struct LoginTable {
     #[map(default = LoginTable::default().name_bytes)]
     #[builder(rank = "descending")]
     pub name_bytes: Limit,
-    /// Sign-ins begun between the sweeps that drop pending sign-ins gone stale, at least 1.
-    #[schema(title = "Sign-ins between sweeps of stale pending sign-ins")]
+    /// No longer used: waiting sign-ins and counts of tries are swept by the clock. Read and named
+    /// in a notice when it is not 256.
+    #[schema(title = "Tries between sweeps of old counters (no longer used)")]
     #[map(default = LoginTable::default().forget_every)]
     pub forget_every: u64,
     /// No longer counts anything: every try is counted over `window`. Read and named in a notice
@@ -665,7 +666,7 @@ pub struct LoginTable {
     pub per_network: u64,
     /// The failures at one account from everywhere in a window, devices that have signed in as
     /// it apart. Keep it well above what a person makes by mistake: past it the person on a new
-    /// device waits for the window to pass.
+    /// device waits until the window passes or an administrator unlocks the account.
     #[schema(title = "Failures at one account from everywhere")]
     #[map(default = LoginTable::default().per_account_all)]
     pub per_account_all: u64,
@@ -1364,9 +1365,6 @@ impl UnexLimits {
             return Err(
                 "attach.socket_bytes: at least 6 times prompt_bytes plus frame_slack".to_owned(),
             );
-        }
-        if self.login.forget_every == 0 {
-            return Err("login.forget_every: at least 1".to_owned());
         }
         if self.login.pending_seconds.0.is_zero() {
             return Err("login.pending_seconds: more than 0".to_owned());

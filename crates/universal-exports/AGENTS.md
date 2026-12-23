@@ -69,7 +69,6 @@ pub struct LoginLimits {
     pub proxy_secret: Option<ProxySecret>,       // `[unex] proxy_secret`: with it, the header is believed only from a request that carries it; default None
     pub name_bytes: usize,                       // 64: a longer name is counted by its first bytes
     pub max_pins: usize,                         // 4 certificate pins, and as many map entries, per account
-    pub forget_every: u32,                       // 256 tries between sweeps of the sign-in throttle's counts, at least 1
     pub pending_seconds: std::time::Duration,    // 300 s a sign-in waits for its next step, kept in whole seconds, never 0
     pub pending_tries: u32,                      // 5 tries at a waiting sign-in's next step, never 0
     pub enrol_fresh_seconds: std::time::Duration, // 300 s a sign-in may replace its person's factor without a code from it

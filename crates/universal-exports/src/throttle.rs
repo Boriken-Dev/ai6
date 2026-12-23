@@ -77,9 +77,6 @@ pub struct LoginLimits {
     pub proxy_secret: Option<ProxySecret>,
     /// The longest an account name is told apart by; longer names count as one. Default 64.
     pub name_bytes: usize,
-    /// Sign-ins begun between the sweeps that drop pending sign-ins gone stale, at least 1.
-    /// Default 256.
-    pub forget_every: u32,
     /// How long a sign-in that has passed its first step waits for the next. Default five
     /// minutes.
     pub pending_seconds: Duration,
@@ -141,7 +138,6 @@ impl LoginLimits {
             trusted_proxies: TrustedProxies::default(),
             proxy_secret: None,
             name_bytes: table.name_bytes.or_max(),
-            forget_every: u32::try_from(table.forget_every).unwrap_or(u32::MAX),
             pending_seconds: table.pending_seconds.0,
             pending_tries: at_most_u32(table.pending_tries),
             enrol_fresh_seconds: table.enrol_fresh_seconds.0,
@@ -892,6 +888,9 @@ pub fn retired_keys_notice(table: &LoginTable, per_name: Option<u32>) -> Option<
     if table.name_window != defaults.name_window {
         named.push("[login] name_window (every try is counted over `[login] window`)");
     }
+    if table.forget_every != defaults.forget_every {
+        named.push("[login] forget_every (what is old is swept by the clock)");
+    }
     (!named.is_empty()).then(|| {
         format!(
             "the sign-in counts no longer use: {}; they are read and ignored",
@@ -1006,8 +1005,10 @@ mod tests {
         assert!(notice.contains("login_tries_per_name"), "{notice}");
         let mut old = LoginTable::default();
         old.name_window = ai6::Seconds::new(1);
+        old.forget_every = 1;
         let notice = retired_keys_notice(&old, None).unwrap();
         assert!(notice.contains("name_window"), "{notice}");
+        assert!(notice.contains("forget_every"), "{notice}");
         assert!(!notice.contains("address_window"), "{notice}");
     }
 

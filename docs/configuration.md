@@ -1182,7 +1182,7 @@ started with:
 - The `unex` record's `[login]` table, `login_tries_per_address`, `client_address_header` and
   `trusted_proxies`: the login and resume throttles are rebuilt when any of them changes. The counts
   the Registry holds stand, so nobody held off is let through; what one gateway holds in its own
-  memory starts over. `login_tries_per_name`, `[login] address_window` and `[login] name_window` are
+  memory starts over. `login_tries_per_name`, `[login] address_window`, `name_window` and `forget_every` are
   read and ignored (a notice names them at start).
 
 The gateway's Station token and public origin come from `ai6.cfg` and cannot change while it runs,
@@ -1263,8 +1263,8 @@ in a provider's configuration is reported as a weakening: name a file there inst
 | `page_authenticator` | none | **Page viewers' authenticator.** The Authenticator provider ID that names the person asking for one of Moneypenny's pages from the request itself: `coqui_access_mtls` on the gateway's own TLS, `coqui_access_proxy` behind a front door. It answers only under the pages' base, never for `/v1`. Pages know a person by the page cookie alone. |
 | `page_authenticator_config` | none | **Page viewers' authenticator's configuration.** The page authenticator's configuration. |
 | `secret_fields` | none | **Credential fields of the provider configurations.** Names of fields in the provider configurations above (and in `authenticators` and `sign_in_policy`) that hold a credential, besides those a provider's own schema marks sensitive. Such a field takes a secret reference (`{ provider = "file", key = "..." }` or `{ secret = "name" }`) read when the provider is built; a literal still works, is reported as a weakening, and is shown as `<redacted>` wherever the record is shown. Default: none; no name is assumed. |
-| `login_tries_per_address` | 5 | **Tries a minute per client address.** Password or key tries a minute from one client address. |
-| `login_tries_per_name` | 10 | **Tries in ten minutes per account name.** Tries in ten minutes for one account name, from anywhere. |
+| `login_tries_per_address` | 10 | **Failed tries per client address.** Failed password or key tries one client address may make in `[login] window`. |
+| `login_tries_per_name` | none | **Tries per account name (no longer used).** No longer used: read, ignored and named in a notice at start. A name's tries from everywhere are `[login] per_account_all`. |
 | `client_address_header` | none | **Reverse proxy's client address header.** The header a trusted proxy sets to the client address. |
 | `trusted_proxies` | none | **Proxies trusted to set the client address header.** Addresses and networks (`192.0.2.7`, `10.0.0.0/8`, `2001:db8::/32`) whose connections are believed when they carry `client_address_header`; from any other connection the header is ignored and the address is the connection's own. `any` and a network of every address are refused. Default: none, which with a header set means loopback. |
 | `access_cache_ttl` | 5 | **Keep a found person or a grant for.** Seconds a found person or a granted action is kept; 0 keeps none. |
@@ -1418,7 +1418,7 @@ pending_per_station = 8
 | `host_acts_waiting` | 16 | **Repairs of Station hosts waiting at once.** Requests for a Station's host that wait for an answer at once through one gateway; a request past it is refused with a wait. |
 | `theater_grant` | `info`, `fs.read`, `fs.write`, `exec`, `shell` | **Permissions of a Station on a Theater's host.** The Bohío permissions the gateway grants, on the node of another Station's host, to each Station that manages a Theater whose `access` names that host (`access = { station = "<id>" }`), written when the Theater is stored and taken away when it is removed or changes. An exec or a shell is judged by the policy in force as a grant a person makes is. |
 | `theater_grant_roots` | `/` | **Directories of a Station on a Theater's host.** The directories the file operations of those grants reach. |
-| `attach_tries` | 60 | **Attach tries from one address.** Attach tokens, connection tickets and socket opens one client address may try in a `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try past it is refused with a wait, whatever it names. |
+| `attach_tries` | 60 | **Attach tries from one address.** Attach tokens, connection tickets and socket opens one client address may try in a minute (an IPv6 address counts as its /64 network), at least 1. A try past it is refused with a wait, whatever it names. |
 | `mcp_requests_per_minute` | see meaning | **Outside assistant requests a minute per person.** Requests to `/v1/mcp` per person in one minute across all credentials and gateways. Default: the `assistant.external.tool_calls_per_minute` setting (120). |
 <!-- schema:record.unex.gateway:end -->
 
@@ -1487,13 +1487,29 @@ pending_per_station = 8
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `name_bytes` | 64 | **Longest account name counted.** Bytes of an account name the tries are counted under; longer names are cut. |
-| `forget_every` | 256 | **Tries between sweeps of old counters.** Tries between sweeps that forget old counters, at least 1. |
-| `address_window` | 60 | **One address's tries are counted over.** Seconds one client address's tries are counted over. |
-| `name_window` | 600 | **One account name's tries are counted over.** Seconds one account name's tries are counted over. |
+| `forget_every` | 256 | **Sign-ins between sweeps of stale pending sign-ins.** Sign-ins begun between the sweeps that drop pending sign-ins gone stale, at least 1. |
+| `address_window` | 60 | **One address's tries are counted over (no longer used).** No longer counts anything: every try is counted over `window`. Read and named in a notice when it is not 60 seconds. |
+| `name_window` | 600 | **One account name's tries are counted over (no longer used).** No longer counts anything: every try is counted over `window`. Read and named in a notice when it is not 600 seconds. |
 | `pending_seconds` | 300 | **A sign-in waits for its next step.** Seconds a sign-in that has passed its first step waits for the next one. |
 | `pending_tries` | 5 | **Tries at a waiting sign-in's next step.** Tries at the next step one waiting sign-in allows before it ends; every try is also counted against the account. |
 | `enrol_fresh_seconds` | 300 | **A sign-in may replace a second factor for.** Seconds a sign-in stays fresh enough to replace its person's second factor without a code from the one they have. |
 | `max_pins` | 4 | **Pins one account may hold.** The most certificate pins, and the most certificate-field entries, one account may hold. |
+| `window` | 900 | **A failed try counts for.** Seconds a failed try counts. Every limit below is over this window. |
+| `per_account` | 5 | **Failures one address may make at one account.** The failures one address may make at one account in a window. |
+| `per_network` | 50 | **Failures one IPv6 /48 network may make.** The failures one IPv6 /48 network may make at any account in a window. One /48 holds 65,536 /64s, each counted as an address. |
+| `per_account_all` | 100 | **Failures at one account from everywhere.** The failures at one account from everywhere in a window, devices that have signed in as it apart. Keep it well above what a person makes by mistake: past it the person on a new device waits for the window to pass. |
+| `per_device` | 5 | **Failures one known device may make.** The failures one device that has signed in as an account may make at it in a window. The limits above do not touch such a device. |
+| `per_unknown` | 100 | **Failures all visitors of unknown address may make.** The failures every visitor whose address is not known may make together in a window. |
+| `slow_after` | 4 | **Failures after which tries slow down.** The failures at an account, from anywhere, after which each further try waits longer. |
+| `slow` | 2 | **Seconds each slowed try waits longer.** Seconds each such try waits longer than the one before. |
+| `slow_most` | 30 | **Longest a slowed try waits.** The longest a slowed try waits, in seconds. |
+| `refusal` | 2 | **Least time a refusal takes.** The least time a refusal takes to be answered, in seconds, so that a refusal and a wrong secret take alike. |
+| `per_person` | 5 | **Failures at a person's later steps in a window.** The failures of the steps after the first that one person may make in a window. |
+| `per_person_day` | 20 | **Failures at a person's later steps in a day.** The failures of the steps after the first that one person may make in a day. |
+| `day` | 86,400 (a day) | **How long the day of the daily limit is.** Seconds the day of `per_person_day` lasts. |
+| `held_most` | 64 | **Slowed tries that may wait at once.** The tries that may wait at once in one gateway, each holding a connection; one past it is refused and not counted. |
+| `records_most` | 10,000 | **Records of tries kept.** The records of addresses, networks and accounts kept at most; the oldest goes first, and never one that is refusing somebody. |
+| `device_days` | 30 | **Days a browser is known as a device.** Days a browser that has signed in is known as that account's device; 0 marks no device. |
 <!-- schema:record.unex.login:end -->
 
 `[text]`

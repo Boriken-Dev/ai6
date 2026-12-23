@@ -1113,8 +1113,8 @@ does not offer from here is refused before it is counted. The `[login]` table ho
 (`window`, `per_account`, `per_network`, `per_account_all`, `per_device`, `per_unknown`, `slow_after`,
 `slow`, `slow_most`, `refusal`, `per_person`, `per_person_day`, `day`, `held_most`, `records_most`,
 `device_days`); `login_tries_per_address`, `client_address_header` and `trusted_proxies` stay as keys of
-the record. `login_tries_per_name`, `[login] address_window` and `[login] name_window` no longer
-count anything: they are read, and the gateway names each one a record still sets in a notice at
+the record. `login_tries_per_name`, `[login] address_window`, `[login] name_window` and `[login] forget_every` no longer
+do anything: they are read, and the gateway names each one a record still sets in a notice at
 start, so a record written for an older build still starts. A name's tries from everywhere are now
 `[login] per_account_all`, one address's at one account `[login] per_account`, and every try is
 counted over `[login] window`. The settings are read live: a change rebuilds the throttles, the

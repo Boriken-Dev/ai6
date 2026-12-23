@@ -9922,7 +9922,6 @@ mod tests {
         assert_eq!(limits.origin_bytes, ai6::Limit::at(2048));
         let login = LoginLimits::default();
         assert_eq!(login.name_bytes, 64);
-        assert_eq!(login.forget_every, 256);
         assert_eq!(login.tries.window_s, 900);
         // An attach counts whatever comes of it, so an address gets its tries back in a minute.
         let attach = attach_limits(&login, 60);
