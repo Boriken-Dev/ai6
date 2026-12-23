@@ -911,30 +911,33 @@ void ownAgentChatTests() {
       expect(find.byKey(const ValueKey('lost-link')), findsNothing);
     });
 
-    testWidgets('her menu on a person\'s own agent is the whole menu, where the '
-        'panel sits first', (tester) async {
-      final run = await _pumpChat(tester);
-      run.channel.answer(_ready());
-      await tester.pumpAndSettle();
-      expect(run.chat.controller.runner.isOwnAgent, isTrue);
-      await tester.tap(find.byTooltip('Moneypenny menu'));
-      await tester.pumpAndSettle();
-      final tops = [
-        for (final entry in [
-          'Dock on the left',
-          'Float over the page',
-          'Export conversation',
-        ])
-          tester.getTopLeft(find.text(entry)).dy,
-      ];
-      expect(tops, orderedEquals([...tops]..sort()));
-      expect(find.byType(PopupMenuDivider), findsOneWidget);
-      await tester.tap(find.text('Float over the page'));
-      await tester.pumpAndSettle();
-      expect(run.chat.layout, ChatLayout.floating);
-      // The agent still answers there, and its strip is not lost by the move.
-      expect(find.text(stripText), findsOneWidget);
-    });
+    testWidgets(
+      'her menu on a person\'s own agent is the whole menu, where the '
+      'panel sits first',
+      (tester) async {
+        final run = await _pumpChat(tester);
+        run.channel.answer(_ready());
+        await tester.pumpAndSettle();
+        expect(run.chat.controller.runner.isOwnAgent, isTrue);
+        await tester.tap(find.byTooltip('Moneypenny menu'));
+        await tester.pumpAndSettle();
+        final tops = [
+          for (final entry in [
+            'Dock on the left',
+            'Float over the page',
+            'Export conversation',
+          ])
+            tester.getTopLeft(find.text(entry)).dy,
+        ];
+        expect(tops, orderedEquals([...tops]..sort()));
+        expect(find.byType(PopupMenuDivider), findsOneWidget);
+        await tester.tap(find.text('Float over the page'));
+        await tester.pumpAndSettle();
+        expect(run.chat.layout, ChatLayout.floating);
+        // The agent still answers there, and its strip is not lost by the move.
+        expect(find.text(stripText), findsOneWidget);
+      },
+    );
 
     testWidgets('the strip fits a 390 px window', (tester) async {
       final run = await _pumpChat(tester, size: const Size(390, 844));

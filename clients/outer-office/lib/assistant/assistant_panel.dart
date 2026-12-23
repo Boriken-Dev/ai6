@@ -598,193 +598,202 @@ class _AssistantPanelState extends State<AssistantPanel> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           LayoutBuilder(
-            // A narrow panel gives the portrait's room to the title and the buttons.
-            builder: (context, constraints) => Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-              child: Row(
-                children: [
-                  if (widget.onClose != null)
-                    IconButton(
-                      tooltip: widget.closeTooltip,
-                      onPressed: widget.onClose,
-                      icon: const Icon(Icons.arrow_back),
-                    )
-                  else if (constraints.maxWidth >= 480)
-                    // The title names her; the portrait beside it is decoration.
-                    ExcludeSemantics(
-                      child:
-                          widget.talkingTo?.avatar ??
-                          const MoneypennyAvatar(size: 40),
-                    ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.talkingTo?.title ?? 'Moneypenny',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium?.copyWith(
-                            fontFamily: ooDisplayFamily,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.4,
-                            color: OoTokens.of(context).accent,
-                          ),
-                        ),
-                        if (widget.talkingTo == null)
-                          Text(
-                            controller.reconnecting
-                                ? 'Reconnecting…'
-                                : controller.connecting
-                                ? 'Connecting…'
-                                : !controller.connected
-                                ? 'Not connected'
-                                : controller.stopping
-                                ? 'Stopping…'
-                                : controller.busy
-                                ? 'Answering…'
-                                : 'Ask about AI6, or ask her to propose a change.',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall,
-                          ),
-                      ],
-                    ),
-                  ),
-                  if (widget.talkingTo == null && constraints.maxWidth >= 400)
-                    IconButton(
-                      tooltip: 'New conversation',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: controller.connected
-                          ? controller.startOver
-                          : null,
-                      icon: const Icon(Icons.add_comment_outlined),
-                    ),
-                  if (widget.talkingTo == null || widget.menuEntries.isNotEmpty)
-                    PopupMenuButton<void>(
-                      tooltip: 'Moneypenny menu',
-                      padding: const EdgeInsets.all(4),
-                      iconSize: 20,
-                      style: const ButtonStyle(
-                        visualDensity: VisualDensity.compact,
-                        minimumSize: WidgetStatePropertyAll(Size(32, 32)),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            // Her name comes first: a panel too narrow for all of it puts New conversation in
+            // the menu, then leaves the portrait out.
+            builder: (context, constraints) {
+              final (:portrait, :startOver) = panelHeaderFits(
+                constraints.maxWidth,
+                actions: widget.actions.length,
+                back: widget.onClose != null,
+              );
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                child: Row(
+                  children: [
+                    if (widget.onClose != null)
+                      IconButton(
+                        tooltip: widget.closeTooltip,
+                        onPressed: widget.onClose,
+                        icon: const Icon(Icons.arrow_back),
+                      )
+                    else if (portrait)
+                      // The title names her; the portrait beside it is decoration.
+                      ExcludeSemantics(
+                        child:
+                            widget.talkingTo?.avatar ??
+                            const MoneypennyAvatar(size: 40),
                       ),
-                      itemBuilder: (menuContext) => [
-                        for (final entry in widget.menuEntries)
-                          PopupMenuItem<void>(
-                            onTap: entry.onTap,
-                            child: ListTile(
-                              leading: Icon(entry.icon),
-                              title: Text(entry.label),
-                              trailing: entry.shortcut == null
-                                  ? null
-                                  : Text(
-                                      entry.shortcut!,
-                                      style: theme.textTheme.bodySmall,
-                                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.talkingTo?.title ?? 'Moneypenny',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontFamily: ooDisplayFamily,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.4,
+                              color: OoTokens.of(context).accent,
                             ),
                           ),
-                        if (widget.talkingTo == null) ...[
-                          if (widget.menuEntries.isNotEmpty)
-                            const PopupMenuDivider(),
-                          if (constraints.maxWidth < 400)
-                            PopupMenuItem<void>(
-                              enabled: controller.connected,
-                              onTap: controller.startOver,
-                              child: const ListTile(
-                                leading: Icon(Icons.add_comment_outlined),
-                                title: Text('New conversation'),
-                              ),
-                            ),
-                          PopupMenuItem(
-                            enabled: controller.entries.isNotEmpty,
-                            onTap: () => unawaited(_export()),
-                            child: const ListTile(
-                              leading: Icon(Icons.download_outlined),
-                              title: Text('Export conversation'),
-                            ),
-                          ),
-                          if ((widget.transcripts, controller.conversationId)
-                              case (final reads?, final conversation?))
-                            PopupMenuItem(
-                              onTap: () => unawaited(
-                                Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) => ConversationLogPage(
-                                      reads: reads,
-                                      conversation: conversation,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              child: const ListTile(
-                                leading: Icon(Icons.receipt_long_outlined),
-                                title: Text('Conversation log'),
-                              ),
-                            ),
-                          if (widget.transcripts case final reads?)
-                            PopupMenuItem(
-                              onTap: () => unawaited(
-                                Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        ConversationsPage(reads: reads),
-                                  ),
-                                ),
-                              ),
-                              child: const ListTile(
-                                leading: Icon(Icons.forum_outlined),
-                                title: Text('Logged conversations'),
-                              ),
-                            ),
-                          if (widget.onMemory case final onMemory?)
-                            PopupMenuItem(
-                              onTap: onMemory,
-                              child: const ListTile(
-                                leading: Icon(Icons.psychology_outlined),
-                                title: Text('Her memory of you'),
-                              ),
-                            ),
-                          if (widget.pageActions case final actions?)
-                            PopupMenuItem(
-                              onTap: () => unawaited(
-                                Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        HerPagesPage(actions: actions),
-                                  ),
-                                ),
-                              ),
-                              child: const ListTile(
-                                leading: Icon(Icons.web_outlined),
-                                title: Text('Her pages'),
-                              ),
-                            ),
-                          if (widget.onOwnAgent case final onOwnAgent?)
-                            PopupMenuItem<void>(
-                              onTap: onOwnAgent,
-                              child: const ListTile(
-                                leading: Icon(Icons.hub_outlined),
-                                title: Text('Your agents'),
-                              ),
-                            ),
-                          if (widget.onFollowAtOnce case final onFollow?)
-                            CheckedPopupMenuItem(
-                              checked: widget.followAtOnce,
-                              onTap: () => onFollow(!widget.followAtOnce),
-                              child: const Text(
-                                "Open Moneypenny's links at once",
-                              ),
+                          if (widget.talkingTo == null)
+                            Text(
+                              controller.reconnecting
+                                  ? 'Reconnecting…'
+                                  : controller.connecting
+                                  ? 'Connecting…'
+                                  : !controller.connected
+                                  ? 'Not connected'
+                                  : controller.stopping
+                                  ? 'Stopping…'
+                                  : controller.busy
+                                  ? 'Answering…'
+                                  : 'Ask about AI6, or ask her to propose a change.',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall,
                             ),
                         ],
-                      ],
+                      ),
                     ),
-                  ...widget.actions,
-                ],
-              ),
-            ),
+                    if (widget.talkingTo == null && startOver)
+                      IconButton(
+                        tooltip: 'New conversation',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: controller.connected
+                            ? controller.startOver
+                            : null,
+                        icon: const Icon(Icons.add_comment_outlined),
+                      ),
+                    if (widget.talkingTo == null ||
+                        widget.menuEntries.isNotEmpty)
+                      PopupMenuButton<void>(
+                        tooltip: 'Moneypenny menu',
+                        padding: const EdgeInsets.all(4),
+                        iconSize: 20,
+                        style: const ButtonStyle(
+                          visualDensity: VisualDensity.compact,
+                          minimumSize: WidgetStatePropertyAll(Size(32, 32)),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        itemBuilder: (menuContext) => [
+                          for (final entry in widget.menuEntries)
+                            PopupMenuItem<void>(
+                              onTap: entry.onTap,
+                              child: ListTile(
+                                leading: Icon(entry.icon),
+                                title: Text(entry.label),
+                                trailing: entry.shortcut == null
+                                    ? null
+                                    : Text(
+                                        entry.shortcut!,
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                              ),
+                            ),
+                          if (widget.talkingTo == null) ...[
+                            if (widget.menuEntries.isNotEmpty)
+                              const PopupMenuDivider(),
+                            if (!startOver)
+                              PopupMenuItem<void>(
+                                enabled: controller.connected,
+                                onTap: controller.startOver,
+                                child: const ListTile(
+                                  leading: Icon(Icons.add_comment_outlined),
+                                  title: Text('New conversation'),
+                                ),
+                              ),
+                            PopupMenuItem(
+                              enabled: controller.entries.isNotEmpty,
+                              onTap: () => unawaited(_export()),
+                              child: const ListTile(
+                                leading: Icon(Icons.download_outlined),
+                                title: Text('Export conversation'),
+                              ),
+                            ),
+                            if ((widget.transcripts, controller.conversationId)
+                                case (final reads?, final conversation?))
+                              PopupMenuItem(
+                                onTap: () => unawaited(
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => ConversationLogPage(
+                                        reads: reads,
+                                        conversation: conversation,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                child: const ListTile(
+                                  leading: Icon(Icons.receipt_long_outlined),
+                                  title: Text('Conversation log'),
+                                ),
+                              ),
+                            if (widget.transcripts case final reads?)
+                              PopupMenuItem(
+                                onTap: () => unawaited(
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          ConversationsPage(reads: reads),
+                                    ),
+                                  ),
+                                ),
+                                child: const ListTile(
+                                  leading: Icon(Icons.forum_outlined),
+                                  title: Text('Logged conversations'),
+                                ),
+                              ),
+                            if (widget.onMemory case final onMemory?)
+                              PopupMenuItem(
+                                onTap: onMemory,
+                                child: const ListTile(
+                                  leading: Icon(Icons.psychology_outlined),
+                                  title: Text('Her memory of you'),
+                                ),
+                              ),
+                            if (widget.pageActions case final actions?)
+                              PopupMenuItem(
+                                onTap: () => unawaited(
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) =>
+                                          HerPagesPage(actions: actions),
+                                    ),
+                                  ),
+                                ),
+                                child: const ListTile(
+                                  leading: Icon(Icons.web_outlined),
+                                  title: Text('Her pages'),
+                                ),
+                              ),
+                            if (widget.onOwnAgent case final onOwnAgent?)
+                              PopupMenuItem<void>(
+                                onTap: onOwnAgent,
+                                child: const ListTile(
+                                  leading: Icon(Icons.hub_outlined),
+                                  title: Text('Your agents'),
+                                ),
+                              ),
+                            if (widget.onFollowAtOnce case final onFollow?)
+                              CheckedPopupMenuItem(
+                                checked: widget.followAtOnce,
+                                onTap: () => onFollow(!widget.followAtOnce),
+                                child: const Text(
+                                  "Open Moneypenny's links at once",
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
+                    ...widget.actions,
+                  ],
+                ),
+              );
+            },
           ),
           const Divider(height: 1),
           if (widget.label case final label?)
@@ -1076,6 +1085,22 @@ class _AssistantPanelState extends State<AssistantPanel> {
       );
     },
   );
+}
+
+/// What the panel's header has room for at [width] beside her name, which is drawn whole first:
+/// the [actions] (32 px each) and the menu are always there, and the portrait goes before the
+/// New conversation button (each 40 px). A header with a [back] button has no portrait.
+({bool portrait, bool startOver}) panelHeaderFits(
+  double width, {
+  required int actions,
+  bool back = false,
+}) {
+  const name = 184.0, padding = 16.0, gap = 12.0, menu = 32.0;
+  var room = width - padding - gap - menu - 32 * actions - name;
+  if (back) return (portrait: false, startOver: room >= 48 + 40);
+  final portrait = room >= 40;
+  if (portrait) room -= 40;
+  return (portrait: portrait, startOver: portrait && room >= 40);
 }
 
 /// The quick questions offered under her greeting on Overview and in an empty chat.

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -1009,6 +1010,24 @@ void main() {
       expect(find.text('Mission Runs'), findsOneWidget);
       expect(find.textContaining('Session'), findsNothing);
       expect(find.textContaining('Watch'), findsNothing);
+    });
+
+    testWidgets('while the chat talks to a Run, her menu says only where the '
+        'panel sits', (tester) async {
+      final (chat, _) = await open(tester);
+      await choose(tester, 'charge:operation:G');
+      expect(chat.talking, isNotNull);
+      await tester.tap(find.byTooltip('Moneypenny menu'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dock on the left'), findsOneWidget);
+      expect(find.text('Float over the page'), findsOneWidget);
+      for (final hers in ['New conversation', 'Export conversation']) {
+        expect(find.text(hers), findsNothing, reason: hers);
+      }
+      expect(find.byTooltip('New conversation'), findsNothing);
+      expect(find.byType(PopupMenuDivider), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
     });
 
     testWidgets(

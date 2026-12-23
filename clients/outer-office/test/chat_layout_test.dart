@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
+import 'package:outer_office/assistant/assistant_panel.dart'
+    show MoneypennyAvatar;
 import 'package:outer_office/assistant/chat_layout.dart';
 import 'package:outer_office/assistant/chat_region.dart';
 import 'package:caney/shell.dart' show ShellFrame;
@@ -664,33 +666,86 @@ void headerTests() {
     expect(paragraph.didExceedMaxLines, isFalse, reason: 'her name, $where');
   }
 
-  for (final width in [360.0, 400.0, 480.0]) {
-    testWidgets(
-      'her name is whole at $width px, beside the page and floating',
-      (tester) async {
-        await atSize(tester, const Size(1400, 900));
-        final channel = FakeChannel();
-        final board = signedIn(channel);
-        addTearDown(board.dispose);
-        final chat = await signIn(tester, board, channel);
-        chat.resize(width);
-        chat.open(focus: false);
-        await tester.pumpAndSettle();
+  /// The app's display face, so her name is as wide as a person sees it.
+  Future<void> cinzel(WidgetTester tester) => tester.runAsync(() async {
+    final loader = FontLoader('Cinzel');
+    for (final face in ['Regular', 'Bold']) {
+      loader.addFont(rootBundle.load('assets/fonts/Cinzel-$face.ttf'));
+    }
+    await loader.load();
+  });
+
+  final portrait = find.descendant(
+    of: find.byType(ChatPanel),
+    matching: find.byWidgetPredicate(
+      (widget) => widget is MoneypennyAvatar && widget.size == 40,
+    ),
+  );
+
+  for (final (width, shows, button) in [
+    (360.0, false, false),
+    (385.0, true, false),
+    (400.0, true, false),
+    (420.0, true, true),
+    (480.0, true, true),
+  ]) {
+    testWidgets('her name is whole at $width px, beside the page and floating, '
+        '${shows ? 'with' : 'without'} her portrait, and New conversation is '
+        '${button ? 'a button' : 'in the menu'}', (tester) async {
+      await cinzel(tester);
+      await atSize(tester, const Size(1400, 900));
+      final channel = FakeChannel();
+      final board = signedIn(channel);
+      addTearDown(board.dispose);
+      final chat = await signIn(tester, board, channel);
+      Future<void> expectHeader(String where) async {
         expect(tester.getSize(find.byType(ChatPanel)).width, width);
-        expectWhole(tester, 'beside the page at $width px');
-        chat.toggleFloating();
-        chat.setFloat(ChatFloat(width: width, height: 600), save: false);
+        expectWhole(tester, where);
+        expect(portrait, shows ? findsOneWidget : findsNothing);
+        expect(
+          find.byTooltip('New conversation'),
+          button ? findsOneWidget : findsNothing,
+        );
+        await tester.tap(find.byTooltip('Moneypenny menu'));
         await tester.pumpAndSettle();
-        expect(chat.layout, ChatLayout.floating);
-        expect(tester.getSize(find.byType(ChatPanel)).width, width);
-        expectWhole(tester, 'floating at $width px');
-      },
-    );
+        expect(
+          find.text('New conversation'),
+          button ? findsNothing : findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+      }
+
+      chat.resize(width);
+      chat.open(focus: false);
+      await tester.pumpAndSettle();
+      await expectHeader('beside the page at $width px');
+      chat.toggleFloating();
+      chat.setFloat(ChatFloat(width: width, height: 600), save: false);
+      await tester.pumpAndSettle();
+      expect(chat.layout, ChatLayout.floating);
+      await expectHeader('floating at $width px');
+    });
   }
 
+  testWidgets('on a phone New conversation stays a button, beside her whole '
+      'name', (tester) async {
+    await cinzel(tester);
+    await atSize(tester, const Size(390, 844));
+    final channel = FakeChannel();
+    final board = signedIn(channel);
+    addTearDown(board.dispose);
+    final chat = await signIn(tester, board, channel);
+    chat.open(focus: false);
+    await tester.pumpAndSettle();
+    expectWhole(tester, 'on a phone');
+    expect(find.byTooltip('New conversation'), findsOneWidget);
+    expect(find.byTooltip('Close Moneypenny (Ctrl+Alt+I)'), findsOneWidget);
+  });
+
   testWidgets('docking and floating are the first entries of her menu, with '
-      'the other entries below a divider; New conversation joins them below '
-      '400 px', (tester) async {
+      'the other entries below a divider; New conversation joins them in a '
+      'narrow panel', (tester) async {
     await atSize(tester, const Size(1400, 900));
     final channel = FakeChannel();
     final board = signedIn(channel);
