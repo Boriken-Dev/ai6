@@ -116,15 +116,19 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   a live connection or can show a secret or a one-time code (Secrets, System settings, API keys,
   pairing and link codes, provider forms); leaving it disposes what was typed or revealed. A kept page
   out of sight is not rebuilt (`PageSection`). A page with no rail entry (new Mission, profile, her own
-  agent) is drawn in the section of the rail page that was open (`host`).
+  agent) is an unlisted section (`AppSection(listed: false)`): no entry is selected while it shows.
+- Messages are caney notices: `OoNotice.of(context).show|error(...)` (`lib/shell/oo_notices.dart`); never a
+  `SnackBar`. A notice shown after an `await` goes to the queue of the window where it began, the main
+  one when that has closed. The search is caney's `showCommandPalette` over our ranking
+  (`lib/shell/oo_search.dart`); Ctrl+K is a `ShortcutTable` chord (`ooShortcuts`).
 - Moneypenny's chat is the frame's right panel (`ShellPanel`, `keep: false`: a closed chat is not built
   and holds no prompt or code), `atStart` when docked left. `MoneypennyChat` stays the one record of where
   she is (`[oo.chat]`, per person, after sign-in); the frame's `ShellLayout` has no store and is only
   mirrored from it by `ChatFrameBridge` (`lib/assistant/chat_frame.dart`), which also draws the floating chat
   and the note that she is in her own window, and calls `layout.reset()` for another chat. A value the person
   sets before their record arrives is not replaced by it (`MoneypennyChat.restore`). Her own window is ours
-  (`chatWindowOpener`), not the frame's: the frame's window button is switched off for the whole frame
-  (`FramedWindows`). `[oo.chat] width_step` no longer moves the frame's drag handle (caney steps by 16).
+  (`chatWindowOpener`), not the frame's: the panel is `windowed: false`. `[oo.chat] width_step` is the
+  frame's `dividerStep`.
 - The Windows runner starts `FlutterEngine` without a `FlutterViewController` host. `WindowManager` owns all native views, so do not reintroduce the legacy blank host window alongside the Dart-created windows.
 - The live terminal uses Guatiao's Dart wire receiver. A browser with X25519
   shares its Noise link with Moneypenny through `BrowserLinks`; the plain
