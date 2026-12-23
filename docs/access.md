@@ -1075,12 +1075,14 @@ own rights.
 Universal Exports counts every password or key try before an Authenticator is asked, with the
 `coqui-access-kit` throttle. A try is counted against its client address (and, for IPv6, its /48
 network), against the account from everywhere, and against the address at that account. A try past
-a count is refused with `429 Too Many Requests` and a `Retry-After` (the window, 15 minutes by
-default; the kit does not say sooner), even if its secret is right, and an account's failures from
+a count is refused with `429 Too Many Requests` and a `Retry-After`, even if its secret is right, and an account's failures from
 anywhere make each try at it slower (`slow_after`, `slow`, `slow_most`). A try that signs somebody in
 is taken back, and so is one nobody could judge (the directory, a provider or the Registry did not
 answer, or the waiting sign-in it was counted at is gone): an outage uses up nobody's tries. A person
-held off is told how long to wait, the same whether the name exists or not. A method the sign-in policy
+held off is told how long to wait, the same whether the name exists or not: when the limit clears
+where it is their own doing (their address, their own device, an account held off for how it was
+tried), and the whole window (15 minutes by default) after a count that holds other people's tries
+(the account from everywhere, a network, the unknown), so a time never shows when others tried. A method the sign-in policy
 does not offer from here is refused before it is counted. The `[login]` table holds the counts
 (`window`, `per_account`, `per_network`, `per_account_all`, `per_device`, `per_unknown`, `slow_after`,
 `slow`, `slow_most`, `refusal`, `per_person`, `per_person_day`, `day`, `held_most`, `records_most`,
@@ -1106,8 +1108,10 @@ account nothing.
 **An administrator's unlock.** `POST /v1/user/accounts/{name}/unlock` (`account.manage` at
 `config:accounts`, audited as `account.unlock`; `ai6ctl accounts unlock NAME`; the Unlock button on the
 account in Outer Office) forgets what was counted against the account from everywhere and against its
-person's later steps, at every gateway that shares the Registry. What one address counted at the account
-stays and ends with the window.
+person's later steps, at every gateway that shares the Registry (`Throttle::clear_account` and
+`clear_person`). If the counts could not be cleared the answer is `503` ("the counts were not cleared"), and the
+audit record `account.unlock.failed` follows `account.unlock`. What one address or one device counted at the
+account stays and ends with the window.
 
 **What a flood costs the Registry.** A try that is refused writes nothing. A try that is let through
 writes up to three documents (its address, its /48 network, the account from everywhere), and settling a
