@@ -116,6 +116,8 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   it again. `OoPage.keep` is `true` only for a page that polls nothing, reads nothing that goes stale and
   can hold no secret: the brief of a new Mission. Kept out of sight, it is not rebuilt (`PageSection`). A page with no rail entry (new Mission, profile, her own
   agent) is an unlisted section (`AppSection(listed: false)`): no entry is selected while it shows.
+- The address is the route after `#`. The engine keeps it only for a page of one view, so where the
+  windows are views (Chrome, Edge, Firefox) the app does (`lib/routes/address_bar.dart`), written the same.
 - Messages are caney notices: `OoNotice.of(context).show|error(...)` (`lib/shell/oo_notices.dart`); never a
   `SnackBar`. A notice shown after an `await` goes to the queue of the window where it began, the main
   one when that has closed. The search is caney's `showCommandPalette` over our ranking
