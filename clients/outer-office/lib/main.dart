@@ -8057,11 +8057,31 @@ class _AccessGate extends StatefulWidget {
 
 class _AccessGateState extends State<_AccessGate> {
   MoneypennyChat? _chat;
+  bool _signedIn = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _signedIn = widget.board.accessToken != null;
+    widget.board.addListener(_closeDialogsAtSignOut);
+  }
 
   @override
   void dispose() {
+    widget.board.removeListener(_closeDialogsAtSignOut);
     _drop();
     super.dispose();
+  }
+
+  /// A dialog of the person who signed out goes with the sign-in, and with it a secret it showed.
+  void _closeDialogsAtSignOut() {
+    final signedIn = widget.board.accessToken != null;
+    if (_signedIn && !signedIn) {
+      widget.router.navigatorKey?.currentState?.popUntil(
+        (route) => route.settings is Page,
+      );
+    }
+    _signedIn = signedIn;
   }
 
   /// The conversation with Moneypenny for the signed-in token: made once the profile says this

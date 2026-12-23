@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../held/held_briefs_page.dart' show revealInvisible;
@@ -135,7 +136,6 @@ class _TasksPageState extends State<TasksPage> {
 
   /// What the last Confirm of a card answered, by proposal ID.
   final _notes = <String, String>{};
-  final _secrets = <String, String>{};
   final _busy = <String>{};
 
   MissionBoard get board => widget.board;
@@ -234,9 +234,6 @@ class _TasksPageState extends State<TasksPage> {
                   ? 'Confirmed: done.'
                   : 'Confirmed: ${answer.result ?? 'nothing was applied.'}',
             );
-            if (answer.secret case final secret?) {
-              _secrets[proposal.id] = secret;
-            }
           case ConfirmStatus.failed:
             _notes[proposal.id] = answer.result ?? 'It could not be applied.';
         }
@@ -244,6 +241,15 @@ class _TasksPageState extends State<TasksPage> {
       if (answer.status == ConfirmStatus.done && !board.demo) {
         unawaited(_load());
         unawaited(board.refresh());
+      }
+      // Shown once, as Moneypenny's chat does: only this dialog holds it, and it goes with the
+      // dialog (Done, the page left, another address, a sign-out).
+      if (answer.secret case final secret? when mounted) {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (context) => _PasswordDialog(secret: secret),
+        );
       }
     } on Object catch (error) {
       if (mounted) _say(error.toString().replaceFirst('Bad state: ', ''));
@@ -360,7 +366,6 @@ class _TasksPageState extends State<TasksPage> {
               proposal: proposal,
               origin: _originOf(proposal),
               note: _notes[proposal.id],
-              secret: _secrets[proposal.id],
               busy: _busy.contains(proposal.id),
               onConfirm: () => _confirm(proposal),
               onCancel: () => _cancel(proposal),
@@ -429,7 +434,6 @@ class AssistantProposalCard extends StatefulWidget {
     required this.onCancel,
     this.origin = '',
     this.note,
-    this.secret,
     this.busy = false,
     super.key,
   });
@@ -445,7 +449,6 @@ class AssistantProposalCard extends StatefulWidget {
   final String? note;
 
   /// A new password the change made, shown once.
-  final String? secret;
   final bool busy;
 
   @override
@@ -472,7 +475,6 @@ class _AssistantProposalCardState extends State<AssistantProposalCard> {
     final onConfirm = widget.onConfirm;
     final onCancel = widget.onCancel;
     final note = widget.note;
-    final secret = widget.secret;
     final busy = widget.busy;
     final tokens = OoTokens.of(context);
     final theme = Theme.of(context).textTheme;
@@ -592,11 +594,6 @@ class _AssistantProposalCardState extends State<AssistantProposalCard> {
                   style: theme.bodyMedium?.copyWith(color: tokens.warning),
                 ),
               ),
-            if (secret != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: SelectableText('New password, shown once: $secret'),
-              ),
             const SizedBox(height: 12),
             Wrap(
               spacing: 8,
@@ -620,4 +617,37 @@ class _AssistantProposalCardState extends State<AssistantProposalCard> {
       ),
     );
   }
+}
+
+/// A password a Confirm set, shown once. Only this dialog holds it; closing it drops it.
+class _PasswordDialog extends StatelessWidget {
+  const _PasswordDialog({required this.secret});
+
+  final String secret;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('New password'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Shown once, only to you. Copy it now; it is not kept anywhere.',
+        ),
+        const SizedBox(height: 12),
+        SelectableText(secret),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Clipboard.setData(ClipboardData(text: secret)),
+        child: const Text('Copy'),
+      ),
+      FilledButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Done'),
+      ),
+    ],
+  );
 }

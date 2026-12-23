@@ -8,6 +8,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/attention_summary.dart';
 import 'package:outer_office/tasks/tasks_page.dart';
 
+import 'address_bar_test.dart' show FakeBar, keepAddress;
 import 'attention_fake.dart';
 import 'routes_test.dart' show locations;
 import 'shell_navigation.dart';
@@ -255,36 +256,81 @@ void main() {
     },
   );
 
-  testWidgets(
-    'a password a Confirm answered is gone once the page is left, and '
-    'coming back reads the tasks again',
-    (tester) async {
-      final semantics = tester.ensureSemantics();
-      final gateway = FakeTasksGateway()
-        ..confirmAnswer = {
-          'status': 'done',
-          'proposal': _proposal('p-1'),
-          'secret': 'new-password-xyz',
-        };
-      final board = tasksBoard(gateway);
-      addTearDown(board.dispose);
-      await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
-      await tester.tap(find.byKey(const ValueKey('proposal-confirm')));
-      await tester.pumpAndSettle();
+  Future<MissionBoard> confirmedWithPassword(WidgetTester tester) async {
+    final gateway = FakeTasksGateway()
+      ..confirmAnswer = {
+        'status': 'done',
+        'proposal': _proposal('p-1'),
+        'secret': 'new-password-xyz',
+      };
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+    await tester.tap(find.byKey(const ValueKey('proposal-confirm')));
+    await tester.pumpAndSettle();
+    return board;
+  }
 
-      await openPage(tester, 'Reports');
-      expect(find.byType(TasksPage, skipOffstage: false), findsNothing);
-      expectForgotten(tester, 'new-password-xyz');
-      int reads() => gateway.requests
-          .where((request) => request.url.path == '/v1/user/tasks')
-          .length;
-      final read = reads();
-      await openPage(tester, 'Tasks');
-      expect(reads(), greaterThan(read), reason: 'nothing old is shown');
-      expectForgotten(tester, 'new-password-xyz');
-      semantics.dispose();
-    },
-  );
+  testWidgets('a password a Confirm answered is shown once, in a dialog, and '
+      'Done forgets it', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await confirmedWithPassword(tester);
+    expect(find.text('New password'), findsOneWidget);
+    expect(find.text('new-password-xyz'), findsOneWidget);
+
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expectForgotten(tester, 'new-password-xyz');
+    expect(find.text('New password'), findsNothing);
+
+    await openPage(tester, 'Reports');
+    await openPage(tester, 'Tasks');
+    expectForgotten(tester, 'new-password-xyz');
+    semantics.dispose();
+  });
+
+  testWidgets('a password a Confirm answered is gone when somebody signs out', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final board = await confirmedWithPassword(tester);
+    expect(find.text('new-password-xyz'), findsOneWidget);
+
+    await board.logout();
+    await tester.pumpAndSettle();
+    expectForgotten(tester, 'new-password-xyz');
+    semantics.dispose();
+  });
+
+  testWidgets('a password a Confirm answered is gone when the address '
+      'changes', (tester) async {
+    final semantics = tester.ensureSemantics();
+    final bar = FakeBar('/tasks');
+    keepAddress(bar);
+    tester.view.physicalSize = const Size(1400, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final gateway = FakeTasksGateway()
+      ..confirmAnswer = {
+        'status': 'done',
+        'proposal': _proposal('p-1'),
+        'secret': 'new-password-xyz',
+      };
+    final board = tasksBoard(gateway);
+    addTearDown(board.dispose);
+    await tester.pumpWidget(
+      OuterOfficeApp(board: board, desktopWindows: false),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('proposal-confirm')));
+    await tester.pumpAndSettle();
+    expect(find.text('new-password-xyz'), findsOneWidget);
+
+    bar.type('/reports');
+    await tester.pumpAndSettle();
+    expectForgotten(tester, 'new-password-xyz');
+    semantics.dispose();
+  });
 
   testWidgets('Cancel sends DELETE and the card goes', (tester) async {
     final gateway = FakeTasksGateway();
