@@ -389,6 +389,14 @@ impl universal_exports::BrowserWebTransport
 pub fn universal_exports::BrowserWebTransport::local_addr(&self) -> core::net::socket_addr::SocketAddr
 impl core::ops::drop::Drop for universal_exports::BrowserWebTransport
 pub fn universal_exports::BrowserWebTransport::drop(&mut self)
+pub struct universal_exports::Checks
+pub universal_exports::Checks::kept: usize
+pub universal_exports::Checks::most: usize
+pub universal_exports::Checks::wait: core::time::Duration
+impl universal_exports::Checks
+pub fn universal_exports::Checks::from_table(&ai6::directorates::m::unex_limits::LoginTable) -> Self
+impl core::default::Default for universal_exports::Checks
+pub fn universal_exports::Checks::default() -> Self
 #[non_exhaustive] pub struct universal_exports::EffectiveCeiling
 pub universal_exports::EffectiveCeiling::ancestor: alloc::string::String
 pub universal_exports::EffectiveCeiling::bound: universal_exports::EffectiveBound
@@ -649,6 +657,7 @@ impl core::fmt::Debug for universal_exports::LiveSignIn
 pub fn universal_exports::LiveSignIn::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct universal_exports::LoginLimits
 pub universal_exports::LoginLimits::address_header: core::option::Option<http::header::name::HeaderName>
+pub universal_exports::LoginLimits::checks: universal_exports::Checks
 pub universal_exports::LoginLimits::device_lasts: core::time::Duration
 pub universal_exports::LoginLimits::enrol_fresh_seconds: core::time::Duration
 pub universal_exports::LoginLimits::max_pins: usize
