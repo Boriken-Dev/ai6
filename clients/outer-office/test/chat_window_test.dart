@@ -318,7 +318,8 @@ void main() {
     expect(names.where((name) => name.contains('chat_popout')), isEmpty);
     for (final dir in [lib, Directory('web')]) {
       for (final file in dir.listSync(recursive: true).whereType<File>()) {
-        if (file.path.endsWith('.png')) continue;
+        // Images and the module a web build writes are not text.
+        if (RegExp(r'\.(png|wasm)$').hasMatch(file.path)) continue;
         final text = file.readAsStringSync();
         expect(text.contains('oo_window'), isFalse, reason: file.path);
         expect(text.contains('BroadcastChannel'), isFalse, reason: file.path);
