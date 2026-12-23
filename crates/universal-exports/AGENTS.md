@@ -72,7 +72,12 @@ pub struct LoginLimits {
     pub pending_seconds: std::time::Duration,    // 300 s a sign-in waits for its next step, kept in whole seconds, never 0
     pub pending_tries: u32,                      // 5 tries at a waiting sign-in's next step, never 0
     pub enrol_fresh_seconds: std::time::Duration, // 300 s a sign-in may replace its person's factor without a code from it
+    pub checks: Checks,                          // password checks and hashes made at once in this process
 }
+/// Past `most` a check waits `wait`, then 503 `unavailable`, no try counted. `kept` places are never a stranger's (no device
+/// mark of the account, first step). One bound a `Gateway`; `set_login_limits` changes it live. The checks run on threads of
+/// its own, at most `most`, so what the C library keeps of a hash's memory is kept that many times.
+pub struct Checks { pub most: usize /* 8 */, pub wait: std::time::Duration /* 2 s */, pub kept: usize /* 2 */ }   // from_table(&LoginTable)
 impl LoginLimits {
     pub fn from_table(table: &ai6::LoginTable, per_address: Option<u32>) -> Self;
 }
