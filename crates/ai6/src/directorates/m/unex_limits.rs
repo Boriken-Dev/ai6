@@ -290,7 +290,7 @@ pub struct UnexGatewayLimits {
     #[map(default = UnexGatewayLimits::default().theater_grant_roots)]
     pub theater_grant_roots: Vec<String>,
     /// Attach tokens, connection tickets and socket opens one client address may try in a
-    /// `[login]` address window (an IPv6 address counts as its /64 network), at least 1. A try
+    /// minute (an IPv6 address counts as its /64 network), at least 1. A try
     /// past it is refused with a wait, whatever it names.
     #[schema(title = "Attach tries from one address")]
     #[map(default = UnexGatewayLimits::default().attach_tries)]

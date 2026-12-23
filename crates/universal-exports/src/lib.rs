@@ -1270,7 +1270,7 @@ impl Gateway {
     }
 
     /// Counts a try at an attach route against its address: refused, with a wait, past
-    /// `[unex.gateway] attach_tries` in an address window.
+    /// `[unex.gateway] attach_tries` in a minute.
     fn attach_try(
         &self,
         headers: &HeaderMap,
@@ -8577,9 +8577,11 @@ fn prune_expired(inner: &mut Inner) {
     }
 }
 
-/// The login limits with the tries one address may make at an attach route.
+/// The login limits with the tries one address may make at an attach route in a minute: every
+/// attach counts, a right one too, so they are not held against an address for a sign-in's window.
 fn attach_limits(limits: &LoginLimits, tries: u64) -> LoginLimits {
     let mut attach = limits.clone();
+    attach.tries.window_s = throttle::ASKED_WINDOW_S;
     attach.tries.per_address = u32::try_from(tries).unwrap_or(u32::MAX).max(1);
     attach
 }
@@ -9920,6 +9922,9 @@ mod tests {
         assert_eq!(login.name_bytes, 64);
         assert_eq!(login.forget_every, 256);
         assert_eq!(login.tries.window_s, 900);
+        // An attach counts whatever comes of it, so an address gets its tries back in a minute.
+        let attach = attach_limits(&login, 60);
+        assert_eq!((attach.tries.per_address, attach.tries.window_s), (60, 60));
     }
 
     #[tokio::test]

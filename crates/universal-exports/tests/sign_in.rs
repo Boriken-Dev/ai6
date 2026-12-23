@@ -39,6 +39,8 @@ struct Counts {
     asked: Mutex<Vec<String>>,
     /// Codes the second-factor stand-in was asked to check.
     codes: AtomicUsize,
+    /// Whether the password provider fails, as one that cannot be reached does.
+    down: std::sync::atomic::AtomicBool,
     /// Passkey answers the gateway took to the passkey provider: counted by the test as it
     /// posts one the gateway did not refuse before asking.
     passkeys: AtomicUsize,
@@ -92,6 +94,9 @@ impl Authenticator for Stand {
     fn authenticate(&self, attempt: Attempt) -> Result<Verdict, ProviderError> {
         self.counts.passwords.fetch_add(1, Ordering::SeqCst);
         self.counts.asked.lock().unwrap().push(self.id.to_owned());
+        if self.counts.down.load(Ordering::SeqCst) {
+            return Err(ProviderError::internal("the directory cannot be reached"));
+        }
         Ok(
             match (self.id, attempt.name.as_deref(), attempt.secret.as_deref()) {
                 ("ldap", ..) => Verdict::Unknown,
@@ -2064,6 +2069,48 @@ async fn only_a_chain_the_gateways_own_tls_proved_is_a_certificate() {
 }
 
 #[tokio::test]
+async fn people_behind_one_address_sign_in_without_using_up_its_tries() {
+    let h = serve(Some(two_step()), false, 3).await;
+    let office = Some("203.0.113.5");
+    let complete = async |code: &str| {
+        let (status, body) = password(&h, office, "alice", "pw", true).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+        let pending = body["pending"].as_str().unwrap().to_owned();
+        let offered = methods_pending(&h, office, &pending).await;
+        assert_eq!(offered["methods"], json!(["totp"]), "{offered}");
+        let step = json!({"pending": pending, "method": "totp", "secret": code});
+        login_as_browser(&h, office, &[], &step).await.0
+    };
+    // Twice what the address may fail, each asking what comes next and then presenting it.
+    for _ in 0..6 {
+        assert_eq!(complete("123456").await, StatusCode::CREATED);
+    }
+    // Wrong codes are its failures, as before.
+    for _ in 0..3 {
+        assert_eq!(complete("000000").await, StatusCode::UNAUTHORIZED);
+    }
+    let unknown = json!({"pending": "nobody-holds-this", "method": "totp", "secret": "123456"});
+    let (status, _) = login_as_browser(&h, office, &[], &unknown).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn a_provider_that_is_down_uses_up_nobodys_tries() {
+    let mut tight = limits(2);
+    tight.tries.per_account = 2;
+    tight.tries.per_account_all = 2;
+    let h = serve_with(None, false, tight).await;
+    h.counts.down.store(true, Ordering::SeqCst);
+    for _ in 0..5 {
+        let (status, _) = password(&h, None, "alice", "pw", true).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    h.counts.down.store(false, Ordering::SeqCst);
+    let (status, _) = password(&h, None, "alice", "pw", true).await;
+    assert_eq!(status, StatusCode::CREATED);
+}
+
+#[tokio::test]
 async fn a_sign_in_nobody_holds_costs_the_registry_nothing_and_its_address_a_try() {
     let h = serve(Some(two_step()), false, 3).await;
     let unknown = json!({"pending": "nobody-holds-this", "method": "totp", "secret": "123456"});
@@ -2313,7 +2360,7 @@ async fn enrolment_calls_are_counted_per_person_and_a_code_is_checked_for_its_sh
         false,
         {
             let mut limits = limits(50);
-            limits.tries.per_person = 3;
+            limits.tries.per_account = 3;
             limits
         },
         Some(second),

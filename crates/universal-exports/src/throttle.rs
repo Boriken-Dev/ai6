@@ -41,6 +41,12 @@ use crate::relay::{Relay, RelayError};
 /// sign-in routes read it, and it is never read as a session.
 pub(crate) const DEVICE_COOKIE: &str = "__Secure-ai6_device";
 
+/// The family of the requests that are no guesses: challenges asked for, factors begun.
+const ASKED: &str = "throttle-asked";
+
+/// The seconds over which requests that are no guesses are counted, attaches too.
+pub(crate) const ASKED_WINDOW_S: u64 = 60;
+
 /// The family of the generations of each person's device marks.
 const GENERATIONS: &str = "device-generation";
 
@@ -202,11 +208,8 @@ pub(crate) struct RelayTable {
 }
 
 impl RelayTable {
-    pub(crate) fn new(relay: Arc<Relay>, scope: Scope) -> Self {
-        Self {
-            relay,
-            family: scope.family(),
-        }
+    pub(crate) fn new(relay: Arc<Relay>, family: &'static str) -> Self {
+        Self { relay, family }
     }
 
     fn name(&self, key: &str) -> Result<String, SourceError> {
@@ -368,14 +371,14 @@ impl Counted {
     /// Settles by how the try ended: taken back when it succeeded or when what failed was the
     /// gateway's own (a server error, an unavailable store), and left a failure when it was
     /// refused.
-    pub(crate) fn settle<T>(
+    pub(crate) fn settle<T, E: Ended>(
         self,
-        result: &Result<T, crate::ApiError>,
-    ) -> impl std::future::Future<Output = ()> + Send + use<T> {
+        result: &Result<T, E>,
+    ) -> impl std::future::Future<Output = ()> + Send + use<T, E> {
         // Read now, so that the future borrows nothing of the result.
         let ended = match result {
             Ok(_) => Some(true),
-            Err(error) if error.status.is_server_error() => Some(false),
+            Err(error) if error.is_the_gateways_own() => Some(false),
             Err(_) => None,
         };
         async move {
@@ -388,17 +391,51 @@ impl Counted {
     }
 }
 
+/// How a request that was counted as a try ended without an answer.
+pub(crate) trait Ended {
+    /// Whether the gateway, a provider or the Registry failed, so that nothing was judged.
+    fn is_the_gateways_own(&self) -> bool;
+}
+
+impl Ended for crate::ApiError {
+    fn is_the_gateways_own(&self) -> bool {
+        self.status.is_server_error()
+    }
+}
+
+impl Ended for crate::access_admin::AdminError {
+    fn is_the_gateways_own(&self) -> bool {
+        matches!(self, Self::Api(error) if error.is_the_gateways_own())
+    }
+}
+
 /// Whose try it is, owned so that it can be counted on a blocking thread.
 enum Who {
     Account(String),
     /// A try that names no account: counted by its address alone.
     Address,
-    Passkey,
+}
+
+/// A throttle by `limits`, its records shared as `family` through the Registry `relay` reaches.
+fn kept(limits: ThrottleLimits, family: &'static str, relay: Option<&Arc<Relay>>) -> Throttle {
+    let mut throttle = Throttle::new(limits);
+    if let Some(key) = relay.and_then(|relay| relay.subkey(NAMES_LABEL)) {
+        match Throttle::new(limits).keyed(&key) {
+            Ok(keyed) => throttle = keyed,
+            Err(error) => tracing::warn!("the sign-in counts keep names unkeyed: {error}"),
+        }
+    }
+    match relay {
+        Some(relay) => throttle.shared(Arc::new(RelayTable::new(Arc::clone(relay), family))),
+        None => throttle,
+    }
 }
 
 /// The counts of one budget, and the rules for reading an address and a device mark with them.
 pub(crate) struct SignInThrottle {
     throttle: Arc<Throttle>,
+    /// Requests that are no guesses (see [`asked`](Self::asked)).
+    asks: Arc<Throttle>,
     forwarding: Forwarding,
     name_bytes: usize,
     limits: ThrottleLimits,
@@ -409,26 +446,19 @@ pub(crate) struct SignInThrottle {
 impl SignInThrottle {
     /// The counts of `scope`, shared through the Registry `relay` reaches when it holds a key.
     pub(crate) fn new(limits: &LoginLimits, scope: Scope, relay: Option<Arc<Relay>>) -> Self {
-        let mut throttle = Throttle::new(limits.tries);
-        let mut registry_wait = None;
-        if let Some(key) = relay.as_ref().and_then(|relay| relay.subkey(NAMES_LABEL)) {
-            match Throttle::new(limits.tries).keyed(&key) {
-                Ok(keyed) => {
-                    throttle = keyed;
-                }
-                Err(error) => tracing::warn!("the sign-in counts keep names unkeyed: {error}"),
-            }
-        }
-        if let Some(relay) = &relay {
-            registry_wait = Some(relay.limits().relay.registry_wait.0);
-            let shared = Arc::new(RelayTable::new(Arc::clone(relay), scope));
-            throttle = throttle.shared(shared);
-        }
+        let throttle = kept(limits.tries, scope.family(), relay.as_ref());
+        let mut asked = limits.tries;
+        asked.window_s = ASKED_WINDOW_S;
+        let asks = kept(asked, ASKED, relay.as_ref());
+        let registry_wait = relay
+            .as_ref()
+            .map(|relay| relay.limits().relay.registry_wait.0);
         let marks = (scope == Scope::Login)
             .then(|| Marks::new(limits, relay))
             .flatten();
         Self {
             throttle: Arc::new(throttle),
+            asks: Arc::new(asks),
             forwarding: Forwarding::new(limits),
             name_bytes: limits.name_bytes,
             limits: limits.tries,
@@ -505,7 +535,7 @@ impl SignInThrottle {
         who: Who,
     ) -> Result<Counted, Duration> {
         let throttle = Arc::clone(&self.throttle);
-        let work = tokio::task::spawn_blocking(move || {
+        self.counted_by(&self.throttle, move || {
             let mut origin = Origin::new(address);
             if let Some(device) = &device {
                 origin = origin.device(device);
@@ -513,26 +543,42 @@ impl SignInThrottle {
             let subject = match &who {
                 Who::Account(name) => Subject::Account(name),
                 Who::Address => Subject::Certificate,
-                Who::Passkey => Subject::Passkey,
             };
             throttle.begin(origin, subject)
-        });
+        })
+        .await
+    }
+
+    /// Runs `work`, which counts a try on `throttle`, on a blocking thread and for at most
+    /// `registry_wait`.
+    async fn counted_by(
+        &self,
+        throttle: &Arc<Throttle>,
+        work: impl FnOnce() -> Result<Attempt, Refused> + Send + 'static,
+    ) -> Result<Counted, Duration> {
+        let throttle = Arc::clone(throttle);
+        let mut work = tokio::task::spawn_blocking(work);
         let done = match self.registry_wait {
-            Some(wait) => tokio::time::timeout(wait, work).await.ok(),
-            None => Some(work.await),
+            Some(wait) => tokio::time::timeout(wait, &mut work).await.ok(),
+            None => Some((&mut work).await),
         };
         match done {
-            Some(Ok(Ok(attempt))) => Ok(Counted {
-                attempt,
-                throttle: Arc::clone(&self.throttle),
-            }),
+            Some(Ok(Ok(attempt))) => Ok(Counted { attempt, throttle }),
             Some(Ok(Err(refused))) => {
                 tokio::time::sleep(refused.answer_in).await;
                 tracing::debug!(limit = ?refused.limit, "a sign-in try was held off");
                 Err(self.told(Some(&refused)))
             }
-            _ => {
+            Some(Err(_)) => Err(self.told(None)),
+            None => {
                 tracing::warn!("a sign-in try was refused: the counts did not answer in time");
+                // The count may still be written once the Registry answers. Nobody judged the
+                // try, so it is taken back then.
+                tokio::spawn(async move {
+                    if let Ok(Ok(attempt)) = work.await {
+                        Counted { attempt, throttle }.not_judged().await;
+                    }
+                });
                 Err(self.told(None))
             }
         }
@@ -568,56 +614,54 @@ impl SignInThrottle {
     pub(crate) async fn step(&self, person: &str) -> Result<Counted, Duration> {
         let throttle = Arc::clone(&self.throttle);
         let person = person.to_owned();
-        let work = tokio::task::spawn_blocking(move || throttle.begin_step(&person));
-        let done = match self.registry_wait {
-            Some(wait) => tokio::time::timeout(wait, work).await.ok(),
-            None => Some(work.await),
-        };
-        match done {
-            Some(Ok(Ok(attempt))) => Ok(Counted {
-                attempt,
-                throttle: Arc::clone(&self.throttle),
-            }),
-            Some(Ok(Err(refused))) => {
-                tokio::time::sleep(refused.answer_in).await;
-                Err(self.told(Some(&refused)))
-            }
-            _ => {
-                tracing::warn!("a sign-in step was refused: the counts did not answer in time");
-                Err(self.told(None))
-            }
-        }
+        self.counted_by(&self.throttle, move || throttle.begin_step(&person))
+            .await
     }
 
-    /// Counts a try that names no account against its address, and leaves it a failure: what a
-    /// route that is only probed (a pending sign-in named at random, a challenge asked for) costs.
+    /// Counts a request that names a sign-in by a secret (a waiting sign-in's token, a passkey's
+    /// answer) against its address. The caller settles it: naming one that stands is no failure,
+    /// so many people behind one address sign in without using up its tries.
+    ///
+    /// # Errors
+    ///
+    /// How long to tell the person to wait.
+    pub(crate) async fn probe(&self, source: IpAddr) -> Result<Counted, Duration> {
+        self.begin(Self::known(source), None, Who::Address).await
+    }
+
+    /// [`probe`](Self::probe) for a request that was refused already, which stays a failure.
     /// `Some(wait)` when it is one too many.
     pub(crate) async fn counted_address(&self, source: IpAddr) -> Option<Duration> {
-        match self.begin(Self::known(source), None, Who::Address).await {
-            Ok(_) => None,
-            Err(wait) => Some(wait),
-        }
+        self.probe(source).await.err()
     }
 
-    /// [`counted_address`](Self::counted_address) for a passkey challenge, whose budget is a
-    /// method of its own.
-    pub(crate) async fn counted_passkey(&self, source: IpAddr) -> Option<Duration> {
-        match self.begin(Self::known(source), None, Who::Passkey).await {
-            Ok(_) => None,
-            Err(wait) => Some(wait),
-        }
+    /// Counts a request that is no guess and that nobody judges, but makes the gateway store
+    /// something: a passkey challenge (no `person` yet), or a factor or passkey a signed-in
+    /// `person` begins to set up. As many a minute as may fail in a window; the count stands
+    /// whatever comes of it. `Some(wait)` when it is one too many.
+    pub(crate) async fn asked(&self, source: IpAddr, person: Option<&str>) -> Option<Duration> {
+        let throttle = Arc::clone(&self.asks);
+        let address = Self::known(source);
+        let person = person.map(str::to_owned);
+        self.counted_by(&self.asks, move || {
+            let subject = person.as_deref().map_or(Subject::Passkey, Subject::Account);
+            throttle.begin(Origin::new(address), subject)
+        })
+        .await
+        .err()
+        .map(|wait| wait.min(Duration::from_secs(ASKED_WINDOW_S)))
     }
 
-    /// Counts a try from `source` at the account `name` that nobody settles (the account is a
-    /// signed-in person's own, asking to set up a factor): it stays a failure.
-    pub(crate) async fn counted(&self, source: IpAddr, name: &str) -> Option<Duration> {
-        match self.password(source, name, None).await {
-            Ok(counted) => {
-                tokio::time::sleep(counted.wait()).await;
-                None
-            }
-            Err(wait) => Some(wait),
-        }
+    /// Counts a try from `source` at a signed-in person's own account (a factor set up, a passkey
+    /// changed), to be settled by how the request ends.
+    ///
+    /// # Errors
+    ///
+    /// How long to tell the person to wait.
+    pub(crate) async fn own(&self, source: IpAddr, person: &str) -> Result<Counted, Duration> {
+        let counted = self.password(source, person, None).await?;
+        tokio::time::sleep(counted.wait()).await;
+        Ok(counted)
     }
 
     /// Counts a try at a later step of `person`'s sign-in that nobody settles.
@@ -774,7 +818,7 @@ impl Marks {
         let read = relay
             .within_wait(move |relay| {
                 let name = relay.doc_name(GENERATIONS, &[&person])?;
-                Ok(relay.doc_get(GENERATIONS, &name)?)
+                relay.doc_get(GENERATIONS, &name)
             })
             .await;
         match read {

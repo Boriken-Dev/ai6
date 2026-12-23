@@ -6841,6 +6841,7 @@ async fn ha_login_a_registry_that_hangs_refuses_within_the_wait() {
     limits.relay.registry_wait = ai6::Seconds(Duration::from_millis(300));
     for pair in pairs(limits).await {
         let name = pair.backing.name();
+        limit_tries(&pair, 1, 1);
         *crate::relay::locked(&pair.a.relay().writes_stall) = Duration::from_secs(4);
         let started = Instant::now();
         let (status, wait) = try_login(&pair.a, "ana").await;
@@ -6852,6 +6853,19 @@ async fn ha_login_a_registry_that_hangs_refuses_within_the_wait() {
             started.elapsed()
         );
         *crate::relay::locked(&pair.a.relay().writes_stall) = Duration::ZERO;
+        // The count was written once the Registry answered. Nobody judged the try, so it is taken
+        // back, and the one try there is is still the person's.
+        let within = |started: Instant| started.elapsed() < Duration::from_secs(30);
+        while names_in(&pair, "throttle-login").is_empty() {
+            assert!(within(started), "{name}: the count never came");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        while try_login(&pair.b, "ana").await.0 != 401 {
+            assert!(
+                within(started),
+                "{name}: a try nobody judged stayed counted"
+            );
+        }
     }
 }
 
@@ -6995,11 +7009,33 @@ async fn ha_sweep_removes_lapsed_documents_and_those_that_do_not_open_in_every_f
                 })
                 .unwrap();
         }
+        // What an older gateway left: its counts, and the sign-ins that waited at it.
+        for (family, key, text) in [
+            ("login-tries", "a-count", "sealed or not".to_owned()),
+            (
+                "pending",
+                "lapsed",
+                format!(r#"{{"person":"p","expires":{}}}"#, now - 100.0),
+            ),
+            (
+                "pending",
+                "waits",
+                format!(r#"{{"person":"p","expires":{}}}"#, now + 300.0),
+            ),
+        ] {
+            pair.registry
+                .factor_update(family, key, &mut |_| Ok(FactorChange::Put(text.clone())))
+                .unwrap();
+        }
+        // A gateway started later than those were written, as one of a deploy is.
+        let _later = node(pair.registry.clone(), &pair.limits, key_of(7)).await;
         let started = Instant::now();
         loop {
             let swept = ["station-proof", "liaison-carry", "liaison-link"]
                 .iter()
-                .all(|family| names_in(&pair, family) == ["standing"]);
+                .all(|family| names_in(&pair, family) == ["standing"])
+                && names_in(&pair, "login-tries").is_empty()
+                && names_in(&pair, "pending") == ["waits"];
             if swept {
                 break;
             }
@@ -7185,7 +7221,7 @@ async fn ha_two_right_steps_at_once_complete_a_waiting_sign_in_once() {
     };
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
-        for round in 0..5 {
+        for round in 0..50 {
             let (first, second) = (
                 pair.a.gateway.flow().ok().unwrap(),
                 pair.b.gateway.flow().ok().unwrap(),

@@ -40,6 +40,7 @@ use coqui_access_passkey::{
 use super::{Signed, address_of, bearer_steps, decided_for, no_store, person_by_id};
 use crate::access_admin::{AdminError, audit};
 use crate::factor_seal::FactorSealer;
+use crate::throttle::Counted;
 use crate::{
     AccessProviders, ApiError, Gateway, access_token_ttl, complete_login, require_login_origin,
     sign_in, sign_in_ttl, unix_timestamp, waiting,
@@ -268,13 +269,13 @@ async fn challenge_for(
         None => {
             // A method the policy does not offer from here costs the address nothing.
             listed(&id, &offered(&gateway, &providers, context).await?)?;
-            if let Some(wait) = gateway.login_guard().counted_passkey(source).await {
+            if let Some(wait) = gateway.login_guard().asked(source, None).await {
                 return Err(ApiError::too_many_attempts(wait));
             }
             None
         }
         Some(token) => {
-            if let Some(wait) = gateway.login_guard().counted_passkey(source).await {
+            if let Some(wait) = gateway.login_guard().asked(source, None).await {
                 return Err(ApiError::too_many_attempts(wait));
             }
             let waiting = waiting::find(&gateway, from_browser, token)
@@ -392,17 +393,22 @@ pub(crate) async fn first_step(
     let context = gateway.sign_in_context(purposes::SIGN_IN, headers, connection, sign_in::SERVICE);
     listed(&id, &offered(gateway, &providers, context.clone()).await?)?;
     let source = gateway.login_guard().source(headers, connection);
-    if let Some(wait) = gateway.login_guard().counted_address(source).await {
-        return Err(ApiError::too_many_attempts(wait));
-    }
-    let person = named_by(
+    let counted = gateway
+        .login_guard()
+        .probe(source)
+        .await
+        .map_err(ApiError::too_many_attempts)?;
+    let named = named_by(
         &providers,
         &passkeys,
         request.challenge.clone(),
         request.secret.clone(),
         source,
     )
-    .await?;
+    .await;
+    // A right passkey is no failure, whatever the policy still asks for after it.
+    counted.settle(&named).await;
+    let person = named?;
     let factors = vec![sign_in::step(methods::PASSKEY, Some(&id), &person)?];
     let decision = gateway
         .decide_sign_in(
@@ -435,12 +441,12 @@ pub(crate) async fn first_step(
 }
 
 /// The signed-in person whom the policy still lets sign in as they did, with the provider, and
-/// the address that pays one try for this request.
+/// the count of this request, which the caller settles by how it ends.
 async fn registering(
     gateway: &Gateway,
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: &HeaderMap,
-) -> Result<(Signed, Arc<Passkeys>), AdminError> {
+) -> Result<(Signed, Arc<Passkeys>, IpAddr, Counted), AdminError> {
     let address = address_of(connection);
     let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
     let (_, passkeys) = passkeys_of(&providers)?;
@@ -470,14 +476,12 @@ async fn registering(
         )));
     }
     let source = gateway.login_guard().source(headers, address);
-    if let Some(wait) = gateway
+    let counted = gateway
         .login_guard()
-        .counted(source, &signed.person.id)
+        .own(source, &signed.person.id)
         .await
-    {
-        return Err(AdminError::Api(ApiError::too_many_attempts(wait)));
-    }
-    Ok((signed, passkeys))
+        .map_err(ApiError::too_many_attempts)?;
+    Ok((signed, passkeys, source, counted))
 }
 
 async fn put(passkeys: Arc<Passkeys>, put: AccountPut) -> Result<Option<String>, ProviderError> {
@@ -600,23 +604,32 @@ pub(crate) async fn begin(
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Result<Response, AdminError> {
-    let (signed, passkeys) = registering(&gateway, connection, &headers).await?;
+    let (signed, passkeys, source, counted) = registering(&gateway, connection, &headers).await?;
     let person = signed.person;
-    let begun = AccountPut {
-        name: person.id.clone(),
-        display_name: Some(
-            person
-                .display_name
-                .clone()
-                .unwrap_or_else(|| person.name.clone()),
-        ),
-        ..AccountPut::default()
-    };
-    let options = put(passkeys, begun)
-        .await
-        .map_err(|error| refusal(&error))?
-        .ok_or(AdminError::Api(ApiError::internal()))?;
-    Ok(no_store(Json(PasskeyBegun { options }).into_response()))
+    let done: Result<Response, AdminError> = async {
+        // What is begun is kept until it ends, so beginning is counted however it goes.
+        if let Some(wait) = gateway.login_guard().asked(source, Some(&person.id)).await {
+            return Err(ApiError::too_many_attempts(wait).into());
+        }
+        let begun = AccountPut {
+            name: person.id.clone(),
+            display_name: Some(
+                person
+                    .display_name
+                    .clone()
+                    .unwrap_or_else(|| person.name.clone()),
+            ),
+            ..AccountPut::default()
+        };
+        let options = put(passkeys, begun)
+            .await
+            .map_err(|error| refusal(&error))?
+            .ok_or(AdminError::Api(ApiError::internal()))?;
+        Ok(no_store(Json(PasskeyBegun { options }).into_response()))
+    }
+    .await;
+    counted.settle(&done).await;
+    done
 }
 
 /// `POST /v1/user/passkeys/finish`: the browser's answer to what `begin` gave. Audited
@@ -627,27 +640,32 @@ pub(crate) async fn finish(
     headers: HeaderMap,
     Json(finish): Json<PasskeyFinish>,
 ) -> Result<Response, AdminError> {
-    let (signed, passkeys) = registering(&gateway, connection, &headers).await?;
+    let (signed, passkeys, _, counted) = registering(&gateway, connection, &headers).await?;
     let person = signed.person;
-    audit(
-        &gateway,
-        &person,
-        "passkey.registered",
-        None,
-        CONFIG_ACCOUNTS,
-        &person.id,
-    )
-    .await?;
-    let confirmed = AccountPut {
-        name: person.id.clone(),
-        secret: Some(finish.answer),
-        display_name: finish.label,
-        ..AccountPut::default()
-    };
-    put(passkeys.clone(), confirmed)
-        .await
-        .map_err(|error| refusal(&error))?;
-    Ok(listing(passkeys, person, true).await?)
+    let done: Result<Response, AdminError> = async {
+        audit(
+            &gateway,
+            &person,
+            "passkey.registered",
+            None,
+            CONFIG_ACCOUNTS,
+            &person.id,
+        )
+        .await?;
+        let confirmed = AccountPut {
+            name: person.id.clone(),
+            secret: Some(finish.answer),
+            display_name: finish.label,
+            ..AccountPut::default()
+        };
+        put(passkeys.clone(), confirmed)
+            .await
+            .map_err(|error| refusal(&error))?;
+        Ok(listing(passkeys, person, true).await?)
+    }
+    .await;
+    counted.settle(&done).await;
+    done
 }
 
 /// `PATCH /v1/user/passkeys/{id}`: what the person calls one of their passkeys.
@@ -659,19 +677,24 @@ pub(crate) async fn relabel(
     Json(change): Json<PasskeyLabel>,
 ) -> Result<Response, AdminError> {
     passkey_id(&id)?;
-    let (signed, passkeys) = registering(&gateway, connection, &headers).await?;
+    let (signed, passkeys, _, counted) = registering(&gateway, connection, &headers).await?;
     let person = signed.person;
-    owned(passkeys.clone(), person.clone(), &id).await?;
-    let changed = AccountPut {
-        name: person.id.clone(),
-        secret: Some(format!("label:{id}")),
-        display_name: Some(change.label),
-        ..AccountPut::default()
-    };
-    put(passkeys.clone(), changed)
-        .await
-        .map_err(|error| refusal(&error))?;
-    Ok(listing(passkeys, person, true).await?)
+    let done: Result<Response, AdminError> = async {
+        owned(passkeys.clone(), person.clone(), &id).await?;
+        let changed = AccountPut {
+            name: person.id.clone(),
+            secret: Some(format!("label:{id}")),
+            display_name: Some(change.label),
+            ..AccountPut::default()
+        };
+        put(passkeys.clone(), changed)
+            .await
+            .map_err(|error| refusal(&error))?;
+        Ok(listing(passkeys, person, true).await?)
+    }
+    .await;
+    counted.settle(&done).await;
+    done
 }
 
 /// `DELETE /v1/user/passkeys/{id}`: takes one of the person's passkeys away. Audited
@@ -683,25 +706,30 @@ pub(crate) async fn remove(
     Path(id): Path<String>,
 ) -> Result<Response, AdminError> {
     passkey_id(&id)?;
-    let (signed, passkeys) = registering(&gateway, connection, &headers).await?;
+    let (signed, passkeys, _, counted) = registering(&gateway, connection, &headers).await?;
     let person = signed.person;
-    owned(passkeys.clone(), person.clone(), &id).await?;
-    audit(
-        &gateway,
-        &person,
-        "passkey.removed",
-        None,
-        CONFIG_ACCOUNTS,
-        &person.id,
-    )
-    .await?;
-    let removed = AccountPut {
-        name: person.id.clone(),
-        secret: Some(format!("remove:{id}")),
-        ..AccountPut::default()
-    };
-    put(passkeys.clone(), removed)
-        .await
-        .map_err(|error| refusal(&error))?;
-    Ok(listing(passkeys, person, true).await?)
+    let done: Result<Response, AdminError> = async {
+        owned(passkeys.clone(), person.clone(), &id).await?;
+        audit(
+            &gateway,
+            &person,
+            "passkey.removed",
+            None,
+            CONFIG_ACCOUNTS,
+            &person.id,
+        )
+        .await?;
+        let removed = AccountPut {
+            name: person.id.clone(),
+            secret: Some(format!("remove:{id}")),
+            ..AccountPut::default()
+        };
+        put(passkeys.clone(), removed)
+            .await
+            .map_err(|error| refusal(&error))?;
+        Ok(listing(passkeys, person, true).await?)
+    }
+    .await;
+    counted.settle(&done).await;
+    done
 }

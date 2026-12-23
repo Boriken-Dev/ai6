@@ -223,10 +223,11 @@ can be configured alongside the proxy identity or used on its own. Browser
 `/v1/auth/login` requests must pass through the configured same-origin HTTPS proxy;
 the native desktop client can reach the loopback listener without an Origin header.
 Password and key tries are limited: before an Authenticator is asked, a try is counted against
-the client address and against the account name, and one past either count is refused with
-`429` and a `Retry-After`, whether or not its secret is right. The defaults are 5 a minute
-per address and 10 in ten minutes per name; the `unex` record's `login_tries_per_address`,
-`login_tries_per_name` and `client_address_header` change them. Behind the reverse proxy
+the client address, against the account name from everywhere and against that address at that
+name, and one past a count is refused with `429` and a `Retry-After`, whether or not its secret
+is right. A try that signs somebody in is taken back. By default an address may fail 10 times in 15
+minutes, 5 of them at one name, and a name 100 times from everywhere; the `unex` record's
+`login_tries_per_address`, `client_address_header` and `[login]` table change them. Behind the reverse proxy
 every connection comes from the proxy, so name the header it fills with the client address
 (`x-forwarded-for` or `x-real-ip`) or every client shares one count.
 Successful login returns a short-lived user bearer token. Password secrets are

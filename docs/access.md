@@ -1098,7 +1098,13 @@ network), against the account from everywhere, and against the address at that a
 a count is refused with `429 Too Many Requests` and a `Retry-After`, even if its secret is right, and an account's failures from
 anywhere make each try at it slower (`slow_after`, `slow`, `slow_most`). A try that signs somebody in
 is taken back, and so is one nobody could judge (the directory, a provider or the Registry did not
-answer, or the waiting sign-in it was counted at is gone): an outage uses up nobody's tries. A person
+answer, or the waiting sign-in it was counted at is gone): an outage uses up nobody's tries. A request
+that names a waiting sign-in, or presents a passkey, is counted against its address the same way and taken
+back when it was right, so people behind one address do not hold each other off by signing in. What is no
+guess but makes the gateway store something (a passkey challenge, a factor or a passkey a signed-in person
+begins to set up) is counted by the minute, `login_tries_per_address` for an address and `per_account` for a
+person, and is never taken back; attaching to a Run is counted by the minute as well
+(`[unex.gateway] attach_tries`). A person
 held off is told how long to wait, the same whether the name exists or not: when the limit clears
 where it is their own doing (their address, their own device, an account held off for how it was
 tried), and the whole window (15 minutes by default) after a count that holds other people's tries
@@ -1141,12 +1147,13 @@ bounded by `records_most` documents, past which new addresses share one record o
 
 The limits are the site's, not each gateway's. Several gateways that share a Registry and the same
 `[unex] relay_key` count in the Registry (families `throttle-login`, `throttle-resume` and
-`throttle-attach`, one sealed document for each record the kit keeps, named by an HMAC under a key made from
+`throttle-asked`, one sealed document for each record the kit keeps, named by an HMAC under a key made from
 the relay key, so the Registry holds no address or account name in a form a reader can guess), so tries that alternate
 between gateways are refused after exactly the count above, not after it at each gateway. Sign-in,
-cookie resumes and attach are counted apart. A try the Registry cannot count (it cannot be written, or the
+cookie resumes and what is only asked for are counted apart; attaches are counted by each gateway for itself. A try the Registry cannot count (it cannot be written, or the
 gateway's relay key is not the one the others hold) is counted by this gateway alone and writes nothing; one
-that does not answer within `[unex.relay] registry_wait` (5 seconds) is refused with `429`, as a
+that does not answer within `[unex.relay] registry_wait` (5 seconds) is refused with `429` (and its count, should
+the Registry write it later, is taken back), as a
 counted refusal is: a try that may exceed the budget is never let through by a Registry that hangs. Every
 gateway that shares a Registry holds the same relay key; a gateway that holds none cannot count for the site, so it
 counts for itself alone and reports it while other gateways are up (`gateway-relay-key`, "no relay key is

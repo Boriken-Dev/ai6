@@ -33,6 +33,7 @@ use guatiao::{FromValue, ToValue};
 
 use crate::access_admin::{AdminError, audit};
 use crate::factor_seal::FactorSealer;
+use crate::throttle::Counted;
 use crate::{
     AccessProviders, ApiError, Gateway, LoginRequest, Signer, access_token_digest, bearer,
     complete_login, require_login_origin, require_origin, resolve_user, sign_in, unix_timestamp,
@@ -129,9 +130,23 @@ pub(crate) async fn offer_next(
     // Counted against the address before the Registry is read, whether or not the sign-in is
     // there: a client that names sign-ins at random is held off.
     let source = gateway.login_guard().source(headers, address);
-    if let Some(wait) = gateway.login_guard().counted_address(source).await {
-        return Err(ApiError::too_many_attempts(wait));
-    }
+    let counted = gateway
+        .login_guard()
+        .probe(source)
+        .await
+        .map_err(ApiError::too_many_attempts)?;
+    let offered = offered_to(gateway, providers, headers, address, token).await;
+    counted.settle(&offered).await;
+    offered
+}
+
+async fn offered_to(
+    gateway: &Gateway,
+    providers: &AccessProviders,
+    headers: &HeaderMap,
+    address: Option<SocketAddr>,
+    token: &str,
+) -> Result<Vec<String>, ApiError> {
     let waiting = match waiting::find(gateway, true, token).await? {
         Some(waiting) => waiting,
         // A same-origin GET names no Origin, so the page may be a program's.
@@ -188,7 +203,7 @@ pub(crate) async fn continue_login(
     let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
     let method = request.method.clone().ok_or_else(ApiError::bad_request)?;
     let context = gateway.sign_in_context(purposes::SIGN_IN, headers, connection, sign_in::SERVICE);
-    let Some(token) = request.pending.as_deref() else {
+    let Some(token) = request.pending.clone() else {
         // Nothing is pending, so nothing an account's code could follow is offered.
         let offered = gateway
             .decide_sign_in(&providers, context)
@@ -201,18 +216,65 @@ pub(crate) async fn continue_login(
         });
     };
     // Counted against the address before the Registry is read, whether or not the sign-in is
-    // there, so a client naming sign-ins at random is held off before it reads the store.
+    // there, so a client naming sign-ins at random is held off before it reads the store. A right
+    // step takes it back, so an office behind one address is not held off by signing in.
     let source = gateway.login_guard().source(headers, connection);
-    if let Some(wait) = gateway.login_guard().counted_address(source).await {
-        return Err(ApiError::too_many_attempts(wait));
-    }
+    let counted = gateway
+        .login_guard()
+        .probe(source)
+        .await
+        .map_err(ApiError::too_many_attempts)?;
+    let done = next_step(
+        gateway,
+        &providers,
+        connection,
+        certificates,
+        headers,
+        request,
+        Named {
+            token: &token,
+            method,
+            context,
+            source,
+        },
+    )
+    .await;
+    counted.settle(&done).await;
+    done
+}
+
+/// The waiting sign-in a step names, the method it presents, and where it comes from.
+struct Named<'a> {
+    token: &'a str,
+    method: String,
+    context: SignInContext,
+    source: std::net::IpAddr,
+}
+
+/// The step itself, once its address may try it.
+async fn next_step(
+    gateway: &Gateway,
+    providers: &AccessProviders,
+    connection: Option<SocketAddr>,
+    certificates: Option<Vec<Vec<u8>>>,
+    headers: &HeaderMap,
+    request: LoginRequest,
+    named: Named<'_>,
+) -> Result<Response, ApiError> {
+    let Named {
+        token,
+        method,
+        context,
+        source,
+    } = named;
+    let from_browser = headers.contains_key(ORIGIN);
     let flow = gateway.flow()?;
     // Only the kind of request that began a sign-in continues it.
     let Some(waiting) = waiting::find(gateway, from_browser, token).await? else {
         return Err(ApiError::ended());
     };
     let person = match waiting::person_id(&waiting) {
-        Some(id) => person_by_id(&providers, id).await?,
+        Some(id) => person_by_id(providers, id).await?,
         None => None,
     };
     let Some(person) = person else {
@@ -222,7 +284,7 @@ pub(crate) async fn continue_login(
     };
     let context = waiting.context(person.clone(), context);
     let offer = gateway
-        .decide_sign_in(&providers, context.clone())
+        .decide_sign_in(providers, context.clone())
         .await
         .and_then(|decision| {
             decision
@@ -272,7 +334,7 @@ pub(crate) async fn continue_login(
         Ok(match method.as_str() {
             method_words::TOTP | method_words::RECOVERY_CODE => {
                 second_factor_step(
-                    &providers,
+                    providers,
                     &person,
                     &method,
                     &offer.providers,
@@ -283,7 +345,7 @@ pub(crate) async fn continue_login(
             }
             method_words::PASSKEY => {
                 passkey::step(
-                    &providers,
+                    providers,
                     &person,
                     &offer.providers,
                     request.challenge.clone(),
@@ -294,18 +356,13 @@ pub(crate) async fn continue_login(
             }
             // A certificate the gateway's own TLS proved is named by the page authenticator.
             "certificate" if certificates.as_ref().is_some_and(|chain| !chain.is_empty()) => {
-                certificate_step(
-                    &providers,
-                    &person,
-                    certificates.unwrap_or_default(),
-                    source,
-                )
-                .await?
+                certificate_step(providers, &person, certificates.unwrap_or_default(), source)
+                    .await?
             }
             // `certificate` is only a chain the gateway's own TLS proved; a header never makes one.
             "certificate" => return Err(ApiError::unauthorized()),
             "proxy" => {
-                let named = crate::proxy_person(gateway, &providers, headers)
+                let named = crate::proxy_person(gateway, providers, headers)
                     .await?
                     .ok_or_else(ApiError::unauthorized)?;
                 if named.id != person.id {
@@ -316,7 +373,7 @@ pub(crate) async fn continue_login(
             "password" => {
                 let (named, provider, counted) = crate::authenticate_password(
                     gateway,
-                    &providers,
+                    providers,
                     headers,
                     connection,
                     request.clone(),
@@ -366,7 +423,7 @@ pub(crate) async fn continue_login(
     loop {
         // A policy that cannot answer is "try again": the sign-in keeps waiting.
         let decision = gateway
-            .decide_sign_in(&providers, step.context(person.clone(), context.clone()))
+            .decide_sign_in(providers, step.context(person.clone(), context.clone()))
             .await
             .ok_or_else(ApiError::unavailable)?;
         let flow = flow.clone();
@@ -843,12 +900,13 @@ pub(crate) async fn state(
 }
 
 /// The signed-in person whom the policy lets set up a factor now (`purpose: enrol`), counted
-/// against the login guard per person and per address before anything is recorded.
+/// against the login guard per person and per address before anything is recorded. The caller
+/// settles the count by how the request ends.
 async fn enrolling_person(
     gateway: &Gateway,
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: &HeaderMap,
-) -> Result<(Signed, Arc<dyn Accounts>, std::net::IpAddr), AdminError> {
+) -> Result<(Signed, Arc<dyn Accounts>, std::net::IpAddr, Counted), AdminError> {
     let accounts = factors_of(gateway)?;
     let address = address_of(connection);
     let signed = bearer_steps(gateway, headers).await?;
@@ -865,14 +923,12 @@ async fn enrolling_person(
         return Err(refused_here());
     }
     let source = gateway.login_guard().source(headers, address);
-    if let Some(wait) = gateway
+    let counted = gateway
         .login_guard()
-        .counted(source, &signed.person.id)
+        .own(source, &signed.person.id)
         .await
-    {
-        return Err(AdminError::Api(ApiError::too_many_attempts(wait)));
-    }
-    Ok((signed, accounts, source))
+        .map_err(ApiError::too_many_attempts)?;
+    Ok((signed, accounts, source, counted))
 }
 
 /// `POST /v1/user/factors/totp`: begins an enrolment, or a rotation. Needs a sign-in the policy
@@ -884,7 +940,29 @@ pub(crate) async fn begin_enrolment(
     headers: HeaderMap,
     body: Option<Json<Begin>>,
 ) -> Result<Response, AdminError> {
-    let (signed, accounts, source) = enrolling_person(&gateway, connection, &headers).await?;
+    let (signed, accounts, source, counted) =
+        enrolling_person(&gateway, connection, &headers).await?;
+    let begun = begin_enrolment_of(&gateway, signed, accounts, source, body).await;
+    // A code that was not right stays a failure.
+    counted.settle(&begun).await;
+    begun
+}
+
+async fn begin_enrolment_of(
+    gateway: &Gateway,
+    signed: Signed,
+    accounts: Arc<dyn Accounts>,
+    source: std::net::IpAddr,
+    body: Option<Json<Begin>>,
+) -> Result<Response, AdminError> {
+    // Each beginning is recorded and kept until it ends, so it is counted however it goes.
+    if let Some(wait) = gateway
+        .login_guard()
+        .asked(source, Some(&signed.person.id))
+        .await
+    {
+        return Err(ApiError::too_many_attempts(wait).into());
+    }
     let (enrolled, _) = held_by(accounts.clone(), signed.person.id.clone()).await?;
     if enrolled {
         let fresh = unix_timestamp()? - signed.issued_at
@@ -910,7 +988,7 @@ pub(crate) async fn begin_enrolment(
         }
     }
     // An enrolled person got here only with a current code or a fresh sign-in.
-    begin(&gateway, &signed.person, accounts, enrolled).await
+    begin(gateway, &signed.person, accounts, enrolled).await
 }
 
 /// `POST /v1/user/factors/totp/confirm`: the first code from the app makes the factor. Replacing
@@ -922,13 +1000,18 @@ pub(crate) async fn confirm_enrolment(
     Json(body): Json<FactorCode>,
 ) -> Result<Response, AdminError> {
     code_shaped(&body.code)?;
-    let (signed, accounts, _) = enrolling_person(&gateway, connection, &headers).await?;
-    let (replacing, _) = held_by(accounts.clone(), signed.person.id.clone()).await?;
-    let answered = confirm(&gateway, &signed.person, accounts, body.code).await?;
-    if replacing {
-        end_logins(&gateway, &signed.person, &signed.person.id, signed.keep).await?;
+    let (signed, accounts, _, counted) = enrolling_person(&gateway, connection, &headers).await?;
+    let confirmed: Result<Response, AdminError> = async {
+        let (replacing, _) = held_by(accounts.clone(), signed.person.id.clone()).await?;
+        let answered = confirm(&gateway, &signed.person, accounts, body.code).await?;
+        if replacing {
+            end_logins(&gateway, &signed.person, &signed.person.id, signed.keep).await?;
+        }
+        Ok(answered)
     }
-    Ok(answered)
+    .await;
+    counted.settle(&confirmed).await;
+    confirmed
 }
 
 /// The pending sign-in `token` names and its person, when the sign-in policy lets it set up a
@@ -948,12 +1031,17 @@ async fn enrolling_first(
     let accounts = factors_of(gateway)?;
     let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
     let source = gateway.login_guard().source(headers, connection);
-    if let Some(wait) = gateway.login_guard().counted_address(source).await {
-        return Err(AdminError::Api(ApiError::too_many_attempts(wait)));
-    }
-    let Some(waiting) = waiting::find(gateway, from_browser, token).await? else {
-        return Err(AdminError::Api(ApiError::ended()));
-    };
+    let probe = gateway
+        .login_guard()
+        .probe(source)
+        .await
+        .map_err(ApiError::too_many_attempts)?;
+    let found = waiting::find(gateway, from_browser, token)
+        .await
+        .and_then(|waiting| waiting.ok_or_else(ApiError::ended));
+    // Naming a sign-in that stands is no failure; the person's own count takes over from here.
+    probe.settle(&found).await;
+    let waiting = found?;
     let person = match waiting::person_id(&waiting) {
         Some(id) => person_by_id(&providers, id).await?,
         None => None,

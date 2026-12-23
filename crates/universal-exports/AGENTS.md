@@ -196,8 +196,8 @@ The sweep removes a Run document after its `ended_at` retention period or when i
 Ingest restores a missing Run document from the gateway's local copy.
 
 A guess at a token or ticket reads first. `/v1/attach` and `/v1/socket/{run}` count each try against
-`[unex.gateway] attach_tries` per gateway process and per client address. Behind a reverse proxy,
-configure `client_address_header` in `[login]` so each client has its own count.
+`[unex.gateway] attach_tries` in a minute, per gateway process and per client address. Behind a reverse proxy,
+configure `client_address_header` in the `unex` record so each client has its own count.
 
 `open_attachment` reserves a viewer place and, for a writer, `run.lease`. Dropping the attachment
 releases them, including when the WebSocket upgrade fails. If the lease take is still in flight,
@@ -267,15 +267,17 @@ are in memory and start empty at every restart; the site's, below, are in the Re
 Tries are counted by `coqui_access_kit::throttle` (`src/throttle.rs`, `SignInThrottle`): one throttle each
 for login, resume and attach (`Scope`), with the counts of `[login]`. `source`/`address` read the client
 address by `coqui_access_claims::forwarded` (`src/forwarded.rs`); `password`, `step` and the settled `Counted`
-(`succeeded`, `not_judged`, `settle`) are the sign-in routes' calls, `counted_address`, `counted_passkey`,
-`counted` and `counted_name` the probes' (counted and left a failure), `tried_address` for a caller that is not
-async. A try that signs somebody in, or that nobody could judge, is taken back. With a Registry and a relay key
+(`succeeded`, `not_judged`, `settle`) are the sign-in routes' calls; `probe` counts a request that names a
+waiting sign-in or presents a passkey against its address, and `own` one at a signed-in person's own account,
+both settled by how the request ends; `counted_address` and `counted_name` leave a failure; `tried_address` is
+for a caller that is not async. `asked` counts what is no guess (a passkey challenge, a factor begun) over a minute, not a
+window, in a throttle of its own, and attaches are counted over a minute too (`ASKED_WINDOW_S`). A try that signs somebody in, or that nobody could judge, is taken back. With a Registry and a relay key
 the counts are sealed Registry documents (`RelayTable`: families `throttle-login`, `throttle-resume` and
-`throttle-attach`, named by an HMAC under the relay key, `{key, tries}` sealed under it), shared by every
+`throttle-asked`, named by an HMAC under the relay key, `{key, tries}` sealed under it), shared by every
 gateway; a refused try writes nothing, a let-through try writes up to three documents and settling it
 writes them again (about `3 x per_address` a window from one flood). A Registry that cannot be written
 leaves the kit counting in this process; one that does not answer within `[unex.relay] registry_wait`
-refuses the try with the `429` of a counted refusal, whose `Retry-After` is the kit's `clears_in` after
+refuses the try with the `429` of a counted refusal (a count written after that is taken back), whose `Retry-After` is the kit's `clears_in` after
 `Address`, `Device` and `Held` (their own doing, at least a second) and the whole window after any other
 limit. `unlock(name, person)` is `Throttle::clear_account` and `clear_person` and answers a `Result`;
 the route answers `503` and audits `account.unlock.failed` when it fails. A gateway that holds no relay key counts for itself alone; `Relay::key_fault` reports that
@@ -284,7 +286,8 @@ is a kit mark bound to the person and a per-person generation kept in Registry f
 a password change, a removed account and `account.factor.revoke` raise it. `Sweep` removes, at each `resync`,
 the documents of `station-proof`, `liaison-carry` and `liaison-link` that lapsed more than `presence_ttl`
 ago on the Registry's clock and those that do not open (under another key, or damaged), once this gateway's
-key is checked, and removes the retired family `login-tries` once. A process that can write the Registry's
+key is checked, removes the retired family `login-tries` once, and removes the waiting sign-ins of an older
+gateway (family `pending`) when their time is up. A process that can write the Registry's
 factor rows can delete `throttle-*` and `station-proof` documents (the budget goes back to each
 gateway's, a captured proof can be used at another gateway until it ends); it cannot forge one, until
 the gateways have a database role of their own.
