@@ -255,14 +255,22 @@ nor a proposal or an unenacted approval, which a person decides). Its own notice
 the timer alone: the count of Reports waiting that the health summary and the backlog notice
 report leaves them out. The timer's event lists them (`notices_to_settle`, each with its Report ID
 and kind) so the turn has the IDs: it closes each that is handled with `assess_report` and
-`no_action`, or leaves it open and files no other about it. `wake_every_idle` applies while it has none, and by default is
+`no_action`, or leaves it open and files no other about it. Each comes with `about`, read when the
+event is built: the Stations it names (`alive` or `dark` now, last check-in, seconds silent) and
+the Missions it names (their state), at most `max_named_per_report` of each; the Reports of the
+`reports` event carry it too, and the prompt tells the charge to judge by it and not by what it
+remembers. While its own notices are the only open work and what they are about is unchanged since
+the last timer turn, each timer turn waits twice as long as the one before, up to
+`wake_backoff_max` (6 hours by default; `none` keeps `wake_every`): a turn that settles nothing does
+not repeat at full price. A change in what a notice is about, a notice closed or filed, or any other
+work starts again from `wake_every`. `wake_every_idle` applies while it has none, and by default is
 `none`: an idle charge takes no timer turn and events still wake it. The timer's event carries a
 short health summary of the area (Missions by state, the oldest one open, Reports waiting), so a
 quiet turn has something to check.
 
 The Station writes when the next timer wake is due to the charge's record (`next_wake`, as Unix
 seconds: its last wake, else its claim, plus `wake_every` or `wake_every_idle` by whether the area has
-open work; absent when that is `none`), at each turn end and each look. `GET /v1/user/charges` shows it
+open work, and the longer wait of unchanged notices above; absent when that is `none`), at each turn end and each look. `GET /v1/user/charges` shows it
 (`next_wake`) without asking the Station. A charge that holds its lease and whose wake was
 due more than `wake_missed_after` seconds ago (600 by default; `none` never) with no turn begun makes
 the Station report itself `degraded` with a `charge-wake` entry naming it, and M's charge is told as a
@@ -518,8 +526,9 @@ A charge's tools are its scope's, and their rules are Station code:
   `mission_detail`, `open_reports` and `assess_report` (M has them in its decision tools).
   `notify_person` and `raise_flag` take a `subject` and a `condition`
   ([Reports](reports.md#what-files-them)): one Report per subject, and a notice about a condition
-  AI6 tracks closes itself when it clears. Given no condition, a notice takes the one tracked
-  condition of the turn's events that it is about, when there is exactly one.
+  AI6 tracks closes itself when it clears. Given no condition, a notice takes each tracked
+  condition of the turn's events that it is about, and one tied to several closes when the last
+  has cleared (its answer and `open_reports` say which still stand).
 - **The Station charge's tools**, on a Station's charge: `station_report`, `file_report`,
   `tidy_safe_house`, `provision_theater`, `restart_source`, `surrender_claim` and `answer_request`, each call checking
   that this Station still runs the charge ([Stations](stations.md#chief-of-station)), and

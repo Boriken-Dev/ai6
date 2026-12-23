@@ -3674,7 +3674,11 @@ pub struct ReportLink { pub kind: ReportLinkKind, pub id: String } // new(kind, 
     pub subject: Option<String>,            // a charge's notice/flag key: one open Report per subject
     pub occurrences: u32,                   // times the subject was reported while open; 1 when once
     pub last_reported: Option<f64>,
-    pub condition: Option<ReportCondition> } // a tracked condition that closes the Report when it clears
+    pub condition: Option<ReportCondition>, // a tracked condition that closes the Report when it clears (the first, when several)
+    pub also: Vec<ReportCondition>,         // the other conditions a notice about several is tied to; empty (and absent from the record) for one or none
+    pub cleared: Vec<ClearedCondition> }    // tied conditions that cleared while others stand; absent for a record of one
+// ClearedCondition { condition, at: f64, note } (new(condition, at, note)). ConditionsJudged: Closed | Open { cleared, back }.
+// A build from before `also` and `cleared` refuses a record that carries them (deny_unknown_fields); one condition reads as before.
 // ReportCondition (reads/writes one line): StationDark{station} `station-dark:ID`, ChargeLapsed{scope}
 // `charge-lapsed:SCOPE`, ChargeFailed{scope} `charge-failed:SCOPE`, SourcePollFrozen{source}
 // `source-poll-frozen:OPERATION/NAME`, StationHealth{station, signal} `station-health:ID:memory|cpu|degraded:KIND`;
@@ -3687,6 +3691,12 @@ impl Report { pub fn new(id, scope, kind, severity, title, text, filer, at) -> S
     /* linked, via, information_from, believed, classified, handled, in_compartments, tearline,
        prioritised, due */ pub fn untrusted(&self) -> bool /* all but a person's */;
     pub fn about_mission(&self, id) -> bool;
+    pub fn conditions(&self) -> impl Iterator<Item = &ReportCondition> /* condition, then also */;
+    pub fn standing_conditions(&self) -> Vec<&ReportCondition> /* tied and not cleared */;
+    pub fn tie_to(&mut self, &[ReportCondition]) /* first is `condition`, the rest `also`; keeps `cleared` among them */;
+    pub fn judge_conditions(&mut self, judged: &[(ReportCondition, Option<String> /* why it cleared */)], by: &str, now: f64)
+        -> io::Result<ConditionsJudged> /* records each that cleared or came back; closes (resolution says each when) when all cleared;
+                                           InvalidInput when not open, not tied to exactly these, or nothing changed: write once, however many Stations judge */;
     /* summarised, on_topics, exposed_by, proposing, standing */ pub fn is_known(&self) -> bool;
     pub fn is_proposal(&self) -> bool /* a known kind, open */; pub fn size(&self) -> u64 /* title+summary+text */;
     pub fn validate(&self, &ReportLimits) -> io::Result<()>; } // InvalidInput: bounds, a tearline
@@ -4982,6 +4992,7 @@ impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self
     pub agent: String, pub operation: Option<String>,   // operation: M's/a Station's Cables; an Operation's may only repeat its own
     pub wake_every: TimeLimit,            // 3600; while the area has open work (a Mission not over, a Report unassessed); none: events only
     pub wake_every_idle: TimeLimit,       // none; as wake_every while the area has no open work: no timer turn
+    pub wake_backoff_max: TimeLimit,      // 21600 s; with only its own notices open and nothing they are about changed since the last timer turn, each timer turn waits twice as long, up to this; none: wake_every
     pub wake_missed_after: TimeLimit,     // 600 s; a lease-holding charge this late with no turn degrades the Station (`charge-wake`) and tells M (`charge-wake-missed`); none: never
     pub orders: String,                   // ""; operator standing orders read at every wake after the events (textarea)
     pub orders_chars: Limit,              // 8000; a longer `orders` is refused naming the setting; none lifts it
@@ -5006,6 +5017,7 @@ impl ChargeScope { pub fn operation(&self) -> Option<&str>; pub fn station(&self
     pub default_on_expiry: OnExpiry, // re_ask (the `attended` policy: park); an Operation's charge: what a request its Agents file without `on_expiry` becomes when no one decides it (enact_recommendation needs a recommendation and, on a green ink step, a profile that accepts it; else park)
     pub approval_unconsumed_wakes: Limit, // 2; an Operation's charge: a decided, unused approval that stood through this many of its turns is told again (`approval-unconsumed`); none: never
     pub max_reports_per_turn: Limit,      // 10; open Reports an M or Operation charge is given to assess in a turn, oldest first; none: all
+    pub max_named_per_report: Limit,      // 10; Stations, and Missions, a Report names that an event tells the present state of (`about`), per Report; none: all
     pub failing_after: Limit,             // 3; turns in a row that fail before the Station is degraded naming the charge; 0: the first; none: never
     pub max_text_chars: Limit,            // 500; characters of text one act records in the audit log and timeline; none: whole
 }
@@ -7086,11 +7098,18 @@ file through `charges::notice::place`: one Report per subject (the open one of t
 `charges::conditions::sweep` runs on every Station's beat (`assessing::settle`): an open Report whose `condition` cleared
 (Station checked in, lease renewed, turn not failed, poll finished, memory/cpu/degraded signal back inside its limit)
 is closed by `ai6:condition` with the time and reason as its resolution, audited `report.condition_cleared`.
-A notice with no `condition` takes one from the events that woke the turn (`charges::notice::about`: exactly one
-of the turn's Station-dark, Source-poll-frozen, charge-lapsed and charge-failing conditions that the subject, title
-or text names; none or several leave it untied). A charge's own open notices with no condition, other than
+A notice with no `condition` takes them from the events that woke the turn (`charges::notice::about`: each of the
+turn's Station-dark, Source-poll-frozen, charge-lapsed and charge-failing conditions that the subject, title
+or text names, tied as `condition` and `also`; none named leaves it untied). The sweep judges every condition of a
+Report and applies the whole judgement with `Report::judge_conditions` in one `change_report`: a condition that
+clears is recorded and audited (`report.condition_cleared`), one that comes back is taken back (`report.condition_back`),
+the Report closes when the last has cleared. A charge's own open notices tied to nothing, other than
 `charges::notice::SETTLED_ELSEWHERE` kinds, are open work for its timer (`charges::area::own_notices`, never in the
-count of unassessed Reports) and the timer's event lists them as `area.notices_to_settle`.
+count of unassessed Reports) and the timer's event lists them as `area.notices_to_settle`, each with `about`
+(`charges::standing::Standing`: the Stations it names alive or dark now with the last check-in, the Missions with their
+state), read when the event is built; the `reports` event's `assess_now` rows carry it too. While those notices are
+the only open work and unchanged since the last timer turn, the timer wait doubles per turn up to `wake_backoff_max`
+(`charges::backed_off`).
 Each is audited before it acts with
 `charge:<scope>` as the actor and checks the charge's lease. A Run lost with its Station reports
 `queued` (then `failed` once `on_lost` files it), and `RunStore::settle_results` ends the results of

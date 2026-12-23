@@ -526,11 +526,24 @@ signal is back inside the Station's limit. A Report whose condition cleared is c
 and the reason as its resolution (by `ai6:condition`), audited as `report.condition_cleared`. A
 condition AI6 cannot judge from where it runs (a Source another Station polls, a Station with no
 check-in) stays open, and so does anything that names none. A notice that names none, filed in
-a turn the events of a wake started, takes a condition from them: when exactly one tracked
-condition among the events that woke the turn (a Station dark, a charge lapsed or failing, a Source
-poll frozen) is what the notice is about (the same Station, charge or Source named in its subject,
-title or text), the Station ties the notice to it; with none or several, it stays untied. A
-condition the charge gave always wins. What still reaches a person is an
+a turn the events of a wake started, takes its conditions from them: each tracked condition among
+the events that woke the turn (a Station dark, a charge lapsed or failing, a Source poll frozen)
+that the notice is about (the same Station, charge or Source named in its subject, title or text)
+is one the Station ties the notice to; a notice that names none of them, or only what the turn was
+not woken by, stays untied. A condition the charge gave always wins.
+
+**A notice about several conditions closes when the last has cleared.** A notice that names two
+Stations that went dark is tied to both (`condition` holds the first and `also` the rest; a
+Report of one condition is stored as it always was). Each that clears is recorded in `cleared`
+with the time and the reason, audited as `report.condition_cleared`, and the Report stays open
+while any stands: `open_reports` lists each of its conditions with whether it still `standing`,
+and `notify_person` answers with `conditions` and `standing`. One that clears and then goes dark
+again is taken back among the ones that stand (audited as `report.condition_back`), and a notice
+that names only it updates the same Report instead of filing another. When the last has cleared,
+the Report is closed and its resolution says for each when it cleared and why. A build from before
+this change cannot read a record that carries `also` or `cleared`, since a Report refuses fields it
+does not know; a record of one condition reads as before. The several conditions are one subject
+whatever the order they are named in. What still reaches a person is an
 escalation a charge could not settle, and what needs power, an account, or what the profile in
 force holds. Disk is not sampled by a Station, so a disk notice is closed by a charge, not by a
 condition.
@@ -539,6 +552,13 @@ condition.
 as open work for its timer (`wake_every`, never a shorter one), so the charge is woken to look at
 it: the timer's event lists those notices by ID, and the charge closes each that is handled with
 `assess_report` and `no_action`, giving the reason, or leaves it open and files no other about it.
+Each comes with `about`, how what it names stands when the event is built: every Station it names
+with its last check-in and whether it is `alive` or `dark` now, every Mission with its state (at
+most `max_named_per_report` of each). The Reports to assess that the `reports` event lists carry
+it too. The charge judges by that, not by what it remembers or what the notice said. While the
+notices are the only open work and nothing they are about changed since the last timer turn, each
+timer turn waits twice as long as the one before, up to `wake_backoff_max`; a change in what a
+notice is about, or any other work, starts again from `wake_every`.
 They stay out of the count of unassessed Reports that its health summary and the backlog notice
 report. A notice tied to a condition (it closes itself), a proposal or an unenacted approval (a
 person decides it) and M's own `station-dark` heal Report (closed when the Station checks in) do
