@@ -2,7 +2,8 @@
 
 This page takes a machine that has nothing but one model account and starts AI6 on it: a Station
 that finds the account, writes the records it needs to be kept, and checks clean, and the
-gateway that people sign in to. Every command here is one the AI6 tests run, and every line of
+gateway that people sign in to. It stops before a first Mission, which needs
+[one more record](#before-a-first-mission). Every command here is one the AI6 tests run, and every line of
 output is one they check for, except the `curl` request, which is the one a test makes with its own client; [what the page leaves out](#not-covered-here) says where it stops.
 
 ## What you need
@@ -113,6 +114,22 @@ only.
 People sign in with the accounts of the machine, through the `coqui_access_system` library, which the
 gateway loads from a directory named with `--plugin-path`. The start says that sign-in is the host's
 own accounts, and a password the host does not accept is refused as wrong (401).
+
+## Before a first Mission
+
+The Agent a first start writes has no `PATH` of its own, and a Run is given only the environment its
+Agent's loadout names. Until one is written, a Mission given to that Agent waits, and says why:
+``Agent "007" has no PATH in its environment (no `[loadout.007] env`)``. Name the directories that hold
+the harness and the programs its work needs:
+
+```toml
+# a document for `ai6ctl apply` (the loadout families)
+[loadout.007]
+env = { PATH = "/home/you/.local/bin:/usr/local/bin:/usr/bin:/bin" }
+```
+
+The Roster page of Outer Office edits the same record. The values of `env` are shown to anyone who
+may read it: a secret is not written there ([Loadouts](agents.md#loadouts-are-catalog-entries-the-charge-assigns)).
 
 ## What a first start writes, and what it leaves
 

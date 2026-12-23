@@ -28,12 +28,6 @@ ship with AI6.
 | Class authorisations for proposals and issue creation | Shipped for each Operation | None shipped: a person promotes each | `operation` `vetting.shipped_class_days` |
 | A quarantine | Lifts by itself when its window passes with no new incident | An operator, or M, releases it | `operation` `quarantine.lifts_itself` |
 
-The tests that hold this: a quarantine lifts under `default` and `open` and not under `attended`
-(`a_quarantine_lifts_by_itself_after_its_window_but_not_under_the_attended_profile`); Moneypenny is
-reported under `default` and refused under `attended` (`facts_tests.rs`, beside_local_missions);
-none of the verification choices is accepted under `attended`
-(`PolicyLayers::accepts_verification`).
-
 ## Choosing one
 
 The profile in force is the `use` key of the `policies` record, `default` when it is left out. The
@@ -57,7 +51,7 @@ Station's check-in.
 
 ## Not covered here
 
-The page gives what the rules say and which tests hold them; no test follows a Mission end to end
-under `attended`, so how a request that waits for a person looks in Outer Office is described
-where each feature is: [verification](missions.md#verifying), [green ink](missions.md#green-ink), [held briefs](missions.md), [Medical](medical.md#quarantine) and
+This page gives what the rules say. How a request that waits for a person looks in Outer Office is
+described where each feature is: [verification](missions.md#verifying),
+[green ink](missions.md#green-ink), [held briefs](missions.md), [Medical](medical.md#quarantine) and
 [Charges](charges.md).
