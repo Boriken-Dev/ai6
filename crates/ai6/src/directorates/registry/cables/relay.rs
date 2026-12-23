@@ -17,6 +17,7 @@ use crate::directorates::m::compartments::{
 };
 
 use crate::directorates::registry::backend::*;
+use crate::directorates::registry::runs::RunQuery;
 
 use super::{Cable, CableDraft, CableError, CableRecipient, CableScope, CableState, CableTarget};
 
@@ -1941,13 +1942,9 @@ impl CableRelay {
         if run == bound {
             return true;
         }
-        let Ok(records) = self.registry.runs() else {
-            return false;
-        };
         let of = |provider: &str| {
-            records
-                .iter()
-                .find(|record| record.provider_id.as_deref() == Some(provider))
+            let asked = RunQuery::new().provider(provider);
+            self.registry.find_runs(&asked).ok()?.into_iter().next()
         };
         let ended = of(bound)
             .filter(|record| record.status.is_closed())

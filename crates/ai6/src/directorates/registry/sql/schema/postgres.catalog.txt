@@ -306,6 +306,79 @@ column ai6_rec_logbook id bigint NO
 column ai6_rec_logbook mission text YES 
 column ai6_rec_logbook station text NO 
 column ai6_rec_logbook summary text NO 
+column ai6_rec_runs account_account text YES 
+column ai6_rec_runs account_pool text YES 
+column ai6_rec_runs brief_generation bigint YES 
+column ai6_rec_runs brief_key text YES 
+column ai6_rec_runs checkpoint_base text YES 
+column ai6_rec_runs checkpoint_branch text YES 
+column ai6_rec_runs checkpoint_commit text YES 
+column ai6_rec_runs checkpoint_remote text YES 
+column ai6_rec_runs checkpointed_at timestamp with time zone YES 
+column ai6_rec_runs claimed bytea NO 
+column ai6_rec_runs closed_at timestamp with time zone YES 
+column ai6_rec_runs comments_through text YES 
+column ai6_rec_runs compacted_to bigint YES 
+column ai6_rec_runs coqui_db_revision bigint NO 0
+column ai6_rec_runs deliverables bytea NO 
+column ai6_rec_runs derived bytea NO 
+column ai6_rec_runs ended_by_by text YES 
+column ai6_rec_runs ended_by_code bigint YES 
+column ai6_rec_runs ended_by_signal bigint YES 
+column ai6_rec_runs evidence bytea NO 
+column ai6_rec_runs exposure bytea NO 
+column ai6_rec_runs fence bigint NO 
+column ai6_rec_runs handle text YES 
+column ai6_rec_runs id text NO 
+column ai6_rec_runs last_activity_at timestamp with time zone YES 
+column ai6_rec_runs launch_agent text YES 
+column ai6_rec_runs launch_clearance text YES 
+column ai6_rec_runs launch_effort text YES 
+column ai6_rec_runs launch_handler text YES 
+column ai6_rec_runs launch_mode text YES 
+column ai6_rec_runs launch_model text YES 
+column ai6_rec_runs launch_overlays bytea YES 
+column ai6_rec_runs launch_pool text YES 
+column ai6_rec_runs launch_runner text YES 
+column ai6_rec_runs launch_terminal text YES 
+column ai6_rec_runs launch_working_directory text YES 
+column ai6_rec_runs lease_expires timestamp with time zone NO 
+column ai6_rec_runs loadouts bytea NO 
+column ai6_rec_runs lost text YES 
+column ai6_rec_runs mission_id text NO 
+column ai6_rec_runs number bigint NO 
+column ai6_rec_runs opened_at timestamp with time zone YES 
+column ai6_rec_runs operation text YES 
+column ai6_rec_runs parked_until timestamp with time zone YES 
+column ai6_rec_runs predecessor text YES 
+column ai6_rec_runs probe_requested timestamp with time zone YES 
+column ai6_rec_runs provider_id text YES 
+column ai6_rec_runs ran_on_handler text YES 
+column ai6_rec_runs ran_on_model text YES 
+column ai6_rec_runs ran_on_pool text YES 
+column ai6_rec_runs ran_on_revision text YES 
+column ai6_rec_runs recent bytea NO 
+column ai6_rec_runs recommendation_amendment text YES 
+column ai6_rec_runs recommendation_at timestamp with time zone YES 
+column ai6_rec_runs recommendation_by text YES 
+column ai6_rec_runs recommendation_note text YES 
+column ai6_rec_runs recommendation_verdict text YES 
+column ai6_rec_runs restrictions bytea YES 
+column ai6_rec_runs result_changes bigint YES 
+column ai6_rec_runs result_denied_tools bigint YES 
+column ai6_rec_runs result_reason text YES 
+column ai6_rec_runs result_since timestamp with time zone YES 
+column ai6_rec_runs result_state text YES 
+column ai6_rec_runs starts bytea NO 
+column ai6_rec_runs station text NO 
+column ai6_rec_runs status text NO 
+column ai6_rec_runs theater text YES 
+column ai6_rec_runs verdict_amendment text YES 
+column ai6_rec_runs verdict_at timestamp with time zone YES 
+column ai6_rec_runs verdict_by text YES 
+column ai6_rec_runs verdict_note text YES 
+column ai6_rec_runs verdict_verdict text YES 
+column ai6_rec_runs window text YES 
 column ai6_report_clearances record text NO 
 column ai6_report_clearances revision bigint NO 
 column ai6_report_clearances subject text NO 
@@ -359,10 +432,6 @@ column ai6_run_ledgers next_seq bigint NO
 column ai6_run_ledgers operation text NO 
 column ai6_run_ledgers revision bigint NO 
 column ai6_run_ledgers updated_micros bigint NO 
-column ai6_runs mission_id text NO 
-column ai6_runs record text NO 
-column ai6_runs revision bigint NO 
-column ai6_runs run_id text NO 
 column ai6_schema version bigint NO 
 column ai6_sealed_values name text NO 
 column ai6_sealed_values record text NO 
@@ -496,6 +565,7 @@ index ai6_principals_pkey ai6_principals CREATE UNIQUE INDEX ai6_principals_pkey
 index ai6_quarantines_pkey ai6_quarantines CREATE UNIQUE INDEX ai6_quarantines_pkey ON ai6_quarantines USING btree (agent, scope)
 index ai6_rec_audit_pkey ai6_rec_audit CREATE UNIQUE INDEX ai6_rec_audit_pkey ON ai6_rec_audit USING btree (id)
 index ai6_rec_logbook_pkey ai6_rec_logbook CREATE UNIQUE INDEX ai6_rec_logbook_pkey ON ai6_rec_logbook USING btree (id)
+index ai6_rec_runs_pkey ai6_rec_runs CREATE UNIQUE INDEX ai6_rec_runs_pkey ON ai6_rec_runs USING btree (id)
 index ai6_report_clearances_pkey ai6_report_clearances CREATE UNIQUE INDEX ai6_report_clearances_pkey ON ai6_report_clearances USING btree (subject)
 index ai6_report_links_pkey ai6_report_links CREATE UNIQUE INDEX ai6_report_links_pkey ON ai6_report_links USING btree (report_id, kind, target)
 index ai6_report_links_target ai6_report_links CREATE INDEX ai6_report_links_target ON ai6_report_links USING btree (kind, target)
@@ -511,8 +581,6 @@ index ai6_run_contexts_pkey ai6_run_contexts CREATE UNIQUE INDEX ai6_run_context
 index ai6_run_ledger_lines_pkey ai6_run_ledger_lines CREATE UNIQUE INDEX ai6_run_ledger_lines_pkey ON ai6_run_ledger_lines USING btree (mission, seq)
 index ai6_run_ledgers_order ai6_run_ledgers CREATE INDEX ai6_run_ledgers_order ON ai6_run_ledgers USING btree (updated_micros, mission)
 index ai6_run_ledgers_pkey ai6_run_ledgers CREATE UNIQUE INDEX ai6_run_ledgers_pkey ON ai6_run_ledgers USING btree (mission)
-index ai6_runs_mission ai6_runs CREATE INDEX ai6_runs_mission ON ai6_runs USING btree (mission_id)
-index ai6_runs_pkey ai6_runs CREATE UNIQUE INDEX ai6_runs_pkey ON ai6_runs USING btree (run_id)
 index ai6_sealed_values_pkey ai6_sealed_values CREATE UNIQUE INDEX ai6_sealed_values_pkey ON ai6_sealed_values USING btree (name)
 index ai6_sealing_keys_pkey ai6_sealing_keys CREATE UNIQUE INDEX ai6_sealing_keys_pkey ON ai6_sealing_keys USING btree (station)
 index ai6_sleeper_authorizations_pkey ai6_sleeper_authorizations CREATE UNIQUE INDEX ai6_sleeper_authorizations_pkey ON ai6_sleeper_authorizations USING btree (operation, name)
@@ -528,6 +596,11 @@ index coqui_db_revisions_pkey coqui_db_revisions CREATE UNIQUE INDEX coqui_db_re
 index coqui_db_schema_pkey coqui_db_schema CREATE UNIQUE INDEX coqui_db_schema_pkey ON coqui_db_schema USING btree (name)
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX coqui_ix_0c393f79d053ef80 ON ai6_rec_audit USING btree (at, id)
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX coqui_ix_6d053dfada95654c ON ai6_rec_audit USING btree (resource, at, id)
+index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX coqui_ix_730bdab6b07cd70e ON ai6_rec_runs USING btree (mission_id) WHERE ((result_state = ANY (ARRAY['done'::text, 'failed'::text, 'abandoned'::text, 'blown'::text])) IS NOT TRUE)
+index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX coqui_ix_8d79089e8df6729e ON ai6_rec_runs USING btree (mission_id, number)
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX coqui_ix_9221997959dd3d0f ON ai6_rec_audit USING btree (operation, at, id)
+index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX coqui_ix_a4d819b842a25910 ON ai6_rec_runs USING btree (operation, closed_at)
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX coqui_ix_c18c5fc1c2dcd321 ON ai6_rec_logbook USING btree (station, id)
+index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX coqui_ix_c25cbae5b146d2ce ON ai6_rec_runs USING btree (provider_id)
+index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX coqui_ix_e63c2aa65597b31c ON ai6_rec_runs USING btree (id) WHERE (status = ANY (ARRAY['active'::text, 'parked'::text]))
 # views

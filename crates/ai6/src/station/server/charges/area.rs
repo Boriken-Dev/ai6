@@ -17,7 +17,7 @@ use crate::directorates::m::charges::{Charge, ChargeScope, EVERY_STATION_SCOPE};
 use crate::directorates::registry::reports::{
     Report, ReportCondition, ReportFiler, ReportFilter, ReportScope, ReportState,
 };
-use crate::directorates::registry::runs::{RunRecord, RunStatus, heal_superseded};
+use crate::directorates::registry::runs::{RunQuery, RunRecord, RunStatus, heal_superseded};
 use crate::directorates::registry::store::Brief;
 use crate::wire::CoverageState;
 
@@ -347,9 +347,19 @@ fn heal(
     )
 }
 
-/// [`heal_superseded`] over every Run of the Registry, once when the Station starts. Blocks.
+/// Each Mission's latest Run and every Run that does not report an end: what says how each
+/// Mission stands and which earlier Run still reports work. Blocks.
+fn latest_and_unsettled(state: &DaemonState) -> std::io::Result<Vec<RunRecord>> {
+    let mut records = state.intake.find_runs(&RunQuery::new().latest())?;
+    records.extend(state.intake.find_runs(&RunQuery::new().unsettled())?);
+    records.sort_by(|left, right| left.id.cmp(&right.id));
+    records.dedup_by(|left, right| left.id == right.id);
+    Ok(records)
+}
+
+/// [`heal_superseded`] over every Mission of the Registry, once when the Station starts. Blocks.
 pub(in crate::station::server) fn heal_at_start(state: &DaemonState) {
-    let (records, queue) = match (state.intake.runs(), state.intake.list_new()) {
+    let (records, queue) = match (latest_and_unsettled(state), state.intake.list_new()) {
         (Ok(records), Ok(queue)) => (records, queue),
         (Err(error), _) | (_, Err(error)) => {
             tracing::warn!(%error, "Run records were not checked for stale results");
@@ -378,7 +388,7 @@ pub(in crate::station::server) fn missions(
         .iter()
         .map(|brief| (brief.key().to_owned(), brief))
         .collect();
-    let records = state.intake.runs()?;
+    let records = latest_and_unsettled(state)?;
     // The same read that finds the latest Runs finds the Missions that ended while an earlier
     // Run still reports work.
     heal(

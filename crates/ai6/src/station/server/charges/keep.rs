@@ -394,11 +394,8 @@ impl AreaDesk {
         let mut runs: Vec<_> = self
             .state
             .intake
-            .runs()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .filter(|run| run.mission_id == view.mission)
-            .collect();
+            .mission_runs(&view.mission)
+            .map_err(|error| error.to_string())?;
         runs.sort_by_key(|run| run.number);
         let runs: Vec<RunRow<'_>> = runs
             .iter()

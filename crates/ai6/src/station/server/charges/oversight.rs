@@ -272,11 +272,8 @@ impl DecisionDesk {
         let mut runs: Vec<_> = self
             .state
             .intake
-            .runs()
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .filter(|run| run.mission_id == key)
-            .collect();
+            .mission_runs(&key)
+            .map_err(|error| error.to_string())?;
         runs.sort_by_key(|run| run.number);
         let attempts: Vec<Attempt<'_>> = runs
             .iter()

@@ -23,12 +23,16 @@ const OLD_TABLES: &[&str] = &[
     "CREATE INDEX ai6_audit_at ON ai6_audit (at, id)",
     "CREATE TABLE ai6_logbooks (station TEXT PRIMARY KEY, reports TEXT NOT NULL, \
      revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_runs (run_id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE INDEX ai6_runs_mission ON ai6_runs (mission_id)",
 ];
 
 /// The tables of records of this build, and where coqui-db keeps their versions.
 const NEW_TABLES: &[&str] = &[
     "ai6_rec_audit",
     "ai6_rec_logbook",
+    "ai6_rec_runs",
     "coqui_db_schema",
     "coqui_db_revisions",
 ];

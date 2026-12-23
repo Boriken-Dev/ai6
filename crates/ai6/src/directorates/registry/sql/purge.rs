@@ -4,7 +4,7 @@ use std::io;
 
 use super::briefs::filed_row;
 use super::db::Tx;
-use super::runs::{records, run_in};
+use super::runs::{hold, mission_records, run_in};
 use super::{SqlRegistry, to_json};
 use crate::directorates::registry::purge::{
     PurgeError, PurgeStore, Removed, brief_revision, check_mission, check_run, kinds, run_revision,
@@ -24,8 +24,8 @@ impl PurgeStore for SqlRegistry {
         expected_revision: Option<u64>,
     ) -> Result<Removed, PurgeError> {
         validate_registry_key(mission_id)?;
-        let limits = self.current_limits();
         self.write(|tx, clock| {
+            hold(tx)?;
             let row = tx
                 .query_opt(
                     "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs \
@@ -34,7 +34,7 @@ impl PurgeStore for SqlRegistry {
                 )?
                 .ok_or(PurgeError::NotFound)?;
             let filed = filed_row(&row)?;
-            let runs = records(tx, Some(mission_id), &limits.runs)?;
+            let runs = mission_records(tx, mission_id)?;
             let revision = brief_revision(&filed.state, filed.runs, filed.outcome.as_ref());
             check_mission(&filed.state, revision, expected_revision, &runs)?;
 
@@ -59,13 +59,7 @@ impl PurgeStore for SqlRegistry {
                     &[mission_id.into()],
                 )?,
             );
-            removed.add(
-                kinds::RUNS,
-                tx.execute(
-                    "DELETE FROM ai6_runs WHERE mission_id = $1",
-                    &[mission_id.into()],
-                )?,
-            );
+            removed.add(kinds::RUNS, self.remove_mission_runs(tx, mission_id)?);
             removed.add(
                 kinds::LEDGER_LINES,
                 tx.execute(
@@ -143,7 +137,8 @@ impl PurgeStore for SqlRegistry {
         validate_registry_key(run_id)?;
         let limits = self.current_limits();
         self.write(|tx, revision| {
-            let record = run_in(tx, run_id, &limits.runs)?.ok_or(PurgeError::NotFound)?;
+            hold(tx)?;
+            let record = run_in(tx, run_id)?.ok_or(PurgeError::NotFound)?;
             check_run(&record, run_revision(&record)?, expected_revision)?;
             let mut removed = Removed::new(record.operation.as_deref(), record.handle.as_deref());
             let operation = record.operation.as_deref().unwrap_or("");
@@ -180,10 +175,7 @@ impl PurgeStore for SqlRegistry {
                     &[run_id.into()],
                 )?,
             );
-            removed.add(
-                kinds::RUNS,
-                tx.execute("DELETE FROM ai6_runs WHERE run_id = $1", &[run_id.into()])?,
-            );
+            removed.add(kinds::RUNS, self.remove_run(tx, run_id)?);
             Ok(removed)
         })
     }

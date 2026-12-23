@@ -175,10 +175,9 @@ fn queue_one(
             let commit = match commit {
                 Some(commit) => Some(commit),
                 None => registry
-                    .runs()
+                    .mission_runs(&mission)
                     .map_err(input_error)?
                     .into_iter()
-                    .filter(|run| run.mission_id == mission)
                     .filter_map(|run| run.checkpoint?.base)
                     .find(|commit| !commit.is_empty()),
             };

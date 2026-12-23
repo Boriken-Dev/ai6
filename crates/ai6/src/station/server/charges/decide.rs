@@ -31,7 +31,9 @@ use crate::directorates::registry::reports::{
     Report, ReportAssessment, ReportFiler, ReportFilter, ReportLink, ReportLinkKind, ReportScope,
     ReportState,
 };
-use crate::directorates::registry::runs::{Evidence, OutcomeVerdict, ProbeResult, RunRecord};
+use crate::directorates::registry::runs::{
+    Evidence, OutcomeVerdict, ProbeResult, RunQuery, RunRecord,
+};
 use crate::directorates::registry::source_items::{self, ITEM_KIND};
 use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::{TimelineDetailKey, TimelineEvent};
@@ -155,15 +157,15 @@ impl DecisionDesk {
     /// Your Operation's Missions that are not settled: the latest run of each, with its state.
     pub(in crate::station::server) fn missions(&self) -> Result<String, String> {
         let mut latest: BTreeMap<String, RunRecord> = BTreeMap::new();
+        let mut asked = RunQuery::new().latest();
+        if !self.any {
+            asked = asked.operation(self.operation.as_str());
+        }
         for record in self
             .state
             .intake
-            .runs()
+            .find_runs(&asked)
             .map_err(|error| error.to_string())?
-            .into_iter()
-            .filter(|record| {
-                self.any || record.operation.as_deref() == Some(self.operation.as_str())
-            })
         {
             match latest.get(&record.mission_id) {
                 Some(held) if held.number >= record.number => {}

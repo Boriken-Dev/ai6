@@ -119,10 +119,7 @@ pub(crate) async fn search(
     let tree = operation_tree(&gateway).await?;
     let page = tokio::task::spawn_blocking(move || {
         let candidates = registry.search_briefs(&request, usize::MAX)?;
-        let mut recorded = HashMap::<String, usize>::new();
-        for run in registry.runs()? {
-            *recorded.entry(run.mission_id).or_default() += 1;
-        }
+        let recorded = registry.run_counts()?;
         let mut readable = HashMap::<String, bool>::new();
         let mut missions = Vec::new();
         let mut more = false;
@@ -157,7 +154,10 @@ pub(crate) async fn search(
             }
             missions.push(found_of(
                 &filed,
-                recorded.get(&filed.brief.key()).copied().unwrap_or(0),
+                recorded
+                    .get(&filed.brief.key())
+                    .and_then(|runs| usize::try_from(*runs).ok())
+                    .unwrap_or(0),
             ));
         }
         Ok::<_, std::io::Error>(Page { missions, more })

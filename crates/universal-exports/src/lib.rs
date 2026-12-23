@@ -2008,12 +2008,21 @@ impl Gateway {
             (live, briefs)
         };
         let keep = self.config.unex().gateway.board_runs.or_max();
+        // Each Mission's latest Run a provider has named, and the earlier Runs live frames name:
+        // what they are of is told only by comparing the two.
+        let named: Vec<String> = live.keys().cloned().collect();
         let recorded = match self.registry.clone() {
-            Some(registry) => tokio::task::spawn_blocking(move || registry.runs())
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .unwrap_or_default(),
+            Some(registry) => tokio::task::spawn_blocking(move || -> std::io::Result<_> {
+                let mut found = registry.find_runs(&ai6::RunQuery::new().provided().latest())?;
+                found.extend(registry.find_runs(&ai6::RunQuery::new().providers(named))?);
+                found.sort_by(|left, right| left.id.cmp(&right.id));
+                found.dedup_by(|left, right| left.id == right.id);
+                Ok(found)
+            })
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default(),
             None => Vec::new(),
         };
         // A Mission is listed once, by its latest Run: a Run a later one supersedes (a resume or
@@ -2141,7 +2150,11 @@ impl Gateway {
         }
         if let Some(registry) = self.registry.clone() {
             missions = tokio::task::spawn_blocking(move || {
-                let mut attempts = registry.runs().map(runs_by_mission).unwrap_or_default();
+                let shown = missions.iter().map(|mission| mission.mission_id.as_str());
+                let mut attempts = registry
+                    .find_runs(&ai6::RunQuery::new().missions(shown))
+                    .map(runs_by_mission)
+                    .unwrap_or_default();
                 for mission in &mut missions {
                     mission.usage = registry
                         .mission_usage(Some(&mission.operation_id), &mission.mission_id)
@@ -4022,14 +4035,13 @@ async fn mission_detail(
         let (operation, mission_id) = (mission.operation_id.clone(), mission.mission_id.clone());
         let (usage, mut attempts) = tokio::task::spawn_blocking(move || {
             let records = registry
-                .runs()?
+                .mission_runs(&mission_id)?
                 .into_iter()
                 .filter(|record| {
-                    record.mission_id == mission_id
-                        && record
-                            .operation
-                            .as_deref()
-                            .is_none_or(|scope| scope == operation)
+                    record
+                        .operation
+                        .as_deref()
+                        .is_none_or(|scope| scope == operation)
                 })
                 .collect();
             let mut attempts = runs_by_mission(records);
@@ -5123,9 +5135,8 @@ async fn filed_run(
             Some(record) => record,
             None => {
                 let mut matches = registry
-                    .runs()?
-                    .into_iter()
-                    .filter(|run| run.provider_id.as_deref() == Some(id.as_str()));
+                    .find_runs(&ai6::RunQuery::new().provider(id.as_str()))?
+                    .into_iter();
                 let Some(record) = matches.next().filter(|_| matches.next().is_none()) else {
                     return Ok(None);
                 };

@@ -25,7 +25,7 @@ use crate::provider_settings::ChosenSettings;
 /// One account of one pool.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[derive(guatiao::Schema)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 pub struct AccountRef {
     /// The pool ID.
     pub pool: String,

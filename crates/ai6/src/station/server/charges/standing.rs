@@ -17,7 +17,7 @@ use super::area::run_view;
 use super::notice::names;
 use crate::bounds::Limit;
 use crate::directorates::registry::reports::{Report, ReportLinkKind};
-use crate::directorates::registry::runs::RunRecord;
+use crate::directorates::registry::runs::{RunQuery, RunRecord};
 
 /// How the things a Report names stand, as of `as_of`.
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -115,7 +115,8 @@ impl Standing {
             })
             .unwrap_or_default();
         let mut latest: BTreeMap<String, RunRecord> = BTreeMap::new();
-        for record in state.intake.runs().unwrap_or_default() {
+        let asked = RunQuery::new().latest();
+        for record in state.intake.find_runs(&asked).unwrap_or_default() {
             match latest.get(&record.mission_id) {
                 Some(held) if held.number >= record.number => {}
                 _ => {

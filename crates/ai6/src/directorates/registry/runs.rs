@@ -35,6 +35,8 @@ use crate::bounds::Limit;
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum RunStatus {
     /// The holder is running the Run.
     Active,
@@ -58,6 +60,7 @@ impl RunStatus {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 pub struct RunLaunch {
     /// The AgentHandler provider.
     pub handler: String,
@@ -77,6 +80,7 @@ pub struct RunLaunch {
     pub pool: Option<String>,
     /// Whether the harness runs on the Theater or acts on it from the Station.
     #[serde(default)]
+    #[map(default)]
     pub mode: ExecutionMode,
     /// The key of the Run on the Theater's runner, when a runner supervises the harness;
     /// only such a Run can be re-attached by another Station.
@@ -90,6 +94,7 @@ pub struct RunLaunch {
     pub agent: Option<String>,
     /// The overlays it was launched with, each at its digest.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[map(default)]
     pub overlays: Vec<crate::directorates::q::overlays::IssuedDigest>,
 }
 
@@ -374,7 +379,7 @@ impl WorkspaceNotes {
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-#[derive(guatiao::Schema)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 #[map(rename_all = "kebab-case")]
 pub enum RunEndKind {
     /// The harness exited; `code` says with which.
@@ -395,7 +400,7 @@ pub enum RunEndKind {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[derive(guatiao::Schema)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 pub struct RunEnd {
     /// The kind of end.
     pub by: RunEndKind,
@@ -677,6 +682,7 @@ pub struct RunRecord {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
 pub struct BriefGeneration {
     /// The brief's key.
     pub key: String,
@@ -2507,8 +2513,150 @@ pub(super) fn latest(records: impl IntoIterator<Item = RunRecord>) -> Option<Run
     })
 }
 
+/// Which Runs a read answers: every one that each condition given names. What is asked for is
+/// what the store reads, so a caller that wants some of the Runs says so here.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RunQuery {
+    pub(super) operation: Option<String>,
+    pub(super) missions: Option<std::collections::BTreeSet<String>>,
+    pub(super) providers: Option<std::collections::BTreeSet<String>>,
+    pub(super) since: Option<f64>,
+    pub(super) open: bool,
+    pub(super) unsettled: bool,
+    pub(super) provided: bool,
+    pub(super) latest: bool,
+}
+
+impl RunQuery {
+    /// Every Run.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The Runs recorded under the Operation `id`.
+    #[must_use]
+    pub fn operation(mut self, id: impl Into<String>) -> Self {
+        self.operation = Some(id.into());
+        self
+    }
+
+    /// The Runs of the Missions with these UIDs; none for no UID.
+    #[must_use]
+    pub fn missions(mut self, uids: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.missions = Some(uids.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// The Run the provider names `id`.
+    #[must_use]
+    pub fn provider(self, id: impl Into<String>) -> Self {
+        self.providers([id.into()])
+    }
+
+    /// The Runs their providers name with one of `ids`; none for no ID.
+    #[must_use]
+    pub fn providers(mut self, ids: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.providers = Some(ids.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// The Runs that closed at `at` (Unix seconds) or later, and those that have no closing
+    /// time and opened then.
+    #[must_use]
+    pub fn since(mut self, at: f64) -> Self {
+        self.since = Some(at);
+        self
+    }
+
+    /// The Runs that are neither `Ended` nor `Lost`.
+    #[must_use]
+    pub fn open(mut self) -> Self {
+        self.open = true;
+        self
+    }
+
+    /// The Runs whose result is not one nothing more is reported in ([`ResultState::ends`]).
+    #[must_use]
+    pub fn unsettled(mut self) -> Self {
+        self.unsettled = true;
+        self
+    }
+
+    /// The Runs whose provider has given them an ID.
+    #[must_use]
+    pub fn provided(mut self) -> Self {
+        self.provided = true;
+        self
+    }
+
+    /// Of the Runs the other conditions name, each Mission's one of the greatest number.
+    #[must_use]
+    pub fn latest(mut self) -> Self {
+        self.latest = true;
+        self
+    }
+
+    /// Whether every condition but [`latest`](Self::latest), which takes the other Runs to
+    /// tell, names `run`.
+    fn names(&self, run: &RunRecord) -> bool {
+        self.operation
+            .as_deref()
+            .is_none_or(|operation| run.operation.as_deref() == Some(operation))
+            && self
+                .missions
+                .as_ref()
+                .is_none_or(|missions| missions.contains(&run.mission_id))
+            && self.providers.as_ref().is_none_or(|providers| {
+                run.provider_id
+                    .as_ref()
+                    .is_some_and(|provider| providers.contains(provider))
+            })
+            && self.since.is_none_or(|since| {
+                run.closed_at
+                    .or(run.opened_at)
+                    .is_some_and(|at| at >= since)
+            })
+            && (!self.open || !run.status.is_closed())
+            && (!self.unsettled
+                || run
+                    .result
+                    .as_ref()
+                    .is_none_or(|result| !ends_result(&result.state)))
+            && (!self.provided || run.provider_id.is_some())
+    }
+
+    /// Those of `runs` it names, in the order given.
+    pub(super) fn of(&self, mut runs: Vec<RunRecord>) -> Vec<RunRecord> {
+        runs.retain(|run| self.names(run));
+        if self.latest {
+            let mut newest = std::collections::HashMap::<String, u32>::new();
+            for run in &runs {
+                let number = newest.entry(run.mission_id.clone()).or_default();
+                *number = run.number.max(*number);
+            }
+            runs.retain(|run| newest.get(&run.mission_id) == Some(&run.number));
+        }
+        runs
+    }
+}
+
 /// Agent Run records with their fenced leases.
 pub trait RunStore {
+    /// The Runs `query` names, in the order of their UIDs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Run records cannot be read.
+    fn find_runs(&self, query: &RunQuery) -> io::Result<Vec<RunRecord>>;
+
+    /// How many Runs each Mission that has one has, by the Mission's UID.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Run records cannot be read.
+    fn run_counts(&self) -> io::Result<std::collections::BTreeMap<String, u64>>;
+
     /// Records a new Run held by its Station and returns it with its fencing token.
     ///
     /// # Errors
@@ -2715,6 +2863,18 @@ pub trait RunStore {
 }
 
 impl RunStore for FileRegistry {
+    fn find_runs(&self, query: &RunQuery) -> io::Result<Vec<RunRecord>> {
+        Ok(query.of(self.runs()?))
+    }
+
+    fn run_counts(&self) -> io::Result<std::collections::BTreeMap<String, u64>> {
+        let mut counts = std::collections::BTreeMap::new();
+        for run in self.runs()? {
+            *counts.entry(run.mission_id).or_default() += 1;
+        }
+        Ok(counts)
+    }
+
     fn open_run(&self, new: NewRun, ttl: Duration) -> Result<RunRecord, RunError> {
         self.open_run_at(new, ttl, unix_time()?)
     }

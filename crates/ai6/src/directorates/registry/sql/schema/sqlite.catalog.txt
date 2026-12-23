@@ -306,6 +306,79 @@ column ai6_rec_logbook id INTEGER 0 1
 column ai6_rec_logbook mission TEXT 0 0 
 column ai6_rec_logbook station TEXT 1 0 
 column ai6_rec_logbook summary TEXT 1 0 
+column ai6_rec_runs account_account TEXT 0 0 
+column ai6_rec_runs account_pool TEXT 0 0 
+column ai6_rec_runs brief_generation INTEGER 0 0 
+column ai6_rec_runs brief_key TEXT 0 0 
+column ai6_rec_runs checkpoint_base TEXT 0 0 
+column ai6_rec_runs checkpoint_branch TEXT 0 0 
+column ai6_rec_runs checkpoint_commit TEXT 0 0 
+column ai6_rec_runs checkpoint_remote TEXT 0 0 
+column ai6_rec_runs checkpointed_at INTEGER 0 0 
+column ai6_rec_runs claimed BLOB 1 0 
+column ai6_rec_runs closed_at INTEGER 0 0 
+column ai6_rec_runs comments_through TEXT 0 0 
+column ai6_rec_runs compacted_to INTEGER 0 0 
+column ai6_rec_runs coqui_db_revision INTEGER 1 0 0
+column ai6_rec_runs deliverables BLOB 1 0 
+column ai6_rec_runs derived BLOB 1 0 
+column ai6_rec_runs ended_by_by TEXT 0 0 
+column ai6_rec_runs ended_by_code INTEGER 0 0 
+column ai6_rec_runs ended_by_signal INTEGER 0 0 
+column ai6_rec_runs evidence BLOB 1 0 
+column ai6_rec_runs exposure BLOB 1 0 
+column ai6_rec_runs fence INTEGER 1 0 
+column ai6_rec_runs handle TEXT 0 0 
+column ai6_rec_runs id TEXT 1 1 
+column ai6_rec_runs last_activity_at INTEGER 0 0 
+column ai6_rec_runs launch_agent TEXT 0 0 
+column ai6_rec_runs launch_clearance TEXT 0 0 
+column ai6_rec_runs launch_effort TEXT 0 0 
+column ai6_rec_runs launch_handler TEXT 0 0 
+column ai6_rec_runs launch_mode TEXT 0 0 
+column ai6_rec_runs launch_model TEXT 0 0 
+column ai6_rec_runs launch_overlays BLOB 0 0 
+column ai6_rec_runs launch_pool TEXT 0 0 
+column ai6_rec_runs launch_runner TEXT 0 0 
+column ai6_rec_runs launch_terminal TEXT 0 0 
+column ai6_rec_runs launch_working_directory TEXT 0 0 
+column ai6_rec_runs lease_expires INTEGER 1 0 
+column ai6_rec_runs loadouts BLOB 1 0 
+column ai6_rec_runs lost TEXT 0 0 
+column ai6_rec_runs mission_id TEXT 1 0 
+column ai6_rec_runs number INTEGER 1 0 
+column ai6_rec_runs opened_at INTEGER 0 0 
+column ai6_rec_runs operation TEXT 0 0 
+column ai6_rec_runs parked_until INTEGER 0 0 
+column ai6_rec_runs predecessor TEXT 0 0 
+column ai6_rec_runs probe_requested INTEGER 0 0 
+column ai6_rec_runs provider_id TEXT 0 0 
+column ai6_rec_runs ran_on_handler TEXT 0 0 
+column ai6_rec_runs ran_on_model TEXT 0 0 
+column ai6_rec_runs ran_on_pool TEXT 0 0 
+column ai6_rec_runs ran_on_revision TEXT 0 0 
+column ai6_rec_runs recent BLOB 1 0 
+column ai6_rec_runs recommendation_amendment TEXT 0 0 
+column ai6_rec_runs recommendation_at INTEGER 0 0 
+column ai6_rec_runs recommendation_by TEXT 0 0 
+column ai6_rec_runs recommendation_note TEXT 0 0 
+column ai6_rec_runs recommendation_verdict TEXT 0 0 
+column ai6_rec_runs restrictions BLOB 0 0 
+column ai6_rec_runs result_changes INTEGER 0 0 
+column ai6_rec_runs result_denied_tools INTEGER 0 0 
+column ai6_rec_runs result_reason TEXT 0 0 
+column ai6_rec_runs result_since INTEGER 0 0 
+column ai6_rec_runs result_state TEXT 0 0 
+column ai6_rec_runs starts BLOB 1 0 
+column ai6_rec_runs station TEXT 1 0 
+column ai6_rec_runs status TEXT 1 0 
+column ai6_rec_runs theater TEXT 0 0 
+column ai6_rec_runs verdict_amendment TEXT 0 0 
+column ai6_rec_runs verdict_at INTEGER 0 0 
+column ai6_rec_runs verdict_by TEXT 0 0 
+column ai6_rec_runs verdict_note TEXT 0 0 
+column ai6_rec_runs verdict_verdict TEXT 0 0 
+column ai6_rec_runs window TEXT 0 0 
 column ai6_report_clearances record TEXT 1 0 
 column ai6_report_clearances revision INTEGER 1 0 
 column ai6_report_clearances subject TEXT 0 1 
@@ -372,10 +445,6 @@ column ai6_run_ledgers next_seq INTEGER 1 0
 column ai6_run_ledgers operation TEXT 1 0 
 column ai6_run_ledgers revision INTEGER 1 0 
 column ai6_run_ledgers updated_micros INTEGER 1 0 
-column ai6_runs mission_id TEXT 1 0 
-column ai6_runs record TEXT 1 0 
-column ai6_runs revision INTEGER 1 0 
-column ai6_runs run_id TEXT 0 1 
 column ai6_schema version INTEGER 1 0 
 column ai6_sealed_values name TEXT 0 1 
 column ai6_sealed_values record TEXT 1 0 
@@ -418,6 +487,8 @@ column coqui_db_revisions tbl TEXT 0 1
 column coqui_db_revisions version INTEGER 0 0 
 column coqui_db_schema name TEXT 0 1 
 column coqui_db_schema version INTEGER 1 0 
+column sqlite_sequence name  0 0 
+column sqlite_sequence seq  0 0 
 # indexes
 index ai6_agent_links_peer ai6_agent_links CREATE INDEX ai6_agent_links_peer ON ai6_agent_links (peer)
 index ai6_agent_links_person ai6_agent_links CREATE INDEX ai6_agent_links_person ON ai6_agent_links (person)
@@ -442,13 +513,17 @@ index ai6_reports_scope ai6_reports CREATE INDEX ai6_reports_scope ON ai6_report
 index ai6_run_contexts_conversation ai6_run_contexts CREATE INDEX ai6_run_contexts_conversation ON ai6_run_contexts (conversation)
 index ai6_run_contexts_order ai6_run_contexts CREATE INDEX ai6_run_contexts_order ON ai6_run_contexts (filed_micros, run)
 index ai6_run_ledgers_order ai6_run_ledgers CREATE INDEX ai6_run_ledgers_order ON ai6_run_ledgers (updated_micros, mission)
-index ai6_runs_mission ai6_runs CREATE INDEX ai6_runs_mission ON ai6_runs (mission_id)
 index ai6_timeline_operation ai6_timeline CREATE INDEX ai6_timeline_operation ON ai6_timeline (operation, at_micros, id)
 index ai6_timeline_order ai6_timeline CREATE INDEX ai6_timeline_order ON ai6_timeline (at_micros, id)
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX "coqui_ix_0c393f79d053ef80" ON "ai6_rec_audit" ("at", "id")
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX "coqui_ix_6d053dfada95654c" ON "ai6_rec_audit" ("resource", "at", "id")
+index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX "coqui_ix_730bdab6b07cd70e" ON "ai6_rec_runs" ("mission_id") WHERE ("result_state" IN ('done', 'failed', 'abandoned', 'blown')) IS NOT TRUE
+index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX "coqui_ix_8d79089e8df6729e" ON "ai6_rec_runs" ("mission_id", "number")
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX "coqui_ix_9221997959dd3d0f" ON "ai6_rec_audit" ("operation", "at", "id")
+index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX "coqui_ix_a4d819b842a25910" ON "ai6_rec_runs" ("operation", "closed_at")
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX "coqui_ix_c18c5fc1c2dcd321" ON "ai6_rec_logbook" ("station", "id")
+index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX "coqui_ix_c25cbae5b146d2ce" ON "ai6_rec_runs" ("provider_id")
+index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX "coqui_ix_e63c2aa65597b31c" ON "ai6_rec_runs" ("id") WHERE "status" IN ('active', 'parked')
 index sqlite_autoindex_ai6_access_tokens_1 ai6_access_tokens 
 index sqlite_autoindex_ai6_access_tokens_2 ai6_access_tokens 
 index sqlite_autoindex_ai6_accounts_1 ai6_accounts 
@@ -520,6 +595,7 @@ index sqlite_autoindex_ai6_oo_preferences_1 ai6_oo_preferences
 index sqlite_autoindex_ai6_principals_1 ai6_principals 
 index sqlite_autoindex_ai6_quarantines_1 ai6_quarantines 
 index sqlite_autoindex_ai6_rec_audit_1 ai6_rec_audit 
+index sqlite_autoindex_ai6_rec_runs_1 ai6_rec_runs 
 index sqlite_autoindex_ai6_report_clearances_1 ai6_report_clearances 
 index sqlite_autoindex_ai6_report_links_1 ai6_report_links 
 index sqlite_autoindex_ai6_report_sources_1 ai6_report_sources 
@@ -529,7 +605,6 @@ index sqlite_autoindex_ai6_roster_holds_1 ai6_roster_holds
 index sqlite_autoindex_ai6_run_contexts_1 ai6_run_contexts 
 index sqlite_autoindex_ai6_run_ledger_lines_1 ai6_run_ledger_lines 
 index sqlite_autoindex_ai6_run_ledgers_1 ai6_run_ledgers 
-index sqlite_autoindex_ai6_runs_1 ai6_runs 
 index sqlite_autoindex_ai6_sealed_values_1 ai6_sealed_values 
 index sqlite_autoindex_ai6_sealing_keys_1 ai6_sealing_keys 
 index sqlite_autoindex_ai6_sleeper_authorizations_1 ai6_sleeper_authorizations 

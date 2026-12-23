@@ -22,7 +22,7 @@ use crate::directorates::m::roster::RouteRef;
 use crate::directorates::m::stewardship::StewardshipPolicy;
 use crate::directorates::medical::usage::UsageTotals;
 use crate::directorates::registry::runs::{
-    OutcomeVerdict, RunRecord, RunResult, RunStatus, RunStore,
+    OutcomeVerdict, RunQuery, RunRecord, RunResult, RunStatus, RunStore,
 };
 use crate::directorates::registry::store::BriefStore;
 use crate::directorates::registry::trials::Trial;
@@ -422,12 +422,11 @@ pub fn from_registry<R>(
 where
     R: RunStore + UsageStore + BriefStore + ?Sized,
 {
-    let mut runs = registry.runs()?;
-    let from = (policy.window_days > 0).then_some(now - policy.window_days as f64 * DAY_SECS);
-    runs.retain(|run| {
-        run.operation.as_deref() == Some(operation)
-            && from.is_none_or(|from| run.closed_at.or(run.opened_at).is_some_and(|at| at >= from))
-    });
+    let mut asked = RunQuery::new().operation(operation);
+    if policy.window_days > 0 {
+        asked = asked.since(now - policy.window_days as f64 * DAY_SECS);
+    }
+    let mut runs = registry.find_runs(&asked)?;
     let missions: std::collections::BTreeSet<String> =
         runs.iter().map(|run| run.mission_id.clone()).collect();
     let mut usage = BTreeMap::new();

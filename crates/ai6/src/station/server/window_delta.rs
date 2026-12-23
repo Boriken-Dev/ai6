@@ -59,7 +59,7 @@ fn since(
 /// The delta for the window `mission_id` is starting; `None` when it has no source comments.
 pub(super) fn of(state: &DaemonState, mission_id: &str) -> Option<Delta> {
     let replies = state.intake.issue_replies(mission_id).ok()?;
-    let runs = state.intake.runs().ok()?;
+    let runs = state.intake.mission_runs(mission_id).ok()?;
     let settled = settled_mark(&runs, mission_id);
     if replies.is_empty() && settled.is_none() {
         return None;

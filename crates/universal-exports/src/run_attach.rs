@@ -202,10 +202,10 @@ impl Subject {
                         .flatten()
                         .map_or_else(|| mission.clone(), |handle| handle.mission_id);
                     let run = registry
-                        .runs()
+                        .mission_runs(&uid)
                         .ok()?
                         .into_iter()
-                        .filter(|run| run.mission_id == uid && !run.status.is_closed())
+                        .filter(|run| !run.status.is_closed())
                         .max_by_key(|run| run.number)?;
                     // The Operation is the Registry's word, never the client's: from the Run, else
                     // from the Mission's filed brief. A hello naming another is refused.

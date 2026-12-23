@@ -26,7 +26,7 @@ use crate::directorates::registry::approvals::{
     ApprovalRequest, ApprovalStatus, Decision, EXPIRY_SIGNER,
 };
 use crate::directorates::registry::clearance::ClearanceGrant;
-use crate::directorates::registry::runs::RunRecord;
+use crate::directorates::registry::runs::{RunQuery, RunRecord};
 use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::{MissionId, RunId};
@@ -42,14 +42,15 @@ pub(super) fn round(state: &DaemonState) {
             return;
         }
     };
-    let runs = match state.intake.runs() {
-        Ok(runs) => runs,
-        Err(error) => {
-            tracing::warn!(%error, "Run records unreadable; no promotion round");
-            return;
-        }
-    };
     for operation in state.roster.operations() {
+        let asked = RunQuery::new().operation(operation.id.as_str());
+        let runs = match state.intake.find_runs(&asked) {
+            Ok(runs) => runs,
+            Err(error) => {
+                tracing::warn!(%error, "Run records unreadable; no promotion round");
+                return;
+            }
+        };
         let posted = state.roster.agents_for_operation(&operation.id);
         for agent in posted.unwrap_or_default() {
             let record = records.iter().find(|record| record.agent == agent.id);

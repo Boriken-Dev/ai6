@@ -269,10 +269,10 @@ async fn known_mission(
             .issue_links(&wanted)?
             .iter()
             .any(|link| link.operation == operation_key);
-        let recorded = store.runs()?.into_iter().any(|record| {
-            record.mission_id == wanted
-                && record.operation.as_deref() == Some(operation_key.as_str())
-        });
+        let recorded = store
+            .mission_runs(&wanted)?
+            .iter()
+            .any(|record| record.operation.as_deref() == Some(operation_key.as_str()));
         Ok(linked || recorded)
     })
     .await?;

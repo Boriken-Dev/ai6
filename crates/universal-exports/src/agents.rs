@@ -463,7 +463,9 @@ pub(crate) async fn scorecard(
         if let Some(days) = query.window_days {
             policy.window_days = days;
         }
-        let runs = registry.runs().map_err(|_| ApiError::internal())?;
+        let runs = registry
+            .find_runs(&ai6::RunQuery::new().operation(operation.as_str()))
+            .map_err(|_| ApiError::internal())?;
         let mut usage = BTreeMap::new();
         let missions = runs
             .iter()

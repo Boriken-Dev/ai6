@@ -357,7 +357,17 @@ pub struct IssuedOverlay {
 }
 
 /// Which overlay a digest on a launch's record is for.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 pub struct IssuedDigest {
     /// The overlay's identity.
     pub overlay: String,

@@ -137,12 +137,7 @@ pub fn mission_status(registry: &dyn RegistryBackend, filed: &FiledBrief) -> Mis
 
 /// The latest Run of Mission `key`.
 fn latest_run(registry: &dyn RegistryBackend, key: &str) -> Option<RunRecord> {
-    registry
-        .runs()
-        .ok()?
-        .into_iter()
-        .filter(|run| run.mission_id == key)
-        .max_by_key(|run| run.number)
+    registry.latest_run(key).ok()?
 }
 
 /// Why a Mission is not moving, as a word: held by vetting, or its Run parked or lost.

@@ -23,7 +23,7 @@ use std::io;
 
 use serde::{Deserialize, Serialize};
 
-use super::runs::{RunRecord, RunStore};
+use super::runs::{RunQuery, RunRecord, RunStore};
 use super::store::{BriefSearch, BriefStore, FileRegistry, validate_registry_key};
 use crate::bounds::Limit;
 
@@ -253,7 +253,8 @@ pub trait PurgeStore: BriefStore + RunStore {
             return Ok((Vec::new(), false));
         }
         let mut closed: BTreeMap<String, Option<f64>> = BTreeMap::new();
-        for run in self.runs()? {
+        let asked = RunQuery::new().missions(settled.iter().map(|filed| filed.brief.key()));
+        for run in self.find_runs(&asked)? {
             let entry = closed.entry(run.mission_id).or_insert(Some(0.0));
             // One Run that has not closed keeps the Mission, as does one with no time.
             *entry = match (*entry, run.status.is_closed(), run.closed_at) {

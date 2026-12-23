@@ -415,7 +415,7 @@ impl SqlRegistry {
                     Some(row) => stored_brief(&row.text(0)?, row.opt_text(1)?)?,
                     None => brief.clone(),
                 };
-                let record = super::runs::run_in(tx, run, &self.current_limits().runs)?;
+                let record = super::runs::run_in(tx, run)?;
                 if !crate::directorates::registry::store::run_answers_window(
                     record.as_ref(),
                     &key,

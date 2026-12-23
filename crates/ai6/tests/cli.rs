@@ -3762,24 +3762,32 @@ fn config_check_leaves_an_older_schema_as_it_is() {
     }
 }
 
-/// Leaves the database at `location` as the build before this one did, with one audit entry.
+/// Leaves the database at `location` as the build before this one did, with one audit entry and
+/// one Run.
 fn at_version_two(location: &str) {
     drop(ai6::SqlRegistry::open(location).unwrap());
     let entry = r#"{"id":"e-1","actor":"ada","action":"mission.create","operation":"G","target":"m","at":1766000000.5}"#;
+    let run = r#"{"id":"run-1","mission_id":"m","provider_id":null,"station":"s","theater":null,"number":1,"predecessor":null,"status":"active","parked_until":null,"lease_expires":1766000060.0,"fence":1,"exposure":[]}"#;
     open_raw(location)
         .write(|tx| {
             tx.batch(
-                "DROP TABLE ai6_rec_audit; DROP TABLE ai6_rec_logbook; \
+                "DROP TABLE ai6_rec_audit; DROP TABLE ai6_rec_logbook; DROP TABLE ai6_rec_runs; \
                  DROP TABLE coqui_db_schema; DROP TABLE coqui_db_revisions; \
                  CREATE TABLE ai6_audit (id TEXT PRIMARY KEY, at DOUBLE PRECISION NOT NULL, \
                  record TEXT NOT NULL, revision BIGINT NOT NULL); \
                  CREATE TABLE ai6_logbooks (station TEXT PRIMARY KEY, reports TEXT NOT NULL, \
                  revision BIGINT NOT NULL); \
+                 CREATE TABLE ai6_runs (run_id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, \
+                 record TEXT NOT NULL, revision BIGINT NOT NULL); \
                  UPDATE ai6_schema SET version = 2",
             )?;
             tx.execute(
                 "INSERT INTO ai6_audit VALUES ('e-1', 1766000000.5, $1, 1)",
                 &[entry.into()],
+            )?;
+            tx.execute(
+                "INSERT INTO ai6_runs VALUES ('run-1', 'm', $1, 1)",
+                &[run.into()],
             )
         })
         .unwrap();
@@ -3787,7 +3795,7 @@ fn at_version_two(location: &str) {
 
 #[test]
 fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
-    use ai6::AuditStore as _;
+    use ai6::RunStore as _;
     for (backend, location, _kept) in databases() {
         let dir = tempfile::tempdir().unwrap();
         at_version_two(&location);
@@ -3817,7 +3825,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         };
         let (_, said) = run(["config", "check", "--config"]);
         assert!(
-            said.contains("from 2 to 3") && said.contains("to this build's tables: 1"),
+            said.contains("from 2 to 3") && said.contains("to this build's tables: 2"),
             "{backend}: {said}"
         );
         assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}: nothing moved");
@@ -3827,7 +3835,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         assert!(said.contains("nothing to move back"), "{backend}: {said}");
 
         let registry = ai6::SqlRegistry::open(&location).unwrap();
-        assert_eq!(registry.audit_records().unwrap().len(), 1, "{backend}");
+        assert_eq!(registry.runs().unwrap().len(), 1, "{backend}");
         drop(registry);
         assert!(
             rows("ai6_audit").is_err(),
@@ -3837,6 +3845,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         let (done, said) = run(["registry", "move-back", "--config"]);
         assert!(done, "{backend}: {said}");
         assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}");
+        assert_eq!(rows("ai6_runs").unwrap(), 1, "{backend}");
         assert_eq!(schema_state(&location).0, 2, "{backend}");
     }
 }

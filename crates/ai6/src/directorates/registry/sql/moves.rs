@@ -18,7 +18,7 @@ use coqui_db::records::{AnyTable, Filter, Order, Query, Store, Table};
 use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
-use super::{audit, logbook, records_1};
+use super::{audit, logbook, records_1, runs};
 
 /// The last schema version whose families were all text.
 const TEXT_VERSION: i64 = 2;
@@ -57,13 +57,14 @@ pub(super) struct Family {
 }
 
 /// The families of schema version 3, in the order they move.
-const FAMILIES: &[Family] = &[audit::FAMILY, logbook::FAMILY];
+const FAMILIES: &[Family] = &[audit::FAMILY, logbook::FAMILY, runs::FAMILY];
 
 /// Empties the table of records of each family.
 fn empty(tx: &mut Tx<'_>) -> io::Result<()> {
     let records = tx.records()?;
     records.delete_all(&audit::TABLE)?;
     records.delete_all(&logbook::TABLE)?;
+    records.delete_all(&runs::TABLE)?;
     Ok(())
 }
 

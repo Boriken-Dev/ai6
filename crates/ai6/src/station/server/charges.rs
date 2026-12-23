@@ -73,7 +73,7 @@ use crate::directorates::registry::charges::{
 };
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::{ReportCondition, ReportFiler};
-use crate::directorates::registry::runs::RunRecord;
+use crate::directorates::registry::runs::{RunQuery, RunRecord};
 use crate::directorates::section_00::hub::{HubError, RunTarget};
 use crate::station::sources::PollBoard;
 use crate::wire::{ChargeCoverage, CoverageState};
@@ -2873,7 +2873,7 @@ fn verifying_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
         ChargeScope::M => None,
         _ => return Vec::new(),
     };
-    let runs = match state.intake.runs() {
+    let runs = match state.intake.find_runs(&RunQuery::new().open()) {
         Ok(runs) => runs,
         Err(error) => {
             tracing::warn!("charge {}: Run records unreadable: {error}", live.scope);
