@@ -1,0 +1,662 @@
+//! The move of an earlier build's rows into this build's tables: whole, once, or not at all. The
+//! audit log's rows stand for any family's here; what is a family's own is tested beside it.
+
+use std::io::{self, BufRead as _};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
+
+use coqui_db::testing::layout;
+use coqui_db::{ErrorKind, Location, Settings, Value};
+
+use super::db::{SCHEMA_VERSION, schema_at};
+use super::tests::on_each_database;
+use super::{SqlOptions, SqlRegistry};
+use crate::directorates::registry::backend::*;
+use crate::directorates::registry::store::{AuditCursor, AuditQuery, AuditRecord};
+use crate::directorates::registry::suite::until;
+
+/// The tables of the build before that moved, as its schema files made them.
+const OLD_TABLES: &[&str] = &[
+    "CREATE TABLE ai6_audit (id TEXT PRIMARY KEY, at DOUBLE PRECISION NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE INDEX ai6_audit_at ON ai6_audit (at, id)",
+];
+
+/// The tables of records of this build, and where coqui-db keeps their versions.
+const NEW_TABLES: &[&str] = &["ai6_rec_audit", "coqui_db_schema", "coqui_db_revisions"];
+
+pub(super) fn raw(location: &str) -> coqui_db::Database {
+    coqui_db::Database::builder(Location::parse(location).unwrap())
+        .open()
+        .unwrap()
+}
+
+pub(super) fn int(database: &coqui_db::Database, sql: &str) -> i64 {
+    database.read_one(sql, &[]).unwrap()[0].int(0).unwrap()
+}
+
+pub(super) fn has_table(database: &coqui_db::Database, table: &str) -> bool {
+    layout(database).unwrap().tables.contains_key(table)
+}
+
+/// The names of a table's columns, sorted, but for the revision.
+pub(super) fn columns(database: &coqui_db::Database, table: &str) -> Vec<String> {
+    let mut names: Vec<String> = layout(database).unwrap().tables[table]
+        .columns
+        .iter()
+        .map(|column| column.name.clone())
+        .filter(|name| name != "coqui_db_revision")
+        .collect();
+    names.sort();
+    names
+}
+
+/// Whether a column is of the store's own type for an instant.
+pub(super) fn is_instant(database: &coqui_db::Database, table: &str, column: &str) -> bool {
+    layout(database).unwrap().tables[table]
+        .columns
+        .iter()
+        .any(|found| {
+            found.name == column && found.kind == Some(coqui_db::records::ColumnKind::Timestamp)
+        })
+}
+
+/// Makes the database at `location`, which holds no record of a family that moves, one the build
+/// before made and nobody has moved.
+pub(super) fn make_earlier(location: &str) {
+    SqlRegistry::open(location).unwrap();
+    raw(location)
+        .write(|tx| {
+            for table in NEW_TABLES {
+                tx.batch(&format!("DROP TABLE {table}"))?;
+            }
+            for statement in OLD_TABLES {
+                tx.batch(statement)?;
+            }
+            tx.batch("UPDATE ai6_schema SET version = 2")
+        })
+        .unwrap();
+}
+
+pub(super) fn insert(database: &coqui_db::Database, sql: &str, params: &[Value]) {
+    database.write(|tx| tx.execute(sql, params)).unwrap();
+}
+
+pub(super) fn insert_audit(database: &coqui_db::Database, entry: &AuditRecord) {
+    insert(
+        database,
+        "INSERT INTO ai6_audit (id, at, record, revision) VALUES ($1, $2, $3, 1)",
+        &[
+            entry.id.as_str().into(),
+            entry.at.into(),
+            serde_json::to_string(entry).unwrap().into(),
+        ],
+    );
+}
+
+pub(super) fn entry(n: u32) -> AuditRecord {
+    AuditRecord {
+        id: format!("event-{n:05}"),
+        actor: "operator-007".to_owned(),
+        action: "mission.create".to_owned(),
+        operation: if n.is_multiple_of(2) { "" } else { "G" }.to_owned(),
+        resource: n.is_multiple_of(2).then(|| format!("station:s-{}", n % 3)),
+        target: "m \"quoted\" é".to_owned(),
+        // Digits below the microsecond, as the clock of a Station gives them.
+        at: 1_766_000_000.123_456_7 + f64::from(n),
+    }
+}
+
+/// How many entries the tests move: more than a page.
+const ENTRIES: u32 = 1_203;
+
+fn fill_earlier(location: &str) {
+    let database = raw(location);
+    for n in 0..ENTRIES {
+        insert_audit(&database, &entry(n));
+    }
+}
+
+/// To the microsecond, which is what a record keeps of an instant.
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 0.000_000_6
+}
+
+fn assert_moved(location: &str) {
+    let registry = SqlRegistry::open(location).unwrap();
+    let mut entries = registry.audit_records().unwrap();
+    entries.sort_by(|a, b| a.id.cmp(&b.id));
+    assert_eq!(entries.len(), 1_203);
+    for (n, moved) in entries.iter().enumerate() {
+        let was = entry(u32::try_from(n).unwrap());
+        assert!(close(moved.at, was.at), "{} {}", moved.at, was.at);
+        assert_eq!(
+            *moved,
+            AuditRecord {
+                at: moved.at,
+                ..was
+            }
+        );
+    }
+    let database = raw(location);
+    assert!(!has_table(&database, "ai6_audit"), "the old table went");
+    assert_eq!(int(&database, "SELECT count(*) FROM ai6_kept_audit"), 1_203);
+    assert_eq!(
+        int(&database, "SELECT max(version) FROM ai6_schema"),
+        SCHEMA_VERSION
+    );
+}
+
+/// Every row and name of the earlier build is there, and nothing has moved.
+pub(super) fn assert_unmoved(location: &str, entries: i64) {
+    let database = raw(location);
+    assert_eq!(
+        int(&database, "SELECT count(*) FROM ai6_audit"),
+        entries,
+        "the rows are where they were"
+    );
+    assert_eq!(int(&database, "SELECT max(version) FROM ai6_schema"), 2);
+    assert!(!has_table(&database, "ai6_kept_audit"));
+    if has_table(&database, "ai6_rec_audit") {
+        assert_eq!(int(&database, "SELECT count(*) FROM ai6_rec_audit"), 0);
+    }
+    // The build before opens it.
+    let location = Location::parse(location).unwrap();
+    let schema = schema_at(location.dialect(), 2).unwrap();
+    coqui_db::Database::builder(location)
+        .schema(schema)
+        .open()
+        .expect("the earlier build's schema opens");
+}
+
+#[test]
+fn the_rows_of_the_build_before_move_whole_and_once() {
+    on_each_database(|location| {
+        make_earlier(location);
+        fill_earlier(location);
+        assert_moved(location);
+        // A second start finds nothing to move.
+        assert_moved(location);
+    });
+}
+
+#[test]
+fn the_audit_log_has_a_column_for_each_field_and_no_text_of_a_record() {
+    on_each_database(|location| {
+        SqlRegistry::open(location).unwrap();
+        let database = raw(location);
+        assert!(!has_table(&database, "ai6_audit"));
+        assert_eq!(
+            columns(&database, "ai6_rec_audit"),
+            [
+                "action",
+                "actor",
+                "at",
+                "id",
+                "operation",
+                "resource",
+                "target"
+            ]
+        );
+        assert!(is_instant(&database, "ai6_rec_audit", "at"));
+    });
+}
+
+#[test]
+fn a_row_that_cannot_move_stops_the_start_names_its_key_and_changes_nothing() {
+    on_each_database(|location| {
+        make_earlier(location);
+        fill_earlier(location);
+        // An action no entry may have, in the last page.
+        insert_audit(
+            &raw(location),
+            &AuditRecord {
+                action: "no action\n".to_owned(),
+                ..entry(99_999)
+            },
+        );
+        let refused = SqlRegistry::open(location).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
+        let said = refused.to_string();
+        for part in ["\"event-99999\"", "ai6_audit", "action"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert_unmoved(location, 1_204);
+
+        // The check that changes nothing says the same before the first start.
+        let reading = SqlOptions::default().into_builder().migrate(false).build();
+        let to_move = reading.rows_to_move(location).unwrap().unwrap();
+        assert_eq!(to_move.rows, 1_204);
+        assert_eq!(to_move.unmovable.len(), 1);
+        assert_eq!(to_move.unmovable[0].key, "event-99999");
+        assert_unmoved(location, 1_204);
+
+        insert(
+            &raw(location),
+            "DELETE FROM ai6_audit WHERE id = 'event-99999'",
+            &[],
+        );
+        assert_moved(location);
+        let reading = SqlOptions::default().into_builder().migrate(false).build();
+        assert_eq!(reading.rows_to_move(location).unwrap(), None);
+    });
+}
+
+#[test]
+fn an_entry_of_a_time_no_instant_can_be_is_named_too() {
+    on_each_database(|location| {
+        make_earlier(location);
+        let database = raw(location);
+        insert_audit(
+            &database,
+            &AuditRecord {
+                at: 9.0e12,
+                ..entry(1)
+            },
+        );
+        let refused = SqlRegistry::open(location).unwrap_err().to_string();
+        assert!(
+            refused.contains("\"event-00001\"") && refused.contains("ai6_audit"),
+            "{refused}"
+        );
+        assert_unmoved(location, 1);
+    });
+}
+
+/// Set for the process a test starts from its own binary: the database to open.
+const CHILD_LOCATION: &str = "AI6_TEST_MOVE_LOCATION";
+
+/// The process of the tests below: opens the Registry as a Station's start does.
+#[test]
+#[ignore = "run by the tests that start processes"]
+fn child_opens_the_registry() {
+    let Ok(location) = std::env::var(CHILD_LOCATION) else {
+        return;
+    };
+    SqlRegistry::open(&location).unwrap();
+    println!("opened");
+}
+
+fn child(location: &str) -> Command {
+    // The harness names a test without its crate.
+    let path = format!("{}::child_opens_the_registry", module_path!());
+    let (_, name) = path.split_once("::").unwrap();
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", name, "--ignored", "--nocapture"])
+        .env(CHILD_LOCATION, location)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    command
+}
+
+#[test]
+fn processes_that_start_together_move_the_rows_once() {
+    on_each_database(|location| {
+        make_earlier(location);
+        fill_earlier(location);
+        let starting: Vec<_> = (0..3).map(|_| child(location).spawn().unwrap()).collect();
+        for one in starting {
+            let ended = one.wait_with_output().unwrap();
+            let said = String::from_utf8_lossy(&ended.stdout);
+            assert!(ended.status.success() && said.contains("opened"), "{said}");
+        }
+        assert_moved(location);
+    });
+}
+
+#[test]
+fn a_start_killed_in_the_middle_of_the_move_leaves_the_database_to_the_next() {
+    on_each_database(|location| {
+        make_earlier(location);
+        fill_earlier(location);
+        let mut killed = child(location)
+            .env(super::moves::PAUSE_AT, "700")
+            .spawn()
+            .unwrap();
+        let mut said = io::BufReader::new(killed.stdout.take().unwrap()).lines();
+        assert!(
+            said.any(|line| line.unwrap().contains("paused after 700 rows")),
+            "the move reached its middle"
+        );
+        killed.kill().unwrap();
+        killed.wait().unwrap();
+        // The server ends the transaction once it finds the connection gone.
+        until(|| {
+            raw(location)
+                .write(|tx| {
+                    tx.execute(
+                        "UPDATE ai6_clock SET revision = revision WHERE name = 'registry'",
+                        &[],
+                    )
+                })
+                .ok()
+        });
+        assert_unmoved(location, 1_203);
+        assert_moved(location);
+    });
+}
+
+/// What a write of the build before does: the clock with the version it checks, then its row.
+fn write_as_before(
+    database: &coqui_db::Database,
+    entry: &AuditRecord,
+    between: impl Fn(),
+) -> coqui_db::Result<()> {
+    database.write(|tx| {
+        tx.query(
+            "UPDATE ai6_clock SET revision = revision + 1 WHERE name = 'registry' RETURNING revision",
+            &[],
+        )?;
+        between();
+        tx.execute(
+            "INSERT INTO ai6_audit (id, at, record, revision) VALUES ($1, $2, $3, 1)",
+            &[
+                entry.id.as_str().into(),
+                entry.at.into(),
+                serde_json::to_string(entry).unwrap().into(),
+            ],
+        )
+        .map(|_| ())
+    })
+}
+
+#[test]
+fn a_write_the_build_before_has_begun_is_moved_and_one_after_the_move_is_refused() {
+    on_each_database(|location| {
+        make_earlier(location);
+        let before = raw(location);
+        insert_audit(&before, &entry(1));
+        let (begun, wait) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let writing = scope.spawn(|| {
+                write_as_before(&before, &entry(2), || {
+                    begun.send(()).unwrap();
+                    std::thread::sleep(Duration::from_millis(700));
+                })
+            });
+            wait.recv().unwrap();
+            // Starts while the write above holds the clock.
+            let moved = SqlRegistry::open(location).unwrap();
+            writing.join().unwrap().expect("the write that came first");
+            assert_eq!(moved.audit_records().unwrap().len(), 2, "both moved");
+        });
+        write_as_before(&before, &entry(3), || {}).expect_err("no table takes the row unseen");
+        let location = Location::parse(location).unwrap();
+        let refused = coqui_db::Database::builder(location.clone())
+            .schema(schema_at(location.dialect(), 2).unwrap())
+            .open()
+            .unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::SchemaNewer, "{refused}");
+    });
+}
+
+/// The one text `sql` answers.
+pub(super) fn text(location: &str, sql: &str) -> String {
+    raw(location).read_one(sql, &[]).unwrap()[0]
+        .text(0)
+        .unwrap()
+}
+
+#[test]
+fn a_database_moved_back_holds_what_was_written_since_and_moves_again() {
+    on_each_database(|location| {
+        make_earlier(location);
+        fill_earlier(location);
+        let untouched = serde_json::to_string(&entry(5)).unwrap();
+        let registry = SqlRegistry::open(location).unwrap();
+        registry.record_audit(&entry(9_000)).unwrap();
+        registry.prune_audit(entry(3).at - 0.5).unwrap();
+        let mut now = registry.audit_records().unwrap();
+        now.sort_by(|a, b| a.id.cmp(&b.id));
+        drop(registry);
+
+        SqlOptions::default().move_back(location).unwrap();
+        let database = raw(location);
+        assert_eq!(int(&database, "SELECT max(version) FROM ai6_schema"), 2);
+        assert_eq!(
+            int(&database, "SELECT count(*) FROM ai6_audit"),
+            i64::try_from(now.len()).unwrap()
+        );
+        assert_eq!(
+            text(
+                location,
+                "SELECT record FROM ai6_audit WHERE id = 'event-00005'"
+            ),
+            untouched,
+            "a row nobody touched keeps its text, digits and all"
+        );
+        let added = text(
+            location,
+            "SELECT record FROM ai6_audit WHERE id = 'event-09000'",
+        );
+        assert_eq!(
+            serde_json::from_str::<AuditRecord>(&added).unwrap().target,
+            entry(9_000).target
+        );
+        drop(database);
+        assert_eq!(
+            SqlOptions::default()
+                .move_back(location)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput,
+            "there is nothing to move back twice"
+        );
+
+        // The next start of this build moves it all again.
+        let again = SqlRegistry::open(location).unwrap();
+        let mut entries = again.audit_records().unwrap();
+        entries.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(entries, now);
+    });
+}
+
+#[cfg(feature = "postgres")]
+#[test]
+fn the_moved_tables_have_the_statistics_a_plan_needs() {
+    let Some(store) = crate::directorates::registry::suite::PostgresStore::new() else {
+        eprintln!("skipped a PostgreSQL test");
+        return;
+    };
+    let location = store.location();
+    make_earlier(&location);
+    fill_earlier(&location);
+    SqlRegistry::open(&location).unwrap();
+    assert!(
+        int(
+            &raw(&location),
+            "SELECT count(*) FROM pg_stats \
+             WHERE schemaname = current_schema() AND tablename = 'ai6_rec_audit'"
+        ) > 0
+    );
+}
+
+#[test]
+fn what_retention_removes_from_the_log_goes_from_the_kept_log() {
+    on_each_database(|location| {
+        make_earlier(location);
+        for n in 0..4 {
+            insert_audit(&raw(location), &entry(n));
+        }
+        let registry = SqlRegistry::open(location).unwrap();
+        assert_eq!(registry.prune_audit(entry(2).at - 0.5).unwrap(), 2);
+        assert_eq!(
+            int(&raw(location), "SELECT count(*) FROM ai6_kept_audit"),
+            2
+        );
+    });
+}
+
+#[test]
+fn a_page_from_a_time_between_two_microseconds_repeats_no_entry() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        let at = 1_766_000_000.123_457;
+        registry
+            .record_audit(&AuditRecord { at, ..entry(1) })
+            .unwrap();
+        // A timeline goes on from the time of an event of another kind, 0.3 microseconds older:
+        // the entry was on the page before.
+        let page = registry
+            .audit_page(&AuditQuery::new(5).before(AuditCursor {
+                at: 1_766_000_000.123_456_7,
+                id: "~".to_owned(),
+            }))
+            .unwrap();
+        assert!(page.records.is_empty(), "{page:?}");
+        let page = registry
+            .audit_page(&AuditQuery::new(5).before(AuditCursor {
+                at: 1_766_000_000.123_457_4,
+                id: String::new(),
+            }))
+            .unwrap();
+        assert_eq!(page.records.len(), 1);
+    });
+}
+
+#[test]
+fn a_database_is_not_moved_back_under_a_station_that_runs_or_without_its_kept_tables() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        let refused = SqlOptions::default().move_back(location).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::NotFound, "{refused}");
+        registry.check_in("station-a", Default::default()).unwrap();
+        let refused = SqlOptions::default().move_back(location).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::ResourceBusy, "{refused}");
+        assert!(refused.to_string().contains("station-a"), "{refused}");
+    });
+}
+
+#[test]
+fn a_process_of_this_build_stops_writing_a_database_that_was_moved_back() {
+    on_each_database(|location| {
+        make_earlier(location);
+        let running = SqlRegistry::open(location).unwrap();
+        SqlOptions::default().move_back(location).unwrap();
+        let refused = running
+            .check_in("station-a", Default::default())
+            .unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::Unsupported, "{refused}");
+        assert!(refused.to_string().contains("moved back"), "{refused}");
+    });
+}
+
+/// How SQLite would run `sql`.
+#[cfg(feature = "sqlite")]
+pub(super) fn plan_of(location: &str, sql: &str, params: &[Value]) -> String {
+    raw(location)
+        .read_statement(&format!("EXPLAIN QUERY PLAN {sql}"), params)
+        .unwrap()
+        .rows
+        .iter()
+        .map(|row| row.text(3).unwrap())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
+fn a_page_of_the_log_reads_an_index_and_not_the_log() {
+    let store = crate::directorates::registry::suite::SqliteStore::new();
+    let location = store.location();
+    SqlRegistry::open(&location).unwrap();
+    // What the store asks for each page, its columns aside.
+    for (asked, wanted) in [
+        ("WHERE operation = ?1", "(operation=?)"),
+        ("WHERE resource = ?1", "(resource=?)"),
+        ("WHERE (at, id) < (?1, 'x')", "(at"),
+    ] {
+        let plan = plan_of(
+            &location,
+            &format!("SELECT id FROM ai6_rec_audit {asked} ORDER BY at DESC, id DESC LIMIT 5"),
+            &[Value::from("G")],
+        );
+        assert!(
+            plan.contains("SEARCH") && plan.contains(wanted) && !plan.contains("TEMP B-TREE"),
+            "{asked}: {plan}"
+        );
+    }
+}
+
+#[test]
+fn an_audit_entry_waits_for_no_other_write_of_the_registry() {
+    on_each_database(|location| {
+        // SQLite has one writer whatever it writes.
+        if location.starts_with("sqlite") {
+            return;
+        }
+        let registry = SqlRegistry::open(location).unwrap();
+        let other = raw(location);
+        let (held, wait) = mpsc::channel();
+        let (done, finish) = mpsc::channel::<()>();
+        std::thread::scope(|scope| {
+            let other = &other;
+            scope.spawn(move || {
+                other
+                    .write(|tx| {
+                        tx.execute(
+                            "UPDATE ai6_clock SET revision = revision + 1 WHERE name = 'registry'",
+                            &[],
+                        )?;
+                        held.send(()).unwrap();
+                        let _ = finish.recv_timeout(Duration::from_secs(20));
+                        Ok::<_, coqui_db::Error>(())
+                    })
+                    .unwrap();
+            });
+            wait.recv().unwrap();
+            let asked = std::time::Instant::now();
+            registry.record_audit(&entry(1)).unwrap();
+            assert!(asked.elapsed() < Duration::from_secs(5), "it waited");
+            done.send(()).unwrap();
+        });
+    });
+}
+
+/// How many statements `work` sends through `registry`.
+pub(super) fn statements_of(registry: &SqlRegistry, work: impl FnOnce()) -> u64 {
+    let before = registry.tally().1;
+    work();
+    registry.tally().1 - before
+}
+
+/// Each statement is a round trip or two of a Station far from its database.
+#[test]
+fn an_open_and_an_entry_send_the_statements_they_need() {
+    on_each_database(|location| {
+        SqlRegistry::open(location).unwrap();
+        let registry = SqlRegistry::open(location).unwrap();
+        eprintln!("an open with all in place: {}", registry.tally().1);
+        let sent = statements_of(&registry, || registry.record_audit(&entry(1)).unwrap());
+        eprintln!("an audit entry: {sent}");
+        assert!(sent <= 4, "{sent}");
+    });
+}
+
+#[test]
+fn a_page_of_an_operation_s_audit_reads_past_many_of_others() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        for n in 0..40 {
+            registry.record_audit(&entry(n)).unwrap();
+        }
+        let page = registry
+            .audit_page(&AuditQuery::new(7).operation("G"))
+            .unwrap();
+        assert_eq!(page.records.len(), 7);
+        assert!(page.records.iter().all(|entry| entry.operation == "G"));
+        assert!(page.next.is_some());
+    });
+}
+
+/// The settings of a move are its own: a Station's timeouts are a share of its lease.
+#[test]
+fn a_move_is_given_time_a_station_s_statements_are_not() {
+    let station = SqlOptions::for_lease(Duration::from_secs(2)).settings();
+    let moving = super::moves::patient(station.clone());
+    assert!(moving.statement_timeout > Settings::default().statement_timeout);
+    assert!(moving.lock_timeout > station.lock_timeout);
+    assert!(moving.idle_in_transaction_timeout > station.idle_in_transaction_timeout);
+}

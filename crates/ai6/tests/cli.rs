@@ -3749,7 +3749,7 @@ fn config_check_leaves_an_older_schema_as_it_is() {
             let refused = String::from_utf8_lossy(&output.stderr);
             if command[0] == "config" {
                 assert!(
-                    said.contains("would move the schema from 1 to 2; the check changes nothing"),
+                    said.contains("would move the schema from 1 to 3; the check changes nothing"),
                     "{backend}: {said}{refused}"
                 );
             }
@@ -3759,6 +3759,83 @@ fn config_check_leaves_an_older_schema_as_it_is() {
                 "{backend}: {command:?} moved the schema: {said}{refused}"
             );
         }
+    }
+}
+
+/// Leaves the database at `location` as the build before this one did, with one audit entry.
+fn at_version_two(location: &str) {
+    drop(ai6::SqlRegistry::open(location).unwrap());
+    let entry = r#"{"id":"e-1","actor":"ada","action":"mission.create","operation":"G","target":"m","at":1766000000.5}"#;
+    open_raw(location)
+        .write(|tx| {
+            tx.batch(
+                "DROP TABLE ai6_rec_audit; \
+                 DROP TABLE coqui_db_schema; DROP TABLE coqui_db_revisions; \
+                 CREATE TABLE ai6_audit (id TEXT PRIMARY KEY, at DOUBLE PRECISION NOT NULL, \
+                 record TEXT NOT NULL, revision BIGINT NOT NULL); \
+                 UPDATE ai6_schema SET version = 2",
+            )?;
+            tx.execute(
+                "INSERT INTO ai6_audit VALUES ('e-1', 1766000000.5, $1, 1)",
+                &[entry.into()],
+            )
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
+    use ai6::AuditStore as _;
+    for (backend, location, _kept) in databases() {
+        let dir = tempfile::tempdir().unwrap();
+        at_version_two(&location);
+        let file = bootstrap(
+            dir.path(),
+            &format!("[provider]\nlocation = '{location}'\n"),
+        );
+        let run = |command: [&str; 3]| {
+            let output = ai6()
+                .args(command)
+                .arg(&file)
+                .output()
+                .expect("the AI6 command should start");
+            (
+                output.status.success(),
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                ),
+            )
+        };
+        let rows = |table: &str| {
+            open_raw(&location)
+                .read_one(&format!("SELECT count(*) FROM {table}"), &[])
+                .map(|rows| rows[0].int(0).unwrap())
+        };
+        let (_, said) = run(["config", "check", "--config"]);
+        assert!(
+            said.contains("from 2 to 3") && said.contains("to this build's tables: 1"),
+            "{backend}: {said}"
+        );
+        assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}: nothing moved");
+
+        // Before the rows moved there is nothing to return.
+        let (_, said) = run(["registry", "move-back", "--config"]);
+        assert!(said.contains("nothing to move back"), "{backend}: {said}");
+
+        let registry = ai6::SqlRegistry::open(&location).unwrap();
+        assert_eq!(registry.audit_records().unwrap().len(), 1, "{backend}");
+        drop(registry);
+        assert!(
+            rows("ai6_audit").is_err(),
+            "{backend}: the table was renamed"
+        );
+
+        let (done, said) = run(["registry", "move-back", "--config"]);
+        assert!(done, "{backend}: {said}");
+        assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}");
+        assert_eq!(schema_state(&location).0, 2, "{backend}");
     }
 }
 
@@ -3786,7 +3863,7 @@ fn config_check_refuses_a_newer_schema_naming_both() {
         );
         assert_eq!(output.status.code(), Some(1), "{backend}: {said}");
         assert!(
-            said.contains("version 9") && said.contains("up to 2"),
+            said.contains("version 9") && said.contains("up to 3"),
             "{backend}: {said}"
         );
         assert!(!said.contains("every record reads"), "{backend}: {said}");

@@ -1,4 +1,6 @@
--- AI6 Registry and roster, SQLite schema version 2.
+-- AI6 Registry and roster, SQLite schema version 3: the families whose
+-- records are text. Those that moved to columns are declared beside their stores
+-- (`coqui_db::records::Table`, ai6_rec_*) and made after these.
 --
 -- Records are JSON text in the same shape the file Registry writes, with the columns a
 -- lookup needs beside them. Every row carries the revision of the write that last touched
@@ -127,15 +129,6 @@ CREATE TABLE IF NOT EXISTS ai6_cable_quotas (
     updated REAL NOT NULL,
     revision INTEGER NOT NULL
 );
-
-CREATE TABLE IF NOT EXISTS ai6_audit (
-    id TEXT PRIMARY KEY,
-    at REAL NOT NULL,
-    record TEXT NOT NULL,
-    revision INTEGER NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS ai6_audit_at ON ai6_audit (at, id);
 
 CREATE TABLE IF NOT EXISTS ai6_agent_roles (
     operation TEXT NOT NULL,

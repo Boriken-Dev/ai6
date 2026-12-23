@@ -10,6 +10,11 @@
 //! previous holder committed, and reads run `REPEATABLE READ READ ONLY`, so a read of several
 //! tables sees one commit.
 //!
+//! A family with tables of records ([`super::records_1`]) is read and written through
+//! [`Tx::records`], in the same transaction as the SQL of the families that are still text. A
+//! write of such families alone takes no clock ([`Database::write_records`]): it holds its
+//! tables' counters, which serialize their writers in the same way.
+//!
 //! The store modules above speak `io::Result`; [`Tx`] and [`Row`] answer in it, and an error
 //! of the layer becomes the `io::ErrorKind` those modules already match on.
 
@@ -18,13 +23,15 @@ use std::io;
 use std::time::Duration;
 
 pub(crate) use coqui_db::Value;
+use coqui_db::records::{RecordTx, Store};
 
-use super::SqlOptions;
+use super::{SqlOptions, moves};
 use crate::directorates::registry::ready::{NotReady, NotReadyKind, SchemaMove};
 
 /// The schema version this build writes; a newer database is refused. Version 2 moved the
-/// Headquarters lease into the shared lease table.
-const SCHEMA_VERSION: i64 = 2;
+/// Headquarters lease into the shared lease table; version 3 moved the audit log, the Station
+/// logbooks and the Runs into tables of records ([`moves`]).
+pub(super) const SCHEMA_VERSION: i64 = 3;
 
 /// The statements of version 2: what the old Headquarters lease table held moves into
 /// [`LEASES`], the term with it, and the table goes.
@@ -61,13 +68,6 @@ pub(crate) enum Clock {
 }
 
 impl Clock {
-    #[cfg_attr(
-        not(any(feature = "sqlite", feature = "postgres")),
-        allow(
-            dead_code,
-            reason = "only a database that can be opened advances a clock"
-        )
-    )]
     fn name(self) -> &'static str {
         match self {
             Self::Registry => "registry",
@@ -97,10 +97,6 @@ impl Dialect {
     }
 
     /// The dialect of a database this build opened.
-    #[cfg_attr(
-        not(any(feature = "sqlite", feature = "postgres")),
-        allow(dead_code, reason = "no database can be opened")
-    )]
     fn of(dialect: coqui_db::Dialect) -> Self {
         match dialect {
             #[cfg(feature = "sqlite")]
@@ -146,18 +142,9 @@ impl Row {
 /// What a transaction of the layer does, as one object whatever its lifetime, so that [`Tx`]
 /// has the one lifetime the store modules name.
 trait Ops {
-    fn dialect(&self) -> coqui_db::Dialect;
     fn now(&mut self) -> coqui_db::Result<f64>;
     fn execute(&mut self, sql: &str, params: &[Value]) -> coqui_db::Result<u64>;
     fn query(&mut self, sql: &str, params: &[Value]) -> coqui_db::Result<Vec<coqui_db::Row>>;
-    #[cfg_attr(
-        not(feature = "sqlite"),
-        allow(
-            dead_code,
-            reason = "PostgreSQL reads the version in the clock's statement"
-        )
-    )]
-    fn stored_version(&mut self, schema: &coqui_db::Schema) -> coqui_db::Result<i64>;
     fn objects(&mut self, schema: &coqui_db::Schema) -> coqui_db::Result<BTreeSet<String>>;
     fn acquire_lease(
         &mut self,
@@ -170,17 +157,11 @@ trait Ops {
 }
 
 /// The lease table's handle.
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
 fn leases() -> coqui_db::Leases {
     coqui_db::Leases::new(LEASES).expect("the lease table's name is an identifier")
 }
 
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
 impl Ops for coqui_db::Transaction<'_> {
-    fn dialect(&self) -> coqui_db::Dialect {
-        coqui_db::Transaction::dialect(self)
-    }
-
     fn now(&mut self) -> coqui_db::Result<f64> {
         coqui_db::Transaction::now(self)
     }
@@ -191,10 +172,6 @@ impl Ops for coqui_db::Transaction<'_> {
 
     fn query(&mut self, sql: &str, params: &[Value]) -> coqui_db::Result<Vec<coqui_db::Row>> {
         coqui_db::Transaction::query(self, sql, params)
-    }
-
-    fn stored_version(&mut self, schema: &coqui_db::Schema) -> coqui_db::Result<i64> {
-        schema.stored_version(self)
     }
 
     fn objects(&mut self, schema: &coqui_db::Schema) -> coqui_db::Result<BTreeSet<String>> {
@@ -221,29 +198,53 @@ impl Ops for coqui_db::Transaction<'_> {
 
 /// An open transaction.
 pub(crate) struct Tx<'a> {
-    inner: &'a mut dyn Ops,
+    inner: Inner<'a>,
 }
 
-impl Tx<'_> {
+/// What a transaction stands on.
+enum Inner<'a> {
+    /// The record tables of this build, with the SQL beside them in the same transaction.
+    Records(RecordTx<'a>),
+    /// SQL alone: a reading handle on a database whose rows have not moved to records yet.
+    Plain(&'a mut dyn Ops),
+}
+
+impl<'a> Tx<'a> {
+    /// The record operations of this transaction. [`RecordTx::hold`] comes before the reads a
+    /// write decides on, once for a transaction, naming every table of records it writes.
+    pub(crate) fn records(&mut self) -> io::Result<&mut RecordTx<'a>> {
+        match &mut self.inner {
+            Inner::Records(records) => Ok(records),
+            Inner::Plain(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "this handle was opened to read a database of an earlier schema, whose records \
+                 have not moved yet; the start of a Station or of the gateway moves them",
+            )),
+        }
+    }
+
+    fn sql<T>(&mut self, work: impl FnOnce(&mut dyn Ops) -> coqui_db::Result<T>) -> io::Result<T> {
+        Ok(match &mut self.inner {
+            Inner::Records(records) => records.sql(|tx| work(tx))?,
+            Inner::Plain(tx) => work(*tx)?,
+        })
+    }
+
     /// The database's clock, in Unix seconds: one clock for every Station's leases, whatever
     /// their own clocks say.
     pub(crate) fn now(&mut self) -> io::Result<f64> {
-        Ok(self.inner.now()?)
+        self.sql(|tx| tx.now())
     }
 
     /// Runs one statement and returns how many rows it changed.
     pub(crate) fn execute(&mut self, sql: &str, params: &[Value]) -> io::Result<u64> {
-        Ok(self.inner.execute(sql, params)?)
+        self.sql(|tx| tx.execute(sql, params))
     }
 
     /// Runs one query and returns every row.
     pub(crate) fn query(&mut self, sql: &str, params: &[Value]) -> io::Result<Vec<Row>> {
-        Ok(self
-            .inner
-            .query(sql, params)?
-            .into_iter()
-            .map(Row)
-            .collect())
+        let rows = self.sql(|tx| tx.query(sql, params))?;
+        Ok(rows.into_iter().map(Row).collect())
     }
 
     /// Asks for the lease `name` for `holder` for `ttl` from this transaction's instant on the
@@ -255,17 +256,17 @@ impl Tx<'_> {
         holder: &str,
         ttl: Duration,
     ) -> io::Result<Option<Lease>> {
-        Ok(self.inner.acquire_lease(name, holder, ttl)?)
+        self.sql(|tx| tx.acquire_lease(name, holder, ttl))
     }
 
     /// The lease on `name` if it is held and has not lapsed.
     pub(crate) fn current_lease(&mut self, name: &str) -> io::Result<Option<Lease>> {
-        Ok(self.inner.current_lease(name)?)
+        self.sql(|tx| tx.current_lease(name))
     }
 
     /// Gives up `holder`'s lease on `name`; `true` when `holder` held it.
     pub(crate) fn release_lease(&mut self, name: &str, holder: &str) -> io::Result<bool> {
-        Ok(self.inner.release_lease(name, holder)?)
+        self.sql(|tx| tx.release_lease(name, holder))
     }
 
     /// Runs one query and returns its first row.
@@ -276,10 +277,6 @@ impl Tx<'_> {
 
 /// How the work of a transaction ends: the database refused, or the caller's own work did.
 /// `coqui-db` runs the work with an error of one type; the caller's is another.
-#[cfg_attr(
-    not(any(feature = "sqlite", feature = "postgres")),
-    allow(dead_code, reason = "no database can be opened")
-)]
 enum Stop<E> {
     Sql(coqui_db::Error),
     Work(E),
@@ -291,10 +288,6 @@ impl<E> From<coqui_db::Error> for Stop<E> {
     }
 }
 
-#[cfg_attr(
-    not(any(feature = "sqlite", feature = "postgres")),
-    allow(dead_code, reason = "no database can be opened")
-)]
 impl<E: From<io::Error>> Stop<E> {
     fn into_work(self) -> E {
         match self {
@@ -306,24 +299,24 @@ impl<E: From<io::Error>> Stop<E> {
 
 /// How much a handle asked of its database: transactions and the statements run in them or
 /// alone.
-#[cfg(all(test, any(feature = "sqlite", feature = "postgres")))]
+#[cfg(test)]
 pub(crate) type Tally = coqui_db::Stats;
 
-/// The schema: the files, the clock's seed, version 1. `dialect` names the file a refusal sends
-/// the reader to.
-#[cfg_attr(
-    not(any(test, feature = "sqlite", feature = "postgres")),
-    allow(
-        dead_code,
-        reason = "only a database that can be opened reads its schema"
-    )
-)]
+/// The schema this build writes, for `dialect`.
+#[cfg(test)]
 pub(crate) fn schema_of(dialect: coqui_db::Dialect) -> io::Result<coqui_db::Schema> {
+    schema_at(dialect, SCHEMA_VERSION)
+}
+
+/// The schema of the SQL families at `version`: the files, the clock's seed and the steps in SQL.
+/// Version 3 has no step here: it is written with the rows it moves ([`moves`]). `dialect` names
+/// the file a refusal sends the reader to.
+pub(super) fn schema_at(dialect: coqui_db::Dialect, version: i64) -> io::Result<coqui_db::Schema> {
     let file = match dialect {
         coqui_db::Dialect::Postgres => "postgres.sql",
         _ => "sqlite.sql",
     };
-    Ok(coqui_db::Schema::builder("ai6_schema", SCHEMA_VERSION)
+    Ok(coqui_db::Schema::builder("ai6_schema", version)
         .lock_key(MIGRATION_LOCK)
         .label(&format!(
             "crates/ai6/src/directorates/registry/sql/schema/{file}"
@@ -444,22 +437,28 @@ impl SqlDatabases {
     }
 }
 
+/// Builds a handle on `location` with the settings it is given and the password of `options`.
+fn builder_of<'a>(
+    location: &'a coqui_db::Location,
+    options: &'a SqlOptions,
+) -> impl Fn(coqui_db::Settings) -> coqui_db::DatabaseBuilder + 'a {
+    move |settings| {
+        let builder = coqui_db::Database::builder(location.clone()).settings(settings);
+        match options.password() {
+            Some(password) => builder.password(password),
+            None => builder,
+        }
+    }
+}
+
 /// The statement that makes the lease table: coqui-db's own, joined to the schema's.
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
 fn lease_table() -> coqui_db::Text {
     leases().schema()
 }
 
-/// Without a database driver there is no lease table to make.
-#[cfg(not(any(feature = "sqlite", feature = "postgres")))]
-fn lease_table() -> coqui_db::Text {
-    coqui_db::Text::new().shared("")
-}
-
 /// A database a SQL Registry or roster is kept in, with its schema in place.
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub(crate) struct Database {
-    inner: coqui_db::Database,
+    kept: Kept,
     schema: coqui_db::Schema,
     /// Opened to read: the schema was not handed to coqui-db, so nothing was made or moved, and
     /// the handle takes no write.
@@ -467,14 +466,17 @@ pub(crate) struct Database {
     /// The schema version the database held when this handle opened it; a reading handle's note
     /// of what a migrating open would move.
     stored: i64,
+    /// The tables the move to this build's kept, of those it can keep: what is removed for good
+    /// goes from them too. Read once: only a move, before any handle, makes or renames one.
+    keeps: Vec<&'static str>,
     /// The last answer of [`ready`](Self::ready) and when it was given.
     answered: std::sync::Mutex<Option<(std::time::Instant, Result<(), NotReady>)>>,
 }
 
-/// Without a database driver nothing can be opened.
-#[cfg(not(any(feature = "sqlite", feature = "postgres")))]
-pub(crate) struct Database {
-    never: std::convert::Infallible,
+/// The one database handle, with the record tables over it or without them.
+enum Kept {
+    Records(Store),
+    Plain(coqui_db::Database),
 }
 
 impl std::fmt::Debug for Database {
@@ -486,7 +488,6 @@ impl std::fmt::Debug for Database {
     }
 }
 
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
 impl Database {
     /// Opens the database at `location_text`. With [`SqlOptions::migrates`] it brings the schema
     /// up to date; without, nothing is made or moved: the handle reads the stored version and
@@ -514,33 +515,112 @@ impl Database {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        let schema = schema_of(location.dialect())?;
-        let mut builder = coqui_db::Database::builder(location).settings(options.settings());
-        if !reading {
-            builder = builder.schema(schema.clone());
-        }
-        if let Some(password) = options.password() {
-            builder = builder.password(password);
-        }
-        let inner = builder.open()?;
+        let dialect = location.dialect();
+        let builder = builder_of(&location, options);
+        let schema = schema_at(dialect, SCHEMA_VERSION)?;
         let mut database = Self {
-            inner,
+            kept: Kept::Plain(if reading {
+                builder(options.settings()).open()?
+            } else {
+                moves::run(dialect, options.settings(), &builder)?;
+                builder(options.settings()).schema(schema.clone()).open()?
+            }),
             schema,
             reading,
             stored: SCHEMA_VERSION,
+            keeps: Vec::new(),
             answered: std::sync::Mutex::new(None),
         };
         if reading {
             database.stored = database.stored_version()?;
         }
+        if database.stored == SCHEMA_VERSION {
+            database = database.with_records(|| {
+                // A store over a handle that writes nothing only checks what is there.
+                let mut settings = options.settings();
+                settings.read_only = true;
+                builder(settings).open()
+            })?;
+            database.keeps = moves::kept(&database)?;
+        }
         Ok(database)
+    }
+
+    /// This handle with the record tables over it, made where they are missing. A reading handle
+    /// is replaced by what `read_only` opens, over which they are only checked.
+    fn with_records(
+        self,
+        read_only: impl FnOnce() -> coqui_db::Result<coqui_db::Database>,
+    ) -> io::Result<Self> {
+        let inner = match self.kept {
+            Kept::Plain(_) if self.reading => read_only()?,
+            Kept::Plain(inner) => inner,
+            Kept::Records(_) => return Ok(self),
+        };
+        Ok(Self {
+            kept: Kept::Records(Store::with_database(inner, &super::records_1()?)?),
+            ..self
+        })
+    }
+
+    /// The database at `location_text`, of the schema of this build, for the move back of its
+    /// rows; what an earlier build left is not moved forward first.
+    pub(super) fn open_moved(location_text: &str, options: &SqlOptions) -> io::Result<Self> {
+        let location = coqui_db::Location::parse(location_text)?;
+        let builder = builder_of(&location, options);
+        let settings = moves::patient(options.settings());
+        let reading = Self::open(
+            location_text,
+            &options.clone().into_builder().migrate(false).build(),
+        )?;
+        if reading.stored != SCHEMA_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "the database is at schema {}, which the earlier build reads: there is \
+                     nothing to move back",
+                    reading.stored
+                ),
+            ));
+        }
+        let store = Store::with_database(builder(settings).open()?, &super::records_1()?)?;
+        Self::moving(store, location.dialect())
+    }
+
+    /// A handle over `store` for a move of rows between the schemas.
+    pub(super) fn moving(store: Store, dialect: coqui_db::Dialect) -> io::Result<Self> {
+        Ok(Self {
+            kept: Kept::Records(store),
+            schema: schema_at(dialect, SCHEMA_VERSION)?,
+            reading: false,
+            stored: SCHEMA_VERSION,
+            keeps: Vec::new(),
+            answered: std::sync::Mutex::new(None),
+        })
+    }
+
+    fn inner(&self) -> &coqui_db::Database {
+        match &self.kept {
+            Kept::Records(store) => store.database().expect("a store opened on a database"),
+            Kept::Plain(inner) => inner,
+        }
+    }
+
+    /// The transaction the store modules take, over one of this handle's.
+    fn begin<'t>(&'t self, raw: &'t mut coqui_db::Transaction<'_>) -> coqui_db::Result<Tx<'t>> {
+        Ok(Tx {
+            inner: match &self.kept {
+                Kept::Records(store) => Inner::Records(RecordTx::within(raw, store)?),
+                Kept::Plain(_) => Inner::Plain(raw),
+            },
+        })
     }
 
     /// The version the database stores, 0 when it holds none; a newer one than this build writes
     /// is refused. Reads the catalog and the version table and writes nothing.
     fn stored_version(&self) -> io::Result<i64> {
         let schema = &self.schema;
-        let stored = self.inner.read(|tx| -> coqui_db::Result<i64> {
+        let stored = self.inner().read(|tx| -> coqui_db::Result<i64> {
             let present = schema.objects_present(tx)?;
             if present.contains(&schema.version_table().to_ascii_lowercase()) {
                 schema.stored_version(tx)
@@ -589,7 +669,17 @@ impl Database {
     }
 
     pub(crate) fn dialect(&self) -> Dialect {
-        Dialect::of(self.inner.dialect())
+        Dialect::of(self.inner().dialect())
+    }
+
+    /// Whether the move to this build's tables kept the old one under this name.
+    pub(super) fn keeps(&self, kept: &str) -> bool {
+        self.keeps.contains(&kept)
+    }
+
+    /// Whether the database is PostgreSQL, for a catalog read that differs by dialect.
+    pub(super) fn is_postgres(&self) -> bool {
+        self.inner().dialect() == coqui_db::Dialect::Postgres
     }
 
     /// Runs `work` in a transaction that writes nothing.
@@ -597,8 +687,8 @@ impl Database {
         &self,
         work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.inner
-            .read(|raw| work(&mut Tx { inner: raw }).map_err(Stop::Work))
+        self.inner()
+            .read(|raw| work(&mut self.begin(raw)?).map_err(Stop::Work))
             .map_err(Stop::into_work)
     }
 
@@ -611,8 +701,8 @@ impl Database {
         &self,
         work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
-        self.inner
-            .read_lone(|raw| work(&mut Tx { inner: raw }).map_err(Stop::Work))
+        self.inner()
+            .read_lone(|raw| work(&mut self.begin(raw)?).map_err(Stop::Work))
             .map_err(Stop::into_work)
     }
 
@@ -620,7 +710,7 @@ impl Database {
     /// [`read_lone`](Self::read_lone)).
     pub(crate) fn read_one(&self, sql: &str, params: &[Value]) -> io::Result<Vec<Row>> {
         Ok(self
-            .inner
+            .inner()
             .read_one(sql, params)?
             .into_iter()
             .map(Row)
@@ -630,7 +720,7 @@ impl Database {
     /// What this handle has asked of the database so far.
     #[cfg(test)]
     pub(crate) fn tally(&self) -> Tally {
-        self.inner.stats()
+        self.inner().stats()
     }
 
     /// Runs `work` in a write transaction holding `clock`, passing the revision to stamp on
@@ -640,119 +730,105 @@ impl Database {
         clock: Clock,
         work: impl FnOnce(&mut Tx<'_>, i64) -> Result<T, E>,
     ) -> Result<T, E> {
-        if self.reading {
-            return Err(E::from(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "this handle was opened to read and writes nothing",
-            )));
-        }
-        self.inner
+        self.writes()?;
+        self.inner()
             .write(|raw| {
-                let mut tx = Tx { inner: raw };
-                let revision = bump_clock(&mut tx, clock, &self.schema)
+                let mut tx = self.begin(raw)?;
+                let revision = self
+                    .bump_clock(&mut tx, clock)
                     .map_err(|error| Stop::Work(E::from(error)))?;
                 work(&mut tx, revision).map_err(Stop::Work)
             })
             .map_err(Stop::into_work)
     }
 
+    /// Runs `work`, which writes tables of records alone and decides on nothing else, in a write
+    /// transaction that takes no clock: [`RecordTx::hold`] of what it writes, its first step,
+    /// waits for the earlier writers of those tables only. An error from `work` rolls everything
+    /// back.
+    pub(crate) fn write_records<T, E: From<io::Error>>(
+        &self,
+        work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.writes()?;
+        self.inner()
+            .write(|raw| work(&mut self.begin(raw)?).map_err(Stop::Work))
+            .map_err(Stop::into_work)
+    }
+
+    fn writes(&self) -> io::Result<()> {
+        if self.reading {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "this handle was opened to read and writes nothing",
+            ));
+        }
+        Ok(())
+    }
+
     /// The tables and indexes of the schema's statements in the database, as `CREATE ... IF NOT
     /// EXISTS` looks for them; reading them needs no right beyond connecting.
     pub(crate) fn objects(&self, tx: &mut Tx<'_>) -> io::Result<BTreeSet<String>> {
-        Ok(tx.inner.objects(&self.schema)?)
+        tx.sql(|tx| tx.objects(&self.schema))
     }
 }
 
-#[cfg(not(any(feature = "sqlite", feature = "postgres")))]
 impl Database {
-    pub(crate) fn open(_location: &str, _refused: &str, _options: &SqlOptions) -> io::Result<Self> {
-        Err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "this build of ai6 has no SQL support (cargo features `sqlite` and `postgres`)",
-        ))
-    }
-
-    pub(crate) fn dialect(&self) -> Dialect {
-        match self.never {}
-    }
-
-    pub(crate) fn read<T, E: From<io::Error>>(
-        &self,
-        _work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
-    ) -> Result<T, E> {
-        match self.never {}
-    }
-
-    pub(crate) fn read_lone<T, E: From<io::Error>>(
-        &self,
-        _work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
-    ) -> Result<T, E> {
-        match self.never {}
-    }
-
-    pub(crate) fn read_one(&self, _sql: &str, _params: &[Value]) -> io::Result<Vec<Row>> {
-        match self.never {}
-    }
-
-    pub(crate) fn write<T, E: From<io::Error>>(
-        &self,
-        _clock: Clock,
-        _work: impl FnOnce(&mut Tx<'_>, i64) -> Result<T, E>,
-    ) -> Result<T, E> {
-        match self.never {}
-    }
-
-    pub(crate) fn schema_move(&self) -> Option<SchemaMove> {
-        match self.never {}
-    }
-
-    pub(crate) fn ready(&self, _within: Duration) -> Result<(), NotReady> {
-        match self.never {}
-    }
-
-    pub(crate) fn objects(&self, _tx: &mut Tx<'_>) -> io::Result<BTreeSet<String>> {
-        match self.never {}
+    /// Moves `clock` on and returns its revision, which the write stamps on its rows. Taking the
+    /// row holds every other writer that takes it off until this transaction ends, so what else
+    /// the transaction must know of the database comes in the same statement on PostgreSQL: each
+    /// statement is a round trip held under that lock.
+    fn bump_clock(&self, tx: &mut Tx<'_>, clock: Clock) -> io::Result<i64> {
+        const BUMP: &str = "UPDATE ai6_clock SET revision = revision + 1 WHERE name = $1";
+        let missing = || {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the {} clock row is missing", clock.name()),
+            )
+        };
+        let (revision, version) = match self.dialect() {
+            #[cfg(feature = "postgres")]
+            Dialect::Postgres => {
+                let sql =
+                    format!("{BUMP} RETURNING revision, (SELECT max(version) FROM ai6_schema)");
+                let row = tx
+                    .query_opt(&sql, &[clock.name().into()])?
+                    .ok_or_else(missing)?;
+                (row.int(0)?, row.opt_int(1)?.unwrap_or(0))
+            }
+            #[cfg(feature = "sqlite")]
+            Dialect::Sqlite => {
+                let sql = format!("{BUMP} RETURNING revision");
+                let revision = tx
+                    .query_opt(&sql, &[clock.name().into()])?
+                    .ok_or_else(missing)?
+                    .int(0)?;
+                (revision, version_in(tx)?)
+            }
+        };
+        // A newer ai6 may have migrated the database since this handle opened it; this build
+        // must not write records in a shape it no longer knows.
+        self.schema.check_version(version)?;
+        if version < SCHEMA_VERSION {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                format!(
+                    "the database was moved back to schema {version} since this process opened it, \
+                     and this build writes schema {SCHEMA_VERSION}: start it again, which moves the \
+                     database forward, or run the build it was moved back for"
+                ),
+            ));
+        }
+        Ok(revision)
     }
 }
 
-/// Moves `clock` on and returns its revision, which the write stamps on its rows. Taking the
-/// row holds every other writer off until this transaction ends, so what else the transaction
-/// must know of the database comes in the same statement on PostgreSQL: each statement is a
-/// round trip held under that lock.
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-fn bump_clock(tx: &mut Tx<'_>, clock: Clock, schema: &coqui_db::Schema) -> io::Result<i64> {
-    let missing = || {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("the {} clock row is missing", clock.name()),
-        )
-    };
-    let (revision, version) = match Dialect::of(tx.inner.dialect()) {
-        #[cfg(feature = "postgres")]
-        Dialect::Postgres => {
-            let row = tx
-                .query_opt(
-                    "UPDATE ai6_clock SET revision = revision + 1 WHERE name = $1 \
-                     RETURNING revision, (SELECT max(version) FROM ai6_schema)",
-                    &[clock.name().into()],
-                )?
-                .ok_or_else(missing)?;
-            (row.int(0)?, row.opt_int(1)?.unwrap_or(0))
-        }
-        #[cfg(feature = "sqlite")]
-        Dialect::Sqlite => {
-            let revision = tx
-                .query_opt(
-                    "UPDATE ai6_clock SET revision = revision + 1 WHERE name = $1 RETURNING revision",
-                    &[clock.name().into()],
-                )?
-                .ok_or_else(missing)?
-                .int(0)?;
-            (revision, tx.inner.stored_version(schema)?)
-        }
-    };
-    // A newer ai6 may have migrated the database since this handle opened it; this build
-    // must not write records in a shape it no longer knows.
-    schema.check_version(version)?;
-    Ok(revision)
+/// The schema version the database holds, 0 when it records none.
+pub(super) fn version_in(tx: &mut Tx<'_>) -> io::Result<i64> {
+    let row = tx.query_opt("SELECT max(version) FROM ai6_schema", &[])?;
+    Ok(row
+        .map(|row| row.opt_int(0))
+        .transpose()?
+        .flatten()
+        .unwrap_or(0))
 }

@@ -2,16 +2,19 @@
 //! [`RegistryBackend`](super::backend::RegistryBackend) kept in SQLite (one Station, tests)
 //! or PostgreSQL (every Station of an HA deployment, with no shared filesystem).
 //!
-//! Each record family has its own table, holding the record as JSON text in the shape the
-//! file Registry writes, beside the columns a lookup needs. Every write transaction first
-//! advances the Registry's clock row, a row lock that serializes writers across Stations as
-//! the file Registry's directory lock does; the brief leases, the Headquarters election and
-//! Run fencing therefore keep the file Registry's guarantees, terms and fences. Each
+//! Each record family has its own table. A family that has moved keeps its records in columns,
+//! one for each field, through `coqui_db::records` (`ai6_rec_*`); one that has not holds the
+//! record as JSON text in the shape the file Registry writes, beside the columns a lookup needs.
+//! A write transaction first advances the Registry's clock row, a row lock that serializes
+//! writers across Stations as the file Registry's directory lock does; the brief leases, the
+//! Headquarters election and Run fencing therefore keep the file Registry's guarantees, terms
+//! and fences. A write of moved families alone holds their tables' counters instead. Each
 //! row carries the revision of the write that last changed it. Leases expire on the
 //! database's clock, read in the transaction that writes them, so the Stations' own clocks
 //! do not decide who holds a lease.
 //!
-//! The schema, version 2, is created on first use; a database whose schema version is newer
+//! The schema, version 3, is created on first use, and the rows of a version 2 database move
+//! once, when this build first opens it (`moves`); a database whose schema version is newer
 //! is refused, when it is opened and on every write. Secrets are never stored: access
 //! tokens are kept by digest, and credentials stay in Q's secret backends.
 //!
@@ -27,6 +30,7 @@ mod agent_links;
 mod agents;
 mod api_keys;
 mod approvals;
+mod audit;
 mod briefs;
 #[cfg(test)]
 mod catalog;
@@ -40,6 +44,9 @@ mod knowledge;
 mod leases;
 mod ledgers;
 mod mission_issues;
+mod moves;
+#[cfg(test)]
+mod moves_tests;
 mod oo_preferences;
 #[cfg(all(test, feature = "postgres"))]
 mod postgres_tests;
@@ -48,6 +55,7 @@ mod purge;
 mod records;
 mod reports;
 mod reviews;
+mod rows;
 mod runs;
 mod sealed;
 #[cfg(all(test, feature = "postgres"))]
@@ -61,6 +69,7 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
+use coqui_db::records::RecordSchema;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use zeroize::Zeroizing;
@@ -68,6 +77,7 @@ use zeroize::Zeroizing;
 use super::ready::{NotReady, Readiness, SchemaMove};
 pub use db::SqlDatabases;
 use db::{Clock, Database, Tx};
+pub use moves::{RowsToMove, UnmovableRow};
 
 use super::backend::Limited;
 use super::limits::{LiveLimits, RegistryLimits};
@@ -316,6 +326,16 @@ impl SqlOptionsBuilder {
     }
 }
 
+/// The tables of records of schema version 3. A later version's tables get a schema of their
+/// own, so this one keeps its version and an earlier build goes on writing it until the rows of
+/// the later one have moved.
+fn records_1() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_1", 1)
+        .table(&audit::TABLE)
+        .require_hold()
+        .build()?)
+}
+
 /// The Registry kept in a SQLite or PostgreSQL database.
 ///
 /// Open one per Station with [`SqlRegistry::open`]; every handle on the same database sees
@@ -425,6 +445,55 @@ impl SqlOptions {
     /// refused naming both versions.
     pub fn schema_move(&self, location: &str) -> io::Result<Option<SchemaMove>> {
         Ok(self.databases.open(location, self)?.schema_move())
+    }
+
+    /// The rows the first start of this build would move into its own tables at `location`, with
+    /// the first ten it would refuse; `None` when the database is of this build's schema. Reads
+    /// each of them and changes nothing, for options that do not migrate (`migrate(false)`).
+    ///
+    /// # Errors
+    ///
+    /// As [`schema_move`](Self::schema_move).
+    pub fn rows_to_move(&self, location: &str) -> io::Result<Option<RowsToMove>> {
+        let database = self.databases.open(location, self)?;
+        if database.schema_move().is_none() {
+            return Ok(None);
+        }
+        moves::check(&database, 10).map(Some)
+    }
+
+    /// Gives the database at `location` back to the build before this one: the tables that build
+    /// wrote, kept since the rows moved, are brought up to date with what was written since and
+    /// take their names again. Every Station and gateway must be stopped first. The next start of
+    /// this build moves the rows again.
+    ///
+    /// # Errors
+    ///
+    /// `ResourceBusy` naming the Stations that checked in within the last minute, `InvalidInput`
+    /// for a database that is not of this build's schema, `NotFound` when it holds no kept
+    /// tables (this build made it), and the database's own error.
+    pub fn move_back(&self, location: &str) -> io::Result<()> {
+        use super::store::StationStore as _;
+        let registry = SqlRegistry {
+            db: Arc::new(Database::open_moved(location, self)?),
+            limits: LiveLimits::new(self.limits.clone()),
+        };
+        let running: Vec<String> = registry
+            .stations(Duration::from_secs(60))?
+            .iter()
+            .map(|station| station.station().to_owned())
+            .collect();
+        if !running.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                format!(
+                    "{} checked in within the last minute: stop every Station and the gateway, \
+                     then try again a minute later",
+                    running.join(", ")
+                ),
+            ));
+        }
+        moves::move_back(&registry.db)
     }
 }
 
@@ -568,7 +637,7 @@ mod tests {
     }
 
     /// Runs `case` on SQLite and, when a server is named, on PostgreSQL, with the location.
-    fn on_each_database(case: fn(&str)) {
+    pub(super) fn on_each_database(case: fn(&str)) {
         #[cfg(feature = "sqlite")]
         case(&suite::SqliteStore::new().location());
         #[cfg(feature = "postgres")]
@@ -589,7 +658,7 @@ mod tests {
                 .write(Clock::Registry, |tx, _| {
                     tx.execute(
                         "INSERT INTO ai6_schema (version) VALUES ($1)",
-                        &[Value::Int(3)],
+                        &[Value::Int(db::SCHEMA_VERSION + 1)],
                     )
                 })
                 .unwrap();
@@ -728,7 +797,11 @@ mod tests {
                     Ok::<_, io::Error>((row.int(0)?, row.int(1)?))
                 })
                 .unwrap();
-            assert_eq!((rows, version), (1, 2), "still one row of version 2");
+            assert_eq!(
+                (rows, version),
+                (1, db::SCHEMA_VERSION),
+                "still one row, of this version"
+            );
         });
     }
 
@@ -1727,7 +1800,7 @@ mod tests {
                         .transpose()
                 })
                 .unwrap();
-            assert_eq!(version, Some(2));
+            assert_eq!(version, Some(db::SCHEMA_VERSION));
             // A second open runs no step again.
             SqlRegistry::open(location).unwrap();
         });

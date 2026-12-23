@@ -1,11 +1,11 @@
-//! The smaller record families: access tokens, audit, Agent roles, Cables and their
+//! The smaller record families: access tokens, Agent roles, Cables and their
 //! quotas, quarantines, Sleeper authorizations, Station logbooks, the timeline and the
 //! usage ledger.
 
 use crate::TimelineDetailKey;
 use std::io;
 
-use super::db::{Dialect, Row, Tx};
+use super::db::Tx;
 use super::{SqlRegistry, bounded_json, from_json, row_limit, to_json};
 use crate::bounds::Limit;
 use crate::directorates::m::roster::AgentRole;
@@ -22,11 +22,10 @@ use crate::directorates::registry::sleepers::{
     fire_event_round, fire_manual_round, fire_round,
 };
 use crate::directorates::registry::store::{
-    AccessTokenStore, AgentRoleStore, AuditCursor, AuditPage, AuditQuery, AuditRecord, AuditStore,
-    CableStore, cable_error, cable_sent_event, check_quota_buckets, extended_token, invalid_data,
-    quota_allows, quota_balances, revoked_token, sign_in_stands, unix_time,
-    validate_access_token_record, validate_audit_limit, validate_cable_id, validate_registry_key,
-    validate_station_id, validate_token_digest, validate_token_id,
+    AccessTokenStore, AgentRoleStore, CableStore, cable_error, cable_sent_event,
+    check_quota_buckets, extended_token, invalid_data, quota_allows, quota_balances, revoked_token,
+    sign_in_stands, unix_time, validate_access_token_record, validate_cable_id,
+    validate_registry_key, validate_station_id, validate_token_digest, validate_token_id,
 };
 use crate::directorates::registry::timeline::{TimelineEvent, TimelineStore};
 use crate::directorates::registry::usage::{UsageStore, add_usage, cost_on_day, parse_ledger};
@@ -300,165 +299,6 @@ fn stored_token(text: &str, limit: Limit) -> Option<crate::AccessTokenRecord> {
     }
     let record = serde_json::from_str::<crate::AccessTokenRecord>(text).ok()?;
     validate_access_token_record(&record).ok()
-}
-
-impl AuditStore for SqlRegistry {
-    fn record_audit(&self, entry: &AuditRecord) -> io::Result<()> {
-        entry.validate()?;
-        let text = bounded_json(
-            entry,
-            self.current_limits().audit.record_bytes,
-            "audit entry",
-        )?;
-        let kept_from = self
-            .current_limits()
-            .audit
-            .retention
-            .get()
-            .map(|keep| entry.at - keep.as_secs_f64());
-        self.write(|tx, revision| {
-            tx.execute(
-                "INSERT INTO ai6_audit (id, at, record, revision) VALUES ($1, $2, $3, $4)",
-                &[
-                    entry.id.as_str().into(),
-                    entry.at.into(),
-                    text.into(),
-                    revision.into(),
-                ],
-            )
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::AlreadyExists => io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    "audit entry ID already exists",
-                ),
-                _ => error,
-            })?;
-            if let Some(before) = kept_from {
-                tx.execute("DELETE FROM ai6_audit WHERE at < $1", &[before.into()])?;
-            }
-            Ok(())
-        })
-    }
-
-    fn list_audit(&self, limit: usize) -> io::Result<Vec<AuditRecord>> {
-        Ok(self.audit_page(&AuditQuery::new(limit))?.records)
-    }
-
-    fn list_audit_by_action(&self, prefix: &str, limit: usize) -> io::Result<Vec<AuditRecord>> {
-        Ok(self
-            .audit_page(&AuditQuery::new(limit).action(prefix))?
-            .records)
-    }
-
-    fn audit_page(&self, query: &AuditQuery) -> io::Result<AuditPage> {
-        let limits = self.current_limits();
-        validate_audit_limit(limits.audit.results, query.limit)?;
-        let held = self
-            .read_one("SELECT COUNT(*) FROM ai6_audit", &[])?
-            .first()
-            .map(|row| row.int(0))
-            .transpose()?
-            .unwrap_or(0);
-        let bound = limits.audit.records;
-        let cut = !bound.allows(held);
-        let dialect = self.db.dialect();
-        let mut conditions = Vec::new();
-        let mut params: Vec<super::db::Value> = Vec::new();
-        if let Some(prefix) = &query.action_prefix {
-            let action = json_field(dialect, &mut params, "action");
-            let n = push_param(&mut params, prefix.as_str().into());
-            conditions.push(format!("substr({action}, 1, length(${n})) = ${n}"));
-        }
-        if let Some(operation) = &query.operation {
-            let own = json_field(dialect, &mut params, "operation");
-            let own_n = push_param(&mut params, operation.as_str().into());
-            let crossed = json_field(dialect, &mut params, "resource");
-            let crossed_n = push_param(&mut params, format!("operation:{operation}").into());
-            conditions.push(format!("({own} = ${own_n} OR {crossed} = ${crossed_n})"));
-        }
-        if let Some(station) = &query.station {
-            let resource = json_field(dialect, &mut params, "resource");
-            let n = push_param(&mut params, format!("station:{station}").into());
-            conditions.push(format!("{resource} = ${n}"));
-        }
-        if cut {
-            // A log past its bound is read as its newest records, as the file Registry reads it.
-            let Some(kept) = bound.get().filter(|kept| *kept > 0) else {
-                return Ok(AuditPage {
-                    records: Vec::new(),
-                    next: None,
-                    cut,
-                });
-            };
-            let oldest = self.read_one(
-                "SELECT at, id FROM ai6_audit ORDER BY at DESC, id DESC LIMIT 1 OFFSET $1",
-                &[i64::try_from(kept - 1).unwrap_or(i64::MAX).into()],
-            )?;
-            if let Some(row) = oldest.first() {
-                let at = push_param(&mut params, row.real(0)?.into());
-                let id = push_param(&mut params, row.text(1)?.into());
-                conditions.push(format!("(at > ${at} OR (at = ${at} AND id >= ${id}))"));
-            }
-        }
-        if let Some(before) = &query.before {
-            let at = push_param(&mut params, before.at.into());
-            let id = push_param(&mut params, before.id.as_str().into());
-            conditions.push(format!("(at < ${at} OR (at = ${at} AND id < ${id}))"));
-        }
-        let wanted = push_param(&mut params, query.limit.saturating_add(1).into());
-        let filter = if conditions.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {} ", conditions.join(" AND "))
-        };
-        let sql = format!(
-            "SELECT record FROM ai6_audit {filter}ORDER BY at DESC, id DESC LIMIT ${wanted}"
-        );
-        let mut records = decode_audit(self.read_one(&sql, &params)?)?;
-        let more = records.len() > query.limit;
-        records.truncate(query.limit);
-        let next = more
-            .then(|| records.last().map(AuditCursor::after))
-            .flatten();
-        Ok(AuditPage { records, next, cut })
-    }
-
-    fn audit_records(&self) -> io::Result<Vec<AuditRecord>> {
-        let rows = self.read_lone(|tx| {
-            tx.query(
-                "SELECT record FROM ai6_audit ORDER BY at DESC, id DESC LIMIT $1",
-                &[row_limit(self.current_limits().audit.records).into()],
-            )
-        })?;
-        decode_audit(rows)
-    }
-
-    fn prune_audit(&self, before: f64) -> io::Result<usize> {
-        self.write(|tx, _| {
-            let held = tx
-                .query_opt(
-                    "SELECT COUNT(*) FROM ai6_audit WHERE at < $1",
-                    &[before.into()],
-                )?
-                .map(|row| row.int(0))
-                .transpose()?
-                .unwrap_or(0);
-            tx.execute("DELETE FROM ai6_audit WHERE at < $1", &[before.into()])?;
-            Ok(usize::try_from(held).unwrap_or(0))
-        })
-    }
-}
-
-fn decode_audit(rows: Vec<Row>) -> io::Result<Vec<AuditRecord>> {
-    let mut records = Vec::with_capacity(rows.len());
-    for row in rows {
-        if let Ok(entry) = serde_json::from_str::<AuditRecord>(&row.text(0)?)
-            && entry.validate().is_ok()
-        {
-            records.push(entry);
-        }
-    }
-    Ok(records)
 }
 
 impl AgentRoleStore for SqlRegistry {
@@ -1319,25 +1159,5 @@ impl UsageStore for SqlRegistry {
             ));
         }
         Ok(total)
-    }
-}
-
-/// Binds `value` and answers its number in the statement.
-fn push_param(params: &mut Vec<super::db::Value>, value: super::db::Value) -> usize {
-    params.push(value);
-    params.len()
-}
-
-/// The expression for the member `name` of an audit record's JSON. SQLite's path is bound, since
-/// a `$` in the text of a statement stands for a placeholder.
-fn json_field(dialect: Dialect, params: &mut Vec<super::db::Value>, name: &str) -> String {
-    match dialect {
-        #[cfg(feature = "sqlite")]
-        Dialect::Sqlite => {
-            let n = push_param(params, format!("$.{name}").into());
-            format!("json_extract(record, ${n})")
-        }
-        #[cfg(feature = "postgres")]
-        Dialect::Postgres => format!("record::json ->> '{name}'"),
     }
 }

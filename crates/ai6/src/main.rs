@@ -144,6 +144,21 @@ enum Command {
         #[command(subcommand)]
         command: OverlayCommand,
     },
+    /// The Registry's database.
+    Registry {
+        #[command(flatten)]
+        bootstrap: BootstrapArg,
+        #[command(subcommand)]
+        command: RegistryCommand,
+    },
+}
+
+/// An act on the database the Registry is kept in.
+#[derive(Debug, Clone, Copy, Subcommand)]
+enum RegistryCommand {
+    /// Give the database back to the build before this one, with what was written since. Stop
+    /// every Station and the gateway first; the next start of this build moves the rows again.
+    MoveBack,
 }
 
 /// Where the bootstrap file is.
@@ -1189,6 +1204,16 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        Command::Registry { bootstrap, command } => match registry_command(&bootstrap, command) {
+            Ok(said) => {
+                println!("{said}");
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("ai6 registry: {error}");
+                ExitCode::FAILURE
+            }
+        },
         Command::Quarantine { bootstrap, command } => match quarantine_command(&bootstrap, command)
         {
             Ok(output) => {
@@ -1794,6 +1819,45 @@ fn open_provider_reading(
     open_provider_with(location, bootstrap, false)
 }
 
+/// A database `located` names: its location, where its password comes from, and what a message
+/// calls the password and the database.
+struct NamedDatabase<'a> {
+    location: String,
+    password: Option<&'a SecretRef>,
+    what: &'static str,
+    name: &'static str,
+}
+
+/// The SQL databases of the roster at `provider_location` and of the Registry, once when they are
+/// one.
+fn sql_databases<'a>(
+    located: &'a Located<Bootstrap>,
+    provider_location: &str,
+) -> Vec<NamedDatabase<'a>> {
+    let mut found = vec![NamedDatabase {
+        location: provider_location.to_owned(),
+        password: located.value.provider.password.as_ref(),
+        what: "provider",
+        name: "configuration provider",
+    }];
+    if let Ok(location) = located.registry_location()
+        && location != provider_location
+    {
+        found.push(NamedDatabase {
+            location,
+            password: located.registry_password(),
+            what: "Registry",
+            name: "Registry",
+        });
+    }
+    found.retain(|database| {
+        ["sqlite:", "postgres://", "postgresql://"]
+            .iter()
+            .any(|scheme| database.location.starts_with(scheme))
+    });
+    found
+}
+
 /// What a Station's open would move in the schema of the roster and of the Registry, one line
 /// for each database that is behind this build; the check changes nothing. A newer schema is
 /// refused, naming both versions.
@@ -1801,32 +1865,14 @@ fn schema_moves(
     located: &Located<Bootstrap>,
     provider_location: &str,
 ) -> Result<Vec<String>, String> {
-    let mut locations = vec![(
-        provider_location.to_owned(),
-        located.value.provider.password.as_ref(),
-        "provider",
-        "configuration provider",
-    )];
-    if let Ok(registry) = located.registry_location() {
-        locations.push((
-            registry,
-            located.registry_password(),
-            "Registry",
-            "Registry",
-        ));
-    }
-    let mut seen = Vec::new();
     let mut notes = Vec::new();
-    for (location, password, what, name) in locations {
-        if !location.starts_with("sqlite:")
-            && !location.starts_with("postgres://")
-            && !location.starts_with("postgresql://")
-        {
-            continue;
-        }
-        if seen.contains(&location) {
-            continue;
-        }
+    for NamedDatabase {
+        location,
+        password,
+        what,
+        name,
+    } in sql_databases(located, provider_location)
+    {
         let options = sql_options(&located.value.registry, password, what)?
             .into_builder()
             .migrate(false)
@@ -1837,8 +1883,23 @@ fn schema_moves(
         })?;
         if let Some(moved) = moved {
             notes.push(format!("the {name}: {moved}"));
+            let to_move = options.rows_to_move(&location).map_err(|error| {
+                let shown = coqui_db::location::redact(&location);
+                format!("the {name} at {shown} cannot be read: {error}")
+            })?;
+            if let Some(to_move) = to_move.filter(|to_move| to_move.rows > 0) {
+                notes.push(format!(
+                    "the {name}: rows its first start moves to this build's tables: {}",
+                    to_move.rows
+                ));
+                notes.extend(to_move.unmovable.iter().map(|row| {
+                    format!(
+                        "the {name}: the first start would stop at the row keyed {:?} of {}: {}",
+                        row.key, row.table, row.reason
+                    )
+                }));
+            }
         }
-        seen.push(location);
     }
     Ok(notes)
 }
@@ -3802,6 +3863,44 @@ fn secret_trust_command(
 
 /// Runs `ai6 pools`: the account's declaration comes from this Station's records, and a login is
 /// sealed and opened with this host's sealing key.
+fn registry_command(bootstrap: &BootstrapArg, command: RegistryCommand) -> Result<String, String> {
+    let located = load_bootstrap(bootstrap)?;
+    let provider = located
+        .provider_location()
+        .map_err(|error| error.to_string())?;
+    match command {
+        RegistryCommand::MoveBack => {
+            let mut said = Vec::new();
+            for NamedDatabase {
+                location,
+                password,
+                what,
+                name,
+            } in sql_databases(&located, &provider)
+            {
+                let shown = coqui_db::location::redact(&location);
+                match sql_options(&located.value.registry, password, what)?.move_back(&location) {
+                    Ok(()) => said.push(format!(
+                        "The {name} at {shown} is as the build before this one reads it."
+                    )),
+                    // Moved back already, by a run that stopped at the other database.
+                    Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => {
+                        said.push(format!("The {name} at {shown}: {error}."));
+                    }
+                    Err(error) => {
+                        return Err(format!("the {name} at {shown} was not moved back: {error}"));
+                    }
+                }
+            }
+            if said.is_empty() {
+                return Err("neither the Registry nor the roster is a SQL database".to_owned());
+            }
+            said.push("A start of this build moves the rows again.".to_owned());
+            Ok(said.join("\n"))
+        }
+    }
+}
+
 fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<String, String> {
     use ai6::directorates::q::login_admin as admin;
     use ai6::directorates::q::sealing::Recipient;

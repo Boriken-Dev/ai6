@@ -41,10 +41,6 @@ column ai6_assistant_log entry TEXT 1 0
 column ai6_assistant_log id TEXT 0 1 
 column ai6_assistant_log person TEXT 1 0 
 column ai6_assistant_log revision INTEGER 1 0 
-column ai6_audit at REAL 1 0 
-column ai6_audit id TEXT 0 1 
-column ai6_audit record TEXT 1 0 
-column ai6_audit revision INTEGER 1 0 
 column ai6_brief_leases expires REAL 1 0 
 column ai6_brief_leases key TEXT 0 1 
 column ai6_brief_leases meta TEXT 1 0 
@@ -297,6 +293,14 @@ column ai6_quarantines agent TEXT 1 1
 column ai6_quarantines record TEXT 1 0 
 column ai6_quarantines revision INTEGER 1 0 
 column ai6_quarantines scope TEXT 1 2 
+column ai6_rec_audit action TEXT 1 0 
+column ai6_rec_audit actor TEXT 1 0 
+column ai6_rec_audit at INTEGER 1 0 
+column ai6_rec_audit coqui_db_revision INTEGER 1 0 0
+column ai6_rec_audit id TEXT 1 1 
+column ai6_rec_audit operation TEXT 1 0 
+column ai6_rec_audit resource TEXT 0 0 
+column ai6_rec_audit target TEXT 1 0 
 column ai6_report_clearances record TEXT 1 0 
 column ai6_report_clearances revision INTEGER 1 0 
 column ai6_report_clearances subject TEXT 0 1 
@@ -403,6 +407,12 @@ column ai6_usage ledger TEXT 1 0
 column ai6_usage mission TEXT 1 2 
 column ai6_usage operation TEXT 1 1 
 column ai6_usage revision INTEGER 1 0 
+column coqui_db_revisions owner TEXT 1 0 
+column coqui_db_revisions revision INTEGER 1 0 
+column coqui_db_revisions tbl TEXT 0 1 
+column coqui_db_revisions version INTEGER 0 0 
+column coqui_db_schema name TEXT 0 1 
+column coqui_db_schema version INTEGER 1 0 
 # indexes
 index ai6_agent_links_peer ai6_agent_links CREATE INDEX ai6_agent_links_peer ON ai6_agent_links (peer)
 index ai6_agent_links_person ai6_agent_links CREATE INDEX ai6_agent_links_person ON ai6_agent_links (person)
@@ -411,7 +421,6 @@ index ai6_approvals_mission ai6_approvals CREATE INDEX ai6_approvals_mission ON 
 index ai6_assistant_log_conversation ai6_assistant_log CREATE INDEX ai6_assistant_log_conversation ON ai6_assistant_log (conversation, at_micros, id)
 index ai6_assistant_log_order ai6_assistant_log CREATE INDEX ai6_assistant_log_order ON ai6_assistant_log (at_micros, id)
 index ai6_assistant_log_person ai6_assistant_log CREATE INDEX ai6_assistant_log_person ON ai6_assistant_log (person)
-index ai6_audit_at ai6_audit CREATE INDEX ai6_audit_at ON ai6_audit (at, id)
 index ai6_briefs_state ai6_briefs CREATE INDEX ai6_briefs_state ON ai6_briefs (state)
 index ai6_cables_expiry ai6_cables CREATE INDEX ai6_cables_expiry ON ai6_cables (expires_at)
 index ai6_controls_revision ai6_controls CREATE INDEX ai6_controls_revision ON ai6_controls (revision)
@@ -431,6 +440,9 @@ index ai6_run_ledgers_order ai6_run_ledgers CREATE INDEX ai6_run_ledgers_order O
 index ai6_runs_mission ai6_runs CREATE INDEX ai6_runs_mission ON ai6_runs (mission_id)
 index ai6_timeline_operation ai6_timeline CREATE INDEX ai6_timeline_operation ON ai6_timeline (operation, at_micros, id)
 index ai6_timeline_order ai6_timeline CREATE INDEX ai6_timeline_order ON ai6_timeline (at_micros, id)
+index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX "coqui_ix_0c393f79d053ef80" ON "ai6_rec_audit" ("at", "id")
+index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX "coqui_ix_6d053dfada95654c" ON "ai6_rec_audit" ("resource", "at", "id")
+index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX "coqui_ix_9221997959dd3d0f" ON "ai6_rec_audit" ("operation", "at", "id")
 index sqlite_autoindex_ai6_access_tokens_1 ai6_access_tokens 
 index sqlite_autoindex_ai6_access_tokens_2 ai6_access_tokens 
 index sqlite_autoindex_ai6_accounts_1 ai6_accounts 
@@ -441,7 +453,6 @@ index sqlite_autoindex_ai6_agent_roles_1 ai6_agent_roles
 index sqlite_autoindex_ai6_api_keys_1 ai6_api_keys 
 index sqlite_autoindex_ai6_approvals_1 ai6_approvals 
 index sqlite_autoindex_ai6_assistant_log_1 ai6_assistant_log 
-index sqlite_autoindex_ai6_audit_1 ai6_audit 
 index sqlite_autoindex_ai6_brief_leases_1 ai6_brief_leases 
 index sqlite_autoindex_ai6_briefs_1 ai6_briefs 
 index sqlite_autoindex_ai6_cable_quotas_1 ai6_cable_quotas 
@@ -503,6 +514,7 @@ index sqlite_autoindex_ai6_mission_tombstones_1 ai6_mission_tombstones
 index sqlite_autoindex_ai6_oo_preferences_1 ai6_oo_preferences 
 index sqlite_autoindex_ai6_principals_1 ai6_principals 
 index sqlite_autoindex_ai6_quarantines_1 ai6_quarantines 
+index sqlite_autoindex_ai6_rec_audit_1 ai6_rec_audit 
 index sqlite_autoindex_ai6_report_clearances_1 ai6_report_clearances 
 index sqlite_autoindex_ai6_report_links_1 ai6_report_links 
 index sqlite_autoindex_ai6_report_sources_1 ai6_report_sources 
@@ -522,4 +534,6 @@ index sqlite_autoindex_ai6_stations_1 ai6_stations
 index sqlite_autoindex_ai6_timeline_1 ai6_timeline 
 index sqlite_autoindex_ai6_trial_suites_1 ai6_trial_suites 
 index sqlite_autoindex_ai6_usage_1 ai6_usage 
+index sqlite_autoindex_coqui_db_revisions_1 coqui_db_revisions 
+index sqlite_autoindex_coqui_db_schema_1 coqui_db_schema 
 # views
