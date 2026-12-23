@@ -1487,7 +1487,7 @@ pending_per_station = 8
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `name_bytes` | 64 | **Longest account name counted.** Bytes of an account name the tries are counted under; longer names are cut. |
-| `forget_every` | 256 | **Sign-ins between sweeps of stale pending sign-ins.** Sign-ins begun between the sweeps that drop pending sign-ins gone stale, at least 1. |
+| `forget_every` | 256 | **Tries between sweeps of old counters (no longer used).** No longer used: waiting sign-ins and counts of tries are swept by the clock. Read and named in a notice when it is not 256. |
 | `address_window` | 60 | **One address's tries are counted over (no longer used).** No longer counts anything: every try is counted over `window`. Read and named in a notice when it is not 60 seconds. |
 | `name_window` | 600 | **One account name's tries are counted over (no longer used).** No longer counts anything: every try is counted over `window`. Read and named in a notice when it is not 600 seconds. |
 | `pending_seconds` | 300 | **A sign-in waits for its next step.** Seconds a sign-in that has passed its first step waits for the next one. |
@@ -1497,7 +1497,7 @@ pending_per_station = 8
 | `window` | 900 | **A failed try counts for.** Seconds a failed try counts. Every limit below is over this window. |
 | `per_account` | 5 | **Failures one address may make at one account.** The failures one address may make at one account in a window. |
 | `per_network` | 50 | **Failures one IPv6 /48 network may make.** The failures one IPv6 /48 network may make at any account in a window. One /48 holds 65,536 /64s, each counted as an address. |
-| `per_account_all` | 100 | **Failures at one account from everywhere.** The failures at one account from everywhere in a window, devices that have signed in as it apart. Keep it well above what a person makes by mistake: past it the person on a new device waits for the window to pass. |
+| `per_account_all` | 100 | **Failures at one account from everywhere.** The failures at one account from everywhere in a window, devices that have signed in as it apart. Keep it well above what a person makes by mistake: past it the person on a new device waits until the window passes or an administrator unlocks the account. |
 | `per_device` | 5 | **Failures one known device may make.** The failures one device that has signed in as an account may make at it in a window. The limits above do not touch such a device. |
 | `per_unknown` | 100 | **Failures all visitors of unknown address may make.** The failures every visitor whose address is not known may make together in a window. |
 | `slow_after` | 4 | **Failures after which tries slow down.** The failures at an account, from anywhere, after which each further try waits longer. |

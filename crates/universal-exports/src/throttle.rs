@@ -10,8 +10,8 @@
 //! **The store.** The tries are documents of the Registry, sealed under the relay key and named
 //! by a keyed digest ([`RelayTable`]), one per address, network, account, device or person. A try
 //! the Registry cannot count is counted in this gateway, so nothing is let by uncounted. A try
-//! that is refused, and a try that is only read, write nothing: what a guesser makes the Registry
-//! write is bounded by the limits, not by the number of tries (see [`SignInThrottle::begin`]).
+//! that is only read writes nothing, and what a guesser makes the Registry write is bounded by the
+//! limits and by time, not by the number of tries (see [`SignInThrottle::begin`]).
 //!
 //! **Nobody keeps another person out.** Wrong tries from elsewhere use up the budgets of the
 //! address, the network and, at worst, the account from everywhere; a browser that has signed in
@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ai6::LoginTable;
 use ai6::directorates::registry::factors::FactorChange;
@@ -34,7 +34,7 @@ use coqui_access_kit::{Keyed, Revision, Snapshot, SourceError, Table, UpdateOne}
 use guatiao_serde::{Presentation, Walked, from_deserializer};
 use sha2::{Digest, Sha256};
 
-use crate::forwarded::{Forwarding, ProxySecret, TrustedProxies};
+use crate::forwarded::{Forwarding, ProxySecret, TrustedProxies, network};
 use crate::relay::{Relay, RelayError};
 
 /// The cookie that carries a device mark: the person it was made for, then the mark. Only the
@@ -278,9 +278,18 @@ impl Table<Tries> for RelayTable {
     }
 
     /// Reads the one document under `key` and writes it only when `make` puts something: a try
-    /// that is refused, or a record that stays as it is, writes nothing.
+    /// that is refused, or a record that stays as it is, writes nothing. A plain read says so
+    /// first, since a change takes the Registry's write lock even when it keeps what is there;
+    /// one that is to be written is decided again under that lock.
     fn update_one(&self, key: &str, make: &mut UpdateOne<'_, Tries>) -> Result<(), SourceError> {
         let name = self.name(key)?;
+        let held = self
+            .relay
+            .doc_get(self.family, &name)
+            .map_err(|error| unavailable(&error))?;
+        if make(held.as_deref().and_then(decode).as_ref())?.is_none() {
+            return Ok(());
+        }
         let mut refused: Option<SourceError> = None;
         self.relay
             .doc_update(self.family, &name, &mut |held| {
@@ -431,12 +440,130 @@ fn kept(limits: ThrottleLimits, family: &'static str, relay: Option<&Arc<Relay>>
     throttle.shared(Arc::new(RelayTable::new(Arc::clone(relay), family)))
 }
 
+/// The limits that refuse every new try of one kind, for as long as a refusal takes
+/// (`[login] refusal`).
+///
+/// The kit counts a try against its address before it asks the account's count, and takes it back
+/// when that refuses, which is two writes of the Registry for a try that nobody judges; and a try
+/// refused for its address is a read. A flood is such a try each time, so what the counts said
+/// last is remembered here and asked again by one try once it is over: a flood costs a few writes
+/// a second at a gateway, however many tries it makes. An unlock at another gateway is seen as
+/// soon.
+struct Holds {
+    lasts: Duration,
+    standing: Mutex<HashMap<HeldFor, (Instant, Refused)>>,
+}
+
+/// What a refusal was for, with whether the try named an account: each has counts of its own.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum HeldFor {
+    /// An account, from everywhere.
+    Account(String),
+    /// One address (an IPv6 /64), `None` for the unknown.
+    Address(bool, Option<IpAddr>),
+    /// One address at one account.
+    AddressAt(Option<IpAddr>, String),
+    /// An IPv6 /48 network.
+    Network(bool, u128),
+}
+
+impl Holds {
+    fn new(lasts: Duration) -> Self {
+        Self {
+            lasts,
+            standing: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// An account as the kit tells names apart.
+    fn account(name: &str) -> String {
+        name.trim().to_lowercase()
+    }
+
+    /// What a try may be held for. A known device of an account has a budget of its own, so a try
+    /// from one is held for nothing here.
+    fn keys(address: Option<IpAddr>, device: Option<&Device>, who: &Who) -> Vec<HeldFor> {
+        if device.is_some() {
+            return Vec::new();
+        }
+        let from = address.map(network);
+        let named = matches!(who, Who::Account(_));
+        let mut keys = vec![HeldFor::Address(named, from)];
+        if let Who::Account(name) = who {
+            let name = Self::account(name);
+            keys.push(HeldFor::AddressAt(from, name.clone()));
+            keys.push(HeldFor::Account(name));
+        }
+        if let Some(IpAddr::V6(v6)) = from {
+            keys.push(HeldFor::Network(named, v6.to_bits() >> 80));
+        }
+        keys
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<HeldFor, (Instant, Refused)>> {
+        self.standing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The refusal that stands for one of `keys`. The first try after its end asks the counts
+    /// again, and the rest are refused until that is answered.
+    fn standing(&self, keys: &[HeldFor]) -> Option<Refused> {
+        let now = Instant::now();
+        let mut standing = self.lock();
+        for key in keys {
+            if let Some((until, refused)) = standing.get_mut(key) {
+                if *until > now {
+                    return Some(*refused);
+                }
+                *until = now + self.lasts;
+            }
+        }
+        None
+    }
+
+    /// Remembers what the counts answered for `keys`.
+    fn learn(&self, keys: &[HeldFor], refused: Option<Refused>) {
+        let held = refused.and_then(|refused| {
+            let key = keys.iter().find(|key| {
+                matches!(
+                    (refused.limit, key),
+                    (Limit::AccountAll | Limit::Held, HeldFor::Account(_))
+                        | (Limit::Address | Limit::Unknown, HeldFor::Address(..))
+                        | (Limit::Account, HeldFor::AddressAt(..))
+                        | (Limit::Network, HeldFor::Network(..))
+                )
+            })?;
+            Some((key.clone(), refused))
+        });
+        let now = Instant::now();
+        let mut standing = self.lock();
+        for asked in keys {
+            standing.remove(asked);
+        }
+        if let Some((key, refused)) = held {
+            standing.retain(|_, (until, _)| *until + self.lasts > now);
+            let lasts = self.lasts.min(refused.clears_in);
+            standing.insert(key, (now + lasts, refused));
+        }
+    }
+
+    /// Forgets what stands for `account`, from everywhere and from any one address.
+    fn forget(&self, account: &str) {
+        let account = Self::account(account);
+        self.lock().retain(|key, _| match key {
+            HeldFor::Account(held) | HeldFor::AddressAt(_, held) => *held != account,
+            HeldFor::Address(..) | HeldFor::Network(..) => true,
+        });
+    }
+}
+
 /// The counts of one budget, and the rules for reading an address and a device mark with them.
 pub(crate) struct SignInThrottle {
     throttle: Arc<Throttle>,
     /// Requests that are no guesses (see [`asked`](Self::asked)).
     asks: Arc<Throttle>,
     forwarding: Forwarding,
+    /// What the counts refuse whoever asks, so a flood of it does not reach the Registry.
+    holds: Holds,
     name_bytes: usize,
     limits: ThrottleLimits,
     registry_wait: Option<Duration>,
@@ -460,6 +587,7 @@ impl SignInThrottle {
             throttle: Arc::new(throttle),
             asks: Arc::new(asks),
             forwarding: Forwarding::new(limits),
+            holds: Holds::new(Duration::from_secs(limits.tries.refusal_s)),
             name_bytes: limits.name_bytes,
             limits: limits.tries,
             registry_wait,
@@ -516,8 +644,11 @@ impl SignInThrottle {
     ///
     /// **What it costs the Registry.** A try that is let through writes one document for its
     /// address (and, for IPv6, one for its /48) and, naming an account, one for the account from
-    /// everywhere; settling a try that was no failure writes the same ones again. A try that is
-    /// refused writes nothing. The tries let through are bounded by `per_address` for an address,
+    /// everywhere; settling a try that was no failure writes the same ones again. A try refused for
+    /// its address or its device reads one document and writes nothing; one refused for its account
+    /// or its network counts at the address and is taken back, two writes. What refused it is then
+    /// answered from [`Holds`] for the seconds of `refusal`, so neither is paid for each try of a
+    /// flood. The tries let through are bounded by `per_address` for an address,
     /// `per_network` for a /48, `per_account_all` for an account and `records_most` documents in
     /// all, so a flood of any size writes at most about `3 × per_address` documents a window from
     /// one address (30 by default), and from many addresses no more than `3 × per_address` for
@@ -534,28 +665,39 @@ impl SignInThrottle {
         device: Option<Device>,
         who: Who,
     ) -> Result<Counted, Duration> {
+        let holds = Holds::keys(address, device.as_ref(), &who);
+        if let Some(refused) = self.holds.standing(&holds) {
+            return Err(self.refuse(Some(refused)).await);
+        }
         let throttle = Arc::clone(&self.throttle);
-        self.counted_by(&self.throttle, move || {
-            let mut origin = Origin::new(address);
-            if let Some(device) = &device {
-                origin = origin.device(device);
-            }
-            let subject = match &who {
-                Who::Account(name) => Subject::Account(name),
-                Who::Address => Subject::Certificate,
-            };
-            throttle.begin(origin, subject)
-        })
-        .await
+        let counted = self
+            .counted_by(&self.throttle, move || {
+                let mut origin = Origin::new(address);
+                if let Some(device) = &device {
+                    origin = origin.device(device);
+                }
+                let subject = match &who {
+                    Who::Account(name) => Subject::Account(name),
+                    Who::Address => Subject::Certificate,
+                };
+                throttle.begin(origin, subject)
+            })
+            .await;
+        self.holds
+            .learn(&holds, counted.as_ref().err().copied().flatten());
+        match counted {
+            Ok(counted) => Ok(counted),
+            Err(refused) => Err(self.refuse(refused).await),
+        }
     }
 
     /// Runs `work`, which counts a try on `throttle`, on a blocking thread and for at most
-    /// `registry_wait`.
+    /// `registry_wait`. The refusal, when there is one, is `None` where the counts did not answer.
     async fn counted_by(
         &self,
         throttle: &Arc<Throttle>,
         work: impl FnOnce() -> Result<Attempt, Refused> + Send + 'static,
-    ) -> Result<Counted, Duration> {
+    ) -> Result<Counted, Option<Refused>> {
         let throttle = Arc::clone(throttle);
         let mut work = tokio::task::spawn_blocking(work);
         let done = match self.registry_wait {
@@ -564,12 +706,8 @@ impl SignInThrottle {
         };
         match done {
             Some(Ok(Ok(attempt))) => Ok(Counted { attempt, throttle }),
-            Some(Ok(Err(refused))) => {
-                tokio::time::sleep(refused.answer_in).await;
-                tracing::debug!(limit = ?refused.limit, "a sign-in try was held off");
-                Err(self.told(Some(&refused)))
-            }
-            Some(Err(_)) => Err(self.told(None)),
+            Some(Ok(Err(refused))) => Err(Some(refused)),
+            Some(Err(_)) => Err(None),
             None => {
                 tracing::warn!("a sign-in try was refused: the counts did not answer in time");
                 // The count may still be written once the Registry answers. Nobody judged the
@@ -579,9 +717,18 @@ impl SignInThrottle {
                         Counted { attempt, throttle }.not_judged().await;
                     }
                 });
-                Err(self.told(None))
+                Err(None)
             }
         }
+    }
+
+    /// Takes the least time a refusal takes, and says how long to tell the person to wait.
+    async fn refuse(&self, refused: Option<Refused>) -> Duration {
+        if let Some(refused) = &refused {
+            tracing::debug!(limit = ?refused.limit, "a sign-in try was held off");
+            tokio::time::sleep(refused.answer_in).await;
+        }
+        self.told(refused.as_ref())
     }
 
     /// `None` for an address that is not known, so the unknown share one budget.
@@ -614,8 +761,13 @@ impl SignInThrottle {
     pub(crate) async fn step(&self, person: &str) -> Result<Counted, Duration> {
         let throttle = Arc::clone(&self.throttle);
         let person = person.to_owned();
-        self.counted_by(&self.throttle, move || throttle.begin_step(&person))
+        match self
+            .counted_by(&self.throttle, move || throttle.begin_step(&person))
             .await
+        {
+            Ok(counted) => Ok(counted),
+            Err(refused) => Err(self.refuse(refused).await),
+        }
     }
 
     /// Counts a request that names a sign-in by a secret (a waiting sign-in's token, a passkey's
@@ -643,13 +795,19 @@ impl SignInThrottle {
         let throttle = Arc::clone(&self.asks);
         let address = Self::known(source);
         let person = person.map(str::to_owned);
-        self.counted_by(&self.asks, move || {
-            let subject = person.as_deref().map_or(Subject::Passkey, Subject::Account);
-            throttle.begin(Origin::new(address), subject)
-        })
-        .await
-        .err()
-        .map(|wait| wait.min(Duration::from_secs(ASKED_WINDOW_S)))
+        let counted = self
+            .counted_by(&self.asks, move || {
+                let subject = person.as_deref().map_or(Subject::Passkey, Subject::Account);
+                throttle.begin(Origin::new(address), subject)
+            })
+            .await;
+        match counted {
+            Ok(_) => None,
+            Err(refused) => {
+                let wait = self.refuse(refused).await;
+                Some(wait.min(Duration::from_secs(ASKED_WINDOW_S)))
+            }
+        }
     }
 
     /// Counts a try from `source` at a signed-in person's own account (a factor set up, a passkey
@@ -730,6 +888,7 @@ impl SignInThrottle {
     /// When the counts could not be cleared (the Registry could not be written): the account may
     /// still be held off at another gateway.
     pub(crate) async fn unlock(&self, account: &str, person: Option<&str>) -> Result<(), String> {
+        self.holds.forget(self.cut(account));
         let throttle = Arc::clone(&self.throttle);
         let account = self.cut(account).to_owned();
         let person = person.map(str::to_owned);

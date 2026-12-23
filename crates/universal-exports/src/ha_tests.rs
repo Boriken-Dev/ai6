@@ -6729,6 +6729,49 @@ async fn two_gateways_count_together_an_account_and_what_an_unlock_forgets() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_flood_of_one_name_from_many_addresses_does_not_reach_the_registry() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 100, 2);
+        let from = |n: u8| std::net::IpAddr::from([198, 51, 100, n]);
+        let guard = pair.a.gateway.login_guard();
+        for n in 1..=2 {
+            drop(guard.password(from(n), "ana", None).await.unwrap());
+        }
+        // The first refusal asks the counts, and leaves a record of its address.
+        assert!(guard.password(from(3), "ana", None).await.is_err());
+        let held = names_in(&pair, "throttle-login");
+        let changes = pair.a.relay().stats().writes();
+        let mut flood = tokio::task::JoinSet::new();
+        for n in 10..110 {
+            let guard = Arc::clone(&guard);
+            flood.spawn(async move { guard.password(from(n), " ANA", None).await.err() });
+        }
+        while let Some(wait) = flood.join_next().await {
+            assert_eq!(wait.unwrap(), Some(Duration::from_secs(900)), "{name}");
+        }
+        // One of them asks the counts again when what they said is over, and no other.
+        let asked = names_in(&pair, "throttle-login").len() - held.len();
+        assert!(asked <= 3, "{name}: {asked} of the hundred were written");
+        // The gateway's own upkeep goes on in the meantime; a write for each try would be 200.
+        let changes = pair.a.relay().stats().writes() - changes;
+        assert!(changes < 50, "{name}: {changes} changes were asked for");
+        // Another name is not held by it, and an unlock at the other gateway is seen in moments.
+        assert!(guard.password(from(4), "bea", None).await.is_ok(), "{name}");
+        pair.b
+            .gateway
+            .login_guard()
+            .unlock("ana", None)
+            .await
+            .unwrap();
+        let started = Instant::now();
+        while guard.password(from(5), "ana", None).await.is_err() {
+            assert!(started.elapsed() < patience(&pair), "{name}: still held");
+        }
+    }
+}
+
 #[cfg(feature = "cli")]
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_station_proof_accepted_at_one_gateway_is_refused_at_the_other() {

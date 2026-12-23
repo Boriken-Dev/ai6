@@ -1193,7 +1193,7 @@ pub struct UnexRecord {
     #[schema(title = "Failed tries per client address")]
     pub login_tries_per_address: Option<u32>,
     /// No longer used: read, ignored and named in a notice at start. A name's tries from
-    /// everywhere are `[login] per_account_all`.
+    /// everywhere are `[login] per_account_all`. Default: none.
     #[schema(title = "Tries per account name (no longer used)")]
     pub login_tries_per_name: Option<u32>,
     /// The header a trusted proxy sets to the client address. Default: none.

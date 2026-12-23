@@ -1139,11 +1139,18 @@ person's later steps, at every gateway that shares the Registry (`Throttle::clea
 audit record `account.unlock.failed` follows `account.unlock`. What one address or one device counted at the
 account stays and ends with the window.
 
-**What a flood costs the Registry.** A try that is refused writes nothing. A try that is let through
-writes up to three documents (its address, its /48 network, the account from everywhere), and settling a
-try that was no failure writes them again. A flood from one address therefore costs about
-`3 x per_address` writes a window (30 by default), however many tries it makes; from many addresses it is
-bounded by `records_most` documents, past which new addresses share one record of `per_unknown` tries.
+**What a flood costs the Registry.** A try that is let through writes up to three documents (its address, its
+/48 network, the account from everywhere), and settling a try that was no failure writes them again. A try
+refused for its address or its device is one read. One refused because its account or its network is held off is
+counted at its address and taken back, two writes. What refused a try is then answered from the gateway's
+memory for the seconds of `refusal` (2), so neither is paid for each try: guessing at one name, from one
+address or from any number of them, costs each gateway about a write a second, and an unlock at another
+gateway is seen as soon. Guessing at many names from many addresses is bounded by `records_most` documents,
+past which new addresses share one record of `per_unknown` tries: while such a flood goes on, a person at an
+address and a browser the gateway does not know may be held off, and a browser that carries their device mark
+is not. **Memory:** the tries a name's failures slow (`held_most`, 64 at once) are checked when their wait is
+over, and each password check takes the memory its hash names (19 MiB by default); lower `held_most` on a
+small host.
 
 The limits are the site's, not each gateway's. Several gateways that share a Registry and the same
 `[unex] relay_key` count in the Registry (families `throttle-login`, `throttle-resume` and

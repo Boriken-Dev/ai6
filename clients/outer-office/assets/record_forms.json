@@ -8853,7 +8853,7 @@
           "minimum": 0,
           "maximum": 4294967295,
           "title": "Tries per account name (no longer used)",
-          "description": "No longer used: read, ignored and named in a notice at start. A name's tries from everywhere are `[login] per_account_all`."
+          "description": "No longer used: read, ignored and named in a notice at start. A name's tries from everywhere are `[login] per_account_all`. Default: none."
         },
         "client_address_header": {
           "type": [
@@ -10290,8 +10290,8 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 18446744073709551615,
-              "title": "Sign-ins between sweeps of stale pending sign-ins",
-              "description": "Sign-ins begun between the sweeps that drop pending sign-ins gone stale, at least 1.",
+              "title": "Tries between sweeps of old counters (no longer used)",
+              "description": "No longer used: waiting sign-ins and counts of tries are swept by the clock. Read and named in a notice when it is not 256.",
               "default": 256
             },
             "address_window": {
@@ -10371,7 +10371,7 @@
               "minimum": 0,
               "maximum": 18446744073709551615,
               "title": "Failures at one account from everywhere",
-              "description": "The failures at one account from everywhere in a window, devices that have signed in as it apart. Keep it well above what a person makes by mistake: past it the person on a new device waits for the window to pass.",
+              "description": "The failures at one account from everywhere in a window, devices that have signed in as it apart. Keep it well above what a person makes by mistake: past it the person on a new device waits until the window passes or an administrator unlocks the account.",
               "default": 100
             },
             "per_device": {
