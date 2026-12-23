@@ -309,6 +309,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Propose("propose_account_change"),
     ),
     (
+        "POST",
+        "/v1/user/accounts/{name}/unlock",
+        Cover::Exempt(
+            "it lifts a hold that guessing at the account's password may have caused; an administrator judges that in the app or with ai6ctl",
+        ),
+    ),
+    (
         "GET",
         "/v1/user/assistant/conversations",
         Cover::Exempt(

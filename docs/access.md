@@ -1053,7 +1053,7 @@ the writes answer `409`.
 | `DELETE /v1/user/access/factors/{person}` | `account.manage` at `config:accounts` ([setting up a factor](#setting-up-a-factor)) |
 | `GET /v1/user/access/check?subject=&action=&resource=` | `access.read` at the resource |
 | `GET /v1/user/operations/{op}/access`, `PUT`/`DELETE .../access/roles/{role}`, `PUT .../access/rules` | `access.read` / `access.manage` at the Operation |
-| `GET /v1/user/accounts`, `PUT /v1/user/accounts/{name}`, `POST /v1/user/accounts/{name}/secret` | `account.manage` at `config:accounts`; a `groups` change also `access.manage` at `config:access` |
+| `GET /v1/user/accounts`, `PUT /v1/user/accounts/{name}`, `POST /v1/user/accounts/{name}/secret`, `POST /v1/user/accounts/{name}/unlock` | `account.manage` at `config:accounts`; a `groups` change also `access.manage` at `config:access` |
 | `DELETE /v1/user/accounts/{name}` | `account.manage` at `config:accounts`; removes the account and everything that can sign in or act as it ([removing an account](#removing-an-account)) |
 | `GET`, `POST /v1/user/accounts/{name}/pins` | `account.manage` at `config:accounts` ([certificate pins](#certificate-pins)) |
 

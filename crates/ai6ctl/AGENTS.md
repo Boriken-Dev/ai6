@@ -229,6 +229,8 @@ WebSocket attachments connect directly. API requests continue to use the person'
 - `ai6ctl accounts [list]`, `create NAME [--groups g,h]`, `disable NAME`, `enable NAME`, `groups
   NAME g,h` and `reset-password NAME` use `/v1/user/accounts`; a generated password is printed
   once as `password\t…`, to stdout only. Accounts are never deleted through the API.
+- `ai6ctl accounts unlock NAME` forgets the wrong tries counted against an account from everywhere
+  (`POST /v1/user/accounts/{name}/unlock`, `account.manage`), so a person held off signs in at once.
 - `ai6ctl accounts pins NAME [--add PIN] [--remove PIN] [--map-add field=value] [--map-remove field=value]` shows an account's
   certificate pins and explicit map (`pin\t…`, `map\tfield=value`, `max\tN`), or changes them, removing first and then adding
   (`/v1/user/accounts/{name}/pins`, `account.manage`).
