@@ -47,6 +47,13 @@ class FakeBar implements AddressBar {
   }
 }
 
+/// Makes [bar] the page's own, as in a browser whose windows are views, until the test ends.
+void keepAddress(AddressBar bar) {
+  final before = AddressBar.ofPage;
+  AddressBar.ofPage = () => bar;
+  addTearDown(() => AddressBar.ofPage = before);
+}
+
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -56,9 +63,10 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final bar = FakeBar('/audit');
+    keepAddress(bar);
     final board = demoBoard();
     await tester.pumpWidget(
-      OuterOfficeApp(board: board, desktopWindows: false, addressBar: bar),
+      OuterOfficeApp(board: board, desktopWindows: false),
     );
     await tester.pumpAndSettle();
     OoPage shown() => tester.widget<OoShell>(find.byType(OoShell)).page;
@@ -101,12 +109,9 @@ void main() {
     addTearDown(tester.view.reset);
     final semantics = tester.ensureSemantics();
     final bar = FakeBar('/missions');
+    keepAddress(bar);
     await tester.pumpWidget(
-      OuterOfficeApp(
-        board: demoBoard(),
-        desktopWindows: false,
-        addressBar: bar,
-      ),
+      OuterOfficeApp(board: demoBoard(), desktopWindows: false),
     );
     await tester.pumpAndSettle();
     await openPage(tester, 'Agents');

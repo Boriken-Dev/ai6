@@ -7958,7 +7958,6 @@ class OuterOfficeApp extends StatefulWidget {
     required this.board,
     required this.desktopWindows,
     this.chatSettings = const ChatSettings(),
-    this.addressBar,
     super.key,
   });
 
@@ -7967,9 +7966,6 @@ class OuterOfficeApp extends StatefulWidget {
 
   /// Moneypenny's chat sizes and timing, `ai6.cfg`'s `[oo.chat]`.
   final ChatSettings chatSettings;
-
-  /// The browser's address; the page's own where unset.
-  final AddressBar? addressBar;
 
   @override
   State<OuterOfficeApp> createState() => _OuterOfficeAppState();
@@ -8004,7 +8000,7 @@ class _OuterOfficeAppState extends State<OuterOfficeApp>
         ? null
         : HerPagesPage(actions: widget.board, focus: pageId),
   );
-  late final _location = switch (widget.addressBar ?? AddressBar.ofPage) {
+  late final _location = switch (AddressBar.ofPage()) {
     final bar? => AddressBarProvider(bar),
     null => PlatformRouteInformationProvider(
       initialRouteInformation: RouteInformation(

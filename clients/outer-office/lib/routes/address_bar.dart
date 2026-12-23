@@ -7,7 +7,8 @@ import 'address_bar_none.dart'
 /// The browser's address and its history, as routes (`/missions?state=failed`).
 abstract interface class AddressBar {
   /// The page's own; null off the web, and where the engine keeps the address itself.
-  static AddressBar? get ofPage => platform.addressBar();
+  /// A test sets another.
+  static AddressBar? Function() ofPage = platform.addressBar;
 
   /// The route the address names now, `/` for none.
   String get route;
