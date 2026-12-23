@@ -11398,8 +11398,19 @@ mod tests {
             })
             .collect();
         tokio::time::sleep(Duration::from_millis(100)).await;
-        let owner = page_login(&base, "alice", "right", "198.51.100.200", Some(&device)).await;
+        // A mark that was changed, and one shown at another name, are a stranger's.
+        let changed = match device.strip_suffix('A') {
+            Some(start) => format!("{start}B"),
+            None => format!("{}A", &device[..device.len() - 1]),
+        };
+        let (owner, changed, elsewhere) = tokio::join!(
+            page_login(&base, "alice", "right", "198.51.100.200", Some(&device)),
+            page_login(&base, "alice", "right", "198.51.100.201", Some(&changed)),
+            page_login(&base, "bob", "right", "198.51.100.202", Some(&device)),
+        );
         assert_eq!(owner.status(), StatusCode::CREATED);
+        assert_eq!(changed.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(elsewhere.status(), StatusCode::SERVICE_UNAVAILABLE);
         let mut busy = 0;
         for stranger in strangers {
             match stranger.await.unwrap() {
