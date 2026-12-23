@@ -246,6 +246,35 @@ void main() {
     );
   });
 
+  testWidgets(
+    'the overview says what an Operation without a repository address '
+    'lacks, and nothing of another\'s',
+    (tester) async {
+      const lacks = 'Operation C has a checkout and no `repository` address';
+      final board = _signedIn(const ['mission.read']);
+      board.stationBoard = StationBoardSummary.fromJson({
+        'headquarters_station': 'station-a',
+        'stations': [
+          {
+            'station_id': 'station-a',
+            'healthy': true,
+            'headquarters': true,
+            'seen': 1000,
+            'roles': ['control'],
+            'running': 0,
+            'capacity': 4,
+            'operations': ['C', 'P'],
+            'repository_notes': {'C': lacks, 'P': 'of the parent'},
+          },
+        ],
+      });
+      await _open(tester, board, '/operations?operation_id=C');
+      expect(find.text('REPOSITORY'), findsOneWidget);
+      expect(find.text(lacks), findsOneWidget);
+      expect(find.text('of the parent'), findsNothing);
+    },
+  );
+
   testWidgets('a child Operation\'s Configuration tab shows a value inherited '
       'from its parent, naming the parent', (tester) async {
     await _open(

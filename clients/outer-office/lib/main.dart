@@ -6279,7 +6279,12 @@ class StationSummary {
     this.headOfStation,
     this.settings,
     this.degraded = const [],
+    this.repositoryNotes = const {},
   });
+
+  /// For each Operation it hosts whose repository address nobody gave: what it cannot check or
+  /// save without one, and the address to confirm.
+  final Map<String, String> repositoryNotes;
 
   /// What keeps the Station from being whole while it runs; empty when it is whole.
   final List<StationDegradation> degraded;
@@ -6346,6 +6351,7 @@ class StationSummary {
         degraded: wire.degraded
             .map(StationDegradation.fromWire)
             .toList(growable: false),
+        repositoryNotes: wire.repositoryNotes,
       );
 }
 

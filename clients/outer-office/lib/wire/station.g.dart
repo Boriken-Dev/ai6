@@ -56,6 +56,7 @@ class WireStationBoardStations {
     this.headOfStation,
     this.settings,
     this.degraded = const [],
+    this.repositoryNotes = const {},
     this.queue = const [],
   });
 
@@ -104,6 +105,9 @@ class WireStationBoardStations {
   /// What keeps the Station from being whole while it runs: a refused library, a Source it cannot poll or write to, Runs making no progress. Empty when it is whole; only a person who reads the Station sees it.
   final List<WireStationBoardStationsDegraded> degraded;
 
+  /// For each Operation the person may read that has a checkout and no repository address, why its branches cannot be checked and the checkout's `origin` to confirm as the `repository` (redacted; shown, never used). Empty when every one has an address.
+  final Map<String, String> repositoryNotes;
+
   /// The Missions waiting in the Station's own queue, to start or to be resumed, of the Operations this user may read.
   final List<WireStationBoardStationsQueue> queue;
 
@@ -123,6 +127,7 @@ class WireStationBoardStations {
     headOfStation: json['head_of_station'] == null ? null : WireStationBoardStationsHeadOfStation.fromJson(json['head_of_station'] as Map<String, dynamic>),
     settings: json['settings'] == null ? null : WireStationBoardStationsSettings.fromJson(json['settings'] as Map<String, dynamic>),
     degraded: json['degraded'] == null ? const [] : [for (final item0 in json['degraded'] as List<dynamic>) WireStationBoardStationsDegraded.fromJson(item0 as Map<String, dynamic>)],
+    repositoryNotes: json['repository_notes'] == null ? const {} : {for (final entry in (json['repository_notes'] as Map<String, dynamic>).entries) entry.key: entry.value as String},
     queue: json['queue'] == null ? const [] : [for (final item0 in json['queue'] as List<dynamic>) WireStationBoardStationsQueue.fromJson(item0 as Map<String, dynamic>)],
   );
 }

@@ -67,6 +67,12 @@ class _OperationSummaryState extends State<OperationSummary> {
     ];
   }
 
+  /// What its Stations cannot check or save with no repository address; `null` when it has one.
+  String? _repositoryNote(MissionBoard board) => board.stationBoard.stations
+      .map((station) => station.repositoryNotes[_id])
+      .nonNulls
+      .firstOrNull;
+
   /// The newest items of its timeline, only for a person who may read it.
   Future<TimelinePageSummary>? _load() =>
       widget.board.timelineOperations.contains(_id)
@@ -116,6 +122,12 @@ class _OperationSummaryState extends State<OperationSummary> {
         for (final status in _outsidePolicy(board)) ...[
           const SizedBox(height: 20),
           SettingsFindings.status(status),
+        ],
+        if (_repositoryNote(board) case final note?) ...[
+          const SizedBox(height: 20),
+          Text('REPOSITORY', style: ooSectionLabel(context)),
+          const SizedBox(height: 6),
+          SelectableText(note, style: text.bodyMedium),
         ],
         const SizedBox(height: 20),
         Text('MISSIONS', style: ooSectionLabel(context)),
