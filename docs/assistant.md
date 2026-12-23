@@ -1642,7 +1642,12 @@ relay pin the gateway it dials (`--peer`). A relay that pins one gateway's ID wi
 | Connections of keys without a link, in all and per address (an IPv6 address counts as its /48) | 64 and 2 | `unlinked`, `unlinked_per_address` |
 | Refused codes of an address are audited as one record per | 60 seconds | `refusal_window` |
 | A permission request their agent forwards waits | 120 seconds, then it is refused | `permission_timeout` (read by the conversation that runs on the link) |
-| A quiet link is checked every | 30 seconds; three silent ones close it | `idle_ping` |
+| A quiet link is checked every | 30 seconds; three silent ones close it | `idle_ping`, `idle_misses` (3) |
+| A running link and its person are looked at again every | 1 second: a revoked link ends within it | `recheck` |
+| Messages queued each way on a link | 256; an agent that fills its queue is cut off | `stream_queue` |
+| A message waits for room on a full queue for | 30 seconds, then the link is closed | `send_wait` |
+| Tool calls of one turn that get a card | 1,024; a later call gets none, and the turn says how many were left out | `tool_cards_per_turn` |
+| Slash commands kept of an agent's announcement | 256; the event says how many were left out | `commands` |
 | A conversation with no turn keeps the link for | 600 seconds, or until its last socket closes; its next message opens the session again | `idle_release` |
 | Permission requests of one conversation waiting for the person | 2; the next is refused | `pending_permissions` |
 | Log rows one conversation on a link writes in a minute | 120; the rest of the minute is shown, not logged | `log_rows_per_minute` |

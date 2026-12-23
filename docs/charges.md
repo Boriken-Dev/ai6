@@ -124,7 +124,7 @@ resumes the recorded Run with the wake as its message.
 When the handler cannot resume it (the resume is refused, or the resumed Run fails before it
 answers, as one whose transcript is gone does), the Station starts a fresh Run with the same
 wake and hands it the charge's **logbook**: the Station's record of the charge's earlier turns,
-what woke each and the start of what the charge said, oldest first. The logbook also records each
+what woke each and the start of what the charge said (`[charges] said_bytes`, 1,024 bytes by default; the entry says how much it cut), oldest first. The logbook also records each
 start, resume, fresh start, takeover and quota. A different Agent named for the charge starts
 fresh as well, since another Agent's Run is not its own.
 
@@ -237,7 +237,7 @@ when and why it is judged stuck. A Mission is stuck when it stands where nothing
 | `blocked`, `held` | `blocked` or `held` | when it ended (held), or when the Station first saw it (blocked) | `stuck_blocked_after` |
 | `charge-lapsed` | (M only) a charge whose lease lapsed; it names the Station that held it and says when that Station went dark | the lapse | `stuck_charge_after` |
 | `charge-failing` | (M only) a charge whose last turn did not run, or whose last turns failed or took no action (a wake that needed a tool and used none: `unacted`) as often as that charge's own `failing_after` | the oldest of those turns | `stuck_charge_after` |
-| `charge-missing` | (M only) a Station heard from in the last day with no charge: no `station:<id>` record and no `station:*` template; dark Stations are named as dark | when M first saw it | `stuck_charge_after` |
+| `charge-missing` | (M only) a Station heard from within `[head_of_station] dark_window` (a day by default) with no charge: no `station:<id>` record and no `station:*` template; dark Stations are named as dark | when M first saw it | `stuck_charge_after` |
 | `charge-unstartable` | (M only) a Station whose charge's Agent has a handler it lacks (or is off the roster); it names the Agent and the handlers | when M first saw it | `stuck_charge_after` |
 | `charge-unclaimed` | (M only) a charge on the roster (an Operation's, or a live Station's, template included) that no Station ever claimed | when M first saw it | `stuck_charge_after` |
 
