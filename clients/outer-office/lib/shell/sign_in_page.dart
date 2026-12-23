@@ -107,6 +107,7 @@ String _reasonText(String reason, SignInMethodKind? method) {
       'That ${method == SignInMethodKind.passkey ? 'passkey' : 'code'} did not work, '
           'or the sign-in ran out. Try again, or start again.',
     'too_many_attempts' => 'Too many sign-in tries.',
+    'busy' => 'The gateway is busy checking passwords.',
     'try_later' => 'Too many sign-in tries. Wait a while and try again.',
     'origin' =>
       'Universal Exports does not accept sign-in from this address. An administrator can '

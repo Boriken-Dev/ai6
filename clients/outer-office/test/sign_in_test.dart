@@ -281,6 +281,53 @@ void main() {
     );
   });
 
+  testWidgets(
+    'a gateway busy checking passwords says so and when to try again, '
+    'never that the password was wrong',
+    (tester) async {
+      final clock = _Clock();
+      ooClock = clock.now;
+      addTearDown(() => ooClock = DateTime.now);
+      final api = Api()
+        ..login = () => http.Response(
+          '{"error":"the gateway is busy checking passwords; try again",'
+          '"reason":"unavailable"}',
+          503,
+          headers: {'retry-after': '3'},
+        );
+      await open(tester, api, desktop);
+      await tester.enterText(find.byType(TextField).at(0), 'operator');
+      await tester.enterText(find.byType(TextField).at(1), 'right-password');
+      await tester.pump();
+      await tester.tap(find.text('Continue'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.text(
+          'The gateway is busy checking passwords. Try again in 3 seconds.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('did not work'), findsNothing);
+      expect(find.textContaining('wrong'), findsNothing);
+      expect(
+        continueButton(tester).onPressed,
+        isNull,
+        reason: 'until the time',
+      );
+
+      for (var second = 0; second < 3; second++) {
+        clock.at = clock.at.add(const Duration(seconds: 1));
+        await tester.pump(const Duration(seconds: 1));
+      }
+      await tester.pump();
+      expect(find.textContaining('busy checking'), findsNothing);
+      await tester.enterText(find.byType(TextField).at(1), 'right-password');
+      await tester.pump();
+      expect(continueButton(tester).onPressed, isNotNull);
+    },
+  );
+
   testWidgets('a 429 with no Retry-After still says what happened', (
     tester,
   ) async {

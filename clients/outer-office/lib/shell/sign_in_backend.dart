@@ -140,6 +140,14 @@ class OoSignInBackend extends SignInBackend {
     if (response.statusCode == 429 && wait != null && wait > 0) {
       return SignInHeld(wait);
     }
+    // A gateway that is busy checking passwords says when to try again; the person's password
+    // was not judged, so it is no refusal of it.
+    if (response.statusCode == 503 &&
+        reason == 'unavailable' &&
+        wait != null &&
+        wait > 0) {
+      return SignInHeld(wait, reason: 'busy');
+    }
     if (reason != null) return SignInDenied(reason);
     return switch (response.statusCode) {
       429 => const SignInDenied('try_later'),
