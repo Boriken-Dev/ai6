@@ -267,9 +267,9 @@ compare along the setting's declared rank: for a count, a size or a time limit a
 higher and a lifted bound (`none`) ranks lowest, so `at_least = "8"` holds for 8 or fewer, bounded.
 
 Three layers hold policies. The **install** ships the policies `default` (the lists and refusals AI6
-has always made, as rules, with today's explanations as their notes), `attended` (the default plus
-the choices for a person who wants to be asked: Moneypenny refused beside Missions that run on her
-own host, where `default` reports it) and `open` (no rules), and the install's limits, empty as this repository ships it. The **system file** is `policies.cfg` beside
+makes, as rules, with their explanations as their notes), `attended` (the default plus
+the choices for a person who wants to be asked: [what it changes](profiles.md)) and `open` (no rules), and the install's limits, empty as this repository ships it. The **system file**
+is `policies.cfg` beside
 `ai6.cfg` or `unex.cfg`, or the file the bootstrap key `policies_file` names; it holds only
 `[limits.<section>]` tables, in any format a bootstrap file may be written in, and is read at start
 and again when its modification time changes. The **record** is the `policies` record of the
