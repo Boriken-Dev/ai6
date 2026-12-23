@@ -2762,7 +2762,8 @@ impl SqlOptions {
     /// `ResourceBusy` while a Station checked in within a minute, `InvalidInput` at another schema, `NotFound` with no kept tables.
     pub fn move_back(&self, location: &str) -> io::Result<()>;
 }
-#[non_exhaustive] pub struct RowsToMove { pub rows: u64, pub unmovable: Vec<UnmovableRow> }       // at the crate root too
+#[non_exhaustive] pub struct RowsToMove { pub rows: u64, pub unmovable: Vec<UnmovableRow>, pub drops: Vec<DroppedTable> }   // at the crate root too
+#[non_exhaustive] pub struct DroppedTable { pub table: String, pub rows: u64 }   // what an earlier move kept, dropped by the next
 #[non_exhaustive] pub struct UnmovableRow { pub table: String, pub key: String, pub reason: String }
 impl SqlOptionsBuilder {
     pub fn password(self, password: impl Into<String>) -> Self;
@@ -2825,14 +2826,16 @@ location that sets one itself (the parameter, or `-c name=…` in `options`) kee
 to `TimedOut`.
 
 Each record family
-has its own table. The audit log, the Station logbooks and the Runs are `coqui_db::records` tables
-(`ai6_rec_audit`, `ai6_rec_logbook`, `ai6_rec_runs`): a column a field, a struct's fields each their own,
-a list one column of guatiao's wire form, instants in the store's own type to the microsecond (a Run a
-writer answers has its times as they were kept). The others (`ai6_briefs`, `ai6_brief_leases`,
-`ai6_approvals` and so on) hold the record as JSON text in the file Registry's shape
+has its own table. The audit log, the Station logbooks, the Runs, green ink, the final reports and the
+charges are `coqui_db::records` tables (`ai6_rec_audit`, `ai6_rec_logbook`, `ai6_rec_runs`,
+`ai6_rec_approvals`, `ai6_rec_class_authorizations`, `ai6_rec_final_reports`, `ai6_rec_charges`): a column
+a field, a struct's fields each their own, a list one column of guatiao's wire form, instants in the
+store's own type to the microsecond (a Run a writer answers has its times as they were kept), and those of
+green ink and the charges to the nanosecond, so an approval lasts exactly as long as it was given. The
+others (`ai6_briefs`, `ai6_brief_leases` and so on) hold the record as JSON text in the file Registry's shape
 beside the columns a lookup needs, and a `revision` column. A write that touches one of those first
-advances its row of `ai6_clock` (`registry`), then holds the record tables it writes; an audit entry or a
-report holds its own table alone. That row lock serializes writers across
+advances its row of `ai6_clock` (`registry`), then holds the record tables it writes; an audit entry, a
+report, green ink and a charge hold their own tables alone, so a gate's question waits for no other write. That row lock serializes writers across
 Stations as the directory lock does, so claims, brief leases, the Headquarters election and
 term, and Run fencing keep the file Registry's guarantees, and its new value is the
 revision stamped on each row written. SQLite runs writes as `BEGIN IMMEDIATE` with a 30 s
@@ -3421,7 +3424,7 @@ pub fn judged_run(records, operation: &str, named: Option<&str>, Judging, lease:
     // the Run a person's word is on: the named one (it must belong to `operation` and take `Judging`), else the highest
     // run, except that a lost one gives way to the Run that holds verification; then the brief must still be claimed by the
     // Run's Station at its generation (`BriefMoved`); `WrongRun { named, verifying }` for a Run that is not to be judged
-    fn file_final_report(&self, &FinalReport) -> io::Result<()>   // replaces the Run's; SQL: ai6_final_reports
+    fn file_final_report(&self, &FinalReport) -> io::Result<()>   // replaces the Run's; SQL: ai6_rec_final_reports
     fn final_report(&self, run_id) -> io::Result<Option<FinalReport>>
 }
 ```
@@ -5008,7 +5011,7 @@ A charge is one standing Run per scope (`m`, `operation:<codename>`, `station:<i
 the Station the scope names (M's on the Headquarters Station, an Operation's on an execution
 Station it allows, a Station's on itself) and woken by its area's events, one turn per wake. It is
 not a Mission: no Mission record, brief, placement, run or Run record names it. Its record
-(`charges/<hex of scope>.json`, SQL table `ai6_charges`) holds its lease, fence, Run
+(`charges/<hex of scope>.json`, SQL table `ai6_rec_charges`) holds its lease, fence, Run
 and handler, logbook, last wake, the turns of the last hour, what it was told, and controls.
 `docs/charges.md` has the behaviour. `Charge`, `ChargeDefinition` and `ChargeScope` are at the crate
 root.

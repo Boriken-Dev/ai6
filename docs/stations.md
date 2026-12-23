@@ -186,10 +186,22 @@ and what is missing: start that build once as a role that may, or create them fr
 `crates/ai6/src/directorates/registry/sql/schema/postgres.sql`, and grant them to it. A database whose schema version is newer than the Station knows is refused,
 when it is opened and on every write.
 
-**Moving to schema 3.** The audit log, the Station logbooks and the Runs are kept in tables with a column for each
-field (`ai6_rec_audit`, `ai6_rec_logbook`, `ai6_rec_runs`); an earlier build kept each record as text. The first process
-of this build to open the database (a Station, the gateway or an `ai6` command) moves the rows, in one transaction, and
-any other that starts meanwhile waits for it. Stop the Stations and gateways of the earlier build first: while the rows
+**Moving to schema 4.** These records are kept in tables with a column for each field; an earlier build kept each as
+text. Schema 3 moved the first three rows of the table and schema 4 the others; a database of schema 2 moves all of them
+at once.
+
+| Records | Table | Before | Its key |
+| --- | --- | --- | --- |
+| The audit log | `ai6_rec_audit` | `ai6_audit` | `id` |
+| Station logbooks | `ai6_rec_logbook` | `ai6_logbooks` | `station` |
+| Runs | `ai6_rec_runs` | `ai6_runs` | `run_id` |
+| Green ink requests and decisions | `ai6_rec_approvals` | `ai6_approvals` | `operation`, `id` |
+| Class authorisations | `ai6_rec_class_authorizations` | `ai6_class_authorizations` | `operation`, `id` |
+| Final reports of Runs | `ai6_rec_final_reports` | `ai6_final_reports` | `run_id` |
+| Charges | `ai6_rec_charges` | `ai6_charges` | `scope` |
+
+The first process of this build to open the database (a Station, the gateway or an `ai6` command) moves the rows, in one
+transaction, and any other that starts meanwhile waits for it. Stop the Stations and gateways of the earlier build first: while the rows
 move their writes wait, and afterwards they are refused. Each row is sent on its own, so a million audit entries take
 about four minutes beside the database (PostgreSQL; under one on SQLite). Allow the service that long to start; it logs
 how far it is.
@@ -198,14 +210,18 @@ how far it is.
   database over a minute. It says so in its log, waits up to an hour for a process beside the database to move the rows,
   and then stops with the same words. Start a Station or the gateway beside the database, or, where none runs there, say
   `ai6 registry move`, which moves the rows from wherever it runs.
-- `ai6 config check`, which changes nothing, says how many rows will move, and names those that would stop the start and
-  fails when there is one. The build before this one may go on running meanwhile.
+- `ai6 config check`, which changes nothing, says how many rows will move and which tables the start will drop, and names
+  the rows that would stop the start and fails when there is one. The build before this one may go on running meanwhile.
 - A row that cannot move stops the start, naming its table, its key and the reason. Nothing has changed then, as after a
   start that was killed, lost its connection or ran out of disk: the earlier build opens the database as before. The move
-  needs about as much room as the three tables take, and as much again for PostgreSQL's log.
-- The earlier build cannot open the database once the rows have moved. Its tables are kept as `ai6_kept_audit`,
-  `ai6_kept_logbooks` and `ai6_kept_runs` until the next release, so the database and its dumps grow by about their size.
-  Deleting a Mission or a Run, and the audit log's retention, remove the same rows there.
+  needs about as much room as the tables it moves take, and as much again for PostgreSQL's log.
+- An approval grants after the move exactly what it granted before: the times of green ink are kept to the nanosecond.
+  An expiry past the year 9999 is kept as the last second of that year.
+- The earlier build cannot open the database once the rows have moved. The tables that moved are kept as `ai6_kept_*`
+  (`ai6_kept_approvals`) until the next schema, so the database and its dumps grow by about their size. Deleting a Mission
+  or a Run, and the audit log's retention, remove the same rows there.
+- What the move to schema 3 kept (`ai6_kept_audit`, `ai6_kept_logbooks`, `ai6_kept_runs`) is dropped by the move from
+  schema 3 to 4, in the same transaction. The records themselves are in the tables schema 3 made and stay.
 - A process that starts while the rows move waits up to an hour, says so in its log, and does not listen until it has
   opened the Registry: `/ready` refuses the connection rather than answering early.
 - A `pg_dump` holds the database as it was before the move or after it, never half of it. The move waits for a dump that
@@ -213,11 +229,13 @@ how far it is.
   with the earlier one.
 - To go back, stop every Station and gateway and run `ai6 registry move-back` with this build. It writes what was added,
   changed and removed since into the kept tables and gives them their names back; then start the earlier build. A later
-  start of this build moves the rows again.
+  start of this build moves the rows again. The database is then of the schema it came from: a database moved from schema
+  3 goes back to 3, and no further, since what schema 3 kept of schema 2 is gone; one moved from schema 2 straight to 4
+  goes back to 2. A database this build made has nothing to go back to.
 
-To mend a row that cannot move, start the earlier build again if the work cannot wait, and look at the row in SQL. Its
-key is `id` in `ai6_audit`, `run_id` in `ai6_runs` and `station` in `ai6_logbooks`, and its text is `record` (`reports`
-in `ai6_logbooks`). Keep a copy of the text, correct what the reason names, or remove the row:
+To mend a row that cannot move, start the earlier build again if the work cannot wait, and look at the row in SQL. The
+refusal gives its key, whose columns are in the table above, and its text is `record` (`reports` in `ai6_logbooks`). Keep
+a copy of the text, correct what the reason names, or remove the row:
 
 ```sql
 SELECT record FROM ai6_audit WHERE id = 'KEY';               -- keep this
@@ -225,11 +243,13 @@ UPDATE ai6_audit SET record = 'CORRECTED' WHERE id = 'KEY';  -- mend it, or
 DELETE FROM ai6_audit WHERE id = 'KEY';                      -- go without it
 ```
 
-Without its row an audit entry is missing from the log, a Run from its Mission's history (the Mission stays), and a
-logbook starts empty. Then ask `ai6 config check` again, until it names none, and start this build.
+Without its row an audit entry is missing from the log, a Run from its Mission's history (the Mission stays), a
+logbook starts empty, and a charge starts as a new one. A green ink request without its row was never asked: what it
+approved is approved no more, and an Agent that asks again waits for a person again. Then ask `ai6 config check` again, until it names none, and start this build.
 
-Times in these tables are kept to the microsecond. In SQL they are `timestamptz` on PostgreSQL and whole microseconds
-since 1970 on SQLite.
+Times in the audit log, the logbooks, the Runs and the final reports are kept to the microsecond: in SQL, `timestamptz` on
+PostgreSQL and whole microseconds since 1970 on SQLite. Those of green ink and the charges are kept to the nanosecond, in
+two columns on both: `expires_at` holds whole Unix seconds and `expires_at_nsec` the nanoseconds after them.
 
 The schema files alone make a column or table: a table a database lacks is made when it opens,
 and every table is then compared with the columns this build makes it with. One that lacks a

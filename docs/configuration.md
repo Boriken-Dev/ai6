@@ -2424,10 +2424,11 @@ ai6 config check                           # what this build cannot read of the 
 ```
 
 `ai6 config check` loads the stored records as a Station starting on this build would and changes
-nothing. A SQL roster or Registry is opened without its schema made or moved: one older than this build is reported as `this build would move the schema from N to M`, with how many rows its first start would move and each row that would stop it (its table, its key and the reason; the check then fails), and one newer is refused naming both versions; a Registry that does not open fails the check with the reason. It counts the green ink requests and decisions that an earlier build stored in a shape this
+nothing. A SQL roster or Registry is opened without its schema made or moved: one older than this build is reported as `this build would move the schema from N to M`, with how many rows its first start would move, the tables it would drop and each row that would stop it (its table, its key and the reason; the check then fails), and one newer is refused naming both versions; a Registry that does not open fails the check with the reason. In a file Registry it counts the green ink requests and decisions that an earlier build stored in a shape this
 one does not read (the Run that asked was kept under `session`), as `green ink records in an earlier
 shape: N`, and leaves them as they are: a Station or the gateway rewrites them, in place, as it opens
-the Registry. A green ink record that does not read even so is listed by its ID, as `unreadable
+the Registry (a SQL one rewrites them as it moves its rows, and a row it cannot read stops that start). A green ink
+record that does not read even so is listed by its ID, as `unreadable
 green ink record ID`, and counts as a record this build would leave out. A record this build cannot read is left out of the start and named, with the reason (the
 key or position it fails at, never a value): an Operation, Agent, role, charge, access, theater,
 cover, review, compartment, loadout, sandbox, MCP server, overlay, secret, secret provider, pool,
