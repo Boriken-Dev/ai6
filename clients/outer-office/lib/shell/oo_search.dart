@@ -248,8 +248,11 @@ class _OoSearchState extends State<OoSearch> {
     final tokens = OoTokens.of(context);
     return widget.expanded
         ? Semantics(
+            // Its own entry for a screen reader: the bar's title would take it in as words.
+            container: true,
             button: true,
             label: 'Search',
+            onTap: _open,
             excludeSemantics: true,
             child: Material(
               color: tokens.raised,
