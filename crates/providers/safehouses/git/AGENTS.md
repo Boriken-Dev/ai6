@@ -43,7 +43,9 @@ them in `[providers.git]`.
   checked out now, or `report.base` when re-attaching (verified as an ancestor of `HEAD`).
   There is no branch.
 - **From a checkpoint** (`checkpoint = Some(saved)` with `isolate = true` and no `reopen`):
-  `git fetch <saved.remote> refs/heads/<saved.branch>` in `source`, then a new worktree on a
+  `refs/heads/<saved.branch>` is fetched at the address `saved.remote` (a bare remote name is
+  refused) in a clean bare repository, as a checkpoint is pushed, and the packs it brought are
+  placed in `source`'s object directory; then a new worktree on a
   new branch named `saved.branch` at `saved.commit` (or the fetched tip when that commit is
   gone). The base is `saved.base` when it is an ancestor of the commit, else the commit
   itself. A local branch of that name already in `source` is refused by Git.
@@ -75,6 +77,12 @@ them in `[providers.git]`.
   `max_bytes`, are killed once the working tree and git directory hold more (measured every
   `measure_every_ms` and when the command ends); either way what the clone made is removed.
 
+A new worktree's base is compared with the target branch at `spec.repository`, the address the Station
+keeps, fetched in a clean bare repository of the provider's own; with none, nothing is asked. No remote
+`source` names is ever asked, since a Run can write its configuration. Git commands that ask no remote
+(`worktree add`, `add`, `status`, `log`) run in `source` and in the copy with their configuration and
+filters, but with no hook (`core.hooksPath=/dev/null`) and no filesystem monitor.
+
 ## Run behaviour
 
 - `info()`: path, branch, base, `supports_history = true`, `isolated`, and `detached`: the source checkout's `HEAD` was on no branch when the safe house opened (always the case in place on a detached `HEAD`; for a worktree when `base` is `HEAD`), so there is no branch to compare the work with or push it to and the shared-history and ancestry checks do not run.
@@ -87,7 +95,13 @@ them in `[providers.git]`.
 - `checkpoint(CheckpointSpec)`: builds a tree of the worktree including uncommitted and
   untracked (not ignored) files in a private index, commits it on top of `HEAD` with
   `spec.message` (author and committer `spec.author_*` when both are set, else Git's
-  configured identity), and `git push --force <remote> <commit>:refs/heads/<branch>`. With
+  configured identity), and pushes it with `--force` to `refs/heads/<branch>` of `spec.remote` from a clean
+  bare repository with one remote, `origin`, at that address and the copy's objects as `alternates`: nothing
+  in the copy's configuration or hooks is read by the push or its publish checks (whether the base was ever
+  published is read from the copy's own remote-tracking refs of `origin`), Git may speak `https`, `ssh` and the
+  address's own protocol, a bare remote name is
+  refused (`spec.remote` is an address the Station keeps), the branch must be a valid ref name and not the
+  branch the work is based on, and Git LFS objects and submodule commits are not pushed. With
   nothing uncommitted the commit is `HEAD` itself. The worktree, its index and `HEAD` are
   untouched. Answers the remote, branch, commit and base. An in-place run has no branch
   and is refused.

@@ -1,6 +1,12 @@
 [operation.G]
 name = "AI6"
 path = "."
+# Where the Station reads this project's branches (a mission's branch deliverables, `repo_ref`):
+# an https or ssh address with no password or token (an ssh one may name its user, git@host).
+# Never read from the checkout, which a Run can write. Without it (and with no Source that names
+# a repository page) a branch deliverable reads as unprobed and `checkpoint_remote = "origin"`
+# saves nothing. `ai6 config check` suggests the checkout's origin to confirm.
+# repository = "https://git.example.com/team/ai6"   (or ssh://git@git.example.com/team/ai6)
 workspace = { provider = "git", settings = { base = "HEAD", branch = "ai6/{id}-{slug}", isolate = true } }
 roster = ["007", "008", "Tanner"]
 

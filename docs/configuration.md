@@ -1570,7 +1570,7 @@ long. A table that cannot work is refused (a count of 0 where nothing could pass
 | `mail_page` | 256 | **Mail read at once.** Pieces of new mail one read asks for, at least 1; more are read at once the next time. |
 | `mail_per_addressee` | 256 | **Mail waiting per addressee.** Pieces of mail one addressee may have waiting, at least 1; a sender past it is refused. |
 | `frames_flush` | 0.1 | **Frames are written every.** Seconds between the writes of the frames a gateway holds for another that shows them, more than 0. |
-| `frames_rows` | 2,000 | **Frames kept per stream.** Frames the Registry keeps of one stream, and a gateway keeps to write when another starts to watch, at least 1. |
+| `frames_rows` | 2,000 | **Frames kept per stream.** Frames the Registry keeps of one stream, and a gateway keeps to write when another starts to watch, from 16 to 65,536 when written. A number an earlier build stored outside that still reads: the gateway starts, says so, and holds a watcher's buffer to those bounds. |
 | `frames_bytes` | 4 MiB | **Frame bytes kept per stream.** Bytes of frames kept of one stream, in the Registry and in the gateway, at least 1. |
 | `watch_ttl` | 15 | **A watch holds for.** Seconds a gateway's watch of a stream holds without being renewed, more than 0. |
 | `hold_ttl` | 30 | **A hold lasts.** Seconds a gateway's hold on a conversation holds without being renewed, more than 0. |

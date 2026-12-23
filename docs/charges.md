@@ -85,6 +85,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `operation` | none | **Cables in Operation.** For M's or a Station's charge, the Operation its Cables are sent and received in, under that Operation's Cable grants; without one, no Cable wakes it. An Operation's charge is in its own Operation, which this may only repeat. |
 | `wake_every` | 3,600 | **Woken at least every.** Seconds after its last wake that the charge is woken with nothing else to tell it, while its area has open work (a Mission that is not over, a Report not yet assessed, a request waiting); `none` wakes it only on events. |
 | `wake_every_idle` | none | **Woken at least every, when idle.** As `wake_every`, while its area has no open work; `none` takes no timer turn then. Events still wake the charge. |
+| `wake_backoff_max` | 21,600 | **Longest wait when nothing changed.** Longest seconds between timer wakes while the only open work is the charge's own notices and nothing they are about changed since its last timer turn: each such turn doubles the wait, from `wake_every` up to this. A change in what a notice is about, or any other work, starts again from `wake_every`. `none` keeps the wait at `wake_every`. |
 | `wake_restarts_timer` | `false` | **A wake by a person restarts the timer.** Whether a turn that only a person's "run now" woke restarts the timer: with `false`, the next timer turn falls due as if the person had not asked. |
 | `wake_missed_after` | 600 | **Wake missed after.** Seconds past the due time of its next timer wake that a charge may hold its lease with no turn started before its Station reports itself degraded naming it, and M's charge is told (condition `charge-wake-missed`). `none` never flags one. Evidence only: the schedule is not changed. |
 | `max_turns_per_hour` | 30 | **Turns an hour.** Turns the charge takes in any hour, each wake one turn; past it, events wait for the hour to make room. |
@@ -106,6 +107,7 @@ allow `00` as well, or the Agent cannot serve it.
 | `approval_unconsumed_wakes` | 2 | **Approval unconsumed after wakes.** For an Operation's charge: wakes a decided, unused approval of its Missions may stand through, after the wake that offered it, before the charge is told it is unconsumed (condition `approval-unconsumed`); `none` never flags one. |
 | `default_on_expiry` | `re_ask` | **Default on expiry of a request.** For an Operation's charge: what becomes of a request its Agents file for a person when it names no `on_expiry` and expires undecided. `park` leaves it expired for a person to re-arm, `re_ask` files it again with a new deadline, and `enact_recommendation` takes its recommended option, which for a step that needs green ink the effective policy must accept (`approvals.enact_on_expiry_for_green_ink`). |
 | `max_reports_per_turn` | 10 | **Reports assessed a turn.** Open Reports a charge is given to assess in one turn, oldest first; it decides each with `assess_report`, and `no_action` closes a routine one. `none` gives it every open Report. |
+| `max_named_per_report` | 10 | **Named per Report.** Stations, and Missions, of those a Report names, that an event tells the present state of for each Report it lists (a timer's notices to settle, the Reports to assess); the rest are left out. `none` lifts the bound. |
 | `failing_after` | 3 | **Failed turns before degraded.** Turns in a row that end failed, or take no harness, before the Station reports itself degraded naming the charge; an operator's acknowledgement or a turn that ends well starts the count again. `0` flags the first, `none` never flags one. |
 | `max_redispatches` | 3 | **Redispatches of one Mission.** Times the charge may redispatch one Mission for another run, as its own decisions: past it the Mission goes to M's charge, and when M's own count is reached, to a person. A Mission sent back for a claim its report made and the evidence does not bear out does not go round for ever. `none` lifts the bound. |
 | `max_text_chars` | 500 | **Text one act records.** Characters of text one of the charge's acts records in the audit log and on the timeline (a target, a reason); the rest is cut. `none` records it whole. |
@@ -263,7 +265,9 @@ remembers. While its own notices are the only open work and what they are about 
 the last timer turn, each timer turn waits twice as long as the one before, up to
 `wake_backoff_max` (6 hours by default; `none` keeps `wake_every`): a turn that settles nothing does
 not repeat at full price. A change in what a notice is about, a notice closed or filed, or any other
-work starts again from `wake_every`. `wake_every_idle` applies while it has none, and by default is
+work starts again from `wake_every`. The wait it stood at is in the charge's record
+(`notices_unchanged`), so a restart or another Station goes on from it, and it holds back nothing
+else: an event, a person's wake and other open work are taken as they come. `wake_every_idle` applies while it has none, and by default is
 `none`: an idle charge takes no timer turn and events still wake it. The timer's event carries a
 short health summary of the area (Missions by state, the oldest one open, Reports waiting), so a
 quiet turn has something to check.

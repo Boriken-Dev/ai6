@@ -537,6 +537,20 @@ Mission's page and the board's runs show it.
 
 **Requiring a decision.** A role that sets
 
+**Where a probe reads a remote.** The address is the Operation's own, never a checkout's: its
+`repository` setting when it has one (an `https` or `ssh` address with no password or token in it;
+an `ssh` one may name its user), else the
+`https` page of the first repository Source in its record (`sources.<name>`, a GitHub or GitLab
+instance; a Jira site is no repository). A Run can write the configuration of the checkout it works
+in, so the Station reads nothing from it: `git` runs in a private empty directory that is no
+repository, with only `https` and `ssh` allowed and the address after `--`, and the Station's own
+global configuration and credentials apply as before. An address that begins with `-`, uses `ext::`
+or `file::`, is a path or has a space or control character is refused. An Operation whose record
+names neither has no address: its `branch` and `commit_on` deliverables are `unprobed` with
+that reason, and `repo_ref` is refused with it, rather than falling back to the checkout. The
+example Operation in `examples/config` has its Sources commented out, so it answers nothing until
+one is set.
+
 ```toml
 [role.releaser]
 purpose = "Cuts releases"
@@ -569,8 +583,8 @@ A claim is renewed while its Run is `verifying`; once the Registry's Run for the
 
 | Kind | Target | Read back by |
 | --- | --- | --- |
-| `branch` | a branch name; without one, the Mission's own branch | `git ls-remote` of the remote, from the Mission's working directory or its Operation's checkout |
-| `commit_on` | `BRANCH`, or `BRANCH@COMMIT` | the branch's tip, then its history (the branch is fetched); without a commit, the one the working directory is at |
+| `branch` | a branch name; without one, the Mission's own branch | `git ls-remote` of the address the Operation's record names (see below), outside any checkout |
+| `commit_on` | `BRANCH`, or `BRANCH@COMMIT` | the branch's tip, then its history (the branch is fetched into an empty repository of the Station's); without a commit, the one the working directory is at |
 | `comment` | optional: text a comment carries; without it, any comment | the linked tracker item read back by id, its latest comments |
 | `artifact` | a URL | an HTTP GET, status only |
 | `approval` | optional: the kind of step | the Mission's green ink requests: one approved and not withdrawn |
@@ -1290,6 +1304,15 @@ house every `checkpoint_secs`: one commit on top of the branch's own commits tha
 holds the uncommitted changes, pushed to the Mission's branch on that remote, without
 touching the Agent's worktree, staging area or `HEAD`. The commit follows the Operation's
 cover (no Agent or model named, the cover's footer, the `cover_identity` as author). The
+push is made from a clean repository that only borrows the copy's objects, to the address the
+Station keeps (never one the copy names), force-pushing only the Mission's own branch: the copy's
+`remote.*`, `url.*.insteadOf`, `core.sshCommand`, `credential.*`, `push.*`, `core.hooksPath` and
+hooks change nothing it does. Git LFS objects and submodule commits are not pushed by it. A Run can
+still write the checkpoint's contents (its own work) and run the filters of its copy while the
+commit is made; it cannot change where the commit goes. With no address to save to, the Mission's
+timeline says so once a Run (`safe-house.not-checkpointed`) and the work goes on unsaved. A
+checkpoint an older build recorded under a remote name is read at the address of the Operation's
+record, and refused with a reason when there is none. The
 next run's safe house is then a new worktree on that branch at that commit, so the
 `git` provider fetches it from the remote; a provider without history starts from the base.
 A run that works where the lost one did (the safe house its Station kept, or the same

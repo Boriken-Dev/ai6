@@ -781,6 +781,7 @@ pub struct Operation {
     pub name: Option<String>,
     pub description: String,
     pub path: Option<PathBuf>,
+    pub repository: Option<String>,   // https/ssh address probes and repo_ref read, no credential (Address::parse_setting); wins over a Source's page; never inherited, never read from the checkout
     pub theater: Option<String>,
     pub config: Option<PathBuf>,
     pub private: bool,                            // false; true: no route marked `trains_on_input`
@@ -845,7 +846,7 @@ pub struct Workspace {   // Default: the defaults below
     pub base: String,              // default "HEAD"
     pub branch: String,            // template, default "{id}-{slug}"
     pub isolate: bool,             // default true
-    pub checkpoint_remote: Option<String>, // Git remote checkpoints are pushed to; None (default) pushes nothing
+    pub checkpoint_remote: Option<String>, // Git remote checkpoints are pushed to; None (default) pushes nothing; a bare name is the address of the Operation's record
     pub checkpoint_secs: u64,      // between checkpoints; default DEFAULT_CHECKPOINT_SECS (300); above 0
     pub allow_rewritten_base: bool, // default false: the safe house refuses work on a rewritten base; true is reported (Operation::workspace_weakenings)
 }
@@ -3176,7 +3177,7 @@ tests every check-in repeats the process's first sample), its `resource_limits` 
 settings, else the defaults), each Theater's running `runs`,
 local Operation paths (`operations`: the Operations with a checkout here, which placement reads), every Operation it may place a Mission of (`runnable_operations`: its `stations` list admits it and any Theater it names is one of this Station's, which Universal Exports reads to accept an Operation bound to a remote Theater), its Missions that wait for a person with no harness running (`waiting_missions`: verifying, held, or blocked with the Run closed, whose leases another Station placing work leaves out of this Station's load), available `handlers`, reachable `theaters` (with their capabilities) and each Operation's
 placement policy (`operation_policies`, omitted with a log line when over 512 KiB), the names Operations are called by
-(`operation_names`: `{"G": "guatiao"}`, only those with a `name`), each served Operation's Source instances' page, project and intake labels (`source_facts`: `{"G": {"gh": {provider, web, project, intake_labels}}}`, `PublishedSource`, never a credential; omitted with a log line over the same budget), every
+(`operation_names`: `{"G": "guatiao"}`, only those with a `name`), `repository_notes` (`{"G": "..."}`: an Operation with a checkout path and no repository address, why its branches cannot be checked and its work not saved, and the checkout's `origin`, redacted, to confirm; omitted when empty), each served Operation's Source instances' page, project and intake labels (`source_facts`: `{"G": {"gh": {provider, web, project, intake_labels}}}`, `PublishedSource`, never a credential; omitted with a log line over the same budget), every
 roster Operation's ancestors nearest first (`operation_lineage`: `{"G": ["P", "ROOT"],
 "ROOT": []}`, omitted with a log line when over 512 KiB), the
 Agents whose retirement is near or due (`retirements`: `{agent, retire_on, on_retire,
@@ -3296,7 +3297,7 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
 #[non_exhaustive] pub struct WorkspaceNotes { pub detached: bool, pub rolled_over: Option<WorkspaceRollover> }
     // What was unusual about the Run's working area: the source checkout was on a detached HEAD, or a standing
     // Mission's kept safe house could not be re-attached. new(detached), rolled_over(Option<WorkspaceRollover>), is_empty().
-    // The Station also tells the Mission's timeline: `safe-house.detached`, `safe-house.rolled-over`.
+    // The Station also tells the Mission's timeline: `safe-house.detached`, `safe-house.rolled-over`, `safe-house.not-checkpointed`.
 #[non_exhaustive] pub struct WorkspaceRollover { pub cause: RolloverCause, pub reason: String /* the provider's words */,
     pub abandoned: String /* path */, pub changes: u32 /* it had reported */, pub kept: bool /* still on disk */, pub now: String }
 #[non_exhaustive] pub enum RolloverCause { Missing, Refused }   // lowercase. Missing: the directory is gone
@@ -4608,7 +4609,7 @@ pub struct SourceRead { pub id, operation: String, pub tracker, item, query: Opt
 pub struct SourceReadItem { pub tracker, id, title: String, pub state: Option<String>,
     pub labels, assignees: Vec<String>, pub url: Option<String>, pub updated: String,
     pub author, body: Option<String> }   // text untrusted
-// One ref of an Operation's configured repository, read by the Station through the checkout's own remote
+// One ref of an Operation's configured repository, read by the Station at the address the Operation's record names, outside any checkout
 // (`repo_ref`; guatiao schemas; no remote, path or address in the question; a refusal holds no credential):
 pub struct RefCheck { pub operation, name: String, pub expect: Option<String> }   // name: main, v1.2, pull/N, merge-requests/N
 pub struct RefAnswer { pub name: String, pub kind: RefKind, pub object_id: String, pub observed_at: f64, pub matches: Option<bool> }
@@ -5053,6 +5054,7 @@ impl ChargeControl { pub fn is_taken(&self) -> bool; }
     pub taken: Vec<ChargeControl>,   // the controls whose turn is over, newest last, at most `limits.controls`; an older build refuses a record that holds one
     pub failed_turns: u32,   // turns in a row that failed or took no harness; a good turn or an acknowledgement makes it 0 (a good turn with no tool answering, after turns that ended so, does not)
     pub failing: Option<ChargeFailing>,   // while failed_turns > 0: reason (how the last failed turn ended), retry_after (Unix s; the doubling wait), tools_unanswered; absent reads as none
+    pub notices_unchanged: Option<NoticesUnchanged>, // { digest, turns }: timer turns in a row that found its own notices as they were; its timer waits longer for each; absent when none
     pub triage: ChargeTriage,   // the triage Agent's Run (agent, provider_id, handler, context_tokens) and turns, kept apart from the charge's
     pub ran_on: Option<RanOn>,   // the roster revision and route of the Run that took its last turn
     pub running_since: Option<f64> }   // when the turn under way began; its Station writes it at the start and a turn's end clears it; trusted only under a live lease
@@ -7941,6 +7943,7 @@ pub struct SafeHouseSpec {
     pub reopen: Option<SafeHouseReport>, // re-attach to a safe house kept by an earlier run
     pub checkpoint: Option<SafeHouseCheckpoint>, // start a new one from a lost run's work
     pub clone: Option<SafeHouseClone>, // a clone of `source` on branch `base` instead; overrides the rest
+    pub repository: Option<String>, // the address of the repository `source` is a checkout of, as the Station keeps it; a provider asks the remote there, never one `source` names (key omitted when None: nothing is asked)
     pub allow_rewritten_base: bool, // default false (key omitted when false): publish work whose base branch was rewritten or whose history left its base
 }
 pub struct SafeHouseClone {

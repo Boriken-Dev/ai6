@@ -29,7 +29,21 @@ sources = { jira = "GUA" }
 ```
 
 The Operation ID (`G`) and project name (`guatiao`) both resolve to the same registered
-Operation. `path` is the local checkout. `theater` binds the Operation to one
+Operation. `path` is the local checkout. `repository` is the address its branches are read at
+(`https://git.example.com/team/guatiao`, or an `ssh://` address): the Station checks a Mission's
+branch deliverables and answers a Run's `repo_ref` against it, never against what the checkout says,
+since a Run can write the checkout's configuration. It holds no password or token, and a user only in an `ssh` address (`ssh://git@host/team/repo`, a
+plain name): anything else is refused, without repeating what was written, and the Station's own
+credentials sign in. It wins over the repository page of the first Source. A child Operation does not take its parent's
+`repository`, as it takes no `path`: the tree cannot tell whether the child is the same
+repository, and one with its own checkout is another, so each names its own. An Operation with a
+`path` and no address (neither `repository` nor a Source's page) reads its branch deliverables as
+`unprobed`, does not save running work whose `checkpoint_remote` is a name, and starts a safe house
+without comparing it with the remote's branch. `ai6 config check`, `ai6ctl describe operation`, the
+Operation's page in Outer Office and the board's Station entry (`repository_notes`) say so, showing
+the checkout's `origin`, with any password removed, as a suggestion for a person to confirm and
+set; it is shown and never used. The record is edited
+by whoever holds `roster.manage`, as the rest of it is: no tool a charge or a Run has reaches it. `theater` binds the Operation to one
 [Theater](theaters.md) by ID; when it is bound to a remote Theater, `path` is read on that
 Theater. `roster` limits which Agents may be assigned; when omitted or empty, every
 configured Agent is eligible. `clearance` sets the highest authority available to its
@@ -69,7 +83,7 @@ recorded in the Mission report.
 | `settings.base` | `HEAD` | Revision a safe house starts from |
 | `settings.branch` | `{id}-{slug}` | Branch name template; `{id}`, `{slug}` and `{operation}` are filled in |
 | `settings.isolate` | `true` | `false` works in `source` itself instead of a separate copy |
-| `settings.checkpoint_remote` | none | A Git remote (name or URL) each running Mission's safe house is checkpointed to, on its own branch, so a later run on another Station starts from its work. Unset pushes nothing |
+| `settings.checkpoint_remote` | none | A Git remote each running Mission's safe house is checkpointed to, on its own branch, so a later run on another Station starts from its work. An address (URL or path) is used as written; a bare name such as `origin` stands for the address of the Operation's record (`repository`, else its first repository Source's page), and with none the save is skipped, which the Mission's timeline says (`safe-house.not-checkpointed`), since the copy's own configuration, which a Run can write, would otherwise choose where it goes. Unset pushes nothing |
 | `settings.checkpoint_secs` | `300` | Seconds between checkpoints while a Run runs. Must be above zero |
 | `settings.allow_rewritten_base` | `false` | `git` refuses to publish work whose base branch was force-pushed since the Mission began (the branch no longer holds the commit the work started from), or whose own history no longer descends from that commit, and the refusal names the commits. `true` publishes such work anyway, and the Station reports it as a weakening |
 

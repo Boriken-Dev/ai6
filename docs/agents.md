@@ -602,8 +602,9 @@ Headquarters Station sends the post using the Source's tracker identity.
 `repo_ref` is a read tool, the one of these that names no issue, so a reviewer can bind a review to
 a commit. It falls under the same grants as `issue_read`: listed to a Mission linked to an issue,
 and held by `desk` Agents too, since it writes nothing and reads only the Run's own Operation (an
-`operation` argument naming another is refused). The Station reads the ref through the remote its
-checkout of the Operation names, using the credentials its own `git` holds; the Agent is lent none,
+`operation` argument naming another is refused). The Station reads the ref at the address the
+Operation's record names (see Deliverables in missions.md), outside any
+checkout, using the credentials its own `git` holds; the Agent is lent none,
 names no remote, and what a refusal says of a failure carries no address's user or password. Its
 arguments and answer have guatiao schemas (`RefCheck`, `RefAnswer`).
 

@@ -71,6 +71,11 @@ service. They are ignored by default and need `AI6_TEST_LIVE_SOURCES` and the se
 file names; asked for without them, they fail. Their fixtures are recorded and scrubbed:
 `tests/fixtures_scrubbed.rs` refuses a token, an address or an account ID in one.
 
+`AI6_TEST_LIVE_GIT` lists `https` and `ssh` addresses of bare repositories with a branch `main` that
+the user running the test can push to: `nothing_a_checkout_names_is_used_with_a_real_remote`, in
+`ai6`'s lib tests and in `crates/providers/safehouses/git/tests/live_remote.rs`, are ignored
+without being asked for, and show that no configuration or hook of a checkout is used there.
+
 ## Rules
 
 - Work and infrastructure are separate: Operation → Mission → Run is the work;
