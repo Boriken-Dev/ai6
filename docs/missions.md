@@ -484,7 +484,7 @@ ended, lost or another Station's has its run handed back as "Run lost at restart
 Operation's `on_lost`.
 
 A start that cannot succeed whatever is tried fails the Mission at once with that reason, and its
-brief with it: an Agent not posted to the Operation, an Operation with no checkout path, a safe
+brief with it: an Agent not posted to the Operation, a safe
 house provider that is not there, or a safe house that cannot be opened. A start that fails any other
 way is tried again after `[scheduler] retry_backoff` (5 seconds), each further failure in a row
 doubling the wait up to `[scheduler] retry_backoff_max` (600 seconds); neither has a floor. A failed

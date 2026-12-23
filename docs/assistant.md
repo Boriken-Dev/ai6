@@ -2157,8 +2157,7 @@ few dollars per turn would have stopped.
 
 The cost counts what the harness reports, which includes its retries. Each report of a turn carries
 the tokens and cost since the last, the conversation log keeps them with the turn, and the app's
-`ready` message shows the conversation's total as `usage`. A gateway that restarts counts again from
-zero.
+`ready` message shows the conversation's total as `usage`. A gateway that restarts, or a conversation rebuilt from its log, counts on from the total the newest log entry carries, so pruning the log never gives the budget back.
 
 ## Her conversation log
 
