@@ -1,7 +1,8 @@
-import 'package:caney/shell.dart' show ShellLook;
+import 'package:caney/shell.dart' show ShellLook, ShellWordsScope;
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_notices.dart';
+import '../shell/oo_search.dart' show OoSearchWords;
 
 import 'oo_tokens.dart';
 
@@ -314,9 +315,12 @@ class OoMaterialApp extends StatelessWidget {
   Widget _builder(BuildContext context, Widget? child) {
     final inner = _selectable(
       context,
-      OoNoticeHost(
-        main: around != null,
-        child: child ?? const SizedBox.shrink(),
+      ShellWordsScope(
+        words: OoSearchWords.instance,
+        child: OoNoticeHost(
+          main: around != null,
+          child: child ?? const SizedBox.shrink(),
+        ),
       ),
     );
     return around?.call(inner) ?? inner;

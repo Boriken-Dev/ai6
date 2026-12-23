@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:caney/shell.dart' show CommandPalette;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -25,11 +26,16 @@ Future<void> query(WidgetTester tester, String text) async {
   await tester.pumpAndSettle();
 }
 
-Finder result(String text) => find.byWidgetPredicate(
-  (widget) =>
-      widget is ListTile &&
-      widget.title is Text &&
-      (widget.title! as Text).data == text,
+/// The row titled [text] in caney's palette: its title, which is the larger text (a detail line
+/// may say the same).
+Finder result(String text) => find.descendant(
+  of: find.byType(CommandPalette),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is Text &&
+        widget.data == text &&
+        (widget.style?.fontSize ?? 0) >= 14,
+  ),
 );
 
 void main() {
