@@ -853,12 +853,38 @@ impl Gateway {
         let Some((relay, share)) = self.sharing() else {
             return;
         };
+        // The Registry says which Runs the Mission has: this gateway's copy is fed by a poll, so it
+        // may not hold a Run registered since (here or at another gateway). When the Registry does
+        // not answer, the copy is what there is.
         let mut runs = Vec::new();
-        share.runs.visit(|run, doc| {
-            if doc.operation == operation && doc.mission == mission && doc.ended_at.is_none() {
-                runs.push(run.to_owned());
+        let asked = Arc::clone(relay);
+        match tokio::task::spawn_blocking(move || asked.doc_list(RUN_FAMILY)).await {
+            Ok(Ok(documents)) => {
+                for (run, text) in documents {
+                    if serde_json::from_str::<RunDoc>(&text).is_ok_and(|doc| {
+                        doc.operation == operation
+                            && doc.mission == mission
+                            && doc.ended_at.is_none()
+                    }) {
+                        runs.push(run);
+                    }
+                }
             }
-        });
+            _ => {
+                tracing::warn!(
+                    "the Runs of a deleted Mission were read from this gateway's copy: the Registry \
+                     did not answer"
+                );
+                share.runs.visit(|run, doc| {
+                    if doc.operation == operation
+                        && doc.mission == mission
+                        && doc.ended_at.is_none()
+                    {
+                        runs.push(run.to_owned());
+                    }
+                });
+            }
+        }
         let at = unix_now();
         for run in runs {
             let ended = self
@@ -898,6 +924,15 @@ impl Gateway {
                 })
                 .await;
         }
+        // What was written is what the board reads next: the copy takes it before the answer goes
+        // out, instead of at the next poll.
+        let (relay, share) = (Arc::clone(relay), Arc::clone(share));
+        let _ = tokio::task::spawn_blocking(move || {
+            let runs = share.runs.sync(&relay);
+            let briefs = share.briefs.sync(&relay);
+            runs.and(briefs)
+        })
+        .await;
     }
 
     /// The Runs the other gateways registered, as the board lists them, and the Runs this gateway

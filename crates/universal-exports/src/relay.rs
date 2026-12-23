@@ -1803,6 +1803,26 @@ impl Relay {
             .and_then(|plain| String::from_utf8(plain).ok()))
     }
 
+    /// Every document of `family`, opened, read from the Registry (not from a mirror): one that does
+    /// not open is none.
+    ///
+    /// # Errors
+    ///
+    /// [`RelayError::Registry`] when the Registry does not answer.
+    pub(crate) fn doc_list(&self, family: &str) -> Result<Vec<(String, String)>, RelayError> {
+        let sealing = self.sealing_key()?;
+        self.stats.read();
+        Ok(self
+            .registry
+            .factor_documents(family)?
+            .into_iter()
+            .filter_map(|(key, text)| {
+                let plain = sealing.open(&doc_aad(family, &key), &text)?;
+                Some((key, String::from_utf8(plain).ok()?))
+            })
+            .collect())
+    }
+
     /// Changes the document under `key` in `family` from what is held there, as one step, for a
     /// caller that keeps what it learns of it in `edit`'s captures.
     ///

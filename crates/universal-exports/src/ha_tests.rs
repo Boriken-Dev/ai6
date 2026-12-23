@@ -3575,6 +3575,83 @@ async fn ha_run_the_board_at_b_shows_what_a_registered_and_forgetting_at_b_remov
     }
 }
 
+/// What the pair runs by when the poll never comes within a test: the copy of a gateway changes
+/// only where the test moves it.
+fn unpolled_limits() -> UnexLimits {
+    let mut limits = test_limits();
+    let minute = ai6::Seconds(Duration::from_secs(60));
+    limits.relay.poll = minute;
+    limits.relay.presence_every = minute;
+    limits.relay.presence_ttl = ai6::Seconds(Duration::from_secs(600));
+    limits
+}
+
+async fn sync_copies(node: &Node) {
+    let relay = Arc::clone(node.gateway.relay().unwrap());
+    let share = Arc::clone(node.gateway.shared.as_ref().unwrap());
+    tokio::task::spawn_blocking(move || {
+        share.runs.sync(&relay).unwrap();
+        share.briefs.sync(&relay).unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+async fn board_has(node: &Node, run: &str) -> bool {
+    node.gateway
+        .board_runs()
+        .await
+        .iter()
+        .any(|held| held.run_id == run)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_mission_deleted_after_the_copy_read_its_run_is_on_no_board_and_stays_off() {
+    for pair in pairs(unpolled_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-read", Some("x")).await.status(), 201);
+        // The copies have read the Run, live.
+        sync_copies(a).await;
+        sync_copies(b).await;
+        assert!(board_has(a, "run-read").await, "{name}: A lists it before");
+        assert!(board_has(b, "run-read").await, "{name}: B lists it before");
+
+        b.gateway.forget_mission("G", "mission-g").await;
+        // No poll and no sync since: the delete's own answer is what the board reads.
+        assert!(
+            !board_has(b, "run-read").await,
+            "{name}: B after the delete"
+        );
+        sync_copies(a).await;
+        assert!(!board_has(a, "run-read").await, "{name}: A after its read");
+        sync_copies(b).await;
+        assert!(
+            !board_has(b, "run-read").await,
+            "{name}: B never gets it back"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_mission_deleted_before_any_copy_read_its_run_is_on_no_board_and_stays_off() {
+    for pair in pairs(unpolled_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        // Registered at A; neither copy has read it when B, and then A, delete the Mission.
+        assert_eq!(register_run(a, "run-unread", Some("x")).await.status(), 201);
+        b.gateway.forget_mission("G", "mission-g").await;
+        assert_eq!(register_run(a, "run-after", Some("x")).await.status(), 201);
+        a.gateway.forget_mission("G", "mission-g").await;
+        for node in [a, b] {
+            sync_copies(node).await;
+            for run in ["run-unread", "run-after"] {
+                assert!(!board_has(node, run).await, "{name}: {run} came back");
+            }
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_run_a_writer_at_b_is_refused_while_a_connection_at_a_holds_the_lease_and_granted_after_it_closes()
  {
