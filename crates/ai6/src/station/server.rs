@@ -4517,6 +4517,7 @@ fn placement_of(
     if state.station.limits().placement.spread {
         routes::spread_facts(state, operation_id, posted);
     }
+    policy.unknown_use_permille = Some(state.station.limits().accounts.unknown_use_permille);
     let records = state
         .intake
         .stations(Duration::MAX)

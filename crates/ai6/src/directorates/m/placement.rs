@@ -18,6 +18,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use coqui_acp_pool::Strategy;
 use globset::Glob;
 use serde::{Deserialize, Serialize};
 
@@ -27,8 +28,10 @@ use crate::directorates::m::scorecard::ScorecardPolicy;
 use crate::directorates::m::theaters::{
     AgentMode, CableReach, EgressKind, LOCAL_THEATER, TheaterKind, TheaterSummary,
 };
+use crate::directorates::q::pool_pick;
 use crate::directorates::q::transport::Capabilities;
 use crate::directorates::registry::store::StationRecord;
+use crate::station::limits::AccountLimits;
 
 /// What placement needs to know about an Operation and the Agents posted to it.
 #[non_exhaustive]
@@ -64,6 +67,10 @@ pub struct OperationPolicy {
     /// How long its settled Missions are kept.
     #[serde(default)]
     pub retention: RetentionPolicy,
+    /// Thousandths of quota used an Agent with no reported use counts as: the `station` record's
+    /// `[accounts] unknown_use_permille`, whose default stands when none is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unknown_use_permille: Option<u16>,
 }
 
 /// How placement orders the places that pass (Operation key `placement`).
@@ -117,8 +124,9 @@ pub struct AgentFacts {
     /// Tags the Agent carries.
     #[serde(default)]
     pub tags: Vec<String>,
-    /// Thousandths of quota used on the account its next Run would draw from; none when the
-    /// Station reported none, or does not spread Missions.
+    /// Thousandths of quota used on the account its next Run would draw from; none when no provider
+    /// reported any, which counts as [`OperationPolicy::unknown_use_permille`], or the Station does
+    /// not spread Missions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub used_permille: Option<u16>,
     /// When that account last took a Run, as Unix milliseconds; none when it never has, or the
@@ -178,6 +186,7 @@ impl OperationPolicy {
             placement: PlacementStrategy::Spread,
             scorecard: ScorecardPolicy::default(),
             retention: RetentionPolicy::default(),
+            unknown_use_permille: None,
         }
     }
 
@@ -200,6 +209,7 @@ impl OperationPolicy {
             placement: operation.placement,
             scorecard: operation.scorecard,
             retention: operation.retention,
+            unknown_use_permille: None,
         })
     }
 }
@@ -780,16 +790,35 @@ fn candidate_agents<'a>(
             None => candidates.push(agent),
         }
     }
-    // Among equal priority: the most quota left, then the one that waited longest. Facts the
-    // Station left out compare equal, which leaves the order of codenames.
-    candidates.sort_by(|a, b| {
-        b.priority
-            .cmp(&a.priority)
-            .then_with(|| a.used_permille.cmp(&b.used_permille))
-            .then_with(|| a.last_used_ms.cmp(&b.last_used_ms))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    candidates
+    // Among equal priority: the most quota left, then the one that waited longest, then the order
+    // of codenames. Facts the Station left out compare equal.
+    candidates.sort_by(|a, b| a.id.cmp(&b.id));
+    let entries: Vec<pool_pick::Entry> = candidates
+        .iter()
+        .map(|agent| pool_pick::Entry {
+            priority: agent.priority,
+            max_concurrent: None,
+            active: 0,
+            used_permille: agent.used_permille,
+            last_used: agent.last_used_ms.map(|at| at as f64 / 1000.0),
+            unavailable: None,
+        })
+        .collect();
+    let unknown_use = policy
+        .unknown_use_permille
+        .unwrap_or_else(|| AccountLimits::default().unknown_use_permille);
+    pool_pick::order(
+        &[
+            Strategy::Priority,
+            Strategy::Headroom,
+            Strategy::LeastRecent,
+        ],
+        &entries,
+        unknown_use,
+    )
+    .into_iter()
+    .map(|at| candidates[at])
+    .collect()
 }
 
 fn agent_rejection(agent: &AgentFacts, request: &PlacementRequest) -> Option<String> {
@@ -2265,12 +2294,45 @@ mod tests {
             ["d", "c", "b", "a"],
             "priority first, then the least used, then the longest wait"
         );
-        // A Station that does not spread leaves the facts out: codename order, as before.
+        // A Station that does not spread leaves the facts out: codename order.
         for facts in &mut policy.agents {
             facts.used_permille = None;
             facts.last_used_ms = None;
         }
         assert_eq!(order(&policy), ["d", "a", "b", "c"]);
+    }
+
+    #[test]
+    fn an_agent_whose_account_reports_no_use_is_not_first() {
+        let mut policy = OperationPolicy::new("G");
+        let spread = |id: &str, used: Option<u16>, last: Option<u64>| AgentFacts {
+            used_permille: used,
+            last_used_ms: last,
+            ..agent(id, "claude", 5)
+        };
+        policy.agents = vec![
+            spread("unread", None, None),
+            spread("fresh", Some(100), Some(9)),
+            spread("worn", Some(900), Some(1)),
+        ];
+        let order = |policy: &OperationPolicy| -> Vec<String> {
+            place(policy, &PlacementRequest::default(), &[station("a", 0)])
+                .choices
+                .into_iter()
+                .map(|choice| choice.agent)
+                .collect()
+        };
+        assert_eq!(
+            order(&policy),
+            ["fresh", "unread", "worn"],
+            "no report counts as half used, not as unused"
+        );
+        policy.unknown_use_permille = Some(1000);
+        assert_eq!(
+            order(&policy),
+            ["fresh", "worn", "unread"],
+            "the figure is the Station's setting"
+        );
     }
 }
 

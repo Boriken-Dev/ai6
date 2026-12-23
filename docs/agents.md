@@ -2166,7 +2166,8 @@ the plain `model`; `models` needs a `handler` and is refused beside routes.
 
 Agents of equal `priority` share Missions the same way: the one whose next Run's account has the
 most quota left is placed first, and Agents with the same quota take turns, the one used longest
-ago first. `[placement] spread = false` in the `station` record leaves them in codename order.
+ago first. An account that reports no use counts as `[accounts] unknown_use_permille`, half used by
+default, here as in a pool. `[placement] spread = false` in the `station` record leaves them in codename order.
 
 Identity stays the Agent's: its codename, roles, clearance, tags and Cables do not change with the
 route. Routes of one Agent are meant to be one model. AI6 does not check that, as it does not check

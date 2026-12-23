@@ -15,7 +15,9 @@
 //! and a login that cannot open here.
 
 use coqui_acp_api::{Bucket, UsageReport};
-use coqui_acp_pool::{Ask, Member, Memory, Pool, Settings, Standing, Strategy, Usage, decide};
+use coqui_acp_pool::{
+    Ask, Member, Memory, Pool, Settings, Standing, Strategy, Usage, decide, rank,
+};
 
 use super::PoolStrategy;
 
@@ -88,6 +90,18 @@ fn decide_among(
     let (pool, standings) = pool_of(applied, entries, at, unknown_use, ranked);
     let chosen = decide(&pool, &mut Memory::default(), &standings, &Ask::new(0)).ok()?;
     at.get(chosen.index).copied()
+}
+
+/// Every member of `entries` that can serve, best first, by the crate's own `strategies` in order;
+/// what is still tied goes in the listed order.
+pub(crate) fn order(strategies: &[Strategy], entries: &[Entry], unknown_use: u16) -> Vec<usize> {
+    let all: Vec<usize> = (0..entries.len()).collect();
+    let (pool, standings) = pool_of(strategies.to_vec(), entries, &all, unknown_use, true);
+    rank(&pool, &Memory::default(), &standings, &Ask::new(0))
+        .order
+        .into_iter()
+        .map(|ranked| ranked.index)
+        .collect()
 }
 
 /// The members of `entries` at `at` as the crate's pool and their standings; `ranked` says whether

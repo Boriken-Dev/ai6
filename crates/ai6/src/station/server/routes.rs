@@ -368,7 +368,7 @@ pub(super) fn spread_facts(state: &DaemonState, operation: &str, agents: &mut [A
             continue;
         };
         let standing = standings[chosen];
-        facts.used_permille = Some(standing.used_permille.unwrap_or(unknown_use));
+        facts.used_permille = standing.used_permille;
         facts.last_used_ms = standing.last_used.map(|at| (at * 1000.0) as u64);
     }
 }

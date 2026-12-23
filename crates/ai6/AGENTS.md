@@ -2152,6 +2152,7 @@ pub struct OperationPolicy {
     pub workdir_only: bool,           // no `path`, `theater` or `workspace.source`: a Mission works in the taking Theater's `workdir` (placement refuses a Theater with none); omitted when false
     pub agents: Vec<AgentFacts>,
     pub placement: PlacementStrategy, // serde default Spread
+    pub unknown_use_permille: Option<u16>, // what an Agent with no reported use counts as; None = the default of `[accounts] unknown_use_permille`
 }
 #[non_exhaustive]
 pub enum PlacementStrategy { Spread, Pack }   // default Spread; "spread" | "pack"
@@ -7478,8 +7479,9 @@ same handler whose accounts carry the history, or queues a new run.
 `models = [..]` in an Agent record (with a `handler`, not with routes) is one route per model
 (`expand_models`); a quota window naming models counts only for the routes of those
 (`AccountState::highest_use_for`). Among Agents of equal priority placement orders by
-`AgentFacts::used_permille`, then `last_used_ms` (`routes::spread_facts`, unless
-`[placement] spread = false`). `[ops] base` in a Station's `station` record roots relative
+`AgentFacts::used_permille` (none counts as `OperationPolicy::unknown_use_permille`), then
+`last_used_ms`, through `coqui_acp_pool::rank` with priority, headroom and least recent
+(`routes::spread_facts` fills them in, unless `[placement] spread = false`). `[ops] base` in a Station's `station` record roots relative
 Operation `path`, `config` and `workspace.source` (`Roster::rebase_operations`); `[ops] paths.<operation>`
 replaces one Operation's `path` first (`Roster::map_operation_paths`), and check-ins count checkouts
 from those paths (`placement::present_checkouts`).
