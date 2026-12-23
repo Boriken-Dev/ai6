@@ -10352,6 +10352,10 @@ fn note_denied_tools(state: &DaemonState, mission_id: &str, event: &AgentEvent) 
 }
 
 fn publish_lifecycle(state: &DaemonState, mission_id: &str, mission_state: MissionState) {
+    #[cfg(feature = "cables-mcp")]
+    if is_terminal_state(mission_state) {
+        green_ink::settle_ended(state, mission_id);
+    }
     queue_issue_status(state, mission_id, mission_state);
     #[cfg(feature = "publisher")]
     if let Some(state_name) = lifecycle_name(mission_state) {

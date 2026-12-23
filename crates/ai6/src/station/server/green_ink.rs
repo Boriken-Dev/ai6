@@ -1343,7 +1343,12 @@ pub(super) async fn deliver_decisions(state: &DaemonState) {
         .map(|missions| missions.list())
         .unwrap_or_default()
         .into_iter()
-        .filter(|mission| matches!(mission.state, MissionState::Working | MissionState::Blocked))
+        .filter(|mission| {
+            matches!(
+                mission.state,
+                MissionState::Working | MissionState::Blocked | MissionState::Stalled
+            )
+        })
         .collect::<Vec<_>>();
     let now = state.clock.now() as f64;
     for mission in missions {
@@ -1359,6 +1364,12 @@ pub(super) async fn deliver_decisions(state: &DaemonState) {
         };
         // A `secret-use` request is answered inside the tool call that asked, never by a message.
         statuses.retain(|status| status.request().scope.kind != SECRET_USE);
+        if mission.state == MissionState::Stalled {
+            // Nothing is delivered to a stalled Mission and no expiry is carried out for it: its
+            // requests wait for it to go on, and a person is told so.
+            hold_expired_for_stalled(state, &mission, &statuses);
+            continue;
+        }
         if settle_expired(state, &statuses, now) {
             let Ok(mut settled) = state
                 .intake
@@ -1458,6 +1469,103 @@ fn settle_expired(state: &DaemonState, statuses: &[ApprovalStatus], now: f64) ->
         };
     }
     changed
+}
+
+/// What a stalled Mission shows while a request of it that expired has a mode to be carried out
+/// when it goes on.
+const EXPIRED_WAIT_REASON: &str = "a request for green ink expired while the Mission was stalled; \
+     its mode is carried out under the policy of that moment when the Mission goes on";
+
+/// The requests of `statuses` that expired undecided with a mode to carry out and are not yet
+/// told: `park` asks for nothing to be done.
+fn expired_with_a_mode(statuses: &[ApprovalStatus]) -> Vec<&Approval> {
+    statuses
+        .iter()
+        .filter_map(|status| match status {
+            ApprovalStatus::Decided(approval)
+                if approval.decision == Decision::Expired
+                    && approval.notified_at.is_none()
+                    && approval.request.on_expiry != OnExpiry::Park =>
+            {
+                Some(approval)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Says on a stalled Mission, once, that a request of it expired and waits for the Mission to go
+/// on; its mode is settled then, by [`settle_expired`], under the policy of that moment. The
+/// Mission's `waiting` is cleared by the change of state that goes on.
+fn hold_expired_for_stalled(state: &DaemonState, mission: &Mission, statuses: &[ApprovalStatus]) {
+    let waiting = expired_with_a_mode(statuses);
+    if waiting.is_empty() {
+        return;
+    }
+    let said = state
+        .missions
+        .lock()
+        .ok()
+        .and_then(|mut missions| {
+            missions
+                .set_waiting(
+                    mission.mission_id.as_str(),
+                    Some(EXPIRED_WAIT_REASON.to_owned()),
+                )
+                .ok()
+        })
+        .unwrap_or(false);
+    if said {
+        for approval in waiting {
+            record_event(
+                state,
+                &approval.request,
+                "expired_waits_for_mission",
+                EXPIRY_SIGNER,
+            );
+        }
+    }
+}
+
+/// Settles, as not enacted, the requests of a Mission that ended while they waited for it to go
+/// on: nothing is carried out and no Agent is told. Each is audited and marked told once, and a
+/// person may still re-arm it.
+pub(super) fn settle_ended(state: &DaemonState, mission_id: &str) {
+    let Some(operation_id) = state.missions.lock().ok().and_then(|missions| {
+        missions
+            .get(mission_id)
+            .and_then(|m| m.operation_id.clone())
+    }) else {
+        return;
+    };
+    let now = state.clock.now() as f64;
+    let Ok(statuses) = state
+        .intake
+        .mission_approvals(&operation_id, mission_id, now)
+    else {
+        return;
+    };
+    for approval in expired_with_a_mode(&statuses) {
+        if let Err(error) = state.intake.mark_approval_notified(
+            &approval.request.operation,
+            &approval.request.id,
+            now,
+        ) {
+            tracing::warn!(
+                "green ink request {:?} expired with its Mission ended and was not settled: {error}",
+                approval.request.id
+            );
+            continue;
+        }
+        audit(
+            state,
+            "approval.expired.not_enacted",
+            EXPIRY_SIGNER,
+            &approval.request,
+            now,
+        );
+        record_event(state, &approval.request, "not_enacted", EXPIRY_SIGNER);
+    }
 }
 
 /// Opens an expired request again, as the same request with a new deadline.
@@ -4089,7 +4197,8 @@ mod tests {
     }
 
     /// What the Station of a test does when the Watchdog stalls its Run before the test is done:
-    /// the Mission is not one a decision is delivered to, so an expired request is left as it was.
+    /// the Mission is not one a decision is delivered to, so an expired request is left as it was
+    /// until the Mission goes on, and is then judged by its mode under the policy of that moment.
     #[tokio::test]
     async fn an_expired_request_of_a_stalled_mission_is_left_until_it_goes_on() {
         use crate::directorates::m::policies::{PoliciesRecord, PolicyLayers};
@@ -4144,6 +4253,151 @@ mod tests {
                 .iter()
                 .all(|record| record.action != "approval.expired.enacted")
         );
+
+        // A person sees on the Mission that the request expired and waits for it, and the
+        // timeline says it once however often a tick looks again.
+        let waiting = state
+            .missions
+            .lock()
+            .unwrap()
+            .get(&mission_id)
+            .cloned()
+            .and_then(|mission| mission.waiting);
+        assert!(
+            waiting.is_some_and(|text| text.contains("expired while the Mission was stalled")),
+            "the stalled Mission says what waits"
+        );
+        deliver_decisions(&state).await;
+        let timeline = state.intake.timeline_events("G").unwrap();
+        assert_eq!(
+            timeline
+                .iter()
+                .filter(|event| event.action == "expired_waits_for_mission")
+                .count(),
+            1,
+            "{timeline:?}"
+        );
+
+        // The policy changes before the Mission goes on: it is the policy of that moment that
+        // judges the request, and under the default profile nothing is enacted.
+        state
+            .config
+            .use_policy(PolicyLayers::fresh().unwrap().effective().unwrap());
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .transition(&mission_id, MissionState::Working)
+            .unwrap();
+        deliver_decisions(&state).await;
+        let ApprovalStatus::Decided(refused) = state
+            .intake
+            .approval("G", &enacts.id, now(&state))
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("decided");
+        };
+        assert_eq!(refused.decision, Decision::Expired, "{refused:?}");
+
+        // Under a policy that accepts it, the Mission going on enacts it, once and audited.
+        state.config.use_policy(
+            PolicyLayers::fresh()
+                .unwrap()
+                .with_record(PoliciesRecord {
+                    using: "open".to_owned(),
+                    ..PoliciesRecord::default()
+                })
+                .unwrap()
+                .effective()
+                .unwrap(),
+        );
+        deliver_decisions(&state).await;
+        deliver_decisions(&state).await;
+        let ApprovalStatus::Decided(enacted) = state
+            .intake
+            .approval("G", &enacts.id, now(&state))
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("decided");
+        };
+        assert!(enacted.enacted_on_expiry(), "{enacted:?}");
+        let enactments = state
+            .intake
+            .audit_records()
+            .unwrap()
+            .into_iter()
+            .filter(|record| record.action == "approval.expired.enacted")
+            .count();
+        assert_eq!(enactments, 1);
+    }
+
+    /// A Mission that ends instead of going on settles what expired for it as not enacted: once,
+    /// audited, with nothing approved and no Agent told.
+    #[tokio::test]
+    async fn an_expired_request_of_a_mission_that_ends_stalled_is_settled_as_not_enacted() {
+        use crate::directorates::m::policies::{PoliciesRecord, PolicyLayers};
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, mission_id) = patient_station(root.path(), "expiry-ends");
+        let _ends = EndsStation::of(&state);
+        start_mission_by_id(&state, &mission_id).await;
+        wait_for_state(&state, &mission_id, MissionState::Blocked).await;
+        let mut limits = state.station.limits().clone();
+        limits.approvals.enact_on_expiry_for_green_ink = true;
+        state.station = state.station.clone().into_builder().limits(limits).build();
+        state.config.use_policy(
+            PolicyLayers::fresh()
+                .unwrap()
+                .with_record(PoliciesRecord {
+                    using: "open".to_owned(),
+                    ..PoliciesRecord::default()
+                })
+                .unwrap()
+                .effective()
+                .unwrap(),
+        );
+        state.runs.lock().unwrap()[&mission_id]
+            .watchdog
+            .backdate(Duration::from_secs(900));
+        wait_for_state(&state, &mission_id, MissionState::Stalled).await;
+        let request = expired_with_mode(
+            &state,
+            &mission_id,
+            "mode-ends",
+            OnExpiry::EnactRecommendation,
+        );
+        deliver_decisions(&state).await;
+
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .transition(&mission_id, MissionState::Abandoned)
+            .unwrap();
+        publish_lifecycle(&state, &mission_id, MissionState::Abandoned);
+        publish_lifecycle(&state, &mission_id, MissionState::Abandoned);
+        let ApprovalStatus::Decided(approval) = state
+            .intake
+            .approval("G", &request.id, now(&state))
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("decided");
+        };
+        assert_eq!(approval.decision, Decision::Expired, "{approval:?}");
+        assert!(approval.notified_at.is_some());
+        let audited = |action: &str| {
+            state
+                .intake
+                .audit_records()
+                .unwrap()
+                .into_iter()
+                .filter(|record| record.action == action)
+                .count()
+        };
+        assert_eq!(audited("approval.expired.not_enacted"), 1);
+        assert_eq!(audited("approval.expired.enacted"), 0);
     }
 
     #[tokio::test]

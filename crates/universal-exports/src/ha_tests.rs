@@ -3653,7 +3653,8 @@ async fn ha_run_a_mission_deleted_before_any_copy_read_its_run_is_on_no_board_an
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ha_run_a_mission_held_by_another_stations_run_is_seen_before_this_gateways_copy_reads_it() {
+async fn ha_run_a_mission_held_by_another_stations_run_is_seen_before_this_gateways_copy_reads_it()
+{
     for pair in pairs(unpolled_limits()).await {
         let name = pair.backing.name();
         let (a, b) = (&pair.a, &pair.b);
@@ -3680,12 +3681,17 @@ async fn ha_run_a_mission_held_by_another_stations_run_is_seen_before_this_gatew
             "{name}: the holder itself"
         );
         let (by_run, _) = a.gateway.mission_claims("mission-g").await.unwrap();
-        assert_eq!(by_run, vec!["G".to_owned()], "{name}: the Run names the Mission");
+        assert_eq!(
+            by_run,
+            vec!["G".to_owned()],
+            "{name}: the Run names the Mission"
+        );
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ha_run_a_decision_about_another_gateways_run_is_refused_when_the_registry_does_not_answer() {
+async fn ha_run_a_decision_about_another_gateways_run_is_refused_when_the_registry_does_not_answer()
+{
     for pair in pairs(unpolled_limits()).await {
         let name = pair.backing.name();
         let (a, b) = (&pair.a, &pair.b);
@@ -4578,7 +4584,14 @@ async fn ha_run_a_mission_is_claimed_by_a_run_of_a_gateway_that_is_up_though_the
         let (a, b) = (&pair.a, &pair.b);
         assert_eq!(register_run(b, "run-mc", Some("x")).await.status(), 201);
         let started = Instant::now();
-        while a.gateway.mission_claims("mission-g").await.unwrap().0.is_empty() {
+        while a
+            .gateway
+            .mission_claims("mission-g")
+            .await
+            .unwrap()
+            .0
+            .is_empty()
+        {
             assert!(
                 started.elapsed() < Duration::from_secs(10),
                 "{name}: A never listed B's Run"

@@ -1862,7 +1862,9 @@ impl Gateway {
     ) -> Result<(), GatewayError> {
         self.authenticate_station(station_token)?;
         if let StationCaller::Station { id, .. } = caller
-            && self.mission_held_by_another(&mission_id, &run_id, id).await?
+            && self
+                .mission_held_by_another(&mission_id, &run_id, id)
+                .await?
         {
             return Err(GatewayError::Forbidden);
         }
