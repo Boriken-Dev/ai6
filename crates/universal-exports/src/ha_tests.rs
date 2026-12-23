@@ -7152,3 +7152,80 @@ async fn ha_station_proof_is_refused_when_the_registry_hangs_or_the_key_differs(
         *crate::relay::locked(&good.relay().writes_stall) = Duration::ZERO;
     }
 }
+
+/// Two right steps at the same moment at two gateways, one at each, end in one completed
+/// sign-in: whichever settles first receives it, and the other finds it gone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ha_two_right_steps_at_once_complete_a_waiting_sign_in_once() {
+    use coqui_access::{Factor, Offer, SignInDecision};
+    use coqui_access_kit::flow::{Found, Marks, Next, SignedIn, Tried};
+
+    const WHAT: &str = "sign_in/browser";
+    let password = Factor {
+        method: "password".to_owned(),
+        provider: Some("local".to_owned()),
+        person: Some("alice-id".to_owned()),
+    };
+    let code = Factor {
+        method: "totp".to_owned(),
+        provider: Some("totp".to_owned()),
+        person: Some("alice-id".to_owned()),
+    };
+    let wants_code = SignInDecision {
+        complete: false,
+        methods: vec![Offer {
+            method: "totp".to_owned(),
+            providers: Vec::new(),
+        }],
+        ..SignInDecision::default()
+    };
+    let complete = SignInDecision {
+        complete: true,
+        ..SignInDecision::default()
+    };
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        for round in 0..5 {
+            let (first, second) = (
+                pair.a.gateway.flow().ok().unwrap(),
+                pair.b.gateway.flow().ok().unwrap(),
+            );
+            let who = SignedIn::new("alice-id", vec![password.clone()]);
+            let begun = first.first(WHAT, who).unwrap();
+            let Next::More { token, .. } = first.settle(begun, &wants_code).unwrap() else {
+                panic!("{name}: the sign-in did not wait");
+            };
+            let barrier = Arc::new(std::sync::Barrier::new(2));
+            let mut tries = Vec::new();
+            for flow in [first, second] {
+                let (barrier, token) = (barrier.clone(), token.clone());
+                let (code, complete) = (code.clone(), complete.clone());
+                tries.push(tokio::task::spawn_blocking(move || {
+                    let Found::Waits(waiting) = flow.find(WHAT, &token).unwrap() else {
+                        return false;
+                    };
+                    barrier.wait();
+                    let Tried::Held(trying) = flow.begin_try(waiting).unwrap() else {
+                        return false;
+                    };
+                    let mut step = trying.pass(code, Marks::default()).unwrap();
+                    loop {
+                        match flow.settle(step, &complete).unwrap() {
+                            Next::Complete { .. } => return true,
+                            Next::Again(merged) => step = merged,
+                            Next::More { .. } | Next::Refused | Next::Ended => return false,
+                        }
+                    }
+                }));
+            }
+            let mut completed = 0;
+            for attempt in tries {
+                completed += usize::from(attempt.await.unwrap());
+            }
+            assert_eq!(
+                completed, 1,
+                "{name}, round {round}: one sign-in, one completion"
+            );
+        }
+    }
+}

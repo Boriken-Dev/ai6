@@ -1802,6 +1802,41 @@ async fn a_pending_sign_in_ends_at_its_try_cap_and_at_its_time() {
     assert_eq!(brief.counts.codes.load(Ordering::SeqCst), 0);
 }
 
+#[tokio::test]
+async fn a_refused_sign_in_says_its_reason_and_every_wrong_credential_reads_alike() {
+    let h = serve_with(Some(two_step()), false, limits(50)).await;
+    let (wrong, said) = password(&h, None, "alice", "not-the-password", true).await;
+    assert_eq!(wrong, StatusCode::UNAUTHORIZED);
+    assert_eq!(said["reason"], "failed");
+    // An unknown name is told exactly as a wrong password is: the answer never says which exists.
+    let (unknown, other) = password(&h, None, "nobody-of-this-name", "pw", true).await;
+    assert_eq!((unknown, &other), (wrong, &said));
+    // A step at a sign-in nobody holds is told as gone, to the one who names it.
+    let (status, gone) = login_as_browser(
+        &h,
+        None,
+        &[],
+        &json!({"pending": "a-token-nobody-holds", "method": "totp", "secret": "123456"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(gone["reason"], "ended");
+    // A right password that the policy gives a second step is a 202, not a refusal.
+    let (status, waiting) = password(&h, None, "alice", "pw", true).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert!(waiting.get("reason").is_none(), "{waiting}");
+    // A wrong code at it is told as a wrong credential is.
+    let (status, wrong_code) = login_as_browser(
+        &h,
+        None,
+        &[],
+        &json!({"pending": waiting["pending"], "method": "totp", "secret": "000000"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(wrong_code["reason"], "failed");
+}
+
 fn open_policy() -> Value {
     json!({"rule": [
         {"purposes": ["enrol"], "allow": [["password"]]},
