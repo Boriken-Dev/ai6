@@ -90,7 +90,7 @@ impl Target {
         } else {
             format!("directory {name}: {} failed: {error}", step.name())
         };
-        coqui_access::error::internal(&message)
+        ProviderError::internal(&message)
     }
 
     fn ldap_failure(&self, step: Step, fired: bool, error: &LdapError) -> ProviderError {

@@ -5,7 +5,8 @@ signature, contract and gotchas, so the crate can be used without reading its so
 ships inside the package and is self-contained. Development documentation lives with the
 source at <https://github.com/Boriken-Dev/coqui-access>.
 
-MSRV Rust 1.89. Cargo features (off by default): `gssapi` (Kerberos binds; Unix links the system `libgssapi_krb5` and
+MSRV Rust 1.89. Cargo features (off by default): `test-support` (the `test_support` module below, for tests only; name it in
+`dev-dependencies`, never in a normal dependency's features), `gssapi` (Kerberos binds; Unix links the system `libgssapi_krb5` and
 builds its bindings with bindgen, so the build needs the Kerberos development files, e.g. `krb5-devel`, and libclang;
 Windows uses SSPI and needs nothing) and `ntlm` (pure Rust; holds `picky` at `=7.0.0-rc.17` and `picky-krb` at
 `=0.11.1`, the last that `sspi` 0.16.1 compiles with). Depends on `coqui-access`, `coqui-builder` (feature `zeroize`), `guatiao-builder`, `coqui-access-kit` (feature
@@ -35,6 +36,7 @@ pub struct LdapAccountsConfig {            // coqui_builder::Describe; the provi
     pub group_filter: Option<String>,     // template with {dn}
     pub group_base: Option<String>,       // default base
     pub nested_groups: bool,              // default false; AD matching rule
+    pub owner_attributes: Vec<String>,    // default ["objectGUID", "entryUUID"]; first present fills Person::owner as `uuid:<lower>`
     pub timeout_seconds: u32,             // default 10; the limit of every step below unless it has its own; at least 1 is used
     pub connect_timeout_seconds: Option<u32>,  // resolving the host and the TCP connection; default timeout_seconds
     pub tls_timeout_seconds: Option<u32>,      // the TLS handshake, and the StartTLS exchange before it; default timeout_seconds
@@ -91,8 +93,12 @@ impl Directory for LdapAccounts { /* by "name", "id" and (when allowed) "filter"
   answers a plain simple bind with `confidentiality required` (13); `gssapi` is what passes.
 - `authenticate`: unknown account `Unknown`; disabled account (AD `userAccountControl` bit 2),
   empty password or rejected credentials `Invalid`; success is `Lookup { by: "name", value:
-  canonical name }`. Other directory failures are errors.
-- `lookup` returns `Person { id: DN, name, display_name, email, groups }`; disabled accounts are `None`. `by: "name"` uses
+  canonical name, owner }`. Other directory failures are errors.
+- `lookup` returns `Person { id: DN, name, display_name, email, groups, owner }`; disabled accounts are `None`. `by: "name"` uses
+  `user_filter`.
+  `owner` comes from the first attribute present in `owner_attributes` (`["objectGUID", "entryUUID"]`),
+  formatted lowercase as `uuid:<text>` (`objectGUID` 16 bytes mixed-endian GUID, `entryUUID` asked by name as
+  an operational attribute); `None` when none is present (the host then has only the DN).
   `user_filter`. `by: "id"` takes the DN a lookup returned and reads that one entry (base scope) under
   `object_filter`; a DN not strictly below `base`, a missing one or a disabled one is `None`, and nothing
   outside `base` is read. `display_name` is `displayName` when set, else `givenName`, `initials` and `sn`
@@ -140,6 +146,40 @@ impl Directory for LdapAccounts { /* by "name", "id" and (when allowed) "filter"
   whose search account binds by `gssapi`, `ntlm` or `external`, or whose rebind failed, is closed instead of kept, so a connection bound
   as a person is never reused. An NTLM bind of a person uses a connection of its own outside the pool, bounded by the same limits.
 
+## `test_support` module (feature `test-support`)
+
+A directory stand-in on a loopback socket, for other crates' tests. It checks nothing a directory would: no TLS, no SASL (a
+non-simple bind is answered `authMethodNotSupported`), no schema, access rules, paging or controls; names, values and DNs compare
+without regard to case. Every connection is served on its own thread; a request that is not BER of the kinds below ends that
+connection and nothing panics a thread; other operations are ignored.
+
+```rust
+pub struct Entry { pub dn: String, pub password: String, pub attributes: Vec<(String, Vec<String>)>,
+    pub binary: Vec<(String, Vec<Vec<u8>>)>, pub operational: Vec<String> }   // Default; Debug hides the password
+pub enum Behaviour { Answers { delay: Duration }, Silent, BindThenSilent }   // #[non_exhaustive]
+pub struct LdapStandIn;                    // Debug; dropped: closes every connection, stops listening, joins its threads
+impl LdapStandIn {
+    pub fn start() -> Self;                              // accepts any bind, finds nobody, until set_people
+    pub fn with_people(people: Vec<Entry>) -> Self;      // checks passwords, answers searches
+    pub fn url(&self) -> String;                         // ldap://127.0.0.1:<port>
+    pub fn set_people(&self, people: Vec<Entry>);        // from the next request, on open connections too; binds are checked from here on
+    pub fn set_behaviour(&self, behaviour: Behaviour);   // from the next request; the start is Answers { delay: ZERO }
+    pub fn drop_connections(&self);                      // closes every open connection; keeps listening
+    pub fn binds(&self) -> usize;  pub fn binds_as(&self, dn: &str) -> usize;  pub fn bind_dns(&self) -> Vec<String>;  pub fn searches(&self) -> usize;
+    pub fn accepted(&self) -> usize;  pub fn live(&self) -> usize;  pub fn peak(&self) -> usize;
+}
+```
+
+- **Binds.** A simple bind as an entry's `dn` with its `password` succeeds; a wrong password, a name it does not hold and a name with an
+  empty password are `invalidCredentials` (49); the anonymous bind (no name, no password) succeeds. `binds` and `binds_as` count every
+  bind whatever its answer; the anonymous bind is `""`.
+- **Searches.** Base, one level or subtree under `base` (an empty base reaches everything); a filter of equality (`(a=v)`, any one of an
+  attribute's values), presence (`(a=*)`), and, or and not (`(&)` holds for everyone, `(|)` for no one); the attributes asked for (none
+  or `*` is all, `1.1` none). Any other filter, or one nested past 256 levels, is a protocol error (2) with no entries.
+- **Behaviour.** `Answers { delay }` answers every request, a search after `delay`; `Silent` answers nothing and reads whatever comes,
+  LDAP or not (a TLS handshake aimed at it waits); `BindThenSilent` answers binds only. `drop_connections` ends the stand-in's side
+  of every connection open then, on every platform.
+
 ## `search` module
 
 `IN_CHAIN`, `below(dn, base)`, `display_name(display, given, initials, surname)`, `escaped(value)` (coqui-access-kit's `escape_filter_value`: metacharacters, controls and
@@ -156,8 +196,9 @@ the `wsl.exe` session that started them: run the whole `cargo test` in one sessi
 `COQUI_TEST_DC_URL`, `_BASE`, `_USER`, optional `_CA` and `_START_TLS=1`; its NTLM test also needs `COQUI_TEST_DC_NTLM_PASSWORD`
 and `COQUI_TEST_DC_NTLM_WRONG_PASSWORD` (a wrong password counts against the account's lockout).
 
-`tests/timeouts.rs` and `tests/pool.rs` run the provider against a loopback stand-in (`tests/support/mod.rs`) that speaks just enough
-LDAP to answer a bind and a search (empty, or one account) or to stay silent, and that counts connections: a bind, a search or a TLS
+`tests/timeouts.rs` and `tests/pool.rs` (which need the feature `test-support`) run the provider against `test_support::LdapStandIn`, with
+`tests/support/mod.rs` building the provider; `tests/test_support.rs` tests the stand-in itself. The stand-in speaks just enough
+LDAP to answer a bind and a search or to stay silent, and counts connections: a bind, a search or a TLS
 handshake that is never answered times out within its setting and names the step; the pool never holds more than `pool_size`
 connections under concurrent logins; a closed connection is replaced; a login after the pool idled works; a connection a person bound
 on is bound as the search account again. They need no container and run everywhere.

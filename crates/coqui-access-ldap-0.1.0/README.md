@@ -79,8 +79,9 @@ bind_method = "gssapi"
 # client_key = "client.key"
 ```
 
-`gssapi` and `ntlm` are Cargo features, off by default; on Unix `gssapi` links `libgssapi_krb5` and
-needs the Kerberos development files and libclang to build. A password over plain `ldap://` to
+`gssapi`, `ntlm` and `test-support` are Cargo features, off by default; on Unix `gssapi` links `libgssapi_krb5` and
+needs the Kerberos development files and libclang to build. `test-support` builds `test_support::LdapStandIn`, a loopback
+directory stand-in for tests: name it in `dev-dependencies` only, as it accepts what a directory would refuse. A password over plain `ldap://` to
 another machine is refused unless `allow_cleartext_password` is on, which `non_defaults()` reports.
 [Binding to a directory](https://boriken-dev.github.io/coqui-access/ldap/) has each method's
 requirements and costs.
@@ -94,6 +95,7 @@ requirements and costs.
 | `BindMethod`, `UserBind` | How the search account and a person bind. |
 | `NonDefault` | A setting that admits more than the defaults do: a TLS option past the default policy, a clear-text password, NTLM without TLS. |
 | `search` | Filter and result helpers that need no directory. |
+| `test_support` | With the feature `test-support`: `LdapStandIn`, `Entry` and `Behaviour`, a directory stand-in for tests. |
 
 The live tests in `tests/live_directory.rs` and `tests/live_domain.rs` are ignored unless run against
 a disposable directory or a domain controller, and `tests/container_directory.rs` builds a Kerberos and

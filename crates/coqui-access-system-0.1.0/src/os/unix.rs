@@ -4,7 +4,6 @@
 
 use std::ffi::{OsStr, OsString};
 
-use coqui_access::error;
 use coqui_access::guatiao::library::ProviderError;
 use nonstick::{
     AuthnFlags, ConversationAdapter, ErrorCode, Result as PamResult, Transaction,
@@ -110,7 +109,7 @@ pub(crate) fn check_password(
     match checked {
         Ok(()) => Ok(true),
         Err(code) if is_refusal(code) => Ok(false),
-        Err(code) => Err(error::internal(&format!(
+        Err(code) => Err(ProviderError::internal(&format!(
             "PAM could not check the password: {code}"
         ))),
     }

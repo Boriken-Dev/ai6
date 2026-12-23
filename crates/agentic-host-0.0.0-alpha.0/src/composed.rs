@@ -22,7 +22,6 @@ use crate::files::{Directory, FilesSource};
 use crate::model::{ExecStart, SourceInfo, TerminalOpen};
 use crate::spawner::ProcessSpawner;
 use crate::terminal::{Terminal, TerminalSource};
-use crate::unsupported;
 
 /// An environment over sources a host already holds.
 ///
@@ -176,28 +175,34 @@ impl Environment for Composed {
         let exec = self
             .exec
             .as_ref()
-            .ok_or_else(|| unsupported("this environment runs no programs"))?;
+            .ok_or_else(|| ProviderError::unsupported("this environment runs no programs"))?;
         Ok(self.build_spawner(exec)?.into_object())
     }
 
     fn start(&self, request: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
         match &self.exec {
             Some(exec) => exec.start(request),
-            None => Err(unsupported("this environment runs no programs")),
+            None => Err(ProviderError::unsupported(
+                "this environment runs no programs",
+            )),
         }
     }
 
     fn open_dir(&self, path: &str) -> Result<Object<dyn Directory>, ProviderError> {
         match &self.files {
             Some(files) => files.open_dir(path),
-            None => Err(unsupported("this environment serves no files")),
+            None => Err(ProviderError::unsupported(
+                "this environment serves no files",
+            )),
         }
     }
 
     fn open_terminal(&self, request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError> {
         match &self.terminal {
             Some(terminal) => terminal.open(request),
-            None => Err(unsupported("this environment opens no terminals")),
+            None => Err(ProviderError::unsupported(
+                "this environment opens no terminals",
+            )),
         }
     }
 }
@@ -215,7 +220,7 @@ mod tests {
             Ok(self.0.clone())
         }
         fn start(&self, _: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
-            Err(unsupported("a stand-in starts nothing"))
+            Err(ProviderError::unsupported("a stand-in starts nothing"))
         }
     }
 
@@ -224,7 +229,7 @@ mod tests {
             Ok(self.0.clone())
         }
         fn open_dir(&self, _: &str) -> Result<Object<dyn Directory>, ProviderError> {
-            Err(unsupported("a stand-in opens nothing"))
+            Err(ProviderError::unsupported("a stand-in opens nothing"))
         }
     }
 

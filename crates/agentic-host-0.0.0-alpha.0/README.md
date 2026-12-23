@@ -62,7 +62,7 @@ A provider implements a kind's trait and is registered with guatiao; the host re
 ```rust
 use agentic_host::guatiao::library::{Object, ProviderError};
 use agentic_host::model::{ExecStart, SourceInfo};
-use agentic_host::{ExecSource, Process, unsupported, vocab};
+use agentic_host::{ExecSource, Process, vocab};
 
 struct Nowhere;
 
@@ -72,7 +72,7 @@ impl ExecSource for Nowhere {
     }
 
     fn start(&self, _request: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
-        Err(unsupported("it runs nothing"))
+        Err(ProviderError::unsupported("it runs nothing"))
     }
 }
 

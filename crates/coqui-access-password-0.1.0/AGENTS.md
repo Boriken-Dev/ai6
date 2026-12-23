@@ -51,10 +51,25 @@ with `PasswordHasher::hash`.
   `Lookup { by: "id", value: id }`. An unknown name is verified against a dummy hash made with
   the same costs, so timing does not tell the cases apart.
 - `lookup` finds enabled accounts only.
-- `put`: `name` required; `secret` is a password of 1 to 4096 bytes; a new account needs a
-  password, an existing one keeps its hash unless a password is given; `groups` and
-  `disabled` change those fields; `expires_unix` is refused. A new account gets a random id.
+- `put`: `name` required; `owner`, `only` and `claim` are refused (`GUATIAO_ERR_UNSUPPORTED`);
+  `secret` is a password of 1 to 4096 bytes; a new account needs a password, an existing one keeps its
+  hash unless a password is given; `groups` and `disabled` change those fields; `expires_unix` is refused. A new account gets a random id.
   Writing needs a writable table; a read-only one answers `GUATIAO_ERR_UNSUPPORTED`.
+- `AccountPut::intent`: `create` of a name the provider holds is `error::taken()` and changes nothing; `change` of one
+  it does not hold is `GUATIAO_ERR_NOT_FOUND` and makes nothing. Checked where the record is read under the table's
+  lock (`check_intent`), so two creates of one name make one account.
+
+## A record that cannot be read
+
+A table that reads record by record (a `DbTable`, sealed or not) may hold a record it cannot read or open (sealed under a key
+no longer given, say). The provider never answers "no such account" for it:
+
+- `accounts()` lists it under its key (the name) as `AccountInfo::unreadable_at`: `unreadable: Some(true)`, `id` the same key,
+  nothing else. A host treats it as enrolled and refused.
+- `authenticate` with that name is `GUATIAO_ERR_INTERNAL` (could not find out), never `Unknown`, which would pass the sign-in on
+  to the next provider. `lookup` by `name` of it, and by `id` or `email` finding nobody while the table holds one, are
+  `GUATIAO_ERR_INTERNAL`, never `None`; so is `put` of that name.
+- `remove` of that name takes it: an administrator's way out.
 
 ## Errors
 

@@ -316,6 +316,64 @@ pub(crate) fn migrate(database: &Database, schema: &RecordSchema) -> Result<()> 
     }
 }
 
+/// Brings `database` up to `schema`: [`migrate`], or [`check`] when it was opened read-only.
+pub(crate) fn bring_up(database: &Database, schema: &RecordSchema) -> Result<()> {
+    if database.settings().read_only {
+        check(database, schema)
+    } else {
+        migrate(database, schema)
+    }
+}
+
+/// What a read-only open does in place of [`migrate`]: it makes and changes nothing, and answers
+/// `SchemaLacking` for whatever a writer would have to make or step, `SchemaNewer` for records
+/// of a newer version, and what [`check_present`] finds otherwise.
+pub(crate) fn check(database: &Database, schema: &RecordSchema) -> Result<()> {
+    database.read(|tx| {
+        let lacking = |what: String| {
+            Error::new(
+                ErrorKind::SchemaLacking,
+                format!(
+                    "the records of schema {} are not as version {} declares them, and a database \
+                     opened read-only makes and changes nothing: {what}",
+                    schema.name, schema.version
+                ),
+            )
+        };
+        let tables = names(tx, &Catalog::Tables)?;
+        if !tables.contains(VERSION_TABLE) || !tables.contains(REVISIONS) {
+            return Err(lacking("the database holds no record schema".to_owned()));
+        }
+        let Some(stored) = stored_version(tx, &schema.name)? else {
+            return Err(lacking("the schema has never been opened here".to_owned()));
+        };
+        if stored > schema.version {
+            return Err(Error::new(
+                ErrorKind::SchemaNewer,
+                format!(
+                    "the records of schema {} are at version {stored}; this build knows versions \
+                     up to {}",
+                    schema.name, schema.version
+                ),
+            ));
+        }
+        if stored < schema.version {
+            return Err(lacking(format!(
+                "they are at version {stored}, and a writer has to run the steps above it"
+            )));
+        }
+        for def in &schema.tables {
+            if owner_of(tx, &def.name)?.as_deref() != Some(schema.name.as_str()) {
+                return Err(lacking(format!(
+                    "table {} has no counter of this schema",
+                    def.name
+                )));
+            }
+        }
+        check_present(tx, schema)
+    })
+}
+
 struct Migration<'a, 't> {
     tx: &'a mut Transaction<'t>,
     schema: &'a RecordSchema,
@@ -1224,9 +1282,16 @@ fn run_step(
                 .ok_or_else(|| Error::usage(format!("table {} has no column {name}", def.name)))?;
             add_column(tx, def, index)
         }
-        StepKind::AddIndex(..) => {
+        StepKind::AddIndex(_, _, replacing) => {
+            derived::drop_replacing(tx, &schema.name, def, replacing)?;
             let indexes = names(tx, &Catalog::Indexes)?;
             create_indexes(tx, def, &indexes)
+        }
+        StepKind::DropIndex(_, columns) => {
+            let mut parts = vec![def.name.as_str()];
+            parts.extend(columns.iter().map(String::as_str));
+            let name = made_name("coqui_ix_", &parts);
+            tx.batch(&format!("DROP INDEX IF EXISTS {}", quote(&name)))
         }
         StepKind::AddDeclared {
             which, replacing, ..
@@ -1237,8 +1302,11 @@ fn run_step(
                 def.name
             ))),
         },
-        StepKind::AddUnique(_, name) => match def.unique(name) {
-            Some(unique) => make_unique(tx, def, unique),
+        StepKind::AddUnique(_, name, replacing) => match def.unique(name) {
+            Some(unique) => {
+                derived::drop_replacing(tx, &schema.name, def, replacing)?;
+                make_unique(tx, def, unique)
+            }
             None => Err(Error::usage(format!(
                 "table {} declares no unique constraint {name}",
                 def.name

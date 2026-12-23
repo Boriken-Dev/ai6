@@ -17,11 +17,12 @@ use coqui_access::guatiao::library::ProviderError;
 use coqui_access::guatiao::{FromValue, Schema, ToValue};
 use coqui_access::{
     AccountInfo, AccountPut, Accounts, Attempt, Authenticator, Description, Directory, Lookup,
-    Person, PutOutcome, Verdict, error, takes,
+    Person, PutOutcome, Verdict, takes,
 };
+use coqui_access_kit::table::check_intent;
 use coqui_access_kit::{
     KeyHash, Keyed, MemoryTable, RecordLimits, Reloading, SourceError, Table, check_keys,
-    generate_key, is_key_hash, secret, unix_now, verify_key,
+    generate_key, is_key_hash, refuse_owner, secret, unix_now, verify_key,
 };
 
 /// The most keys a table may hold unless the builder says otherwise.
@@ -267,14 +268,15 @@ impl Authenticator for Keys {
         let found = self
             .keys
             .read(|records| {
-                // Every record is checked, none stopping the others.
+                // Every record is checked, none stopping the others. A key that matches none
+                // read stays `Unknown` though some cannot be read: it lets nobody in.
                 let mut found = None;
-                for record in records {
+                for record in records.readable() {
                     if verify_key(&record.hash, presented.as_bytes()) {
                         found = Some(record.clone());
                     }
                 }
-                found
+                Ok(found)
             })
             .map_err(|reason| reason.reading("key table"))?;
         Ok(match found {
@@ -300,25 +302,23 @@ impl Directory for Keys {
     fn lookup(&self, lookup: Lookup) -> Result<Option<Person>, ProviderError> {
         self.keys
             .read(|records| {
-                records
-                    .iter()
-                    .find(|record| {
-                        record.taken()
-                            && match lookup.by.as_str() {
-                                "id" => record.id == lookup.value,
-                                "name" => record.name == lookup.value,
-                                "email" => record.email.as_deref() == Some(&lookup.value),
-                                _ => false,
-                            }
-                    })
-                    .map(|record| Person {
-                        id: record.id.clone(),
-                        name: record.name.clone(),
-                        display_name: None,
-                        email: record.email.clone(),
-                        groups: record.groups.clone(),
-                        attributes: Default::default(),
-                    })
+                // A record that cannot be read may be the one asked for: never `None` then.
+                let found = match lookup.by.as_str() {
+                    "name" => records.key(&lookup.value)?.filter(|record| record.taken()),
+                    "id" => records.find(|record| record.taken() && record.id == lookup.value)?,
+                    "email" => records.find(|record| {
+                        record.taken() && record.email.as_deref() == Some(&lookup.value)
+                    })?,
+                    _ => None,
+                };
+                Ok(found.map(|record| Person {
+                    id: record.id.clone(),
+                    name: record.name.clone(),
+                    display_name: None,
+                    email: record.email.clone(),
+                    groups: record.groups.clone(),
+                    ..Person::default()
+                }))
             })
             .map_err(|reason| reason.reading("key table"))
     }
@@ -328,7 +328,9 @@ impl Accounts for Keys {
     fn accounts(&self) -> Result<Vec<AccountInfo>, ProviderError> {
         self.keys
             .read(|records| {
-                records
+                // An account that cannot be read is listed too, enrolled and refused.
+                Ok(records
+                    .readable()
                     .iter()
                     .map(|record| AccountInfo {
                         id: record.id.clone(),
@@ -339,7 +341,8 @@ impl Accounts for Keys {
                         expires_unix: record.expires_unix,
                         ..AccountInfo::default()
                     })
-                    .collect()
+                    .chain(records.unreadable().iter().map(AccountInfo::unreadable_at))
+                    .collect())
             })
             .map_err(|reason| reason.reading("key table"))
     }
@@ -349,22 +352,24 @@ impl Accounts for Keys {
     /// stops being taken. A key is never given: it is made here and answered once.
     fn put(&self, account: AccountPut) -> Result<PutOutcome, ProviderError> {
         if !self.limits.allows_field(&account.name) {
-            return Err(error::bad_value("an account has a name"));
+            return Err(ProviderError::bad_value("an account has a name"));
         }
+        refuse_owner(&account)?;
         if account.reset || account.unlock {
-            return Err(error::unsupported(
+            return Err(ProviderError::unsupported(
                 "this provider keeps no reset mark or failure count",
             ));
         }
         if account.secret.is_some() {
-            return Err(error::bad_value("a key is made here, not given"));
+            return Err(ProviderError::bad_value("a key is made here, not given"));
         }
         let unchanged = account.groups.is_none()
             && account.disabled.is_none()
             && account.expires_unix.is_none();
         self.keys
             .put_with(|records| {
-                let existing = records.iter().find(|record| record.name == account.name);
+                let existing = records.key(&account.name)?;
+                check_intent(account.intent, existing.is_some())?;
                 let mut record = match existing {
                     Some(record) => record.clone(),
                     None => KeyRecord::new(
@@ -407,7 +412,7 @@ impl Accounts for Keys {
             .and_then(|removed| {
                 removed
                     .then_some(())
-                    .ok_or_else(|| error::not_found("there is no such account"))
+                    .ok_or_else(|| ProviderError::not_found("there is no such account"))
             })
     }
 }
@@ -456,6 +461,46 @@ mod tests {
 
     fn keys_over(table: Arc<MemoryTable<KeyRecord>>) -> Keys {
         Keys::builder().table(table).build().unwrap()
+    }
+
+    #[test]
+    fn create_of_a_held_name_re_keys_nothing_and_change_of_a_missing_one_makes_nothing() {
+        use coqui_access::PutIntent;
+
+        let table = Arc::new(MemoryTable::new());
+        let keys = keys_over(table.clone());
+        let create = |name: &str| AccountPut {
+            intent: Some(PutIntent::Create),
+            ..named(name)
+        };
+        let key = keys.put(create("relay")).unwrap().secret.unwrap();
+        let before = table.load().unwrap().revision;
+        let refused = keys.put(create("relay")).unwrap_err();
+        assert!(coqui_access::error::is_taken(&refused), "{refused:?}");
+        assert_eq!(table.load().unwrap().revision, before, "nothing written");
+        assert!(matches!(
+            keys.authenticate(presented(&key)).unwrap(),
+            Verdict::Valid(_)
+        ));
+        let refused = keys
+            .put(AccountPut {
+                intent: Some(PutIntent::Change),
+                disabled: Some(true),
+                ..named("ghost")
+            })
+            .unwrap_err();
+        assert_eq!(
+            refused.status,
+            coqui_access::guatiao::Status::GUATIAO_ERR_NOT_FOUND
+        );
+        assert_eq!(table.load().unwrap().revision, before, "nothing made");
+        keys.put(AccountPut {
+            intent: Some(PutIntent::Change),
+            disabled: Some(true),
+            ..named("relay")
+        })
+        .unwrap();
+        assert_ne!(table.load().unwrap().revision, before);
     }
 
     #[test]
@@ -671,5 +716,36 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn owner_only_and_claim_are_refused_as_unsupported() {
+        let keys = keys_over(Arc::new(MemoryTable::new()));
+        for rejected in [
+            AccountPut {
+                name: "relay".to_owned(),
+                owner: Some("owner-1".to_owned()),
+                ..AccountPut::default()
+            },
+            AccountPut {
+                name: "relay".to_owned(),
+                only: true,
+                ..AccountPut::default()
+            },
+            AccountPut {
+                name: "relay".to_owned(),
+                owner: Some("owner-1".to_owned()),
+                claim: true,
+                ..AccountPut::default()
+            },
+        ] {
+            let err = keys.put(rejected).unwrap_err();
+            assert_eq!(
+                err.status,
+                coqui_access::guatiao::Status::GUATIAO_ERR_UNSUPPORTED,
+                "{err:?}"
+            );
+        }
+        assert!(keys.accounts().unwrap().is_empty());
     }
 }

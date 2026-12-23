@@ -6,7 +6,7 @@ use alloc::string::ToString;
 use core::fmt;
 
 use coqui_access::guatiao::library::ProviderError;
-use coqui_access::{AuthorizationDecision, AuthorizationRequest, Authorizer, Person, error};
+use coqui_access::{AuthorizationDecision, AuthorizationRequest, Authorizer, Person};
 
 use crate::check::{Context, Decision};
 use crate::condition::Conditions;
@@ -126,7 +126,7 @@ impl<S: AclStore + Send + Sync> Authorizer for AclAuthorizer<S> {
                 limits: BTreeMap::new(),
             }),
             Err(AclError::Store(error)) => Err(error),
-            Err(other) => Err(error::internal(&other.to_string())),
+            Err(other) => Err(ProviderError::internal(&other.to_string())),
         }
     }
 }

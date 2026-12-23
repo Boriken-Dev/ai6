@@ -26,11 +26,12 @@ use coqui_access::guatiao::library::ProviderError;
 use coqui_access::guatiao::{FromValue, Schema, ToValue};
 use coqui_access::{
     AccountInfo, AccountPut, Accounts, Attempt, Authenticator, Description, Directory, Lookup,
-    Person, PutOutcome, Verdict, Waiting, error, takes,
+    Person, PutOutcome, Verdict, Waiting, takes,
 };
 use coqui_access_kit::pick::Pick;
 use coqui_access_kit::{
-    Keyed, MemoryTable, RecordLimits, Reloading, SourceError, Table, check_keys, secret, unix_now,
+    Keyed, MemoryTable, PutKind, RecordLimits, Reloading, SourceError, Table, TableChange,
+    change_record, check_keys, check_put, claim_record, plan_enrol, secret, unix_now,
 };
 use coqui_peer::{WaitingLimits, WaitingQueue};
 use coqui_peer_tls::{CaPolicy, Digest, PeerId, Policy, Trust};
@@ -98,6 +99,8 @@ pub struct PeerRecord {
     pub disabled: bool,
     /// When it was accepted, in seconds since the Unix epoch.
     pub made_unix: Option<i64>,
+    /// Whose the record is: the host's own stable text that is never given to somebody else.
+    pub owner: Option<String>,
 }
 
 impl PeerRecord {
@@ -112,6 +115,7 @@ impl PeerRecord {
             groups: Vec::new(),
             disabled: false,
             made_unix: None,
+            owner: None,
         }
     }
 
@@ -127,6 +131,7 @@ impl PeerRecord {
             groups: Vec::new(),
             disabled: false,
             made_unix: None,
+            owner: None,
         }
     }
 
@@ -177,9 +182,7 @@ impl PeerRecord {
             return Ok(());
         }
         if self.pin_count() >= most {
-            return Err(SourceError::invalid(
-                "that peer holds as many pins as the provider allows",
-            ));
+            return Err(SourceError::Full);
         }
         match (normal.kind, self.certificate) {
             (Kind::Fingerprint, None) => {
@@ -193,33 +196,26 @@ impl PeerRecord {
         Ok(())
     }
 
-    /// Takes one pin away, never the last one: a peer nothing could sign in as is removed.
-    fn remove_pin(&mut self, pin: &Pin) -> Result<(), SourceError> {
-        let normal = pin
-            .normal()
-            .ok_or_else(|| SourceError::invalid("that is not a certificate pin"))?;
-        if !self.holds(&normal) {
-            return Err(SourceError::invalid("that peer does not hold that pin"));
-        }
-        if self.pin_count() == 1 {
-            return Err(SourceError::invalid(
-                "that is the peer's last pin; remove the peer instead",
-            ));
-        }
+    /// Takes one pin away; when this is the last pin on a disabled record, the record keeps
+    /// no pins.
+    fn take_pin(&mut self, normal: &Normal) {
         let own = self.certificate.as_ref().map(Normal::of_fingerprint);
-        if own.as_ref() == Some(&normal) {
+        if own.as_ref() == Some(normal) {
             self.certificate = None;
         } else {
             self.pins
-                .retain(|held| held.normal().as_ref() != Some(&normal));
+                .retain(|held| held.normal().as_ref() != Some(normal));
         }
-        Ok(())
     }
 }
 
 impl Keyed for PeerRecord {
     fn key(&self) -> Cow<'_, str> {
         Cow::Borrowed(&self.name)
+    }
+
+    fn account(&self) -> Option<Cow<'_, str>> {
+        Some(Cow::Borrowed(self.owner.as_deref().unwrap_or(&self.name)))
     }
 }
 
@@ -237,6 +233,7 @@ impl fmt::Debug for PeerRecord {
             .field("email", &self.email.as_ref().map(|_| "[REDACTED]"))
             .field("groups", &self.groups.len())
             .field("disabled", &self.disabled)
+            .field("owner", &self.owner.as_ref().map(|_| "[REDACTED]"))
             .finish()
     }
 }
@@ -277,6 +274,9 @@ impl Keyed for Unaccepted {
     }
 }
 
+type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
+type OwnerOf = Arc<dyn Fn(&Person) -> String + Send + Sync>;
+
 /// Options for [`MtlsAccounts`]; every one has a default.
 pub struct MtlsAccountsBuilder {
     table: Option<Arc<dyn Table<PeerRecord>>>,
@@ -285,6 +285,10 @@ pub struct MtlsAccountsBuilder {
     max_pins: usize,
     limits: RecordLimits,
     waiting_limits: WaitingLimits,
+    waits: Option<Duration>,
+    owned_only: bool,
+    owner_of: OwnerOf,
+    clock: Clock,
     trust: TrustMode,
     ca: Option<CaPolicy>,
     account: Vec<Pick>,
@@ -393,6 +397,41 @@ impl MtlsAccountsBuilder {
         self
     }
 
+    /// How long an unknown certificate stays on the waiting list. Default none (entries stay
+    /// until accepted or evicted); zero keeps nothing on the waiting list.
+    #[must_use]
+    pub fn waits(mut self, duration: Duration) -> Self {
+        self.waits = Some(duration);
+        self
+    }
+
+    /// Whether records that name no owner open nothing. Default `false`.
+    #[must_use]
+    pub fn owned_only(mut self, owned_only: bool) -> Self {
+        self.owned_only = owned_only;
+        self
+    }
+
+    /// How [`PinSource::check`](coqui_access_kit::pins::PinSource::check) derives the owner
+    /// text to compare from the directory's [`Person`]. Default: `Person::owner`, or `Person::id`
+    /// where the directory gives none.
+    #[must_use]
+    pub fn owner_of(
+        mut self,
+        owner_of: impl Fn(&Person) -> String + Send + Sync + 'static,
+    ) -> Self {
+        self.owner_of = Arc::new(owner_of);
+        self
+    }
+
+    /// The clock, in seconds since the Unix epoch. Default the system's; a test supplies its
+    /// own.
+    #[must_use]
+    pub fn clock(mut self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self {
+        self.clock = Arc::new(clock);
+        self
+    }
+
     /// Loads the table and makes the provider.
     ///
     /// # Errors
@@ -423,12 +462,15 @@ impl MtlsAccountsBuilder {
             .unwrap_or_else(|| Arc::new(MemoryTable::<Unaccepted>::new()));
         let mut queue = WaitingQueue::new(self.waiting_limits);
         // What is waiting already counts against its source, as old as it was written down.
-        let (now, now_unix) = (Instant::now(), unix_now());
+        let (now, now_unix) = (Instant::now(), (self.clock)());
         for had in waiting_table
             .load()
             .map(|kept| kept.records)
             .unwrap_or_default()
         {
+            if is_expired_at(self.waits, &had, now_unix) {
+                continue;
+            }
             let age = Duration::from_secs(u64::try_from(now_unix - had.seen_unix).unwrap_or(0));
             let at = now.checked_sub(age).unwrap_or(now);
             queue.remember(had.fingerprint, source_of(had.peer.as_deref()), at);
@@ -441,6 +483,10 @@ impl MtlsAccountsBuilder {
             max_pins,
             waiting_table,
             queue: Mutex::new(queue),
+            waits: self.waits,
+            owned_only: self.owned_only,
+            owner_of: self.owner_of,
+            clock: self.clock,
             trust: self.trust,
             ca,
             account: self.account,
@@ -478,6 +524,10 @@ pub struct MtlsAccounts {
     queue: Mutex<WaitingQueue>,
     limits: RecordLimits,
     max_pins: usize,
+    waits: Option<Duration>,
+    owned_only: bool,
+    owner_of: OwnerOf,
+    clock: Clock,
     trust: TrustMode,
     ca: Option<Trust>,
     account: Vec<Pick>,
@@ -512,7 +562,15 @@ impl MtlsAccounts {
             max_chain: DEFAULT_MAX_CHAIN,
             policy: Policy::default(),
             waiting_limits: default_waiting_limits(),
+            waits: None,
+            owned_only: false,
+            owner_of: Arc::new(|person| person.owner.clone().unwrap_or_else(|| person.id.clone())),
+            clock: Arc::new(unix_now),
         }
+    }
+
+    fn now(&self) -> i64 {
+        (self.clock)()
     }
 
     /// Writes a fingerprint nobody accepted down as waiting, when coqui-peer's
@@ -523,32 +581,52 @@ impl MtlsAccounts {
     /// provider or process wrote count against their source and the total, and two racing
     /// providers cannot both take the last place.
     fn wait(&self, fingerprint: &PeerId, from: Option<String>) {
+        if self.waits.is_some_and(|limit| limit.is_zero()) {
+            return;
+        }
         let queue = self.queue.lock().unwrap_or_else(PoisonError::into_inner);
         let limits = queue.limits();
+        drop(queue);
         let source = source_of(from.as_deref());
-        let mut evict = Vec::new();
+        let now_unix = self.now();
         // Whether it could be written is not the peer's to be told.
-        let _ = self.waiting_table.update(&mut |waits| {
-            if waits.iter().any(|had| had.fingerprint == *fingerprint) {
-                return Ok(None);
-            }
-            let (now, now_unix) = (Instant::now(), unix_now());
+        let _ = self.waiting_table.mutate(&mut |waits| {
+            let mut expired = Vec::new();
+            let now = Instant::now();
             let mut fresh = WaitingQueue::new(limits);
+            let mut live = 0;
+            let mut already = false;
             for had in waits {
+                if is_expired_at(self.waits, had, now_unix) {
+                    expired.push(had.fingerprint.canonical());
+                    continue;
+                }
+                if had.fingerprint == *fingerprint {
+                    already = true;
+                }
+                live += 1;
                 let age = Duration::from_secs(u64::try_from(now_unix - had.seen_unix).unwrap_or(0));
                 let at = now.checked_sub(age).unwrap_or(now);
                 fresh.remember(had.fingerprint, source_of(had.peer.as_deref()), at);
             }
-            let admission = fresh.admit(*fingerprint, source, waits.len(), now);
-            if !admission.record {
-                return Ok(None);
+            if already {
+                return Ok(if expired.is_empty() {
+                    TableChange::none()
+                } else {
+                    TableChange::replace_with(expired, Vec::new())
+                });
             }
-            evict = admission.evict;
-            Ok(Some(Unaccepted::new(fingerprint, from.clone(), now_unix)))
+            let admission = fresh.admit(*fingerprint, source, live, now);
+            for old in admission.evict {
+                expired.push(old.canonical());
+            }
+            let put = if admission.record {
+                vec![Unaccepted::new(fingerprint, from.clone(), now_unix)]
+            } else {
+                Vec::new()
+            };
+            Ok(TableChange::replace_with(expired, put))
         });
-        for old in &evict {
-            let _ = self.waiting_table.remove(&old.canonical());
-        }
     }
 
     /// MtlsAccounts that are accepted wait no more.
@@ -562,13 +640,32 @@ impl MtlsAccounts {
         }
     }
 
-    /// The waiting entries, oldest first. A table that cannot be read is nobody waiting.
+    /// The waiting entries, oldest first, excluding any past `waits`. A table that cannot be
+    /// read is nobody waiting.
     fn waits(&self) -> Vec<Unaccepted> {
+        let now_unix = self.now();
         self.waiting_table
             .load()
-            .map(|snapshot| snapshot.records)
+            .map(|snapshot| {
+                snapshot
+                    .records
+                    .into_iter()
+                    .filter(|entry| !is_expired_at(self.waits, entry, now_unix))
+                    .collect()
+            })
             .unwrap_or_default()
     }
+}
+
+fn is_expired_at(limit: Option<Duration>, entry: &Unaccepted, now_unix: i64) -> bool {
+    let Some(limit) = limit else {
+        return false;
+    };
+    if limit.is_zero() {
+        return true;
+    }
+    let secs = i64::try_from(limit.as_secs()).unwrap_or(i64::MAX);
+    now_unix.saturating_sub(entry.seen_unix) > secs
 }
 
 impl Authenticator for MtlsAccounts {
@@ -594,23 +691,49 @@ impl Authenticator for MtlsAccounts {
             let found = self
                 .peers
                 .read(|records| {
-                    // The certificate itself outranks its key, should two accounts pin them.
-                    by_fingerprint
-                        .iter()
-                        .chain(&by_key)
-                        .find_map(|pin| records.iter().find(|peer| peer.holds(pin)))
-                        .map(|peer| (peer.id.clone(), peer.disabled))
+                    let fp_peer = by_fingerprint
+                        .as_ref()
+                        .and_then(|pin| records.readable().iter().find(|peer| peer.holds(pin)));
+                    let key_peer = by_key
+                        .as_ref()
+                        .and_then(|pin| records.readable().iter().find(|peer| peer.holds(pin)));
+                    // A certificate whose fingerprint and key belong to two different accounts is
+                    // invalid: neither wins over the other.
+                    let peer = match (fp_peer, key_peer) {
+                        (Some(a), Some(b)) if a.name != b.name => {
+                            return Ok(Some(PinnedMatch::Invalid));
+                        }
+                        (Some(peer), _) | (None, Some(peer)) => Some(peer),
+                        (None, None) => None,
+                    };
+                    if let Some(peer) = peer {
+                        if peer.disabled || (self.owned_only && peer.owner.is_none()) {
+                            return Ok(Some(PinnedMatch::Invalid));
+                        }
+                        return Ok(Some(PinnedMatch::Valid(
+                            peer.id.clone(),
+                            peer.owner.clone(),
+                        )));
+                    }
+                    // A peer that cannot be read may pin it (and be disabled): neither a CA
+                    // nor the waiting list may answer for it then.
+                    let presented = by_fingerprint.is_some() || by_key.is_some();
+                    if presented && !records.unreadable().is_empty() {
+                        return Err(SourceError::Unreadable);
+                    }
+                    Ok(None)
                 })
                 .map_err(|reason| reason.reading("peer table"))?;
             match found {
-                Some((_, true)) => return Ok(Verdict::Invalid),
-                Some((id, false)) => {
+                Some(PinnedMatch::Invalid) => return Ok(Verdict::Invalid),
+                Some(PinnedMatch::Valid(id, owner)) => {
                     return Ok(Verdict::Valid(Lookup {
                         by: "id".to_owned(),
                         value: id,
                         claims: chain
                             .first()
                             .and_then(|leaf| coqui_access_claims::of_certificate(leaf.as_ref())),
+                        owner,
                     }));
                 }
                 None => {}
@@ -651,28 +774,31 @@ impl Directory for MtlsAccounts {
         };
         self.peers
             .read(|records| {
-                records
-                    .iter()
-                    .find(|peer| {
-                        !peer.disabled
-                            && match lookup.by.as_str() {
-                                "id" => peer.id == lookup.value,
-                                "name" => peer.name == lookup.value,
-                                "certificate" => {
-                                    by_certificate.as_ref().is_some_and(|own| peer.holds(own))
-                                }
-                                "email" => peer.email.as_deref() == Some(&lookup.value),
-                                _ => false,
-                            }
-                    })
-                    .map(|peer| Person {
-                        id: peer.id.clone(),
-                        name: peer.name.clone(),
-                        display_name: None,
-                        email: peer.email.clone(),
-                        groups: peer.groups.clone(),
-                        attributes: Default::default(),
-                    })
+                let allowed = |peer: &&PeerRecord| {
+                    !peer.disabled && (!self.owned_only || peer.owner.is_some())
+                };
+                // A record that cannot be read may be the one asked for: never `None` then.
+                let found = match lookup.by.as_str() {
+                    "name" => records.key(&lookup.value)?.filter(allowed),
+                    "id" => records.find(|peer| allowed(&peer) && peer.id == lookup.value)?,
+                    "certificate" => match &by_certificate {
+                        Some(own) => records.find(|peer| allowed(&peer) && peer.holds(own))?,
+                        None => None,
+                    },
+                    "email" => records.find(|peer| {
+                        allowed(&peer) && peer.email.as_deref() == Some(&lookup.value)
+                    })?,
+                    _ => None,
+                };
+                Ok(found.map(|peer| Person {
+                    id: peer.id.clone(),
+                    name: peer.name.clone(),
+                    display_name: None,
+                    email: peer.email.clone(),
+                    groups: peer.groups.clone(),
+                    attributes: Default::default(),
+                    owner: peer.owner.clone(),
+                }))
             })
             .map_err(|reason| reason.reading("peer table"))
     }
@@ -682,7 +808,9 @@ impl Accounts for MtlsAccounts {
     fn accounts(&self) -> Result<Vec<AccountInfo>, ProviderError> {
         self.peers
             .read(|records| {
-                records
+                // A peer that cannot be read is listed too, enrolled and refused.
+                Ok(records
+                    .readable()
                     .iter()
                     .map(|peer| AccountInfo {
                         id: peer.id.clone(),
@@ -691,9 +819,11 @@ impl Accounts for MtlsAccounts {
                         disabled: Some(peer.disabled),
                         made_unix: peer.made_unix,
                         expires_unix: None,
+                        owner: peer.owner.clone(),
                         ..AccountInfo::default()
                     })
-                    .collect()
+                    .chain(records.unreadable().iter().map(AccountInfo::unreadable_at))
+                    .collect())
             })
             .map_err(|reason| reason.reading("peer table"))
     }
@@ -704,18 +834,19 @@ impl Accounts for MtlsAccounts {
     /// `coqui-peer-tls` reads, or `key:sha256:<hex>` for a public key. For a new name it is
     /// the peer's first pin; for a peer there is it is one more, up to `max_pins`, and saying
     /// one the peer holds changes nothing. `remove:` before a pin takes that pin away alone,
-    /// never the last one.
+    /// taking the record too when it was the last pin on an enabled peer, and leaving a
+    /// disabled one with no pin.
     fn put(&self, account: AccountPut) -> Result<PutOutcome, ProviderError> {
         if !self.limits.allows_field(&account.name) {
-            return Err(error::bad_value("a peer has a name"));
+            return Err(ProviderError::bad_value("a peer has a name"));
         }
         if account.reset || account.unlock {
-            return Err(error::unsupported(
+            return Err(ProviderError::unsupported(
                 "this provider keeps no reset mark or failure count",
             ));
         }
         if account.expires_unix.is_some() {
-            return Err(error::bad_value("peers do not expire"));
+            return Err(ProviderError::bad_value("peers do not expire"));
         }
         let change = account
             .secret
@@ -725,63 +856,125 @@ impl Accounts for MtlsAccounts {
                 None => Pin::parse(text).map(Change::Add),
             })
             .transpose()
-            .map_err(|_| error::bad_value("that is not a certificate fingerprint or key pin"))?;
+            .map_err(|_| {
+                ProviderError::bad_value("that is not a certificate fingerprint or key pin")
+            })?;
+        let kind = if account.claim {
+            PutKind::Claim
+        } else if matches!(change, Some(Change::Add(_))) {
+            PutKind::Enrol
+        } else {
+            PutKind::Change
+        };
+        check_put(&account, kind, self.limits.field_bytes.or_max())?;
+        if let Some(groups) = &account.groups
+            && !self.limits.allows_groups(groups)
+        {
+            return Err(ProviderError::bad_value("those groups are not valid"));
+        }
         let accepted = self
             .peers
-            .put_with(|records| {
-                if let Some(Change::Add(pin)) = &change {
-                    let normal = pin
-                        .normal()
-                        .ok_or_else(|| SourceError::invalid("that is not a certificate pin"))?;
-                    if records
-                        .iter()
-                        .any(|peer| peer.holds(&normal) && peer.name != account.name)
-                    {
-                        return Err(SourceError::invalid(
-                            "that certificate belongs to another peer",
-                        ));
-                    }
+            .change_with(|records| match kind {
+                PutKind::Claim => {
+                    let table_change = claim_record(
+                        records,
+                        &account,
+                        |peer| peer.owner.as_deref(),
+                        |peer, owner| peer.owner = Some(owner),
+                    )?;
+                    Ok((table_change, Vec::new()))
                 }
-                let mut peer = match (
-                    records.iter().find(|peer| peer.name == account.name),
-                    &change,
-                ) {
-                    (Some(peer), _) => peer.clone(),
-                    (None, Some(Change::Add(_))) => PeerRecord {
-                        id: secret::identifier().map_err(SourceError::unavailable)?,
-                        name: account.name.clone(),
-                        certificate: None,
-                        pins: Vec::new(),
-                        email: None,
-                        groups: Vec::new(),
-                        disabled: false,
-                        made_unix: Some(unix_now()),
-                    },
-                    _ => {
+                PutKind::Change => {
+                    let current = change_record(records, &account, |peer| peer.owner.as_deref())?;
+                    let mut peer = current.clone();
+                    if let Some(Change::Remove(pin)) = &change {
+                        let normal = pin
+                            .normal()
+                            .ok_or_else(|| SourceError::invalid("that is not a certificate pin"))?;
+                        if !peer.holds(&normal) {
+                            return Err(SourceError::invalid("that peer does not hold that pin"));
+                        }
+                        if peer.pin_count() == 1 && !peer.disabled && account.disabled != Some(true)
+                        {
+                            return Ok((TableChange::remove_one(&peer.name), Vec::new()));
+                        }
+                        peer.take_pin(&normal);
+                    }
+                    if let Some(groups) = account.groups.clone() {
+                        peer.groups = groups;
+                    }
+                    if let Some(disabled) = account.disabled {
+                        peer.disabled = disabled;
+                    }
+                    if !peer.disabled && peer.pin_count() == 0 {
+                        return Ok((TableChange::remove_one(&peer.name), Vec::new()));
+                    }
+                    Ok((TableChange::put_one(peer), Vec::new()))
+                }
+                PutKind::Enrol => {
+                    let Some(Change::Add(pin)) = &change else {
                         return Err(SourceError::invalid(
                             "a new peer is accepted by a certificate pin",
                         ));
+                    };
+                    let normal = pin
+                        .normal()
+                        .ok_or_else(|| SourceError::invalid("that is not a certificate pin"))?;
+                    let target = plan_enrol(
+                        records,
+                        &account,
+                        |peer| peer.owner.as_deref(),
+                        |peer| peer.disabled,
+                    )?;
+                    let target_key = match &target {
+                        coqui_access_kit::EnrolTarget::Existing { record, .. } => {
+                            Some(record.key().into_owned())
+                        }
+                        coqui_access_kit::EnrolTarget::Fresh => None,
+                    };
+                    // With an owner, a record of somebody else's under this name is a gone
+                    // account's, and gives way to this one.
+                    if let Some(holder) = records.find(|peer| peer.holds(&normal))?
+                        && target_key.as_deref() != Some(holder.key().as_ref())
+                        && !(account.owner.is_some() && holder.name == account.name)
+                    {
+                        return Err(SourceError::Others);
                     }
-                };
-                match &change {
-                    Some(Change::Add(pin)) => peer.add_pin(pin, self.max_pins)?,
-                    Some(Change::Remove(pin)) => peer.remove_pin(pin)?,
-                    None => {}
+                    let (mut peer, remove) = match target {
+                        coqui_access_kit::EnrolTarget::Fresh => (
+                            PeerRecord {
+                                id: secret::identifier().map_err(SourceError::unavailable)?,
+                                name: account.name.clone(),
+                                owner: account.owner.clone(),
+                                certificate: None,
+                                pins: Vec::new(),
+                                email: None,
+                                groups: account.groups.clone().unwrap_or_default(),
+                                disabled: account.disabled.unwrap_or(false),
+                                made_unix: Some(self.now()),
+                            },
+                            Vec::new(),
+                        ),
+                        coqui_access_kit::EnrolTarget::Existing { record, remove } => {
+                            let mut peer = record.clone();
+                            peer.name = account.name.clone();
+                            if account.only {
+                                peer.certificate = None;
+                                peer.pins.clear();
+                            }
+                            if let Some(groups) = account.groups.clone() {
+                                peer.groups = groups;
+                            }
+                            if let Some(disabled) = account.disabled {
+                                peer.disabled = disabled;
+                            }
+                            (peer, remove)
+                        }
+                    };
+                    peer.add_pin(pin, self.max_pins)?;
+                    let accepted = peer.held().unwrap_or_default();
+                    Ok((TableChange::replace_with(remove, vec![peer]), accepted))
                 }
-                if let Some(groups) = account.groups {
-                    peer.groups = groups;
-                }
-                if let Some(disabled) = account.disabled {
-                    peer.disabled = disabled;
-                }
-                let accepted = records
-                    .iter()
-                    .filter(|other| other.name != peer.name)
-                    .chain(std::iter::once(&peer))
-                    .filter_map(PeerRecord::held)
-                    .flatten()
-                    .collect::<Vec<_>>();
-                Ok((peer, accepted))
             })
             .map_err(|reason| reason.writing("peer table"))?;
         self.waited(&accepted);
@@ -795,7 +988,7 @@ impl Accounts for MtlsAccounts {
             .and_then(|removed| {
                 removed
                     .then_some(())
-                    .ok_or_else(|| error::not_found("there is no such peer"))
+                    .ok_or_else(|| ProviderError::not_found("there is no such peer"))
             })
     }
 
@@ -846,14 +1039,37 @@ impl coqui_access_kit::pins::PinSource for MtlsAccounts {
                 .normal()
             }))
             .collect();
+        let wanted_owner = (self.owner_of)(person);
         let held = self
             .peers
             .read(|records| {
-                records.iter().any(|peer| {
-                    peer.name == person.name
-                        && !peer.disabled
-                        && wanted.iter().any(|pin| peer.holds(pin))
-                })
+                let matches =
+                    |peer: &PeerRecord| !peer.disabled && wanted.iter().any(|pin| peer.holds(pin));
+                if !wanted_owner.is_empty()
+                    && let Some(owned) = records
+                        .readable()
+                        .iter()
+                        .find(|peer| peer.owner.as_deref() == Some(wanted_owner.as_str()))
+                {
+                    return Ok(matches(owned));
+                }
+                match records.key(&person.name)? {
+                    Some(peer) => {
+                        if peer.owner.is_some() {
+                            return Ok(false);
+                        }
+                        if self.owned_only {
+                            return Ok(false);
+                        }
+                        Ok(matches(peer))
+                    }
+                    None => {
+                        if !wanted_owner.is_empty() && !records.unreadable().is_empty() {
+                            return Err(SourceError::Unreadable);
+                        }
+                        Ok(false)
+                    }
+                }
             })
             .map_err(|reason| reason.reading("peer table"))?;
         Ok(if held {
@@ -862,6 +1078,11 @@ impl coqui_access_kit::pins::PinSource for MtlsAccounts {
             PinCheck::Absent
         })
     }
+}
+
+enum PinnedMatch {
+    Invalid,
+    Valid(String, Option<String>),
 }
 
 /// What a `secret` asks of a peer's pins.
@@ -904,7 +1125,7 @@ fn validate(
                 "a peer is pinned by a SHA-256 fingerprint or a public key",
             ));
         };
-        if held.is_empty()
+        if (!peer.disabled && held.is_empty())
             || held.len() > max_pins
             || held.iter().any(|pin| !pinned.insert(pin.clone()))
         {
@@ -922,6 +1143,10 @@ fn validate(
         }
         if !limits.allows_field(&peer.id)
             || !limits.allows_field(&peer.name)
+            || peer
+                .owner
+                .as_deref()
+                .is_some_and(|owner| !limits.allows_field(owner))
             || !ids.insert(&peer.id)
             || !limits.allows_groups(&peer.groups)
             || peer
@@ -956,6 +1181,55 @@ mod tests {
 
     fn fingerprint() -> PeerId {
         Identity::generate().unwrap().fingerprint()
+    }
+
+    #[test]
+    fn create_of_a_held_name_re_keys_nothing_and_change_of_a_missing_one_makes_nothing() {
+        use coqui_access::PutIntent;
+
+        let table = Arc::new(MemoryTable::new());
+        let peers = MtlsAccounts::builder()
+            .table(table.clone())
+            .build()
+            .unwrap();
+        let first = fingerprint();
+        let put = |name: &str, pin: &PeerId, intent| AccountPut {
+            name: name.to_owned(),
+            secret: Some(pin.to_string()),
+            intent: Some(intent),
+            ..AccountPut::default()
+        };
+        peers.put(put("site-a", &first, PutIntent::Create)).unwrap();
+        let before = table.load().unwrap().revision;
+        let second = fingerprint();
+        let refused = peers
+            .put(put("site-a", &second, PutIntent::Create))
+            .unwrap_err();
+        assert!(coqui_access::error::is_taken(&refused), "{refused:?}");
+        assert_eq!(table.load().unwrap().revision, before, "nothing written");
+        assert_eq!(
+            peers
+                .authenticate(attempt(Some(&second.to_string())))
+                .unwrap(),
+            Verdict::Unknown
+        );
+        let refused = peers
+            .put(put("site-b", &second, PutIntent::Change))
+            .unwrap_err();
+        assert_eq!(
+            refused.status,
+            coqui_access::guatiao::Status::GUATIAO_ERR_NOT_FOUND
+        );
+        assert_eq!(table.load().unwrap().revision, before, "nothing made");
+        peers
+            .put(put("site-a", &second, PutIntent::Change))
+            .unwrap();
+        assert!(matches!(
+            peers
+                .authenticate(attempt(Some(&second.to_string())))
+                .unwrap(),
+            Verdict::Valid(_)
+        ));
     }
 
     #[test]

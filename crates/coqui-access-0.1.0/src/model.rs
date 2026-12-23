@@ -243,6 +243,9 @@ pub struct Lookup {
     pub value: String,
     /// What the credential said, in full, when the authenticator has more than a name.
     pub claims: Option<Claims>,
+    /// Whose the right credential is, when the authenticator keeps an owner for its records;
+    /// absent when the record names none.
+    pub owner: Option<String>,
 }
 
 impl fmt::Debug for Lookup {
@@ -252,6 +255,7 @@ impl fmt::Debug for Lookup {
             .field("by", &self.by)
             .field("value", &"…")
             .field("claims", &self.claims)
+            .field("owner", &self.owner.as_ref().map(|_| "…"))
             .finish()
     }
 }
@@ -284,6 +288,9 @@ pub struct Person {
     pub groups: Vec<String>,
     /// Additional directory-owned attributes.
     pub attributes: BTreeMap<String, Value>,
+    /// Who this is, in a text never given to somebody else, when the directory provides one
+    /// beyond [`id`](Person::id). Absent when the directory's own `id` serves or it has none.
+    pub owner: Option<String>,
 }
 
 impl fmt::Debug for Person {
@@ -296,6 +303,7 @@ impl fmt::Debug for Person {
             .field("email", &self.email.as_ref().map(|_| "…"))
             .field("groups", &self.groups.len())
             .field("attributes", &self.attributes.len())
+            .field("owner", &self.owner.as_ref().map(|_| "…"))
             .finish()
     }
 }
@@ -355,6 +363,39 @@ pub struct AccountInfo {
     /// The credentials of an account that holds several (passkeys); `None` for a provider whose
     /// accounts hold one.
     pub credentials: Option<Vec<CredentialInfo>>,
+    /// `Some(true)` for an account the provider holds and cannot read (its record sealed under
+    /// a key no longer given, say): `name` is the key its record is kept under (the
+    /// [`AccountPut::name`] it was put with), `id` is that key too, since the account's own is not
+    /// known, and nothing else is. Absent for an account that was read, and then not written.
+    ///
+    /// A host treats such an account as **enrolled, and refused**: it holds a factor (do not
+    /// skip the step it is for, nor let anyone set up a new one in its place), and it cannot
+    /// sign in (the provider answers every try at it as "could not find out"). An
+    /// administrator gets out of it by removing the account (or, where the provider has one,
+    /// by a reset), or by giving the key back.
+    pub unreadable: Option<bool>,
+    /// Whose the record is, when the provider keeps an owner for it; absent for an unowned
+    /// record or a provider that keeps none.
+    pub owner: Option<String>,
+}
+
+impl AccountInfo {
+    /// An account the provider holds under `key` and cannot read: see
+    /// [`unreadable`](AccountInfo::unreadable).
+    pub fn unreadable_at(key: impl Into<String>) -> Self {
+        let key = key.into();
+        Self {
+            id: key.clone(),
+            name: key,
+            unreadable: Some(true),
+            ..Self::default()
+        }
+    }
+
+    /// Whether it is an account the provider cannot read.
+    pub fn is_unreadable(&self) -> bool {
+        self.unreadable == Some(true)
+    }
 }
 
 /// An account to make, or what to change of one there is. A field not said is left as it
@@ -392,6 +433,33 @@ pub struct AccountPut {
     /// failures refuses it as unsupported. Absent is false.
     #[map(default, skip_serializing_if = is_false)]
     pub unlock: bool,
+    /// Whether the put must make the account or must change one there is; absent is either.
+    /// A provider that cannot tell refuses an intent as unsupported, never ignores it.
+    pub intent: Option<PutIntent>,
+    /// Whose the account is, in the host's own text that is never given to somebody else and
+    /// holds no NUL. A provider that keeps no owner refuses one as unsupported.
+    pub owner: Option<String>,
+    /// Enrols in place of every credential the owner holds, in one write. A provider that
+    /// keeps no owner refuses it as unsupported. Absent is false.
+    #[map(default, skip_serializing_if = is_false)]
+    pub only: bool,
+    /// Writes [`owner`](AccountPut::owner) into a record that names none, and changes nothing
+    /// else. Requires `owner` and takes no other field. A provider that keeps no owner refuses
+    /// it as unsupported. Absent is false.
+    #[map(default, skip_serializing_if = is_false)]
+    pub claim: bool,
+}
+
+/// What an [`AccountPut`] is meant to do with the name it gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ToValue, FromValue, Schema)]
+#[map(crate = ::guatiao, rename_all = "snake_case")]
+pub enum PutIntent {
+    /// Make a new account: a name already held is [`error::taken`](crate::error::taken), and
+    /// nothing of that account changes.
+    Create,
+    /// Change an account there is: a name nobody holds is `GUATIAO_ERR_NOT_FOUND`, and
+    /// nothing is made.
+    Change,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -411,6 +479,10 @@ impl fmt::Debug for AccountPut {
             .field("proved_current", &self.proved_current)
             .field("reset", &self.reset)
             .field("unlock", &self.unlock)
+            .field("intent", &self.intent)
+            .field("owner", &self.owner.as_ref().map(|_| "…"))
+            .field("only", &self.only)
+            .field("claim", &self.claim)
             .finish()
     }
 }

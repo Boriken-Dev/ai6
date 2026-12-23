@@ -29,7 +29,7 @@ use crate::spawner::{
     SecretBytes, SpawnSpec, SpawnedProcess, SpawnerInfo, TerminalSize,
 };
 use crate::terminal::{Terminal, TerminalSource};
-use crate::{unsupported, vocab};
+use crate::vocab;
 
 /// A process spawner over an exec source.
 pub struct ExecSpawner {
@@ -125,7 +125,7 @@ impl ExecSpawner {
     fn state(&self) -> Result<&Object<dyn Directory>, ProviderError> {
         self.state
             .as_ref()
-            .ok_or_else(|| unsupported("this spawner has no private directory"))
+            .ok_or_else(|| ProviderError::unsupported("this spawner has no private directory"))
     }
 
     /// The names of `path` below the private directory, or `NOT_FOUND` for one that leaves it.
@@ -186,7 +186,7 @@ impl ProcessSpawner for ExecSpawner {
         argv.extend(spec.args.iter().cloned());
         if let Some(size) = spec.terminal {
             let Some(terminal) = &self.terminal else {
-                return Err(unsupported("this spawner opens no terminal"));
+                return Err(ProviderError::unsupported("this spawner opens no terminal"));
             };
             let open = TerminalOpen {
                 program: Some(ProgramSpec {
@@ -210,7 +210,9 @@ impl ProcessSpawner for ExecSpawner {
             .into_object());
         }
         if spec.error_output == ErrorOutput::Separate && !self.info.separate_error {
-            return Err(unsupported("this spawner cannot keep standard error apart"));
+            return Err(ProviderError::unsupported(
+                "this spawner cannot keep standard error apart",
+            ));
         }
         let start = ExecStart {
             argv,
@@ -417,7 +419,7 @@ impl SpawnedProcess for OnExec {
 
     fn resize(&self, size: TerminalSize) -> Result<(), ProviderError> {
         let _ = size;
-        Err(unsupported("this process has no terminal"))
+        Err(ProviderError::unsupported("this process has no terminal"))
     }
 
     fn wait(&self, timeout_ms: u64) -> Result<ProcessExit, ProviderError> {

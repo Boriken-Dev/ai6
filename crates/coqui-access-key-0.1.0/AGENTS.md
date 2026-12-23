@@ -48,11 +48,27 @@ impl Accounts for Keys { /* accounts, put, remove */ }
   `Unknown`; known but disabled or past `expires_unix`: `Invalid`; valid:
   `Lookup { by: "id", value: id }`. Argon2id records cost one verification each per attempt.
 - `lookup` finds taken (enabled, unexpired) records only.
-- `put` never accepts a secret: a key is made here. A new account gets a key and a random id;
+- `put` refuses `owner`, `only` and `claim` (`GUATIAO_ERR_UNSUPPORTED`), and never accepts a secret:
+  a key is made here. A new account gets a key and a random id;
   an existing account with no `groups`, `disabled` or `expires_unix` said is given another key
   (the old one becomes `Unknown`); otherwise the fields change and the key stays. New keys are
   kept with the builder `key_hash`; existing records keep theirs. The key is answered once in
   `PutOutcome::secret`. A read-only table answers `GUATIAO_ERR_UNSUPPORTED`.
+- `AccountPut::intent`: `create` of a name the provider holds is `error::taken()` and changes nothing; `change` of one
+  it does not hold is `GUATIAO_ERR_NOT_FOUND` and makes nothing. Checked where the record is read under the table's
+  lock (`check_intent`), so two creates of one name make one account.
+
+## A record that cannot be read
+
+A table that reads record by record (a `DbTable`, sealed or not) may hold a record it cannot read or open (sealed under a key
+no longer given, say). The provider never answers "no such account" for it:
+
+- `accounts()` lists it under its key (the name) as `AccountInfo::unreadable_at`: `unreadable: Some(true)`, `id` the same key,
+  nothing else. A host treats it as enrolled and refused.
+- `lookup` by `name` of that name, and by `id` or `email` finding nobody while the table holds one, are `GUATIAO_ERR_INTERNAL`
+  (could not find out), never `None`. `put` of that name (any change, any intent) is `GUATIAO_ERR_INTERNAL`.
+- `authenticate` of a key that matches no record read stays `Unknown`: it lets nobody in.
+- `remove` of that name takes it: an administrator's way out.
 
 ## Errors
 

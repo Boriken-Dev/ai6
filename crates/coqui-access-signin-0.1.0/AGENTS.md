@@ -102,6 +102,61 @@ provider or rule name that is empty, over 256 bytes, or holds whitespace (a name
 control character. Method words beyond those of `coqui_access::methods` are allowed; a misspelt one
 makes its chain unsatisfiable.
 
+## Whether a person has a factor
+
+```rust
+pub enum Enrolment { Enrolled, Reset, NotEnrolled, CannotTell }   // exhaustive, must_use, Copy; no Default
+pub fn enrolment(accounts: &dyn Accounts, key: &str, also: &[&str], theirs: impl Fn(&AccountInfo) -> bool) -> Enrolment;
+pub fn unreadable(accounts: &dyn Accounts) -> Result<Vec<String>, ProviderError>;   // keys of accounts held and not readable
+```
+
+- Ask this of a second factor's provider and never read `accounts()` for it: an account the provider cannot read
+  (`AccountInfo::unreadable`) is easily taken for none, and then a password alone is enough.
+- `key` is the name the person's account is stored under there, the `AccountPut::name` the host enrolled them with.
+  Nothing else is known of an unreadable account, so with another name here it looks like nobody's. An empty key is
+  `CannotTell`. `also`: other names or ids a readable account of theirs may be listed under.
+- `theirs` is a further test of a readable account (`|_| true` for none): one it refuses counts for nothing, as when a
+  name was given to a new person. It is never asked of an unreadable one.
+- `CannotTell`: ask for the factor and refuse the sign-in; let nobody set a new one up. Also when the listing fails.
+  `Reset`: an administrator took it away; a new one may be set up only after the first step has passed.
+  `Enrolled` includes a disabled account, which its provider refuses; an account with a list of `credentials` and none in
+  it (passkeys) is `NotEnrolled`.
+- Of several accounts the strictest counts: `CannotTell`, `Enrolled`, `Reset`, `NotEnrolled`.
+- An unreadable account under none of the names changes nothing, or one broken record would stop everybody: log those of
+  `unreadable` and show them to an administrator.
+- It reads the whole listing: ask it off an async runtime's threads.
+
+## What a sign-in may use now, and why a step was refused
+
+```rust
+pub struct Offered { pub methods: Vec<String>, pub next: bool, pub ends_in_s: Option<u64>,
+                     pub setup: Option<Setup>, pub certificate: Option<bool> }
+    // non_exhaustive; guatiao ToValue/FromValue/Schema; an absent `ends_in_s`, `setup`, `certificate` is None
+pub enum Setup { Allowed, Administrator }          // "allowed", "administrator"
+impl Offered {
+    pub fn first(decision: &SignInDecision, usable: impl Fn(&Offer) -> bool) -> Self;
+    pub fn next(offers: &[Offer], ends: i64, now: i64, usable: impl Fn(&Offer) -> bool) -> Self;   // from `flow::Next::More`
+    pub fn certificate(self, carried: Option<bool>) -> Self;
+    pub fn setup(self, enrolment: Enrolment, may_enrol_first: bool) -> Self;
+}
+pub enum Refusal { Failed, Ended, NotOffered, TooManyAttempts, Unavailable,
+                   NoCertificate, CertificateExpired, CertificateNotEnrolled, Disabled }
+    // exhaustive, Copy; Refusal::ALL; as_str; parse(&str) -> Option<Self> (None for another word);
+    // a guatiao value is the same snake_case text
+```
+
+- `methods` keeps the decision's order, each once; `usable` leaves out what the host cannot do now. `next` is false for
+  `first`, true for `next`; `ends_in_s` is `ends - now` in seconds, 0 when past, only for a waiting sign-in.
+- `setup` asks nothing: it takes the `Enrolment` and whether `enrol_first` is allowed. `NotEnrolled` is `Allowed` with
+  leave and `Administrator` without; `Reset` is `Administrator`; `Enrolled` and `CannotTell` say nothing. It says nothing
+  unless `totp` is among the methods.
+- `certificate` is for a host that can tell whether the request carried one; `None` otherwise.
+- JSON: `{"methods":["totp"],"next":true,"ends_in_s":30,"setup":"allowed","certificate":true}`; the optional keys are
+  absent when `None`.
+- `Refusal::Failed` is one answer for a wrong password, a wrong code, an unknown name and somebody else's credential;
+  the others say nothing an account's owner does not know already. `Disabled` is given only after a right credential.
+  `Ended`: the waiting sign-in is gone, begin again. `Unavailable`: try again, keep the step.
+
 ## Provider (`coqui_signin_rules`)
 
 Id `coqui_signin_rules`, name `Sign-in rules`, kind `SignInPolicy`, config `Described<SignInConfig>`.

@@ -5,23 +5,22 @@ signature, contract and gotchas, so the crate can be used without reading its so
 ships inside the package and is self-contained. Development documentation lives with the
 source at <https://github.com/Boriken-Dev/coqui-access>.
 
-MSRV Rust 1.89. No Cargo features. Depends on `coqui-access`, `coqui-builder`, `guatiao-builder`, `coqui-access-kit` (picks), `coqui-net-acl` (address lists),
-`coqui-access-claims` (the certificate's claims), `coqui-peer-tls` (feature `fields`: certificate fields), `data-encoding`, `percent-encoding` and
-`rustls-pki-types` (PEM). No `unsafe` code. The
-loadable library is the separate crate `coqui-access-proxy-plugin`.
+MSRV Rust 1.89. No Cargo features. Depends on `coqui-access`, `coqui-builder`, `guatiao-builder`, `coqui-access-kit` (picks) and
+`coqui-access-claims` (`forwarded`: the trusted proxies, the address and the certificate chain, and the certificate's claims). No `unsafe`
+code. The loadable library is the separate crate `coqui-access-proxy-plugin`.
 
 ```rust
 pub struct ProxyWordConfig {               // coqui_builder::Describe; the provider config is guatiao_builder::Described<ProxyWordConfig>
     pub trusted: Vec<String>,            // addresses and CIDR networks (coqui-net-acl IpNet); empty trusts nobody; `any` refused
     pub user_header: Option<String>,     // account name header
     pub certificate_header: Option<String>,          // the client certificate the proxy verified
-    pub certificate_encoding: CertificateEncoding,   // default PemUrl
+    pub certificate_encoding: CertificateEncoding,   // default PemUrl (`pem-url`); `auto` tells the encodings apart
     pub subject_header: Option<String>,  // client-certificate subject header
     pub account: Vec<Pick>,              // default default_account(): none, so a forwarded certificate answers by claims
     pub max_certificate_bytes: Limit,    // default 16 384; a count or `none`
 }                                        // non_exhaustive; Default = an empty configuration
-pub enum CertificateEncoding { PemUrl /* default */, DerBase64, Xfcc }   // coqui_builder::Leaf: "pem-url" | "der-base64" | "xfcc"
-pub const DEFAULT_MAX_CERTIFICATE_BYTES: Limit;
+pub use coqui_access_claims::forwarded::CertificateEncoding;   // Auto, PemUrl, DerBase64, Xfcc: "auto" | "pem-url" | "der-base64" | "xfcc"
+pub use coqui_access_claims::forwarded::DEFAULT_MAX_CERTIFICATE_BYTES;   // Limit
 pub fn default_account() -> Vec<Pick>;
 pub struct ProxyWord;                    // provider id "coqui_access_proxy", kind Authenticator
 impl ProxyWord { pub fn new(config: ProxyWordConfig) -> Result<Self, String>; }   // also TryFrom<ProxyWordConfig> and TryFrom<Described<ProxyWordConfig>>
@@ -30,28 +29,33 @@ pub fn field_of(subject: &str, field: &str) -> Option<String>;
 
 ## Behaviour
 
-- `new` returns an invalid network entry verbatim as the error.
-- `authenticate` looks at `Attempt::peer` (an address or `address:port`): not inside a
-  trusted network gives `Unknown`. For a trusted peer the account comes from `user_header`
+- `new` returns why a policy is refused, naming the key and the entry (`` `trusted`: `10.0.0.0/33`: ... ``): a `trusted` entry that
+  is no address or network, `any` or a network of prefix 0, or a header name that is no header's name.
+- `authenticate` looks at `Attempt::peer` (an address or `address:port`), through `coqui_access_claims::forwarded::Proxies`: not
+  inside a trusted network gives `Unknown`. For a trusted peer the account comes from `user_header`
   (default `x-remote-user` unless another header is set), as `Lookup { by: "name" }`; else from
   `certificate_header`; else from `subject_header`. A header present more than once, in any
   case, is `Invalid`. Header names match case-insensitively over the ordered `headers` pairs.
-- A certificate header longer than `max_certificate_bytes` or that does not decode is
-  `Invalid`. Decoded, the leaf's fields (coqui-peer-tls `CertificateFields::to_map`) go
+- A certificate header longer than `max_certificate_bytes`, with more than 8 certificates, that does not decode, or whose chain holds
+  a certificate that does not parse (any of them, not the leaf alone) is `Invalid`. Decoded, the leaf's fields (coqui-peer-tls `CertificateFields::to_map`) go
   through `coqui_access_kit::pick::pick(.., account)`: `Found { by, value }` is
   `Valid(Lookup { by, value })`, `Ambiguous` is `Invalid`, `Absent` falls through to the
   subject header. The proxy verified the certificate; this provider trusts it by the
   proxy's address and checks no CA.
 - `pem-url` is URL-encoded PEM (leaf first); `der-base64` comma-separated base64 DER; `xfcc`
   the `Cert` (URL-encoded PEM, quoted or not) of the last comma-separated element, the one
-  the nearest proxy wrote.
+  the nearest proxy wrote; `auto` tells base64 DER from PEM (plain, URL-encoded or folded onto one line by tabs or spaces) by its
+  content and never reads Envoy's header.
 - **Claims.** A forwarded certificate's leaf is answered with the same claims `coqui-access-mtls`
   gives (`coqui_access_claims::of_certificate`). With `account` picks the lookup is as picked and carries
   `claims`; with `account` **empty** it is `Valid(Lookup { by: "claims", value: "sha256:<fingerprint>",
   claims })`, for the consumer's matcher to tie to a directory account. The certificate is what the proxy
   vouches for (it checked the key; this provider checks no CA). An unreadable certificate is `Invalid`. A
   subject header carries no claims.
-- **The front proxy must verify the client certificate.** This provider trusts what a trusted
+- The forwarded certificate is read with `certificate_verified` true: this provider answers by claims and requires a proxy that
+  verifies the certificate against its CA.
+- **The front proxy must verify the client certificate and must strip these headers from what a client sends** (the account,
+  certificate and subject headers it overwrites). This provider trusts what a trusted
   proxy forwards and checks no CA and no key proof. A proxy set to accept certificates it did not
   verify (nginx `ssl_verify_client optional_no_ca`, HAProxy `verify optional` with
   `ca-ignore-err all` or `crt-ignore-err all`, Envoy without a validation context) forwards a

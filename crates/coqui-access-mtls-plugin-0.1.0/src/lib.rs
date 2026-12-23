@@ -99,6 +99,12 @@ pub struct MtlsAccountsConfig {
     /// The most certificates a client may send, leaf included; `none` for no bound.
     #[map(default = DEFAULT_MAX_CHAIN)]
     pub max_chain: Limit,
+    /// Whether records that name no owner open nothing. Default `false`.
+    #[map(default)]
+    pub owned_only: bool,
+    /// How long an unknown certificate stays on the waiting list (e.g. `"60s"`); absent keeps
+    /// entries until accepted or evicted.
+    pub waits: Option<Duration>,
 }
 
 impl Default for MtlsAccountsConfig {
@@ -164,7 +170,11 @@ impl TryFrom<MtlsAccountsConfig> for MtlsAccountsProvider {
         builder = builder
             .trust(config.trust)
             .account(config.account)
-            .max_chain(config.max_chain);
+            .max_chain(config.max_chain)
+            .owned_only(config.owned_only);
+        if let Some(waits) = config.waits {
+            builder = builder.waits(waits);
+        }
         if let Some(file) = config.ca_file {
             let mut ca = CaPolicy::new(file);
             ca.subject = config.subject;
@@ -460,5 +470,48 @@ mod tests {
             .0;
         assert_eq!(read.trust, TrustMode::PinnedOrCa);
         assert!(MtlsAccountsProvider::try_from(read).is_err(), "no ca_file");
+    }
+
+    #[test]
+    fn owned_only_and_waits_read_from_configuration() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("peers.toml");
+        let mut map = coqui_access::guatiao::Map::new();
+        map.set("owned_only", true);
+        map.set("waits", "30s");
+        let mut cfg = Described::<MtlsAccountsConfig>::from_value(&map.into())
+            .unwrap()
+            .0;
+        assert!(cfg.owned_only);
+        assert_eq!(cfg.waits, Some(Duration::from_secs(30)));
+        cfg.source = Some(Source::file(path.to_str().unwrap(), Format::Toml));
+
+        let provider = MtlsAccountsProvider::try_from(cfg.clone()).unwrap();
+        let cert1 = Identity::generate().unwrap().fingerprint().to_string();
+        let cert2 = Identity::generate().unwrap().fingerprint().to_string();
+        // Unowned record opens nothing under owned_only, while owned record signs in.
+        provider
+            .put(AccountPut {
+                name: "legacy".to_owned(),
+                secret: Some(cert1.clone()),
+                ..AccountPut::default()
+            })
+            .unwrap();
+        assert_eq!(
+            provider.authenticate(shown(&cert1)).unwrap(),
+            Verdict::Invalid
+        );
+        provider
+            .put(AccountPut {
+                name: "alice".to_owned(),
+                secret: Some(cert2.clone()),
+                owner: Some("owner-alice".to_owned()),
+                ..AccountPut::default()
+            })
+            .unwrap();
+        assert!(matches!(
+            provider.authenticate(shown(&cert2)).unwrap(),
+            Verdict::Valid(lookup) if lookup.owner.as_deref() == Some("owner-alice")
+        ));
     }
 }

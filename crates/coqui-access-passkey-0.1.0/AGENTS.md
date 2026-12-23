@@ -28,14 +28,15 @@ pub enum Algorithm { Es256, Es384, Rs256, Eddsa }               // Algorithm::DE
 pub enum OnRegression { Disable /* default */, Refuse }
     // each a coqui_builder::Leaf: lower-case words; as_str()
 pub struct PasskeyAccount { pub name, pub id: String, pub display_name: Option<String>, pub groups: Vec<String>,
-    pub disabled: bool, pub made_unix: Option<i64>, pub credentials: Vec<StoredCredential> }
+    pub disabled: bool, pub made_unix: Option<i64>, pub credentials: Vec<StoredCredential>, pub owner: Option<String> }
 pub struct StoredCredential { pub id: String, pub label: Option<String>, pub made_unix: i64,
     pub used_unix: Option<i64>, pub disabled: bool, pub key: String }
 pub struct PendingRegistration { pub name, pub id: String, pub display_name: Option<String>, pub state: String,
-    pub created_unix: i64 }
+    pub created_unix: i64, pub owner: Option<String> }
 pub struct Ceremony { pub challenge: String, pub name: Option<String>, pub source: Option<String>,
     pub created_unix: i64, pub state: String }
-    // each non_exhaustive, derives ToValue/FromValue/Schema, Debug redacts; Keyed by name (Ceremony by challenge)
+    // each non_exhaustive, derives ToValue/FromValue/Schema, Debug redacts; Keyed by name (Ceremony by challenge);
+    // PasskeyAccount and PendingRegistration Keyed::account() return `owner` else `name`
 pub struct PasskeysBuilder;                                    // Debug
 impl PasskeysBuilder {
     pub fn rp_id(self, impl Into<String>) -> Self;             // required: the registrable domain
@@ -56,6 +57,7 @@ impl PasskeysBuilder {
     pub fn max_response_bytes(self, Limit) -> Self;            // default 65 536
     pub fn ceremony_limits(self, coqui_peer::WaitingLimits) -> Self;
     pub fn counter_regression(self, OnRegression) -> Self;
+    pub fn owned_only(self, bool) -> Self;                       // default false; true refuses unowned records
     pub fn record_limits(self, RecordLimits) -> Self;
     pub fn table(self, Arc<dyn Table<PasskeyAccount>>) -> Self;          // default MemoryTable
     pub fn pending(self, Arc<dyn Table<PendingRegistration>>) -> Self;   // default MemoryTable
@@ -86,6 +88,11 @@ than required, `resident_key` other than required, `allow_subdomains`, `allow_an
 
 ## Registering (`Accounts::put`)
 
+- `AccountPut::intent`: `create` of a name the provider holds is `error::taken()` and changes nothing; `change` of one
+  it does not hold is `GUATIAO_ERR_NOT_FOUND` and makes nothing. Checked where the record is read under the table's
+  lock (`check_intent`), so two creates of one name make one account. Beginning checks
+  too, and confirming checks again; every path that changes an account (`disabled`, `groups`, `reset`, `remove:`,
+  `label:`, `unlock`) refuses `create` of a held name.
 - No `secret`, `disabled`, `groups` or `reset`: begins a registration for `name`, replacing one
   waiting. The answer's `secret` is the options for `navigator.credentials.create` as JSON text, once.
   `display_name` is what the browser shows (the name when absent). The account's passkeys are excluded
@@ -102,9 +109,20 @@ than required, `resident_key` other than required, `allow_subdomains`, `allow_an
 - `disabled` or `groups` alone change the account (`GUATIAO_ERR_NOT_FOUND` when there is none).
   `reset` takes every passkey and any registration waiting away and keeps the account. `unlock` is
   ignored (a passkey has no lockout) and begins nothing. `expires_unix` is refused.
+- Ownership (`owner`, `only`, `claim`): `begin` carries `owner` into `PendingRegistration` without
+  modifying `accounts` (so a gone owner's record stays intact until confirmation). Confirming requires
+  matching `PendingRegistration::owner` (`GUATIAO_ERR_NOT_FOUND` otherwise, leaving the pending entry)
+  and atomically creates a fresh record, renames an owner's old-named record (keeping its `id`), or
+  replaces a gone owner's record whole. `only` clears existing passkeys of that owner upon confirmation
+  in one write. `claim` sets `owner` on an unowned record (`error::others()` on another's);
+  `error::disabled()` refuses adding/replacing on a disabled record of the same owner; `error::unowned()`
+  refuses `owner` mismatch with unowned records; `error::others()` refuses a credential id held by
+  another account; `error::full()` refuses past `max_credentials`. Changes (`remove:`, `label:`,
+  `disabled`, `groups`, `reset`, `unlock`) with an `owner` return `GUATIAO_ERR_NOT_FOUND` unless the
+  record belongs to that owner.
 - `remove(name)` drops the account and its waiting registration. `accounts()` fills
-  `AccountInfo::credentials` (`synced` is the authenticator's backup eligibility); `waiting()` lists
-  the names with a registration waiting.
+  `AccountInfo::owner` and `AccountInfo::credentials` (`synced` is the authenticator's backup eligibility);
+  `waiting()` lists the names with a registration waiting; `lookup` fills `Person::owner` (and respects `owned_only`).
 - Who may call `put` is the consumer's; the recommended gate is in the sign-in page.
 
 ## Signing in
@@ -125,7 +143,7 @@ than required, `resident_key` other than required, `allow_subdomains`, `allow_an
   the account's; a disabled account or passkey; a synced passkey under `reject_synced` (registered
   before it was set; a named challenge lists none); a passkey the account does not hold; anything
   `webauthn-rs-core` refuses (origin, RP ID hash, challenge, type, signature, user verification).
-  Success is `Valid(Lookup { by: "id", value: <account id>, claims })` with `passkey.credential`,
+  Success is `Valid(Lookup { by: "id", value: <account id>, claims, owner })` with `passkey.credential`,
   `passkey.user_verified` and `passkey.synced` (`"true"`/`"false"`). The counter, the backup flags
   and `used_unix` are written under the table's lock before the answer; a failing write is
   `GUATIAO_ERR_INTERNAL`, never `Valid`.
@@ -133,6 +151,24 @@ than required, `resident_key` other than required, `allow_subdomains`, `allow_an
   passkey is disabled until it is removed, with `Refuse` it is only refused. Passkeys that sync
   report 0 and are not checked.
 - The provider does **not** throttle answers: the consumer's per-address throttle counts each one.
+
+## A record that cannot be read
+
+A table that reads record by record (a `DbTable`, sealed or not) may hold a record it cannot read or open (sealed under a key
+no longer given, say). The provider never answers "no such account" for it:
+
+- `accounts()` lists it under its key (the name) as `AccountInfo::unreadable_at`: `unreadable: Some(true)`, `id` the same key,
+  no `credentials`.
+  A host treats it as enrolled and refused. `waiting()` lists an unreadable registration by its name with no `seen_unix`.
+- A challenge for that name, `lookup` by `name` of it and by `id` finding nobody while the table holds one, beginning or
+  confirming a registration, `disabled`, `groups`, `unlock`, `remove:<id>` and `label:<id>` for it are `GUATIAO_ERR_INTERNAL`
+  (could not find out), never `NOT_FOUND`, `None` or `Unknown`.
+- A passkey presented with no name whose user handle matches no account read, while the table holds one it cannot read, is
+  `GUATIAO_ERR_INTERNAL`.
+- An administrator gets out of it: `reset` of that name removes the account whole (its id and groups cannot be kept), and
+  `remove` takes it.
+- `PasskeyAccount` (each passkey's `key`, part `credential:<id>`: no secret, but sealed it cannot be swapped or wound back),
+  `PendingRegistration` and `Ceremony` (part `state`) implement the kit's `Sealable`.
 
 ## Gotchas
 

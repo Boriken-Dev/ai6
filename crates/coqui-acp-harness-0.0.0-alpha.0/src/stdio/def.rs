@@ -50,6 +50,25 @@ pub struct SessionIds {
     pub host: fn(&str) -> Option<String>,
 }
 
+/// Where a harness's command line takes the model a connection starts on: `flag` and the model, inserted into the
+/// arguments before the one at index `at` (`grok agent -m MODEL stdio` is `at: 1`).
+#[derive(Debug, Clone, Copy)]
+pub struct ModelFlag {
+    /// The index in the harness's arguments the flag and the model go before.
+    pub at: usize,
+    /// The flag, such as `-m`.
+    pub flag: &'static str,
+}
+
+/// How a harness takes the model a start names.
+#[derive(Debug, Clone, Copy)]
+pub enum ModelSelection {
+    /// Pass the model in the program's arguments.
+    Flag(ModelFlag),
+    /// Select the model through the session's advertised ACP models or configuration options.
+    AfterNew,
+}
+
 /// The ways to sign in of a harness that lists none.
 #[must_use]
 pub fn no_logins() -> Vec<LoginMethodInfo> {
@@ -70,6 +89,8 @@ pub struct StdioDef {
     pub sign_in: Option<SignIn>,
     /// Whether its own login exists.
     pub signed_in: LoginCheck,
+    /// How it takes a model when a start names one; `None` ignores it.
+    pub model: Option<ModelSelection>,
     /// How it spells the id of a session imported into its store, when it keeps one.
     pub session_ids: Option<SessionIds>,
     /// Writes a session into its store, when it takes one.

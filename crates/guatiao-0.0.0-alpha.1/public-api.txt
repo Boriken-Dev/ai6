@@ -138,6 +138,7 @@ pub const guatiao::exports::merge::GUATIAO_MERGE_SUBSTITUTE: u32
 pub mod guatiao::exports::schema
 #[no_mangle] pub unsafe c fn guatiao::exports::schema::guatiao_schema_differences(*const guatiao::value::value::Value, *const guatiao::value::value::Value, *const guatiao::value::value::Value, guatiao::value::types::text::Str<'_>, *const guatiao::value::alloc::Allocator, *mut guatiao::value::value::Value) -> guatiao::value::status::Status
 #[no_mangle] pub unsafe c fn guatiao::exports::schema::guatiao_schema_redact(*const guatiao::value::value::Value, *const guatiao::value::value::Value, guatiao::value::types::text::Str<'_>, *const guatiao::value::alloc::Allocator, *mut guatiao::value::value::Value) -> guatiao::value::status::Status
+#[no_mangle] pub unsafe c fn guatiao::exports::schema::guatiao_schema_unredact(*const guatiao::value::value::Value, *const guatiao::value::value::Value, *const guatiao::value::value::Value, guatiao::value::types::text::Str<'_>, *const guatiao::value::alloc::Allocator, *mut guatiao::value::value::Value) -> guatiao::value::status::Status
 #[no_mangle] pub unsafe c fn guatiao::exports::schema::guatiao_schema_validate(*const guatiao::value::value::Value, *const guatiao::value::value::Value, *const guatiao::value::alloc::Allocator, *mut guatiao::value::value::Value) -> guatiao::value::status::Status
 pub unsafe fn guatiao::exports::schema::schema_export<T: guatiao::schema::describe::Schema>(*const guatiao::value::alloc::Allocator, *mut guatiao::value::value::Value) -> guatiao::value::status::Status
 pub mod guatiao::exports::span
@@ -1272,9 +1273,23 @@ pub fn guatiao::library::kind::Offer<K>::fmt(&self, &mut core::fmt::Formatter<'_
 pub guatiao::library::kind::ProviderError::message: guatiao::value::types::text::Text
 pub guatiao::library::kind::ProviderError::status: guatiao::value::status::Status
 impl guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::bad_value(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::busy(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::gone(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::internal(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::is_bad_value(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_busy(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_gone(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_internal(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_not_found(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_refused(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_unsupported(&self) -> bool
 pub fn guatiao::library::kind::ProviderError::message(&self) -> &str
 pub fn guatiao::library::kind::ProviderError::new(guatiao::value::status::Status, &str) -> guatiao::library::kind::ProviderError
 pub fn guatiao::library::kind::ProviderError::none() -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::not_found(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::refused(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::unsupported(&str) -> guatiao::library::kind::ProviderError
 impl core::convert::From<guatiao::library::kind::ProviderError> for guatiao::library::kind::InstantiateError
 pub fn guatiao::library::kind::InstantiateError::from(guatiao::library::kind::ProviderError) -> guatiao::library::kind::InstantiateError
 impl core::convert::From<guatiao::value::error::ValueError> for guatiao::library::kind::ProviderError
@@ -1570,6 +1585,9 @@ pub guatiao::library::registry::LoadError::Duplicate::key: alloc::string::String
 pub guatiao::library::registry::LoadError::Duplicate::second: std::path::PathBuf
 pub guatiao::library::registry::LoadError::Empty
 pub guatiao::library::registry::LoadError::Empty::path: std::path::PathBuf
+pub guatiao::library::registry::LoadError::Foreign
+pub guatiao::library::registry::LoadError::Foreign::error: guatiao::library::foreign::Error
+pub guatiao::library::registry::LoadError::Foreign::path: std::path::PathBuf
 pub guatiao::library::registry::LoadError::Malformed
 pub guatiao::library::registry::LoadError::Malformed::path: std::path::PathBuf
 pub guatiao::library::registry::LoadError::Malformed::reason: alloc::string::String
@@ -1584,6 +1602,7 @@ pub guatiao::library::registry::LoadError::Unverifiable
 pub guatiao::library::registry::LoadError::Unverifiable::path: std::path::PathBuf
 pub guatiao::library::registry::LoadError::Unverifiable::reason: alloc::string::String
 impl core::error::Error for guatiao::library::registry::LoadError
+pub fn guatiao::library::registry::LoadError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for guatiao::library::registry::LoadError
 pub fn guatiao::library::registry::LoadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for guatiao::library::registry::LoadError
@@ -2243,6 +2262,9 @@ pub guatiao::library::LoadError::Duplicate::key: alloc::string::String
 pub guatiao::library::LoadError::Duplicate::second: std::path::PathBuf
 pub guatiao::library::LoadError::Empty
 pub guatiao::library::LoadError::Empty::path: std::path::PathBuf
+pub guatiao::library::LoadError::Foreign
+pub guatiao::library::LoadError::Foreign::error: guatiao::library::foreign::Error
+pub guatiao::library::LoadError::Foreign::path: std::path::PathBuf
 pub guatiao::library::LoadError::Malformed
 pub guatiao::library::LoadError::Malformed::path: std::path::PathBuf
 pub guatiao::library::LoadError::Malformed::reason: alloc::string::String
@@ -2257,6 +2279,7 @@ pub guatiao::library::LoadError::Unverifiable
 pub guatiao::library::LoadError::Unverifiable::path: std::path::PathBuf
 pub guatiao::library::LoadError::Unverifiable::reason: alloc::string::String
 impl core::error::Error for guatiao::library::registry::LoadError
+pub fn guatiao::library::registry::LoadError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Debug for guatiao::library::registry::LoadError
 pub fn guatiao::library::registry::LoadError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::fmt::Display for guatiao::library::registry::LoadError
@@ -2840,9 +2863,23 @@ impl core::marker::Sync for guatiao::library::registry::Provider
 pub guatiao::library::ProviderError::message: guatiao::value::types::text::Text
 pub guatiao::library::ProviderError::status: guatiao::value::status::Status
 impl guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::bad_value(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::busy(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::gone(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::internal(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::is_bad_value(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_busy(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_gone(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_internal(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_not_found(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_refused(&self) -> bool
+pub fn guatiao::library::kind::ProviderError::is_unsupported(&self) -> bool
 pub fn guatiao::library::kind::ProviderError::message(&self) -> &str
 pub fn guatiao::library::kind::ProviderError::new(guatiao::value::status::Status, &str) -> guatiao::library::kind::ProviderError
 pub fn guatiao::library::kind::ProviderError::none() -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::not_found(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::refused(&str) -> guatiao::library::kind::ProviderError
+pub fn guatiao::library::kind::ProviderError::unsupported(&str) -> guatiao::library::kind::ProviderError
 impl core::convert::From<guatiao::library::kind::ProviderError> for guatiao::library::kind::InstantiateError
 pub fn guatiao::library::kind::InstantiateError::from(guatiao::library::kind::ProviderError) -> guatiao::library::kind::InstantiateError
 impl core::convert::From<guatiao::value::error::ValueError> for guatiao::library::kind::ProviderError
@@ -4580,6 +4617,8 @@ pub fn guatiao::schema::inline_refs(&guatiao::value::value::Value) -> core::resu
 pub fn guatiao::schema::inline_refs_in(&guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
 pub fn guatiao::schema::redact(guatiao::schema::read::SchemaRef<'_>, &guatiao::value::value::Value, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
 pub fn guatiao::schema::redact_in(guatiao::schema::read::SchemaRef<'_>, &guatiao::value::value::Value, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
+pub fn guatiao::schema::unredact(guatiao::schema::read::SchemaRef<'_>, &guatiao::value::value::Value, &guatiao::value::value::Value, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
+pub fn guatiao::schema::unredact_in(guatiao::schema::read::SchemaRef<'_>, &guatiao::value::value::Value, &guatiao::value::value::Value, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::value::error::ValueError>
 pub fn guatiao::schema::validate_map(guatiao::schema::read::SchemaRef<'_>, &guatiao::value::value::Value) -> core::result::Result<(), guatiao::schema::ValidationError>
 pub fn guatiao::schema::validate_text(guatiao::schema::read::FieldRef<'_>, &str) -> core::result::Result<(), guatiao::schema::ValidationError>
 pub fn guatiao::schema::validate_value(guatiao::schema::read::FieldRef<'_>, &guatiao::value::value::Value) -> core::result::Result<(), guatiao::schema::ValidationError>
@@ -4594,6 +4633,8 @@ pub guatiao::value::alloc::AllocError::TooLarge
 pub guatiao::value::alloc::AllocError::TooSmall
 pub guatiao::value::alloc::AllocError::TooSmall::declared: usize
 pub guatiao::value::alloc::AllocError::TooSmall::need: usize
+pub guatiao::value::alloc::AllocError::UnknownFlags
+pub guatiao::value::alloc::AllocError::UnknownFlags::unknown: u32
 impl core::clone::Clone for guatiao::value::alloc::AllocError
 pub fn guatiao::value::alloc::AllocError::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::value::alloc::AllocError
@@ -4629,6 +4670,7 @@ impl core::marker::Copy for guatiao::value::alloc::Alloc
 #[repr(C)] pub struct guatiao::value::alloc::Allocator
 pub guatiao::value::alloc::Allocator::alloc: core::option::Option<fn(*mut core::ffi::c_void, usize, usize) -> *mut core::ffi::c_void>
 pub guatiao::value::alloc::Allocator::ctx: *mut core::ffi::c_void
+pub guatiao::value::alloc::Allocator::flags: u32
 pub guatiao::value::alloc::Allocator::free: core::option::Option<fn(*mut core::ffi::c_void, *mut core::ffi::c_void, usize, usize)>
 pub guatiao::value::alloc::Allocator::release: core::option::Option<fn(*mut core::ffi::c_void)>
 pub guatiao::value::alloc::Allocator::struct_size: u32
@@ -4636,6 +4678,7 @@ impl guatiao::value::alloc::Allocator
 pub const fn guatiao::value::alloc::Allocator::floor() -> usize
 impl core::fmt::Debug for guatiao::value::alloc::Allocator
 pub fn guatiao::value::alloc::Allocator::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub const guatiao::value::alloc::ALLOC_WIPES: u32
 pub const fn guatiao::value::alloc::rust_alloc() -> guatiao::value::alloc::Allocator
 pub const fn guatiao::value::alloc::wiping_alloc() -> guatiao::value::alloc::Allocator
 pub type guatiao::value::alloc::AllocFn = fn(*mut core::ffi::c_void, usize, usize) -> *mut core::ffi::c_void
@@ -5409,6 +5452,7 @@ pub guatiao::value::error::ValueError::NotUtf8
 pub guatiao::value::error::ValueError::OutOfRange
 pub guatiao::value::error::ValueError::TooDeep
 pub guatiao::value::error::ValueError::UnknownTag(u32)
+pub guatiao::value::error::ValueError::Unpaired
 pub guatiao::value::error::ValueError::Unparsed
 pub guatiao::value::error::ValueError::Unparsed::at: usize
 pub guatiao::value::error::ValueError::Unparsed::expected: &'static str
@@ -5719,6 +5763,8 @@ pub fn guatiao::Date::day(&self) -> u8
 pub fn guatiao::Date::month(&self) -> u8
 pub fn guatiao::Date::try_new(i32, u8, u8) -> core::result::Result<guatiao::Date, guatiao::value::error::ValueError>
 pub fn guatiao::Date::year(&self) -> i32
+impl guatiao::Date
+pub fn guatiao::Date::to_timestamp(self) -> guatiao::Timestamp
 impl core::clone::Clone for guatiao::Date
 pub fn guatiao::Date::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::Date
@@ -5773,6 +5819,8 @@ pub fn guatiao::DateTime::checked_add(self, guatiao::value::span::Span) -> core:
 pub fn guatiao::DateTime::date(&self) -> guatiao::Date
 pub fn guatiao::DateTime::new(guatiao::Date, guatiao::Time) -> guatiao::DateTime
 pub fn guatiao::DateTime::time(&self) -> guatiao::Time
+impl guatiao::DateTime
+pub fn guatiao::DateTime::to_timestamp(self) -> guatiao::Timestamp
 impl core::clone::Clone for guatiao::DateTime
 pub fn guatiao::DateTime::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::DateTime
@@ -5784,8 +5832,12 @@ impl core::cmp::PartialOrd for guatiao::DateTime
 pub fn guatiao::DateTime::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
 impl core::convert::From<guatiao::DateTime> for alloc::string::String
 pub fn alloc::string::String::from(guatiao::DateTime) -> alloc::string::String
+impl core::convert::From<guatiao::DateTime> for guatiao::Timestamp
+pub fn guatiao::Timestamp::from(guatiao::DateTime) -> guatiao::Timestamp
 impl core::convert::From<guatiao::DateTime> for guatiao::exports::time::DateTimeFields
 pub fn guatiao::exports::time::DateTimeFields::from(guatiao::DateTime) -> guatiao::exports::time::DateTimeFields
+impl core::convert::From<guatiao::Timestamp> for guatiao::DateTime
+pub fn guatiao::DateTime::from(guatiao::Timestamp) -> guatiao::DateTime
 impl core::convert::TryFrom<&str> for guatiao::DateTime
 pub type guatiao::DateTime::Error = guatiao::value::error::ValueError
 pub fn guatiao::DateTime::try_from(&str) -> core::result::Result<guatiao::DateTime, guatiao::value::error::ValueError>
@@ -5879,9 +5931,11 @@ impl guatiao::value::visit::Walk for guatiao::Time
 pub fn guatiao::Time::walk<V: guatiao::value::visit::Visitor>(&self, V) -> core::result::Result<<V as guatiao::value::visit::Visitor>::Ok, <V as guatiao::value::visit::Visitor>::Error>
 pub struct guatiao::value::time::Timestamp
 impl guatiao::Timestamp
+pub fn guatiao::Timestamp::date_utc(self) -> guatiao::Date
 pub fn guatiao::Timestamp::from_unix(i64, u32) -> core::result::Result<guatiao::Timestamp, guatiao::value::error::ValueError>
 pub fn guatiao::Timestamp::nanoseconds(&self) -> u32
 pub fn guatiao::Timestamp::seconds(&self) -> i64
+pub fn guatiao::Timestamp::to_utc(self) -> guatiao::DateTime
 impl core::clone::Clone for guatiao::Timestamp
 pub fn guatiao::Timestamp::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::Timestamp
@@ -5891,8 +5945,12 @@ impl core::cmp::PartialEq for guatiao::Timestamp
 pub fn guatiao::Timestamp::eq(&self, &Self) -> bool
 impl core::cmp::PartialOrd for guatiao::Timestamp
 pub fn guatiao::Timestamp::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<guatiao::DateTime> for guatiao::Timestamp
+pub fn guatiao::Timestamp::from(guatiao::DateTime) -> guatiao::Timestamp
 impl core::convert::From<guatiao::Timestamp> for alloc::string::String
 pub fn alloc::string::String::from(guatiao::Timestamp) -> alloc::string::String
+impl core::convert::From<guatiao::Timestamp> for guatiao::DateTime
+pub fn guatiao::DateTime::from(guatiao::Timestamp) -> guatiao::DateTime
 impl core::convert::From<guatiao::Timestamp> for guatiao::exports::time::TimestampFields
 pub fn guatiao::exports::time::TimestampFields::from(guatiao::Timestamp) -> guatiao::exports::time::TimestampFields
 impl core::convert::TryFrom<&str> for guatiao::Timestamp
@@ -8344,6 +8402,8 @@ pub guatiao::value::AllocError::TooLarge
 pub guatiao::value::AllocError::TooSmall
 pub guatiao::value::AllocError::TooSmall::declared: usize
 pub guatiao::value::AllocError::TooSmall::need: usize
+pub guatiao::value::AllocError::UnknownFlags
+pub guatiao::value::AllocError::UnknownFlags::unknown: u32
 impl core::clone::Clone for guatiao::value::alloc::AllocError
 pub fn guatiao::value::alloc::AllocError::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::value::alloc::AllocError
@@ -8424,6 +8484,7 @@ pub guatiao::value::ValueError::NotUtf8
 pub guatiao::value::ValueError::OutOfRange
 pub guatiao::value::ValueError::TooDeep
 pub guatiao::value::ValueError::UnknownTag(u32)
+pub guatiao::value::ValueError::Unpaired
 pub guatiao::value::ValueError::Unparsed
 pub guatiao::value::ValueError::Unparsed::at: usize
 pub guatiao::value::ValueError::Unparsed::expected: &'static str
@@ -8484,6 +8545,7 @@ impl core::marker::Copy for guatiao::value::alloc::Alloc
 #[repr(C)] pub struct guatiao::value::Allocator
 pub guatiao::value::Allocator::alloc: core::option::Option<fn(*mut core::ffi::c_void, usize, usize) -> *mut core::ffi::c_void>
 pub guatiao::value::Allocator::ctx: *mut core::ffi::c_void
+pub guatiao::value::Allocator::flags: u32
 pub guatiao::value::Allocator::free: core::option::Option<fn(*mut core::ffi::c_void, *mut core::ffi::c_void, usize, usize)>
 pub guatiao::value::Allocator::release: core::option::Option<fn(*mut core::ffi::c_void)>
 pub guatiao::value::Allocator::struct_size: u32
@@ -8615,6 +8677,8 @@ pub fn guatiao::Date::day(&self) -> u8
 pub fn guatiao::Date::month(&self) -> u8
 pub fn guatiao::Date::try_new(i32, u8, u8) -> core::result::Result<guatiao::Date, guatiao::value::error::ValueError>
 pub fn guatiao::Date::year(&self) -> i32
+impl guatiao::Date
+pub fn guatiao::Date::to_timestamp(self) -> guatiao::Timestamp
 impl core::clone::Clone for guatiao::Date
 pub fn guatiao::Date::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::Date
@@ -8669,6 +8733,8 @@ pub fn guatiao::DateTime::checked_add(self, guatiao::value::span::Span) -> core:
 pub fn guatiao::DateTime::date(&self) -> guatiao::Date
 pub fn guatiao::DateTime::new(guatiao::Date, guatiao::Time) -> guatiao::DateTime
 pub fn guatiao::DateTime::time(&self) -> guatiao::Time
+impl guatiao::DateTime
+pub fn guatiao::DateTime::to_timestamp(self) -> guatiao::Timestamp
 impl core::clone::Clone for guatiao::DateTime
 pub fn guatiao::DateTime::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::DateTime
@@ -8680,8 +8746,12 @@ impl core::cmp::PartialOrd for guatiao::DateTime
 pub fn guatiao::DateTime::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
 impl core::convert::From<guatiao::DateTime> for alloc::string::String
 pub fn alloc::string::String::from(guatiao::DateTime) -> alloc::string::String
+impl core::convert::From<guatiao::DateTime> for guatiao::Timestamp
+pub fn guatiao::Timestamp::from(guatiao::DateTime) -> guatiao::Timestamp
 impl core::convert::From<guatiao::DateTime> for guatiao::exports::time::DateTimeFields
 pub fn guatiao::exports::time::DateTimeFields::from(guatiao::DateTime) -> guatiao::exports::time::DateTimeFields
+impl core::convert::From<guatiao::Timestamp> for guatiao::DateTime
+pub fn guatiao::DateTime::from(guatiao::Timestamp) -> guatiao::DateTime
 impl core::convert::TryFrom<&str> for guatiao::DateTime
 pub type guatiao::DateTime::Error = guatiao::value::error::ValueError
 pub fn guatiao::DateTime::try_from(&str) -> core::result::Result<guatiao::DateTime, guatiao::value::error::ValueError>
@@ -9334,9 +9404,11 @@ impl guatiao::value::visit::Walk for guatiao::Time
 pub fn guatiao::Time::walk<V: guatiao::value::visit::Visitor>(&self, V) -> core::result::Result<<V as guatiao::value::visit::Visitor>::Ok, <V as guatiao::value::visit::Visitor>::Error>
 pub struct guatiao::value::Timestamp
 impl guatiao::Timestamp
+pub fn guatiao::Timestamp::date_utc(self) -> guatiao::Date
 pub fn guatiao::Timestamp::from_unix(i64, u32) -> core::result::Result<guatiao::Timestamp, guatiao::value::error::ValueError>
 pub fn guatiao::Timestamp::nanoseconds(&self) -> u32
 pub fn guatiao::Timestamp::seconds(&self) -> i64
+pub fn guatiao::Timestamp::to_utc(self) -> guatiao::DateTime
 impl core::clone::Clone for guatiao::Timestamp
 pub fn guatiao::Timestamp::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::Timestamp
@@ -9346,8 +9418,12 @@ impl core::cmp::PartialEq for guatiao::Timestamp
 pub fn guatiao::Timestamp::eq(&self, &Self) -> bool
 impl core::cmp::PartialOrd for guatiao::Timestamp
 pub fn guatiao::Timestamp::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<guatiao::DateTime> for guatiao::Timestamp
+pub fn guatiao::Timestamp::from(guatiao::DateTime) -> guatiao::Timestamp
 impl core::convert::From<guatiao::Timestamp> for alloc::string::String
 pub fn alloc::string::String::from(guatiao::Timestamp) -> alloc::string::String
+impl core::convert::From<guatiao::Timestamp> for guatiao::DateTime
+pub fn guatiao::DateTime::from(guatiao::Timestamp) -> guatiao::DateTime
 impl core::convert::From<guatiao::Timestamp> for guatiao::exports::time::TimestampFields
 pub fn guatiao::exports::time::TimestampFields::from(guatiao::Timestamp) -> guatiao::exports::time::TimestampFields
 impl core::convert::TryFrom<&str> for guatiao::Timestamp
@@ -9595,6 +9671,7 @@ impl<T: core::convert::Into<guatiao::value::types::number::Number>> core::conver
 pub fn guatiao::value::value::Value::from(T) -> guatiao::value::value::Value
 impl<T: core::convert::Into<guatiao::value::value::Value>> core::convert::From<core::option::Option<T>> for guatiao::value::value::Value
 pub fn guatiao::value::value::Value::from(core::option::Option<T>) -> guatiao::value::value::Value
+pub const guatiao::value::ALLOC_WIPES: u32
 pub const guatiao::value::MAX_DEPTH: u32
 pub trait guatiao::value::FromValue: core::marker::Sized
 pub const guatiao::value::FromValue::KINDS: guatiao::Kinds
@@ -10210,6 +10287,8 @@ pub guatiao::AllocError::TooLarge
 pub guatiao::AllocError::TooSmall
 pub guatiao::AllocError::TooSmall::declared: usize
 pub guatiao::AllocError::TooSmall::need: usize
+pub guatiao::AllocError::UnknownFlags
+pub guatiao::AllocError::UnknownFlags::unknown: u32
 impl core::clone::Clone for guatiao::value::alloc::AllocError
 pub fn guatiao::value::alloc::AllocError::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::value::alloc::AllocError
@@ -10347,6 +10426,7 @@ pub guatiao::ValueError::NotUtf8
 pub guatiao::ValueError::OutOfRange
 pub guatiao::ValueError::TooDeep
 pub guatiao::ValueError::UnknownTag(u32)
+pub guatiao::ValueError::Unpaired
 pub guatiao::ValueError::Unparsed
 pub guatiao::ValueError::Unparsed::at: usize
 pub guatiao::ValueError::Unparsed::expected: &'static str
@@ -10528,6 +10608,8 @@ pub fn guatiao::Date::day(&self) -> u8
 pub fn guatiao::Date::month(&self) -> u8
 pub fn guatiao::Date::try_new(i32, u8, u8) -> core::result::Result<guatiao::Date, guatiao::value::error::ValueError>
 pub fn guatiao::Date::year(&self) -> i32
+impl guatiao::Date
+pub fn guatiao::Date::to_timestamp(self) -> guatiao::Timestamp
 impl core::clone::Clone for guatiao::Date
 pub fn guatiao::Date::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::Date
@@ -10582,6 +10664,8 @@ pub fn guatiao::DateTime::checked_add(self, guatiao::value::span::Span) -> core:
 pub fn guatiao::DateTime::date(&self) -> guatiao::Date
 pub fn guatiao::DateTime::new(guatiao::Date, guatiao::Time) -> guatiao::DateTime
 pub fn guatiao::DateTime::time(&self) -> guatiao::Time
+impl guatiao::DateTime
+pub fn guatiao::DateTime::to_timestamp(self) -> guatiao::Timestamp
 impl core::clone::Clone for guatiao::DateTime
 pub fn guatiao::DateTime::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::DateTime
@@ -10593,8 +10677,12 @@ impl core::cmp::PartialOrd for guatiao::DateTime
 pub fn guatiao::DateTime::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
 impl core::convert::From<guatiao::DateTime> for alloc::string::String
 pub fn alloc::string::String::from(guatiao::DateTime) -> alloc::string::String
+impl core::convert::From<guatiao::DateTime> for guatiao::Timestamp
+pub fn guatiao::Timestamp::from(guatiao::DateTime) -> guatiao::Timestamp
 impl core::convert::From<guatiao::DateTime> for guatiao::exports::time::DateTimeFields
 pub fn guatiao::exports::time::DateTimeFields::from(guatiao::DateTime) -> guatiao::exports::time::DateTimeFields
+impl core::convert::From<guatiao::Timestamp> for guatiao::DateTime
+pub fn guatiao::DateTime::from(guatiao::Timestamp) -> guatiao::DateTime
 impl core::convert::TryFrom<&str> for guatiao::DateTime
 pub type guatiao::DateTime::Error = guatiao::value::error::ValueError
 pub fn guatiao::DateTime::try_from(&str) -> core::result::Result<guatiao::DateTime, guatiao::value::error::ValueError>
@@ -11320,9 +11408,11 @@ impl guatiao::value::visit::Walk for guatiao::Time
 pub fn guatiao::Time::walk<V: guatiao::value::visit::Visitor>(&self, V) -> core::result::Result<<V as guatiao::value::visit::Visitor>::Ok, <V as guatiao::value::visit::Visitor>::Error>
 pub struct guatiao::Timestamp
 impl guatiao::Timestamp
+pub fn guatiao::Timestamp::date_utc(self) -> guatiao::Date
 pub fn guatiao::Timestamp::from_unix(i64, u32) -> core::result::Result<guatiao::Timestamp, guatiao::value::error::ValueError>
 pub fn guatiao::Timestamp::nanoseconds(&self) -> u32
 pub fn guatiao::Timestamp::seconds(&self) -> i64
+pub fn guatiao::Timestamp::to_utc(self) -> guatiao::DateTime
 impl core::clone::Clone for guatiao::Timestamp
 pub fn guatiao::Timestamp::clone(&self) -> Self
 impl core::cmp::Eq for guatiao::Timestamp
@@ -11332,8 +11422,12 @@ impl core::cmp::PartialEq for guatiao::Timestamp
 pub fn guatiao::Timestamp::eq(&self, &Self) -> bool
 impl core::cmp::PartialOrd for guatiao::Timestamp
 pub fn guatiao::Timestamp::partial_cmp(&self, &Self) -> core::option::Option<core::cmp::Ordering>
+impl core::convert::From<guatiao::DateTime> for guatiao::Timestamp
+pub fn guatiao::Timestamp::from(guatiao::DateTime) -> guatiao::Timestamp
 impl core::convert::From<guatiao::Timestamp> for alloc::string::String
 pub fn alloc::string::String::from(guatiao::Timestamp) -> alloc::string::String
+impl core::convert::From<guatiao::Timestamp> for guatiao::DateTime
+pub fn guatiao::DateTime::from(guatiao::Timestamp) -> guatiao::DateTime
 impl core::convert::From<guatiao::Timestamp> for guatiao::exports::time::TimestampFields
 pub fn guatiao::exports::time::TimestampFields::from(guatiao::Timestamp) -> guatiao::exports::time::TimestampFields
 impl core::convert::TryFrom<&str> for guatiao::Timestamp

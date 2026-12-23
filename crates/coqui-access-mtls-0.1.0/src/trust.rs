@@ -2,7 +2,7 @@
 
 use coqui_access::guatiao::Bytes;
 use coqui_access::guatiao::library::ProviderError;
-use coqui_access::{Lookup, Verdict, error};
+use coqui_access::{Lookup, Verdict};
 use coqui_access_kit::pick::{Pick, Picked, pick};
 use coqui_builder::Leaf;
 use coqui_peer_tls::{CertificateFields, PeerError, Policy, Trust};
@@ -57,7 +57,7 @@ pub(crate) fn by_ca(
         Err(PeerError::Io(_)) => return Ok(None),
         // The trust could not be built (an unreadable CA file): could not find out.
         Err(other) => {
-            return Err(error::internal(&format!(
+            return Err(ProviderError::internal(&format!(
                 "client certificate authority: {other}"
             )));
         }
@@ -71,10 +71,16 @@ pub(crate) fn by_ca(
             by: "claims".to_owned(),
             value: fields.fingerprint.canonical(),
             claims,
+            ..Lookup::default()
         })));
     }
     Ok(Some(match pick(&fields.to_map(), account) {
-        Picked::Found { by, value } => Verdict::Valid(Lookup { by, value, claims }),
+        Picked::Found { by, value } => Verdict::Valid(Lookup {
+            by,
+            value,
+            claims,
+            ..Lookup::default()
+        }),
         Picked::Ambiguous => Verdict::Invalid,
         _ => Verdict::Unknown,
     }))

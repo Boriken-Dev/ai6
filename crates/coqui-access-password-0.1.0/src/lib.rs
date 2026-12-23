@@ -17,11 +17,12 @@ use coqui_access::guatiao::library::ProviderError;
 use coqui_access::guatiao::{FromValue, Schema, ToValue};
 use coqui_access::{
     AccountInfo, AccountPut, Accounts, Attempt, Authenticator, Description, Directory, Limit,
-    Lookup, Person, PutOutcome, Verdict, error, takes,
+    Lookup, Person, PutOutcome, Verdict, takes,
 };
+use coqui_access_kit::table::check_intent;
 use coqui_access_kit::{
     Argon2Params, DEFAULT_MAX_PASSWORD_BYTES, Keyed, MemoryTable, PasswordHasher, RecordLimits,
-    Reloading, SourceError, Table, check_keys, is_password_hash, secret, unix_now,
+    Reloading, SourceError, Table, check_keys, is_password_hash, refuse_owner, secret, unix_now,
 };
 
 /// The most accounts a table may hold unless the builder says otherwise.
@@ -258,7 +259,7 @@ impl Authenticator for PasswordAccounts {
         };
         let account = self
             .accounts
-            .read(|records| records.iter().find(|account| account.name == name).cloned())
+            .read(|records| Ok(records.key(&name)?.cloned()))
             .map_err(|reason| reason.reading("account table"))?;
         let verified = self.hasher.verify(
             account
@@ -289,25 +290,27 @@ impl Directory for PasswordAccounts {
     fn lookup(&self, lookup: Lookup) -> Result<Option<Person>, ProviderError> {
         self.accounts
             .read(|records| {
-                records
-                    .iter()
-                    .find(|account| {
-                        !account.disabled
-                            && match lookup.by.as_str() {
-                                "id" => account.id == lookup.value,
-                                "name" => account.name == lookup.value,
-                                "email" => account.email.as_deref() == Some(&lookup.value),
-                                _ => false,
-                            }
-                    })
-                    .map(|account| Person {
-                        id: account.id.clone(),
-                        name: account.name.clone(),
-                        display_name: account.display_name.clone(),
-                        email: account.email.clone(),
-                        groups: account.groups.clone(),
-                        attributes: Default::default(),
-                    })
+                // A record that cannot be read may be the one asked for: never `None` then.
+                let found = match lookup.by.as_str() {
+                    "name" => records
+                        .key(&lookup.value)?
+                        .filter(|account| !account.disabled),
+                    "id" => {
+                        records.find(|account| !account.disabled && account.id == lookup.value)?
+                    }
+                    "email" => records.find(|account| {
+                        !account.disabled && account.email.as_deref() == Some(&lookup.value)
+                    })?,
+                    _ => None,
+                };
+                Ok(found.map(|account| Person {
+                    id: account.id.clone(),
+                    name: account.name.clone(),
+                    display_name: account.display_name.clone(),
+                    email: account.email.clone(),
+                    groups: account.groups.clone(),
+                    ..Person::default()
+                }))
             })
             .map_err(|reason| reason.reading("account table"))
     }
@@ -317,7 +320,9 @@ impl Accounts for PasswordAccounts {
     fn accounts(&self) -> Result<Vec<AccountInfo>, ProviderError> {
         self.accounts
             .read(|records| {
-                records
+                // An account that cannot be read is listed too, enrolled and refused.
+                Ok(records
+                    .readable()
                     .iter()
                     .map(|account| AccountInfo {
                         id: account.id.clone(),
@@ -328,7 +333,8 @@ impl Accounts for PasswordAccounts {
                         expires_unix: None,
                         ..AccountInfo::default()
                     })
-                    .collect()
+                    .chain(records.unreadable().iter().map(AccountInfo::unreadable_at))
+                    .collect())
             })
             .map_err(|reason| reason.reading("account table"))
     }
@@ -337,25 +343,28 @@ impl Accounts for PasswordAccounts {
     /// given.
     fn put(&self, account: AccountPut) -> Result<PutOutcome, ProviderError> {
         if !self.limits.allows_field(&account.name) {
-            return Err(error::bad_value("an account has a name"));
+            return Err(ProviderError::bad_value("an account has a name"));
         }
+        refuse_owner(&account)?;
         if account.reset || account.unlock {
-            return Err(error::unsupported(
+            return Err(ProviderError::unsupported(
                 "this provider keeps no reset mark or failure count",
             ));
         }
         if account.expires_unix.is_some() {
-            return Err(error::bad_value("password accounts do not expire"));
+            return Err(ProviderError::bad_value("password accounts do not expire"));
         }
         let password = account
             .secret
             .as_deref()
             .map(|password| self.hasher.hash(password))
             .transpose()
-            .map_err(|reason| error::bad_value(&reason))?;
+            .map_err(|reason| ProviderError::bad_value(&reason))?;
         self.accounts
             .put_with(|records| {
-                let mut entry = match records.iter().find(|entry| entry.name == account.name) {
+                let existing = records.key(&account.name)?;
+                check_intent(account.intent, existing.is_some())?;
+                let mut entry = match existing {
                     Some(entry) => entry.clone(),
                     None => {
                         let Some(password) = &password else {
@@ -392,7 +401,7 @@ impl Accounts for PasswordAccounts {
             .and_then(|removed| {
                 removed
                     .then_some(())
-                    .ok_or_else(|| error::not_found("there is no such account"))
+                    .ok_or_else(|| ProviderError::not_found("there is no such account"))
             })
     }
 }
@@ -466,6 +475,50 @@ mod tests {
             .build()
             .unwrap();
         (table, accounts)
+    }
+
+    #[test]
+    fn create_of_a_held_name_re_keys_nothing_and_change_of_a_missing_one_makes_nothing() {
+        use coqui_access::PutIntent;
+
+        let (table, accounts) = with_accounts([]);
+        let put = |name: &str, password: &str, intent| AccountPut {
+            secret: Some(password.to_owned()),
+            intent: Some(intent),
+            ..named(name)
+        };
+        accounts
+            .put(put("alice", "first one", PutIntent::Create))
+            .unwrap();
+        let before = table.load().unwrap().revision;
+        let refused = accounts
+            .put(put("alice", "second one", PutIntent::Create))
+            .unwrap_err();
+        assert!(coqui_access::error::is_taken(&refused), "{refused:?}");
+        assert_eq!(table.load().unwrap().revision, before, "nothing written");
+        assert!(matches!(
+            accounts
+                .authenticate(attempt("alice", "first one"))
+                .unwrap(),
+            Verdict::Valid(_)
+        ));
+        let refused = accounts
+            .put(put("bob", "a password", PutIntent::Change))
+            .unwrap_err();
+        assert_eq!(
+            refused.status,
+            coqui_access::guatiao::Status::GUATIAO_ERR_NOT_FOUND
+        );
+        assert_eq!(table.load().unwrap().revision, before, "nothing made");
+        accounts
+            .put(put("alice", "second one", PutIntent::Change))
+            .unwrap();
+        assert!(matches!(
+            accounts
+                .authenticate(attempt("alice", "second one"))
+                .unwrap(),
+            Verdict::Valid(_)
+        ));
     }
 
     #[test]
@@ -711,5 +764,38 @@ mod tests {
                 .is_err()
         );
         assert!(accounts.remove("a".to_owned()).is_err());
+    }
+
+    #[test]
+    fn owner_only_and_claim_are_refused_as_unsupported() {
+        let (_, accounts) = with_accounts([]);
+        for rejected in [
+            AccountPut {
+                name: "alice".to_owned(),
+                secret: Some("password".to_owned()),
+                owner: Some("owner-1".to_owned()),
+                ..AccountPut::default()
+            },
+            AccountPut {
+                name: "alice".to_owned(),
+                secret: Some("password".to_owned()),
+                only: true,
+                ..AccountPut::default()
+            },
+            AccountPut {
+                name: "alice".to_owned(),
+                owner: Some("owner-1".to_owned()),
+                claim: true,
+                ..AccountPut::default()
+            },
+        ] {
+            let err = accounts.put(rejected).unwrap_err();
+            assert_eq!(
+                err.status,
+                coqui_access::guatiao::Status::GUATIAO_ERR_UNSUPPORTED,
+                "{err:?}"
+            );
+        }
+        assert!(accounts.accounts().unwrap().is_empty());
     }
 }

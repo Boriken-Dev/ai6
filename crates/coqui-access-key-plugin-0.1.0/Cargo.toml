@@ -1,4 +1,4 @@
-# coqui-access/providers/access/key/plugin at 2c4fffacc98eee164c35a29bb5f125ce595223d8, with what it inherits written out.
+# coqui-access/providers/access/key/plugin at df8187e3aaa649132bbcdaa00e1e509fcd113c56, with what it inherits written out.
 [package]
 name = "coqui-access-key-plugin"
 description = "coqui-access-key as a library a host loads"
@@ -20,7 +20,7 @@ rev = "8b640c314b7a08abaf7e58c66c04c818b4f32ad9"
 features = ["derive"]
 [dependencies.guatiao-builder]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "087bb76f425398939936736ceb89f56945b88793"
+rev = "2e2de028905cf9d5d272761a632d1281363987d0"
 [dependencies.coqui-access-key]
 path = ".."
 [dependencies.coqui-access-kit]
@@ -37,7 +37,7 @@ version = "1"
 [dev-dependencies]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "087bb76f425398939936736ceb89f56945b88793"
+rev = "2e2de028905cf9d5d272761a632d1281363987d0"
 default-features = false
 features = ["json"]
 [dev-dependencies.tempfile]

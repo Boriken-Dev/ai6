@@ -305,3 +305,26 @@ fn a_source_reads_from_configuration_and_needs_a_format() {
         None
     );
 }
+
+#[test]
+fn mutate_removes_and_puts_in_one_file_write() {
+    for format in FORMATS {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("items");
+        let items = table(&path, format);
+        items.put(item("a")).unwrap();
+        items.put(item("b")).unwrap();
+        let before = items.load().unwrap().revision;
+        items
+            .mutate(&mut |_| {
+                Ok(crate::TableChange::replace_with(
+                    vec!["a".to_owned()],
+                    vec![item("c")],
+                ))
+            })
+            .unwrap();
+        let after = items.load().unwrap();
+        assert_eq!(after.records, [item("b"), item("c")]);
+        assert_eq!(after.revision.get(), before.get() + 1);
+    }
+}

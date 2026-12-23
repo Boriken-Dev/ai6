@@ -174,9 +174,19 @@ impl PinSource for TablePins {
         let held = self
             .pins
             .read(|records| {
-                records.iter().any(|record| {
+                let held = records.readable().iter().any(|record| {
                     record.name == person.name && pin_matches(&record.pin, pins) == Some(true)
-                })
+                });
+                // A pin of this person's that cannot be read may be the one presented: could
+                // not find out, never "absent". The key is the name, a newline and the pin.
+                let lost = records.unreadable().iter().any(|key| {
+                    key.split_once('\n')
+                        .is_some_and(|(name, _)| name == person.name)
+                });
+                if !held && lost {
+                    return Err(SourceError::Unreadable);
+                }
+                Ok(held)
             })
             .map_err(|reason| reason.reading("pin table"))?;
         Ok(if held {
@@ -184,5 +194,63 @@ impl PinSource for TablePins {
         } else {
             PinCheck::Absent
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::{MemoryTable, Snapshot};
+
+    const ONE: &str = "sha256:1111111111111111111111111111111111111111111111111111111111111111";
+    const TWO: &str = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+
+    /// The pins of `ana`, and one of `ben`'s that cannot be read.
+    struct Lost(MemoryTable<AccountPin>);
+
+    impl Table<AccountPin> for Lost {
+        fn load(&self) -> Result<Snapshot<AccountPin>, SourceError> {
+            let mut snapshot = self.0.load()?;
+            snapshot
+                .unreadable
+                .push(AccountPin::new("ben", ONE).key().into_owned());
+            Ok(snapshot)
+        }
+    }
+
+    fn person(name: &str) -> Person {
+        Person {
+            name: name.to_owned(),
+            ..Person::default()
+        }
+    }
+
+    fn presented(pin: &str) -> PinSet {
+        PinSet {
+            fingerprint: Some(pin.to_owned()),
+            key: None,
+        }
+    }
+
+    #[test]
+    fn a_pin_that_cannot_be_read_is_never_absent_for_its_person() {
+        let pins = TablePins::new(Arc::new(Lost(MemoryTable::from_records([
+            AccountPin::new("ana", ONE),
+        ]))))
+        .unwrap();
+        assert_eq!(
+            pins.check(&person("ana"), &presented(ONE)).unwrap(),
+            PinCheck::Holds
+        );
+        assert_eq!(
+            pins.check(&person("ana"), &presented(TWO)).unwrap(),
+            PinCheck::Absent,
+            "another person's lost pin is nothing to ana"
+        );
+        let lost = pins.check(&person("ben"), &presented(TWO)).unwrap_err();
+        assert_eq!(
+            lost.status,
+            coqui_access::guatiao::Status::GUATIAO_ERR_INTERNAL
+        );
     }
 }

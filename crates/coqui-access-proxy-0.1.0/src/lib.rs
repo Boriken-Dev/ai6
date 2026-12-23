@@ -4,22 +4,17 @@
 #![warn(missing_debug_implementations)]
 #![warn(missing_docs)]
 
-mod certificate;
-
-use std::net::{IpAddr, SocketAddr};
+use std::collections::BTreeMap;
 
 use coqui_access::guatiao::Provider;
 use coqui_access::guatiao::library::ProviderError;
 use coqui_access::{Attempt, Authenticator, Limit, Lookup, Verdict};
+use coqui_access_claims::forwarded::{Forwarded, PeerTrust, Proxies, ProxyTrust};
 use coqui_access_kit::pick::{Pick, Picked, pick};
 use coqui_builder::{Describe, Partial};
-use coqui_net_acl::IpNet;
 use guatiao_builder::Described;
 
-pub use certificate::CertificateEncoding;
-
-/// The most bytes a certificate header may hold unless configured otherwise.
-pub const DEFAULT_MAX_CERTIFICATE_BYTES: Limit = Limit::at(16_384);
+pub use coqui_access_claims::forwarded::{CertificateEncoding, DEFAULT_MAX_CERTIFICATE_BYTES};
 
 /// The account picks by default: none. A forwarded certificate is then answered as its claims
 /// (`by: "claims"`), for the consumer's matcher to tie to a directory account; a subject
@@ -40,8 +35,9 @@ pub struct ProxyWordConfig {
     /// Header holding the client certificate the proxy verified.
     pub certificate_header: Option<String>,
     /// How `certificate_header` is written: `pem-url` (nginx, AWS ALB), `der-base64`
-    /// (Traefik) or `xfcc` (Envoy).
-    #[map(default)]
+    /// (Traefik, HAProxy), `xfcc` (Envoy) or `auto`, which tells base64 DER from PEM by its
+    /// content and never reads Envoy's header.
+    #[map(default = CertificateEncoding::PemUrl)]
     pub certificate_encoding: CertificateEncoding,
     /// Header holding a client certificate's subject, such as `CN=Doe,O=Ops`.
     pub subject_header: Option<String>,
@@ -74,27 +70,21 @@ impl Default for ProxyWordConfig {
     crate = ::coqui_access::guatiao
 )]
 pub struct ProxyWord {
-    trusted: Vec<IpNet>,
+    proxies: Proxies,
     user_header: Option<String>,
-    certificate_header: Option<String>,
-    certificate_encoding: CertificateEncoding,
     subject_header: Option<String>,
     account: Vec<Pick>,
-    max_certificate_bytes: Limit,
 }
 
 impl ProxyWord {
-    /// Parses a reverse-proxy policy. Invalid network entries are returned verbatim.
+    /// Parses a reverse-proxy policy.
+    ///
+    /// # Errors
+    ///
+    /// Why the policy is refused, naming the key and the entry: a `trusted` entry that is no
+    /// address or network, or would trust every address, a header that is no header's name, or
+    /// an account pick that is looked up by filter or claims.
     pub fn new(config: ProxyWordConfig) -> Result<Self, String> {
-        let trusted = config
-            .trusted
-            .iter()
-            .map(|network| match network.parse::<IpNet>() {
-                // Trusting every address is not a reverse proxy.
-                Ok(IpNet::Any) | Err(_) => Err(network.clone()),
-                Ok(network) => Ok(network),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
         if config.account.iter().any(|pick| pick.check().is_err()) {
             return Err("an account pick is looked up by filter or claims".to_owned());
         }
@@ -109,14 +99,19 @@ impl ProxyWord {
             (subject_header.is_none() && certificate_header.is_none())
                 .then(|| "x-remote-user".to_owned())
         });
+        let mut trust = ProxyTrust::default();
+        trust.trusted = config.trusted;
+        trust.certificate_header = certificate_header;
+        trust.certificate_encoding = config.certificate_encoding;
+        // This provider answers by claims and its docs require a proxy that verifies the certificate.
+        trust.certificate_verified = true;
+        trust.subject_header = subject_header.clone();
+        trust.max_certificate_bytes = config.max_certificate_bytes;
         Ok(Self {
-            trusted,
+            proxies: Proxies::new(&trust, &[]).map_err(|why| why.to_string())?,
             user_header,
-            certificate_header,
-            certificate_encoding: config.certificate_encoding,
             subject_header,
             account: config.account,
-            max_certificate_bytes: config.max_certificate_bytes,
         })
     }
 }
@@ -125,11 +120,7 @@ impl TryFrom<ProxyWordConfig> for ProxyWord {
     type Error = ProviderError;
 
     fn try_from(config: ProxyWordConfig) -> Result<Self, Self::Error> {
-        Self::new(config).map_err(|_| {
-            coqui_access::error::bad_value(
-                "trusted entries must be IP addresses or CIDR networks, and account picks must name a directory attribute",
-            )
-        })
+        Self::new(config).map_err(|why| ProviderError::bad_value(&why))
     }
 }
 
@@ -143,8 +134,15 @@ impl TryFrom<Described<ProxyWordConfig>> for ProxyWord {
 
 impl Authenticator for ProxyWord {
     fn authenticate(&self, attempt: Attempt) -> Result<Verdict, ProviderError> {
-        let peer = attempt.peer.as_deref().and_then(parse_peer);
-        if !peer.is_some_and(|peer| self.trusted.iter().any(|network| network.contains(peer))) {
+        let headers: Vec<(&str, &[u8])> = attempt
+            .headers
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_bytes()))
+            .collect();
+        let caller = self
+            .proxies
+            .read(PeerTrust::parse(attempt.peer.as_deref()), &headers);
+        if !caller.believed {
             return Ok(Verdict::Unknown);
         }
         let header = |name: &str| -> Result<Option<&str>, ()> {
@@ -171,42 +169,27 @@ impl Authenticator for ProxyWord {
                 ..Lookup::default()
             }));
         }
-        if let Some(name) = self.certificate_header.as_deref() {
-            let forwarded = match header(name) {
-                Err(()) => return Ok(Verdict::Invalid),
-                Ok(None) => None,
-                Ok(Some(value)) => {
-                    if !self.max_certificate_bytes.allows(value.len()) {
-                        return Ok(Verdict::Invalid);
-                    }
-                    let Some(chain) = certificate::decode(value, self.certificate_encoding) else {
-                        return Ok(Verdict::Invalid);
-                    };
-                    let (Some(fields), Some(claims)) = (
-                        certificate::fields(&chain),
-                        chain
-                            .first()
-                            .and_then(|leaf| coqui_access_claims::of_certificate(leaf)),
-                    ) else {
-                        return Ok(Verdict::Invalid);
-                    };
-                    Some((fields, claims))
-                }
-            };
-            if let Some((fields, claims)) = forwarded {
+        match caller.certificate {
+            Forwarded::Absent => {}
+            Forwarded::Unreadable => return Ok(Verdict::Invalid),
+            Forwarded::Certificate(presented) => {
+                let Some(claims) = presented
+                    .chain
+                    .first()
+                    .and_then(|leaf| coqui_access_claims::of_certificate(leaf))
+                else {
+                    return Ok(Verdict::Invalid);
+                };
                 // No picks: the claims are the answer, for a matcher to tie to an account.
                 if self.account.is_empty() {
                     return Ok(Verdict::Valid(Lookup {
                         by: "claims".to_owned(),
-                        value: claims
-                            .get("fingerprint")
-                            .first()
-                            .cloned()
-                            .unwrap_or_default(),
+                        value: presented.fingerprint(),
                         claims: Some(claims),
+                        ..Lookup::default()
                     }));
                 }
-                if let Some(verdict) = self.picked(&fields, Some(claims)) {
+                if let Some(verdict) = self.picked(&presented.leaf.to_map(), Some(claims)) {
                     return Ok(verdict);
                 }
             }
@@ -216,8 +199,7 @@ impl Authenticator for ProxyWord {
                 Err(()) => return Ok(Verdict::Invalid),
                 Ok(None) => {}
                 Ok(Some(subject)) => {
-                    if let Some(verdict) = self.picked(&certificate::subject_fields(subject), None)
-                    {
+                    if let Some(verdict) = self.picked(&subject_fields(subject), None) {
                         return Ok(verdict);
                     }
                 }
@@ -231,7 +213,7 @@ impl ProxyWord {
     /// The verdict the account picks give over `fields`; `None` when they find nothing.
     fn picked(
         &self,
-        fields: &std::collections::BTreeMap<String, Vec<String>>,
+        fields: &BTreeMap<String, Vec<String>>,
         claims: Option<coqui_access::Claims>,
     ) -> Option<Verdict> {
         let subject_only = [Pick::new("subject.cn", "name")];
@@ -241,7 +223,12 @@ impl ProxyWord {
             &self.account
         };
         match pick(fields, picks) {
-            Picked::Found { by, value } => Some(Verdict::Valid(Lookup { by, value, claims })),
+            Picked::Found { by, value } => Some(Verdict::Valid(Lookup {
+                by,
+                value,
+                claims,
+                ..Lookup::default()
+            })),
             Picked::Ambiguous => Some(Verdict::Invalid),
             _ => None,
         }
@@ -277,10 +264,29 @@ fn subject_parts(subject: &str) -> Vec<String> {
     parts
 }
 
-fn parse_peer(peer: &str) -> Option<IpAddr> {
-    peer.parse::<IpAddr>()
-        .ok()
-        .or_else(|| peer.parse::<SocketAddr>().ok().map(|socket| socket.ip()))
+/// A subject header's fields: `subject` (the whole text) and `subject.<attribute>` in lower
+/// case (`emailAddress` as `subject.email`), for the same picks a certificate takes.
+fn subject_fields(subject: &str) -> BTreeMap<String, Vec<String>> {
+    let mut map = BTreeMap::new();
+    map.insert("subject".to_owned(), vec![subject.to_owned()]);
+    for part in subject_parts(subject) {
+        let Some((name, value)) = part.split_once('=') else {
+            continue;
+        };
+        let (name, value) = (name.trim().to_ascii_lowercase(), value.trim());
+        if value.is_empty() {
+            continue;
+        }
+        let name = if name == "emailaddress" {
+            "email".to_owned()
+        } else {
+            name
+        };
+        map.entry(format!("subject.{name}"))
+            .or_insert_with(Vec::new)
+            .push(value.to_owned());
+    }
+    map
 }
 
 #[cfg(test)]

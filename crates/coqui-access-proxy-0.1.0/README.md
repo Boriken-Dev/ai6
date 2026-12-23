@@ -11,8 +11,8 @@ carries the account name in a header, the client certificate the proxy verified,
 certificate's subject, and the configured directory supplies groups. Group claims in headers
 are never trusted.
 
-**The front proxy must verify the client certificate** against its CA and drop the header
-otherwise: this provider trusts what a trusted proxy forwards and checks no CA, so a proxy that
+**The front proxy must verify the client certificate** against its CA, drop the header
+otherwise, and **strip these headers from what a client sends**: this provider trusts what a trusted proxy forwards and checks no CA, so a proxy that
 accepts unverified certificates (nginx `ssl_verify_client optional_no_ca`, HAProxy `verify
 optional` with `ca-ignore-err`) forwards certificates anyone can mint. Where it cannot, have the
 consumer pin the certificate after the match.
@@ -45,7 +45,7 @@ Provider id `coqui_access_proxy`, configuration:
 trusted = ["10.0.0.0/24", "::1"]
 user_header = "x-remote-user"      # optional; the default unless another header is set
 certificate_header = "x-client-cert"   # optional
-certificate_encoding = "pem-url"   # pem-url (nginx, ALB), der-base64 (Traefik), xfcc (Envoy)
+certificate_encoding = "pem-url"   # pem-url (nginx, ALB), der-base64 (Traefik, HAProxy), xfcc (Envoy), auto
 subject_header = "x-client-subject"    # optional
 account = [ { field = "san.email", by = "email" }, { field = "subject.cn", by = "name" } ]
 max_certificate_bytes = 16384
@@ -59,7 +59,7 @@ Only configure headers the proxy overwrites.
 | --- | --- |
 | `ProxyWord` | The provider: `new(config)` and the `Authenticator` kind. |
 | `ProxyWordConfig` | The Guatiao configuration. |
-| `CertificateEncoding` | How a forwarded certificate is written: `PemUrl`, `DerBase64`, `Xfcc`. |
+| `CertificateEncoding` | How a forwarded certificate is written: `Auto`, `PemUrl`, `DerBase64`, `Xfcc` (from `coqui-access-claims`). |
 | `default_account`, `DEFAULT_MAX_CERTIFICATE_BYTES` | The defaults: no picks (claims); 16 384 bytes. An empty `account` answers a forwarded certificate by its claims (`by: "claims"`) for a matcher. |
 | `field_of` | Reads a field from a `CN=a,O=b` or `/O=b/CN=a` subject. |
 

@@ -1,8 +1,39 @@
 //! Secrets that are made, not chosen, and what is kept of them.
 
 use data_encoding::{BASE64URL_NOPAD, HEXLOWER};
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
+
+/// Bytes of a [`mac`] tag.
+pub const MAC_BYTES: usize = 32;
+
+fn keyed(key: &[u8], domain: &str, parts: &[&[u8]]) -> Hmac<Sha256> {
+    // HMAC takes a key of any length.
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
+    mac.update(domain.as_bytes());
+    mac.update(&[0]);
+    for part in parts {
+        mac.update(&(part.len() as u64).to_be_bytes());
+        mac.update(part);
+    }
+    mac
+}
+
+/// HMAC-SHA256 under `key` of `domain`, a zero byte, then each of `parts` as its length (`u64`,
+/// big-endian) and its bytes.
+///
+/// The length prefixes keep `["ab", "c"]` and `["a", "bc"]` apart, and the domain keeps a tag made
+/// for one purpose from being presented for another.
+pub fn mac(key: &[u8], domain: &str, parts: &[&[u8]]) -> [u8; MAC_BYTES] {
+    keyed(key, domain, parts).finalize().into_bytes().into()
+}
+
+/// Whether `given` is the [`mac`] of the same arguments, compared in constant time; a tag of
+/// another length is `false`.
+pub fn verify_mac(key: &[u8], domain: &str, parts: &[&[u8]], given: &[u8]) -> bool {
+    keyed(key, domain, parts).verify_slice(given).is_ok()
+}
 
 /// Characters of base64url text that 32 random bytes take.
 pub const SECRET_CHARS: usize = 43;
@@ -92,6 +123,52 @@ mod tests {
         assert_ne!(hash("abc", Some("login")), hash("abc", None));
         assert!(is_hash(&hash("x", None)));
         assert!(!is_hash("ABC"));
+    }
+
+    #[test]
+    fn mac_is_hmac_sha256_over_the_framed_bytes() {
+        // RFC 4231 test case 2, through the same HMAC with the framing written out.
+        let key = b"Jefe";
+        let mut framed = b"login\0".to_vec();
+        for part in [&b"what do ya want "[..], b"for nothing?"] {
+            framed.extend((part.len() as u64).to_be_bytes());
+            framed.extend(part);
+        }
+        let mut reference = Hmac::<Sha256>::new_from_slice(key).unwrap();
+        reference.update(&framed);
+        let expected: [u8; MAC_BYTES] = reference.finalize().into_bytes().into();
+        let tag = mac(key, "login", &[b"what do ya want ", b"for nothing?"]);
+        assert_eq!(tag, expected);
+        assert!(verify_mac(
+            key,
+            "login",
+            &[b"what do ya want ", b"for nothing?"],
+            &tag
+        ));
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc_4231_case_2() {
+        let mut plain = Hmac::<Sha256>::new_from_slice(b"Jefe").unwrap();
+        plain.update(b"what do ya want for nothing?");
+        assert_eq!(
+            HEXLOWER.encode(&plain.finalize().into_bytes()),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn verify_mac_refuses_what_is_not_the_tag() {
+        let tag = mac(b"key", "d", &[b"ab", b"c"]);
+        assert!(verify_mac(b"key", "d", &[b"ab", b"c"], &tag));
+        assert!(!verify_mac(b"other", "d", &[b"ab", b"c"], &tag));
+        assert!(!verify_mac(b"key", "e", &[b"ab", b"c"], &tag));
+        assert!(!verify_mac(b"key", "d", &[b"a", b"bc"], &tag));
+        assert!(!verify_mac(b"key", "d", &[b"ab", b"c"], &tag[..31]));
+        assert!(!verify_mac(b"key", "d", &[b"ab", b"c"], &[]));
+        let mut flipped = tag;
+        flipped[0] ^= 1;
+        assert!(!verify_mac(b"key", "d", &[b"ab", b"c"], &flipped));
     }
 
     #[test]

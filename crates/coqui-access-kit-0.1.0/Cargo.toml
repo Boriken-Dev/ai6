@@ -1,4 +1,5 @@
-# coqui-access/crates/coqui-access-kit at 2c4fffacc98eee164c35a29bb5f125ce595223d8, with what it inherits written out.
+# coqui-access/crates/coqui-access-kit at df8187e3aaa649132bbcdaa00e1e509fcd113c56, with what it inherits written out.
+test = [{ name = "db", required-features = ["db"] }]
 [package]
 name = "coqui-access-kit"
 description = "Building blocks for access providers: typed tables, key and password hashing, generated secrets and private atomic files"
@@ -16,6 +17,10 @@ exclude = [".*", "*.local.*"]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
+[dependencies.aes-gcm]
+version = "0.11"
+default-features = false
+features = ["aes", "alloc", "zeroize"]
 [dependencies.argon2]
 version = "0.6"
 [dependencies.coqui-access]
@@ -24,13 +29,23 @@ path = "crates/coqui-access"
 git = "https://github.com/Boriken-Dev/coqui-builder"
 rev = "8b640c314b7a08abaf7e58c66c04c818b4f32ad9"
 features = ["derive"]
+[dependencies.coqui-db]
+git = "https://github.com/Boriken-Dev/coqui-db"
+rev = "02411b6c9e1703e88754a167b837a1d1d86bd2b3"
+default-features = false
+features = ["records", "databases"]
+optional = true
 [dependencies.data-encoding]
 version = "2.11"
 [dependencies.getrandom]
 version = "0.4"
+[dependencies.hkdf]
+version = "0.13"
+[dependencies.hmac]
+version = "0.13"
 [dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "087bb76f425398939936736ceb89f56945b88793"
+rev = "2e2de028905cf9d5d272761a632d1281363987d0"
 default-features = false
 optional = true
 [dependencies.moka]
@@ -48,6 +63,10 @@ version = "0.11.1"
 default-features = false
 [dependencies.subtle]
 version = "2.6"
+[dependencies.zeroize]
+version = "1.8"
+default-features = false
+features = ["alloc"]
 [target]
 [target."cfg(unix)"]
 [target."cfg(unix)".dependencies]
@@ -56,11 +75,17 @@ version = "0.2"
 [features]
 default = []
 file = ["dep:guatiao-serde", "dep:serde"]
+db = ["dep:coqui-db"]
 cache = ["dep:moka"]
 [dev-dependencies]
+[dev-dependencies.coqui-db]
+git = "https://github.com/Boriken-Dev/coqui-db"
+rev = "02411b6c9e1703e88754a167b837a1d1d86bd2b3"
+default-features = false
+features = ["records", "databases", "testing"]
 [dev-dependencies.guatiao-serde]
 git = "https://github.com/Boriken-Dev/guatiao"
-rev = "087bb76f425398939936736ceb89f56945b88793"
+rev = "2e2de028905cf9d5d272761a632d1281363987d0"
 default-features = false
 features = ["json"]
 [dev-dependencies.serde_json]

@@ -395,7 +395,7 @@ impl Process for Child {
             ));
         }
         let _ = name;
-        Err(agentic_host::unsupported(
+        Err(ProviderError::unsupported(
             "this program cannot be sent a signal",
         ))
     }

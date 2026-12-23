@@ -43,7 +43,7 @@ pub use limit::Limit;
 pub use model::{
     AccountInfo, AccountPut, Attempt, AuthorizationDecision, AuthorizationRequest, Challenge,
     ChallengeRequest, Claims, Continuation, CredentialInfo, Description, Factor, Lookup,
-    Negotiated, Negotiation, NegotiationStep, Offer, Person, PutOutcome, SignInContext,
+    Negotiated, Negotiation, NegotiationStep, Offer, Person, PutIntent, PutOutcome, SignInContext,
     SignInDecision, Verdict, Waiting, attributes, clients, purposes, takes,
 };
 pub use subject::{Subject, SubjectError};

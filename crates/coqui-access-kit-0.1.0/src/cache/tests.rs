@@ -2,8 +2,6 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::sleep;
 
-use coqui_access::error;
-
 use super::*;
 
 /// A directory and authorizer that counts its calls and answers as it is told.
@@ -21,7 +19,7 @@ impl Counting {
     fn answer(&self) -> Result<(), ProviderError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if *self.fail.lock().unwrap() {
-            return Err(error::internal("the directory is down"));
+            return Err(ProviderError::internal("the directory is down"));
         }
         Ok(())
     }
@@ -143,6 +141,34 @@ fn an_error_is_never_kept() {
         assert!(cached.authorize(request(&[], "read")).is_err());
     }
     assert_eq!(directory.calls(), 4);
+}
+
+/// A record that cannot be read is "could not find out" at the provider: the cache never turns
+/// that into "nobody", however often it is asked, and lists such an account as the provider does.
+#[test]
+fn an_unreadable_account_is_never_kept_as_nobody() {
+    struct Lost;
+    impl Directory for Lost {
+        fn lookup(&self, _lookup: Lookup) -> Result<Option<Person>, ProviderError> {
+            Err(crate::SourceError::Unreadable.reading("account table"))
+        }
+    }
+    impl Accounts for Lost {
+        fn accounts(&self) -> Result<Vec<AccountInfo>, ProviderError> {
+            Ok(vec![AccountInfo::unreadable_at("alice")])
+        }
+        fn put(&self, _account: AccountPut) -> Result<PutOutcome, ProviderError> {
+            Ok(PutOutcome::default())
+        }
+        fn remove(&self, _name: String) -> Result<(), ProviderError> {
+            Ok(())
+        }
+    }
+    let cached = Cached::new(Arc::new(Lost), CacheOptions::default());
+    for _ in 0..3 {
+        assert!(cached.lookup(by_name("alice")).is_err());
+    }
+    assert!(cached.accounts().unwrap()[0].is_unreadable());
 }
 
 #[test]

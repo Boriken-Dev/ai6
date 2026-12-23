@@ -1,14 +1,13 @@
 //! Targets with no account database this crate reaches: every call is unsupported.
 #![forbid(unsafe_code)]
 
-use coqui_access::error;
 use coqui_access::guatiao::library::ProviderError;
 
 use super::Account;
 use crate::SystemAccountsConfig;
 
 fn unsupported() -> ProviderError {
-    error::unsupported("this platform's accounts are not supported")
+    ProviderError::unsupported("this platform's accounts are not supported")
 }
 
 pub(crate) fn by_name(

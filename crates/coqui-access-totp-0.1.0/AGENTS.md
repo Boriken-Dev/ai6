@@ -22,12 +22,12 @@ pub struct TotpRecord { pub name, pub secret: String, pub label: Option<String>,
     pub digits: u32, pub period: u32, pub last_step: Option<i64>, pub codes: Vec<String>,
     pub disabled: bool, pub made_unix: Option<i64>, pub failures: u32,
     pub locked_until_unix: Option<i64>, pub reset: bool /* secret empty */,
-    pub unlocked_unix: Option<i64> }                   // non_exhaustive; Keyed by name; Debug redacts
-                                                           // failures/locked_until_unix default, so old files read
+    pub unlocked_unix: Option<i64>, pub owner: Option<String> }   // non_exhaustive; Keyed by name (`account()` returns `owner` else `name`); Debug redacts
+                                                                  // failures/locked_until_unix/owner default, so old files read
 pub struct Lockout { pub after: u32, pub first_seconds: u32, pub longest_seconds: u32 }   // non_exhaustive, Copy
 impl Lockout { pub const DEFAULT: Self /* 5, 30, 3600 */; pub const OFF: Self; pub const fn new(after, first_seconds, longest_seconds) -> Self; }
 pub struct PendingTotp { pub name, pub secret: String, pub label: Option<String>, pub algorithm: String,
-    pub digits: u32, pub period: u32, pub codes: Vec<String>, pub created_unix: i64 }   // as above
+    pub digits: u32, pub period: u32, pub codes: Vec<String>, pub created_unix: i64, pub owner: Option<String> }   // as above
 pub struct TotpBuilder;                                      // Debug
 impl TotpBuilder {
     pub fn table(self, Arc<dyn Table<TotpRecord>>) -> Self;     // default MemoryTable
@@ -42,6 +42,7 @@ impl TotpBuilder {
     pub fn max_records(self, usize) -> Self;                    // default 10 000, each table
     pub fn record_limits(self, RecordLimits) -> Self;
     pub fn lockout(self, Lockout) -> Self;                      // default Lockout::DEFAULT; OFF lifts it
+    pub fn owned_only(self, bool) -> Self;                       // default false; true refuses unowned records
     pub fn clock(self, impl Fn() -> i64 + Send + Sync + 'static) -> Self;   // default the system's
     pub fn build(self) -> Result<TotpAccounts, SourceError>;
 }
@@ -57,7 +58,8 @@ impl Accounts for TotpAccounts { /* accounts, put, remove, waiting */ }
   `Person::id` an earlier step named. `Attempt::method` is absent or `totp` for a time-based code,
   `recovery_code` for a recovery code; any other method is `Unknown`. An account not enrolled is
   `Unknown`; a disabled account, a wrong code, a code of the wrong length or with non-digits, and a
-  step already used are `Invalid`. A success is `Valid(Lookup { by: "id", value: name })`.
+  step already used are `Invalid` (as are records with `owner: None` when `owned_only` is true).
+  A success is `Valid(Lookup { by: "id", value: name, owner })`.
 - A time-based code is accepted for the present step and `skew` steps either side. The newest
   matching step later than `last_step` wins, and is written through the table **before** the answer;
   a write that fails is an error (`GUATIAO_ERR_INTERNAL`), never a success that could be replayed.
@@ -85,6 +87,10 @@ impl Accounts for TotpAccounts { /* accounts, put, remove, waiting */ }
 
 ## Enrolling (`Accounts::put`)
 
+- `AccountPut::intent`: `create` of a name the provider holds is `error::taken()` and changes nothing; `change` of one
+  it does not hold is `GUATIAO_ERR_NOT_FOUND` and makes nothing. Checked where the record is read under the table's
+  lock (`check_intent`), so two creates of one name make one account. An account is held
+  from its confirmation (or a reset mark) on; beginning checks too, and confirming checks again.
 - No `secret` and no `disabled`: begins an enrolment for `name`, replacing one already waiting. 20
   random bytes, `recovery_codes` recovery codes; answers `PutOutcome { secret: the otpauth link,
   codes }` once. Nothing is a factor yet. The link is
@@ -113,8 +119,30 @@ impl Accounts for TotpAccounts { /* accounts, put, remove, waiting */ }
 - `unlock` (no `secret`): clears `failures` and `locked_until_unix` and sets `unlocked_unix` (listed as
   `AccountInfo::unlocked_unix`), under the table's lock. `GUATIAO_ERR_NOT_FOUND` when the account is not enrolled. Either flag
   with a `secret` is `GUATIAO_ERR_BAD_VALUE`; `disabled` given with them is applied in the same write.
+- `claim` sets `owner` on an unowned record (`error::others()` on another's). Beginning with an `owner`
+  over a gone owner's record needs no `proved_current` and leaves the gone record until confirmation;
+  `PendingTotp` carries `owner` so a different owner cannot confirm it (`GUATIAO_ERR_NOT_FOUND`, pending
+  kept). Confirming replaces a gone owner's record whole, or moves an owner's renamed record in one write.
+  Enrolling into a `disabled` record of the same owner refuses (`error::disabled()`); `begin` into a `reset`
+  record keeps `reset: true` until confirmation. Changes (`disabled`, `reset`, `unlock`) with an `owner`
+  return `GUATIAO_ERR_NOT_FOUND` unless the record belongs to that owner. `accounts()` fills `AccountInfo::owner`.
 - Who may call `put` and `remove` (a person under an `enrol` decision, or an administrator) is the
   consumer's.
+
+## A record that cannot be read
+
+A table that reads record by record (a `DbTable`, sealed or not) may hold a record it cannot read or open (sealed under a key
+no longer given, say). The provider never answers "no such account" for it:
+
+- `accounts()` lists it under its key, the `Person::id`, as `name` and `id` with `unreadable: Some(true)`. A host treats it as
+  enrolled (the person has a code) and refused: it never skips the code step for it. `waiting()` lists an unreadable
+  enrolment by its name with no `seen_unix`.
+- `authenticate` (a code or a recovery code), beginning an enrolment (with or without `proved_current`), confirming one,
+  `disabled` and `unlock` for that account are `GUATIAO_ERR_INTERNAL` (could not find out), never `Unknown` or a new secret.
+- An administrator gets out of it: `reset` replaces the record with a reset mark (`AccountInfo::reset: Some(true)`), after which
+  the person enrols again; `remove` takes it.
+- `TotpRecord` and `PendingTotp` implement the kit's `Sealable` (part `secret`; a reset record has none), so a sealed `DbTable`
+  keeps the secret sealed.
 
 ## Gotchas
 

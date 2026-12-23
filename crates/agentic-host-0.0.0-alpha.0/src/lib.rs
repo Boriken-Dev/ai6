@@ -49,12 +49,6 @@ pub use terminal::{Terminal, TerminalSource};
 use guatiao::Status;
 use guatiao::library::ProviderError;
 
-/// The answer of a method a provider does not implement: the one every default body gives.
-#[must_use]
-pub fn unsupported(what: &str) -> ProviderError {
-    ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, what)
-}
-
 /// A refusal because the source cannot be used now (a device that is gone, a machine that does not answer): status
 /// `GONE`, with this text.
 #[must_use]

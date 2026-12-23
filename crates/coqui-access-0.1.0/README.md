@@ -61,11 +61,11 @@ impl Authenticator for Always {
 | `Attempt`, `Verdict`, `Lookup`, `Person` | Authentication and lookup models. |
 | `Subject` | `account:<name>`, `person:<id>`, `group:<name>` or `any:signed-in`, as policies write who they name. |
 | `AuthorizationRequest`, `AuthorizationDecision` | Authorization models. |
-| `AccountInfo`, `AccountPut`, `PutOutcome`, `Waiting` | Account management models. |
+| `AccountInfo`, `AccountPut`, `PutIntent`, `PutOutcome`, `Waiting` | Account management models. |
 | `SignInContext`, `SignInDecision`, `Factor`, `Offer` | Sign-in policy models. |
 | `methods`, `purposes`, `clients` | The words a policy and its consumers share. |
 | `Description`, `takes` | What a provider says it is and takes. |
-| `error` | `bad_value`, `not_found`, `unsupported`, `internal` as `ProviderError`s. |
+| `error` | `busy`, `ambiguous` and `taken` as `ProviderError`s; `ProviderError::internal`, `::unsupported`, `::not_found` and `::bad_value` are guatiao's. |
 
 `kinds.json` beside the manifest describes the kinds as data for bindings.
 

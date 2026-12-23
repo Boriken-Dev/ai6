@@ -21,7 +21,7 @@ use coqui_acp_api::{
 use coqui_acp_harness::ThroughSpawner;
 use coqui_acp_harness::account::{Accounts, Files, SecretText, rfc3339_ms};
 use coqui_acp_harness::cli::{Cli, Next, address_in, host_of, plain, run};
-use coqui_acp_harness::login::{Job, asked, gone, reason, supervise};
+use coqui_acp_harness::login::{Job, asked, reason, supervise};
 use coqui_acp_harness::process::Launch;
 use coqui_acp_harness::provider::{settings_as, track};
 use serde_json::Value;
@@ -37,6 +37,24 @@ pub(crate) const LOGIN_FINISH_TIMEOUT_MS: u64 = 120_000;
 /// How many times a pasted code is asked and sent when Claude Code refuses the line on standard error.
 pub(crate) const MAX_CODE_ATTEMPTS: usize = 3;
 
+/// How many questions one sign-in asks in all, answers `web` turned back itself included, so the form cannot repeat
+/// without end.
+const MAX_ASKS: usize = 2 * MAX_CODE_ATTEMPTS;
+
+/// What the code form says about which code it wants, shown with every ask.
+const CODE_HELP: &str = "The code is long and has a # in the middle. A short number that Claude emails you is entered on the claude.ai page, not here.";
+
+/// What a pasted answer without a `#` most likely is, as a sentence for the form; Claude Code never sees it.
+fn not_the_code(answer: &str) -> String {
+    let digits =
+        (4..=8).contains(&answer.len()) && answer.bytes().all(|byte| byte.is_ascii_digit());
+    if digits {
+        "That is the verification code Claude emailed you. Enter it on the claude.ai page, then paste the long code the page shows after you authorize.".to_string()
+    } else {
+        "That is not the whole code. Copy all of it, including the # in the middle.".to_string()
+    }
+}
+
 /// How long after a line on standard error `web` waits to confirm the command did not exit before re-asking.
 const STDERR_SETTLE: Duration = Duration::from_millis(50);
 
@@ -49,10 +67,6 @@ const OUTPUT: usize = 1 << 16;
 
 fn failure(status: Status, why: &str) -> ProviderError {
     ProviderError::new(status, why)
-}
-
-fn internal(why: &str) -> ProviderError {
-    failure(Status::GUATIAO_ERR_INTERNAL, why)
 }
 
 /// A command line of Claude Code for the account commands: every credential variable removed, then `set`.
@@ -86,10 +100,12 @@ pub(crate) fn status(
     let done = match job {
         Some(job) => job.run(spawn, &launch, None, limit, OUTPUT)?,
         None => run(spawn, &launch, None, limit, OUTPUT)
-            .map_err(|_| internal("Claude Code could not be started"))?,
+            .map_err(|_| ProviderError::internal("Claude Code could not be started"))?,
     };
     if done.timed_out {
-        return Err(internal("Claude Code did not answer `auth status` in time"));
+        return Err(ProviderError::internal(
+            "Claude Code did not answer `auth status` in time",
+        ));
     }
     let text = String::from_utf8_lossy(&done.stdout).into_owned();
     let json: Option<Value> = serde_json::from_str(&text).ok();
@@ -292,22 +308,23 @@ fn ask_code(
     let (sender, receiver) = mpsc::channel();
     {
         let prompter = Arc::clone(prompter);
-        let form = match problem {
-            Some(problem) => LoginForm::secret_described(
-                "Paste the code the page shows",
-                "code",
-                "Code",
-                problem,
-            ),
-            None => LoginForm::secret("Paste the code the page shows", "code"),
+        let description = match problem {
+            Some(problem) => format!("{problem} {CODE_HELP}"),
+            None => CODE_HELP.to_string(),
         };
+        let form = LoginForm::secret_described(
+            "Paste the code the page shows after you authorize",
+            "code",
+            "Code",
+            &description,
+        );
         track(
             std::thread::Builder::new()
                 .name("coqui-acp-login-ask".into())
                 .spawn(move || {
                     let _ = sender.send(asked(prompter.ask(form)));
                 })
-                .map_err(|_| internal("no thread to ask on"))?,
+                .map_err(|_| ProviderError::internal("no thread to ask on"))?,
         );
     }
     loop {
@@ -326,7 +343,9 @@ fn ask_code(
                 )));
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                return Err(internal("the form was dropped without an answer"));
+                return Err(ProviderError::internal(
+                    "the form was dropped without an answer",
+                ));
             }
             Err(mpsc::TryRecvError::Empty) => {}
         }
@@ -363,7 +382,7 @@ fn wait_after_code(
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             cli.kill();
-            return Err(internal(&format!(
+            return Err(ProviderError::internal(&format!(
                 "Claude Code did not finish signing in after the code was sent: {}",
                 reason(after_code, &secret_refs)
             )));
@@ -427,7 +446,7 @@ fn web(
             }
             Next::Idle => job.check()?,
             Next::Ended => {
-                return Err(internal(
+                return Err(ProviderError::internal(
                     "Claude Code ended without printing a page to sign in at",
                 ));
             }
@@ -441,7 +460,8 @@ fn web(
     let mut after_code = String::new();
     let mut secrets: Vec<SecretText> = Vec::new();
     let mut problem: Option<String> = None;
-    for attempt in 1..=MAX_CODE_ATTEMPTS {
+    let mut attempt = 0;
+    for asks in 1..=MAX_ASKS {
         let code = match ask_code(prompter, job, cli, &mut printed, problem.as_deref())? {
             AskOutcome::Code(code) => code,
             AskOutcome::Ended => break,
@@ -454,6 +474,22 @@ fn web(
                 "login refused: no code was given",
             ));
         }
+        // Both methods show a code made of the authorization code, a `#` and the state, and the redirect flow asks for
+        // none (its command ends before any answer); an answer without a `#` is never what Claude Code waits for, so
+        // it is turned back before it is sent, and does not count as one of Claude Code's refusals.
+        if !code.contains('#') {
+            let why = not_the_code(&code);
+            if asks >= MAX_ASKS {
+                cli.kill();
+                return Err(failure(
+                    Status::GUATIAO_ERR_BAD_VALUE,
+                    &format!("login refused: {why}"),
+                ));
+            }
+            problem = Some(why);
+            continue;
+        }
+        attempt += 1;
         secrets.push(code);
         let mut line = format!("{}\n", &**secrets.last().expect("just pushed"));
         let written = cli.write(line.as_bytes());
@@ -463,7 +499,7 @@ fn web(
             if cli.wait(Duration::from_secs(5)).is_some() {
                 break;
             }
-            return Err(internal(
+            return Err(ProviderError::internal(
                 "Claude Code stopped reading before the code was given",
             ));
         }
@@ -504,7 +540,9 @@ fn web(
         .read(CREDENTIALS_FILE)?
         .unwrap_or_else(|| SecretText::new(String::new()));
     if !accounts::usable(&text) {
-        return Err(internal("Claude Code signed in but wrote no login"));
+        return Err(ProviderError::internal(
+            "Claude Code signed in but wrote no login",
+        ));
     }
     let expires = accounts::expires(&text);
     let mut credentials = Credentials::new();
@@ -575,7 +613,7 @@ pub(crate) fn renew(
     let lost = |hold: &coqui_acp_harness::account::Hold| {
         hold.look()?;
         match hold.lost() {
-            Some(why) => Err(gone(&format!("the login is lost: {why}"))),
+            Some(why) => Err(ProviderError::gone(&format!("the login is lost: {why}"))),
             None => Ok(()),
         }
     };
@@ -617,7 +655,9 @@ pub(crate) fn renew(
     let checked = status(&spawn, executable, &applied.set, command_limit, None)?;
     lost(&hold)?;
     if !checked.exited_ok {
-        return Err(internal("Claude Code could not check the login"));
+        return Err(ProviderError::internal(
+            "Claude Code could not check the login",
+        ));
     }
     let after = hold.credentials()?;
     let expires_at = hold.expires_at();

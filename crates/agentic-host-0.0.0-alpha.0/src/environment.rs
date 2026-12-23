@@ -27,7 +27,6 @@ use crate::model::{ExecStart, SourceInfo, TerminalOpen};
 use crate::path::Syntax;
 use crate::spawner::{ProcessSpawner, SpawnerInfo};
 use crate::terminal::Terminal;
-use crate::unsupported;
 
 /// The words of [`EnvironmentInfo::paths`].
 pub mod paths {
@@ -329,7 +328,9 @@ pub trait Environment: Send + Sync {
     ///
     /// `UNSUPPORTED` for an environment that runs no programs, `GONE` when it cannot be reached.
     fn spawner(&self) -> Result<Object<dyn ProcessSpawner>, ProviderError> {
-        Err(unsupported("this environment runs no programs"))
+        Err(ProviderError::unsupported(
+            "this environment runs no programs",
+        ))
     }
 
     /// Starts a program there, as an exec source does.
@@ -339,7 +340,9 @@ pub trait Environment: Send + Sync {
     /// As [`crate::ExecSource::start`]; `UNSUPPORTED` when [`EnvironmentInfo::exec`] is absent.
     fn start(&self, request: ExecStart) -> Result<Object<dyn Process>, ProviderError> {
         let _ = request;
-        Err(unsupported("this environment runs no programs"))
+        Err(ProviderError::unsupported(
+            "this environment runs no programs",
+        ))
     }
 
     /// Opens the directory `path`, in the environment's own syntax, as a files source does.
@@ -349,7 +352,9 @@ pub trait Environment: Send + Sync {
     /// As [`crate::FilesSource::open_dir`]; `UNSUPPORTED` when [`EnvironmentInfo::files`] is absent.
     fn open_dir(&self, path: &str) -> Result<Object<dyn Directory>, ProviderError> {
         let _ = path;
-        Err(unsupported("this environment serves no files"))
+        Err(ProviderError::unsupported(
+            "this environment serves no files",
+        ))
     }
 
     /// Opens a terminal there, as a terminal source does.
@@ -359,7 +364,9 @@ pub trait Environment: Send + Sync {
     /// As [`crate::TerminalSource::open`]; `UNSUPPORTED` when [`EnvironmentInfo::terminal`] is absent.
     fn open_terminal(&self, request: TerminalOpen) -> Result<Object<dyn Terminal>, ProviderError> {
         let _ = request;
-        Err(unsupported("this environment opens no terminals"))
+        Err(ProviderError::unsupported(
+            "this environment opens no terminals",
+        ))
     }
 
     /// A capability the host maps to nothing, by its name. Asked only of a name the environment declared.
@@ -369,7 +376,9 @@ pub trait Environment: Send + Sync {
     /// `UNSUPPORTED` for a name it does not have, or anything the capability answers.
     fn call(&self, request: Call) -> Result<CallAnswer, ProviderError> {
         let _ = request;
-        Err(unsupported("this environment has no such capability"))
+        Err(ProviderError::unsupported(
+            "this environment has no such capability",
+        ))
     }
 }
 

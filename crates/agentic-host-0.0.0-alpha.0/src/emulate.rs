@@ -586,7 +586,7 @@ impl Directory for ShellDirectory {
 
     fn statvfs(&self, relative: &str) -> Result<VfsStat, ProviderError> {
         let _ = relative;
-        Err(crate::unsupported(
+        Err(ProviderError::unsupported(
             "this source cannot tell the space of a file system",
         ))
     }

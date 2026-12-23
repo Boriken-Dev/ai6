@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use coqui_access::guatiao::{FromValue, Schema, ToValue};
-use coqui_access_kit::Keyed;
+use coqui_access_kit::{Keyed, Sealable};
 
 /// One account and its passkeys, keyed by [`name`](PasskeyAccount::name).
 ///
@@ -36,11 +36,35 @@ pub struct PasskeyAccount {
     /// Its passkeys.
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub credentials: Vec<StoredCredential>,
+    /// Who the account belongs to, given by the host (`AccountPut::owner`). `None` for a
+    /// record made before owners existed, or by hand without one.
+    pub owner: Option<String>,
 }
 
 impl Keyed for PasskeyAccount {
     fn key(&self) -> Cow<'_, str> {
         Cow::Borrowed(&self.name)
+    }
+
+    fn account(&self) -> Option<Cow<'_, str>> {
+        Some(Cow::Borrowed(self.owner.as_deref().unwrap_or(&self.name)))
+    }
+}
+
+/// Each passkey's `key`, part `credential:<id>`, so a `DbTable` sealed for the host keeps them
+/// sealed: a public key is no secret, but sealed it cannot be swapped or its counter wound
+/// back by whoever can write the table without the sealing key.
+impl Sealable for PasskeyAccount {
+    fn secrets_mut(&mut self) -> Vec<(Cow<'_, str>, &mut String)> {
+        self.credentials
+            .iter_mut()
+            .map(|credential| {
+                (
+                    Cow::Owned(format!("credential:{}", credential.id)),
+                    &mut credential.key,
+                )
+            })
+            .collect()
     }
 }
 
@@ -50,6 +74,7 @@ impl fmt::Debug for PasskeyAccount {
             .debug_struct("PasskeyAccount")
             .field("name", &"[REDACTED]")
             .field("id", &"[REDACTED]")
+            .field("owner", &self.owner.as_ref().map(|_| "[REDACTED]"))
             .field("groups", &self.groups.len())
             .field("disabled", &self.disabled)
             .field("credentials", &self.credentials.len())
@@ -106,11 +131,24 @@ pub struct PendingRegistration {
     pub state: String,
     /// When it began, in seconds since the Unix epoch.
     pub created_unix: i64,
+    /// Who the registration is for (`AccountPut::owner`).
+    pub owner: Option<String>,
 }
 
 impl Keyed for PendingRegistration {
     fn key(&self) -> Cow<'_, str> {
         Cow::Borrowed(&self.name)
+    }
+
+    fn account(&self) -> Option<Cow<'_, str>> {
+        Some(Cow::Borrowed(self.owner.as_deref().unwrap_or(&self.name)))
+    }
+}
+
+/// The verifier's state, part `state`, which holds the registration's challenge.
+impl Sealable for PendingRegistration {
+    fn secrets_mut(&mut self) -> Vec<(Cow<'_, str>, &mut String)> {
+        vec![(Cow::Borrowed("state"), &mut self.state)]
     }
 }
 
@@ -145,6 +183,13 @@ pub struct Ceremony {
 impl Keyed for Ceremony {
     fn key(&self) -> Cow<'_, str> {
         Cow::Borrowed(&self.challenge)
+    }
+}
+
+/// The verifier's state, part `state`, which holds the sign-in's challenge.
+impl Sealable for Ceremony {
+    fn secrets_mut(&mut self) -> Vec<(Cow<'_, str>, &mut String)> {
+        vec![(Cow::Borrowed("state"), &mut self.state)]
     }
 }
 

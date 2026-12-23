@@ -20,7 +20,6 @@ use guatiao::{FromValue, Provider, Schema, Status, ToValue};
 
 use crate::model::{Delivery, SourceInfo, TerminalExit, TerminalOpen};
 use crate::terminal::{Terminal, TerminalSource};
-use crate::unsupported;
 use crate::vocab;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -300,7 +299,7 @@ impl Terminal for FakeSession {
 
     fn resize(&self, cols: u16, rows: u16) -> Result<(), ProviderError> {
         if self.console {
-            return Err(unsupported("a console has no size"));
+            return Err(ProviderError::unsupported("a console has no size"));
         }
         *lock(&self.size) = (cols, rows);
         Ok(())
@@ -308,7 +307,9 @@ impl Terminal for FakeSession {
 
     fn signal(&self, name: &str) -> Result<Delivery, ProviderError> {
         if self.console {
-            return Err(unsupported("a console has no program to signal"));
+            return Err(ProviderError::unsupported(
+                "a console has no program to signal",
+            ));
         }
         Ok(Delivery {
             delivered: matches!(name, "interrupt" | "terminate" | "hangup" | "quit" | "kill"),

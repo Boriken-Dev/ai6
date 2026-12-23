@@ -22,7 +22,7 @@ listens. The crate holds no `unsafe` (`#![forbid(unsafe_code)]`), no `static` an
 with a driver it emits `tracing` events at `debug`.
 
 The root re-exports `Database`, `DatabaseBuilder`, `TransactionBuilder`, `Transaction`, `Access`,
-`Isolation`, `Stats`, `Lease`, `Leases`, `Claims`, `Listener`, `Event`, `Notification`, `Dialect`, `Error`, `ErrorKind`, `Result`, `Location`, `TlsMode`, `Schema`,
+`Isolation`, `Stats`, `Answer`, `Lease`, `Leases`, `Claims`, `Listener`, `Event`, `Notification`, `Dialect`, `Error`, `ErrorKind`, `Result`, `Location`, `TlsMode`, `Schema`,
 `SchemaBuilder`, `Text`, `Settings`, `Row` and `Value`. The modules `location` (`redact`), `tls`
 (`postgres`), `testing` (`testing`) and `records` (`records`) are public.
 
@@ -81,11 +81,15 @@ impl Database {
     pub fn read<T, E: From<Error>>(&self, work: impl FnOnce(&mut Transaction<'_>) -> Result<T, E>) -> Result<T, E>;
     pub fn read_lone<T, E: From<Error>>(&self, work: impl FnOnce(&mut Transaction<'_>) -> Result<T, E>) -> Result<T, E>;
     pub fn read_one(&self, sql: &str, params: &[Value]) -> Result<Vec<Row>>;
+    pub fn read_statement(&self, sql: &str, params: &[Value]) -> Result<Answer>;   // one query, with its column names
     pub fn write<T, E: From<Error>>(&self, work: impl FnOnce(&mut Transaction<'_>) -> Result<T, E>) -> Result<T, E>;
     pub fn transaction(&self, access: Access) -> TransactionBuilder<'_>;   // .isolation(Isolation).run(work)
     pub fn listen(&self, channels: &[&str]) -> Result<Listener>;           // PostgreSQL; Unsupported on SQLite
     pub fn listens(&self) -> bool;                                         // whether listen and notify work: PostgreSQL
+    pub fn compact(&self) -> Result<()>;                                   // VACUUM; SQLite also empties its log
 }
+
+#[non_exhaustive] pub struct Answer { pub columns: Vec<String>, pub rows: Vec<Row> }   // Debug, Clone, PartialEq
 ```
 
 `Database` is `Send + Sync`. Its calls block the calling thread: async code calls them through
@@ -105,6 +109,17 @@ thread, waiting at most a second.
   `ROLLBACK TO SAVEPOINT` too, and for an error the client finds before sending (a wrong parameter
   count): a write cannot recover from a failed statement and commit. A read answers what `work`
   returned.
+- **`read_statement`** runs a person's own query and answers its column names with its rows (the
+  names are there when no row came back; an `AS` alias is the name). `params` are `$1`, `$2`, …, and
+  SQLite also takes `?`. It runs as `read` does, so the database refuses a change. The text is one
+  statement with at most a closing `;`, and starts as a query: `SELECT`, `WITH`, `VALUES` or
+  `EXPLAIN` (PostgreSQL also `TABLE` and `SHOW`). A second statement, any other first word
+  (`PRAGMA`, `BEGIN`, `ATTACH`, a write) and a statement that turns out to write (`WITH x AS (…)
+  DELETE …`) are `Usage`; SQLite's `pragma_…` table functions read what `PRAGMA` does.
+- **`compact`** gives back unused space. SQLite runs `VACUUM`, then `PRAGMA wal_checkpoint(TRUNCATE)`
+  so the log empties and the file shrinks, each on one connection with no transaction open;
+  PostgreSQL runs `VACUUM`. It holds the database's lock for as long as the rewrite takes
+  (`TimedOut` after `busy_timeout` on SQLite). `PermissionDenied` when read-only.
 - **`transaction(access).isolation(level).run(work)`**: `Access::{Read, Write}` and
   `Isolation::{ReadCommitted, RepeatableRead, Serializable}`; SQLite takes any isolation and stays
   serializable.
@@ -130,6 +145,7 @@ impl DatabaseBuilder {
     pub fn listen_queue(self, events: usize) -> Self;
     pub fn session_setting(self, name: impl Into<String>, value: impl Into<String>) -> Self;   // PostgreSQL only
     pub fn sqlite_pragma(self, name: impl Into<String>, value: impl Into<String>) -> Self;    // SQLite only
+    pub fn read_only(self, yes: bool) -> Self;                                 // default false
     pub fn schema(self, schema: Schema) -> Self;
     pub fn tls_roots(self, roots: tls::Roots) -> Self;                          // postgres
     pub fn tls_client_config(self, config: Arc<rustls::ClientConfig>) -> Self;  // postgres
@@ -151,6 +167,17 @@ empty or holds anything but letters, digits, `_`, `-`, `+` and `.` (`foreign_key
 `synchronous` `NORMAL`, `cache_size` `-2000`), is `Usage` from `open`, before anything runs. PostgreSQL
 ignores pragmas. The bundled SQLite is built with `foreign_keys` on, and `synchronous` is 2 (FULL). `tls_client_config` replaces the configuration the
 `sslmode` would build, for any mode but `disable`.
+
+**`read_only(true)`** (`Settings::read_only`) makes a database that can only be read. SQLite opens the
+file with `SQLITE_OPEN_READ_ONLY` and `query_only` on, never switches the journal mode, makes no file
+(a missing one fails to open) and reads the file's header, so a file or a directory that cannot be
+written is no obstacle, and a file that is not a database fails `open` as `InvalidData`; a database
+already in WAL mode needs its directory writable for the `-shm` file, or the log files present.
+PostgreSQL sets `default_transaction_read_only = on` on each connection. Any write transaction
+(`write`, `transaction(Access::Write)`, and so a `schema` given to the builder), a statement that
+writes, and `compact` are `PermissionDenied`. A `records::Store` opened on it only checks: the schema
+never opened here, or at a version below the stored one, is `SchemaLacking`; one above is
+`SchemaNewer`; what a writer would have made or changed is `SchemaLacking` too, and nothing is made.
 
 ## Transactions (`Transaction`)
 
@@ -435,11 +462,12 @@ impl Step {
     pub fn add_table(table: &str) -> Step;
     pub fn add_column(table: &str, column: &str) -> Step;   // nullable, or with a default
     pub fn add_index(table: &str, columns: &[&str]) -> Step;
+    pub fn drop_index(table: &str, columns: &[&str]) -> Step;   // drops the index an earlier version declared there (its `coqui_ix_` name); Usage at build while the table still declares one
     pub fn add_unique(table: &str, name: &str) -> Step;    // makes the unique the table declares under `name`
     pub fn add_text_index(table: &str, column: &str) -> Step;   // makes the declared index from the rows
     pub fn add_bounds_index(table: &str) -> Step;
     pub fn add_hash_index(table: &str, column: &str) -> Step;
-    pub fn replacing(self, names: &[&str]) -> Step;   // what such a step takes over or drops: indexes, tables, views, triggers, columns
+    pub fn replacing(self, names: &[&str]) -> Step;   // what an add_index, add_unique or declared-index step takes over or drops: indexes, tables, views, triggers, columns
     pub fn copy<T>(from: &Table<T>, into: &str,
                    convert: impl Fn(guatiao::Value) -> Result<guatiao::Value, guatiao::MapError> + Send + Sync + 'static) -> Step;
     pub fn dropping(self, names: &[&str]) -> Step;   // a copy's leave to drop what was made outside the store
@@ -452,6 +480,8 @@ impl Filter {
     pub fn in_list<V: Into<Value>>(column: &str, values: impl IntoIterator<Item = V>) -> Filter;
     pub fn is_null(column: &str) -> Filter;  pub fn not_null(column: &str) -> Filter;
     pub fn prefix(column: &str, prefix: &str) -> Filter;           // text, case kept
+    pub fn contains(column: &str, needle: &str) -> Filter;         // text, case kept, literal; empty = every row with a value
+    pub fn suffix(column: &str, suffix: &str) -> Filter;           // text, case kept, literal; empty = every row with a value
     pub fn in_query(column: &str, query: Query) -> Filter;         // column IN (query), read by the database
     pub fn tuple_in_query(columns: &[&str], query: Query) -> Filter;   // (a, b) IN (query)
     pub fn past(order: &Order, cursor: &[Value]) -> Filter;        // keyset: strictly after the cursor in `order`
@@ -472,6 +502,7 @@ impl Expr {
     pub fn floor(self) -> Expr;  pub fn least(self, other: Expr) -> Expr;  pub fn byte_length(self) -> Expr;
     pub fn named(self, name: &str) -> Expr;   // its name in Query::select, an order and group_by
     pub fn count() -> Expr;  pub fn count_distinct(of: Expr) -> Expr;   // aggregates: select, having, a grouped order
+    pub fn count_values(of: Expr) -> Expr;   // rows where `of` is not empty; where count() is
     pub fn min(of: Expr) -> Expr;  pub fn max(of: Expr) -> Expr;  pub fn avg(of: Expr) -> Expr;  pub fn sum(of: Expr) -> Expr;
     pub fn running_sum(column: &str, order: &Order) -> Expr;   // select and having of a query not grouped
     pub fn eq(self, other: Expr) -> Filter;   // also ne, lt, le, gt, ge: a Filter comparing two expressions
@@ -545,7 +576,7 @@ impl<'a> RecordTx<'a> {   // Debug
 }
 #[non_exhaustive] pub struct Stored<T> { pub key: Vec<Value>, pub revision: i64, pub row: T }   // Debug, Clone, PartialEq
 pub trait Cell {}    // sealed: i64, f64, bool, String, Vec<u8>, guatiao Timestamp, Value, Option<C: Cell>
-pub trait Cells {}   // sealed: a tuple of 1 to 12 cells
+pub trait Cells {}   // sealed: a tuple of 1 to 12 cells, or Vec<Value>: one Value per column of the query, any width
 #[non_exhaustive] pub struct Assigned { pub key: i64, pub revision: i64 }   // Debug, Clone, Copy, PartialEq, Eq
 ```
 
@@ -782,7 +813,9 @@ SQLite admits one writer at a time and never deadlocks.
 
 Filters and orders name the table's columns or `REVISION` and are checked before anything is sent
 (`Usage`): an unknown column, a value of another kind, `Null` as a value, a nested column anywhere
-but `is_null`, `prefix` on a column that is not text. `Bool` compares as 0 and 1; `Real` takes an
+but `is_null`, `prefix`, `contains` or `suffix` on a column that is not text. `contains` and `suffix`
+are literal (no `%` or `_` wildcard) and keep case, like `prefix`; an empty needle matches every row
+whose column is not empty. `Bool` compares as 0 and 1; `Real` takes an
 `Int` too. An instant takes a guatiao `Timestamp` or RFC 3339 text, as above. An empty `in_list`
 matches nothing. `ne` and the comparisons skip empty columns; `not` answers every row its filter
 does not, so `Filter::eq("c", 1).not()` keeps the rows whose `c` is empty (`(f) IS NOT TRUE`);
@@ -832,7 +865,7 @@ in `filter`, inside another, or in a query's order that is not grouped. With agg
 `group_by`, every row is one group, answered once even over no row. `having` filters the groups. Its
 order names what it answers, grouping names or aggregates, and adds the grouping names it leaves out
 (ascending), so ties sort alike on both stores; with no order it is by the grouping. Aggregates:
-`count()` and `count_distinct(e)` are integers, never empty; `min`/`max` take any kind but a boolean,
+`count()`, `count_distinct(e)` and `count_values(e)` (rows where `e` is not empty) are integers, never empty; `min`/`max` take any kind but a boolean,
 text and bytes by their bytes, an instant to the nanosecond (a `TimeSpec`'s seconds and nanoseconds
 compared together; a native `Timestamp`'s microseconds); `avg` is a number of numbers (an instant is
 `Usage`; of numbers that are not integers the stores may differ in the last bit); `sum` is an
@@ -1089,7 +1122,8 @@ adoption too. Every other name is dropped (an index, a table, an FTS5 or R*Tree 
 shadow tables, a view, a trigger, then a column of the step's table such as a generated one), its
 `objects` digest forgotten, and the declared index is built from the rows. A table a record
 schema owns is refused (`Usage`); a name starting with `coqui_db_`, a declared table's or unique's,
-or `replacing` on another step is `Usage` at `build`. SQLite never adopts: it drops and builds.
+or `replacing` on a step that makes no index is `Usage` at `build`. On `add_index` and `add_unique`
+it drops the named objects before the index or constraint is made. SQLite never adopts: it drops and builds.
 The step runs in the migration's transaction, so on PostgreSQL the table stays under ACCESS
 EXCLUSIVE (a dropped column, the index build) until it commits: readers and writers of it wait out
 the build, which grows with its rows.
@@ -1163,6 +1197,7 @@ Limits:
     pub listen_queue: usize,                     // 1024: events a listener queues before it says Lagged
     pub session_settings: BTreeMap<String, String>,   // PostgreSQL only
     pub sqlite_pragmas: BTreeMap<String, String>,     // SQLite only
+    pub read_only: bool,                              // false: see `read_only`
 }
 impl Settings { pub fn non_defaults(&self) -> Vec<NonDefault>; }
 ```
@@ -1191,6 +1226,11 @@ impl From<Error> for std::io::Error   // AlreadyExists, TimedOut, PermissionDeni
                                       // InvalidData (twice), ResourceBusy, Other (twice), in
                                       // ErrorKind order
 ```
+
+SQLite's own codes map as follows: a unique or key constraint is `Conflict`, busy and locked
+`TimedOut`, `SQLITE_READONLY` (and PostgreSQL's read-only transaction) `PermissionDenied`, a file that
+is not a database or is damaged (`SQLITE_NOTADB`, `SQLITE_CORRUPT`) `InvalidData`, and a second
+statement where one was asked `Usage`.
 
 `Unreachable` is a server that cannot be reached for now (refused, unresolvable name, starting, full):
 trying again may work. A malformed port, an unknown `sslmode`, a missing `sslrootcert` file, a bad
@@ -1294,6 +1334,8 @@ user may create schemas) and `COQUI_SQL_TEST_POSTGRES_TLS_URL` (a TLS-only serve
   instant per transaction, the clock at its first read: a `ttl` counts from it, not from the
   commit.
 - `session_setting` is PostgreSQL's and `sqlite_pragma` is SQLite's: each is ignored by the other.
+- A read-only database refuses a `Schema` given to the builder (`PermissionDenied`): open it without
+  one, or open a `records::Store` on it, which only checks.
 - A PostgreSQL parameter of type `box`, `jsonb`, `timestamptz` or `float4` needs a cast in the SQL
   (`$1::text::jsonb`); see Values.
 - `Claims::renew` revives a lapsed claim nobody took; ask `holds` when that matters.

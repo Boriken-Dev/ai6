@@ -14,7 +14,7 @@ use serde::de::{self, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visit
 use serde::ser::{SerializeMap, SerializeSeq, Serializer};
 
 use super::{Stamp, read_bounded, stamp, write_private};
-use crate::table::{Keyed, Revision, Snapshot, SourceError, Table, Update};
+use crate::table::{Keyed, Mutate, Revision, Snapshot, SourceError, Table, Update};
 
 /// The most a table file may hold unless [`FileTable::max_bytes`] says otherwise: 1 MiB.
 pub const DEFAULT_MAX_BYTES: usize = 1024 * 1024;
@@ -298,6 +298,35 @@ where
             None => records.push(record),
         }
         self.write(&mut state, &records)
+    }
+
+    fn mutate(&self, make: &mut Mutate<'_, T>) -> Result<(), SourceError> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let _lock = self.lock()?;
+        let mut records = self.read(&mut state)?;
+        let change = make(&records)?;
+        if change.is_empty() {
+            return Ok(());
+        }
+        let mut changed = false;
+        if !change.remove.is_empty() {
+            let before = records.len();
+            records.retain(|record| !change.remove.iter().any(|key| key == record.key().as_ref()));
+            if records.len() < before {
+                changed = true;
+            }
+        }
+        for record in change.put {
+            match records.iter().position(|had| had.key() == record.key()) {
+                Some(at) => records[at] = record,
+                None => records.push(record),
+            }
+            changed = true;
+        }
+        if changed {
+            self.write(&mut state, &records)?;
+        }
+        Ok(())
     }
 
     fn remove(&self, key: &str) -> Result<bool, SourceError> {

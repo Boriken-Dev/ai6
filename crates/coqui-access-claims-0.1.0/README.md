@@ -12,6 +12,13 @@ the DER itself. The TLS provider (`coqui-access-mtls`) and the one behind a reve
 forwards the certificate (`coqui-access-proxy`) both build them here, so a matcher sees the
 same names whichever way the certificate arrived.
 
+`forwarded` reads the other half of a proxied request: which peers' headers are believed, the
+client's address (the first hop from the right that is no trusted proxy), and the certificate chain
+a proxy forwards, in the encodings nginx, AWS ALB, Traefik, HAProxy and Envoy write it.
+
+**The front proxy must verify the client certificate and must strip these headers from what a client
+sends.** A trusted peer vouches for what it forwards; no CA is checked here. TLS at the proxy proves only that the client holds the key: unless the proxy checks the certificate against an authority (`certificate_verified`, carried as `Presented::verified`), the certificate is good for a pinned fingerprint only, never for a match by name.
+
 ## Installation
 
 ```bash
@@ -25,6 +32,28 @@ let der: Vec<u8> = Vec::new(); // a DER certificate
 assert!(coqui_access_claims::of_certificate(&der).is_none());
 ```
 
+A server with its own HTTP stack:
+
+```rust
+use coqui_access_claims::forwarded::{Forwarded, PeerTrust, Proxies, ProxyTrust};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut trust = ProxyTrust::default();
+    trust.trusted = vec!["10.0.0.0/24".to_owned()];
+    trust.certificate_header = Some("x-client-cert".to_owned());
+    let proxies = Proxies::new(&trust, &[])?;
+
+    // The socket's peer address and the request's headers, as the stack hands them over.
+    let caller = proxies.read(
+        PeerTrust::Address("10.0.0.7".parse()?),
+        &[("X-Forwarded-For", b"203.0.113.9")],
+    );
+    assert_eq!(caller.address, Some("203.0.113.9".parse()?));
+    assert_eq!(caller.certificate, Forwarded::Absent);
+    Ok(())
+}
+```
+
 ## API overview
 
 | Item | Purpose |
@@ -32,6 +61,9 @@ assert!(coqui_access_claims::of_certificate(&der).is_none());
 | `of_certificate(der)` | The `Claims` of a leaf certificate; `None` when it does not parse. |
 | `public_key_hash(der)` | `sha256:<hex>` of the SubjectPublicKeyInfo. |
 | `public_key_info_hash(info)` | The same for a DER `SubjectPublicKeyInfo`. |
+| `forwarded::ProxyTrust`, `Proxies`, `TrustError` | Which proxies are believed (`new` checks and says why not, `read` reads a request's headers, `forwards_certificates` says whether a certificate can arrive). |
+| `forwarded::Caller`, `Forwarded`, `Presented`, `PeerTrust` | The answer: address, certificate chain (`Absent`, `Unreadable` or a certificate), subject, `believed`. |
+| `forwarded::CertificateEncoding` | `auto` (default), `pem-url`, `der-base64`, `xfcc`. |
 
 ## Development
 

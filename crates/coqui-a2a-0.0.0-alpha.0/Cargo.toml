@@ -1,4 +1,4 @@
-# coqui-a2a/crates/coqui-a2a at a36f94680fd325d91fc8ea4f9fc91ed8b5d2aecf, with what it inherits written out.
+# coqui-a2a/crates/coqui-a2a at 2262e20c3252738ee4377e0a3083cf1a17c79381, with what it inherits written out.
 bin = [{ name = "coqui-a2a", path = "src/main.rs", required-features = ["cli"] }]
 [package]
 name = "coqui-a2a"
@@ -27,7 +27,7 @@ cli = ["loopback", "cabuya/sealed", "dep:agentic-peer", "dep:clap", "dep:coqui-p
 serde_json = "1"
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "040660e08d0f0971dda51492e5eedbe00639aa13"
+rev = "3e8792993f51f89349d2a45014edf9c6a9dc209b"
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
 rev = "0474d3d1942c94d53f4ebf80f074faf66cb61c12"
@@ -73,7 +73,7 @@ features = ["derive", "env"]
 optional = true
 [dependencies.agentic-peer]
 git = "https://github.com/Boriken-Dev/agentic-peer"
-rev = "685baf49b58360f66c2b5a9aacb2586b4c7237d8"
+rev = "28daf57533485fdd70e8893f335e601896887882"
 optional = true
 [dependencies.coqui-peer-webcrypto]
 git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto"
@@ -103,7 +103,7 @@ proptest = "1"
 url = "2.5"
 [dev-dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "040660e08d0f0971dda51492e5eedbe00639aa13"
+rev = "3e8792993f51f89349d2a45014edf9c6a9dc209b"
 features = ["sealed", "forward"]
 [dev-dependencies.coqui-acp]
 git = "https://github.com/Boriken-Dev/coqui-acp"

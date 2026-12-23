@@ -31,7 +31,7 @@ use crate::stdio::accounts::{
     AcceptDef, Credential, Endpoint, HarnessDef, KindDef, Setting, SlotDef,
 };
 use crate::stdio::login::{self, Ctx};
-use crate::stdio::{StdioAccountSettings, StdioDef, StdioSettings};
+use crate::stdio::{ModelFlag, ModelSelection, StdioAccountSettings, StdioDef, StdioSettings};
 
 /// The kind of a login made by `grok login`, kept in `auth.json`.
 pub const LOGIN: &str = "grok-login";
@@ -303,6 +303,8 @@ fn signed_in(environment: &Environment, _wait: Duration) -> SignedInCheck {
 pub static STDIO: StdioDef = StdioDef {
     accounts: &DEF,
     signed_in,
+    // `grok agent -m MODEL stdio`: the option belongs to `agent`, which `stdio` follows.
+    model: Some(ModelSelection::Flag(ModelFlag { at: 1, flag: "-m" })),
     accounts_description: "Signs in to Grok, renews and watches its logins, and says its accounts report no plan usage.",
     logins,
     sign_in: Some(sign_in),
@@ -433,10 +435,6 @@ impl Seen {
     }
 }
 
-fn internal(why: &str) -> ProviderError {
-    ProviderError::new(Status::GUATIAO_ERR_INTERNAL, why)
-}
-
 fn code_text(exit: &Exit) -> alloc::string::String {
     exit.code.map_or_else(
         || "was ended".to_string(),
@@ -466,14 +464,14 @@ fn browser_or_device(
     let mut seen = Seen::default();
     let exit = child.run(ctx, |line| seen.line(ctx, line, device))?;
     if exit.code != Some(0) {
-        return Err(internal(&alloc::format!(
+        return Err(ProviderError::internal(&alloc::format!(
             "`grok login` {}",
             code_text(&exit)
         )));
     }
     let text = ctx
         .read_settled(AUTH_FILE)
-        .map_err(|_| internal("`grok login` wrote no login file"))?;
+        .map_err(|_| ProviderError::internal("`grok login` wrote no login file"))?;
     let checked = check(ctx, program, dir)?;
     // `grok models` may have renewed the login: the newer copy is the one to keep.
     let text = ctx.read_settled(AUTH_FILE).unwrap_or(text);

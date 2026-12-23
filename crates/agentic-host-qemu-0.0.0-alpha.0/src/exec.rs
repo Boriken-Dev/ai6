@@ -19,7 +19,7 @@ use agentic_host::guatiao::Status;
 use agentic_host::guatiao::library::{Object, ProviderError};
 use agentic_host::model::{Delivery, ExecStart, SourceInfo, TerminalExit};
 use agentic_host::vocab::exec;
-use agentic_host::{ExecSource, Process, unavailable, unsupported};
+use agentic_host::{ExecSource, Process, unavailable};
 use agentic_host_child::posix::{Invocation, refuse};
 use data_encoding::BASE64;
 use serde_json::{Value, json};
@@ -463,7 +463,7 @@ impl Process for QProcess {
 
     fn write(&self, data: &[u8]) -> Result<u64, ProviderError> {
         if !self.deferred_input {
-            return Err(unsupported(
+            return Err(ProviderError::unsupported(
                 "the guest agent takes a program's input only when it starts",
             ));
         }

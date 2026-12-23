@@ -83,7 +83,7 @@ impl TryFrom<KeysConfig> for KeysProvider {
         if let KeyHash::Argon2id(costs) = config.key_hash {
             Argon2Params::new(costs.memory_kib(), costs.iterations(), costs.parallelism())
                 .map_err(|_| {
-                    coqui_access::error::bad_value("key_hash: the argon2id costs are out of range")
+                    ProviderError::bad_value("key_hash: the argon2id costs are out of range")
                 })?;
         }
         let table: Arc<dyn Table<KeyRecord>> = match &config.source {

@@ -41,13 +41,18 @@ use guatiao_builder::Described;
 use coqui_access::guatiao::Provider;
 use coqui_access::guatiao::library::ProviderError;
 use coqui_access::{
-    Factor, Limit, Offer, SignInContext, SignInDecision, SignInPolicy, Subject, clients, error,
-    methods, purposes,
+    Factor, Limit, Offer, SignInContext, SignInDecision, SignInPolicy, Subject, clients, methods,
+    purposes,
 };
 use coqui_net_acl::IpNet;
 
+mod enrolment;
+mod offered;
 #[cfg(feature = "test-support")]
 pub mod vectors;
+
+pub use enrolment::{Enrolment, enrolment, unreadable};
+pub use offered::{Offered, Refusal, Setup};
 
 /// Bounds on a rule set, each a [`Limit`] the caller can change or lift ([`Limit::UNBOUNDED`]).
 ///
@@ -368,7 +373,7 @@ impl core::error::Error for SignInRulesError {}
 /// A rule set refused while building the provider is a bad configuration value.
 impl From<SignInRulesError> for ProviderError {
     fn from(error: SignInRulesError) -> Self {
-        error::bad_value(&error.0)
+        ProviderError::bad_value(&error.0)
     }
 }
 

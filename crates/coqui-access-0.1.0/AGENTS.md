@@ -90,15 +90,15 @@ fields. Unknown keys are skipped when reading.
 | Model | Fields (required first) |
 | --- | --- |
 | `Attempt` | `name?`, `secret?`, `headers: Vec<(String, String)>`, `peer?`, `secure?`, `certificate?`, `certificates?: Vec<Bytes>` (DER, leaf first), `method?` (the `methods` word the credential is presented as; `None` is the provider's default), `challenge?` (what a `Challenger` issued for this sign-in; `Debug` shows presence only) |
-| `Lookup` | `by`, `value`, `claims?` — `by` is `id`, `name`, `email`, `filter` (an LDAP filter) or `claims` (the authenticator names no account; a matcher decides from `claims`); a provider may add more |
+| `Lookup` | `by`, `value`, `claims?`, `owner?` (whose the right credential is, on `Verdict::Valid`) — `by` is `id`, `name`, `email`, `filter` (an LDAP filter) or `claims` (the authenticator names no account; a matcher decides from `claims`); a provider may add more |
 | `Claims` | `values: BTreeMap<String, Vec<String>>` (empty is not written), `certificate?: Bytes` (the leaf as DER); `get(name) -> &[String]`; `Debug` shows counts |
 | `Verdict` | enum tagged by `kind`: `Unknown`, `Invalid`, `Valid(Lookup)` |
-| `Person` | `id`, `name`, `groups`, `attributes: BTreeMap<String, Value>`, `display_name?`, `email?` |
+| `Person` | `id`, `name`, `groups`, `attributes: BTreeMap<String, Value>`, `display_name?`, `email?`, `owner?` (who this is, never given to somebody else) |
 | `AuthorizationRequest` | `person`, `action`, `resource`, `ancestors: Vec<String>` (the resources `resource` sits under, nearest first; empty by default and then not written) |
 | `AuthorizationDecision` | `allowed`, `limits: BTreeMap<String, Value>` |
 | `Description` | `name?`, `takes?` (one of `takes::PASSWORD`, `KEY`, `REQUEST`, `OTP`, `PASSKEY`, `NEGOTIATE`) |
-| `AccountInfo` | `id`, `name`, `groups`, `disabled?`, `made_unix?`, `expires_unix?`, `reset?` (an administrator reset the account; only the one-time code provider keeps it), `unlocked_unix?` (when an administrator last cleared its failure counts), `credentials?: Vec<CredentialInfo>` (an account that holds several, a passkey's) |
-| `AccountPut` | `name`, `secret?`, `groups?`, `disabled?`, `expires_unix?`, `display_name?` (the label an enrolment shows; providers keeping none ignore it), `reset` (bool, default false, not written when false: an administrator's reset, the provider takes the account's factor away and keeps a mark; a provider with none refuses it as unsupported), `unlock` (bool, same: clears the failure count and any delay and notes when; refused as unsupported by a provider that counts no failures), `proved_current` (bool, default false, not written when false: the caller checked the account's current secret in this request; the one-time code provider refuses a rotation without it, the others ignore it) |
+| `AccountInfo` | `id`, `name`, `groups`, `disabled?`, `made_unix?`, `expires_unix?`, `reset?` (an administrator reset the account; only the one-time code provider keeps it), `unlocked_unix?` (when an administrator last cleared its failure counts), `credentials?: Vec<CredentialInfo>` (an account that holds several, a passkey's), `unreadable?` (`Some(true)`: held and cannot be read, its record sealed under a key no longer given, say; `name` is the key it is kept under (the `AccountPut::name` it was put with) and `id` is it too, nothing else known; not written when absent. **A host treats it as enrolled and refused** (`coqui_access_signin::enrolment` asks for it): it holds a factor, so the step it is for is not skipped and no new one is set up in its place, and every try at it is "could not find out"; an administrator removes it, resets it where the provider can, or gives the key back. `AccountInfo::unreadable_at(key)`, `is_unreadable()`), `owner?` (whose the record is) |
+| `AccountPut` | `name`, `secret?`, `groups?`, `disabled?`, `expires_unix?`, `display_name?` (the label an enrolment shows; providers keeping none ignore it), `reset` (bool, default false, not written when false: an administrator's reset, the provider takes the account's factor away and keeps a mark; a provider with none refuses it as unsupported), `unlock` (bool, same: clears the failure count and any delay and notes when; refused as unsupported by a provider that counts no failures), `proved_current` (bool, default false, not written when false: the caller checked the account's current secret in this request; the one-time code provider refuses a rotation without it, the others ignore it), `intent?: PutIntent` (`create` or `change`; absent is either: `create` of a held name is `error::taken()` and changes nothing, `change` of a missing one `NOT_FOUND` and makes nothing; a provider that cannot tell refuses an intent as unsupported, never ignores it), `owner?` (whose the account is; providers keeping none refuse it as unsupported), `only` (bool, default false, not written when false: enrols in place of every credential they hold, in one write; providers keeping no owner refuse it as unsupported), `claim` (bool, default false, not written when false: writes `owner` into a record that names none, and nothing else; providers keeping no owner refuse it as unsupported) |
 | `ChallengeRequest` | `method?` (`None` is the provider's own), `name?` (the account an earlier step named; `None` asks for any, a usernameless sign-in), `peer?` (so a provider can bound what one source holds); `Debug` shows the method only |
 | `Challenge` | `challenge` (the key the consumer keeps and returns in `Attempt::challenge`; base64url for a passkey), `options` (the method's wire text, for a passkey the JSON for `navigator.credentials.get`, passed on unread), `expires_unix`; `Debug` shows the expiry only |
 | `CredentialInfo` | `id`, `label?`, `made_unix?`, `used_unix?`, `synced?`, `disabled?`; `Debug` hides the id and label |
@@ -200,11 +200,15 @@ impl From<u32> for Limit; impl From<Option<u32>> for Limit;
 
 ## Errors (`coqui_access::error`)
 
-`bad_value`, `not_found`, `unsupported`, `internal`: each `fn(&str) -> ProviderError` with the
-matching Guatiao status. Messages never hold credentials. `busy() -> ProviderError` is what a provider answers when it will not take another pending ceremony from a source (`bad_value` with the message `BUSY`; `is_busy(&ProviderError) -> bool`). `ambiguous() -> ProviderError` is what a
+The statuses are guatiao's own: `ProviderError::internal`, `::unsupported`, `::not_found` and `::bad_value`.
+Messages never hold credentials. `busy() -> ProviderError` is what a provider answers when it will not take another pending ceremony from a source (`bad_value` with the message `BUSY`; `is_busy(&ProviderError) -> bool`). `ambiguous() -> ProviderError` is what a
 directory answers when one lookup finds more than one account (`bad_value` with the message
 `AMBIGUOUS`); `is_ambiguous(&ProviderError) -> bool` tells it from any other refusal, and a matcher
-refuses the sign-in on it.
+refuses the sign-in on it. `taken() -> ProviderError` is what a provider answers for `PutIntent::Create` of a name it
+holds (`bad_value` with the message `TAKEN`, "the name is taken"; `is_taken(&ProviderError) -> bool`).
+`others() -> ProviderError` (`bad_value`, `OTHERS`, `is_others`), `full() -> ProviderError` (`bad_value`, `FULL`, `is_full`),
+`disabled() -> ProviderError` (`bad_value`, `DISABLED`, `is_disabled`), `unowned() -> ProviderError` (`bad_value`, `UNOWNED`, `is_unowned`),
+and `unreadable() -> ProviderError` (`internal`, `UNREADABLE`, `is_unreadable`) are the ownership and record-state refusals a host can tell apart.
 
 ## Gotchas
 

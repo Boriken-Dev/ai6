@@ -8,12 +8,12 @@ source at <https://github.com/Boriken-Dev/coqui-access>.
 | Feature | Adds | Default |
 | --- | --- | --- |
 | `file` | module `file`: `FileTable`, `Codec`, `Source`, private writes; `serde` and `guatiao-serde` with no format feature | no |
+| `db` | module `db`: `AccessTables`, `DbTable`, `TableNames`, `Removed`; `coqui-db` with `records` and `databases` (SQLite, bundled, and PostgreSQL) | no |
 | `cache` | module `cache`: `Cached`, `CacheOptions`, `CacheSetting`; `moka` (`sync` only) | no |
 
-MSRV Rust 1.89. A default build depends on `coqui-access` (for guatiao), `coqui-builder`, `argon2`, `data-encoding`,
-`getrandom`, `sha2` and `subtle`. No feature adds a format crate: a caller supplies its own codec. No
-`unsafe` code. Public modules: `table`, `hash`, `secret`, `file` (feature `file`); the main
-items of the first three are re-exported at the root. Table errors are `SourceError`; codecs
+MSRV Rust 1.89. A default build depends on `coqui-access` (for guatiao), `coqui-builder`, `aes-gcm`, `argon2`, `data-encoding`,
+`getrandom`, `hkdf`, `hmac`, `sha2`, `subtle` and `zeroize`. No feature adds a format crate: a caller supplies its own codec. No
+`unsafe` code. Public modules: `table`, `hash`, `secret`, `seal`, `throttle`, `flow`, `session`, `cookie`, `file` (feature `file`); the main items of the first three, `seal` and `throttle` are re-exported at the root. Table errors are `SourceError`; codecs
 answer `CodecError`; helpers elsewhere return plain `String`s. None contains file contents or
 secrets.
 
@@ -26,6 +26,9 @@ pub fn identifier() -> Result<String, String>;
 pub fn hash(secret: &str, domain: Option<&str>) -> String;
 pub fn same(a: &str, b: &str) -> bool;
 pub fn is_hash(value: &str) -> bool;
+pub const MAC_BYTES: usize = 32;
+pub fn mac(key: &[u8], domain: &str, parts: &[&[u8]]) -> [u8; MAC_BYTES];
+pub fn verify_mac(key: &[u8], domain: &str, parts: &[&[u8]], given: &[u8]) -> bool;
 ```
 
 - `generate` returns `prefix` plus 32 random bytes as 43 base64url characters. Errors only
@@ -36,6 +39,39 @@ pub fn is_hash(value: &str) -> bool;
   for another.
 - `same` compares in time independent of where the strings differ. `is_hash` checks the
   64-lowercase-hex shape.
+- `mac` is HMAC-SHA256 (RustCrypto `hmac`) under `key` of `domain`, a zero byte, then each part as
+  its `u64` big-endian length and its bytes, so `["ab","c"]` and `["a","bc"]` differ and a tag
+  made for one domain is not another's. Any key length. `verify_mac` recomputes and compares in
+  constant time (`verify_slice`); a tag of another length is `false`.
+
+## Sealed secrets (`coqui_access_kit::seal`; `Sealer`, `Sealable`, `SealError` at the root)
+
+```rust
+pub const PREFIX: &str = "aes256gcm1:";  pub const LEAST_KEY_BYTES: usize = 32;
+pub struct Sealer;                       // Debug: how many keys, never one
+impl Sealer {
+    pub fn new(keys: &[&[u8]]) -> Result<Self, SealError>;   // the first seals, every one opens; none: seals and opens nothing
+    pub fn derived_as(self, domain: &str) -> Self;            // the keys derived again under the domain too
+    pub fn is_ready(&self) -> bool;                           // holds a key
+    pub fn seal(&self, context: &str, plain: &str) -> Result<String, SealError>;
+    pub fn open(&self, context: &str, sealed: &str) -> Result<String, SealError>;
+    pub fn seal_record<T: Sealable>(&self, kind: &str, record: &mut T) -> Result<(), SealError>;   // each part in place
+    pub fn open_record<T: Sealable>(&self, kind: &str, record: &mut T) -> Result<(), SealError>;
+}
+pub fn context(kind: &str, key: &str, part: &str) -> Result<String, SealError>;   // "kind\0key\0part"; a NUL in one is Failed
+pub enum SealError { NoKey, WeakKey { least: usize }, Unreadable, Failed }        // non_exhaustive, Error
+pub trait Sealable: Keyed { fn secrets_mut(&mut self) -> Vec<(Cow<'_, str>, &mut String)>; }   // part name, secret
+```
+
+- AES-256-GCM (RustCrypto `aes-gcm`) under a key HKDF-SHA256 derives from each key given, with the kit's own salt
+  (`derived_as` appends a NUL and the domain to it, so two hosts given one key do not open each other's secrets), a fresh
+  12-byte random nonce per seal and the context as associated data. The text is `aes256gcm1:` then base64url (no padding)
+  of nonce, cipher text and tag. A secret moved to another kind, key or part does not open (`Unreadable`).
+- A key under 32 bytes is `WeakKey { least: 32 }`. Changing a key: put the new one first and keep the old ones until every
+  record was written again; `open` tries each. `Sealer::new(&[])` holds no key: `seal` and `open` are `NoKey`, so a table
+  sealed with it refuses its reads and writes instead of keeping a secret in the clear.
+- Keys as given and as derived are zeroed on drop (`zeroize`, and `aes-gcm`'s `zeroize` feature); a plain text a failed
+  open decoded is zeroed; a secret `seal_record` replaced is zeroed. No key reaches a `Debug`, a message or a panic.
 
 ## Picking an account (`coqui_access_kit::pick`)
 
@@ -153,6 +189,8 @@ pub struct AuthorizedFile;   // AuthorizedFile::new(path_template) -> Result<Sel
   the thread stays stuck until the file system answers; one read waits per account (a hung home stops that account only), at most `max_waiting` (8) in all per
   reader, before further reads are refused unseen; the place is given back by a drop guard, even on a panic. A directory above the file swapped by its owner
   between the walk and the open is the gap no portable call closes.
+- `TablePins` answers `Err` (could not find out), never `Absent`, for a person who holds none of the pins read while a pin
+  of theirs cannot be read (its key, the name, a newline and the pin, names them). Another person's unreadable pin is nothing to it.
 - `MtlsAccounts` implements `PinSource` over its own records (`coqui-access-mtls`).
 
 ## Record limits (`coqui_access_kit::record`; `RecordLimits` re-exported at the root)
@@ -202,7 +240,8 @@ impl<T: Accounts + ?Sized> Accounts for Cached<T>;      // delegates; put/remove
 ```
 
 - A found person and a grant are kept `ttl`; "not found" (`None`) and a denial
-  `negative_ttl`; errors never. At most `max_entries` of each kind. Not an `Authenticator`:
+  `negative_ttl`; errors never. A record the provider cannot read is an error there, so it is never kept as
+  "not found"; `accounts` is not cached and lists it as the provider does. At most `max_entries` of each kind. Not an `Authenticator`:
   a credential is always checked at the source.
 - Revocation window: after a change at the source, a removed account or a withdrawn
   permission can still pass a cached lookup or decision for up to `ttl`, and a new one can be
@@ -272,24 +311,41 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String>;
 ## Tables (`coqui_access_kit::table`)
 
 ```rust
-pub enum SourceError { ReadOnly, Invalid(String), Unavailable(String) }   // non_exhaustive, Error
+pub enum SourceError { ReadOnly, Invalid(String), Unavailable(String), Taken, Others, Full, Disabled, Unowned, Missing, Unreadable }   // non_exhaustive, Error
 impl SourceError {
     pub fn invalid(reason: impl Into<String>) -> Self; pub fn unavailable(reason: impl Into<String>) -> Self;
-    pub fn reading(&self, table: &str) -> ProviderError;   // always GUATIAO_ERR_INTERNAL, "<table>: <reason>"
-    pub fn writing(&self, table: &str) -> ProviderError;   // ReadOnly UNSUPPORTED, Invalid BAD_VALUE, else INTERNAL
+    pub fn reading(&self, table: &str) -> ProviderError;   // always GUATIAO_ERR_INTERNAL; Unreadable maps to error::unreadable(), else "<table>: <reason>"
+    pub fn writing(&self, table: &str) -> ProviderError;   // ReadOnly UNSUPPORTED, Invalid BAD_VALUE, Taken/Others/Full/Disabled/Unowned/Unreadable map to coqui_access::error::*,
+                                                           // Missing NOT_FOUND, Unavailable INTERNAL
 }
+pub struct TableChange<T> { pub remove: Vec<String>, pub put: Vec<T> }   // none(), is_empty(), remove_one(), put_one(), replace_with()
+pub type Mutate<'a, T> = dyn FnMut(&[T]) -> Result<TableChange<T>, SourceError> + 'a;
 pub struct Revision;                    // Copy, Eq, Ord, Default; Revision::new(u64), .get()
-pub trait Keyed { fn key(&self) -> Cow<'_, str>; }   // borrowed when held as text, owned when written from a value
-pub struct Snapshot<T> { pub revision: Revision, pub records: Vec<T> }     // non_exhaustive; Snapshot::new
+pub trait Keyed { fn key(&self) -> Cow<'_, str>;    // borrowed when held as text, owned when written from a value
+                 fn account(&self) -> Option<Cow<'_, str>>; }   // whose it is; default Some(key), None for nobody's
+pub struct Snapshot<T> { pub revision: Revision, pub records: Vec<T>, pub unreadable: Vec<String> }   // non_exhaustive; Snapshot::new (none unreadable)
+pub struct Records<'a, T>;              // Copy, Debug: what one read sees
+impl<'a, T: Keyed> Records<'a, T> {
+    pub fn new(readable: &'a [T], unreadable: &'a [String]) -> Self;
+    pub fn readable(&self) -> &'a [T];                    // the records read: finding nothing here is not nobody
+    pub fn unreadable(&self) -> &'a [String];             // the keys of those held and not read
+    pub fn key(&self, key: &str) -> Result<Option<&'a T>, SourceError>;   // Unreadable when that key is
+    pub fn find(&self, which: impl FnMut(&T) -> bool) -> Result<Option<&'a T>, SourceError>;   // none read is it and some unread: Unreadable
+}
 pub trait Table<T>: Send + Sync {
     fn load(&self) -> Result<Snapshot<T>, SourceError>;
     fn changes_since(&self, since: Revision) -> Result<Option<Snapshot<T>>, SourceError>;  // default: load + compare
     fn put(&self, record: T) -> Result<(), SourceError>;        // default Err(ReadOnly); same key replaces
+    fn put_new(&self, record: T) -> Result<(), SourceError> where T: Keyed;   // Taken when the key is held; default: update_one
     fn remove(&self, key: &str) -> Result<bool, SourceError>;   // default Err(ReadOnly); true when it was there
     fn update(&self, make: &mut Update<'_, T>) -> Result<(), SourceError>;   // default: load, make, put
+    fn mutate(&self, make: &mut Mutate<'_, T>) -> Result<(), SourceError>;   // default: load, make, remove each, put each; atomic in MemoryTable, FileTable and DbTable
     fn get(&self, key: &str) -> Result<Option<T>, SourceError> where T: Keyed;   // default: load, find; override to read one record
     fn update_one(&self, key: &str, make: &mut UpdateOne<'_, T>) -> Result<(), SourceError> where T: Keyed;   // default: update, find
-    fn remove_where(&self, condition: &mut dyn FnMut(&T) -> bool) -> Result<usize, SourceError> where T: Keyed;   // how many went; default: load, remove each match (a write apiece); MemoryTable and FileTable do it in one write, none when nothing matches
+    fn replace(&self, record: T) -> Result<(), SourceError> where T: Keyed;   // over an unreadable record too; default: remove, then put; DbTable in one write
+    fn remove_where(&self, condition: &mut dyn FnMut(&T) -> bool) -> Result<usize, SourceError> where T: Keyed;   // how many went; default: load, remove each match (a write apiece); MemoryTable, FileTable and DbTable do it in one write, none when nothing matches
+    fn of_account(&self, account: &str) -> Result<Vec<T>, SourceError> where T: Keyed;   // default: load and filter; DbTable uses its account index
+    fn remove_account(&self, account: &str) -> Result<usize, SourceError> where T: Keyed;   // default: remove_where; DbTable removes unreadable rows of that account too
 }
 pub type Update<'a, T> = dyn FnMut(&[T]) -> Result<Option<T>, SourceError> + 'a;   // records read -> the record to put, or None
 pub type UpdateOne<'a, T> = dyn FnMut(Option<&T>) -> Result<Option<T>, SourceError> + 'a;   // the one record read -> the record to put, or None
@@ -298,16 +354,28 @@ impl<T> MemoryTable<T> { pub fn new() -> Self; pub fn from_records(impl IntoIter
 pub struct Reloading<T>;                // Debug
 impl<T: Keyed + Clone> Reloading<T> {
     pub fn new(table: Arc<dyn Table<T>>, validate: impl Fn(&[T]) -> Result<(), SourceError> + Send + Sync + 'static) -> Result<Self, SourceError>;
-    pub fn read<R>(&self, read: impl FnOnce(&[T]) -> R) -> Result<R, SourceError>;
-    pub fn put_with<R>(&self, make: impl FnOnce(&[T]) -> Result<(T, R), SourceError>) -> Result<R, SourceError>;
-        // `make` runs against the records the table read for this update (through `Table::update`)
+    pub fn read<R>(&self, read: impl FnOnce(Records<'_, T>) -> Result<R, SourceError>) -> Result<R, SourceError>;
+    pub fn put_with<R>(&self, make: impl FnOnce(Records<'_, T>) -> Result<(T, R), SourceError>) -> Result<R, SourceError>;
+        // `make` runs against the records the table read for this update (through `Table::update`),
+        // with the keys the snapshot, refreshed first, could not read
+    pub fn change_with<R>(&self, make: impl FnOnce(Records<'_, T>) -> Result<(TableChange<T>, R), SourceError>) -> Result<R, SourceError>;
+        // multi-record `remove` and `put` in one write via `Table::mutate`, validated before committing
     pub fn get(&self, key: &str) -> Result<Option<T>, SourceError>;
-        // straight from the table, only that record validated: a bad record is an error for its key alone
+        // straight from the table, only that record validated: a bad record is an error for its key alone; Unreadable, never None, for one held unread
     pub fn update_one<R>(&self, key: &str, make: impl FnOnce(Option<&T>) -> Result<(Option<T>, R), SourceError>) -> Result<R, SourceError>;
         // as put_with for one record; the result must keep `key`
+    pub fn replace(&self, record: T) -> Result<(), SourceError>;   // Table::replace, validated
     pub fn remove(&self, key: &str) -> Result<bool, SourceError>;
 }
+pub enum PutKind { Enrol, Change, Claim }
+pub enum EnrolTarget<'a, T> { Fresh, Existing { record: &'a T, remove: Vec<String> } }
 pub fn check_keys<T: Keyed>(records: &[T], max: usize) -> Result<(), SourceError>;
+pub fn check_intent(intent: Option<PutIntent>, held: bool) -> Result<(), SourceError>;   // Create+held Taken, Change+none Missing
+pub fn refuse_owner(account: &AccountPut) -> Result<(), ProviderError>;                 // for providers without owners: owner/only/claim -> UNSUPPORTED
+pub fn check_put(account: &AccountPut, kind: PutKind, max_field_bytes: usize) -> Result<(), ProviderError>;
+pub fn claim_record<T: Keyed + Clone>(records: Records<'_, T>, account: &AccountPut, owner_of: impl Fn(&T) -> Option<&str>, set_owner: impl FnOnce(&mut T, String)) -> Result<TableChange<T>, SourceError>;
+pub fn change_record<'a, T: Keyed>(records: Records<'a, T>, account: &AccountPut, owner_of: impl Fn(&T) -> Option<&str>) -> Result<&'a T, SourceError>;
+pub fn plan_enrol<'a, T: Keyed>(records: Records<'a, T>, account: &AccountPut, owner_of: impl Fn(&T) -> Option<&str>, is_disabled: impl Fn(&T) -> bool) -> Result<EnrolTarget<'a, T>, SourceError>;
 pub fn check_field(value: &str, max_bytes: usize) -> bool;   // non-empty, <= max_bytes, no control characters
 pub fn unix_now() -> i64;                                    // whole seconds since the epoch; 0 before 1970
 ```
@@ -324,9 +392,149 @@ pub fn unix_now() -> i64;                                    // whole seconds si
   `put_with` is atomic across processes sharing the file; `MemoryTable::update` holds its own lock from the
   read to the write; a table that does not override `update` is atomic within the one `Reloading` only.
 - `check_keys` refuses more than `max` records or a repeated key; providers call it first.
+- `put_new` adds a record whose key nobody holds: `Taken` when one does, a record the table cannot read
+  included, and nothing is written. The default runs through `update_one`, so it is as atomic as that.
+- **Unreadable records.** A table that reads record by record (a database) lists in `Snapshot::unreadable` the keys
+  of records it holds and cannot read or open, and leaves them out of `records`: `get` of such a key is `Unreadable`,
+  `get` of any other is not, `put_new` on it is `Taken`, and `put` and `update_one` on it are `Unreadable`, so it is never
+  written over. A table that reads all or nothing (`MemoryTable`, `FileTable`) leaves it empty; the default `get` reads
+  `unreadable` too.
+- **Such a record is never an absence.** Its account is enrolled: a provider that answered "no such account" for it
+  would let a host skip the factor it holds, or offer a new one to whoever has the password. So `Reloading::read` and
+  `put_with` hand the records over as `Records`, and a provider has to choose: `key` for an account by its key and `find`
+  for one by anything else answer `Unreadable` where an unreadable record may be the one asked for, and
+  `readable` is the records alone, for a provider that has decided what the others mean (listing them under their keys
+  as `AccountInfo::unreadable_at`). `Unreadable` is `GUATIAO_ERR_INTERNAL` through `reading` and `writing`, "could not
+  find out", never `Unknown`, which passes a sign-in on. The snapshot keeps the list for as long as it is current.
+- `check_intent` is what the providers' `put` calls under the table's lock for `AccountPut::intent`: `Taken` maps
+  through `writing` to `coqui_access::error::taken()` and `Missing` to `GUATIAO_ERR_NOT_FOUND`.
+- `TableChange`, `Mutate` and `Reloading::change_with` (through `Table::mutate`) remove and put multiple records in one atomic write (`MemoryTable`, `<path>.lock` in `FileTable`, one write transaction in `DbTable`). `put` rule helpers (`check_put`, `plan_enrol`, `change_record`, `claim_record`, `refuse_owner`) share the ownership, `only`, `claim`, `disabled`, `unowned`, and intent checks across providers.
 - A provider maps a table error with `reading` where it only reads (a table it cannot read
   means "could not find out", never "no") and with `writing` where it puts, removes or opens
   a table from configuration.
+
+## Records in a database (`coqui_access_kit::db`, feature `db`)
+
+```rust
+pub struct TableNames { pub records: String, pub revisions: String }   // non_exhaustive; Default "access_records", "access_revisions"; new(records, revisions)
+pub struct AccessTables;                                                // Clone; Debug names the tables
+impl AccessTables {
+    pub fn declare(schema: RecordSchemaBuilder, names: &TableNames) -> RecordSchemaBuilder;   // the two tables, in the host's schema
+    pub fn step_account(schema: RecordSchemaBuilder, names: &TableNames, version: i64) -> RecordSchemaBuilder;
+        // tables made before `account`: the column (empty) and its index, at the host's `version`
+    pub fn new(store: Arc<coqui_db::records::Store>, names: TableNames) -> Self;
+    pub fn table<T>(&self, kind: &'static str) -> DbTable<T>;
+    pub fn remove_account(&self, known_as: &[&str]) -> Result<Removed, SourceError>;
+}
+pub struct Removed { pub kinds: BTreeMap<String, u64> }               // non_exhaustive; total()
+pub struct DbTable<T>;                                                  // Clone; Debug: kind, kinds apart, sealed
+impl<T> DbTable<T> {
+    pub fn apart_from(self, kinds: &[&'static str]) -> Self;            // a key another of `kinds` holds is Taken for a new record
+    pub fn sealed(self, sealer: Arc<Sealer>) -> Self where T: Sealable;
+    pub fn kind(&self) -> &'static str;
+}
+impl<T: Keyed + ToValue + FromValue + Clone + Send> Table<T> for DbTable<T>;
+```
+
+- Columns: `access_records` is `(kind, key) -> record` (the record as a guatiao value, one nested column) and `account`
+  (nullable text, indexed, from `Keyed::account`), and neither it nor the key holds a NUL: writing one is `Invalid`, and
+  asking for one finds nothing; `access_revisions` is `kind -> revision`. No SQL: coqui-db's records make
+  and step them. A catalog that holds the two tables without `account` needs `step_account` at its next version.
+- Kinds are the host's names, `<product>:<what>`; the kit's own pieces take theirs as an argument.
+- Every change is one write transaction that first holds both tables' counters (`RecordTx::hold`, in name order), so
+  writers in any number of processes queue and never deadlock, `apart_from` in both directions included, on SQLite and
+  PostgreSQL. A change moves the kind's revision by one; a put of the record already there (compared opened, for a
+  sealed table) or a removal of nothing leaves it. `changes_since` reads the revision alone; `load` reads the revision and
+  the records in one read transaction.
+- A row that does not read as `T`, whose key is not its record's, or that does not open is unreadable: listed in
+  `Snapshot::unreadable` and left out of `records`; `get` of its key is `Unreadable`; `put_new` on it `Taken`; `put`,
+  `update_one` and an `update` answering it are `Unreadable`; `remove` takes it.
+- `apart_from(kinds)`: a record whose key one of `kinds` holds is `Taken` when it would be new here (`put`, `put_new`,
+  `update`, `update_one`), so one name is one account across keys and passwords.
+- `sealed(sealer)`: each secret `Sealable` names is sealed for `kind`, the key and its part before it is written and
+  opened as it is read. A sealer with no key makes every read and write `Unavailable`; a secret is never kept in the clear.
+- `remove_account(known_as)`: every row of every kind whose `account` is one of `known_as` (pass the account's owner, its name and its
+  id), and every row with no `account` whose key is (a row written before the column, where the key stood for it), in one
+  write transaction; answers the rows taken by kind and moves each such kind's revision. The host lists no kinds.
+- Errors: a database failure is `Unavailable("the database: <coqui-db's message>")`, which never quotes a value.
+
+## Sign-in throttle (`coqui_access_kit::throttle`; `Throttle`, `ThrottleLimits`, `Devices` at the root)
+
+```rust
+pub const DEFAULT_PER_ACCOUNT: u32 = 5;
+pub struct ThrottleLimits {             // Describe; Copy; non_exhaustive; DEFAULT and Default; every key optional
+    pub window_s: u64,                  // 900: how long a failure counts
+    pub per_account: u32,               // 5: one address at one account, by one method
+    pub per_address: u32,               // 10: one address at any account, by one method
+    pub per_network: u32,               // 50: one IPv6 /48, by one method
+    pub per_account_all: u32,           // 100: one account from everywhere, known devices apart
+    pub per_device: u32,                // 5: one known device at its account
+    pub per_unknown: u32,               // 100: every visitor of unknown address together
+    pub slow_after: u32, pub slow_s: u64, pub slow_most_s: u64,   // 4, 2, 30: the account's failures slow each try
+    pub refusal_s: u64,                 // 2: the least time a refusal takes to be answered
+    pub per_person: u32, pub per_person_day: u32, pub day_s: u64, // 5, 20, 86400: later steps of one person
+    pub held_most: u32,                 // 64: tries waiting at once in this process
+    pub records_most: u32,              // 10000: records of addresses, networks and accounts
+}
+pub enum Subject<'a> { Account(&'a str), Certificate, Passkey }       // non_exhaustive; the method counted
+pub struct Origin<'a> { pub address: Option<IpAddr>, pub device: Option<&'a Device> }   // non_exhaustive; new(address), .device(&d)
+pub enum Limit { Account, Address, Network, AccountAll, Device, Unknown, Person, PersonDay, Held }   // non_exhaustive; for the log
+pub struct Refused { pub limit: Limit, pub answer_in: Duration }      // non_exhaustive
+#[must_use] pub struct Attempt { pub wait: Duration, .. }             // a failure until given back
+pub struct Tries;                       // Keyed (account() None) + guatiao: what a shared table keeps
+pub struct Device;                      // opaque; Debug shows nothing
+impl Devices {
+    pub fn new(key: &[u8], lasts: Duration) -> Result<Self, SealError>;   // WeakKey under seal::LEAST_KEY_BYTES (32)
+    pub fn mark(&self, account: &str, generation: u64, now: i64) -> String;
+    pub fn known(&self, token: &str, account: &str, generation: u64, now: i64) -> Option<Device>;
+}
+impl Throttle {
+    pub fn new(limits: ThrottleLimits) -> Self;                       // counts in this process, system clock
+    pub fn shared(self, tries: Arc<dyn Table<Tries>>) -> Self;        // counts on one table for every process
+    pub fn keyed(self, key: &[u8]) -> Result<Self, SealError>;        // names as HMAC-SHA256 digests under key; WeakKey under 32 bytes
+    pub fn clock(self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self;
+    pub fn limits(&self) -> &ThrottleLimits;
+    pub fn begin(&self, from: Origin<'_>, who: Subject<'_>) -> Result<Attempt, Refused>;
+    pub fn begin_step(&self, person: &str) -> Result<Attempt, Refused>;
+    pub fn succeeded(&self, attempt: Attempt);
+    pub fn not_judged(&self, attempt: Attempt);
+    pub fn clear_person(&self, person: &str);
+    pub fn records(&self) -> usize;                                   // this process's records, every kind
+}
+```
+
+- Ask `begin` before any account or directory is asked: a refused try costs the directory nothing, so a guesser
+  never locks the account there (keep `per_account` below the directory's own threshold). A try counts as a
+  failure from `begin` on, in the same step that checks the limits, so tries made at once never pass together;
+  `succeeded` takes it back, and so does `not_judged` (a directory down, a table refusing), so an outage costs
+  nobody budget. A dropped `Attempt` stays a failure. `begin` and `begin_step` take no lock of the host's and
+  may be called from a request thread.
+- Counted per method (`password`, `certificate`, `passkey`): the address (IPv4, an IPv4-mapped address as IPv4,
+  IPv6 by its /64) holds `per_account` and `per_address` in one record; an IPv6 /48 holds `per_network`; the
+  account from everywhere holds `per_account_all` and slows each try past `slow_after` by `slow_s` more, at most
+  `slow_most_s` (`Attempt::wait`). No address known: every such visitor shares `per_unknown`, `per_account` too.
+  A refused later record gives back what earlier ones counted.
+- A known device (`Origin::device` with what `Devices::known` answered for the account tried) is counted against
+  `per_device` alone and never slowed: guessing from elsewhere locks nobody out. A mark is base64url of a random
+  id, the time made and an HMAC-SHA256 tag (`secret::mac`) over the id, that time, the account (trimmed,
+  lower-cased) and its `generation`; raise the generation on a password change, a sign-out everywhere and a removal
+  and every mark made before is nobody's. A mark older than `lasts` is nobody's. `Devices` keeps no table.
+- `begin_step(person)` counts a step after the first (a code, a second factor) against `per_person` a window and
+  `per_person_day` a day, by the account's id; `clear_person` is an administrator's unlock.
+- A wait holds a connection: past `held_most` waiting at once a try is refused (`Limit::Held`, `answer_in` zero) and
+  not counted. Any other refusal's `answer_in` is `refusal_s`. Tell the visitor the same whatever the limit.
+- Records keep the address (its /64 or /48 for IPv6), digests of account names and person ids, and the
+  times of tries; never a name. A digest is plain SHA-256 unless the throttle is `keyed`, and then HMAC-SHA256 (`secret::mac`)
+  under the key: without a key, whoever steals a shared table can guess a password typed as a name from its digest. Every
+  process sharing a table needs the same key. `Devices` compares the account a mark is for by a digest of its own, kept only in
+  memory, so a known device matches a keyed throttle or not. A key under 32 bytes is `WeakKey` for `Devices::new` (anybody
+  would forge marks, each a fresh budget outside the other limits) and for `keyed`.
+- A try leaves its record when its window is over. At most `records_most` records of addresses, networks and
+  accounts are kept: the oldest goes first, never one refusing somebody; when only such are left a new address
+  counts on one shared `overflow` record under `per_unknown`. Records of devices, people, the unknown and the
+  overflow come on top. On a shared table the count is kept as made; a full one gives up its oldest tenth, at most every ten seconds.
+- A shared table that fails counts that try in this process: nothing is let by uncounted. Any `Table<Tries>`
+  serves, a `DbTable<Tries>` among them (`Tries` belongs to no account).
 
 ## Hashing (`coqui_access_kit::hash`) - use these with your own data
 
@@ -367,4 +575,186 @@ pub fn is_password_hash(stored: &str) -> bool;
 - `PasswordHasher::new` makes a dummy hash with the same costs; `verify(None, ..)` does the
   same work and answers `false`, so an unknown name costs what a wrong password does.
   `hash` rejects empty and over-long passwords; `verify_password` ignores them.
+
+## Waiting sign-ins (`coqui_access_kit::flow`)
+
+```rust
+pub const DEFAULT_LASTS_S: u64 = 300;
+pub const DEFAULT_TRIES: u32 = 5;
+pub const DEFAULT_PER_PERSON: u32 = 8;
+pub struct FlowLimits { pub lasts_s: u64, pub tries: u32, pub per_person: Option<u32> }
+    // Describe, Copy, PartialEq, Eq, non_exhaustive; DEFAULT and Default (300, 5, Some(8)); each key optional, `none` for per_person
+impl FlowLimits { pub const fn lasts_s(self, u64) -> Self; pub const fn tries(self, u32) -> Self;
+                  pub const fn per_person(self, Option<u32>) -> Self; }
+pub struct WaitingRecord;               // Keyed (digest key; account() Some(&signed_in.person)), ToValue, FromValue, Schema; Debug hides digest and note
+pub enum FlowError { Unavailable(String), Refused(String) }   // Error; From<OtherPerson>
+pub struct OtherPerson;                 // Error; refused by Trying::pass
+#[must_use] pub enum Found { Waits(Waiting), Gone }
+#[must_use] pub enum Tried { Held(Trying), Ended }
+pub struct Waiting;                     // Clone; Debug hides token, digest and note
+impl Waiting {
+    pub fn who(&self) -> &SignedIn; pub fn tries_left(&self) -> u32; pub fn ends(&self) -> i64;
+    pub fn note(&self) -> &Value; pub fn context(&self, person: Person, base: SignInContext) -> SignInContext;
+}
+pub struct Trying;                      // Debug hides token, digest and note
+impl Trying {
+    pub fn who(&self) -> &SignedIn; pub fn tries_left(&self) -> u32; pub fn ends(&self) -> i64;
+    pub fn note(&self) -> &Value;
+    pub fn pass(self, step: Factor, marks: Marks) -> Result<Stepped, OtherPerson>;
+}
+pub struct Stepped;                     // Debug hides token, digest and note
+impl Stepped {
+    pub fn who(&self) -> &SignedIn; pub fn note(self, note: Value) -> Self;
+    pub fn lasts_s(self, secs: u64) -> Self;
+    pub fn context(&self, person: Person, base: SignInContext) -> SignInContext;
+}
+#[must_use] pub enum Next {
+    Complete { who: SignedIn, note: Value },
+    More { token: String, offers: Vec<Offer>, ends: i64 },
+    Again(Stepped),
+    Refused,
+    Ended,
+}                                       // Debug hides token and note
+pub struct Flow;
+impl Flow {
+    pub fn new(table: Arc<dyn Table<WaitingRecord>>, limits: FlowLimits) -> Result<Self, FlowError>;
+    pub fn clock(self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self;
+    pub fn first(&self, what: &str, who: SignedIn) -> Result<Stepped, FlowError>;
+    pub fn find(&self, what: &str, token: &str) -> Result<Found, FlowError>;
+    pub fn begin_try(&self, waiting: Waiting) -> Result<Tried, FlowError>;
+    pub fn not_judged(&self, trying: Trying) -> Result<(), FlowError>;
+    pub fn settle(&self, step: Stepped, decision: &SignInDecision) -> Result<Next, FlowError>;
+    pub fn keep(&self, step: Stepped) -> Result<String, FlowError>;
+    pub fn hand_over(&self, waiting: Waiting, what: &str, lasts_s: Option<u64>) -> Result<Option<String>, FlowError>;
+    pub fn copy(&self, waiting: &Waiting, what: &str, lasts_s: Option<u64>) -> Result<Option<String>, FlowError>;
+    pub fn end(&self, token: &str) -> Result<bool, FlowError>;
+    pub fn end_all(&self, person: &str) -> Result<usize, FlowError>;
+    pub fn sweep(&self) -> Result<usize, FlowError>;
+}
+pub use crate::session::{Marks, SignedIn};
+```
+
+- `Flow::new` returns `Refused` when `lasts_s`, `tries` or `per_person` is `0`. `what` must be
+  1 to 256 bytes with no NUL (`Refused` from `first`, `hand_over` and `copy`; `Gone` from
+  `find`). `first` refuses a `SignedIn::person` holding NUL, empty `steps`, or steps naming
+  nobody or different people; nothing is stored until `settle` (`More`) or `keep`.
+- Tokens are 256 random bits given to the caller once; the table holds only `secret::hash`
+  under domain `"flow"` as the key. `Debug` of every type hides the token, digest and note.
+- `find` never writes; table read errors (`Unavailable`, `Invalid`, `Unreadable`) return
+  `FlowError::Unavailable` (never `Gone`). Records begun more than 60 s ahead of the clock
+  are `Gone`.
+- `begin_try` counts one try in one `update_one` before any authenticator is asked; a dropped
+  `Trying` stays counted, `not_judged` gives one back, and the `tries`th try completes while
+  the next is `Ended`. Limits may change on a new `Flow` over the same table: `ends` stays in
+  the record and `tries` is judged by the `Flow` counting them.
+- `Trying::pass` refuses a step naming nobody or another person (`OtherPerson`). `settle` and
+  `keep` merge onto the current record: same `(method, provider)` replaces in place, another
+  stands beside; `Marks` fields override when `Some`, except `Marks::certificate` stays once a
+  certificate step passed unless another certificate step sets it; `note` stays until replaced.
+- When `settle` finds unseen steps from a concurrent request, it answers `Next::Again(step)`
+  with all steps (even when the stale decision was a refusal); a complete decision stays
+  `Complete` with every step and the record's note at removal.
+- `copy` leaves the first waiting sign-in intact and never evicts it at `per_person`;
+  `hand_over` ends the first for one caller only. Both preserve steps, marks, note and
+  `tries_used`, and take `lasts_s` (or the default) from now.
+- `settle` and `keep` store before trimming `per_person`, ignore trim failures, and run
+  `sweep` at most once an hour. `end_all` removes all records of `person` (unreadable rows
+  included on row-tracked tables).
+
+## Sessions (`coqui_access_kit::session`)
+
+```rust
+pub const DEFAULT_LASTS_S: u64 = 43_200;
+pub const DEFAULT_PER_PERSON: u32 = 20;
+pub struct SessionLimits { pub lasts_s: Option<u64>, pub idle_s: Option<u64>, pub per_person: Option<u32> }
+    // Describe, Copy, PartialEq, Eq, non_exhaustive; DEFAULT and Default (43 200, None, 20); each key optional, `none` for no bound
+impl SessionLimits { pub const fn lasts_s(self, Option<u64>) -> Self; pub const fn idle_s(self, Option<u64>) -> Self;
+                     pub const fn per_person(self, Option<u32>) -> Self; }
+pub struct Marks { pub password_at: Option<i64>, pub certificate: Option<String>, pub passkey: Option<String>,
+                   pub code_made: Option<i64>, pub origin: Option<String> }   // Default, ToValue, FromValue, Schema, non_exhaustive; builders
+pub struct SignedIn { pub person: String, pub name: String, pub steps: Vec<Factor>, pub marks: Marks, pub program: bool }
+    // ToValue, FromValue, Schema, non_exhaustive; SignedIn::new(person, steps), .name(..), .marks(..), .program(bool)
+pub struct Session { pub id: String, pub signed_in: SignedIn, pub issued: i64, pub seen: i64, pub until: Option<i64> }
+pub struct SessionRecord;               // Keyed (account() Some(&signed_in.person)), ToValue, FromValue, Schema; Debug hides secret_hash
+pub enum SessionError { Unavailable(String), Refused(String) }   // Error
+pub enum Which<'a> { Every, EveryBut(&'a str), Password, Certificate { keep: Option<&'a str> }, Passkey(Option<&'a str>), Code }
+#[must_use] pub enum Checked { Stands(StandingSession), Gone }
+pub struct StandingSession;             // Clone; Debug hides person and marks
+impl StandingSession {
+    pub fn person(&self) -> &str; pub fn id(&self) -> &str; pub fn steps(&self) -> &[Factor];
+    pub fn marks(&self) -> &Marks; pub fn ends(&self) -> Option<i64>;
+    pub fn resume(&self, person: Person) -> SignInContext;
+    pub fn password_within(&self, secs: u64) -> bool;
+    pub fn is_due(&self) -> bool;
+}
+pub struct Sessions;
+impl Sessions {
+    pub fn new(table: Arc<dyn Table<SessionRecord>>, limits: SessionLimits) -> Result<Self, SessionError>;
+    pub fn clock(self, clock: impl Fn() -> i64 + Send + Sync + 'static) -> Self;
+    pub fn issue(&self, who: SignedIn) -> Result<(String, Session), SessionError>;
+    pub fn check(&self, token: &str) -> Result<Checked, SessionError>;
+    pub fn standing(&self, id: &str) -> Result<Checked, SessionError>;
+    pub fn touch(&self, id: &str, person: &str) -> Result<(), SessionError>;
+    pub fn sweep(&self) -> Result<usize, SessionError>;
+    pub fn list(&self, person: &str) -> Result<Vec<Session>, SessionError>;
+    pub fn end(&self, token: &str) -> Result<bool, SessionError>;
+    pub fn end_id(&self, person: &str, id: &str) -> Result<bool, SessionError>;
+    pub fn end_all(&self, person: &str, which: Which<'_>) -> Result<usize, SessionError>;
+}
+```
+
+- `Sessions::new` returns `Refused` when both `lasts_s` and `idle_s` are `None` (a session
+  must end some day) or when any limit is `Some(0)`. `issue` refuses a `person` holding a NUL.
+- **A session that stands is not yet a sign-in that stands.** `check` and `standing` confirm
+  only that the session was issued, has not ended and has not run out. Always look the person
+  up again and ask `SignInPolicy::decide` via `StandingSession::resume(person)`.
+- Tokens are `<id>.<secret>`, given once by `issue`; the table keeps only `secret::hash`
+  under domain `"session"`, compared in constant time. `standing(id)` skips the secret check
+  for a host that already verified who asks (its own verified bearer, or an open stream);
+  never pass an id a request merely claims.
+- `check`, `standing` and `list` only read; any table read error (`Unavailable`, `Invalid`,
+  `Unreadable`) answers `SessionError::Unavailable` (never `Gone` or `Refused`). An
+  unreadable record fails its own key with `Unavailable`, is omitted from `list`, and is
+  removed by `end_all(Every)` and `AccessTables::remove_account`.
+- `is_due` returns `true` for at most one caller in the process every `max(idle_s / 10, 60)`
+  seconds (or every 3,600 s when `idle_s` is `None`), and retries 60 s later if `touch`
+  fails. Call `touch` off the request thread; it moves `seen` only on a standing record of
+  that person and never revives an ended session. A host that never calls `touch` keeps the
+  session alive in this process, while another process on the table—or this process after a
+  restart—ends it at `idle_s`.
+- `issue` stores the new session first, then removes expired sessions of `person` and evicts
+  the oldest unused live sessions of the same `program` kind past `per_person` (programs and
+  pages counted apart). What cannot be removed then does not fail the sign-in and goes at the
+  next one. `issue` also calls `sweep` at most once an hour in the process and
+  ignores a sweep failure. `sweep` removes expired records (judged with the process's latest
+  use) in one `Table::remove_where` write, forgets them in memory, and forgets in-memory
+  entries no longer in the table.
+- Records whose `issued` or `seen` is more than 60 s ahead of the clock are `Gone`;
+  `password_within` is `false` for a future `password_at`. `Which` matches the recorded
+  `steps` (`Certificate { keep }` and `Passkey(Some)` narrow by `marks`).
+
+## Session cookies and origin checks (`coqui_access_kit::cookie`)
+
+```rust
+pub struct SessionCookie;               // Debug, Clone, PartialEq, Eq
+impl SessionCookie {
+    pub fn new(name: &str) -> Result<Self, String>;   // "__Host-" (Path=/) or "__Secure-" only; valid cookie name
+    pub fn path(self, path: &str) -> Result<Self, String>;   // "__Secure-" only; starts with `/`, no `;` or controls
+    pub fn partitioned(self) -> Self;                 // SameSite=None; Partitioned
+    pub fn set(&self, token: &str, lasts: Duration) -> String;
+    pub fn clear(&self) -> String;
+    pub fn read<'h>(&self, headers: &[(&str, &'h [u8])]) -> Option<&'h str>;   // None if sent twice
+}
+pub fn own_page(headers: &[(&str, &[u8])], own: &[&str]) -> bool;
+```
+
+- `SessionCookie::set` and `clear` always emit `HttpOnly; Secure` and `SameSite=Strict`
+  (or `SameSite=None; Partitioned` after `partitioned()`).
+- `read` matches `Cookie` header names without ASCII case and returns `None` if the named
+  cookie is absent, empty, non-UTF-8, or appears more than once (in one header or across
+  headers).
+- `own_page` requires `Origin` to appear exactly once, not be `null`, and match one of `own`
+  (scheme and host compared ASCII case-insensitively; default ports `:80`/`:443` normalized);
+  `Sec-Fetch-Site`, when present, must appear once with value `same-origin`. Pass only
+  origins the host vouches for, never an unchecked `Host` header.
 

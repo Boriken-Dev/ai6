@@ -42,7 +42,10 @@ mod relay;
 mod replay;
 
 pub use account_provider::{StdioAccountSettings, StdioAccounts};
-pub use def::{ExportSession, ImportSession, LoginCheck, SessionIds, SignIn, StdioDef, no_logins};
+pub use def::{
+    ExportSession, ImportSession, LoginCheck, ModelFlag, ModelSelection, SessionIds, SignIn,
+    StdioDef, no_logins,
+};
 
 use accounts::{Applied, HarnessDef};
 
@@ -127,10 +130,6 @@ pub struct StdioProvider {
     replays: Arc<replay::Replays>,
 }
 
-fn unsupported(why: &str) -> ProviderError {
-    ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, why)
-}
-
 /// The requirements the provider holds: none, so why the first cannot be, `None` for no requirement. A requirement that
 /// cannot be read is `GUATIAO_ERR_BAD_VALUE`.
 fn refuse_requirements(requirements: &[Requirement]) -> Result<Option<String>, ProviderError> {
@@ -206,7 +205,7 @@ impl StdioProvider {
     ) -> Result<Option<Hold>, ProviderError> {
         let files = Files::new(Arc::clone(spawner));
         if applied.needs_files && !files.available() {
-            return Err(unsupported(&alloc::format!(
+            return Err(ProviderError::unsupported(&alloc::format!(
                 "this spawner has no private files, which a {} account needs",
                 grant.kind
             )));
@@ -265,7 +264,14 @@ impl AcpHarness for StdioProvider {
             vec![1]
         };
         // The program answers `initialize` itself: nothing is claimed of what it takes beyond the protocol.
-        Ok(HarnessInfo::new(self.def.accounts.name, versions))
+        let mut info = HarnessInfo::new(self.def.accounts.name, versions);
+        info.model = self.def.model.map(|selection| match selection {
+            ModelSelection::Flag(flag) => {
+                alloc::format!("passes it to the program as `{}`", flag.flag)
+            }
+            ModelSelection::AfterNew => "sets it after the session starts".into(),
+        });
+        Ok(info)
     }
 
     fn accounts(&self) -> Result<AccountCatalog, ProviderError> {
@@ -279,7 +285,7 @@ impl AcpHarness for StdioProvider {
         sink: Object<dyn ChannelSink>,
     ) -> Result<Object<dyn Channel>, ProviderError> {
         if let Some(why) = refuse_requirements(&request.requirements)? {
-            return Err(unsupported(&why));
+            return Err(ProviderError::unsupported(&why));
         }
         let applied = match &request.account {
             Some(grant) => Self::applied(grant, self.def.accounts)?,
@@ -290,11 +296,14 @@ impl AcpHarness for StdioProvider {
             (Some(grant), Some(applied)) => self.hold(grant, applied, &spawner)?,
             _ => None,
         };
-        let spec = self.spec(
-            request.environment.expose(),
-            applied.as_ref(),
-            self.def.accounts.args,
-        );
+        let mut args: Vec<&str> = self.def.accounts.args.to_vec();
+        if let (Some(model), Some(ModelSelection::Flag(flag))) =
+            (request.model.as_deref(), self.def.model)
+        {
+            let at = flag.at.min(args.len());
+            args.splice(at..at, [flag.flag, model]);
+        }
+        let spec = self.spec(request.environment.expose(), applied.as_ref(), &args);
         relay::open(relay::Params {
             spawner,
             spec,
@@ -306,6 +315,10 @@ impl AcpHarness for StdioProvider {
             hold,
             replays: Arc::clone(&self.replays),
             session_ids: self.def.session_ids,
+            model: match self.def.model {
+                Some(ModelSelection::AfterNew) => request.model,
+                _ => None,
+            },
         })
     }
 
@@ -351,7 +364,7 @@ impl AcpHarness for StdioProvider {
             }
         }
         if self.settings.replay_max_bytes == 0 {
-            return Err(unsupported(self.def.import_unsupported));
+            return Err(ProviderError::unsupported(self.def.import_unsupported));
         }
         let bad = |why: &str| ProviderError::new(Status::GUATIAO_ERR_BAD_VALUE, why);
         if uuid::Uuid::parse_str(&session.session_id).is_err() {
@@ -363,7 +376,7 @@ impl AcpHarness for StdioProvider {
             let document =
                 Document::from_slice(session.history.as_bytes()).map_err(|error| match error {
                     HistoryError::UnknownVersion { .. } | HistoryError::UnknownFormat => {
-                        unsupported(
+                        ProviderError::unsupported(
                             "this provider does not read that version of the history format",
                         )
                     }
@@ -434,7 +447,7 @@ impl AcpHarness for StdioProvider {
         }
         match self.def.export {
             Some(export) => export(self, &export_request, spawner),
-            None => Err(unsupported(self.def.export_unsupported)),
+            None => Err(ProviderError::unsupported(self.def.export_unsupported)),
         }
     }
 }

@@ -17,8 +17,8 @@ no providers, no async runtime. `#![forbid(unsafe_code)]`: guatiao's macros gene
 
 Imports: the root re-exports the source traits (`ExecSource`, `FilesSource`, `TerminalSource`), the object kinds
 (`Process`, `Directory`, `File`, `DirReader`, `Terminal`), `Environment`, `EnvironmentInfo`, `ProcessSpawner`,
-`SpawnedProcess`, `SpawnSpec`, `SpawnerInfo`, the models, and `unsupported(msg)` / `unavailable(msg)` (the two
-`ProviderError`s a provider answers most). Modules: `exec`, `files`, `terminal`, `environment`, `spawner`, `model`,
+`SpawnedProcess`, `SpawnSpec`, `SpawnerInfo`, the models, and `unavailable(msg)` (the `ProviderError` of a source that cannot be used now; a method not implemented answers
+guatiao's `ProviderError::unsupported`). Modules: `exec`, `files`, `terminal`, `environment`, `spawner`, `model`,
 `vocab`, `path`, `interval`, and the feature modules above.
 
 ## Kinds

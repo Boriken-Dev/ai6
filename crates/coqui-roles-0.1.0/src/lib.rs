@@ -42,9 +42,7 @@ use guatiao_builder::Described;
 
 use coqui_access::guatiao::Provider;
 use coqui_access::guatiao::library::ProviderError;
-use coqui_access::{
-    AuthorizationDecision, AuthorizationRequest, Authorizer, Limit, Subject, error,
-};
+use coqui_access::{AuthorizationDecision, AuthorizationRequest, Authorizer, Limit, Subject};
 
 pub use coqui_access_acl::Mode;
 
@@ -372,7 +370,7 @@ impl core::error::Error for RolePolicyError {}
 /// A policy refused while building the provider is a bad configuration value.
 impl From<RolePolicyError> for ProviderError {
     fn from(error: RolePolicyError) -> Self {
-        error::bad_value(&error.0)
+        ProviderError::bad_value(&error.0)
     }
 }
 
@@ -545,7 +543,7 @@ impl RoleAuthorizer {
         request: &AuthorizationRequest,
     ) -> Result<AuthorizationDecision, ProviderError> {
         if !self.ancestors.allows(request.ancestors.len()) {
-            return Err(error::bad_value(
+            return Err(ProviderError::bad_value(
                 "the request names more ancestors than the policy's limits allow",
             ));
         }
@@ -582,7 +580,7 @@ impl RoleAuthorizer {
             .options(Options::new().limits(Limits::unbounded()));
         let decision = acl
             .check(&context, &Rights::from_iter([bit]))
-            .map_err(|error| error::internal(&error.to_string()))?;
+            .map_err(|error| ProviderError::internal(&error.to_string()))?;
         verdict(decision.allowed)
     }
 }

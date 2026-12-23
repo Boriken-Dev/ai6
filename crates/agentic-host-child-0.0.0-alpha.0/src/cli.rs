@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use agentic_host::guatiao::Status;
 use agentic_host::guatiao::library::{Object, ProviderError};
 use agentic_host::model::{ExecStart, SourceInfo, TerminalOpen};
-use agentic_host::{ExecSource, Process, Terminal, TerminalSource, unavailable, unsupported};
+use agentic_host::{ExecSource, Process, Terminal, TerminalSource, unavailable};
 use agentic_host_process::OnHostDeath;
 
 use crate::{Child, Pump};
@@ -61,7 +61,9 @@ pub trait Client: Send + Sync + 'static {
     /// `UNSUPPORTED` by default.
     fn terminal_command(&self, open: &TerminalOpen) -> Result<Command, ProviderError> {
         let _ = open;
-        Err(unsupported("this client cannot allocate a terminal"))
+        Err(ProviderError::unsupported(
+            "this client cannot allocate a terminal",
+        ))
     }
 }
 

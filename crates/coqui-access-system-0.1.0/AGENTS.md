@@ -63,7 +63,7 @@ impl Directory for SystemAccounts;       // by "id" or "name"
 - `authenticate`: no name or no secret, a name the OS does not have, or one not admitted, is
   `Unknown`; an empty password, a disabled account, a wrong password, or an account the OS
   refuses now (expired, locked, password to change, outside its hours) is `Invalid`; success
-  is `Valid(Lookup { by: "id", value })` with the uid as decimal text, or the SID string
+  is `Valid(Lookup { by: "id", value, owner })` with the uid as decimal text, or the SID string
   (`S-1-5-21-…`) on Windows. Anything else the OS reports is `GUATIAO_ERR_INTERNAL` ("could
   not find out").
 - Unix: accounts and groups come from NSS (`getpwnam`, `getpwuid`, `getgrouplist`), so SSSD
@@ -79,10 +79,10 @@ impl Directory for SystemAccounts;       // by "id" or "name"
   `\` or `@` is not looked up.
 - `lookup` by `id` (uid text of digits only, or a SID string naming a user) or `name`; any
   other `by`, an empty value or one holding NUL, an unadmitted or disabled account is `None`.
-  `Person { id, name, display_name, groups, attributes }`: the GECOS name's first field or the Windows
-  full name; groups by name, the primary group first on Unix. On Unix `attributes` holds `uid` (decimal
-  text) and `home` (the account's home directory), which a per-user pin file is found and trusted by;
-  on Windows it is empty.
+  `Person { id, name, display_name, groups, owner, attributes }`: the GECOS name's first field or the Windows
+  full name; groups by name, the primary group first on Unix; `owner` is the SID on Windows and `<uid>:<name>`
+  on Unix (since a bare uid or name may be reused). On Unix `attributes` holds `uid` (decimal text) and `home`
+  (the account's home directory), which a per-user pin file is found and trusted by; on Windows it is empty.
 
 ## Gotchas
 

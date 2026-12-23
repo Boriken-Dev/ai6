@@ -71,6 +71,7 @@ pub fn coqui_db::records::Expr::coalesce(self, coqui_db::records::Expr) -> Self
 pub fn coqui_db::records::Expr::column(&str) -> Self
 pub fn coqui_db::records::Expr::count() -> Self
 pub fn coqui_db::records::Expr::count_distinct(coqui_db::records::Expr) -> Self
+pub fn coqui_db::records::Expr::count_values(coqui_db::records::Expr) -> Self
 pub fn coqui_db::records::Expr::div(self, coqui_db::records::Expr) -> Self
 pub fn coqui_db::records::Expr::duration(core::time::Duration) -> Self
 pub fn coqui_db::records::Expr::eq(self, coqui_db::records::Expr) -> coqui_db::records::Filter
@@ -96,6 +97,7 @@ impl coqui_db::records::Filter
 pub fn coqui_db::records::Filter::all() -> Self
 pub fn coqui_db::records::Filter::and(self, coqui_db::records::Filter) -> Self
 pub fn coqui_db::records::Filter::at_or_past(&coqui_db::records::Order, &[coqui_db::Value]) -> Self
+pub fn coqui_db::records::Filter::contains(&str, &str) -> Self
 pub fn coqui_db::records::Filter::eq(&str, impl core::convert::Into<coqui_db::Value>) -> Self
 pub fn coqui_db::records::Filter::ge(&str, impl core::convert::Into<coqui_db::Value>) -> Self
 pub fn coqui_db::records::Filter::gt(&str, impl core::convert::Into<coqui_db::Value>) -> Self
@@ -113,6 +115,7 @@ pub fn coqui_db::records::Filter::not_null(&str) -> Self
 pub fn coqui_db::records::Filter::or(self, coqui_db::records::Filter) -> Self
 pub fn coqui_db::records::Filter::past(&coqui_db::records::Order, &[coqui_db::Value]) -> Self
 pub fn coqui_db::records::Filter::prefix(&str, &str) -> Self
+pub fn coqui_db::records::Filter::suffix(&str, &str) -> Self
 pub fn coqui_db::records::Filter::tuple_in_query(&[&str], coqui_db::records::Query) -> Self
 pub fn coqui_db::records::Filter::within(coqui_db::records::Area) -> Self
 impl core::default::Default for coqui_db::records::Filter
@@ -204,6 +207,7 @@ pub fn coqui_db::records::Step::add_table(&str) -> Self
 pub fn coqui_db::records::Step::add_text_index(&str, &str) -> Self
 pub fn coqui_db::records::Step::add_unique(&str, &str) -> Self
 pub fn coqui_db::records::Step::copy<T>(&coqui_db::records::Table<T>, &str, impl core::ops::function::Fn(guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::value::convert::MapError> + core::marker::Send + core::marker::Sync + 'static) -> Self
+pub fn coqui_db::records::Step::drop_index(&str, &[&str]) -> Self
 pub fn coqui_db::records::Step::dropping(self, &[&str]) -> Self
 pub fn coqui_db::records::Step::replacing(self, &[&str]) -> Self
 impl core::fmt::Debug for coqui_db::records::Step
@@ -269,6 +273,7 @@ impl coqui_db::records::Cell for guatiao::value::time::timestamp::Timestamp
 impl coqui_db::records::Cell for i64
 impl<C: coqui_db::records::Cell> coqui_db::records::Cell for core::option::Option<C>
 pub trait coqui_db::records::Cells: coqui_db::records::cell::sealed::Cells
+impl coqui_db::records::Cells for alloc::vec::Vec<coqui_db::Value>
 impl<A: coqui_db::records::Cell, B: coqui_db::records::Cell, C: coqui_db::records::Cell, D: coqui_db::records::Cell, E: coqui_db::records::Cell, F: coqui_db::records::Cell, G: coqui_db::records::Cell, H: coqui_db::records::Cell, I: coqui_db::records::Cell, J: coqui_db::records::Cell, K: coqui_db::records::Cell, L: coqui_db::records::Cell> coqui_db::records::Cells for (A, B, C, D, E, F, G, H, I, J, K, L)
 impl<A: coqui_db::records::Cell, B: coqui_db::records::Cell, C: coqui_db::records::Cell, D: coqui_db::records::Cell, E: coqui_db::records::Cell, F: coqui_db::records::Cell, G: coqui_db::records::Cell, H: coqui_db::records::Cell, I: coqui_db::records::Cell, J: coqui_db::records::Cell, K: coqui_db::records::Cell> coqui_db::records::Cells for (A, B, C, D, E, F, G, H, I, J, K)
 impl<A: coqui_db::records::Cell, B: coqui_db::records::Cell, C: coqui_db::records::Cell, D: coqui_db::records::Cell, E: coqui_db::records::Cell, F: coqui_db::records::Cell, G: coqui_db::records::Cell, H: coqui_db::records::Cell, I: coqui_db::records::Cell, J: coqui_db::records::Cell> coqui_db::records::Cells for (A, B, C, D, E, F, G, H, I, J)
@@ -403,6 +408,9 @@ impl rusqlite::types::to_sql::ToSql for coqui_db::Value
 pub fn coqui_db::Value::to_sql(&self) -> rusqlite::Result<rusqlite::types::to_sql::ToSqlOutput<'_>>
 impl<T: core::convert::Into<coqui_db::Value>> core::convert::From<core::option::Option<T>> for coqui_db::Value
 pub fn coqui_db::Value::from(core::option::Option<T>) -> Self
+#[non_exhaustive] pub struct coqui_db::Answer
+pub coqui_db::Answer::columns: alloc::vec::Vec<alloc::string::String>
+pub coqui_db::Answer::rows: alloc::vec::Vec<coqui_db::Row>
 pub struct coqui_db::Claims
 impl coqui_db::Claims
 pub fn coqui_db::Claims::claim(&self, &mut coqui_db::Transaction<'_>, &str, core::time::Duration, usize) -> coqui_db::Result<alloc::vec::Vec<coqui_db::Row>>
@@ -421,6 +429,7 @@ pub fn coqui_db::Claims::until(self, &str) -> Self
 pub struct coqui_db::Database
 impl coqui_db::Database
 pub fn coqui_db::Database::builder(coqui_db::location::Location) -> coqui_db::DatabaseBuilder
+pub fn coqui_db::Database::compact(&self) -> coqui_db::Result<()>
 pub fn coqui_db::Database::dialect(&self) -> coqui_db::Dialect
 pub fn coqui_db::Database::listen(&self, &[&str]) -> coqui_db::Result<coqui_db::Listener>
 pub fn coqui_db::Database::listens(&self) -> bool
@@ -429,6 +438,7 @@ pub fn coqui_db::Database::non_defaults(&self) -> alloc::vec::Vec<coqui_builder:
 pub fn coqui_db::Database::read<T, E: core::convert::From<coqui_db::Error>>(&self, impl core::ops::function::FnOnce(&mut coqui_db::Transaction<'_>) -> core::result::Result<T, E>) -> core::result::Result<T, E>
 pub fn coqui_db::Database::read_lone<T, E: core::convert::From<coqui_db::Error>>(&self, impl core::ops::function::FnOnce(&mut coqui_db::Transaction<'_>) -> core::result::Result<T, E>) -> core::result::Result<T, E>
 pub fn coqui_db::Database::read_one(&self, &str, &[coqui_db::Value]) -> coqui_db::Result<alloc::vec::Vec<coqui_db::Row>>
+pub fn coqui_db::Database::read_statement(&self, &str, &[coqui_db::Value]) -> coqui_db::Result<coqui_db::Answer>
 pub fn coqui_db::Database::settings(&self) -> &coqui_db::Settings
 pub fn coqui_db::Database::stats(&self) -> coqui_db::Stats
 pub fn coqui_db::Database::transaction(&self, coqui_db::Access) -> coqui_db::TransactionBuilder<'_>
@@ -448,6 +458,7 @@ pub fn coqui_db::DatabaseBuilder::non_defaults(&self) -> alloc::vec::Vec<coqui_b
 pub fn coqui_db::DatabaseBuilder::open(self) -> coqui_db::Result<coqui_db::Database>
 pub fn coqui_db::DatabaseBuilder::password(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn coqui_db::DatabaseBuilder::pool_size(self, usize) -> Self
+pub fn coqui_db::DatabaseBuilder::read_only(self, bool) -> Self
 pub fn coqui_db::DatabaseBuilder::schema(self, coqui_db::Schema) -> Self
 pub fn coqui_db::DatabaseBuilder::session_setting(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn coqui_db::DatabaseBuilder::settings(self, coqui_db::Settings) -> Self
@@ -558,6 +569,7 @@ pub coqui_db::Settings::listen_retry: core::time::Duration
 pub coqui_db::Settings::lock_timeout: core::time::Duration
 pub coqui_db::Settings::password: core::option::Option<coqui_builder::secret::Secret<alloc::string::String>>
 pub coqui_db::Settings::pool_size: usize
+pub coqui_db::Settings::read_only: bool
 pub coqui_db::Settings::session_settings: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub coqui_db::Settings::sqlite_pragmas: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub coqui_db::Settings::statement_timeout: core::time::Duration

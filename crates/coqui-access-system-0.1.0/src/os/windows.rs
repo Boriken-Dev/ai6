@@ -7,7 +7,6 @@
 use core::ptr;
 use core::slice;
 
-use coqui_access::error;
 use coqui_access::guatiao::library::ProviderError;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ACCOUNT_DISABLED, ERROR_ACCOUNT_EXPIRED, ERROR_ACCOUNT_LOCKED_OUT,
@@ -76,11 +75,11 @@ unsafe fn sid_text(sid: PSID) -> Result<String, ProviderError> {
 fn failed(call: &str) -> ProviderError {
     // SAFETY: reads the calling thread's last error; no memory is involved.
     let code = unsafe { GetLastError() };
-    error::internal(&format!("{call} failed with Windows error {code}"))
+    ProviderError::internal(&format!("{call} failed with Windows error {code}"))
 }
 
 fn net_failed(call: &str, status: u32) -> ProviderError {
-    error::internal(&format!("{call} failed with Windows error {status}"))
+    ProviderError::internal(&format!("{call} failed with Windows error {status}"))
 }
 
 fn local(config: &SystemAccountsConfig) -> bool {
@@ -368,7 +367,7 @@ pub(crate) fn check_password(
         | ERROR_ACCOUNT_EXPIRED
         | ERROR_PASSWORD_MUST_CHANGE
         | ERROR_ACCOUNT_LOCKED_OUT => Ok(false),
-        other => Err(error::internal(&format!(
+        other => Err(ProviderError::internal(&format!(
             "LogonUserW failed with Windows error {other}"
         ))),
     }

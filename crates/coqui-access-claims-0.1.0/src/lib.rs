@@ -5,6 +5,9 @@
 //! the same things the same way.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
+#![warn(missing_debug_implementations)]
+
+pub mod forwarded;
 
 use std::collections::BTreeMap;
 

@@ -20,6 +20,8 @@ name one account. The `coqui_signin_rules` provider of the `coqui_sign_in_policy
   account (`totp`, `recovery_code`) is never offered before a step has named someone.
 - **Bounded** - at most 1 024 rules, 64 chains and 1 024 networks per rule, 8 methods per chain,
   each a limit the caller changes or lifts.
+- **What a page may show** - `Offered` (the methods usable now, a later step, seconds left, whether a factor may be set
+  up) and `Refusal` (why a step was refused, in words a program compares), as values any format carries.
 - **Loadable** - `coqui-access-signin-plugin` is the `coqui_signin_rules` Guatiao provider.
 - **Shared vectors** - the `test-support` feature carries the cases every consumer runs.
 

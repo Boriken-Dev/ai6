@@ -917,6 +917,9 @@ at.checked_add(span: Span) -> Option<DateTime>
 Timestamp::from_unix(seconds: i64, nanoseconds: u32) -> Result<Timestamp, ValueError>
 t.seconds() -> i64; t.nanoseconds() -> u32      // nanoseconds counted forward
 Timestamp::try_from(SystemTime) / SystemTime::try_from(Timestamp)
+t.to_utc() -> DateTime; t.date_utc() -> Date           // read as UTC; also DateTime::from(t)
+at.to_timestamp() -> Timestamp                          // `at` read as UTC; also Timestamp::from(at)
+date.to_timestamp() -> Timestamp                        // midnight UTC
 ```
 
 - **Text**: `Date` `YYYY-MM-DD`; `Time` `HH:MM:SS[.f]`; `DateTime` the
@@ -1295,6 +1298,7 @@ schema::validate::{bool_is_true, text_of, BOOL_WORDS}   // the text grammar
 schema::validate::text_for(field, &value) -> Option<String>      // a value's spelling under a field
 schema::validate::read_text(field, text, alloc) -> Result<Value, ValidationError>   // and back
 schema::redact(schema, &value, "***") -> Result<Value, ValueError>
+schema::unredact(schema, &submitted, &stored, "***") -> Result<Value, ValueError>   // the write-back half
 schema::differences(schema, &value, baseline: Option<&Value>, "***") -> Result<Vec<Difference>, ValueError>
 schema::differences_value(schema, &value, baseline, "***") -> Result<Value, ValueError>  // the list below, as a value
 // each has an `_in` form naming the allocator
@@ -1359,6 +1363,24 @@ From C, `guatiao_schema_redact(schema, value, placeholder, alloc, out)`
 does the same and follows local `$ref`s itself; `GUATIAO_ERR_WRONG_KIND`
 for a schema that is not a map, `GUATIAO_ERR_BAD_VALUE` for a placeholder
 that is not UTF-8.
+
+**`unredact` puts the secrets back.** A form shows a value through
+`redact`; what it returns holds the placeholder wherever a secret was left
+alone. `unredact(schema, &submitted, &stored, placeholder)` is a copy of
+`submitted` in which every secret position (exactly the ones `redact`
+replaces, by the same rules, and the places it hides for lack of a
+description) holding text equal to the placeholder takes the value at the
+same position in `stored`. Positions pair by object key, by list index and
+by a variant's selected arm (a changed discriminant pairs with nothing); a
+union is read from `stored`. Anything else at a secret position was
+retyped and is kept, and so is every value elsewhere, a text equal to the
+placeholder included. A placeholder with nothing stored under it is
+`ValueError::Unpaired` (the error holds no text, so it does not name the
+position). `redact` then `unredact` with the form unchanged gives `stored`
+exactly. Run `inline_refs` first. `unredact_in` names the allocator. From C,
+`guatiao_schema_unredact(schema, submitted, stored, placeholder, alloc, out)`
+follows local `$ref`s and answers `GUATIAO_ERR_BAD_VALUE` for an unpaired
+placeholder.
 
 **`differences` lists where a value departs from the schema's defaults**,
 or from `baseline` when one is given: one `Difference` per place, with the
@@ -1499,7 +1521,7 @@ vtable, ctx, meta, version, available, tables, create, destroy }`;
 `HostInfo { struct_size,
 abi_version, host_id, host_version, alloc, meta, services }`;
 `HostServices { struct_size, ctx, get, list, alloc, get_pinned, list_pinned,
-pin, unpin, read_file }`. `ABI_VERSION` is 2.
+pin, unpin, read_file }`. `ABI_VERSION` is 1.
 
 `Providers { ptr, len, stride }` and `Kinds { ptr, len }` — the provider
 array states its stride and the kind array does not, because a `Str`
@@ -2167,6 +2189,10 @@ drop(s);                                                             // the libr
   would see.
 - **`ProviderError { status, message: Text }`** is the one error type
   both sides share: `From<Status>`, `From<ValueError>`, `message()`.
+  `ProviderError::{unsupported, not_found, bad_value, busy, gone,
+  refused, internal}(message: &str) -> ProviderError` build one for each
+  status, and `is_unsupported()`, `is_not_found()`, `is_bad_value()`,
+  `is_busy()`, `is_gone()`, `is_refused()`, `is_internal()` read it back.
 - **An infallible method is a promise, and breaking it panics the host.**
   A method with no `Result` has nowhere to put a failure, so when its
   slot answers a status other than OK the generated proxy panics — in
@@ -2536,9 +2562,23 @@ reg.set_verify(None)?;                                 // off again; never Err
   a library whose dynamic segment cannot be read is `Unverifiable`.
   `LD_LIBRARY_PATH`, absolute run-path entries, names holding `/`, the
   loader's cache and the system directories are not shown. FreeBSD
-  follows the same walk and maps from a copy. macOS (`@loader_path`,
-  `@rpath`) is not covered; the foreign loader of a statically linked host
-  has no check.
+  follows the same walk and maps from a copy. macOS (`verify/macho.rs`)
+  follows an install name written `@loader_path/...` or `@rpath/...`
+  (through `LC_RPATH` entries `@loader_path` or `@loader_path/<sub>`; a fat
+  file is read at the slice for the running architecture; `LC_LOAD_DYLIB`,
+  weak, re-export, lazy and upward commands all count), from the directory
+  of the file that names it, through plain path components only; a
+  `@rpath/...` name that `RTLD_NOLOAD` answers (dyld matches an
+  already-loaded image by install name) is skipped as a loaded `DT_SONAME`
+  is. dyld answers an `@loader_path/...` import by its expanded path alone
+  and an `@rpath/...` one by install name only when the file's `LC_ID_DYLIB`
+  is that name, so each import is written at its place below the copy's
+  directory (the original's relative path kept), opened with
+  `RTLD_LAZY | RTLD_LOCAL`, and removed at once: the image stays mapped and
+  dyld answers the copy's load from it, whatever the import's own id is. A
+  file already standing at that place is not replaced
+  (`Unverifiable`). `import_dirs` and `@executable_path` are not read; the
+  foreign loader of a statically linked host has no check.
   Elsewhere the platform's loader finds every import itself.
 - **A source's own files** (`Role::File`): every file a source reads
   through `host.read_file` (its libraries' manifests, scripts, modules,
@@ -2622,7 +2662,12 @@ reg.set_verify(None)?;                                 // off again; never Err
   and outlives its removal; a load racing a removal places its copy
   again once.
 - **A registry opening files with the foreign loader** (`Dlopen::Foreign`,
-  `static-dlopen`) answers `LoadError::Unverifiable` under a `Verify`.
+  `static-dlopen`) answers `LoadError::Unverifiable` under a `Verify`, and
+  `LoadError::Foreign { path, error: foreign::Error }` (only where
+  `library::foreign` is built; `source()` is the error) when the loader
+  refuses to start or to take the registry's settings (`AlreadyStarted`,
+  `NotALinker`, ...); a failure after it started, opening the file, stays
+  `LoadError::Open` with the loader's text.
 - **Errors**: `LoadError::Refused { path, sha256, reason }` (the check said
   no, to the file or to an import mapped first, which `path` names; nothing
   mapped, no initialiser ran); `LoadError::Unverifiable { path,
@@ -3582,8 +3627,12 @@ typedef struct guatiao_alloc {
   void *(*alloc)(void *ctx, size_t size, size_t align);
   void  (*free)(void *ctx, void *p, size_t size, size_t align);
   void  (*release)(void *ctx);   /* optional */
+  uint32_t flags;                /* GUATIAO_ALLOC_WIPES (1); other bits refused */
 } guatiao_alloc;
 ```
+
+Every field is required: set `flags` to 0 when the allocator does not wipe.
+`GUATIAO_ALLOC_MALLOC` fills all six.
 
 An implementer must guarantee, and `struct_size` cannot express:
 
@@ -3614,11 +3663,10 @@ allocators overwrites the block it leaves**, whatever the target
 that lives there stays there**: those moves and the settle after a lent
 `&mut` call count this build's wiping allocator as home, so a second
 `into_local()` changes nothing. Home is `Alloc::wiping()`'s own address:
-a container recording a copy of its vtable (what `guatiao_alloc_wiping`
-fills) is pointed at it by `make_local_in`, and copied there by
-`into_local` and `into_alloc`; such a copy is recognised by `ctx` alone,
-so it is used as filled, never edited (an `alloc` or `free` of its own
-would see its blocks freed through the library's). **A copy
+a container recording any other allocator that sets `ALLOC_WIPES` (what
+`guatiao_alloc_wiping` fills in a caller's memory, another copy's wiping
+allocator, a caller's own) has its blocks moved there by `make_local_in`,
+`into_local` and `into_alloc`. **A copy
 of a node that lives there is made there** (`clone`, `clone_in`,
 `guatiao_value_clone`), whatever allocator was asked for, a map whose
 array or any key lives there whole. **A kind's answer alone moves into
@@ -3627,13 +3675,18 @@ answering a secret hands its caller an unwiped copy `is_sensitive` does
 not see (the provider's block is overwritten); mark the slot
 `#[sensitive]` to keep the answer in the wiping allocator. The promise is per buffer: a node
 built elsewhere and stored into a wiping tree keeps its own allocator.
-**Recognised within this copy of the library only** (by `ctx`):
-`is_wiping`, `is_sensitive` and the `[sensitive]` placeholder know
-nothing of another linked copy's wiping allocator, so a library printing
-an argument the host built in the host's can show it.
+**Recognised in every copy of the library, by the flag**: a wiping
+allocator is one whose `Allocator::flags` carries `ALLOC_WIPES` (C
+`guatiao_alloc.flags & GUATIAO_ALLOC_WIPES`, value 1), a claim trusted as
+a loaded library is, so `is_wiping`, `is_sensitive` and the `[sensitive]`
+placeholder agree between a host and a library each linking its own copy.
+Any allocator may set the bit (a C host's own secure allocator, a
+binding's), and one that does overwrites every block in `free`. A
+`struct_size` below this build's struct is refused naming both sizes, and
+so is a `flags` bit this build does not know (`AllocError::UnknownFlags`).
 
 ```rust
-Alloc::wiping() -> Alloc;  alloc.is_wiping() -> bool   // this build's wiping allocator only
+Alloc::wiping() -> Alloc;  alloc.is_wiping() -> bool   // any allocator with ALLOC_WIPES set
 value.is_sensitive() -> bool                           // any buffer of the tree lives there
 ```
 
@@ -3642,7 +3695,8 @@ value.is_sensitive() -> bool                           // any buffer of the tree
 `guatiao_value_is_sensitive(value)`, and `guatiao_value_wipe(v)`
 (overwrite every byte a tree owns, in any allocator, free it, leave
 null). An allocator of a C caller's own wipes the same way if its `free`
-overwrites the `size` it is given. `guatiao_wire_encode` and
+overwrites the `size` it is given, and it is recognised as wiping when it
+sets `GUATIAO_ALLOC_WIPES` in `flags`. `guatiao_wire_encode` and
 `guatiao_wire_send` into the wiping allocator size their bytes exactly
 and wipe them after the copy.
 

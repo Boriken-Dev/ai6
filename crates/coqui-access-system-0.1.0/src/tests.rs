@@ -200,3 +200,35 @@ fn root_is_not_admitted_by_default_but_is_with_min_uid_zero() {
     };
     assert_eq!(accounts.authenticate(attempt).unwrap(), Verdict::Unknown);
 }
+
+#[test]
+fn person_owner_uses_uid_and_name_on_unix_or_sid_on_windows() {
+    let unix_account = os::Account {
+        id: "1000".to_owned(),
+        name: "ana".to_owned(),
+        display_name: None,
+        groups: Vec::new(),
+        uid: Some(1000),
+        home: Some("/home/ana".to_owned()),
+        disabled: false,
+    };
+    assert_eq!(unix_account.owner().as_deref(), Some("1000:ana"));
+    let unix_person = unix_account.person();
+    assert_eq!(unix_person.id, "1000");
+    assert_eq!(unix_person.owner.as_deref(), Some("1000:ana"));
+
+    let windows_sid = "S-1-5-21-100-200-300-1001";
+    let windows_account = os::Account {
+        id: windows_sid.to_owned(),
+        name: "ana".to_owned(),
+        display_name: None,
+        groups: Vec::new(),
+        uid: None,
+        home: None,
+        disabled: false,
+    };
+    assert_eq!(windows_account.owner().as_deref(), Some(windows_sid));
+    let windows_person = windows_account.person();
+    assert_eq!(windows_person.id, windows_sid);
+    assert_eq!(windows_person.owner.as_deref(), Some(windows_sid));
+}
