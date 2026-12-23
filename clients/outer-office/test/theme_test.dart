@@ -85,30 +85,21 @@ void main() {
     });
   }
 
-  // Status colours that read below 4.5:1 as text on `bg`, as the themes ship them; they pass
-  // on `surface` and `raised`, where OO draws them. Not changed here: the owner decides.
-  const belowOnBg = {
-    OoThemeId.classic: ['success on bg', 'warning on bg'],
-    OoThemeId.light: ['success on bg', 'warning on bg', 'danger on bg'],
-  };
   group("caney's look", () {
     for (final theme in OoThemeId.values) {
-      test(
-        '${theme.label} passes caney\'s contrast check, but what is named',
-        () {
-          for (final tokens in [theme.tokens, theme.tokens.highContrast()]) {
-            expect(
-              [
-                for (final line in checkContrast(tokens.look))
-                  line.split(':').first,
-              ],
-              belowOnBg[theme] ?? isEmpty,
-              reason:
-                  '${theme.label}${tokens.decorated ? '' : ' (high contrast)'}',
-            );
-          }
-        },
-      );
+      test('${theme.label} passes caney\'s contrast check', () {
+        for (final tokens in [theme.tokens, theme.tokens.highContrast()]) {
+          expect(
+            [
+              for (final line in checkContrast(tokens.look))
+                line.split(':').first,
+            ],
+            isEmpty,
+            reason:
+                '${theme.label}${tokens.decorated ? '' : ' (high contrast)'}',
+          );
+        }
+      });
 
       test('${theme.label} puts its look in the Material theme', () {
         final data = ooTheme(theme);
