@@ -561,6 +561,11 @@ allow = [["password"], ["passkey"]]
 
 [[sign_in_policy.config.rule]]
 allow = [["passkey"], ["password", "passkey"]]
+
+# Adding a passkey is judged as setting up a second factor is, so a policy says who may.
+[[sign_in_policy.config.rule]]
+purposes = ["enrol"]
+allow = [["password"], ["passkey"]]
 ```
 
 With no `sign_in_policy` a passkey alone is enough from anywhere, as a password alone is.
@@ -570,7 +575,7 @@ With no `sign_in_policy` a passkey alone is enough from anywhere, as a password 
 | `POST /v1/auth/passkey/challenge` | the policy offers `passkey` for the request (`403` otherwise, counting nothing); body `{}` for a first step, or `{ "pending" }` for the next step of a waiting sign-in, the challenge then being that person's. Answers `{ "challenge", "options", "expires_in" }`; `options` is the provider's JSON text for `navigator.credentials.get`, passed on unread. Each challenge costs the address one sign-in try (`429`) |
 | `POST /v1/auth/login` | `{ "method": "passkey", "challenge", "secret" }` with the browser's answer (`PublicKeyCredential.toJSON()` as text) in `secret`; with `pending` it is the next step. A challenge is taken once: a second answer to it, or to one nobody made, is `401`. Each answer costs the address one try |
 | `GET /v1/user/passkeys` | a sign-in; `{ configured, may_register, passkeys: [{ id, label, made_unix, used_unix, disabled, synced }] }` |
-| `POST /v1/user/passkeys/begin` | a sign-in the policy still allows from here (as a renewal asks); answers `{ "options" }` for `navigator.credentials.create` |
+| `POST /v1/user/passkeys/begin` | a sign-in the policy decides for `enrol` from here when a `sign_in_policy` is configured (a rule for `enrol` must be written out: a passkey signs in alone, so it is judged as a second factor is), and for `resume` (as a renewal asks) when none is; answers `{ "options" }` for `navigator.credentials.create` |
 | `POST /v1/user/passkeys/finish` | the same, and `{ "answer", "label" }`; audited `passkey.registered` before it is kept, and answers the list |
 | `PATCH /v1/user/passkeys/{id}` | the same, `{ "label" }`; one of the person's own, else `404` |
 | `DELETE /v1/user/passkeys/{id}` | the same; audited `passkey.removed` before it goes, and answers the list |
