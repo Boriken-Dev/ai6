@@ -2,6 +2,8 @@
 //! Mission waiting for a person is never lost for want of a renewal, and a verdict settles a
 //! Mission whose brief the Registry had already let go of.
 
+use crate::directorates::m::mission::MissionState;
+use crate::directorates::registry::runs::ResultState;
 use std::path::Path;
 use std::time::Duration;
 
@@ -375,17 +377,17 @@ pub(super) fn left_behind(
 async fn a_claimed_brief_whose_run_ended_is_settled_by_the_sweep() {
     let root = tempfile::tempdir().unwrap();
     let state = empty_book(root.path(), AGENTS);
-    let done = left_behind(&state, "done", RunResult::new("done"), true);
+    let done = left_behind(&state, "done", RunResult::new(MissionState::Done), true);
     let failed = left_behind(
         &state,
         "failed",
-        RunResult::new("failed").reason(Some("the harness broke".to_owned())),
+        RunResult::new(MissionState::Failed).reason(Some("the harness broke".to_owned())),
         true,
     );
     let replaced = left_behind(
         &state,
         "replaced",
-        RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
+        RunResult::new(MissionState::Abandoned).reason(Some(RunResult::REDISPATCHED.to_owned())),
         true,
     );
     let ended =
@@ -438,7 +440,12 @@ async fn a_verifying_mission_on_a_gone_station_is_reported_after_the_setting() {
         )
     };
     state.intake = registry(TimeLimit::secs(3_600));
-    let key = left_behind(&state, "gone", RunResult::new("verifying"), false);
+    let key = left_behind(
+        &state,
+        "gone",
+        RunResult::new(MissionState::Verifying),
+        false,
+    );
     state.intake.check_in("away", Default::default()).unwrap();
     std::thread::sleep(Duration::from_millis(50));
     let reports = |state: &DaemonState| {
@@ -480,12 +487,17 @@ async fn a_verifying_mission_on_a_gone_station_is_reported_after_the_setting() {
     let run = state.intake.latest_run(&key).unwrap().unwrap();
     assert!(!run.status.is_closed());
     assert_eq!(
-        run.result.map(|result| result.state).as_deref(),
-        Some("verifying")
+        run.result.map(|result| result.state),
+        Some(ResultState::Known(MissionState::Verifying))
     );
 
     // And `none` never reports.
-    let other = left_behind(&state, "never", RunResult::new("verifying"), false);
+    let other = left_behind(
+        &state,
+        "never",
+        RunResult::new(MissionState::Verifying),
+        false,
+    );
     state.intake = registry(TimeLimit::UNBOUNDED);
     schedule_intake_once(&state);
     assert_eq!(reports(&state).len(), 1, "{other} was not reported");
@@ -643,7 +655,7 @@ async fn a_live_stations_claim_whose_run_ended_is_settled_at_renewal() {
             hold.fence,
             RunUpdate::default()
                 .status(RunStatus::Ended)
-                .result(RunResult::new("done")),
+                .result(RunResult::new(MissionState::Done)),
         )
         .unwrap();
     assert!(state.intake.lease(&mission_id).unwrap().is_some());

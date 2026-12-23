@@ -5056,7 +5056,10 @@ fn board_run_from_record(
             .provider_id
             .clone()
             .unwrap_or_else(|| record.id.clone()),
-        state: record.result.as_ref().map(|result| result.state.clone()),
+        state: record
+            .result
+            .as_ref()
+            .map(|result| result.state.to_string()),
         reason: record
             .result
             .as_ref()
@@ -7618,7 +7621,10 @@ fn mission_run(record: &ai6::RunRecord) -> MissionRun {
         restrictions: record.restrictions.clone(),
         loadouts: record.loadouts.clone(),
         account: record.account.clone(),
-        state: record.result.as_ref().map(|result| result.state.clone()),
+        state: record
+            .result
+            .as_ref()
+            .map(|result| result.state.to_string()),
         changes: record.result.as_ref().and_then(|result| result.changes),
         verdict: record.verdict.clone(),
         deliverables: record
@@ -7627,11 +7633,9 @@ fn mission_run(record: &ai6::RunRecord) -> MissionRun {
             .map(ToString::to_string)
             .collect(),
         evidence: record.evidence.clone(),
-        open_deliverables: if record
-            .result
-            .as_ref()
-            .is_some_and(|result| result.state == "verifying")
-        {
+        open_deliverables: if record.result.as_ref().is_some_and(|result| {
+            result.state == ai6::directorates::m::mission::MissionState::Verifying
+        }) {
             ai6::wire::missions::Undelivered::of(&ai6::directorates::m::deliverables::open(
                 record,
                 &record.evidence,

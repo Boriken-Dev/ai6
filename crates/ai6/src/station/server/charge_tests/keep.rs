@@ -1,6 +1,7 @@
 //! Charges keep their area working: they are told of Missions that are stuck, a quiet area takes
 //! no timer turn, and each kind of charge fixes what it finds with the tools of its scope.
 
+use crate::directorates::m::mission::MissionState;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -438,7 +439,7 @@ async fn m_settles_lost_missions_of_any_operation_and_the_board_shows_them_settl
         assert_eq!(filed.state, "failed", "{key}");
         assert_eq!(filed.outcome.as_ref().unwrap().state(), "lost");
         let run = state.intake.latest_run(key).unwrap().unwrap();
-        assert_eq!(run.result.unwrap().state, "failed", "{key}");
+        assert_eq!(run.result.unwrap().state, MissionState::Failed, "{key}");
     }
     // Audited with M as the actor, in each Operation, before it was done.
     let mut operations = audit_actions(&state, "charge:m", "mission.settle");
@@ -768,7 +769,7 @@ async fn settling_refuses_before_changing_anything_while_the_briefs_lease_is_liv
     // still claimed.
     assert!(audit_actions(&state, &own.actor(), "mission.settle").is_empty());
     let run = state.intake.latest_run(&key).unwrap().unwrap();
-    assert_eq!(run.result.unwrap().state, "queued");
+    assert_eq!(run.result.unwrap().state, MissionState::Queued);
     assert_eq!(
         state.intake.filed_brief(&key).unwrap().unwrap().state,
         "claimed"
@@ -805,7 +806,7 @@ async fn an_act_whose_audit_cannot_be_written_is_not_taken() {
     let run = state.intake.latest_run(&key).unwrap().unwrap();
     assert_eq!(
         run.result.unwrap().state,
-        "queued",
+        MissionState::Queued,
         "the Run was not touched"
     );
     assert_eq!(
@@ -971,8 +972,9 @@ async fn a_station_charge_is_given_no_operation_reason_in_events_or_tools() {
             &held.id,
             station,
             held.fence,
-            RunUpdate::default()
-                .result(RunResult::new("blocked").reason(Some("SECRET-HOLD-TEXT".to_owned()))),
+            RunUpdate::default().result(
+                RunResult::new(MissionState::Blocked).reason(Some("SECRET-HOLD-TEXT".to_owned())),
+            ),
         )
         .unwrap();
     seed(&state, &operation, station, "n6-lost", "lost");
@@ -980,8 +982,8 @@ async fn a_station_charge_is_given_no_operation_reason_in_events_or_tools() {
         .intake
         .settle_results(
             "n6-lost",
-            &RunResult::new("stalled").reason(Some("SECRET-CHARGE-REASON".to_owned())),
-            &RunResult::new("abandoned"),
+            &RunResult::new(MissionState::Stalled).reason(Some("SECRET-CHARGE-REASON".to_owned())),
+            &RunResult::new(MissionState::Abandoned),
         )
         .unwrap();
 
@@ -1168,6 +1170,7 @@ fn result_of(state: &DaemonState, mission: &str, number: u32) -> String {
         .result
         .unwrap()
         .state
+        .to_string()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

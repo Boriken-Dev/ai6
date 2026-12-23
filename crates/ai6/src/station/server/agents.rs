@@ -1014,13 +1014,13 @@ mod tests {
         apply_event_state(&state, "mission-1", &event("completed"));
         let done = run("mission-1");
         assert_eq!(done.status, RunStatus::Ended);
-        assert_eq!(done.result.as_ref().unwrap().state, "done");
+        assert_eq!(done.result.as_ref().unwrap().state, MissionState::Done);
         assert!(done.closed_at.is_some());
 
         apply_event_state(&state, "mission-2", &event("stalled"));
         let stalled = run("mission-2");
         assert_eq!(stalled.status, RunStatus::Active, "a stall can resume");
-        assert_eq!(stalled.result.unwrap().state, "stalled");
+        assert_eq!(stalled.result.unwrap().state, MissionState::Stalled);
         assert_eq!(
             crate::directorates::m::scorecard::judge(&done),
             crate::directorates::m::scorecard::Judgment::Done

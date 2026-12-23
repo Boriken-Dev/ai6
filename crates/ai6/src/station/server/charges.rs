@@ -1221,7 +1221,10 @@ fn run_detail(state: &DaemonState, record: &RunRecord) -> RunDetail {
         handle: record.handle.clone(),
         number: record.number,
         station: record.station.clone(),
-        state: record.result.as_ref().map(|result| result.state.clone()),
+        state: record
+            .result
+            .as_ref()
+            .map(|result| result.state.to_string()),
         agent: record
             .launch
             .as_ref()
@@ -2881,10 +2884,9 @@ fn verifying_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
     runs.into_iter()
         .filter(|run| {
             !run.status.is_closed()
-                && run
-                    .result
-                    .as_ref()
-                    .is_some_and(|result| result.state == "verifying")
+                && run.result.as_ref().is_some_and(|result| {
+                    result.state == crate::directorates::m::mission::MissionState::Verifying
+                })
                 && !verification::is_probing(&run.id)
         })
         .filter(|run| match own {

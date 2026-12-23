@@ -1,6 +1,7 @@
 //! The document routes: what the frontmatter holds, which references resolve for whom, and the
 //! Markdown alone. The refusals come first in each case.
 
+use ai6::directorates::m::mission::MissionState;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -864,7 +865,7 @@ impl Fixture {
                 "worker",
                 opened.fence,
                 RunUpdate::default()
-                    .result(RunResult::new("done").changes(changes))
+                    .result(RunResult::new(MissionState::Done).changes(changes))
                     .status(RunStatus::Ended),
             )
             .unwrap();

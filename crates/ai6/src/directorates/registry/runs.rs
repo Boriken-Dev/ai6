@@ -14,6 +14,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::directorates::m::deliverables::Deliverable;
+use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::placement::ExecutionMode;
 use crate::directorates::m::roster::RouteRef;
 use crate::directorates::medical::exposure::{Exposure, Restriction};
@@ -1010,14 +1011,110 @@ fn cut_report(text: &str, limit: Limit) -> String {
     format!("{}{CUT_MARKER}", &text[..end])
 }
 
+/// The state a Run's result reports: a [`MissionState`], or a word that another build wrote and
+/// this one does not know, kept as written so that a record is read, and written back, as it
+/// was. On the wire and in the Registry it is the state's word.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResultState {
+    /// A state of this build's vocabulary.
+    Known(MissionState),
+    /// A word this build does not know.
+    Other(String),
+}
+
+impl ResultState {
+    /// The state the word spells: a known one, else the word as written.
+    #[must_use]
+    pub fn parse(word: &str) -> Self {
+        ai6_diptel::from_word::<MissionState>(word)
+            .map_or_else(|| Self::Other(word.to_owned()), Self::Known)
+    }
+
+    /// The state when this build knows it.
+    #[must_use]
+    pub fn known(&self) -> Option<MissionState> {
+        match self {
+            Self::Known(state) => Some(*state),
+            Self::Other(_) => None,
+        }
+    }
+
+    /// The word that spells the state.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Known(state) => state.word(),
+            Self::Other(word) => word,
+        }
+    }
+
+    /// Whether the state is one nothing more is reported in: `done`, `failed`, `abandoned`,
+    /// `blown`.
+    #[must_use]
+    pub fn ends(&self) -> bool {
+        matches!(
+            self,
+            Self::Known(
+                MissionState::Done
+                    | MissionState::Failed
+                    | MissionState::Abandoned
+                    | MissionState::Blown
+            )
+        )
+    }
+}
+
+impl From<MissionState> for ResultState {
+    fn from(state: MissionState) -> Self {
+        Self::Known(state)
+    }
+}
+
+impl From<&str> for ResultState {
+    fn from(word: &str) -> Self {
+        Self::parse(word)
+    }
+}
+
+impl From<String> for ResultState {
+    fn from(word: String) -> Self {
+        Self::parse(&word)
+    }
+}
+
+impl PartialEq<MissionState> for ResultState {
+    fn eq(&self, other: &MissionState) -> bool {
+        self.known() == Some(*other)
+    }
+}
+
+impl fmt::Display for ResultState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl Serialize for ResultState {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for ResultState {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        String::deserialize(deserializer).map(Self::from)
+    }
+}
+
 /// How a Mission stood at its Run's last write: what a scorecard judges the run by.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RunResult {
-    /// The Mission's state, in its wire spelling (`working`, `blocked`, `stalled`, `done`,
-    /// `failed`, `blown`, `abandoned`, `parked`, `quarantined`).
-    pub state: String,
+    /// The Mission's state: a [`MissionState`], spelled as on the wire (`working`, `blocked`,
+    /// `done`, ...), or a word another build wrote that this one does not know.
+    pub state: ResultState,
     /// Why it stands there when AI6 knows: a blocked Mission's reason (`green-ink`, `budget`,
     /// `interrupted`), or `handed-off` for a run another replaced.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1051,7 +1148,7 @@ impl RunResult {
     pub const REDISPATCHED: &'static str = "redispatched";
 
     /// A result in `state`.
-    pub fn new(state: impl Into<String>) -> Self {
+    pub fn new(state: impl Into<ResultState>) -> Self {
         Self {
             state: state.into(),
             reason: None,
@@ -1094,14 +1191,16 @@ impl RunRecord {
         if self.status == RunStatus::Lost {
             return Err(RunError::Unsettled("lost".to_owned()));
         }
-        let state = self
-            .result
-            .as_ref()
-            .map_or("unrecorded", |result| result.state.as_str());
-        if matches!(state, "done" | "held" | "verifying") {
+        let Some(result) = self.result.as_ref() else {
+            return Err(RunError::Unsettled("unrecorded".to_owned()));
+        };
+        if matches!(
+            result.state.known(),
+            Some(MissionState::Done | MissionState::Held | MissionState::Verifying)
+        ) {
             Ok(())
         } else {
-            Err(RunError::Unsettled(state.to_owned()))
+            Err(RunError::Unsettled(result.state.to_string()))
         }
     }
 
@@ -1976,7 +2075,10 @@ pub(super) fn apply_fenced(
                 .take(limits.recent_event_chars.or_max())
                 .collect()
         };
-        let state = cut(result.state);
+        let state = match result.state {
+            ResultState::Other(word) => ResultState::Other(cut(word)),
+            known => known,
+        };
         // The Registry dates the moment a Run came to report a state, not the holder.
         let since = record
             .result
@@ -2037,7 +2139,7 @@ pub(super) fn lose(
     // The Run reports nothing more, and its Mission is queued for another run until the
     // Operation's `on_lost` files it failed.
     record.result = Some(RunResult {
-        state: "queued".to_owned(),
+        state: MissionState::Queued.into(),
         reason: Some(LOST_REASON.to_owned()),
         denied_tools: 0,
         changes: record.result.as_ref().and_then(|held| held.changes),
@@ -2050,8 +2152,8 @@ pub(super) fn lose(
 pub const LOST_REASON: &str = "lost";
 
 /// Whether a Run result's state is one nothing more is reported in.
-fn ends_result(state: &str) -> bool {
-    matches!(state, "done" | "failed" | "abandoned" | "blown")
+fn ends_result(state: &ResultState) -> bool {
+    state.ends()
 }
 
 /// Gives each closed Run of a Mission that still reports a state which is not an end a result
@@ -2085,7 +2187,10 @@ pub(super) fn settle_results(
                 earlier
             };
             record.result = Some(RunResult {
-                state: cut(&result.state),
+                state: match &result.state {
+                    ResultState::Other(word) => ResultState::Other(cut(word)),
+                    known => known.clone(),
+                },
                 reason: result.reason.as_deref().map(cut),
                 denied_tools: record.result.as_ref().map_or(0, |held| held.denied_tools),
                 changes: record.result.as_ref().and_then(|held| held.changes),
@@ -2160,7 +2265,8 @@ pub(crate) fn heal_superseded(
             tracing::warn!(%error, "Mission {mission:?}: its Run records were not healed, since the audit record was not written");
             continue;
         }
-        let earlier = RunResult::new("abandoned").reason(Some(RunResult::SUPERSEDED.to_owned()));
+        let earlier =
+            RunResult::new(MissionState::Abandoned).reason(Some(RunResult::SUPERSEDED.to_owned()));
         match registry.settle_results(mission, result, &earlier) {
             Ok(changed) => healed += changed,
             Err(error) => {
@@ -3238,7 +3344,11 @@ mod tests {
         let confirmed = MissionVerdict::new(OutcomeVerdict::Confirmed, "person-2", NOW + 1.0, None);
         let judged = registry.record_verdict("G", "m-1", &confirmed).unwrap();
         assert_eq!(judged.verdict, Some(confirmed));
-        assert_eq!(judged.result.unwrap().state, "done", "its state stays");
+        assert_eq!(
+            judged.result.unwrap().state,
+            MissionState::Done,
+            "its state stays"
+        );
 
         let held = run_in(store, "m-2", 1, "held");
         let judged = registry
@@ -3363,7 +3473,7 @@ mod tests {
                 opened.fence,
                 NOW,
                 None,
-                RunUpdate::default().result(RunResult::new("verifying")),
+                RunUpdate::default().result(RunResult::new(MissionState::Verifying)),
             )
             .unwrap();
         let verdict = MissionVerdict::new(OutcomeVerdict::Confirmed, "charge:m", NOW, None);
@@ -3507,7 +3617,7 @@ mod tests {
                 opened.fence,
                 NOW,
                 None,
-                RunUpdate::default().result(RunResult::new("verifying")),
+                RunUpdate::default().result(RunResult::new(MissionState::Verifying)),
             )
             .unwrap();
         // While the claim stands the holder's Run takes the word.
@@ -3754,7 +3864,7 @@ mod tests {
                 NOW + 10.0,
                 None,
                 RunUpdate::default().result(
-                    RunResult::new("blocked")
+                    RunResult::new(MissionState::Blocked)
                         .reason(Some("green-ink".to_owned()))
                         .denied_tools(2)
                         .changes(Some(3)),
@@ -3773,6 +3883,25 @@ mod tests {
             ("blocked", Some("green-ink"), 2, Some(3))
         );
 
+        // A state a later build wrote is kept and read back as its word, and ends nothing.
+        let word = "a-state-from-a-later-build";
+        registry
+            .write_fenced(
+                "s-1",
+                "station-a",
+                opened.fence,
+                NOW + 80.0,
+                None,
+                RunUpdate::default().result(RunResult::new(word)),
+            )
+            .unwrap();
+        let read = registry.run("s-1").unwrap().unwrap();
+        assert_eq!(read.closed_at, None);
+        assert_eq!(
+            read.result.unwrap().state,
+            ResultState::Other(word.to_owned())
+        );
+
         let ended = registry
             .write_fenced(
                 "s-1",
@@ -3781,7 +3910,7 @@ mod tests {
                 NOW + 90.0,
                 None,
                 RunUpdate::default()
-                    .result(RunResult::new("done").changes(Some(0)))
+                    .result(RunResult::new(MissionState::Done).changes(Some(0)))
                     .status(RunStatus::Ended),
             )
             .unwrap();
@@ -3789,7 +3918,7 @@ mod tests {
         let read = registry.run("s-1").unwrap().unwrap();
         assert_eq!(read, ended);
         let result = read.result.unwrap();
-        assert_eq!(result.state, "done");
+        assert_eq!(result.state, MissionState::Done);
         assert_eq!(
             result.changes,
             Some(0),
@@ -3812,18 +3941,18 @@ mod tests {
                 opened.fence,
                 NOW,
                 None,
-                RunUpdate::default().result(RunResult::new("working")),
+                RunUpdate::default().result(RunResult::new(MissionState::Working)),
             )
             .unwrap();
         let lost = registry
             .lose_run_at("s-1", "Station station-a went dark", NOW + 120.0)
             .unwrap();
         let result = lost.result.expect("a lost run keeps a result");
-        assert_eq!(result.state, "queued");
+        assert_eq!(result.state, MissionState::Queued);
         assert_eq!(result.reason.as_deref(), Some(LOST_REASON));
         assert_eq!(
             registry.run("s-1").unwrap().unwrap().result.unwrap().state,
-            "queued"
+            MissionState::Queued
         );
     }
 
@@ -3937,8 +4066,8 @@ mod tests {
         let changed = registry
             .settle_results(
                 "mission-1",
-                &RunResult::new("done"),
-                &RunResult::new("abandoned").reason(Some("superseded".to_owned())),
+                &RunResult::new(MissionState::Done),
+                &RunResult::new(MissionState::Abandoned).reason(Some("superseded".to_owned())),
             )
             .unwrap();
         assert_eq!(changed, 3);
@@ -3950,19 +4079,31 @@ mod tests {
                 .result
                 .map(|result| result.state)
         };
-        assert_eq!(state("s-1").as_deref(), Some("abandoned"));
-        assert_eq!(state("s-2").as_deref(), Some("abandoned"));
+        assert_eq!(
+            state("s-1"),
+            Some(ResultState::Known(MissionState::Abandoned))
+        );
+        assert_eq!(
+            state("s-2"),
+            Some(ResultState::Known(MissionState::Abandoned))
+        );
         // The highest run, s-4, is not closed; s-3 is before it.
-        assert_eq!(state("s-3").as_deref(), Some("abandoned"));
+        assert_eq!(
+            state("s-3"),
+            Some(ResultState::Known(MissionState::Abandoned))
+        );
         assert_eq!(state("s-4"), None);
         // Another Mission is untouched, and settling again changes nothing.
-        assert_eq!(state("o-1").as_deref(), Some("verifying"));
+        assert_eq!(
+            state("o-1"),
+            Some(ResultState::Known(MissionState::Verifying))
+        );
         assert_eq!(
             registry
                 .settle_results(
                     "mission-1",
-                    &RunResult::new("done"),
-                    &RunResult::new("abandoned")
+                    &RunResult::new(MissionState::Done),
+                    &RunResult::new(MissionState::Abandoned)
                 )
                 .unwrap(),
             0
@@ -4019,12 +4160,12 @@ mod tests {
         let state = |id: &str| registry.run(id).unwrap().unwrap().result.unwrap();
         for id in ["h-1", "h-2"] {
             let result = state(id);
-            assert_eq!(result.state, "abandoned");
+            assert_eq!(result.state, MissionState::Abandoned);
             assert_eq!(result.reason.as_deref(), Some("superseded"));
         }
-        assert_eq!(state("h-3").state, "done");
-        assert_eq!(state("w-1").state, "verifying");
-        assert_eq!(state("q-1").state, "verifying");
+        assert_eq!(state("h-3").state, MissionState::Done);
+        assert_eq!(state("w-1").state, MissionState::Verifying);
+        assert_eq!(state("q-1").state, MissionState::Verifying);
         let audits = registry.audit_records().unwrap();
         assert_eq!(
             audits
@@ -4423,5 +4564,55 @@ mod vocabulary_tests {
             assert_eq!(from_word::<OutcomeVerdict>(word), Some(variant));
         }
         assert_eq!(from_word::<OutcomeVerdict>("unknown-word"), None);
+    }
+}
+
+#[cfg(test)]
+mod result_state_tests {
+    use super::*;
+
+    /// A result written by this build or another reads and writes the same words, byte for byte,
+    /// and a state this build does not know is kept, not refused.
+    #[test]
+    fn a_results_state_keeps_its_words_and_an_unknown_one_is_read() {
+        let known =
+            r#"{"state":"verifying","reason":"green-ink","denied_tools":2,"changes":1,"since":7}"#;
+        let result: RunResult = serde_json::from_str(known).unwrap();
+        assert_eq!(result.state, ResultState::Known(MissionState::Verifying));
+        assert_eq!(serde_json::to_string(&result).unwrap(), known);
+
+        let unknown = r#"{"state":"a-state-from-a-later-build","denied_tools":0}"#;
+        let result: RunResult = serde_json::from_str(unknown).unwrap();
+        assert_eq!(
+            result.state,
+            ResultState::Other("a-state-from-a-later-build".to_owned())
+        );
+        assert_eq!(result.state.known(), None);
+        assert!(!result.state.ends());
+        assert_eq!(
+            serde_json::to_string(&result).unwrap(),
+            r#"{"state":"a-state-from-a-later-build","denied_tools":0}"#
+        );
+        // Whatever a word is, it is read as it was.
+        assert_eq!(
+            ResultState::parse("Done"),
+            ResultState::Other("Done".to_owned())
+        );
+    }
+
+    #[test]
+    fn only_the_four_ending_states_end() {
+        for (state, ends) in [
+            (MissionState::Done, true),
+            (MissionState::Failed, true),
+            (MissionState::Abandoned, true),
+            (MissionState::Blown, true),
+            (MissionState::Queued, false),
+            (MissionState::Working, false),
+            (MissionState::Held, false),
+            (MissionState::Verifying, false),
+        ] {
+            assert_eq!(ResultState::from(state).ends(), ends, "{state:?}");
+        }
     }
 }

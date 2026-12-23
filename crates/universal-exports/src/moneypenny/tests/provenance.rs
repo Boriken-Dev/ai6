@@ -2,6 +2,7 @@
 //! Moneypenny's or of an assistant outside AI6, what no client can forge, and the `mine` and
 //! `via` filters that read it.
 
+use ai6::directorates::m::mission::MissionState;
 use ai6::{Origin, Provenance};
 
 use super::external::{EXTERNAL, external_tool, make_key, mint_session, served_with_keys, text_of};
@@ -335,7 +336,7 @@ async fn a_key_narrowed_to_one_operation_filters_only_what_it_may_read() {
                 "worker",
                 opened.fence,
                 ai6::RunUpdate::default()
-                    .result(ai6::RunResult::new("working"))
+                    .result(ai6::RunResult::new(MissionState::Working))
                     .status(ai6::RunStatus::Active),
             )
             .unwrap();

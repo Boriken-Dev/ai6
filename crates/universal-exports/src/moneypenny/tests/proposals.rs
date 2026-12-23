@@ -2,6 +2,7 @@
 //! the request would do, and what must still hold when they confirm.
 
 use super::*;
+use ai6::directorates::m::mission::MissionState;
 
 fn write_tool(name: &str) -> &'static super::super::actions::WriteTool {
     super::super::actions::write_tools()
@@ -1216,7 +1217,7 @@ async fn a_done_card_shows_what_the_mission_is_still_owed_and_never_passes_over_
             "worker",
             opened.fence,
             ai6::RunUpdate::default()
-                .result(ai6::RunResult::new("verifying"))
+                .result(ai6::RunResult::new(MissionState::Verifying))
                 .deliverables(vec![wanted])
                 .evidence(vec![look])
                 .probed(),

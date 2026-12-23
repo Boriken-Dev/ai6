@@ -70,7 +70,7 @@ pub(super) fn resume_from(
         || earlier
             .and_then(|record| record.result.as_ref())
             .is_some_and(|result| {
-                result.state == "failed" || result.reason.as_deref() == Some(SUPERSEDED)
+                result.state == MissionState::Failed || result.reason.as_deref() == Some(SUPERSEDED)
             });
     let filled = filled_window(earlier);
     let found = earlier
@@ -483,8 +483,8 @@ fn settle_failed_runs(state: &DaemonState, mission_id: &str, outcome: Option<&Mi
 pub(super) fn fail_runs(state: &DaemonState, mission_id: &str, reason: Option<String>) {
     if let Err(error) = state.intake.settle_results(
         mission_id,
-        &RunResult::new("failed").reason(reason),
-        &RunResult::new("abandoned").reason(Some(SUPERSEDED.to_owned())),
+        &RunResult::new(MissionState::Failed).reason(reason),
+        &RunResult::new(MissionState::Abandoned).reason(Some(SUPERSEDED.to_owned())),
     ) {
         tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
@@ -494,7 +494,7 @@ pub(super) fn fail_runs(state: &DaemonState, mission_id: &str, reason: Option<St
 /// left reporting `queued` or `working`; the Run that ended it already says how.
 pub(super) fn settle_earlier_runs(state: &DaemonState, mission_id: &str, over: MissionState) {
     let latest = RunResult::new(ai6_diptel::word_of(&over));
-    let earlier = RunResult::new("abandoned").reason(Some(SUPERSEDED.to_owned()));
+    let earlier = RunResult::new(MissionState::Abandoned).reason(Some(SUPERSEDED.to_owned()));
     if let Err(error) = state.intake.settle_results(mission_id, &latest, &earlier) {
         tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
@@ -664,7 +664,7 @@ async fn supersede(state: &DaemonState, attempt: Stalled) {
     if let Some(hold) = &hold {
         // Not the Agent's failure: what stopped it is a stall already counted, or the Station.
         let update = RunUpdate::default()
-            .result(RunResult::new("abandoned").reason(Some(SUPERSEDED.to_owned())))
+            .result(RunResult::new(MissionState::Abandoned).reason(Some(SUPERSEDED.to_owned())))
             .status(RunStatus::Ended);
         if let Err(error) = state
             .intake

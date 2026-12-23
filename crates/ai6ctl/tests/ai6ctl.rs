@@ -1,3 +1,4 @@
+use ai6::directorates::m::mission::MissionState;
 use std::collections::BTreeMap;
 use std::process::Command;
 use std::sync::Arc;
@@ -3546,7 +3547,7 @@ async fn missions_verdict_passes_the_run() {
             &first.id,
             "worker-01",
             first.fence,
-            ai6::RunUpdate::default().result(ai6::RunResult::new("verifying")),
+            ai6::RunUpdate::default().result(ai6::RunResult::new(MissionState::Verifying)),
         )
         .unwrap();
     registry

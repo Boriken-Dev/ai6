@@ -324,13 +324,16 @@ fn outcome_of(state: &DaemonState, key: &str) -> Option<MissionOutcome> {
 /// the gateway records it, and rounds until the Station has settled it done.
 async fn confirm(state: &DaemonState, id: &str) {
     until(state, "verifying", |state| {
-        mission(state, id).is_some_and(|mission| mission.state == MissionState::Verifying)
-            && state
-                .intake
-                .latest_run(id)
-                .unwrap()
-                .and_then(|record| record.result)
-                .is_some_and(|result| result.state == "verifying")
+        mission(state, id).is_some_and(|mission| {
+            mission.state == crate::directorates::m::mission::MissionState::Verifying
+        }) && state
+            .intake
+            .latest_run(id)
+            .unwrap()
+            .and_then(|record| record.result)
+            .is_some_and(|result| {
+                result.state == crate::directorates::m::mission::MissionState::Verifying
+            })
     })
     .await;
     let confirmed = crate::directorates::registry::runs::MissionVerdict::new(
@@ -342,7 +345,9 @@ async fn confirm(state: &DaemonState, id: &str) {
     state.intake.record_verdict("G", id, &confirmed).unwrap();
     until(state, "done", |state| {
         super::super::verdicts::settle_held(state);
-        mission(state, id).is_some_and(|mission| mission.state == MissionState::Done)
+        mission(state, id).is_some_and(|mission| {
+            mission.state == crate::directorates::m::mission::MissionState::Done
+        })
     })
     .await;
     until(state, "its brief is filed", |state| {

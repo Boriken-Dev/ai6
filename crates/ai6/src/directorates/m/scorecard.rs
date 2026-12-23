@@ -17,6 +17,7 @@ use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
 use serde::Serialize;
 
+use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::roster::RouteRef;
 use crate::directorates::m::stewardship::StewardshipPolicy;
 use crate::directorates::medical::usage::UsageTotals;
@@ -122,20 +123,24 @@ pub fn judge(record: &RunRecord) -> Judgment {
         };
     };
     let reason = result.reason.as_deref();
-    match result.state.as_str() {
-        "done" => Judgment::Done,
-        "held" if verdict == Some(OutcomeVerdict::Confirmed) => Judgment::Done,
-        "held" => Judgment::WaitingOnPerson,
-        "verifying" if verdict == Some(OutcomeVerdict::Confirmed) => Judgment::Done,
-        "verifying" => Judgment::WaitingOnPerson,
-        "failed" => Judgment::Failed,
-        "blown" => Judgment::Blown,
-        "stalled" => Judgment::Stalled,
-        "abandoned" if reason == Some(RunResult::HANDED_OFF) => Judgment::HandedOff,
-        "abandoned" | "quarantined" => Judgment::Withdrawn,
+    match result.state.known() {
+        Some(MissionState::Done) => Judgment::Done,
+        Some(MissionState::Held | MissionState::Verifying)
+            if verdict == Some(OutcomeVerdict::Confirmed) =>
+        {
+            Judgment::Done
+        }
+        Some(MissionState::Held | MissionState::Verifying) => Judgment::WaitingOnPerson,
+        Some(MissionState::Failed) => Judgment::Failed,
+        Some(MissionState::Blown) => Judgment::Blown,
+        Some(MissionState::Stalled) => Judgment::Stalled,
+        Some(MissionState::Abandoned) if reason == Some(RunResult::HANDED_OFF) => {
+            Judgment::HandedOff
+        }
+        Some(MissionState::Abandoned | MissionState::Quarantined) => Judgment::Withdrawn,
         _ if closed => Judgment::Unrecorded,
-        "parked" => Judgment::Parked,
-        "blocked" => match reason {
+        Some(MissionState::Parked) => Judgment::Parked,
+        Some(MissionState::Blocked) => match reason {
             Some("budget") => Judgment::BudgetStop,
             Some("interrupted" | "clearance-lowered") => Judgment::Withdrawn,
             _ => Judgment::WaitingOnPerson,

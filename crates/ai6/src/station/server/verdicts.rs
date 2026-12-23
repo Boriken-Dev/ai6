@@ -205,14 +205,14 @@ fn settle(state: &DaemonState, mission_id: &str, verdict: &MissionVerdict) {
     file_settled(state, mission_id);
     // A run a redispatch replaced may still report `verifying`.
     let latest = if verdict.verdict == OutcomeVerdict::Confirmed {
-        RunResult::new("done")
+        RunResult::new(MissionState::Done)
     } else {
-        RunResult::new("failed").reason(Some(verdict.by.clone()))
+        RunResult::new(MissionState::Failed).reason(Some(verdict.by.clone()))
     };
     if let Err(error) = state.intake.settle_results(
         mission_id,
         &latest,
-        &RunResult::new("abandoned").reason(Some(RunResult::SUPERSEDED.to_owned())),
+        &RunResult::new(MissionState::Abandoned).reason(Some(RunResult::SUPERSEDED.to_owned())),
     ) {
         tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
@@ -267,7 +267,7 @@ mod tests {
                     && record
                         .result
                         .as_ref()
-                        .is_some_and(|result| result.state == "held")
+                        .is_some_and(|result| result.state == MissionState::Held)
                 {
                     return record;
                 }

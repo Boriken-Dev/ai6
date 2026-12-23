@@ -92,6 +92,27 @@ pub enum MissionState {
     Verifying,
 }
 
+impl MissionState {
+    /// The word that spells the state on the wire and in the Registry.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Working => "working",
+            Self::Blocked => "blocked",
+            Self::Stalled => "stalled",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Blown => "blown",
+            Self::Abandoned => "abandoned",
+            Self::Parked => "parked",
+            Self::Quarantined => "quarantined",
+            Self::Held => "held",
+            Self::Verifying => "verifying",
+        }
+    }
+}
+
 /// The pool account a provider limit parked a Mission on, and the model it needs room for.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1850,6 +1871,7 @@ mod vocabulary_tests {
             (MissionState::Verifying, "verifying"),
         ] {
             assert_eq!(word_of(&variant), word);
+            assert_eq!(variant.word(), word);
             assert_eq!(from_word::<MissionState>(word), Some(variant));
         }
         assert_eq!(from_word::<MissionState>("unknown-word"), None);

@@ -15,6 +15,7 @@
 use super::{DaemonState, agents, medical};
 use crate::TimelineDetailKey;
 use crate::directorates::m::approvals::ActionScope;
+use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::promotion::{
     CLEARANCE_KIND, PROMOTION_RUN, PromotionSubject, promotion_mission, promotion_target,
 };
@@ -84,7 +85,7 @@ fn credited(
         .filter(|run| {
             run.result
                 .as_ref()
-                .is_some_and(|result| result.state == "done")
+                .is_some_and(|result| result.state == MissionState::Done)
         })
         .filter(|run| scorecard::judge(run) == Judgment::Disputed)
         .count() as u64;
@@ -406,6 +407,7 @@ fn audit(state: &DaemonState, action: &str, actor: &str, request: &ApprovalReque
 mod tests {
     use super::super::tests::test_state;
     use super::super::{DaemonState, agents, medical};
+    use crate::directorates::m::mission::MissionState;
     use crate::directorates::registry::agent_records::{AgentOutcome, AgentOutcomeReport};
     use crate::directorates::registry::approvals::Ruling;
     use crate::directorates::registry::clearance::ClearanceGrant;
@@ -800,7 +802,7 @@ mod tests {
                         RunLaunch::new("mock-agent", "pipe", "/w").agent(Some("007".to_owned())),
                     )
                     .status(RunStatus::Ended)
-                    .result(RunResult::new("done")),
+                    .result(RunResult::new(MissionState::Done)),
             )
             .unwrap();
         let now = state.clock.now() as f64;

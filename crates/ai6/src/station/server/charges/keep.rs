@@ -8,6 +8,7 @@
 //! and decides no Operation's outcome: a Mission waiting to be verified is its 00's.
 
 use crate::TimelineDetailKey;
+use crate::directorates::m::mission::MissionState;
 use crate::wire::controls::PassedOver;
 use serde::Serialize;
 
@@ -473,7 +474,8 @@ impl AreaDesk {
         )?;
         self.lose_unheld(&run, reason)?;
         let latest = RunResult::new(outcome).reason(Some(reason.to_owned()));
-        let earlier = RunResult::new("abandoned").reason(Some(RunResult::SUPERSEDED.to_owned()));
+        let earlier =
+            RunResult::new(MissionState::Abandoned).reason(Some(RunResult::SUPERSEDED.to_owned()));
         let settled = intake
             .settle_results(&view.mission, &latest, &earlier)
             .map_err(|error| error.to_string())?;

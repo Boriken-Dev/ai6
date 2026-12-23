@@ -81,10 +81,12 @@ impl Extraction {
 
 /// Whether the run ended and its Mission waits for a person: it is being verified or held.
 fn waits_for_verdict(record: &RunRecord) -> bool {
-    record
-        .result
-        .as_ref()
-        .is_some_and(|result| matches!(result.state.as_str(), "verifying" | "held"))
+    record.result.as_ref().is_some_and(|result| {
+        matches!(
+            result.state.known(),
+            Some(MissionState::Verifying | MissionState::Held)
+        )
+    })
 }
 
 /// Decides what happens to the Mission behind an expired brief lease whose Station stopped
@@ -1048,11 +1050,11 @@ pub(super) fn ended_mission(record: &RunRecord) -> Option<MissionState> {
         return None;
     }
     let result = record.result.as_ref()?;
-    match result.state.as_str() {
-        "done" => Some(MissionState::Done),
-        "failed" => Some(MissionState::Failed),
-        "blown" => Some(MissionState::Blown),
-        "abandoned"
+    match result.state.known() {
+        Some(MissionState::Done) => Some(MissionState::Done),
+        Some(MissionState::Failed) => Some(MissionState::Failed),
+        Some(MissionState::Blown) => Some(MissionState::Blown),
+        Some(MissionState::Abandoned)
             if !matches!(
                 result.reason.as_deref(),
                 Some(
@@ -1211,7 +1213,7 @@ pub(super) fn report_gone_verifying(state: &DaemonState) {
         let Some(result) = record
             .result
             .as_ref()
-            .filter(|result| result.state == "verifying")
+            .filter(|result| result.state == MissionState::Verifying)
         else {
             continue;
         };
@@ -1283,7 +1285,7 @@ pub(super) fn report_stuck_verifying(state: &DaemonState) {
         let Some(result) = record
             .result
             .as_ref()
-            .filter(|result| result.state == "verifying")
+            .filter(|result| result.state == MissionState::Verifying)
         else {
             continue;
         };
@@ -2945,7 +2947,7 @@ mod tests {
         give_up(&a, &mission_id, None, "its harness exited with code 3");
         let run = a.intake.run(&first.id).unwrap().unwrap();
         assert_eq!(run.status, RunStatus::Lost);
-        assert_eq!(run.result.unwrap().state, "failed");
+        assert_eq!(run.result.unwrap().state, MissionState::Failed);
         assert_eq!(
             run.ended_by,
             Some(RunEnd::exit_code(3)),
@@ -2998,7 +3000,7 @@ mod tests {
                 .result
                 .unwrap()
                 .state,
-            "queued"
+            MissionState::Queued
         );
 
         publish_station_check_in(&a);
@@ -3022,11 +3024,12 @@ mod tests {
             .result
             .unwrap();
         assert_eq!(
-            earlier.state, "abandoned",
+            earlier.state,
+            MissionState::Abandoned,
             "no Run is left reporting `queued`"
         );
         let last = a.intake.run(&second.id).unwrap().unwrap().result.unwrap();
-        assert_eq!(last.state, "failed");
+        assert_eq!(last.state, MissionState::Failed);
         a.stopping.store(true, Ordering::Release);
     }
 
@@ -3101,7 +3104,12 @@ mod tests {
             )
         };
         state.intake = registry(TimeLimit::secs(3_600));
-        let key = left_behind(&state, "stuck", RunResult::new("verifying"), false);
+        let key = left_behind(
+            &state,
+            "stuck",
+            RunResult::new(MissionState::Verifying),
+            false,
+        );
         // The Station that holds it is up: it checks in, so it is not gone.
         state.intake.check_in("away", Default::default()).unwrap();
         let charge = state
@@ -3154,7 +3162,12 @@ mod tests {
         assert_eq!(filed.state, "claimed", "never failed by the report");
 
         // And `none` files none.
-        let other = left_behind(&state, "never", RunResult::new("verifying"), false);
+        let other = left_behind(
+            &state,
+            "never",
+            RunResult::new(MissionState::Verifying),
+            false,
+        );
         state.intake = registry(TimeLimit::UNBOUNDED);
         schedule_intake_once(&state);
         assert_eq!(reports(&state).len(), 1, "{other} was not reported");

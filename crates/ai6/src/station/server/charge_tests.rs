@@ -26,6 +26,7 @@ mod station;
 #[cfg(feature = "cables-mcp")]
 mod triage;
 
+use crate::directorates::m::mission::MissionState;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;
@@ -972,7 +973,7 @@ async fn a_charge_takes_one_turn_per_wake_and_is_no_mission() {
             "run-v1",
             "elsewhere",
             run.fence,
-            RunUpdate::default().result(RunResult::new("verifying")),
+            RunUpdate::default().result(RunResult::new(MissionState::Verifying)),
         )
         .unwrap();
     tend_until(&state, "a turn for verifying", || turns(&state, tag) == 2).await;

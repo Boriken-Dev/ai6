@@ -101,7 +101,7 @@ async fn done(state: &DaemonState, id: &str) {
                 .latest_run(id)
                 .unwrap()
                 .and_then(|record| record.result)
-                .is_some_and(|result| result.state == "verifying")
+                .is_some_and(|result| result.state == MissionState::Verifying)
     })
     .await;
     let confirmed = crate::directorates::registry::runs::MissionVerdict::new(

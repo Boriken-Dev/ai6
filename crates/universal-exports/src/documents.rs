@@ -1617,7 +1617,7 @@ pub(crate) async fn run_report(
     }
     if let Some(result) = &record.result {
         draft = draft
-            .with("state", result.state.clone())
+            .with("state", result.state.to_string())
             .with("reason", result.reason.clone())
             .with("changes", result.changes);
     }

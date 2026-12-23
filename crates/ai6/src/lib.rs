@@ -317,9 +317,9 @@ pub use directorates::registry::quarantine::Quarantine;
 pub use directorates::registry::ready::{NotReady, NotReadyKind, Readiness, SchemaMove};
 pub use directorates::registry::runs::{
     Collected, Evidence, EvidenceFlag, FinalReport, Freshness, Judging, MissionVerdict, NewRun,
-    NewRunBuilder, OutcomeVerdict, ProbeResult, PromptRecord, RanLoadout, RanOn, RolloverCause,
-    RunEnd, RunEndKind, RunError, RunHistory, RunLaunch, RunRecord, RunResult, RunStart, RunStatus,
-    RunUpdate, WorkspaceNotes, WorkspaceRollover, judged_run,
+    NewRunBuilder, OutcomeVerdict, ProbeResult, PromptRecord, RanLoadout, RanOn, ResultState,
+    RolloverCause, RunEnd, RunEndKind, RunError, RunHistory, RunLaunch, RunRecord, RunResult,
+    RunStart, RunStatus, RunUpdate, WorkspaceNotes, WorkspaceRollover, judged_run,
 };
 pub use directorates::registry::sleepers::{
     Cron, CronError, EventTrigger, Fire, FireRequest, RunNow, SLEEPER_BRIEF_SOURCE, Sleeper,

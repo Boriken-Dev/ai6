@@ -10786,7 +10786,7 @@ fn hand_off_for(state: &DaemonState, mission_id: &str, agent: String, reason: &s
                 &state.station_id,
                 hold.fence,
                 RunUpdate::default()
-                    .result(RunResult::new("abandoned").reason(Some(reason.to_owned())))
+                    .result(RunResult::new(MissionState::Abandoned).reason(Some(reason.to_owned())))
                     .status(RunStatus::Ended),
             )
     {
@@ -13508,7 +13508,7 @@ queue = 1
                     .latest_run(mission_id)
                     .unwrap()
                     .and_then(|record| record.result);
-                if result.is_some_and(|result| result.state == "verifying") {
+                if result.is_some_and(|result| result.state == MissionState::Verifying) {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;

@@ -132,7 +132,7 @@ impl Standing {
                     || {
                         run.result
                             .as_ref()
-                            .map_or_else(|| "over".to_owned(), |result| result.state.clone())
+                            .map_or_else(|| "over".to_owned(), |result| result.state.to_string())
                     },
                     |view| view.state,
                 );

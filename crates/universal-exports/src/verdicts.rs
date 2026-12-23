@@ -321,6 +321,7 @@ pub(crate) async fn probe(
 mod tests {
     use std::time::Duration;
 
+    use ai6::directorates::m::mission::MissionState;
     use ai6::directorates::m::scorecard::{self, Judgment, ScorecardPolicy};
     use ai6::directorates::registry::backend::*;
     use ai6::{NewRun, OutcomeVerdict, RunLaunch, RunResult, RunUpdate};
@@ -703,7 +704,7 @@ mod tests {
                     &opened.id,
                     "w",
                     opened.fence,
-                    RunUpdate::default().result(RunResult::new("verifying")),
+                    RunUpdate::default().result(RunResult::new(MissionState::Verifying)),
                 )
                 .unwrap();
         }
@@ -763,7 +764,7 @@ mod tests {
                 "gone-station",
                 opened.fence,
                 RunUpdate::default()
-                    .result(RunResult::new("done"))
+                    .result(RunResult::new(MissionState::Done))
                     .status(ai6::RunStatus::Ended),
             )
             .unwrap();
@@ -1002,7 +1003,7 @@ mod tests {
                 "record-g",
                 "worker",
                 on_board.fence,
-                RunUpdate::default().result(RunResult::new("verifying")),
+                RunUpdate::default().result(RunResult::new(MissionState::Verifying)),
             )
             .unwrap();
         let board = act(&served, &served.operator, "mission-g", "probe", None).await;
@@ -1093,7 +1094,7 @@ mod tests {
                 "record-g",
                 "worker",
                 opened.fence,
-                RunUpdate::default().result(RunResult::new("done")),
+                RunUpdate::default().result(RunResult::new(MissionState::Done)),
             )
             .unwrap();
         served

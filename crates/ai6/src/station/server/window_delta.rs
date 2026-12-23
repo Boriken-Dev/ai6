@@ -27,9 +27,9 @@ fn settled_mark(runs: &[RunRecord], mission_id: &str) -> Option<String> {
     runs.iter()
         .filter(|run| run.mission_id == mission_id)
         .filter(|run| {
-            run.result
-                .as_ref()
-                .is_some_and(|result| result.state == "done")
+            run.result.as_ref().is_some_and(|result| {
+                result.state == crate::directorates::m::mission::MissionState::Done
+            })
         })
         .filter_map(|run| Some((run.number, run.comments_through.clone()?)))
         .max_by_key(|(number, _)| *number)

@@ -939,7 +939,8 @@ pub(super) fn redispatch(state: &DaemonState, mission: &Mission, verdict: &Missi
             hold.fence,
             RunUpdate::default()
                 .result(
-                    RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
+                    RunResult::new(MissionState::Abandoned)
+                        .reason(Some(RunResult::REDISPATCHED.to_owned())),
                 )
                 .status(RunStatus::Ended),
         );
@@ -947,8 +948,8 @@ pub(super) fn redispatch(state: &DaemonState, mission: &Mission, verdict: &Missi
     // Runs before it that were redispatched when this Station was not the one to close them.
     if let Err(error) = state.intake.settle_results(
         mission_id,
-        &RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
-        &RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
+        &RunResult::new(MissionState::Abandoned).reason(Some(RunResult::REDISPATCHED.to_owned())),
+        &RunResult::new(MissionState::Abandoned).reason(Some(RunResult::REDISPATCHED.to_owned())),
     ) {
         tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
@@ -979,6 +980,7 @@ mod tests {
     use crate::directorates::m::identity::MissionId;
     use crate::directorates::m::scorecard::{self, Judgment};
     use crate::directorates::registry::runs::OutcomeVerdict;
+    use crate::directorates::registry::runs::ResultState;
 
     /// Agents that finish at once, under a role that owes a branch that was never pushed and a
     /// file that was never written, and under one that owes nothing.
@@ -1072,7 +1074,10 @@ mod tests {
                 .unwrap();
             assert_eq!(mission.state, MissionState::Verifying, "{mission_id}");
             let record = latest(&state, mission_id);
-            assert_eq!(record.result.as_ref().unwrap().state, "verifying");
+            assert_eq!(
+                record.result.as_ref().unwrap().state,
+                MissionState::Verifying
+            );
             assert!(!record.status.is_closed(), "a decision settles it");
             assert_eq!(scorecard::judge(&record), Judgment::WaitingOnPerson);
         }
@@ -1368,9 +1373,10 @@ mod tests {
             .collect();
         assert_eq!(states.len(), 2);
         assert!(
-            states
-                .iter()
-                .all(|found| !matches!(found.as_deref(), Some("verifying") | None)),
+            states.iter().all(|found| !matches!(
+                found,
+                Some(ResultState::Known(MissionState::Verifying)) | None
+            )),
             "{states:?}"
         );
         stop(&state);

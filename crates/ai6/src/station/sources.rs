@@ -2271,7 +2271,7 @@ fn verifying_run(registry: &dyn RegistryBackend, operation: &str, name: &str) ->
     let since = run
         .result
         .as_ref()
-        .filter(|result| result.state == "verifying")?
+        .filter(|result| result.state == crate::directorates::m::mission::MissionState::Verifying)?
         .since;
     let at = |seconds: f64| {
         time::OffsetDateTime::from_unix_timestamp(seconds as i64)
@@ -4522,7 +4522,7 @@ title = \"Update dependencies\"
         let opened = registry
             .open_run_at(new, Duration::from_secs(600), (MARK + 30) as f64)
             .unwrap();
-        let mut update = RunUpdate::default().result(RunResult::new("verifying"));
+        let mut update = RunUpdate::default().result(RunResult::new(MissionState::Verifying));
         if closed {
             update = update.status(RunStatus::Ended);
         }
