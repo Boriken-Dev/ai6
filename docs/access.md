@@ -1163,8 +1163,12 @@ leaves the owner's marked browser a way in. The gateway cannot read a hash's par
 holds the hash), so the bound is on the number and not on the memory: a hash that names more memory than the default
 (an old or imported one) takes one place like any other, and `checks_most` times the largest such hash is what a host
 must have. Lower `checks_most` on a small host (a 512 MB gateway with 110 MB at rest holds eight 19 MiB checks with room to
-spare), and change it in the record: a running gateway follows it, the places already taken staying taken. A bearer API key's hash is SHA-256 by default, which takes no memory, and is not bounded; a key hash set to
-Argon2id is checked outside this bound.
+spare), and change it in the record: a running gateway follows it, the places already taken staying taken. A check that a
+directory outside the gateway answers (LDAP, the system's accounts) takes a place too, since the gateway cannot tell
+which provider hashes here: while such a directory hangs, its checks hold places until it answers or gives up, and
+strangers' sign-ins are refused as busy meanwhile. A bearer API key's hash is SHA-256 by default, which takes no
+memory, and is not bounded; with a key provider's `key_hash` set to Argon2id each request that carries a key hashes
+once for every key kept, outside this bound: leave it at SHA-256, which suits a key nobody can guess.
 
 The limits are the site's, not each gateway's. Several gateways that share a Registry and the same
 `[unex] relay_key` count in the Registry (families `throttle-login`, `throttle-resume` and
