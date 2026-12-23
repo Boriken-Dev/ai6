@@ -7502,3 +7502,28 @@ async fn ha_two_right_steps_at_once_complete_a_waiting_sign_in_once() {
         }
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_gateway_whose_clock_runs_ahead_does_not_sweep_frames_the_registry_calls_fresh() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        // A frame is stamped with the Registry's clock when it is written.
+        pair.registry
+            .frames_append("skewed-stream", &[(1, b"frame".to_vec())], 100, 1 << 20)
+            .unwrap();
+        // B's own clock is a thousand watch lifetimes fast: swept by it, the frame would be
+        // ancient.
+        let ttl = pair.b.relay().limits().relay.watch_ttl.0.as_secs_f64();
+        *crate::relay::locked(&pair.b.relay().clock_skew) = 1000.0 * ttl;
+        let limits = pair.b.relay().limits().relay.clone();
+        pair.b.relay().resync(&limits);
+        assert_eq!(
+            pair.registry
+                .frames_since(&["skewed-stream"], 0, 10)
+                .unwrap()
+                .len(),
+            1,
+            "{name}: a fresh frame was swept by a gateway's own clock"
+        );
+    }
+}

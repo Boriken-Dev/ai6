@@ -2714,8 +2714,9 @@ impl Relay {
             }
             Err(error) => self.say("reading what was delivered", &error),
         }
-        // A gateway that stopped without saying so leaves a document that nothing renews.
-        let now = unix_now();
+        // A gateway that stopped without saying so leaves a document that nothing renews. These
+        // are moments gateways stamped by their own clocks, so this one's own clock reads them.
+        let now = self.wall_now();
         let stale = 4.0 * limits.presence_ttl.0.as_secs_f64();
         for (key, presence) in self.presence.entries() {
             if now - presence.seen > stale {
@@ -2739,12 +2740,20 @@ impl Relay {
                 .published
                 .retain(|_, held| held.last.elapsed().as_secs_f64() <= idle);
         }
-        self.stats.read();
-        if let Err(error) = self
-            .registry
-            .frames_sweep(now - stale, crate::run_attach::shared::ATTACH_WATCHES)
-        {
-            self.say("sweeping frames", &error);
+        // A frame's time is the Registry's own clock (a frame is stamped in the transaction that
+        // writes it), so it is swept by that clock: a gateway whose clock runs ahead or behind
+        // does not sweep frames early or late.
+        match self.store_now() {
+            Ok(registry_now) => {
+                self.stats.read();
+                if let Err(error) = self.registry.frames_sweep(
+                    registry_now - stale,
+                    crate::run_attach::shared::ATTACH_WATCHES,
+                ) {
+                    self.say("sweeping frames", &error);
+                }
+            }
+            Err(error) => self.say("reading the Registry's clock to sweep frames", &error),
         }
         self.stats.read();
         match self.registry.factor_documents(WATCH_FAMILY) {

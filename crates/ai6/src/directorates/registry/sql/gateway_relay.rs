@@ -170,11 +170,12 @@ impl GatewayRelayStore for SqlRegistry {
                 return Ok(None);
             };
             let mail = mail_from(&row)?;
-            tx.execute(
+            let gone = tx.execute(
                 "DELETE FROM ai6_gateway_mail WHERE mail_id = $1",
                 &[mail.mail_id.as_str().into()],
             )?;
-            Ok(Some(mail))
+            // Taken once: a delete that took no row means another taker has it.
+            Ok((gone > 0).then_some(mail))
         })
     }
 
@@ -196,11 +197,11 @@ impl GatewayRelayStore for SqlRegistry {
                 return Ok(None);
             };
             let mail = mail_from(&row)?;
-            tx.execute(
+            let gone = tx.execute(
                 "DELETE FROM ai6_gateway_mail WHERE mail_id = $1",
                 &[mail_id.into()],
             )?;
-            Ok(Some(mail))
+            Ok((gone > 0).then_some(mail))
         })
     }
 
@@ -428,5 +429,51 @@ trait IntoValue {
 impl IntoValue for u64 {
     fn into_value(self) -> super::db::Value {
         super::db::Value::Int(i64::try_from(self).unwrap_or(i64::MAX))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A piece of mail whose delete finds no row, as if another gateway had taken it between the
+    /// read and the delete: nothing is handed out, and the same mail is not handed out twice.
+    fn a_take_whose_delete_finds_no_row_hands_out_nothing(registry: &SqlRegistry, hold: &str) {
+        for (id, to) in [("m1", "a"), ("m2", "a")] {
+            registry
+                .mail_put(&GatewayMail::new(id, to, "note", "body", 1.0e12), 8)
+                .unwrap();
+        }
+        registry
+            .write::<_, io::Error>(|tx, _| tx.execute(hold, &[]))
+            .unwrap();
+        assert_eq!(registry.mail_take("m1").unwrap(), None);
+        assert_eq!(registry.mail_take_next("a", &["note"]).unwrap(), None);
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn on_sqlite_a_take_whose_delete_finds_no_row_hands_out_nothing() {
+        let store = crate::directorates::registry::suite::SqliteStore::new();
+        let registry = SqlRegistry::open(&store.location()).unwrap();
+        a_take_whose_delete_finds_no_row_hands_out_nothing(
+            &registry,
+            "CREATE TRIGGER ai6_test_keep BEFORE DELETE ON ai6_gateway_mail \
+             BEGIN SELECT RAISE(IGNORE); END",
+        );
+    }
+
+    #[cfg(feature = "postgres")]
+    #[test]
+    fn on_postgres_a_take_whose_delete_finds_no_row_hands_out_nothing() {
+        use crate::directorates::registry::suite::PostgresStore;
+        let Some(store) = PostgresStore::new() else {
+            return;
+        };
+        let registry = SqlRegistry::open(&store.location()).unwrap();
+        a_take_whose_delete_finds_no_row_hands_out_nothing(
+            &registry,
+            "CREATE RULE ai6_test_keep AS ON DELETE TO ai6_gateway_mail DO INSTEAD NOTHING",
+        );
     }
 }
