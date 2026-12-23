@@ -60,6 +60,7 @@ class OperatorPreferences extends StatelessWidget {
           key: ValueKey(board.userSession?.personId),
           load: board.loadOoPreferences,
           save: board.saveOoPreferences,
+          away: board.away,
         ),
       ],
     ],

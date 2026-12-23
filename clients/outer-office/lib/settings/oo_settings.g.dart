@@ -56,6 +56,8 @@ abstract final class OoDefaults {
   static const assetsCdn = 'none';
   static const agentsUnverified = false;
   static const agentsAi6ctlFromPath = false;
+  static const noticesApprovals = false;
+  static const noticesAnswers = false;
 }
 
 /// `[oo]`'s schema and form, as `ai6 config schema oo` states them.
@@ -709,6 +711,30 @@ const ooSettingsJson = r'''
         "default": {
           "roots": []
         }
+      },
+      "notices": {
+        "type": "object",
+        "properties": {
+          "approvals": {
+            "type": "boolean",
+            "title": "A step waits for my approval",
+            "description": "Whether a notice says that a step of a Run waits for this person's approval (green ink). It names the kind and the count, never the request. Default: off.",
+            "default": false
+          },
+          "answers": {
+            "type": "boolean",
+            "title": "Moneypenny has answered",
+            "description": "Whether a notice says that Moneypenny has answered. It names the kind, never the message. Default: off.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "title": "Notices while you are away",
+        "description": "`[oo.notices]`: what to tell a person while no window of the app is looked at.",
+        "default": {
+          "approvals": false,
+          "answers": false
+        }
       }
     },
     "additionalProperties": false
@@ -750,6 +776,9 @@ const ooSettingsJson = r'''
       },
       "secret_prompts": {
         "form": {}
+      },
+      "notices": {
+        "form": {}
       }
     }
   },
@@ -777,6 +806,7 @@ class OoSettings {
     this.assets,
     this.agents,
     this.secretPrompts,
+    this.notices,
   });
 
   final OoSettingsAppearance? appearance;
@@ -803,6 +833,8 @@ class OoSettings {
 
   final OoSettingsSecretPrompts? secretPrompts;
 
+  final OoSettingsNotices? notices;
+
   factory OoSettings.fromValue(guatiao.Ref value) =>
     OoSettings.fromJson(value.toDart() as Map<String, dynamic>);
 
@@ -819,6 +851,7 @@ class OoSettings {
     assets: json['assets'] == null ? null : OoSettingsAssets.fromJson(json['assets'] as Map<String, dynamic>),
     agents: json['agents'] == null ? null : OoSettingsAgents.fromJson(json['agents'] as Map<String, dynamic>),
     secretPrompts: json['secret_prompts'] == null ? null : OoSettingsSecretPrompts.fromJson(json['secret_prompts'] as Map<String, dynamic>),
+    notices: json['notices'] == null ? null : OoSettingsNotices.fromJson(json['notices'] as Map<String, dynamic>),
   );
 }
 
@@ -1143,5 +1176,21 @@ class OoSettingsSecretPrompts {
 
   factory OoSettingsSecretPrompts.fromJson(Map<String, dynamic> json) => OoSettingsSecretPrompts(
     roots: json['roots'] == null ? const [] : [for (final item0 in json['roots'] as List<dynamic>) item0 as String],
+  );
+}
+
+class OoSettingsNotices {
+  const OoSettingsNotices({
+    this.approvals,
+    this.answers,
+  });
+
+  final bool? approvals;
+
+  final bool? answers;
+
+  factory OoSettingsNotices.fromJson(Map<String, dynamic> json) => OoSettingsNotices(
+    approvals: json['approvals'] == null ? null : json['approvals'] as bool,
+    answers: json['answers'] == null ? null : json['answers'] as bool,
   );
 }

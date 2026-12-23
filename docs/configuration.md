@@ -891,6 +891,10 @@ note_bytes = 1024                     # bytes of a green ink note, checked befor
 
 [oo.assets]
 cdn = "none"                          # web only: none, fonts or all (read by the page's bootstrap)
+
+[oo.notices]                          # a person's own choice; off until they turn it on
+approvals = false                     # a step waits for the person's approval (green ink)
+answers = false                       # Moneypenny has answered
 ```
 
 The keys are declared on `OoSettings` in the `ai6` crate, and the app takes that schema with its
@@ -1018,6 +1022,31 @@ build; the values above are their defaults, which a test holds them to.
 | --- | --- | --- |
 | `cdn` | none | **Fetched from outside.** What the web page may fetch from outside its own origin; the desktop app reads nothing here. |
 <!-- schema:oo.assets:end -->
+
+`[oo.notices]`: what Outer Office tells a person while no window of it is looked at. Each kind is off
+until the person turns it on in their settings; the deployment may set a default, but a device is asked to
+allow notices only in the click that saves a kind turned on, never at the app's start.
+
+<!-- schema:oo.notices:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `approvals` | `false` | **A step waits for my approval.** Whether a notice says that a step of a Run waits for this person's approval (green ink). It names the kind and the count, never the request. Default: off. |
+| `answers` | `false` | **Moneypenny has answered.** Whether a notice says that Moneypenny has answered. It names the kind, never the message. Default: off. |
+<!-- schema:oo.notices:end -->
+
+A notice names the kind and the count (`2 steps wait for your approval`, `Moneypenny has answered`) and
+never a request's text, an Operation's name, a message or a secret, because a locked or shared screen draws it. It
+is shown only while no window of the app is looked at, one of each kind, replaced as the count changes,
+and withdrawn when the person is back, when the request is settled elsewhere, when the kind is turned off
+and when they sign out. A click opens the list of requests waiting for approval, or Moneypenny's conversation,
+in the window that is there. The choice is kept in the person's `[oo]` record like their other settings; each
+device asks for its own permission, so a device that refuses, or cannot show notices (Linux and macOS, a page
+that is not on `https` or `localhost`), says so beside the switch and the others are not affected.
+Two tabs of one browser each show their own notice under one name, so the browser keeps one; a tab the person
+looks at does not withdraw the notice of a tab they are not looking at, because a page cannot see another's
+attention. The browser and the Windows app are two devices, each with at most one notice of a kind. A closed page
+shows nothing. On Windows the app's notices are kept under one fixed application id, and Windows
+holds the person's choice for it.
 
 Every value of `[oo.refresh]` is a number of seconds, whole or fractional, `0` or more; `[oo.controls]`
 `wait` likewise, and the other seconds are more than 0. The counts of `[oo.pages]`,

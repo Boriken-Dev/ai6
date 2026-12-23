@@ -191,6 +191,7 @@ class OoConfig {
     this.chat = const ChatSettings(),
     this.routeTextBytes,
     this.limits = const OoLimits(),
+    this.notices = const NoticeChoices(),
     this.art = const OoArtLimits(),
     this.settings = const {},
   });
@@ -223,6 +224,9 @@ class OoConfig {
   /// again, how a control is followed, how much a page asks for, the terminal's pace and how
   /// much a field takes.
   final OoLimits limits;
+
+  /// `[oo.notices]`: what the person wants to be told while no window of the app is looked at.
+  final NoticeChoices notices;
 
   /// The explicitly configured `[oo]` tables, for the settings form.
   final Map<String, Object?> settings;
@@ -344,6 +348,10 @@ class OoConfig {
       chat: chat,
       routeTextBytes: settings.routes?.textBytes,
       limits: OoLimits._fromSettings(settings),
+      notices: NoticeChoices(
+        approvals: settings.notices?.approvals ?? OoDefaults.noticesApprovals,
+        answers: settings.notices?.answers ?? OoDefaults.noticesAnswers,
+      ),
       settings: Map.unmodifiable(written),
       art: OoArtLimits(
         maxWidth: settings.art?.maxWidth ?? OoDefaults.artMaxWidth,
@@ -863,4 +871,27 @@ class AgentSettings {
       'oo.agents.unverified allows agents that cannot prove who they are',
     if (ai6ctlFromPath) 'oo.agents.ai6ctl_from_path lets the app run the first ai6ctl found on PATH',
   ];
+}
+
+/// `[oo.notices]`: each kind of notice is off until the person turns it on.
+class NoticeChoices {
+  const NoticeChoices({
+    this.approvals = OoDefaults.noticesApprovals,
+    this.answers = OoDefaults.noticesAnswers,
+  });
+
+  /// `approvals`: a step waits for the person's approval.
+  final bool approvals;
+
+  /// `answers`: Moneypenny has answered.
+  final bool answers;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NoticeChoices &&
+      other.approvals == approvals &&
+      other.answers == answers;
+
+  @override
+  int get hashCode => Object.hash(approvals, answers);
 }

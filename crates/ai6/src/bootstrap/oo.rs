@@ -590,6 +590,24 @@ pub struct OoSecretPrompts {
     pub roots: Vec<String>,
 }
 
+/// `[oo.notices]`: what Outer Office tells a person while no window of it is looked at. Each is off
+/// until the person turns it on, and a device is asked to allow notices only in that click.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub struct OoNotices {
+    /// Whether a notice says that a step of a Run waits for this person's approval (green ink).
+    /// It names the kind and the count, never the request. Default: off.
+    #[schema(title = "A step waits for my approval")]
+    #[map(default)]
+    pub approvals: bool,
+    /// Whether a notice says that Moneypenny has answered. It names the kind, never the message.
+    /// Default: off.
+    #[schema(title = "Moneypenny has answered")]
+    #[map(default)]
+    pub answers: bool,
+}
+
 /// `[oo]`: everything in `ai6.cfg` Outer Office reads besides `[unex] url` and `ca_file`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema, Form)]
@@ -656,6 +674,11 @@ pub struct OoSettings {
     #[map(default)]
     #[form(form = OoSecretPrompts)]
     pub secret_prompts: OoSecretPrompts,
+    /// `[oo.notices]`: what to tell a person while no window of the app is looked at.
+    #[schema(title = "Notices while you are away")]
+    #[map(default)]
+    #[form(form = OoNotices)]
+    pub notices: OoNotices,
 }
 
 impl OoSettings {
@@ -771,6 +794,20 @@ mod tests {
     }
 
     #[test]
+    fn notices_are_off_until_a_person_turns_a_kind_on() {
+        let read = |text: &str| -> Result<OoSettings, String> {
+            crate::directorates::m::records::from_toml(text)
+        };
+        let none = read("").unwrap().notices;
+        assert!(!none.approvals && !none.answers);
+        let one = read("[notices]\napprovals = true\n").unwrap().notices;
+        assert!(one.approvals && !one.answers);
+        let other = read("[notices]\nanswers = true\n").unwrap().notices;
+        assert!(!other.approvals && other.answers);
+        let refusal = read("[notices]\nrequest_text = true\n").unwrap_err();
+        assert!(refusal.contains("request_text"), "{refusal}");
+    }
+    #[test]
     fn every_key_has_a_title_a_default_and_its_unit_and_a_form_that_fits() {
         crate::directorates::m::records::oo_settings_form().unwrap();
         let schema = serde_json::to_value(guatiao_serde::Serializable::from(
@@ -778,7 +815,7 @@ mod tests {
         ))
         .unwrap();
         let tables = schema["properties"].as_object().unwrap();
-        assert_eq!(tables.len(), 12);
+        assert_eq!(tables.len(), 13);
         for (table, node) in tables {
             assert!(node["title"].is_string(), "{table}");
             for (key, field) in node["properties"].as_object().unwrap() {

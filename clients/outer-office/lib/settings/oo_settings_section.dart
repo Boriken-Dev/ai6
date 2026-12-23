@@ -1,6 +1,9 @@
+import 'package:caney/notify.dart' show NotifyLeave;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart';
+import '../notices/away_notices.dart';
 import 'oo_config.dart';
 import 'oo_schema.dart';
 
@@ -9,6 +12,7 @@ class OoSettingsSection extends StatefulWidget {
   const OoSettingsSection({
     required Future<Map<String, Object?>> Function() load,
     required Future<void> Function(Map<String, Object?>) save,
+    this.away,
     super.key,
   }) : loadPreferences = load,
        savePreferences = save;
@@ -16,9 +20,25 @@ class OoSettingsSection extends StatefulWidget {
   final Future<Map<String, Object?>> Function() loadPreferences;
   final Future<void> Function(Map<String, Object?>) savePreferences;
 
+  /// The notices of this device: Save settings asks it to allow them when a kind is turned on.
+  final AwayNotices? away;
+
   @override
   State<OoSettingsSection> createState() => _OoSettingsSectionState();
 }
+
+/// What a device that does not allow notices says beside the switch, with what to do; null when
+/// it allows them or has not been asked.
+String? deviceSaid(NotifyLeave leave, String? problem) => switch (leave) {
+  NotifyLeave.refused =>
+    '${problem ?? 'This device does not allow notices from Outer Office.'} '
+        '${kIsWeb ? 'Allow notices for this site in the browser\'s site settings' : 'Allow notices for Outer Office in Windows Settings, System, Notifications'}'
+        ', then save again.',
+  NotifyLeave.unavailable =>
+    '${problem ?? 'This device cannot show notices.'} Your choice is kept '
+        'for the devices that can.',
+  _ => null,
+};
 
 class _OoSettingsSectionState extends State<OoSettingsSection> {
   FormModel? _model;
@@ -68,6 +88,21 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
       setState(() => _problems = problems);
       return;
     }
+    // The question to the browser is put here, in the click, before anything is awaited.
+    final held = value['notices'];
+    final kinds = held is Map
+        ? [
+            for (final kind in const ['approvals', 'answers'])
+              if (held[kind] == true) kind,
+          ]
+        : const <String>[];
+    final away = widget.away;
+    Future<NotifyLeave>? asked;
+    if (away != null &&
+        kinds.isNotEmpty &&
+        away.leave == NotifyLeave.notAsked) {
+      asked = away.ask();
+    }
     setState(() {
       _problems = const {};
       _saving = true;
@@ -86,11 +121,18 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
     } on Object catch (error) {
       message = 'Not saved: $error';
     }
+    final leave = await asked ?? away?.leave;
     if (!mounted) return;
     setState(() {
       _saving = false;
       _message = message;
       _stale = stale;
+      if (away != null && !stale && leave != null) {
+        final said = deviceSaid(leave, away.problem);
+        if (said != null) {
+          _problems = {for (final kind in kinds) 'notices.$kind': said};
+        }
+      }
     });
   }
 

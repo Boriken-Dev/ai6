@@ -10,6 +10,7 @@ import 'package:outer_office/green_ink/green_ink_page.dart';
 import 'package:outer_office/green_ink/note_limit.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
+import 'package:outer_office/settings/oo_config.dart' show OoConfig;
 import 'package:outer_office/shell/oo_link.dart' show OoLink;
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 
@@ -190,10 +191,12 @@ Future<MissionBoard> signedIn(
     'approval.class',
   ],
   List<String> operations = const ['G'],
+  OoConfig? deploymentConfig,
 }) async {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
     pollInterval: null,
+    deploymentConfig: deploymentConfig,
     client: MockClient((request) async {
       gateway.requests.add(request);
       final path = request.url.path;

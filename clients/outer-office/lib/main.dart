@@ -5,13 +5,14 @@ import 'shell/oo_notices.dart';
 import 'shell/operation_names.dart';
 
 import 'dart:async';
+import 'dart:ui' as ui show AppExitResponse;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:caney/sign_in.dart' show PasskeyAuthenticator;
 import 'package:caney/shell.dart' show ShellLayout;
-import 'package:caney/windows.dart' show MainWindow, WindowsHost;
+import 'package:caney/windows.dart' show AppWindows, MainWindow, WindowsHost;
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -72,6 +73,9 @@ import 'roster/record_editor.dart';
 import 'forms/form_host.dart';
 import 'roster/reported_providers.dart';
 import 'roster/roster_page.dart';
+import 'app_name.dart';
+import 'notices/away_notices.dart';
+import 'notices/watch_answers.dart';
 import 'routes/browser_link.dart';
 import 'routes/oo_filters.dart';
 import 'routes/page_route_provider.dart';
@@ -232,10 +236,7 @@ Future<void> _startDesktop() async {
       desktopWindows: true,
       chatSettings: config.chat,
     ),
-    mainWindow: const MainWindow(
-      size: Size(1280, 820),
-      title: 'Outer Office | AI6',
-    ),
+    mainWindow: const MainWindow(size: Size(1280, 820), title: ooAppName),
   );
 }
 
@@ -345,7 +346,8 @@ class MissionBoard extends ChangeNotifier
         ChatCommands,
         MissionDraftReads,
         OwnAgentApi,
-        McpTokenApi {
+        McpTokenApi,
+        AwayFacts {
   MissionBoard({
     required this.apiOrigin,
     this.demo = false,
@@ -619,6 +621,39 @@ class MissionBoard extends ChangeNotifier
       (_personalConfig ?? deploymentConfig)?.chat;
   bool get personalPreferencesReady =>
       deploymentConfig == null || _preferencesReady;
+
+  /// The notices of this board's sign-in, made when first asked for and closed with the board.
+  AwayNotices get away => _away ??= AwayNotices(this);
+  AwayNotices? _away;
+
+  /// Withdraws every notice and lets go of the platform's notifier.
+  void closeNotices() => _away?.dispose();
+
+  @override
+  String? get noticePerson =>
+      demo || accessToken == null ? null : userSession?.personId;
+
+  @override
+  bool get noticeApprovals =>
+      (_personalConfig ?? deploymentConfig)?.notices.approvals ?? false;
+
+  @override
+  bool get noticeAnswers =>
+      (_personalConfig ?? deploymentConfig)?.notices.answers ?? false;
+
+  @override
+  Set<String> get approvalsWaiting {
+    final now = ooClock().millisecondsSinceEpoch / 1000;
+    return {
+      for (final request in greenInkRequests)
+        if (!request.question &&
+            request.awaiting == 'person' &&
+            request.expiresAt > now &&
+            canDecideGreenInk(request.operationId))
+          '${request.operationId}/${request.id}',
+    };
+  }
+
   String? terminalRuntimeError;
 
   /// Completes once the module the terminals and forms need has loaded or failed; a sign-in waits
@@ -6233,6 +6268,7 @@ class MissionBoard extends ChangeNotifier
   @override
   void dispose() {
     accessToken = null;
+    _away?.dispose();
     OoTablePreferences.release(this);
     _poll?.cancel();
     browserLinks.reset();
@@ -7979,6 +8015,14 @@ class _OuterOfficeAppState extends State<OuterOfficeApp>
     WidgetsBinding.instance.addObserver(this);
   }
 
+  /// Withdraws the notices before the app exits: Windows keeps a toast the app leaves, and
+  /// nothing opens it then.
+  @override
+  Future<ui.AppExitResponse> didRequestAppExit() async {
+    widget.board.closeNotices();
+    return ui.AppExitResponse.exit;
+  }
+
   // On the web these follow the page's visibility: a tab in the background is `hidden`, and a
   // window merely behind another stays `inactive`, still shown.
   @override
@@ -8022,7 +8066,7 @@ class _OuterOfficeAppState extends State<OuterOfficeApp>
     builder: (context, _) => OoMaterialApp(
       themeId: widget.board.themeId,
       backdrop: widget.board.backdrop,
-      title: 'Outer Office | AI6',
+      title: ooAppName,
       routerConfig: _config,
       around: (child) => StaySignedIn(board: widget.board, child: child),
     ),
@@ -8048,6 +8092,8 @@ class _AccessGate extends StatefulWidget {
 
 class _AccessGateState extends State<_AccessGate> {
   MoneypennyChat? _chat;
+  void Function()? _unwatch;
+  StreamSubscription<AwayTarget>? _clicks;
   bool _signedIn = false;
 
   @override
@@ -8055,13 +8101,36 @@ class _AccessGateState extends State<_AccessGate> {
     super.initState();
     _signedIn = widget.board.accessToken != null;
     widget.board.addListener(_closeDialogsAtSignOut);
+    _clicks = widget.board.away.targets.listen(_openTarget);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The page and every window of the app: a notice is shown only while none is looked at.
+    final windows = AppWindows.maybeOf(context);
+    if (windows != null) widget.board.away.attach(windows.attended);
   }
 
   @override
   void dispose() {
     widget.board.removeListener(_closeDialogsAtSignOut);
+    unawaited(_clicks?.cancel());
     _drop();
     super.dispose();
+  }
+
+  /// A click on a notice: the list of requests, or the conversation, when the app still has it.
+  void _openTarget(AwayTarget target) {
+    if (!mounted) return;
+    switch (target) {
+      case ApprovalsTarget():
+        widget.router.go(context, const OoRoute(OoPage.greenInk));
+      case ConversationTarget(:final id):
+        final chat = _chat;
+        if (chat == null || chat.controller.conversationId != id) return;
+        if (chat.layout == ChatLayout.collapsed) chat.open(focus: false);
+    }
   }
 
   /// A dialog of the person who signed out goes with the sign-in, and with it a secret it showed.
@@ -8108,6 +8177,7 @@ class _AccessGateState extends State<_AccessGate> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (identical(_chat, chat)) chat.controller.open();
     });
+    if (!board.demo) _unwatch = watchAnswers(board.away, chat.controller);
     return chat;
   }
 
@@ -8116,6 +8186,8 @@ class _AccessGateState extends State<_AccessGate> {
     final chat = _chat;
     if (chat == null) return;
     _chat = null;
+    _unwatch?.call();
+    _unwatch = null;
     WidgetsBinding.instance.addPostFrameCallback((_) => chat.dispose());
   }
 

@@ -84,6 +84,8 @@ Map<String, Object?> _held(OoConfig config) {
     'agents.unverified': limits.agents.unverified,
     'agents.ai6ctl_from_path': limits.agents.ai6ctlFromPath,
     'secret_prompts.roots': limits.secretPromptRoots,
+    'notices.approvals': config.notices.approvals,
+    'notices.answers': config.notices.answers,
   };
 }
 
