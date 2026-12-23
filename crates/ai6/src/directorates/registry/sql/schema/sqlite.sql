@@ -192,13 +192,6 @@ CREATE TABLE IF NOT EXISTS ai6_sleeper_authorizations (
     PRIMARY KEY (operation, name)
 );
 
--- Each charge: its standing Run, lease and logbook as JSON, keyed by its scope.
-CREATE TABLE IF NOT EXISTS ai6_charges (
-    scope TEXT PRIMARY KEY,
-    record TEXT NOT NULL,
-    revision INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS ai6_source_cursors (
     operation TEXT NOT NULL,
     provider TEXT NOT NULL,

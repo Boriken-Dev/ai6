@@ -30,8 +30,8 @@ use crate::directorates::registry::ready::{NotReady, NotReadyKind, SchemaMove};
 
 /// The schema version this build writes; a newer database is refused. Version 2 moved the
 /// Headquarters lease into the shared lease table; version 3 moved the audit log, the Station
-/// logbooks and the Runs into tables of records, and version 4 green ink
-/// and the final reports ([`moves`]).
+/// logbooks and the Runs into tables of records, and version 4 green ink,
+/// the final reports and the charges ([`moves`]).
 pub(super) const SCHEMA_VERSION: i64 = 4;
 
 /// The statements of version 2: what the old Headquarters lease table held moves into

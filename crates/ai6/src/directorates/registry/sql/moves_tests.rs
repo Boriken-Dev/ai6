@@ -40,6 +40,8 @@ const OLD_TABLES_4: &[&str] = &[
      PRIMARY KEY (operation, id))",
     "CREATE TABLE ai6_final_reports (run_id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, \
      record TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_charges (scope TEXT PRIMARY KEY, record TEXT NOT NULL, \
+     revision BIGINT NOT NULL)",
 ];
 
 /// The tables of records schema 3 brought.
@@ -50,6 +52,7 @@ const NEW_TABLES_4: &[&str] = &[
     "ai6_rec_approvals",
     "ai6_rec_class_authorizations",
     "ai6_rec_final_reports",
+    "ai6_rec_charges",
 ];
 
 /// What schema 3 kept of schema 2, and its names there.

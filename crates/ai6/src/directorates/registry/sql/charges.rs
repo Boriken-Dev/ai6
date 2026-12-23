@@ -1,45 +1,280 @@
-//! Charge records and their fenced leases in `ai6_charges`, one row per scope.
+//! Charge records and their fenced leases in a table of records, one row per scope.
+//!
+//! Times are kept to the nanosecond: a control names the turn it started by the time that turn
+//! began, which is compared with the turns and the turn under way. A write decides on the charge
+//! alone, so it holds the table and takes no clock; leases lapse on the database's clock, read once
+//! the table is held.
 
 use std::io;
+use std::sync::LazyLock;
 use std::time::Duration;
 
-use super::SqlRegistry;
-use super::db::Tx;
-use crate::directorates::registry::charges::{
-    ChargeControl, ChargeError, ChargeRecord, ChargeStore, ChargeUpdate, ChargeWake, acknowledge,
-    add_control, apply, claim, parse_record, record_json, restart_now, validate_scope, wake_now,
-};
-use crate::directorates::registry::limits::RegistryLimits;
+use coqui_db::records::{Filter, Order, Table};
+use guatiao::Timestamp;
 
-fn charge_in(
-    tx: &mut Tx<'_>,
-    scope: &str,
-    limits: &RegistryLimits,
-) -> io::Result<Option<ChargeRecord>> {
-    tx.query_opt(
-        "SELECT record FROM ai6_charges WHERE scope = $1",
-        &[scope.into()],
-    )?
-    .map(|row| parse_record(row.text(0)?.as_bytes(), &limits.charges))
-    .transpose()
+use super::db::{Row, Tx};
+use super::moves::{Family, GiveBack};
+use super::rows::{bounded, end, exact, seconds, unread};
+use super::runs::{RanOnRow, listed};
+use super::{SqlRegistry, to_json};
+use crate::directorates::registry::charges::{
+    ChargeApproval, ChargeControl, ChargeError, ChargeFailing, ChargeLimits, ChargeLogEntry,
+    ChargeRecord, ChargeStore, ChargeTriage, ChargeUpdate, ChargeWake, NoticesUnchanged,
+    acknowledge, add_control, apply, claim, restart_now, validate_scope, wake_now,
+};
+use crate::directorates::registry::store::invalid_data;
+
+/// A [`ChargeRecord`] as the database keeps it.
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+pub(super) struct ChargeRow {
+    scope: String,
+    agent: String,
+    station: String,
+    fence: u64,
+    lease_expires: Timestamp,
+    opened_at: Timestamp,
+    provider_id: Option<String>,
+    handler: Option<String>,
+    last_wake: Option<Timestamp>,
+    next_wake: Option<Timestamp>,
+    context_tokens: Option<u64>,
+    turns: Vec<Timestamp>,
+    #[map(with = listed)]
+    logbook: Vec<ChargeLogEntry>,
+    seen: Vec<String>,
+    #[map(with = listed)]
+    controls: Vec<ChargeControl>,
+    #[map(with = listed)]
+    taken: Vec<ChargeControl>,
+    failed_turns: u32,
+    failing: Option<FailingRow>,
+    running_since: Option<Timestamp>,
+    triage: TriageRow,
+    #[map(with = listed)]
+    approvals: Vec<ChargeApproval>,
+    ran_on: Option<RanOnRow>,
+    notices_unchanged: Option<NoticesRow>,
 }
 
+/// A [`ChargeFailing`].
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+struct FailingRow {
+    reason: String,
+    retry_after: Timestamp,
+    tools_unanswered: bool,
+}
+
+/// A [`ChargeTriage`].
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+struct TriageRow {
+    agent: Option<String>,
+    provider_id: Option<String>,
+    handler: Option<String>,
+    context_tokens: Option<u64>,
+    turns: Vec<Timestamp>,
+}
+
+/// A [`NoticesUnchanged`].
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+struct NoticesRow {
+    digest: String,
+    turns: u32,
+}
+
+pub(super) static TABLE: LazyLock<Table<ChargeRow>> = LazyLock::new(|| {
+    Table::new::<ChargeRow>(FAMILY.records)
+        .key(&["scope"])
+        .flatten("failing")
+        .flatten("triage")
+        .flatten("ran_on")
+        .flatten("notices_unchanged")
+});
+
+pub(super) const FAMILY: Family = Family {
+    old: "ai6_charges",
+    kept: "ai6_kept_charges",
+    key: &["scope"],
+    columns: &["record"],
+    records: "ai6_rec_charges",
+    table: || &*TABLE,
+    check: |row| old_row(row).map(|_| ()),
+    take_in: |tx, row| {
+        let row = old_row(row)?;
+        tx.records()?.insert(&TABLE, &row)?;
+        Ok(1)
+    },
+    give_back: |tx, revision| {
+        GiveBack {
+            table: &TABLE,
+            kept: ("ai6_kept_charges", &["scope"], "record"),
+            same: |text, row| {
+                old_charge(text)
+                    .and_then(|record| ChargeRow::of(&record))
+                    .is_ok_and(|kept| kept == *row)
+            },
+            write: &|tx, row| {
+                let record = ChargeRecord::from(row.clone());
+                tx.execute(
+                    "INSERT INTO ai6_kept_charges (scope, record, revision) VALUES ($1, $2, $3) \
+                     ON CONFLICT (scope) DO UPDATE SET record = excluded.record, \
+                     revision = excluded.revision",
+                    &[
+                        record.scope.as_str().into(),
+                        to_json(&record)?.into(),
+                        revision.into(),
+                    ],
+                )
+                .map(|_| ())
+            },
+        }
+        .run(tx)
+    },
+};
+
+fn old_charge(text: &str) -> io::Result<ChargeRecord> {
+    serde_json::from_str(text).map_err(|error| unread("a charge", &error))
+}
+
+fn old_row(row: &Row) -> io::Result<ChargeRow> {
+    let record = old_charge(&row.text(1)?)?;
+    if record.scope != row.text(0)? {
+        return Err(invalid_data("the charge has another scope than its row"));
+    }
+    ChargeRow::of(&record)
+}
+
+fn all_of(turns: &[f64]) -> io::Result<Vec<Timestamp>> {
+    turns.iter().copied().map(exact).collect()
+}
+
+impl ChargeRow {
+    fn of(record: &ChargeRecord) -> io::Result<Self> {
+        let at = |at: Option<f64>| at.map(exact).transpose();
+        let turns = all_of(&record.turns)?;
+        let triage_turns = all_of(&record.triage.turns)?;
+        let record = record.clone();
+        Ok(Self {
+            scope: record.scope,
+            agent: record.agent,
+            station: record.station,
+            fence: record.fence,
+            lease_expires: end(record.lease_expires)?,
+            opened_at: exact(record.opened_at)?,
+            provider_id: record.provider_id,
+            handler: record.handler,
+            last_wake: at(record.last_wake)?,
+            next_wake: record.next_wake.map(end).transpose()?,
+            context_tokens: record.context_tokens,
+            turns,
+            logbook: record.logbook,
+            seen: record.seen,
+            controls: record.controls,
+            taken: record.taken,
+            failed_turns: record.failed_turns,
+            failing: record
+                .failing
+                .map(|failing| {
+                    Ok::<_, io::Error>(FailingRow {
+                        reason: failing.reason,
+                        retry_after: end(failing.retry_after)?,
+                        tools_unanswered: failing.tools_unanswered,
+                    })
+                })
+                .transpose()?,
+            running_since: at(record.running_since)?,
+            triage: TriageRow {
+                agent: record.triage.agent,
+                provider_id: record.triage.provider_id,
+                handler: record.triage.handler,
+                context_tokens: record.triage.context_tokens,
+                turns: triage_turns,
+            },
+            approvals: record.approvals,
+            ran_on: record.ran_on.map(RanOnRow::from),
+            notices_unchanged: record.notices_unchanged.map(|notices| NoticesRow {
+                digest: notices.digest,
+                turns: notices.turns,
+            }),
+        })
+    }
+}
+
+impl From<ChargeRow> for ChargeRecord {
+    fn from(row: ChargeRow) -> Self {
+        let turns = |turns: Vec<Timestamp>| turns.into_iter().map(seconds).collect();
+        Self {
+            scope: row.scope,
+            agent: row.agent,
+            station: row.station,
+            fence: row.fence,
+            lease_expires: seconds(row.lease_expires),
+            opened_at: seconds(row.opened_at),
+            provider_id: row.provider_id,
+            handler: row.handler,
+            last_wake: row.last_wake.map(seconds),
+            next_wake: row.next_wake.map(seconds),
+            context_tokens: row.context_tokens,
+            turns: turns(row.turns),
+            logbook: row.logbook,
+            seen: row.seen,
+            controls: row.controls,
+            taken: row.taken,
+            failed_turns: row.failed_turns,
+            failing: row.failing.map(|failing| ChargeFailing {
+                reason: failing.reason,
+                retry_after: seconds(failing.retry_after),
+                tools_unanswered: failing.tools_unanswered,
+            }),
+            running_since: row.running_since.map(seconds),
+            triage: ChargeTriage {
+                agent: row.triage.agent,
+                provider_id: row.triage.provider_id,
+                handler: row.triage.handler,
+                context_tokens: row.triage.context_tokens,
+                turns: turns(row.triage.turns),
+            },
+            approvals: row.approvals,
+            ran_on: row.ran_on.map(Into::into),
+            notices_unchanged: row
+                .notices_unchanged
+                .map(|notices| NoticesUnchanged::new(notices.digest, notices.turns)),
+        }
+    }
+}
+
+fn charge_in(tx: &mut Tx<'_>, scope: &str) -> io::Result<Option<ChargeRecord>> {
+    let found = tx.records()?.get(&TABLE, &[scope.into()])?;
+    Ok(found.map(|stored| stored.row.into()))
+}
+
+/// Keeps `record` and answers it as it was kept.
 fn put_charge(
     tx: &mut Tx<'_>,
     record: &ChargeRecord,
-    revision: i64,
-    limits: &RegistryLimits,
-) -> io::Result<()> {
-    let text = record_json(record, &limits.charges)?;
-    tx.execute(
-        "INSERT INTO ai6_charges (scope, record, revision) VALUES ($1, $2, $3) \
-         ON CONFLICT (scope) DO UPDATE SET record = excluded.record, revision = excluded.revision",
-        &[record.scope.as_str().into(), text.into(), revision.into()],
-    )?;
-    Ok(())
+    limits: &ChargeLimits,
+) -> io::Result<ChargeRecord> {
+    validate_scope(&record.scope)?;
+    if !bounded(record, limits.record_bytes)? {
+        return Err(invalid_data("charge record exceeds the size limit"));
+    }
+    let row = ChargeRow::of(record)?;
+    tx.records()?.put(&TABLE, &row)?;
+    Ok(row.into())
 }
 
 impl SqlRegistry {
+    /// Runs `work` on the charges, held, at the database's clock.
+    fn write_charges<T>(
+        &self,
+        work: impl FnOnce(&mut Tx<'_>, f64) -> Result<T, ChargeError>,
+    ) -> Result<T, ChargeError> {
+        self.db.write_records(|tx| {
+            tx.records()?.hold(&[&*TABLE]).map_err(io::Error::from)?;
+            let now = tx.now()?;
+            work(tx, now)
+        })
+    }
+
     /// Changes the record of `scope` on the database's clock.
     fn change_charge<T>(
         &self,
@@ -47,12 +282,10 @@ impl SqlRegistry {
         change: impl FnOnce(&mut ChargeRecord, f64) -> Result<T, ChargeError>,
     ) -> Result<(T, ChargeRecord), ChargeError> {
         validate_scope(scope)?;
-        self.write(|tx, revision| {
-            let mut record =
-                charge_in(tx, scope, &self.current_limits())?.ok_or(ChargeError::NotFound)?;
-            let now = tx.now()?;
+        self.write_charges(|tx, now| {
+            let mut record = charge_in(tx, scope)?.ok_or(ChargeError::NotFound)?;
             let done = change(&mut record, now)?;
-            put_charge(tx, &record, revision, &self.current_limits())?;
+            let record = put_charge(tx, &record, &self.current_limits().charges)?;
             Ok((done, record))
         })
     }
@@ -67,26 +300,20 @@ impl ChargeStore for SqlRegistry {
         ttl: Duration,
     ) -> Result<ChargeRecord, ChargeError> {
         validate_scope(scope)?;
-        self.write(|tx, revision| {
-            let existing = charge_in(tx, scope, &self.current_limits())?;
+        let limits = self.current_limits().charges.clone();
+        self.write_charges(|tx, now| {
+            let existing = charge_in(tx, scope)?;
             if existing.is_none() {
                 let count = tx
-                    .query_opt("SELECT count(*) FROM ai6_charges", &[])?
-                    .map_or(Ok(0), |row| row.int(0))?;
-                if !self.current_limits().charges.records.allows(count + 1) {
+                    .records()?
+                    .count(&TABLE, &Filter::all())
+                    .map_err(io::Error::from)?;
+                if !limits.records.allows(count + 1) {
                     return Err(io::Error::other("too many charge records").into());
                 }
             }
-            let now = tx.now()?;
-            let record = claim(
-                existing,
-                (scope, agent, station),
-                ttl,
-                now,
-                &self.current_limits().charges,
-            )?;
-            put_charge(tx, &record, revision, &self.current_limits())?;
-            Ok(record)
+            let record = claim(existing, (scope, agent, station), ttl, now, &limits)?;
+            Ok(put_charge(tx, &record, &limits)?)
         })
     }
 
@@ -138,15 +365,16 @@ impl ChargeStore for SqlRegistry {
 
     fn charge(&self, scope: &str) -> io::Result<Option<ChargeRecord>> {
         validate_scope(scope)?;
-        self.read_lone(|tx| charge_in(tx, scope, &self.current_limits()))
+        self.read_lone(|tx| charge_in(tx, scope))
     }
 
+    /// One row a charge, and every reader asks for the board of them all.
     fn charges(&self) -> io::Result<Vec<ChargeRecord>> {
-        self.read_lone(|tx| {
-            tx.query("SELECT record FROM ai6_charges ORDER BY scope", &[])?
-                .into_iter()
-                .map(|row| parse_record(row.text(0)?.as_bytes(), &self.current_limits().charges))
-                .collect()
-        })
+        let found = self.read_lone(|tx| -> io::Result<_> {
+            Ok(tx
+                .records()?
+                .find(&TABLE, &Filter::all(), &Order::by_key(), usize::MAX)?)
+        })?;
+        Ok(found.into_iter().map(|stored| stored.row.into()).collect())
     }
 }

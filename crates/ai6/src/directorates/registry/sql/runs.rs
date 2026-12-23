@@ -120,7 +120,7 @@ struct VerdictRow {
 
 /// A [`RanOn`], its route beside its revision.
 #[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
-struct RanOnRow {
+pub(super) struct RanOnRow {
     handler: String,
     model: Option<String>,
     pool: Option<String>,
@@ -284,12 +284,7 @@ impl RunRow {
             compacted_to: record.compacted_to,
             recommendation: record.recommendation.map(VerdictRow::of).transpose()?,
             starts: record.starts,
-            ran_on: record.ran_on.map(|ran_on| RanOnRow {
-                handler: ran_on.route.handler,
-                model: ran_on.route.model,
-                pool: ran_on.route.pool,
-                revision: ran_on.revision,
-            }),
+            ran_on: record.ran_on.map(Into::into),
             restrictions: record.restrictions,
             loadouts: record.loadouts,
             brief: record.brief,
@@ -329,6 +324,26 @@ impl From<ResultRow> for RunResult {
                 .since
                 .and_then(|since| u64::try_from(since.seconds()).ok()),
         }
+    }
+}
+
+impl From<RanOn> for RanOnRow {
+    fn from(ran_on: RanOn) -> Self {
+        Self {
+            handler: ran_on.route.handler,
+            model: ran_on.route.model,
+            pool: ran_on.route.pool,
+            revision: ran_on.revision,
+        }
+    }
+}
+
+impl From<RanOnRow> for RanOn {
+    fn from(row: RanOnRow) -> Self {
+        Self::new(
+            row.revision,
+            RouteRef::new(row.handler, row.model, row.pool),
+        )
     }
 }
 
@@ -389,12 +404,7 @@ impl From<RunRow> for RunRecord {
             compacted_to: row.compacted_to,
             recommendation: row.recommendation.map(Into::into),
             starts: row.starts,
-            ran_on: row.ran_on.map(|ran_on| {
-                RanOn::new(
-                    ran_on.revision,
-                    RouteRef::new(ran_on.handler, ran_on.model, ran_on.pool),
-                )
-            }),
+            ran_on: row.ran_on.map(Into::into),
             restrictions: row.restrictions,
             loadouts: row.loadouts,
             brief: row.brief,

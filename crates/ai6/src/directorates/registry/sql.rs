@@ -37,6 +37,8 @@ mod briefs;
 #[cfg(test)]
 mod catalog;
 mod charges;
+#[cfg(test)]
+mod charges_tests;
 mod controls;
 pub(crate) mod db;
 mod factors;
@@ -358,6 +360,7 @@ fn records_2() -> io::Result<RecordSchema> {
         .table(&approvals::TABLE)
         .table(&approvals::CLASS_TABLE)
         .table(&final_reports::TABLE)
+        .table(&charges::TABLE)
         .require_hold()
         .build()?)
 }

@@ -65,9 +65,6 @@ column ai6_cables id TEXT 0 1
 column ai6_cables idempotency_key TEXT 1 0 
 column ai6_cables revision INTEGER 1 0 
 column ai6_cables sender_agent TEXT 1 0 
-column ai6_charges record TEXT 1 0 
-column ai6_charges revision INTEGER 1 0 
-column ai6_charges scope TEXT 0 1 
 column ai6_clearance_grants agent TEXT 1 2 
 column ai6_clearance_grants operation TEXT 1 1 
 column ai6_clearance_grants record TEXT 1 0 
@@ -337,6 +334,46 @@ column ai6_rec_audit id TEXT 1 1
 column ai6_rec_audit operation TEXT 1 0 
 column ai6_rec_audit resource TEXT 0 0 
 column ai6_rec_audit target TEXT 1 0 
+column ai6_rec_charges agent TEXT 1 0 
+column ai6_rec_charges approvals BLOB 1 0 
+column ai6_rec_charges context_tokens INTEGER 0 0 
+column ai6_rec_charges controls BLOB 1 0 
+column ai6_rec_charges coqui_db_revision INTEGER 1 0 0
+column ai6_rec_charges failed_turns INTEGER 1 0 
+column ai6_rec_charges failing_reason TEXT 0 0 
+column ai6_rec_charges failing_retry_after INTEGER 0 0 
+column ai6_rec_charges failing_retry_after_nsec INTEGER 0 0 
+column ai6_rec_charges failing_tools_unanswered INTEGER 0 0 
+column ai6_rec_charges fence INTEGER 1 0 
+column ai6_rec_charges handler TEXT 0 0 
+column ai6_rec_charges last_wake INTEGER 0 0 
+column ai6_rec_charges last_wake_nsec INTEGER 0 0 
+column ai6_rec_charges lease_expires INTEGER 1 0 
+column ai6_rec_charges lease_expires_nsec INTEGER 1 0 
+column ai6_rec_charges logbook BLOB 1 0 
+column ai6_rec_charges next_wake INTEGER 0 0 
+column ai6_rec_charges next_wake_nsec INTEGER 0 0 
+column ai6_rec_charges notices_unchanged_digest TEXT 0 0 
+column ai6_rec_charges notices_unchanged_turns INTEGER 0 0 
+column ai6_rec_charges opened_at INTEGER 1 0 
+column ai6_rec_charges opened_at_nsec INTEGER 1 0 
+column ai6_rec_charges provider_id TEXT 0 0 
+column ai6_rec_charges ran_on_handler TEXT 0 0 
+column ai6_rec_charges ran_on_model TEXT 0 0 
+column ai6_rec_charges ran_on_pool TEXT 0 0 
+column ai6_rec_charges ran_on_revision TEXT 0 0 
+column ai6_rec_charges running_since INTEGER 0 0 
+column ai6_rec_charges running_since_nsec INTEGER 0 0 
+column ai6_rec_charges scope TEXT 1 1 
+column ai6_rec_charges seen BLOB 1 0 
+column ai6_rec_charges station TEXT 1 0 
+column ai6_rec_charges taken BLOB 1 0 
+column ai6_rec_charges triage_agent TEXT 0 0 
+column ai6_rec_charges triage_context_tokens INTEGER 0 0 
+column ai6_rec_charges triage_handler TEXT 0 0 
+column ai6_rec_charges triage_provider_id TEXT 0 0 
+column ai6_rec_charges triage_turns BLOB 1 0 
+column ai6_rec_charges turns BLOB 1 0 
 column ai6_rec_class_authorizations agents BLOB 1 0 
 column ai6_rec_class_authorizations clearance_min TEXT 1 0 
 column ai6_rec_class_authorizations coqui_db_revision INTEGER 1 0 0
@@ -608,7 +645,6 @@ index sqlite_autoindex_ai6_briefs_1 ai6_briefs
 index sqlite_autoindex_ai6_cable_quotas_1 ai6_cable_quotas 
 index sqlite_autoindex_ai6_cables_1 ai6_cables 
 index sqlite_autoindex_ai6_cables_2 ai6_cables 
-index sqlite_autoindex_ai6_charges_1 ai6_charges 
 index sqlite_autoindex_ai6_clearance_grants_1 ai6_clearance_grants 
 index sqlite_autoindex_ai6_clock_1 ai6_clock 
 index sqlite_autoindex_ai6_config_access_1 ai6_config_access 
@@ -663,6 +699,7 @@ index sqlite_autoindex_ai6_principals_1 ai6_principals
 index sqlite_autoindex_ai6_quarantines_1 ai6_quarantines 
 index sqlite_autoindex_ai6_rec_approvals_1 ai6_rec_approvals 
 index sqlite_autoindex_ai6_rec_audit_1 ai6_rec_audit 
+index sqlite_autoindex_ai6_rec_charges_1 ai6_rec_charges 
 index sqlite_autoindex_ai6_rec_class_authorizations_1 ai6_rec_class_authorizations 
 index sqlite_autoindex_ai6_rec_final_reports_1 ai6_rec_final_reports 
 index sqlite_autoindex_ai6_rec_runs_1 ai6_rec_runs 

@@ -3773,7 +3773,7 @@ fn at_version_two(location: &str) {
             tx.batch(
                 "DROP TABLE ai6_rec_audit; DROP TABLE ai6_rec_logbook; DROP TABLE ai6_rec_runs; \
                  DROP TABLE ai6_rec_approvals; DROP TABLE ai6_rec_class_authorizations; \
-                 DROP TABLE ai6_rec_final_reports; \
+                 DROP TABLE ai6_rec_final_reports; DROP TABLE ai6_rec_charges; \
                  DROP TABLE coqui_db_schema; DROP TABLE coqui_db_revisions; \
                  CREATE TABLE ai6_audit (id TEXT PRIMARY KEY, at DOUBLE PRECISION NOT NULL, \
                  record TEXT NOT NULL, revision BIGINT NOT NULL); \
@@ -3789,6 +3789,8 @@ fn at_version_two(location: &str) {
                  revision BIGINT NOT NULL, PRIMARY KEY (operation, id)); \
                  CREATE TABLE ai6_final_reports (run_id TEXT PRIMARY KEY, \
                  mission_id TEXT NOT NULL, record TEXT NOT NULL, revision BIGINT NOT NULL); \
+                 CREATE TABLE ai6_charges (scope TEXT PRIMARY KEY, record TEXT NOT NULL, \
+                 revision BIGINT NOT NULL); \
                  UPDATE ai6_schema SET version = 2",
             )?;
             tx.execute(
