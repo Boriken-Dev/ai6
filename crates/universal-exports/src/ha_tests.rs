@@ -99,11 +99,53 @@ impl Backing {
 /// the cases of a run are let in three at a time and none is slowed by the rest.
 static POSTGRES_PAIRS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
 
+/// A schema of a test's own on the PostgreSQL server `AI6_TEST_POSTGRES_URL` names, gone when this
+/// is dropped although a gateway of the test may still be reading it.
+pub(crate) struct OwnSchema {
+    schema: coqui_db::testing::TestSchema,
+    server: coqui_db::Location,
+}
+
+impl OwnSchema {
+    /// `None` when no server is named.
+    pub(crate) fn new() -> Option<Self> {
+        let server = std::env::var("AI6_TEST_POSTGRES_URL")
+            .ok()
+            .filter(|url| !url.trim().is_empty())?;
+        let made = coqui_db::Location::parse(&server).and_then(|location| {
+            Ok(Self {
+                schema: coqui_db::testing::TestSchema::create(&server)?,
+                server: location,
+            })
+        });
+        Some(made.unwrap_or_else(|error| panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}")))
+    }
+
+    pub(crate) fn location(&self) -> String {
+        self.schema.location().as_str().to_owned()
+    }
+}
+
+impl Drop for OwnSchema {
+    fn drop(&mut self) {
+        // The relay reads several tables at once, in another order than the drop locks them:
+        // PostgreSQL then ends one of the two as deadlocked, and it may be the drop.
+        let drop = format!("DROP SCHEMA IF EXISTS {} CASCADE", self.schema.name());
+        for _ in 0..20 {
+            match coqui_db::testing::admin(&self.server, &drop) {
+                Ok(()) => return,
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+        eprintln!("the schema {} is still there", self.schema.name());
+    }
+}
+
 /// What keeps a pair's Registry alive and drops it afterwards.
 #[allow(dead_code)]
 enum Keep {
     Directory(tempfile::TempDir),
-    Schema(coqui_db::testing::TestSchema),
+    Schema(OwnSchema),
 }
 
 /// One gateway process: its address, and the gateway itself.
@@ -261,13 +303,9 @@ pub(crate) async fn pair_keyed(backing: Backing, limits: UnexLimits, key_b: u8) 
             )
         }
         Backing::Postgres => {
-            let server = std::env::var("AI6_TEST_POSTGRES_URL")
-                .ok()
-                .filter(|url| !url.trim().is_empty())?;
             // A schema of its own, so what another case leaves, or is doing, is not counted.
-            let schema = coqui_db::testing::TestSchema::create(&server)
-                .unwrap_or_else(|error| panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}"));
-            let location = schema.location().as_str().to_owned();
+            let schema = OwnSchema::new()?;
+            let location = schema.location();
             (
                 Box::new(move || Arc::new(ai6::SqlRegistry::open(&location).unwrap())),
                 Keep::Schema(schema),

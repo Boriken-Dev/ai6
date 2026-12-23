@@ -9947,17 +9947,8 @@ mod tests {
             directory.path().join("registry.db").display()
         ))
         .await;
-        match std::env::var("AI6_TEST_POSTGRES_URL")
-            .ok()
-            .filter(|url| !url.trim().is_empty())
-        {
-            Some(server) => {
-                let schema =
-                    coqui_db::testing::TestSchema::create(&server).unwrap_or_else(|error| {
-                        panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}")
-                    });
-                not_ready_once_moved_past(schema.location().as_str().to_owned()).await;
-            }
+        match crate::ha_tests::OwnSchema::new() {
+            Some(schema) => not_ready_once_moved_past(schema.location()).await,
             None => eprintln!("skipped the PostgreSQL case: AI6_TEST_POSTGRES_URL is not set"),
         }
     }

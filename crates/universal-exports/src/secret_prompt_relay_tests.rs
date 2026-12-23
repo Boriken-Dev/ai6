@@ -430,14 +430,9 @@ async fn fleets_with(opts: Opts) -> Vec<Fleet> {
         )
         .await,
     );
-    if let Some(server) = std::env::var("AI6_TEST_POSTGRES_URL")
-        .ok()
-        .filter(|url| !url.trim().is_empty())
-    {
-        // A schema of its own, so that what another test leaves, or is doing, is not counted.
-        let schema = coqui_db::testing::TestSchema::create(&server)
-            .unwrap_or_else(|error| panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}"));
-        let location = schema.location().as_str().to_owned();
+    // A schema of its own, so that what another test leaves, or is doing, is not counted.
+    if let Some(schema) = crate::ha_tests::OwnSchema::new() {
+        let location = schema.location();
         all.push(
             fleet(
                 "postgres",
