@@ -2214,6 +2214,7 @@ mod tests {
     use guatiao::library::{Object, ProviderError};
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
+    use std::sync::atomic::AtomicIsize;
     use std::sync::mpsc::{self, Receiver};
 
     #[derive(Debug, PartialEq, Eq)]
@@ -2466,6 +2467,8 @@ mod tests {
         serving: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
         /// The link this gateway offers, when it offers one.
         link: Option<Arc<link::FakeLink>>,
+        /// Registrations still to be answered 503, as a gateway whose Registry is away answers.
+        unavailable: Arc<AtomicIsize>,
     }
 
     /// Long enough for a loaded machine; a passing test never waits this long.
@@ -2500,6 +2503,7 @@ mod tests {
                 stated,
                 serving: None,
                 link,
+                unavailable: Arc::default(),
             };
             gateway.serve(listener);
             gateway
@@ -2514,14 +2518,22 @@ mod tests {
             let stop = Arc::new(AtomicBool::new(false));
             let (stopping, runs, stated) = (stop.clone(), self.runs.clone(), self.stated.clone());
             let offering = self.link.clone();
+            let unavailable = self.unavailable.clone();
             let serving = thread::spawn(move || {
                 while !stopping.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
                             let (runs, stated, offering) =
                                 (runs.clone(), stated.clone(), offering.clone());
+                            let unavailable = unavailable.clone();
                             thread::spawn(move || {
-                                Self::answer(stream, &runs, &stated, offering.as_deref());
+                                Self::answer(
+                                    stream,
+                                    &runs,
+                                    &stated,
+                                    offering.as_deref(),
+                                    &unavailable,
+                                );
                             });
                         }
                         Err(_) => thread::sleep(Duration::from_millis(5)),
@@ -2536,6 +2548,7 @@ mod tests {
             runs: &Mutex<BTreeMap<String, HeldRun>>,
             stated: &Mutex<Option<usize>>,
             link: Option<&link::FakeLink>,
+            unavailable: &AtomicIsize,
         ) {
             stream.set_nonblocking(false).unwrap();
             let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
@@ -2564,34 +2577,37 @@ mod tests {
             }
             let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
             let parts: Vec<&str> = path.split('/').collect();
-            let (status, answer): (&str, Vec<u8>) = if path == "/v1/station/runs" {
-                let registration: serde_json::Value = serde_json::from_slice(&body).unwrap();
-                (
-                    "201 Created",
-                    held_register(runs, stated, &registration)
-                        .to_string()
-                        .into_bytes(),
-                )
-            } else if path == "/v1/station/link" {
-                match link.and_then(|link| link.enrol(&body)) {
-                    Some(answer) => ("200 OK", answer.into_bytes()),
-                    None => ("404 Not Found", Vec::new()),
-                }
-            } else if path == "/v1/links" {
-                match link {
-                    Some(link) => ("200 OK", link.document()),
-                    None => ("404 Not Found", Vec::new()),
-                }
-            } else if path.starts_with("/v1/station/runs/") && parts.len() == 7 {
-                let sequence: u64 = parts[6].parse().unwrap();
-                let status =
-                    held_event(runs, stated, (parts[4], parts[5], sequence), &body, "http");
-                (status, Vec::new())
-            } else {
-                // An input or control poll, with nothing waiting.
-                thread::sleep(Duration::from_millis(20));
-                ("204 No Content", Vec::new())
-            };
+            let (status, answer): (&str, Vec<u8>) =
+                if path == "/v1/station/runs" && unavailable.fetch_sub(1, Ordering::SeqCst) > 0 {
+                    ("503 Service Unavailable", Vec::new())
+                } else if path == "/v1/station/runs" {
+                    let registration: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    (
+                        "201 Created",
+                        held_register(runs, stated, &registration)
+                            .to_string()
+                            .into_bytes(),
+                    )
+                } else if path == "/v1/station/link" {
+                    match link.and_then(|link| link.enrol(&body)) {
+                        Some(answer) => ("200 OK", answer.into_bytes()),
+                        None => ("404 Not Found", Vec::new()),
+                    }
+                } else if path == "/v1/links" {
+                    match link {
+                        Some(link) => ("200 OK", link.document()),
+                        None => ("404 Not Found", Vec::new()),
+                    }
+                } else if path.starts_with("/v1/station/runs/") && parts.len() == 7 {
+                    let sequence: u64 = parts[6].parse().unwrap();
+                    let status =
+                        held_event(runs, stated, (parts[4], parts[5], sequence), &body, "http");
+                    (status, Vec::new())
+                } else {
+                    // An input or control poll, with nothing waiting.
+                    thread::sleep(Duration::from_millis(20));
+                    ("204 No Content", Vec::new())
+                };
             let _ = write!(
                 writer,
                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
@@ -2761,6 +2777,37 @@ mod tests {
         telemetry.publish_terminal(b" and after");
         until("publishing goes on", || {
             gateway.output("run-a") == b"before while away and after"
+        });
+    }
+
+    #[test]
+    fn a_registration_answered_503_is_tried_again_and_loses_nothing() {
+        let gateway = Restartable::start();
+        gateway.unavailable.store(3, Ordering::SeqCst);
+        let publisher = Publisher::start(
+            Config::try_new(&gateway.origin(), "t")
+                .unwrap()
+                .limits(quick()),
+        )
+        .unwrap();
+        let telemetry = telemetry_of(&publisher, "mission-a");
+        telemetry.publish_terminal(b"first ");
+        telemetry.bind(RunId::try_new("run-a").unwrap());
+        telemetry.publish_lifecycle("working");
+        telemetry.publish_terminal(b"second");
+        until("the three refusals were met", || {
+            gateway.unavailable.load(Ordering::SeqCst) <= 0
+        });
+        until("everything said in the meantime arrives, in order", || {
+            gateway.output("run-a") == b"first second"
+        });
+        assert_eq!(
+            gateway.lifecycle("run-a"),
+            Some(("working".to_owned(), None))
+        );
+        assert!(gateway.has_brief("run-a"));
+        until("the Station reports it publishes again", || {
+            publisher.health().healthy
         });
     }
 
