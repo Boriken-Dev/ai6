@@ -1111,7 +1111,7 @@ tried), and the whole window (15 minutes by default) after a count that holds ot
 (the account from everywhere, a network, the unknown), so a time never shows when others tried. A method the sign-in policy
 does not offer from here is refused before it is counted. The `[login]` table holds the counts
 (`window`, `per_account`, `per_network`, `per_account_all`, `per_device`, `per_unknown`, `slow_after`,
-`slow`, `slow_most`, `refusal`, `per_person`, `per_person_day`, `day`, `held_most`, `records_most`,
+`slow`, `slow_most`, `refusal`, `per_person`, `per_person_day`, `day`, `held_most`, `checks_most`, `checks_wait`, `checks_kept`, `records_most`,
 `device_days`); `login_tries_per_address`, `client_address_header` and `trusted_proxies` stay as keys of
 the record. `login_tries_per_name`, `[login] address_window`, `[login] name_window` and `[login] forget_every` no longer
 do anything: they are read, and the gateway names each one a record still sets in a notice at
@@ -1148,9 +1148,23 @@ address or from any number of them, costs each gateway about a write a second, a
 gateway is seen as soon. Guessing at many names from many addresses is bounded by `records_most` documents,
 past which new addresses share one record of `per_unknown` tries: while such a flood goes on, a person at an
 address and a browser the gateway does not know may be held off, and a browser that carries their device mark
-is not. **Memory:** the tries a name's failures slow (`held_most`, 64 at once) are checked when their wait is
-over, and each password check takes the memory its hash names (19 MiB by default); lower `held_most` on a
-small host.
+is not. **Memory:** each password check takes the memory its hash names (19 MiB by default for Argon2id), and the
+tries a name's failures slow (`held_most`, 64 at once) are checked when their wait is over. All the password checks of a
+gateway process share one bound, `[login] checks_most` (8 by default): a sign-in, a password at a second step, a
+second-factor code and the making of a password for an account each take a place while they hash, so the checks hold at
+most `checks_most` times the memory of a hash together, whatever the number of tries, names or addresses. The place is
+taken after a try is counted and has waited out its slowing, so a slowed try holds none. A check that finds no place waits
+`checks_wait` seconds (2) and is then refused as busy: 503 with `reason` `unavailable` and a `Retry-After` of that many
+seconds. It is not counted as a failed try, and it reads the same whether the name exists or not, because it is refused
+before the name is looked at. `checks_kept` (2) of the places are never taken by a stranger: a browser that holds a
+device mark of the account (the mark is made for one account and one browser, so nobody holds one for another account),
+a sign-in at its second step and an administrator making a password may take any place, so a flood of strangers' tries
+leaves the owner's marked browser a way in. The gateway cannot read a hash's parameters before the check (the provider
+holds the hash), so the bound is on the number and not on the memory: a hash that names more memory than the default
+(an old or imported one) takes one place like any other, and `checks_most` times the largest such hash is what a host
+must have. Lower `checks_most` on a small host (a 512 MB gateway with 110 MB at rest holds eight 19 MiB checks with room to
+spare), and change it in the record: a running gateway follows it, the places already taken staying taken. A bearer API key's hash is SHA-256 by default, which takes no memory, and is not bounded; a key hash set to
+Argon2id is checked outside this bound.
 
 The limits are the site's, not each gateway's. Several gateways that share a Registry and the same
 `[unex] relay_key` count in the Registry (families `throttle-login`, `throttle-resume` and
