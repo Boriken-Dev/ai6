@@ -201,7 +201,11 @@ async fn live_frames_win_over_a_record_unless_it_has_closed() {
     assert_eq!(live.sequence, 4);
     assert_eq!(live.station_id.as_deref(), Some("worker"));
     assert_eq!(find("run-m-ended").state.as_deref(), Some("done"));
-    assert_eq!(board.len(), 3, "one entry per Run, however it is known");
+    // The first gateway still runs and may say so again at any moment, with a Run of its own.
+    for run in ["run-m-verifying", "run-m-ended"] {
+        let held = board.iter().filter(|entry| entry.run_id == run).count();
+        assert_eq!(held, 1, "one entry per Run, however it is known");
+    }
 }
 
 #[tokio::test]
