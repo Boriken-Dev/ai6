@@ -2040,9 +2040,9 @@ message, and she is told with that message that she was stopped. Stop with nothi
 answered does nothing.
 
 **Images.** A screenshot pasted while the focus is in the chat (the text of a paste still goes into the field, the
-picture is attached beside it), a picture file dropped on the message box in a browser (a sign shows over the box while one is above it), or one
-picked with **Add an image** goes with the next message, in the page and in her window of her own alike. The desktop app has the system's file chooser, but no
-paste of a picture and no drop. PNG, JPEG, WebP or GIF, told apart by their bytes, at most
+picture is attached beside it), a picture file dropped on the message box (a sign shows over the box while one is above it), or one
+picked with **Add an image** goes with the next message, in the page and in her window of her own alike. A browser and the Windows app take a
+pasted and a dropped picture; the Linux and macOS apps have the system's file chooser only. PNG, JPEG, WebP or GIF, told apart by their bytes, at most
 `[assistant.limits] images` (4) of at most `image_bytes` (5 MiB) each; a file that is none is named above the composer. The composer shows them
 as thumbnails, each with a control that takes it away, and keeps them with the draft when the chat moves between the page and its window.
 The message frame carries them as `images: [{media_type, data}]`, base64;
@@ -2111,7 +2111,7 @@ the panel on that Run; the Run is read and answered nowhere else.
 
 ### Floating, docked and in a window of her own
 
-**Float over the page** (in her header) makes the chat a panel over the page, on the web and the
+**Float over the page** (in her ⋮ menu) makes the chat a panel over the page, on the web and the
 desktop, on a window as wide as the compact layout (900 px) or more; a phone keeps what it has. The
 bar above it moves the panel, its edges and corners resize it, and with the bar focused the arrow keys
 move it and Shift with them resizes it. **Dock on the left** and **Dock on the right** put it beside the

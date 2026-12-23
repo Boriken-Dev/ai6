@@ -1412,8 +1412,8 @@ List<String> _imagesOf(AssistantEntry entry) => [
     if (image case {'sha256': final String sha256}) sha256,
 ];
 
-/// Takes files dropped on [child], in a browser, in the window it is drawn in, and shows
-/// that it does while one is over it. On a desktop nothing is dropped, so nothing shows.
+/// Takes files dropped on [child], in a browser or on Windows, in the window it is drawn in, and
+/// shows that it does while one is over it. Linux and macOS take no drop, so nothing shows.
 class _DropPictures extends StatelessWidget {
   const _DropPictures({
     required this.enabled,
