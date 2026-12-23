@@ -2574,7 +2574,7 @@ pub(crate) async fn apply(
             }
         }
         if stored.is_empty() {
-            return Ok(Applying::Done(changes, None, said, Vec::new(), Vec::new()));
+            return Ok(Applying::Done(changes, None, said, Vec::new(), Vec::new(), Vec::new()));
         }
         if dry_run || hold {
             source.check_all(&read_scope, &stored)?;
@@ -2616,12 +2616,50 @@ pub(crate) async fn apply(
             .load("")
             .map(|held| lines(&held.roster))
             .unwrap_or_default();
+        // A new global Operation is given its charge as the record route gives one: once, and only
+        // where the Operation has none and the roster has an Agent to keep it.
+        let mut new_operations = Vec::new();
+        if read_scope == ai6::ConfigScope::Global {
+            for (record, key, change, _) in &changes {
+                if *record == ConfigRecord::Operation
+                    && *change == "created"
+                    && ai6::directorates::m::seeding::operation_charge_wanted(source.as_ref(), key)?
+                {
+                    new_operations.push(key.clone());
+                }
+            }
+        }
         // A move holds only while each pool is what it was read as, and each secret is new.
         let revision = if checks.is_empty() {
             source.put_all(&read_scope, &stored)?
         } else {
             source.put_all_if(&read_scope, &stored, &checks)?
         };
+        let mut seeded_targets = Vec::new();
+        for key in &new_operations {
+            // The keeper holds 00 on the Operation alone, which its ceiling must allow. An apply
+            // writes only what its document says, so a ceiling it leaves out is not raised.
+            let ceiling = roster_of(source.as_ref())
+                .and_then(|roster| roster.operation(key).ok().map(|op| op.clearance.clone()));
+            if ceiling.as_deref() != Some("00") {
+                said.push(format!(
+                    "no charge was seeded for Operation {key}: its clearance ceiling is {}, and the keeper of its charge must hold 00; write `clearance = \"00\"` in the record or add its charge",
+                    ceiling.as_deref().unwrap_or("not known"),
+                ));
+                continue;
+            }
+            // The Operation is stored; a charge that cannot be seeded fails nothing.
+            match ai6::directorates::m::seeding::seed_operation_charge(source.as_ref(), key) {
+                Ok(seeded) if !seeded.is_empty() => {
+                    said.push(format!("seeded {}", seeded.target()));
+                    seeded_targets.push(seeded.target());
+                }
+                Ok(_) => {}
+                Err(error) => eprintln!(
+                    "universal-exports: the charge of Operation {key:?} was not seeded: {error}"
+                ),
+            }
+        }
         let ceilings = before_roster
             .map(|before| ceiling_changes(before, roster_of(source.as_ref())))
             .unwrap_or_default();
@@ -2633,7 +2671,7 @@ pub(crate) async fn apply(
             .into_iter()
             .filter(|line| !before.contains(line))
             .collect();
-        Ok(Applying::Done(changes, revision, said, warnings, ceilings))
+        Ok(Applying::Done(changes, revision, said, warnings, ceilings, seeded_targets))
         })();
         (diffs, outcome)
     })
@@ -2765,7 +2803,23 @@ pub(crate) async fn apply(
             })
             .into_response())
         }
-        Ok(Applying::Done(changes, revision, said, warnings, ceilings)) => {
+        Ok(Applying::Done(changes, revision, said, warnings, ceilings, seeded_targets)) => {
+            for target in &seeded_targets {
+                if let Err(error) = audit(
+                    &gateway,
+                    &person,
+                    ai6::directorates::m::seeding::SEEDED_RESOURCE,
+                    ai6::directorates::m::seeding::SEEDED_ACTION,
+                    target,
+                )
+                .await
+                {
+                    eprintln!(
+                        "universal-exports: the audit row of the seeding of {target} could not be written: {}",
+                        error.message
+                    );
+                }
+            }
             // The records are stored: nothing below may fail the answer.
             for ((resource, target), (_, _, change, _)) in targets.iter().zip(&changes) {
                 if *change != "unchanged"
@@ -2923,6 +2977,7 @@ enum Applying {
     Done(
         Vec<(ConfigRecord, String, &'static str, String)>,
         Option<ai6::ConfigRevision>,
+        Vec<String>,
         Vec<String>,
         Vec<String>,
         Vec<String>,
@@ -3315,6 +3370,84 @@ mod tests {
             .unwrap();
         let again = register("G", json!({"description": "once more"})).await;
         assert_eq!(again.status(), StatusCode::OK);
+        assert_eq!(audits(&served, "config.seeded").len(), 1);
+        assert!(
+            !source
+                .load("")
+                .unwrap()
+                .roster
+                .charges()
+                .contains_key("operation:G")
+        );
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn applying_an_operation_seeds_its_charge_once_and_a_repeated_apply_seeds_nothing() {
+        use ai6::{ConfigProvider, SqlProvider};
+
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        ai6::directorates::m::seeding::seed_first_start(
+            source.as_ref(),
+            &["mock-agent".to_owned()],
+        )
+        .unwrap();
+        let served = served_with_roster(ROLES, Some(source.clone())).await;
+        let apply = |operations: serde_json::Value| {
+            let served = &served;
+            async move {
+                let response = call(
+                    served,
+                    &served.operator,
+                    reqwest::Method::POST,
+                    "resources/apply",
+                    Some(json!({"records": operations})),
+                )
+                .await;
+                let status = response.status();
+                let body = response.text().await.unwrap();
+                assert_eq!(status, StatusCode::OK, "{body}");
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()
+            }
+        };
+        let says = |response: &serde_json::Value, words: &str| {
+            response["changes"].as_array().is_some_and(|changes| {
+                changes
+                    .iter()
+                    .any(|change| change.as_str().unwrap().contains(words))
+            })
+        };
+        let document = json!([
+            {"kind": "operations", "key": "G", "definition": {"clearance": "00"}},
+            {"kind": "operations", "key": "H", "definition": {"clearance": "field"}},
+        ]);
+        let applied = apply(document.clone()).await;
+        assert!(says(&applied, "seeded agents 007-G"), "{applied}");
+        assert!(
+            says(&applied, "no charge was seeded for Operation H"),
+            "{applied}"
+        );
+        let roster = source.load("").unwrap().roster;
+        assert_eq!(roster.charges()["operation:G"].settings.agent, "007-G");
+        assert_eq!(roster.agent(Some("G"), "007-G").unwrap().clearance, "00");
+        assert!(!roster.charges().contains_key("operation:H"));
+        assert_eq!(audits(&served, "config.seeded").len(), 1);
+
+        // The same document again changes nothing and seeds nothing, and a charge a person
+        // deleted is not put back by it.
+        let again = apply(document.clone()).await;
+        assert!(!says(&again, "seeded"), "{again}");
+        source
+            .remove(
+                ai6::ConfigRecord::Charge,
+                &ai6::ConfigScope::Global,
+                "operation:G",
+            )
+            .unwrap();
+        let once_more = apply(document).await;
+        assert!(!says(&once_more, "seeded"), "{once_more}");
         assert_eq!(audits(&served, "config.seeded").len(), 1);
         assert!(
             !source
