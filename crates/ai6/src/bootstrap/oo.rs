@@ -560,19 +560,20 @@ pub struct OoAssets {
 #[map(deny_unknown_fields)]
 pub struct OoAgents {
     /// Origins the web page may dial an agent at, each `wss://host` or `ws://host` with an optional
-    /// port; the reverse proxy's `connect-src` must name the same. A bare `wss:` allows any host and
-    /// is reported as a weakening. The desktop app reads nothing here. Default: none.
+    /// port; the reverse proxy's `connect-src` must name the same. A bare `wss:` allows any host, and
+    /// the Your agents page says so. The desktop app reads nothing here. Default: none.
     #[schema(title = "Origins a web page may reach agents at")]
     #[map(default)]
     pub origins: Vec<String>,
     /// Whether an agent whose `initialize` says `identity.verified` is false may be connected. Off,
-    /// it is refused; on, it is reported as a weakening. Default: off.
+    /// it is refused; on, it is connected, and the Your agents page says that such agents may be.
+    /// Default: off.
     #[schema(title = "Connect agents that cannot prove who they are")]
     #[map(default)]
     pub unverified: bool,
     /// Whether the desktop app may look for `ai6ctl` on `PATH` when `AI6CTL` names none and it is
-    /// not beside the app. Off, it uses only those two places; on, it is reported as a weakening,
-    /// because any program of that name earlier on `PATH` then runs with the app's agent keys.
+    /// not beside the app. Off, it uses only those two places; on, any program of that name earlier
+    /// on `PATH` runs with the app's agent keys, and the Your agents page says so.
     /// The web page reads nothing here. Default: off.
     #[schema(title = "Find ai6ctl on PATH")]
     #[map(default)]

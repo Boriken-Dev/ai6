@@ -1076,8 +1076,8 @@ does not show as a refused view. The operator
 menu on desktop writes `[unex] url` back in the format the file declares, keeping its `#!`
 line, its comments and every other program's section. The address applies at the next start.
 Account → Preferences draws `[oo]` from the same generated schema on both desktop and web.
-Saving writes the person's record at the gateway and applies appearance choices at once.
-Sign in again to apply all settings. The deployment controls `[oo.assets]` before sign-in.
+Saving writes the person's record at the gateway and applies appearance choices and the notices at
+once. Sign in again to apply all settings. The deployment controls `[oo.assets]` before sign-in.
 The gateway returns a settings version with its record, and a save can use that version to
 detect another device's edit.
 

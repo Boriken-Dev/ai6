@@ -667,19 +667,19 @@ const ooSettingsJson = r'''
               "type": "string"
             },
             "title": "Origins a web page may reach agents at",
-            "description": "Origins the web page may dial an agent at, each `wss://host` or `ws://host` with an optional port; the reverse proxy's `connect-src` must name the same. A bare `wss:` allows any host and is reported as a weakening. The desktop app reads nothing here. Default: none.",
+            "description": "Origins the web page may dial an agent at, each `wss://host` or `ws://host` with an optional port; the reverse proxy's `connect-src` must name the same. A bare `wss:` allows any host, and the Your agents page says so. The desktop app reads nothing here. Default: none.",
             "default": []
           },
           "unverified": {
             "type": "boolean",
             "title": "Connect agents that cannot prove who they are",
-            "description": "Whether an agent whose `initialize` says `identity.verified` is false may be connected. Off, it is refused; on, it is reported as a weakening. Default: off.",
+            "description": "Whether an agent whose `initialize` says `identity.verified` is false may be connected. Off, it is refused; on, it is connected, and the Your agents page says that such agents may be. Default: off.",
             "default": false
           },
           "ai6ctl_from_path": {
             "type": "boolean",
             "title": "Find ai6ctl on PATH",
-            "description": "Whether the desktop app may look for `ai6ctl` on `PATH` when `AI6CTL` names none and it is not beside the app. Off, it uses only those two places; on, it is reported as a weakening, because any program of that name earlier on `PATH` then runs with the app's agent keys. The web page reads nothing here. Default: off.",
+            "description": "Whether the desktop app may look for `ai6ctl` on `PATH` when `AI6CTL` names none and it is not beside the app. Off, it uses only those two places; on, any program of that name earlier on `PATH` runs with the app's agent keys, and the Your agents page says so. The web page reads nothing here. Default: off.",
             "default": false
           }
         },

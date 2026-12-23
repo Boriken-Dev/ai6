@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:caney/notify.dart' show NotifyLeave;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
@@ -44,6 +46,9 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
   FormModel? _model;
   Map<String, String> _problems = const {};
   String? _message;
+  // What the record held when it was opened or last saved, the notices aside: they follow the
+  // record at once, and a save of them alone asks for no new sign-in.
+  String? _held;
   bool _loading = false;
   bool _saving = false;
   bool _stale = false;
@@ -65,6 +70,7 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
         form: OoSchema.form,
         value: config.settings,
       );
+      _held = _besideNotices(model.value(issues: {}));
       setState(() => _model = model);
     } on Object catch (error) {
       if (mounted) {
@@ -80,6 +86,9 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
     _model?.close();
     super.dispose();
   }
+
+  static String _besideNotices(Map<String, Object?> value) =>
+      jsonEncode({...value}..remove('notices'));
 
   Future<void> _save(FormModel model) async {
     final problems = <String, String>{};
@@ -112,7 +121,11 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
     var stale = false;
     try {
       await widget.savePreferences(value);
-      message = 'Saved. Sign in again to apply all settings.';
+      final now = _besideNotices(value);
+      message = now == _held
+          ? 'Saved.'
+          : 'Saved. Sign in again to apply all settings.';
+      _held = now;
     } on FormatException catch (error) {
       message = 'Not saved: ${error.message}';
     } on OoPreferencesChanged catch (error) {

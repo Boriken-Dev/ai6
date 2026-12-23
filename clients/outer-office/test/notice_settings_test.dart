@@ -80,9 +80,19 @@ void main() {
     expect(read.notices.approvals, isTrue);
     expect(read.notices.answers, isFalse);
     expect(find.textContaining('Allow notices'), findsNothing);
+    expect(find.text('Saved.'), findsOneWidget, reason: 'it works at once');
 
     await save(tester);
     expect(world.notifier.asks, 1, reason: 'a device asked is not asked again');
+
+    await tester.ensureVisible(find.text('Find ai6ctl on PATH'));
+    await tester.tap(find.text('Find ai6ctl on PATH'));
+    await tester.pumpAndSettle();
+    await save(tester);
+    expect(
+      find.text('Saved. Sign in again to apply all settings.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('a device that refuses says so beside the switch, with what to '
