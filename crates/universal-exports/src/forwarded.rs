@@ -6,17 +6,25 @@
 //! from any other connection the address is the connection's own. Where a proxy secret is
 //! configured the header counts only with it, whatever the connection: every process of the
 //! gateway's own host is on loopback, and loopback is trusted when nothing else is named.
+//!
+//! The rule itself, which hop is the client and what a header is believed from, is
+//! `coqui_access_claims::forwarded`; this module chooses its inputs from the record.
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
 use axum::http::{HeaderMap, HeaderName};
+use coqui_access_claims::forwarded::{Caller, PeerTrust, Proxies, ProxyTrust};
 
 use crate::throttle::LoginLimits;
 
 /// Addresses whose first notice is logged, at most; past it the set starts over.
 const NOTED_MOST: usize = 1024;
+
+/// What a proxy on the gateway's own host connects from, and what is trusted when the record
+/// names no proxy.
+const LOOPBACK: [&str; 2] = ["127.0.0.0/8", "::1"];
 
 /// What the reverse proxy sends in [`crate::PROXY_SECRET_HEADER`] with every request: with it
 /// configured, the client-address header is believed only from a request that carries it.
@@ -29,13 +37,8 @@ impl ProxySecret {
         Self(secret.into())
     }
 
-    /// Whether `headers` carry the secret, compared in constant time.
-    pub(crate) fn sent_in(&self, headers: &HeaderMap) -> bool {
-        let sent = headers
-            .get(crate::PROXY_SECRET_HEADER)
-            .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
-            .unwrap_or_default();
-        coqui_access_kit::secret::same(&self.0, sent)
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.0.as_bytes()
     }
 }
 
@@ -45,76 +48,22 @@ impl std::fmt::Debug for ProxySecret {
     }
 }
 
-/// One address or network, with an IPv4-mapped IPv6 one held as IPv4.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Net {
-    base: IpAddr,
-    prefix: u8,
-}
-
-impl Net {
-    fn parse(text: &str) -> Result<Self, String> {
-        let text = text.trim();
-        if text.eq_ignore_ascii_case("any") {
-            return Err("`any` trusts every connection".to_owned());
-        }
-        let (address, prefix) = match text.split_once('/') {
-            Some((address, prefix)) => (
-                address,
-                Some(prefix.parse::<u8>().map_err(|_| {
-                    format!("`{text}`: the prefix length is not a number up to 128")
-                })?),
-            ),
-            None => (text, None),
-        };
-        let address: IpAddr = address
-            .parse()
-            .map_err(|_| format!("`{text}` is not an address or a network"))?;
-        let (base, prefix) = match (unmapped(address), address) {
-            (IpAddr::V4(v4), IpAddr::V6(_)) => {
-                (IpAddr::V4(v4), prefix.map(|p| p.saturating_sub(96)))
-            }
-            (base, _) => (base, prefix),
-        };
-        let width = if base.is_ipv4() { 32 } else { 128 };
-        let prefix = prefix.unwrap_or(width);
-        if prefix > width {
-            return Err(format!("`{text}`: the prefix length is more than {width}"));
-        }
-        if prefix == 0 {
-            return Err(format!("`{text}` trusts every connection"));
-        }
-        Ok(Self {
-            base: masked(base, prefix),
-            prefix,
-        })
-    }
-
-    fn contains(&self, address: IpAddr) -> bool {
-        let address = unmapped(address);
-        address.is_ipv4() == self.base.is_ipv4() && masked(address, self.prefix) == self.base
-    }
-}
-
-fn masked(address: IpAddr, prefix: u8) -> IpAddr {
-    match address {
-        IpAddr::V4(v4) => {
-            let mask = u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0);
-            IpAddr::V4(Ipv4Addr::from(u32::from(v4) & mask))
-        }
-        IpAddr::V6(v6) => {
-            let mask = u128::MAX.checked_shl(128 - u32::from(prefix)).unwrap_or(0);
-            IpAddr::V6(Ipv6Addr::from(u128::from(v6) & mask))
-        }
-    }
-}
-
 /// An IPv4-mapped IPv6 address as the IPv4 address it stands for.
 pub(crate) fn unmapped(address: IpAddr) -> IpAddr {
-    match address {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, IpAddr::V4),
-        v4 => v4,
+    address.to_canonical()
+}
+
+/// The trust the kit reads: `entries` the trusted proxies, `header` the one that holds the
+/// client's address, and with `with_secret` a proxy must also send a secret in
+/// [`crate::PROXY_SECRET_HEADER`].
+fn trust(entries: &[String], header: &str, with_secret: bool) -> ProxyTrust {
+    let mut trust = ProxyTrust::default();
+    trust.trusted = entries.to_vec();
+    trust.address_header = header.to_owned();
+    if with_secret {
+        trust.secret_header = Some(crate::PROXY_SECRET_HEADER.to_owned());
     }
+    trust
 }
 
 /// The proxies whose connections are believed when they carry the client-address header.
@@ -123,13 +72,14 @@ pub(crate) fn unmapped(address: IpAddr) -> IpAddr {
 /// address once between them.
 #[derive(Debug, Clone)]
 pub struct TrustedProxies {
-    nets: Vec<Net>,
+    entries: Vec<String>,
+    by_address: Arc<Proxies>,
     noted: Arc<Mutex<HashSet<IpAddr>>>,
 }
 
 impl PartialEq for TrustedProxies {
     fn eq(&self, other: &Self) -> bool {
-        self.nets == other.nets
+        self.entries == other.entries
     }
 }
 
@@ -138,64 +88,49 @@ impl Eq for TrustedProxies {}
 impl Default for TrustedProxies {
     /// Loopback: what a proxy on the gateway's own host connects from.
     fn default() -> Self {
-        Self::new(["127.0.0.0/8", "::1"]).unwrap_or_else(|_| Self {
-            nets: Vec::new(),
-            noted: Arc::default(),
-        })
+        Self::new(Vec::<String>::new()).unwrap_or_else(|_| unreachable!("loopback is an address"))
     }
 }
 
 impl TrustedProxies {
     /// The proxies `entries` name: addresses and networks. `any` and a network of every address
     /// (`0.0.0.0/0`, `::/0`) are refused, naming the entry. No entries is loopback.
+    ///
+    /// # Errors
+    ///
+    /// The kit's reason, naming the entry.
     pub fn new<I, S>(entries: I) -> Result<Self, String>
     where
         I: IntoIterator<Item = S>,
         S: AsRef<str>,
     {
-        let nets = entries
+        let mut entries: Vec<String> = entries
             .into_iter()
-            .map(|entry| Net::parse(entry.as_ref()))
-            .collect::<Result<Vec<_>, _>>()?;
-        if nets.is_empty() {
-            return Ok(Self::default());
+            .map(|entry| entry.as_ref().trim().to_owned())
+            .collect();
+        if entries.is_empty() {
+            entries = LOOPBACK.iter().map(|entry| (*entry).to_owned()).collect();
         }
+        let by_address = Proxies::new(&trust(&entries, "x-forwarded-for", false), &[])
+            .map_err(|error| error.to_string())?;
         Ok(Self {
-            nets,
+            entries,
+            by_address: Arc::new(by_address),
             noted: Arc::default(),
         })
     }
 
     /// Whether `address` is a trusted proxy (an IPv4-mapped one counts as IPv4).
     pub fn contains(&self, address: IpAddr) -> bool {
-        self.nets.iter().any(|net| net.contains(address))
+        self.by_address
+            .read(PeerTrust::Address(address), &[])
+            .believed
     }
 
-    /// Whether a connection is believed: from a trusted proxy, or with no socket address (a Unix
-    /// socket only the proxy can reach).
+    /// Whether a connection is a trusted proxy, or has no socket address (a Unix socket only the
+    /// proxy can reach).
     pub(crate) fn trusts(&self, connection: Option<SocketAddr>) -> bool {
         connection.is_none_or(|peer| self.contains(peer.ip()))
-    }
-
-    /// The client's address by `header`, walking the hops from the right and stopping at the
-    /// first that is not a trusted proxy: that hop is the client, or none when it does not read.
-    /// What stands further left is the client's own text and is never looked at. None too when
-    /// every hop is a trusted proxy, or there is no header.
-    pub(crate) fn client(&self, headers: &HeaderMap, header: &HeaderName) -> Option<IpAddr> {
-        let lines: Vec<_> = headers.get_all(header).iter().collect();
-        for hop in lines
-            .iter()
-            .rev()
-            .flat_map(|line| line.as_bytes().rsplit(|byte| *byte == b','))
-        {
-            let hop = std::str::from_utf8(hop)
-                .ok()
-                .and_then(|text| read(text.trim()))?;
-            if !self.contains(hop) {
-                return Some(hop);
-            }
-        }
-        None
     }
 
     /// Logs, once per connecting address (a bounded few), that `header` from it is ignored:
@@ -213,6 +148,19 @@ impl TrustedProxies {
             tracing::warn!("{header} from {peer} is ignored: {why}, so its own address is used");
         }
     }
+
+    /// The client's address by `header` when every hop is read as a connection from one of these
+    /// proxies would be: for a test of the rule.
+    #[cfg(test)]
+    fn client(&self, headers: &HeaderMap, header: &HeaderName) -> Option<IpAddr> {
+        let proxies = Proxies::new(&trust(&self.entries, header.as_str(), false), &[]).ok()?;
+        let pairs: Vec<(&str, &[u8])> = headers
+            .get_all(header)
+            .iter()
+            .map(|value| (header.as_str(), value.as_bytes()))
+            .collect();
+        proxies.read(PeerTrust::Trusted, &pairs).address
+    }
 }
 
 /// How a request's client address is read: the header a trusted proxy sets, the connections it
@@ -221,61 +169,106 @@ impl TrustedProxies {
 pub(crate) struct Forwarding {
     header: Option<HeaderName>,
     trusted: TrustedProxies,
-    secret: Option<ProxySecret>,
+    /// The kit's rule over these inputs; `None` with no header configured, and when the inputs
+    /// are refused (nothing is then believed).
+    proxies: Option<Arc<Proxies>>,
+    secret: bool,
 }
 
 impl Forwarding {
     pub(crate) fn new(limits: &LoginLimits) -> Self {
+        let header = limits.address_header.clone();
+        let secret = limits.proxy_secret.is_some();
+        let proxies = header.as_ref().and_then(|name| {
+            let secrets: Vec<&[u8]> = limits
+                .proxy_secret
+                .iter()
+                .map(crate::forwarded::ProxySecret::bytes)
+                .collect();
+            let checked = trust(&limits.trusted_proxies.entries, name.as_str(), secret);
+            match Proxies::new(&checked, &secrets) {
+                Ok(proxies) => Some(Arc::new(proxies)),
+                Err(error) => {
+                    tracing::error!("the client address header is not read: {error}");
+                    None
+                }
+            }
+        });
         Self {
-            header: limits.address_header.clone(),
+            header,
             trusted: limits.trusted_proxies.clone(),
-            secret: limits.proxy_secret.clone(),
+            proxies,
+            secret,
         }
     }
 
-    /// Whether the address header of this request is believed: the connection is a trusted proxy
-    /// (or has no socket address) and, where a proxy secret is configured, the request carries it.
-    fn believes(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> bool {
-        self.trusted.trusts(connection)
-            && self
-                .secret
-                .as_ref()
-                .is_none_or(|secret| secret.sent_in(headers))
+    /// Who the proxy says sent a request, by the kit's rule over the address header and the
+    /// proxy secret: `None` with no header configured.
+    fn caller(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> Option<Caller> {
+        let name = self.header.as_ref()?;
+        let proxies = self.proxies.as_ref()?;
+        let mut pairs: Vec<(&str, &[u8])> = headers
+            .get_all(name)
+            .iter()
+            .map(|value| (name.as_str(), value.as_bytes()))
+            .collect();
+        if self.secret {
+            pairs.extend(
+                headers
+                    .get_all(crate::PROXY_SECRET_HEADER)
+                    .iter()
+                    .map(|value| (crate::PROXY_SECRET_HEADER, value.as_bytes())),
+            );
+        }
+        let peer = connection.map_or(PeerTrust::Trusted, |peer| PeerTrust::Address(peer.ip()));
+        Some(proxies.read(peer, &pairs))
     }
 
-    /// The address the proxy says the client has: only from a request that is believed (see
-    /// `believes`), and then by the walk of `TrustedProxies::client`. From any other request a
+    /// Notes, once per address, that the header of a request that is not believed is ignored.
+    fn ignored(&self, headers: &HeaderMap, connection: Option<SocketAddr>) {
+        let Some(name) = self.header.as_ref() else {
+            return;
+        };
+        if let Some(peer) = connection.filter(|_| headers.contains_key(name)) {
+            let why = if self.trusted.trusts(connection) {
+                "it does not carry the proxy secret"
+            } else {
+                "it is not in unex.trusted_proxies"
+            };
+            self.trusted.note_untrusted(peer.ip(), name, why);
+        }
+    }
+
+    /// The address the proxy says the client has: only from a request that is believed (a
+    /// trusted proxy that sent its secret, where one is configured). From any other request a
     /// header is ignored, and noted once per address.
     fn forwarded(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> Option<IpAddr> {
-        let name = self.header.as_ref()?;
-        if !self.believes(headers, connection) {
-            if let Some(peer) = connection.filter(|_| headers.contains_key(name)) {
-                let why = if self.trusted.trusts(connection) {
-                    "it does not carry the proxy secret"
-                } else {
-                    "it is not in unex.trusted_proxies"
-                };
-                self.trusted.note_untrusted(peer.ip(), name, why);
+        match self.caller(headers, connection) {
+            Some(caller) if caller.believed => caller.address,
+            Some(_) => {
+                self.ignored(headers, connection);
+                None
             }
-            return None;
+            None => None,
         }
-        self.trusted.client(headers, name)
     }
 
     /// The address a request came from, for a sign-in policy: with a header configured and the
-    /// connection a trusted proxy, what the header says (none when it says nothing readable);
-    /// from any other connection, and with no header configured, the connection's own. An
-    /// IPv4-mapped IPv6 address is the IPv4 address.
+    /// request believed, what the header says (none when it says nothing readable); from any
+    /// other request, and with no header configured, the connection's own. An IPv4-mapped IPv6
+    /// address is the IPv4 address.
     pub(crate) fn address(
         &self,
         headers: &HeaderMap,
         connection: Option<SocketAddr>,
     ) -> Option<IpAddr> {
-        let proxied = self.forwarded(headers, connection);
-        let found = if self.header.is_some() && self.believes(headers, connection) {
-            proxied
-        } else {
-            connection.map(|address| address.ip())
+        let found = match self.caller(headers, connection) {
+            Some(caller) if caller.believed => caller.address,
+            Some(_) => {
+                self.ignored(headers, connection);
+                connection.map(|address| address.ip())
+            }
+            None => connection.map(|address| address.ip()),
         };
         found.map(unmapped)
     }
@@ -300,14 +293,6 @@ pub(crate) fn network(address: IpAddr) -> IpAddr {
         },
         v4 => v4,
     }
-}
-
-/// An address as a header writes it, with or without a port.
-fn read(text: &str) -> Option<IpAddr> {
-    text.parse::<IpAddr>()
-        .or_else(|_| text.parse::<SocketAddr>().map(|address| address.ip()))
-        .ok()
-        .map(unmapped)
 }
 
 #[cfg(test)]
@@ -632,6 +617,52 @@ mod tests {
         headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
         let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
         assert_eq!(guard.source(&headers, Some(local)), address("198.51.100.7"));
+    }
+
+    #[test]
+    fn a_request_with_the_secret_from_an_untrusted_address_is_not_believed() {
+        let guard = proven(&["10.0.0.0/8"]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        headers.insert(crate::PROXY_SECRET_HEADER, PROXY_SECRET.parse().unwrap());
+        let stranger: SocketAddr = "192.0.2.50:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(stranger)),
+            Some(address("192.0.2.50"))
+        );
+        assert_eq!(
+            guard.source(&headers, Some(stranger)),
+            address("192.0.2.50")
+        );
+        // Loopback is no proxy either once the list names another network.
+        let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        assert_eq!(guard.source(&headers, Some(local)), address("127.0.0.1"));
+        let proxy: SocketAddr = "10.1.1.1:4000".parse().unwrap();
+        assert_eq!(guard.source(&headers, Some(proxy)), address("198.51.100.7"));
+    }
+
+    #[test]
+    fn a_secret_sent_twice_is_not_the_secret() {
+        let guard = proven(&[]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        headers.append(crate::PROXY_SECRET_HEADER, PROXY_SECRET.parse().unwrap());
+        headers.append(crate::PROXY_SECRET_HEADER, PROXY_SECRET.parse().unwrap());
+        let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        assert_eq!(guard.source(&headers, Some(local)), address("127.0.0.1"));
+    }
+
+    #[test]
+    fn a_configuration_the_kit_refuses_believes_nothing() {
+        // The record is checked at start; a gateway built over what it refuses reads no header.
+        let mut limits = limits();
+        limits.address_header = Some(HeaderName::from_static("x-forwarded-for"));
+        limits.proxy_secret = Some(ProxySecret::new(""));
+        let guard = forwarding(limits);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        assert_eq!(guard.source(&headers, Some(local)), address("127.0.0.1"));
     }
 
     #[test]

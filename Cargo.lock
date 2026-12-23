@@ -8169,6 +8169,7 @@ dependencies = [
  "clap",
  "coqui-a2a",
  "coqui-access",
+ "coqui-access-claims",
  "coqui-access-kit",
  "coqui-access-mtls-plugin",
  "coqui-access-passkey",

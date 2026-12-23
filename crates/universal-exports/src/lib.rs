@@ -328,8 +328,9 @@ struct Signer {
 struct ProxyIdentity {
     header: HeaderName,
     lookup_by: String,
-    /// What the proxy sends in [`PROXY_SECRET_HEADER`]; without it no asserted identity counts.
-    secret: Option<String>,
+    /// The kit's check of what the proxy sends in [`PROXY_SECRET_HEADER`]; without it no
+    /// asserted identity counts.
+    secret: Option<coqui_access_claims::forwarded::Proxies>,
 }
 
 /// The header in which the trusted reverse proxy proves it sent a request that asserts an
@@ -554,7 +555,12 @@ impl AccessProviders {
             .proxy_identity
             .as_mut()
             .ok_or("a proxy secret needs a proxy identity header")?;
-        proxy.secret = Some(secret);
+        let mut trust = coqui_access_claims::forwarded::ProxyTrust::default();
+        trust.secret_header = Some(PROXY_SECRET_HEADER.to_owned());
+        proxy.secret = Some(
+            coqui_access_claims::forwarded::Proxies::new(&trust, &[secret.as_bytes()])
+                .map_err(|error| error.to_string())?,
+        );
         Ok(self)
     }
 }
@@ -5863,14 +5869,18 @@ async fn proxy_person(
         return Ok(None);
     };
     require_login_origin(gateway, headers)?;
-    let sent = headers
-        .get(PROXY_SECRET_HEADER)
-        .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
-        .unwrap_or_default();
-    let proven = proxy
-        .secret
-        .as_ref()
-        .is_some_and(|secret| secret::same(secret, sent));
+    // The secret alone proves the proxy here, whatever socket it came by: the peer is read as one
+    // only the proxy reaches, as before.
+    let sent: Vec<(&str, &[u8])> = headers
+        .get_all(PROXY_SECRET_HEADER)
+        .iter()
+        .map(|value| (PROXY_SECRET_HEADER, value.as_bytes()))
+        .collect();
+    let proven = proxy.secret.as_ref().is_some_and(|proxies| {
+        proxies
+            .read(coqui_access_claims::forwarded::PeerTrust::Trusted, &sent)
+            .believed
+    });
     if !proven {
         journal_login_refusal(LoginCheck::ProxySecret);
         return Err(ApiError::unauthorized());
