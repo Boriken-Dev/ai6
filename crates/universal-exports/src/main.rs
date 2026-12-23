@@ -482,6 +482,9 @@ async fn run(cli: Cli) -> Result<(), String> {
             ),
         }
     }
+    if sign_in_default && let Some(notice) = host_pam_notice() {
+        eprintln!("universal-exports: {notice}");
+    }
     if sign_in_default {
         default_sign_in(&mut snapshot.settings.unex, listen);
     }
@@ -2276,6 +2279,58 @@ fn default_sign_in(record: &mut UnexRecord, listen: std::net::SocketAddr) -> boo
     true
 }
 
+/// The PAM service the host's own accounts are checked under: the provider's default.
+const PAM_SERVICE: &str = "coqui-access";
+
+/// The directories PAM reads a service's file from.
+#[cfg(unix)]
+const PAM_DIRECTORIES: [&str; 3] = ["/etc/pam.d", "/usr/lib/pam.d", "/usr/etc/pam.d"];
+
+/// What a start says, before anybody signs in, when `directories` hold no file for `service`:
+/// PAM then checks every password under `other`, which refuses everyone on most hosts. `None`
+/// when the service has a file in one of them.
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "only a Unix host checks through PAM")
+)]
+fn pam_service_notice(service: &str, directories: &[std::path::PathBuf]) -> Option<String> {
+    if directories
+        .iter()
+        .any(|directory| directory.join(service).is_file())
+    {
+        return None;
+    }
+    let looked: Vec<String> = directories
+        .iter()
+        .map(|directory| directory.display().to_string())
+        .collect();
+    Some(format!(
+        "the host has no PAM service `{service}` (looked in {}), so PAM checks passwords under \
+         `other`, which refuses every account on most hosts and nobody can sign in with a password. \
+         As the host's administrator, make the file `{service}` in the first of those directories: \
+         on Fedora and Red Hat `auth include system-auth` and `account include system-auth`, on \
+         Debian and Ubuntu `@include common-auth` and `@include common-account`",
+        looked.join(", ")
+    ))
+}
+
+/// [`pam_service_notice`] for this host: only a Unix host checks passwords through PAM.
+fn host_pam_notice() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let directories: Vec<std::path::PathBuf> = PAM_DIRECTORIES
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect();
+        pam_service_notice(PAM_SERVICE, &directories)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = PAM_SERVICE;
+        None
+    }
+}
+
 /// The name of the account this process runs as, as the other `ai6` commands take it.
 fn os_account() -> Option<String> {
     std::env::var("USER")
@@ -2338,6 +2393,22 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn a_host_with_no_pam_file_for_the_service_is_told_so_and_what_to_do() {
+        let pam = tempfile::tempdir().unwrap();
+        let directories = vec![pam.path().to_path_buf()];
+        let notice = pam_service_notice("coqui-access", &directories).expect("no file, a notice");
+        assert!(notice.contains("coqui-access"), "{notice}");
+        assert!(notice.contains("other"), "{notice}");
+        assert!(notice.contains("system-auth"), "what to do: {notice}");
+        std::fs::write(
+            pam.path().join("coqui-access"),
+            "auth include system-auth\n",
+        )
+        .unwrap();
+        assert_eq!(pam_service_notice("coqui-access", &directories), None);
+    }
 
     #[test]
     fn a_stored_record_the_gateway_cannot_read_is_left_out_and_reported_degraded() {
