@@ -1,7 +1,9 @@
+import 'package:caney/src/windows/page_address.dart'
+    show PageAddress, addressRouteInformationProvider;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
-import 'package:outer_office/routes/address_bar.dart';
+import 'package:outer_office/routes/page_route_provider.dart';
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,10 +11,11 @@ import 'shell_navigation.dart';
 import 'work_views_test.dart' show demoBoard;
 
 /// A browser's address and history, as the page sees them.
-class FakeBar implements AddressBar {
-  FakeBar(String route) : entries = [route];
+class FakeBar implements PageAddress {
+  FakeBar(String route) : entries = [route], states = [null];
 
   final List<String> entries;
+  final List<Object?> states;
   int at = 0;
   VoidCallback? _changed;
 
@@ -20,19 +23,26 @@ class FakeBar implements AddressBar {
   String get route => entries[at];
 
   @override
-  void write(String route, {required bool replace}) {
-    if (replace) {
-      entries[at] = route;
-      return;
-    }
+  Object? get state => states[at];
+
+  @override
+  void push(Object? state, String route) {
     entries.removeRange(at + 1, entries.length);
+    states.removeRange(at + 1, states.length);
     entries.add(route);
+    states.add(state);
     at++;
   }
 
   @override
-  VoidCallback listen(VoidCallback changed) {
-    _changed = changed;
+  void replace(Object? state, String route) {
+    entries[at] = route;
+    states[at] = state;
+  }
+
+  @override
+  VoidCallback listen(VoidCallback popped) {
+    _changed = popped;
     return () => _changed = null;
   }
 
@@ -42,16 +52,16 @@ class FakeBar implements AddressBar {
   }
 
   void type(String route) {
-    write(route, replace: false);
+    push(null, route);
     _changed!();
   }
 }
 
 /// Makes [bar] the page's own, as in a browser whose windows are views, until the test ends.
-void keepAddress(AddressBar bar) {
-  final before = AddressBar.ofPage;
-  AddressBar.ofPage = () => bar;
-  addTearDown(() => AddressBar.ofPage = before);
+void keepAddress(PageAddress bar) {
+  final before = makeRouteProvider;
+  makeRouteProvider = () => addressRouteInformationProvider(bar);
+  addTearDown(() => makeRouteProvider = before);
 }
 
 void main() {

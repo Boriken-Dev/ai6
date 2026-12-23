@@ -74,7 +74,7 @@ import 'roster/reported_providers.dart';
 import 'roster/roster_page.dart';
 import 'routes/browser_link.dart';
 import 'routes/oo_filters.dart';
-import 'routes/address_bar.dart';
+import 'routes/page_route_provider.dart';
 import 'routes/oo_route.dart';
 import 'routes/oo_record_home.dart';
 import 'settings/system_settings_page.dart';
@@ -8000,16 +8000,7 @@ class _OuterOfficeAppState extends State<OuterOfficeApp>
         ? null
         : HerPagesPage(actions: widget.board, focus: pageId),
   );
-  late final _location = switch (AddressBar.ofPage()) {
-    final bar? => AddressBarProvider(bar),
-    null => PlatformRouteInformationProvider(
-      initialRouteInformation: RouteInformation(
-        uri: Uri.parse(
-          WidgetsBinding.instance.platformDispatcher.defaultRouteName,
-        ),
-      ),
-    ),
-  };
+  late final _location = makeRouteProvider();
   late final RouterConfig<OoRoute> _config = RouterConfig(
     routeInformationProvider: _location,
     routeInformationParser: OoRouteParser(onUnknown: _router.unknown),
