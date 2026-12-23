@@ -34,7 +34,8 @@ pub(super) static TABLE: LazyLock<Table<ReportRow>> = LazyLock::new(|| {
 pub(super) const FAMILY: Family = Family {
     old: "ai6_logbooks",
     kept: "ai6_kept_logbooks",
-    columns: &["station", "reports"],
+    key: &["station"],
+    columns: &["reports"],
     records: "ai6_rec_logbook",
     table: || &*TABLE,
     check: |row| old_rows(row).map(|_| ()),

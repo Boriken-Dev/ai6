@@ -40,7 +40,8 @@ pub(super) static TABLE: LazyLock<Table<AuditRow>> = LazyLock::new(|| {
 pub(super) const FAMILY: Family = Family {
     old: "ai6_audit",
     kept: "ai6_kept_audit",
-    columns: &["id", "record"],
+    key: &["id"],
+    columns: &["record"],
     records: "ai6_rec_audit",
     table: || &*TABLE,
     check: |row| old_row(row).map(|_| ()),
@@ -52,8 +53,7 @@ pub(super) const FAMILY: Family = Family {
     give_back: |tx, revision| {
         GiveBack {
             table: &TABLE,
-            kept: ("ai6_kept_audit", "id", "record"),
-            key: |row| &row.id,
+            kept: ("ai6_kept_audit", &["id"], "record"),
             same: |text, row| {
                 serde_json::from_str(text)
                     .is_ok_and(|entry| AuditRow::of(&entry).is_ok_and(|kept| kept == *row))

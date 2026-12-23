@@ -13,8 +13,8 @@
 //! database's clock, read in the transaction that writes them, so the Stations' own clocks
 //! do not decide who holds a lease.
 //!
-//! The schema, version 3, is created on first use, and the rows of a version 2 database move
-//! once, when this build first opens it (`moves`); a database whose schema version is newer
+//! The schema, version 4, is created on first use, and the rows of a database of version 2 or 3
+//! move once, when this build first opens it (`moves`); a database whose schema version is newer
 //! is refused, when it is opened and on every write. Secrets are never stored: access
 //! tokens are kept by digest, and credentials stay in Q's secret backends.
 //!
@@ -30,6 +30,8 @@ mod agent_links;
 mod agents;
 mod api_keys;
 mod approvals;
+#[cfg(test)]
+mod approvals_tests;
 mod audit;
 mod briefs;
 #[cfg(test)]
@@ -82,7 +84,7 @@ use zeroize::Zeroizing;
 use super::ready::{NotReady, Readiness, SchemaMove};
 pub use db::SqlDatabases;
 use db::{Clock, Database, Tx};
-pub use moves::{RowsToMove, UnmovableRow};
+pub use moves::{DroppedTable, RowsToMove, UnmovableRow};
 
 use super::backend::Limited;
 use super::limits::{LiveLimits, RegistryLimits};
@@ -347,6 +349,15 @@ fn records_1() -> io::Result<RecordSchema> {
         .build()?)
 }
 
+/// The tables of records schema version 4 added.
+fn records_2() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_2", 1)
+        .table(&approvals::TABLE)
+        .table(&approvals::CLASS_TABLE)
+        .require_hold()
+        .build()?)
+}
+
 /// The Registry kept in a SQLite or PostgreSQL database.
 ///
 /// Open one per Station with [`SqlRegistry::open`]; every handle on the same database sees
@@ -459,18 +470,19 @@ impl SqlOptions {
     }
 
     /// The rows the first start of this build would move into its own tables at `location`, with
-    /// the first ten it would refuse; `None` when the database is of this build's schema. Reads
-    /// each of them and changes nothing, for options that do not migrate (`migrate(false)`).
+    /// the first ten it would refuse and the tables of an earlier move it would drop; `None` when
+    /// the database is of this build's schema. Reads each of them and changes nothing, for options
+    /// that do not migrate (`migrate(false)`).
     ///
     /// # Errors
     ///
     /// As [`schema_move`](Self::schema_move).
     pub fn rows_to_move(&self, location: &str) -> io::Result<Option<RowsToMove>> {
         let database = self.databases.open(location, self)?;
-        if database.schema_move().is_none() {
-            return Ok(None);
-        }
-        moves::check(&database, 10).map(Some)
+        database
+            .schema_move()
+            .map(|moved| moves::check(&database, moved.from, 10))
+            .transpose()
     }
 
     /// Moves the rows of an earlier schema at `location` into this build's tables, from wherever
@@ -491,10 +503,11 @@ impl SqlOptions {
         Database::open(location, &options).map(drop)
     }
 
-    /// Gives the database at `location` back to the build before this one: the tables that build
-    /// wrote, kept since the rows moved, are brought up to date with what was written since and
-    /// take their names again. Every Station and gateway must be stopped first. The next start of
-    /// this build moves the rows again.
+    /// Gives the database at `location` back to the build that ran on it before this one: the tables
+    /// that build wrote, kept since the rows moved, are brought up to date with what was written
+    /// since and take their names again. The schema is then the one the database came from: 3, or 2
+    /// when it never held 3. What a build before that one kept went with the move. Every Station and
+    /// gateway must be stopped first. The next start of this build moves the rows again.
     ///
     /// # Errors
     ///

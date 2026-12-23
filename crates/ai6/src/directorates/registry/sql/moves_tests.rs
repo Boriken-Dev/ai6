@@ -11,12 +11,13 @@ use coqui_db::{ErrorKind, Location, Settings, Value};
 
 use super::db::{SCHEMA_VERSION, schema_at};
 use super::tests::on_each_database;
-use super::{SqlOptions, SqlRegistry};
+use super::{SqlOptions, SqlRegistry, approvals_tests};
+use crate::directorates::registry::approvals::ApprovalStatus;
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::store::{AuditCursor, AuditQuery, AuditRecord};
 use crate::directorates::registry::suite::until;
 
-/// The tables of the build before that moved, as its schema files made them.
+/// The tables schema 3 moved, as the schema files of the builds before it made them.
 const OLD_TABLES: &[&str] = &[
     "CREATE TABLE ai6_audit (id TEXT PRIMARY KEY, at DOUBLE PRECISION NOT NULL, \
      record TEXT NOT NULL, revision BIGINT NOT NULL)",
@@ -28,13 +29,28 @@ const OLD_TABLES: &[&str] = &[
     "CREATE INDEX ai6_runs_mission ON ai6_runs (mission_id)",
 ];
 
-/// The tables of records of this build, and where coqui-db keeps their versions.
-const NEW_TABLES: &[&str] = &[
-    "ai6_rec_audit",
-    "ai6_rec_logbook",
-    "ai6_rec_runs",
-    "coqui_db_schema",
-    "coqui_db_revisions",
+/// The tables schema 4 moved, as the schema files of the builds before it made them.
+const OLD_TABLES_4: &[&str] = &[
+    "CREATE TABLE ai6_approvals (operation TEXT NOT NULL, id TEXT NOT NULL, \
+     mission TEXT NOT NULL, state TEXT NOT NULL, record TEXT NOT NULL, seq BIGINT NOT NULL, \
+     revision BIGINT NOT NULL, PRIMARY KEY (operation, id))",
+    "CREATE INDEX ai6_approvals_mission ON ai6_approvals (operation, mission, seq)",
+    "CREATE TABLE ai6_class_authorizations (operation TEXT NOT NULL, id TEXT NOT NULL, \
+     created_at DOUBLE PRECISION NOT NULL, record TEXT NOT NULL, revision BIGINT NOT NULL, \
+     PRIMARY KEY (operation, id))",
+];
+
+/// The tables of records schema 3 brought.
+const NEW_TABLES: &[&str] = &["ai6_rec_audit", "ai6_rec_logbook", "ai6_rec_runs"];
+
+/// The tables of records schema 4 brought.
+const NEW_TABLES_4: &[&str] = &["ai6_rec_approvals", "ai6_rec_class_authorizations"];
+
+/// What schema 3 kept of schema 2, and its names there.
+const KEPT_TABLES: &[(&str, &str)] = &[
+    ("ai6_audit", "ai6_kept_audit"),
+    ("ai6_logbooks", "ai6_kept_logbooks"),
+    ("ai6_runs", "ai6_kept_runs"),
 ];
 
 pub(super) fn raw(location: &str) -> coqui_db::Database {
@@ -79,13 +95,37 @@ pub(super) fn make_earlier(location: &str) {
     SqlRegistry::open(location).unwrap();
     raw(location)
         .write(|tx| {
-            for table in NEW_TABLES {
+            // Where coqui-db keeps the versions of its tables goes too.
+            let versions = ["coqui_db_schema", "coqui_db_revisions"];
+            for table in NEW_TABLES.iter().chain(NEW_TABLES_4).chain(&versions) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
-            for statement in OLD_TABLES {
+            for statement in OLD_TABLES.iter().chain(OLD_TABLES_4) {
                 tx.batch(statement)?;
             }
             tx.batch("UPDATE ai6_schema SET version = 2")
+        })
+        .unwrap();
+}
+
+/// As [`make_earlier`], one of schema 3, which a build of that schema moved from schema 2: with
+/// the tables it kept.
+pub(super) fn make_version_3(location: &str) {
+    SqlRegistry::open(location).unwrap();
+    raw(location)
+        .write(|tx| {
+            for table in NEW_TABLES_4 {
+                tx.batch(&format!("DROP TABLE {table}"))?;
+            }
+            tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_2'")?;
+            tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_2'")?;
+            for statement in OLD_TABLES.iter().chain(OLD_TABLES_4) {
+                tx.batch(statement)?;
+            }
+            for (old, kept) in KEPT_TABLES {
+                tx.batch(&format!("ALTER TABLE {old} RENAME TO {kept}"))?;
+            }
+            tx.batch("UPDATE ai6_schema SET version = 3")
         })
         .unwrap();
 }
@@ -302,6 +342,132 @@ fn child(location: &str) -> Command {
     command
 }
 
+/// How many requests the tests move from schema 3: more than a page.
+const REQUESTS: u32 = 1_203;
+
+/// Requests of two Operations with the same ids, so that a page ends within a key.
+fn fill_version_3(location: &str) {
+    let database = raw(location);
+    for n in 0..REQUESTS {
+        let asked = approvals_tests::request(
+            &format!("asked-{:05}", n / 2),
+            &format!("m-{}", n % 7),
+            ("push", "main"),
+            serde_json::json!({"operation": if n % 2 == 0 { "G" } else { "H" }}),
+        );
+        approvals_tests::insert_approval(&database, &ApprovalStatus::Pending(asked), n.into());
+    }
+}
+
+/// Every row and table of schema 3 is there, and the build of that schema opens it.
+fn assert_unmoved_from_3(location: &str) {
+    let database = raw(location);
+    assert_eq!(int(&database, "SELECT max(version) FROM ai6_schema"), 3);
+    assert_eq!(
+        int(&database, "SELECT count(*) FROM ai6_approvals"),
+        i64::from(REQUESTS)
+    );
+    assert!(!has_table(&database, "ai6_kept_approvals"));
+    for (_, kept) in KEPT_TABLES {
+        assert!(has_table(&database, kept), "{kept} is still there");
+    }
+    let location = Location::parse(location).unwrap();
+    let schema = schema_at(location.dialect(), 3).unwrap();
+    coqui_db::Database::builder(location)
+        .schema(schema)
+        .open()
+        .expect("the schema of the build before opens");
+}
+
+fn assert_moved_from_3(location: &str) {
+    let registry = SqlRegistry::open(location).unwrap();
+    let asked = |operation: &str| registry.pending_approvals(operation, 1.0).unwrap().len();
+    assert_eq!((asked("G"), asked("H")), (602, 601));
+    let database = raw(location);
+    assert_eq!(
+        int(&database, "SELECT max(version) FROM ai6_schema"),
+        SCHEMA_VERSION
+    );
+    assert_eq!(
+        int(&database, "SELECT count(*) FROM ai6_kept_approvals"),
+        i64::from(REQUESTS)
+    );
+    for (_, kept) in KEPT_TABLES {
+        assert!(!has_table(&database, kept), "{kept} went");
+    }
+}
+
+#[test]
+fn a_database_of_schema_3_moves_the_rest_drops_what_it_kept_and_goes_back_to_3() {
+    on_each_database(|location| {
+        make_version_3(location);
+        fill_version_3(location);
+        let before = SqlOptions::default().into_builder().migrate(false).build();
+        let to_move = before.rows_to_move(location).unwrap().unwrap();
+        assert_eq!(to_move.rows, u64::from(REQUESTS));
+        let dropped: Vec<&str> = to_move.drops.iter().map(|one| one.table.as_str()).collect();
+        assert_eq!(
+            dropped,
+            ["ai6_kept_audit", "ai6_kept_logbooks", "ai6_kept_runs"]
+        );
+        assert_unmoved_from_3(location);
+
+        assert_moved_from_3(location);
+        let registry = SqlRegistry::open(location).unwrap();
+        registry.record_audit(&entry(7)).unwrap();
+        drop(registry);
+        SqlOptions::default().move_back(location).unwrap();
+        let database = raw(location);
+        assert_eq!(int(&database, "SELECT max(version) FROM ai6_schema"), 3);
+        assert_eq!(
+            int(&database, "SELECT count(*) FROM ai6_approvals"),
+            i64::from(REQUESTS)
+        );
+        assert_eq!(int(&database, "SELECT count(*) FROM ai6_rec_approvals"), 0);
+        assert_eq!(
+            int(&database, "SELECT count(*) FROM ai6_rec_audit"),
+            1,
+            "what schema 3 keeps as records stays where it reads it"
+        );
+        drop(database);
+        assert_eq!(
+            SqlOptions::default()
+                .move_back(location)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidInput
+        );
+        let again = SqlRegistry::open(location).unwrap();
+        assert_eq!(again.audit_records().unwrap().len(), 1);
+        assert_eq!(again.pending_approvals("G", 1.0).unwrap().len(), 602);
+    });
+}
+
+#[test]
+fn a_move_from_schema_3_that_is_killed_changes_nothing_and_processes_together_move_once() {
+    on_each_database(|location| {
+        make_version_3(location);
+        fill_version_3(location);
+        let mut killed = child(location)
+            .env(super::moves::PAUSE_AT, "1100")
+            .spawn()
+            .unwrap();
+        let mut said = io::BufReader::new(killed.stdout.take().unwrap()).lines();
+        assert!(said.any(|line| line.unwrap().contains("paused after 1100 rows")));
+        killed.kill().unwrap();
+        killed.wait().unwrap();
+        wait_for_the_clock(location);
+        assert_unmoved_from_3(location);
+        let starting: Vec<_> = (0..3).map(|_| child(location).spawn().unwrap()).collect();
+        for one in starting {
+            let ended = one.wait_with_output().unwrap();
+            let said = String::from_utf8_lossy(&ended.stdout);
+            assert!(ended.status.success() && said.contains("opened"), "{said}");
+        }
+        assert_moved_from_3(location);
+    });
+}
+
 #[test]
 fn processes_that_start_together_move_the_rows_once() {
     on_each_database(|location| {
@@ -333,20 +499,34 @@ fn a_start_killed_in_the_middle_of_the_move_leaves_the_database_to_the_next() {
         );
         killed.kill().unwrap();
         killed.wait().unwrap();
-        // The server ends the transaction once it finds the connection gone.
-        until(|| {
-            raw(location)
-                .write(|tx| {
-                    tx.execute(
-                        "UPDATE ai6_clock SET revision = revision WHERE name = 'registry'",
-                        &[],
-                    )
-                })
-                .ok()
-        });
+        wait_for_the_clock(location);
         assert_unmoved(location, 1_203);
         assert_moved(location);
     });
+}
+
+/// Opens the database at `location`, whose rows are to move, and has its server end the connection
+/// that moves them once it writes `table`; answers what the start is refused with.
+#[cfg(feature = "postgres")]
+fn cut_off_in_a_move(location: &str, table: &str) -> io::Error {
+    let database = raw(location);
+    std::thread::scope(|scope| {
+        let moving = scope.spawn(|| SqlRegistry::open(location).map(drop));
+        until(|| {
+            // Its schema is this test's own, so the table is named in no other test's.
+            let ended = int(
+                &database,
+                &format!(
+                    "SELECT count(pg_terminate_backend(a.pid)) FROM pg_stat_activity a \
+                     JOIN pg_locks l ON l.pid = a.pid JOIN pg_class c ON c.oid = l.relation \
+                     WHERE c.relnamespace = current_schema()::regnamespace \
+                     AND c.relname = '{table}' AND l.mode = 'RowExclusiveLock'"
+                ),
+            );
+            (ended > 0).then_some(())
+        });
+        moving.join().unwrap().unwrap_err()
+    })
 }
 
 /// The one text a person reads when the database, and no row, ends a move.
@@ -358,29 +538,41 @@ fn a_connection_lost_in_the_middle_of_the_move_blames_no_row() {
         return;
     };
     let location = store.location();
-    make_earlier(&location);
-    fill_earlier(&location);
-    let database = raw(&location);
-    std::thread::scope(|scope| {
-        let moving = scope.spawn(|| SqlRegistry::open(&location).map(drop));
-        until(|| {
-            // Its schema is this test's own, so the table is named in no other test's.
-            let ended = int(
-                &database,
-                "SELECT count(pg_terminate_backend(a.pid)) FROM pg_stat_activity a \
-                 JOIN pg_locks l ON l.pid = a.pid JOIN pg_class c ON c.oid = l.relation \
-                 WHERE c.relnamespace = current_schema()::regnamespace \
-                 AND c.relname = 'ai6_rec_audit' AND l.mode = 'RowExclusiveLock'",
-            );
-            (ended > 0).then_some(())
-        });
-        let refused = moving.join().unwrap().unwrap_err();
+    let blames_none = |refused: io::Error| {
         assert_ne!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
         let said = refused.to_string();
         assert!(!said.contains("mend or remove the row"), "{said}");
-    });
+    };
+    make_version_3(&location);
+    fill_version_3(&location);
+    blames_none(cut_off_in_a_move(&location, "ai6_rec_approvals"));
+    assert_unmoved_from_3(&location);
+    assert_moved_from_3(&location);
+
+    let Some(store) = crate::directorates::registry::suite::PostgresStore::new() else {
+        return;
+    };
+    let location = store.location();
+    make_earlier(&location);
+    fill_earlier(&location);
+    blames_none(cut_off_in_a_move(&location, "ai6_rec_audit"));
     assert_unmoved(&location, 1_203);
     assert_moved(&location);
+}
+
+/// Waits for the server to end the transaction of a process that was killed, once it finds the
+/// connection gone.
+fn wait_for_the_clock(location: &str) {
+    until(|| {
+        raw(location)
+            .write(|tx| {
+                tx.execute(
+                    "UPDATE ai6_clock SET revision = revision WHERE name = 'registry'",
+                    &[],
+                )
+            })
+            .ok()
+    });
 }
 
 /// What a write of the build before does: the clock with the version it checks, then its row.

@@ -27,13 +27,6 @@ column ai6_api_keys id TEXT 0 1
 column ai6_api_keys owner TEXT 1 0 
 column ai6_api_keys record TEXT 1 0 
 column ai6_api_keys revision INTEGER 1 0 
-column ai6_approvals id TEXT 1 2 
-column ai6_approvals mission TEXT 1 0 
-column ai6_approvals operation TEXT 1 1 
-column ai6_approvals record TEXT 1 0 
-column ai6_approvals revision INTEGER 1 0 
-column ai6_approvals seq INTEGER 1 0 
-column ai6_approvals state TEXT 1 0 
 column ai6_assistant_log at_micros INTEGER 1 0 
 column ai6_assistant_log bytes INTEGER 1 0 
 column ai6_assistant_log conversation TEXT 1 0 
@@ -75,11 +68,6 @@ column ai6_cables sender_agent TEXT 1 0
 column ai6_charges record TEXT 1 0 
 column ai6_charges revision INTEGER 1 0 
 column ai6_charges scope TEXT 0 1 
-column ai6_class_authorizations created_at REAL 1 0 
-column ai6_class_authorizations id TEXT 1 2 
-column ai6_class_authorizations operation TEXT 1 1 
-column ai6_class_authorizations record TEXT 1 0 
-column ai6_class_authorizations revision INTEGER 1 0 
 column ai6_clearance_grants agent TEXT 1 2 
 column ai6_clearance_grants operation TEXT 1 1 
 column ai6_clearance_grants record TEXT 1 0 
@@ -290,6 +278,61 @@ column ai6_quarantines agent TEXT 1 1
 column ai6_quarantines record TEXT 1 0 
 column ai6_quarantines revision INTEGER 1 0 
 column ai6_quarantines scope TEXT 1 2 
+column ai6_rec_approvals agent TEXT 1 0 
+column ai6_rec_approvals awaiting TEXT 1 0 
+column ai6_rec_approvals charge INTEGER 1 0 
+column ai6_rec_approvals coqui_db_revision INTEGER 1 0 0
+column ai6_rec_approvals decided_answers BLOB 0 0 
+column ai6_rec_approvals decided_at INTEGER 0 0 
+column ai6_rec_approvals decided_at_nsec INTEGER 0 0 
+column ai6_rec_approvals decided_decision TEXT 0 0 
+column ai6_rec_approvals decided_expires_at INTEGER 0 0 
+column ai6_rec_approvals decided_expires_at_nsec INTEGER 0 0 
+column ai6_rec_approvals decided_note TEXT 0 0 
+column ai6_rec_approvals decided_notified_at INTEGER 0 0 
+column ai6_rec_approvals decided_notified_at_nsec INTEGER 0 0 
+column ai6_rec_approvals decided_option TEXT 0 0 
+column ai6_rec_approvals decided_revoked_at INTEGER 0 0 
+column ai6_rec_approvals decided_revoked_at_nsec INTEGER 0 0 
+column ai6_rec_approvals decided_revoked_by TEXT 0 0 
+column ai6_rec_approvals decided_revoked_note TEXT 0 0 
+column ai6_rec_approvals decided_signer TEXT 0 0 
+column ai6_rec_approvals decided_spent_at INTEGER 0 0 
+column ai6_rec_approvals decided_spent_at_nsec INTEGER 0 0 
+column ai6_rec_approvals decided_superseded_by TEXT 0 0 
+column ai6_rec_approvals decided_used_at INTEGER 0 0 
+column ai6_rec_approvals decided_used_at_nsec INTEGER 0 0 
+column ai6_rec_approvals earlier BLOB 1 0 
+column ai6_rec_approvals expires_at INTEGER 1 0 
+column ai6_rec_approvals expires_at_nsec INTEGER 1 0 
+column ai6_rec_approvals form BLOB 0 0 
+column ai6_rec_approvals id TEXT 1 2 
+column ai6_rec_approvals links BLOB 1 0 
+column ai6_rec_approvals mission TEXT 1 0 
+column ai6_rec_approvals on_expiry TEXT 1 0 
+column ai6_rec_approvals operation TEXT 1 1 
+column ai6_rec_approvals options BLOB 1 0 
+column ai6_rec_approvals proposed_role TEXT 0 0 
+column ai6_rec_approvals question INTEGER 1 0 
+column ai6_rec_approvals re_asks INTEGER 1 0 
+column ai6_rec_approvals rearmed_at INTEGER 0 0 
+column ai6_rec_approvals rearmed_at_nsec INTEGER 0 0 
+column ai6_rec_approvals rearmed_by TEXT 0 0 
+column ai6_rec_approvals rearmed_note TEXT 0 0 
+column ai6_rec_approvals rearmed_told_at INTEGER 0 0 
+column ai6_rec_approvals rearmed_told_at_nsec INTEGER 0 0 
+column ai6_rec_approvals reason TEXT 1 0 
+column ai6_rec_approvals recommended TEXT 0 0 
+column ai6_rec_approvals requested_at INTEGER 1 0 
+column ai6_rec_approvals requested_at_nsec INTEGER 1 0 
+column ai6_rec_approvals revision INTEGER 1 0 
+column ai6_rec_approvals run TEXT 1 0 
+column ai6_rec_approvals scope_kind TEXT 1 0 
+column ai6_rec_approvals scope_target TEXT 1 0 
+column ai6_rec_approvals seq INTEGER 1 0 
+column ai6_rec_approvals thread BLOB 1 0 
+column ai6_rec_approvals title TEXT 0 0 
+column ai6_rec_approvals unchecked BLOB 1 0 
 column ai6_rec_audit action TEXT 1 0 
 column ai6_rec_audit actor TEXT 1 0 
 column ai6_rec_audit at INTEGER 1 0 
@@ -298,6 +341,26 @@ column ai6_rec_audit id TEXT 1 1
 column ai6_rec_audit operation TEXT 1 0 
 column ai6_rec_audit resource TEXT 0 0 
 column ai6_rec_audit target TEXT 1 0 
+column ai6_rec_class_authorizations agents BLOB 1 0 
+column ai6_rec_class_authorizations clearance_min TEXT 1 0 
+column ai6_rec_class_authorizations coqui_db_revision INTEGER 1 0 0
+column ai6_rec_class_authorizations created_at INTEGER 1 0 
+column ai6_rec_class_authorizations created_at_nsec INTEGER 1 0 
+column ai6_rec_class_authorizations expires_at INTEGER 1 0 
+column ai6_rec_class_authorizations expires_at_nsec INTEGER 1 0 
+column ai6_rec_class_authorizations id TEXT 1 2 
+column ai6_rec_class_authorizations kinds BLOB 1 0 
+column ai6_rec_class_authorizations max_uses INTEGER 0 0 
+column ai6_rec_class_authorizations operation TEXT 1 1 
+column ai6_rec_class_authorizations proposed_roles BLOB 1 0 
+column ai6_rec_class_authorizations revoked_at INTEGER 0 0 
+column ai6_rec_class_authorizations revoked_at_nsec INTEGER 0 0 
+column ai6_rec_class_authorizations revoked_by TEXT 0 0 
+column ai6_rec_class_authorizations revoked_note TEXT 0 0 
+column ai6_rec_class_authorizations roles BLOB 1 0 
+column ai6_rec_class_authorizations signer TEXT 1 0 
+column ai6_rec_class_authorizations target_pattern TEXT 1 0 
+column ai6_rec_class_authorizations uses INTEGER 1 0 
 column ai6_rec_logbook agent TEXT 0 0 
 column ai6_rec_logbook at INTEGER 1 0 
 column ai6_rec_logbook coqui_db_revision INTEGER 1 0 0
@@ -493,7 +556,6 @@ column sqlite_sequence seq  0 0
 index ai6_agent_links_peer ai6_agent_links CREATE INDEX ai6_agent_links_peer ON ai6_agent_links (peer)
 index ai6_agent_links_person ai6_agent_links CREATE INDEX ai6_agent_links_person ON ai6_agent_links (person)
 index ai6_api_keys_owner ai6_api_keys CREATE INDEX ai6_api_keys_owner ON ai6_api_keys (owner)
-index ai6_approvals_mission ai6_approvals CREATE INDEX ai6_approvals_mission ON ai6_approvals (operation, mission, seq)
 index ai6_assistant_log_conversation ai6_assistant_log CREATE INDEX ai6_assistant_log_conversation ON ai6_assistant_log (conversation, at_micros, id)
 index ai6_assistant_log_order ai6_assistant_log CREATE INDEX ai6_assistant_log_order ON ai6_assistant_log (at_micros, id)
 index ai6_assistant_log_person ai6_assistant_log CREATE INDEX ai6_assistant_log_person ON ai6_assistant_log (person)
@@ -515,15 +577,21 @@ index ai6_run_contexts_order ai6_run_contexts CREATE INDEX ai6_run_contexts_orde
 index ai6_run_ledgers_order ai6_run_ledgers CREATE INDEX ai6_run_ledgers_order ON ai6_run_ledgers (updated_micros, mission)
 index ai6_timeline_operation ai6_timeline CREATE INDEX ai6_timeline_operation ON ai6_timeline (operation, at_micros, id)
 index ai6_timeline_order ai6_timeline CREATE INDEX ai6_timeline_order ON ai6_timeline (at_micros, id)
+index coqui_ix_005c51a43570af23 ai6_rec_approvals CREATE INDEX "coqui_ix_005c51a43570af23" ON "ai6_rec_approvals" ("operation", "decided_decision", "decided_at", "decided_at_nsec")
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX "coqui_ix_0c393f79d053ef80" ON "ai6_rec_audit" ("at", "id")
+index coqui_ix_4520b23140dd3c29 ai6_rec_approvals CREATE INDEX "coqui_ix_4520b23140dd3c29" ON "ai6_rec_approvals" ("operation", "decided_expires_at", "decided_expires_at_nsec") WHERE ((((("decided_decision" = 'approved' AND "question" = 0) AND "decided_revoked_by" IS NULL) AND "decided_spent_at" IS NULL) AND "decided_used_at" IS NULL) AND "decided_superseded_by" IS NULL)
+index coqui_ix_534a0035dc888419 ai6_rec_approvals CREATE INDEX "coqui_ix_534a0035dc888419" ON "ai6_rec_approvals" ("operation", "scope_kind")
+index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX "coqui_ix_5ca999f286b0db83" ON "ai6_rec_approvals" ("operation", "requested_at", "requested_at_nsec") WHERE "decided_decision" IS NULL
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX "coqui_ix_6d053dfada95654c" ON "ai6_rec_audit" ("resource", "at", "id")
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX "coqui_ix_730bdab6b07cd70e" ON "ai6_rec_runs" ("mission_id") WHERE ("result_state" IN ('done', 'failed', 'abandoned', 'blown')) IS NOT TRUE
 index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX "coqui_ix_8d79089e8df6729e" ON "ai6_rec_runs" ("mission_id", "number")
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX "coqui_ix_9221997959dd3d0f" ON "ai6_rec_audit" ("operation", "at", "id")
 index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX "coqui_ix_a4d819b842a25910" ON "ai6_rec_runs" ("operation", "closed_at")
+index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX "coqui_ix_af220057a7a7498b" ON "ai6_rec_approvals" ("mission", "operation", "seq")
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX "coqui_ix_c18c5fc1c2dcd321" ON "ai6_rec_logbook" ("station", "id")
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX "coqui_ix_c25cbae5b146d2ce" ON "ai6_rec_runs" ("provider_id")
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX "coqui_ix_e63c2aa65597b31c" ON "ai6_rec_runs" ("id") WHERE "status" IN ('active', 'parked')
+index coqui_ix_ff758772a9102f79 ai6_rec_class_authorizations CREATE INDEX "coqui_ix_ff758772a9102f79" ON "ai6_rec_class_authorizations" ("operation", "created_at", "created_at_nsec")
 index sqlite_autoindex_ai6_access_tokens_1 ai6_access_tokens 
 index sqlite_autoindex_ai6_access_tokens_2 ai6_access_tokens 
 index sqlite_autoindex_ai6_accounts_1 ai6_accounts 
@@ -532,7 +600,6 @@ index sqlite_autoindex_ai6_agent_links_1 ai6_agent_links
 index sqlite_autoindex_ai6_agent_records_1 ai6_agent_records 
 index sqlite_autoindex_ai6_agent_roles_1 ai6_agent_roles 
 index sqlite_autoindex_ai6_api_keys_1 ai6_api_keys 
-index sqlite_autoindex_ai6_approvals_1 ai6_approvals 
 index sqlite_autoindex_ai6_assistant_log_1 ai6_assistant_log 
 index sqlite_autoindex_ai6_brief_leases_1 ai6_brief_leases 
 index sqlite_autoindex_ai6_briefs_1 ai6_briefs 
@@ -540,7 +607,6 @@ index sqlite_autoindex_ai6_cable_quotas_1 ai6_cable_quotas
 index sqlite_autoindex_ai6_cables_1 ai6_cables 
 index sqlite_autoindex_ai6_cables_2 ai6_cables 
 index sqlite_autoindex_ai6_charges_1 ai6_charges 
-index sqlite_autoindex_ai6_class_authorizations_1 ai6_class_authorizations 
 index sqlite_autoindex_ai6_clearance_grants_1 ai6_clearance_grants 
 index sqlite_autoindex_ai6_clock_1 ai6_clock 
 index sqlite_autoindex_ai6_config_access_1 ai6_config_access 
@@ -594,7 +660,9 @@ index sqlite_autoindex_ai6_mission_tombstones_1 ai6_mission_tombstones
 index sqlite_autoindex_ai6_oo_preferences_1 ai6_oo_preferences 
 index sqlite_autoindex_ai6_principals_1 ai6_principals 
 index sqlite_autoindex_ai6_quarantines_1 ai6_quarantines 
+index sqlite_autoindex_ai6_rec_approvals_1 ai6_rec_approvals 
 index sqlite_autoindex_ai6_rec_audit_1 ai6_rec_audit 
+index sqlite_autoindex_ai6_rec_class_authorizations_1 ai6_rec_class_authorizations 
 index sqlite_autoindex_ai6_rec_runs_1 ai6_rec_runs 
 index sqlite_autoindex_ai6_report_clearances_1 ai6_report_clearances 
 index sqlite_autoindex_ai6_report_links_1 ai6_report_links 

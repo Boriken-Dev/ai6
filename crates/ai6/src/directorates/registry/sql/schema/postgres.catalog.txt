@@ -27,13 +27,6 @@ column ai6_api_keys id text NO
 column ai6_api_keys owner text NO 
 column ai6_api_keys record text NO 
 column ai6_api_keys revision bigint NO 
-column ai6_approvals id text NO 
-column ai6_approvals mission text NO 
-column ai6_approvals operation text NO 
-column ai6_approvals record text NO 
-column ai6_approvals revision bigint NO 
-column ai6_approvals seq bigint NO 
-column ai6_approvals state text NO 
 column ai6_assistant_log at_micros bigint NO 
 column ai6_assistant_log bytes bigint NO 
 column ai6_assistant_log conversation text NO 
@@ -75,11 +68,6 @@ column ai6_cables sender_agent text NO
 column ai6_charges record text NO 
 column ai6_charges revision bigint NO 
 column ai6_charges scope text NO 
-column ai6_class_authorizations created_at double precision NO 
-column ai6_class_authorizations id text NO 
-column ai6_class_authorizations operation text NO 
-column ai6_class_authorizations record text NO 
-column ai6_class_authorizations revision bigint NO 
 column ai6_clearance_grants agent text NO 
 column ai6_clearance_grants operation text NO 
 column ai6_clearance_grants record text NO 
@@ -290,6 +278,61 @@ column ai6_quarantines agent text NO
 column ai6_quarantines record text NO 
 column ai6_quarantines revision bigint NO 
 column ai6_quarantines scope text NO 
+column ai6_rec_approvals agent text NO 
+column ai6_rec_approvals awaiting text NO 
+column ai6_rec_approvals charge boolean NO 
+column ai6_rec_approvals coqui_db_revision bigint NO 0
+column ai6_rec_approvals decided_answers bytea YES 
+column ai6_rec_approvals decided_at bigint YES 
+column ai6_rec_approvals decided_at_nsec integer YES 
+column ai6_rec_approvals decided_decision text YES 
+column ai6_rec_approvals decided_expires_at bigint YES 
+column ai6_rec_approvals decided_expires_at_nsec integer YES 
+column ai6_rec_approvals decided_note text YES 
+column ai6_rec_approvals decided_notified_at bigint YES 
+column ai6_rec_approvals decided_notified_at_nsec integer YES 
+column ai6_rec_approvals decided_option text YES 
+column ai6_rec_approvals decided_revoked_at bigint YES 
+column ai6_rec_approvals decided_revoked_at_nsec integer YES 
+column ai6_rec_approvals decided_revoked_by text YES 
+column ai6_rec_approvals decided_revoked_note text YES 
+column ai6_rec_approvals decided_signer text YES 
+column ai6_rec_approvals decided_spent_at bigint YES 
+column ai6_rec_approvals decided_spent_at_nsec integer YES 
+column ai6_rec_approvals decided_superseded_by text YES 
+column ai6_rec_approvals decided_used_at bigint YES 
+column ai6_rec_approvals decided_used_at_nsec integer YES 
+column ai6_rec_approvals earlier bytea NO 
+column ai6_rec_approvals expires_at bigint NO 
+column ai6_rec_approvals expires_at_nsec integer NO 
+column ai6_rec_approvals form bytea YES 
+column ai6_rec_approvals id text NO 
+column ai6_rec_approvals links bytea NO 
+column ai6_rec_approvals mission text NO 
+column ai6_rec_approvals on_expiry text NO 
+column ai6_rec_approvals operation text NO 
+column ai6_rec_approvals options bytea NO 
+column ai6_rec_approvals proposed_role text YES 
+column ai6_rec_approvals question boolean NO 
+column ai6_rec_approvals re_asks bigint NO 
+column ai6_rec_approvals rearmed_at bigint YES 
+column ai6_rec_approvals rearmed_at_nsec integer YES 
+column ai6_rec_approvals rearmed_by text YES 
+column ai6_rec_approvals rearmed_note text YES 
+column ai6_rec_approvals rearmed_told_at bigint YES 
+column ai6_rec_approvals rearmed_told_at_nsec integer YES 
+column ai6_rec_approvals reason text NO 
+column ai6_rec_approvals recommended text YES 
+column ai6_rec_approvals requested_at bigint NO 
+column ai6_rec_approvals requested_at_nsec integer NO 
+column ai6_rec_approvals revision bigint NO 
+column ai6_rec_approvals run text NO 
+column ai6_rec_approvals scope_kind text NO 
+column ai6_rec_approvals scope_target text NO 
+column ai6_rec_approvals seq bigint NO 
+column ai6_rec_approvals thread bytea NO 
+column ai6_rec_approvals title text YES 
+column ai6_rec_approvals unchecked bytea NO 
 column ai6_rec_audit action text NO 
 column ai6_rec_audit actor text NO 
 column ai6_rec_audit at timestamp with time zone NO 
@@ -298,6 +341,26 @@ column ai6_rec_audit id text NO
 column ai6_rec_audit operation text NO 
 column ai6_rec_audit resource text YES 
 column ai6_rec_audit target text NO 
+column ai6_rec_class_authorizations agents bytea NO 
+column ai6_rec_class_authorizations clearance_min text NO 
+column ai6_rec_class_authorizations coqui_db_revision bigint NO 0
+column ai6_rec_class_authorizations created_at bigint NO 
+column ai6_rec_class_authorizations created_at_nsec integer NO 
+column ai6_rec_class_authorizations expires_at bigint NO 
+column ai6_rec_class_authorizations expires_at_nsec integer NO 
+column ai6_rec_class_authorizations id text NO 
+column ai6_rec_class_authorizations kinds bytea NO 
+column ai6_rec_class_authorizations max_uses bigint YES 
+column ai6_rec_class_authorizations operation text NO 
+column ai6_rec_class_authorizations proposed_roles bytea NO 
+column ai6_rec_class_authorizations revoked_at bigint YES 
+column ai6_rec_class_authorizations revoked_at_nsec integer YES 
+column ai6_rec_class_authorizations revoked_by text YES 
+column ai6_rec_class_authorizations revoked_note text YES 
+column ai6_rec_class_authorizations roles bytea NO 
+column ai6_rec_class_authorizations signer text NO 
+column ai6_rec_class_authorizations target_pattern text NO 
+column ai6_rec_class_authorizations uses bigint NO 
 column ai6_rec_logbook agent text YES 
 column ai6_rec_logbook at timestamp with time zone NO 
 column ai6_rec_logbook coqui_db_revision bigint NO 0
@@ -486,8 +549,6 @@ index ai6_agent_records_pkey ai6_agent_records CREATE UNIQUE INDEX ai6_agent_rec
 index ai6_agent_roles_pkey ai6_agent_roles CREATE UNIQUE INDEX ai6_agent_roles_pkey ON ai6_agent_roles USING btree (operation, id)
 index ai6_api_keys_owner ai6_api_keys CREATE INDEX ai6_api_keys_owner ON ai6_api_keys USING btree (owner)
 index ai6_api_keys_pkey ai6_api_keys CREATE UNIQUE INDEX ai6_api_keys_pkey ON ai6_api_keys USING btree (id)
-index ai6_approvals_mission ai6_approvals CREATE INDEX ai6_approvals_mission ON ai6_approvals USING btree (operation, mission, seq)
-index ai6_approvals_pkey ai6_approvals CREATE UNIQUE INDEX ai6_approvals_pkey ON ai6_approvals USING btree (operation, id)
 index ai6_assistant_log_conversation ai6_assistant_log CREATE INDEX ai6_assistant_log_conversation ON ai6_assistant_log USING btree (conversation, at_micros, id)
 index ai6_assistant_log_order ai6_assistant_log CREATE INDEX ai6_assistant_log_order ON ai6_assistant_log USING btree (at_micros, id)
 index ai6_assistant_log_person ai6_assistant_log CREATE INDEX ai6_assistant_log_person ON ai6_assistant_log USING btree (person)
@@ -500,7 +561,6 @@ index ai6_cables_expiry ai6_cables CREATE INDEX ai6_cables_expiry ON ai6_cables 
 index ai6_cables_pkey ai6_cables CREATE UNIQUE INDEX ai6_cables_pkey ON ai6_cables USING btree (id)
 index ai6_cables_sender_agent_idempotency_key_key ai6_cables CREATE UNIQUE INDEX ai6_cables_sender_agent_idempotency_key_key ON ai6_cables USING btree (sender_agent, idempotency_key)
 index ai6_charges_pkey ai6_charges CREATE UNIQUE INDEX ai6_charges_pkey ON ai6_charges USING btree (scope)
-index ai6_class_authorizations_pkey ai6_class_authorizations CREATE UNIQUE INDEX ai6_class_authorizations_pkey ON ai6_class_authorizations USING btree (operation, id)
 index ai6_clearance_grants_pkey ai6_clearance_grants CREATE UNIQUE INDEX ai6_clearance_grants_pkey ON ai6_clearance_grants USING btree (operation, agent)
 index ai6_clock_pkey ai6_clock CREATE UNIQUE INDEX ai6_clock_pkey ON ai6_clock USING btree (name)
 index ai6_config_access_pkey ai6_config_access CREATE UNIQUE INDEX ai6_config_access_pkey ON ai6_config_access USING btree (scope, key)
@@ -563,7 +623,9 @@ index ai6_mission_tombstones_pkey ai6_mission_tombstones CREATE UNIQUE INDEX ai6
 index ai6_oo_preferences_pkey ai6_oo_preferences CREATE UNIQUE INDEX ai6_oo_preferences_pkey ON ai6_oo_preferences USING btree (person)
 index ai6_principals_pkey ai6_principals CREATE UNIQUE INDEX ai6_principals_pkey ON ai6_principals USING btree (id)
 index ai6_quarantines_pkey ai6_quarantines CREATE UNIQUE INDEX ai6_quarantines_pkey ON ai6_quarantines USING btree (agent, scope)
+index ai6_rec_approvals_pkey ai6_rec_approvals CREATE UNIQUE INDEX ai6_rec_approvals_pkey ON ai6_rec_approvals USING btree (operation, id)
 index ai6_rec_audit_pkey ai6_rec_audit CREATE UNIQUE INDEX ai6_rec_audit_pkey ON ai6_rec_audit USING btree (id)
+index ai6_rec_class_authorizations_pkey ai6_rec_class_authorizations CREATE UNIQUE INDEX ai6_rec_class_authorizations_pkey ON ai6_rec_class_authorizations USING btree (operation, id)
 index ai6_rec_logbook_pkey ai6_rec_logbook CREATE UNIQUE INDEX ai6_rec_logbook_pkey ON ai6_rec_logbook USING btree (id)
 index ai6_rec_runs_pkey ai6_rec_runs CREATE UNIQUE INDEX ai6_rec_runs_pkey ON ai6_rec_runs USING btree (id)
 index ai6_report_clearances_pkey ai6_report_clearances CREATE UNIQUE INDEX ai6_report_clearances_pkey ON ai6_report_clearances USING btree (subject)
@@ -594,13 +656,19 @@ index ai6_trial_suites_pkey ai6_trial_suites CREATE UNIQUE INDEX ai6_trial_suite
 index ai6_usage_pkey ai6_usage CREATE UNIQUE INDEX ai6_usage_pkey ON ai6_usage USING btree (operation, mission)
 index coqui_db_revisions_pkey coqui_db_revisions CREATE UNIQUE INDEX coqui_db_revisions_pkey ON coqui_db_revisions USING btree (tbl)
 index coqui_db_schema_pkey coqui_db_schema CREATE UNIQUE INDEX coqui_db_schema_pkey ON coqui_db_schema USING btree (name)
+index coqui_ix_005c51a43570af23 ai6_rec_approvals CREATE INDEX coqui_ix_005c51a43570af23 ON ai6_rec_approvals USING btree (operation, decided_decision, decided_at, decided_at_nsec)
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX coqui_ix_0c393f79d053ef80 ON ai6_rec_audit USING btree (at, id)
+index coqui_ix_4520b23140dd3c29 ai6_rec_approvals CREATE INDEX coqui_ix_4520b23140dd3c29 ON ai6_rec_approvals USING btree (operation, decided_expires_at, decided_expires_at_nsec) WHERE ((decided_decision = 'approved'::text) AND (question = false) AND (decided_revoked_by IS NULL) AND (decided_spent_at IS NULL) AND (decided_used_at IS NULL) AND (decided_superseded_by IS NULL))
+index coqui_ix_534a0035dc888419 ai6_rec_approvals CREATE INDEX coqui_ix_534a0035dc888419 ON ai6_rec_approvals USING btree (operation, scope_kind)
+index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX coqui_ix_5ca999f286b0db83 ON ai6_rec_approvals USING btree (operation, requested_at, requested_at_nsec) WHERE (decided_decision IS NULL)
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX coqui_ix_6d053dfada95654c ON ai6_rec_audit USING btree (resource, at, id)
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX coqui_ix_730bdab6b07cd70e ON ai6_rec_runs USING btree (mission_id) WHERE ((result_state = ANY (ARRAY['done'::text, 'failed'::text, 'abandoned'::text, 'blown'::text])) IS NOT TRUE)
 index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX coqui_ix_8d79089e8df6729e ON ai6_rec_runs USING btree (mission_id, number)
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX coqui_ix_9221997959dd3d0f ON ai6_rec_audit USING btree (operation, at, id)
 index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX coqui_ix_a4d819b842a25910 ON ai6_rec_runs USING btree (operation, closed_at)
+index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX coqui_ix_af220057a7a7498b ON ai6_rec_approvals USING btree (mission, operation, seq)
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX coqui_ix_c18c5fc1c2dcd321 ON ai6_rec_logbook USING btree (station, id)
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX coqui_ix_c25cbae5b146d2ce ON ai6_rec_runs USING btree (provider_id)
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX coqui_ix_e63c2aa65597b31c ON ai6_rec_runs USING btree (id) WHERE (status = ANY (ARRAY['active'::text, 'parked'::text]))
+index coqui_ix_ff758772a9102f79 ai6_rec_class_authorizations CREATE INDEX coqui_ix_ff758772a9102f79 ON ai6_rec_class_authorizations USING btree (operation, created_at, created_at_nsec)
 # views

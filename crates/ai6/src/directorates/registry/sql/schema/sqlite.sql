@@ -1,4 +1,4 @@
--- AI6 Registry and roster, SQLite schema version 3: the families whose
+-- AI6 Registry and roster, SQLite schema version 4: the families whose
 -- records are text. Those that moved to columns are declared beside their stores
 -- (`coqui_db::records::Table`, ai6_rec_*) and made after these.
 --
@@ -134,28 +134,6 @@ CREATE TABLE IF NOT EXISTS ai6_agent_roles (
     operation TEXT NOT NULL,
     id TEXT NOT NULL,
     role TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    PRIMARY KEY (operation, id)
-);
-
--- Green ink: state is pending or decided; seq orders a Mission's requests.
-CREATE TABLE IF NOT EXISTS ai6_approvals (
-    operation TEXT NOT NULL,
-    id TEXT NOT NULL,
-    mission TEXT NOT NULL,
-    state TEXT NOT NULL,
-    record TEXT NOT NULL,
-    seq INTEGER NOT NULL,
-    revision INTEGER NOT NULL,
-    PRIMARY KEY (operation, id)
-);
-CREATE INDEX IF NOT EXISTS ai6_approvals_mission ON ai6_approvals (operation, mission, seq);
-
-CREATE TABLE IF NOT EXISTS ai6_class_authorizations (
-    operation TEXT NOT NULL,
-    id TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    record TEXT NOT NULL,
     revision INTEGER NOT NULL,
     PRIMARY KEY (operation, id)
 );

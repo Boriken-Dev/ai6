@@ -102,6 +102,13 @@ impl schemars::JsonSchema for ApprovalForm {
 pub struct ApprovalAnswers(SerdeValue);
 
 impl ApprovalAnswers {
+    /// The answers a store kept as [`as_map`](Self::as_map) gave them; `None` for what is no object.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(super) fn of(answers: Value) -> Option<Self> {
+        TryAsRef::<Map>::try_as_ref(&answers)?;
+        Some(Self(SerdeValue::new(answers)))
+    }
+
     /// The answers by field name, in the order they were supplied.
     pub fn as_map(&self) -> &Map {
         self.0.try_as_ref().expect("answers hold an object")
@@ -1760,7 +1767,8 @@ pub trait ApprovalStore {
     /// Rewrites, in place and in the Registry's own transaction or under its lock, every stored
     /// request and decision an earlier build wrote in a shape this one does not read, with no
     /// change to a record that already reads. The Registry runs it when it opens; running it
-    /// again changes nothing.
+    /// again changes nothing. A SQL Registry has nothing to rewrite: it did as it moved the rows
+    /// of that build into its tables.
     ///
     /// A record that still does not decode is left as it is, and its ID is in
     /// [`ApprovalMigration::unreadable`].
@@ -3240,7 +3248,7 @@ fn count_json(directory: &Path) -> io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::directorates::registry::suite::{Store, backend_tests};
+    use crate::directorates::registry::suite::{self, Store, backend_tests};
 
     backend_tests!(
         one_incident_files_one_request_on_concurrent_stations,
@@ -3265,9 +3273,18 @@ mod tests {
         a_request_with_options_picks_one_and_covers_only_it,
         a_request_form_validates_schema_answers_and_refuses_secrets,
         an_unreadable_approval_is_named_and_the_rest_are_read,
-        a_record_in_an_earlier_shape_reads_after_migration,
-        a_history_with_one_unreadable_record_lists_the_rest_and_names_it,
     );
+
+    // A SQL Registry rewrites an earlier shape as it moves the rows, and is tested there.
+    #[test]
+    fn a_file_in_an_earlier_shape_reads_after_migration() {
+        a_record_in_an_earlier_shape_reads_after_migration(&suite::FileStore::new());
+    }
+
+    #[test]
+    fn a_history_with_one_unreadable_file_lists_the_rest_and_names_it() {
+        a_history_with_one_unreadable_record_lists_the_rest_and_names_it(&suite::FileStore::new());
+    }
 
     const NOW: f64 = 1_800_000_000.0;
     const HOUR: Duration = Duration::from_secs(3600);
@@ -3377,22 +3394,17 @@ mod tests {
     fn approval_json_compatibility_on_sqlite() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("registry.db");
-        let registry =
-            super::super::sql::SqlRegistry::open(&format!("sqlite:{}", path.display())).unwrap();
-        let connection = coqui_db::Database::builder(
-            coqui_db::Location::parse(&format!("sqlite:{}", path.display())).unwrap(),
-        )
-        .open()
-        .unwrap();
+        let open = || super::super::sql::SqlRegistry::open(&format!("sqlite:{}", path.display()));
+        let (registry, another) = (open().unwrap(), open().unwrap());
+        // Its columns give back the record another reader writes as the file Registry does.
         approval_json_compatibility(&registry, |state, id| {
-            connection
-                .read_one(
-                    "SELECT record FROM ai6_approvals WHERE operation = 'G' AND id = $1 AND state = $2",
-                    &[id.into(), state.into()],
-                )
-                .unwrap()[0]
-                .text(0)
-                .unwrap()
+            let found = another.approval("G", id, 0.0).unwrap().unwrap();
+            match (state, &found) {
+                ("pending", ApprovalStatus::Pending(request)) => serde_json::to_string(request),
+                ("decided", ApprovalStatus::Decided(approval)) => serde_json::to_string(approval),
+                _ => panic!("{id} is not {state}"),
+            }
+            .unwrap()
         });
     }
 
@@ -3707,7 +3719,13 @@ mod tests {
         let lapsed = registry
             .expired_approvals_reading("G", 0.0, NOW + 2.0 * 3600.0)
             .unwrap();
-        assert_eq!(lapsed.unreadable, vec![id["bad-decided"].clone()]);
+        // A database tells what was decided without reading the rest, and this one was rejected.
+        let named = if registry.stores_indented_json() {
+            vec![id["bad-decided"].clone()]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(lapsed.unreadable, named);
         assert_eq!(lapsed.rows.len(), 1);
         assert_eq!(lapsed.rows[0].request.id, id["good"]);
     }
@@ -3844,27 +3862,6 @@ mod tests {
         );
         assert_eq!(
             opened.approval("G", &asked.id, NOW).unwrap(),
-            Some(ApprovalStatus::Pending(asked))
-        );
-    }
-
-    #[cfg(feature = "sqlite")]
-    #[test]
-    fn a_sql_registry_migrates_the_approvals_an_earlier_build_wrote_when_it_opens() {
-        use crate::directorates::registry::suite::SqliteStore;
-        let store = SqliteStore::new();
-        let asked = request("on-open", "release", "tag v1");
-        let first = store.handle();
-        first.request_approval(&asked).unwrap();
-        first.corrupt_approval("pending", "G", &asked.id, &as_first_written(&asked));
-        assert_eq!(first.check_approvals().unwrap().rewritten, 1);
-        let reopened = store.handle();
-        assert_eq!(
-            reopened.check_approvals().unwrap(),
-            ApprovalMigration::default()
-        );
-        assert_eq!(
-            reopened.approval("G", &asked.id, NOW).unwrap(),
             Some(ApprovalStatus::Pending(asked))
         );
     }

@@ -332,7 +332,8 @@ pub use directorates::registry::sources::{
 };
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use directorates::registry::sql::{
-    RowsToMove, SqlDatabases, SqlOptions, SqlOptionsBuilder, SqlRegistry, UnmovableRow,
+    DroppedTable, RowsToMove, SqlDatabases, SqlOptions, SqlOptionsBuilder, SqlRegistry,
+    UnmovableRow,
 };
 pub use directorates::registry::station_links::{StationLinkRecord, StationLinkStore};
 pub use directorates::registry::store::{

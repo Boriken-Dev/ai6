@@ -1,5 +1,6 @@
 //! Families moved from JSON text beside a few columns into tables of records, once, at the
-//! first start of the build that keeps them so.
+//! first start of the build that keeps them so. Each schema version from 3 on moved some; a
+//! database that skipped a version moves all of those it still keeps as text.
 //!
 //! The move is one write transaction: the clock row first, which every write of an earlier build
 //! takes, then each family's rows read from the table that build wrote (`ai6_audit`), decoded
@@ -13,7 +14,8 @@
 //! the link makes of that. Such a process waits for one beside the database to move the rows, and
 //! moves them itself only when a person says so ([`SqlOptions::move_rows`](super::SqlOptions::move_rows)).
 //!
-//! The kept tables are what [`move_back`] starts from; the move of the next release drops them.
+//! The kept tables are what [`move_back`] starts from. The move of a later version drops them, in
+//! its own transaction, so the way back is always to the build the database came from.
 
 use std::collections::BTreeSet;
 use std::io;
@@ -23,7 +25,7 @@ use coqui_db::records::{AnyTable, Filter, Order, Query, Store, Table};
 use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
-use super::{audit, logbook, records_1, runs};
+use super::{approvals, audit, logbook, records_1, records_2, runs};
 
 /// The last schema version whose families were all text.
 const TEXT_VERSION: i64 = 2;
@@ -58,8 +60,9 @@ pub(super) struct Family {
     pub(super) old: &'static str,
     /// The name the old table is kept under.
     pub(super) kept: &'static str,
-    /// The old table's key, a text column, then the other columns [`check`](Self::check) and
-    /// [`take_in`](Self::take_in) read.
+    /// The old table's key, text columns, which a row read starts with.
+    pub(super) key: &'static [&'static str],
+    /// The columns after the key that [`check`](Self::check) and [`take_in`](Self::take_in) read.
     pub(super) columns: &'static [&'static str],
     /// The name of the table of records.
     pub(super) records: &'static str,
@@ -73,15 +76,38 @@ pub(super) struct Family {
     pub(super) give_back: fn(&mut Tx<'_>, revision: i64) -> io::Result<()>,
 }
 
-/// The families of schema version 3, in the order they move.
-const FAMILIES: &[Family] = &[audit::FAMILY, logbook::FAMILY, runs::FAMILY];
+/// The families each schema version moved, in the order they move.
+const MOVES: &[(i64, &[Family])] = &[
+    (3, &[audit::FAMILY, logbook::FAMILY, runs::FAMILY]),
+    (4, &[approvals::FAMILY, approvals::CLASSES]),
+];
 
-/// Empties the table of records of each family.
-fn empty(tx: &mut Tx<'_>) -> io::Result<()> {
+/// Every family, with the version that moved it.
+fn families() -> impl Iterator<Item = (i64, &'static Family)> {
+    MOVES
+        .iter()
+        .flat_map(|(version, families)| families.iter().map(move |family| (*version, family)))
+}
+
+/// The families that a database of schema `version` still keeps as text.
+fn families_after(version: i64) -> impl Iterator<Item = &'static Family> {
+    families()
+        .filter(move |(moved, _)| *moved > version)
+        .map(|(_, family)| family)
+}
+
+/// Empties the tables of records of the families [`families_after`] `version`.
+fn empty(tx: &mut Tx<'_>, version: i64) -> io::Result<()> {
     let records = tx.records()?;
-    records.delete_all(&audit::TABLE)?;
-    records.delete_all(&logbook::TABLE)?;
-    records.delete_all(&runs::TABLE)?;
+    if version < 3 {
+        records.delete_all(&audit::TABLE)?;
+        records.delete_all(&logbook::TABLE)?;
+        records.delete_all(&runs::TABLE)?;
+    }
+    if version < 4 {
+        records.delete_all(&approvals::TABLE)?;
+        records.delete_all(&approvals::CLASS_TABLE)?;
+    }
     Ok(())
 }
 
@@ -133,7 +159,7 @@ impl Far {
         }
         let held = tables(database)?;
         let mut rows = 0;
-        for family in FAMILIES.iter().filter(|family| held.contains(family.old)) {
+        for family in families_after(TEXT_VERSION).filter(|family| held.contains(family.old)) {
             let counted =
                 database.read_one(&format!("SELECT count(*) FROM {}", family.old), &[])?;
             rows += counted
@@ -208,34 +234,45 @@ pub(super) fn run(
         })
     };
     let database = builder(settings.clone()).open()?;
-    match stored(&database)? {
-        Some(version) if version < SCHEMA_VERSION => {}
-        // A new database is made in the shape of this build; a newer one is refused by its open.
-        _ => return Ok(()),
-    }
+    // A new database is made in the shape of this build; a newer one is refused by its open.
+    let Some(mut from) = stored(&database)?.filter(|version| *version < SCHEMA_VERSION) else {
+        return Ok(());
+    };
     if !anywhere && let Some(far) = Far::measure(&database)? {
         return wait_for_another(&far, PATIENCE, || {
             Ok(stored(&database)?.is_some_and(|version| version >= SCHEMA_VERSION))
         });
     }
-    drop(database);
     tracing::info!(
         "the database is of an earlier schema: moving its rows to this build's tables, or waiting \
          up to an hour for the process that does"
     );
-    let text = match builder(settings)
-        .schema(schema_at(dialect, TEXT_VERSION)?)
-        .open()
-    {
-        Ok(database) => database,
-        // Another process moved the rows since the version was read.
-        Err(error) if error.kind() == coqui_db::ErrorKind::SchemaNewer => return Ok(()),
-        Err(error) => return Err(error.into()),
+    let text = loop {
+        match builder(settings.clone())
+            .schema(schema_at(dialect, from.max(TEXT_VERSION))?)
+            .open()
+        {
+            Ok(database) => break database,
+            // Another process moved rows since the version was read: this build's, or an earlier
+            // one's, which leaves some to move.
+            Err(error) if error.kind() == coqui_db::ErrorKind::SchemaNewer => {
+                match stored(&database)? {
+                    Some(version) if version > from && version < SCHEMA_VERSION => from = version,
+                    _ => return Ok(()),
+                }
+            }
+            Err(error) => return Err(error.into()),
+        }
     };
-    move_in(&Database::moving(
-        Store::with_database(text, &records_1()?)?,
-        dialect,
-    )?)
+    drop(database);
+    move_in(&Database::moving(store_over(text)?, dialect)?)
+}
+
+/// The tables of records of every version over `database`, made where they are missing.
+pub(super) fn store_over(database: coqui_db::Database) -> io::Result<Store> {
+    let mut store = Store::with_database(database, &records_1()?)?;
+    store.attach(&records_2()?)?;
+    Ok(store)
 }
 
 /// Whether the database holds a table of this name.
@@ -263,13 +300,12 @@ fn tables(database: &coqui_db::Database) -> io::Result<BTreeSet<String>> {
         .collect::<coqui_db::Result<_>>()?)
 }
 
-/// The kept tables the database holds: all of them after a move, none in a database this build
-/// made.
+/// The kept tables the database holds: those of the families its last move moved, none in a
+/// database this build made.
 pub(super) fn kept(database: &Database) -> io::Result<Vec<&'static str>> {
     let held = tables(database.inner())?;
-    Ok(FAMILIES
-        .iter()
-        .map(|family| family.kept)
+    Ok(families()
+        .map(|(_, family)| family.kept)
         .filter(|kept| held.contains(*kept))
         .collect())
 }
@@ -290,40 +326,68 @@ fn take_clock(tx: &mut Tx<'_>) -> io::Result<i64> {
     .int(0)
 }
 
-/// Every row of `table`, in pages by its key, a text column named first in `columns`.
+/// `$from` to the parameter `count` further, for a list of values.
+fn marks(from: usize, count: usize) -> String {
+    let marks: Vec<String> = (from..from + count).map(|n| format!("${n}")).collect();
+    marks.join(", ")
+}
+
+/// The parts of the key `row` starts with.
+fn key_of(family: &Family, row: &Row) -> io::Result<Vec<String>> {
+    (0..family.key.len()).map(|part| row.text(part)).collect()
+}
+
+/// Every row of `family`'s old table, in pages by its key.
 fn each_row(
     tx: &mut Tx<'_>,
-    table: &str,
-    columns: &[&str],
+    family: &Family,
     mut each: impl FnMut(&mut Tx<'_>, &Row) -> io::Result<()>,
 ) -> io::Result<()> {
-    let (key, columns) = (columns[0], columns.join(", "));
+    let table = family.old;
+    let key = family.key.join(", ");
+    let columns = [family.key, family.columns].concat().join(", ");
+    let last = marks(2, family.key.len());
     let first = format!("SELECT {columns} FROM {table} ORDER BY {key} LIMIT $1");
-    let next = format!("SELECT {columns} FROM {table} WHERE {key} > $2 ORDER BY {key} LIMIT $1");
+    let next =
+        format!("SELECT {columns} FROM {table} WHERE ({key}) > ({last}) ORDER BY {key} LIMIT $1");
     let mut page = tx.query(&first, &[PAGE.into()])?;
     while let Some(last) = page.last() {
-        let last = last.text(0)?;
+        let last = key_of(family, last)?;
         for row in &page {
             each(tx, row)?;
         }
         if page.len() < PAGE {
             break;
         }
-        page = tx.query(&next, &[PAGE.into(), last.into()])?;
+        let after: Vec<Value> = std::iter::once(PAGE.into())
+            .chain(last.into_iter().map(Value::from))
+            .collect();
+        page = tx.query(&next, &after)?;
     }
     Ok(())
 }
 
+/// The key of `row` as a refusal says it: each part quoted.
+fn said_key(family: &Family, row: &Row) -> String {
+    let parts: Vec<String> = key_of(family, row)
+        .unwrap_or_default()
+        .iter()
+        .map(|part| format!("{part:?}"))
+        .collect();
+    parts.join(", ")
+}
+
 /// What a row that cannot move is refused with: the table, the row's key and the reason, which
 /// names fields and never quotes the record.
-fn refused(table: &str, row: &Row, reason: &io::Error) -> io::Error {
-    let key = row.text(0).unwrap_or_default();
+fn refused(family: &Family, row: &Row, reason: &io::Error) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         format!(
-            "the row keyed {key:?} of {table} cannot be moved to this build's tables: {reason}. \
-             Nothing was changed: the build that ran before opens this database as it did; mend \
-             or remove the row, then start this build again"
+            "the row keyed {} of {} cannot be moved to this build's tables: {reason}. Nothing was \
+             changed: the build that ran before opens this database as it did; mend or remove the \
+             row, then start this build again",
+            said_key(family, row),
+            family.old
         ),
     )
 }
@@ -332,15 +396,15 @@ fn refused(table: &str, row: &Row, reason: &io::Error) -> io::Error {
 /// when it is, so nobody removes one because a connection was lost or a disk was full.
 fn stopped(family: &Family, row: &Row, error: &io::Error) -> io::Error {
     if let Err(reason) = (family.check)(row) {
-        return refused(family.old, row, &reason);
+        return refused(family, row, &reason);
     }
     io::Error::new(
         error.kind(),
         format!(
             "the database ended the move of its rows to this build's tables, at the row keyed \
-             {:?} of {}, which itself can move: {error}. Nothing was changed: the build that ran \
+             {} of {}, which itself can move: {error}. Nothing was changed: the build that ran \
              before opens this database as it did; see to the database, then start this build again",
-            row.text(0).unwrap_or_default(),
+            said_key(family, row),
             family.old,
         ),
     )
@@ -364,7 +428,8 @@ fn move_in(database: &Database) -> io::Result<()> {
     let started = Instant::now();
     database.write_records(|tx| {
         take_clock(tx)?;
-        if version_in(tx)? >= SCHEMA_VERSION {
+        let from = version_in(tx)?;
+        if from >= SCHEMA_VERSION {
             tracing::info!(
                 waited_seconds = started.elapsed().as_secs_f64(),
                 "another process moved the rows"
@@ -373,15 +438,17 @@ fn move_in(database: &Database) -> io::Result<()> {
         }
         let mut renames = Vec::new();
         let mut said = Instant::now();
-        let tables: Vec<&dyn AnyTable> = FAMILIES.iter().map(|family| (family.table)()).collect();
+        let tables: Vec<&dyn AnyTable> = families_after(from)
+            .map(|family| (family.table)())
+            .collect();
         tx.records()?.hold(&tables)?;
-        for family in FAMILIES {
+        for family in families_after(from) {
             // A database can lack a table its version should hold; there is nothing to move then.
             if !holds(tx, postgres, family.old)? {
                 continue;
             }
             let (mut rows, mut records) = (0_u64, 0_u64);
-            each_row(tx, family.old, family.columns, |tx, row| {
+            each_row(tx, family, |tx, row| {
                 records +=
                     (family.take_in)(tx, row).map_err(|error| stopped(family, row, &error))?;
                 rows += 1;
@@ -421,10 +488,18 @@ fn move_in(database: &Database) -> io::Result<()> {
         for rename in renames {
             tx.execute(&rename, &[])?;
         }
+        for dropped in dropped_from(tx, postgres, from)? {
+            tx.execute(&format!("DROP TABLE {}", dropped.table), &[])?;
+            tracing::info!(
+                table = dropped.table,
+                rows = dropped.rows,
+                "dropped the table an earlier move kept: its rows are in that build's tables"
+            );
+        }
         if postgres {
             // Without statistics on the new tables PostgreSQL reads all of one for what an index
             // answers, until its own housekeeping comes by.
-            for family in FAMILIES {
+            for family in families_after(from) {
                 tx.execute(&format!("ANALYZE {}", family.records), &[])?;
             }
         }
@@ -448,6 +523,17 @@ pub struct UnmovableRow {
     pub reason: String,
 }
 
+/// A table an earlier move kept, for a way back to the build before it, that the next move drops.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DroppedTable {
+    /// Its name.
+    pub table: String,
+    /// How many rows it holds. The same records, as they are now, are in the tables that move
+    /// made.
+    pub rows: u64,
+}
+
 /// The rows the first start of this build moves ([`SqlOptions::rows_to_move`](super::SqlOptions::rows_to_move)).
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -456,26 +542,49 @@ pub struct RowsToMove {
     pub rows: u64,
     /// The first of those the start would stop at.
     pub unmovable: Vec<UnmovableRow>,
+    /// The tables the start drops: what an earlier move kept.
+    pub drops: Vec<DroppedTable>,
 }
 
-/// Reads every row an open of this build would move, naming at most `most` of those it would stop
-/// at; writes nothing.
-pub(super) fn check(database: &Database, most: usize) -> io::Result<RowsToMove> {
+/// The tables that moves up to schema `version` kept, which the move after them drops.
+fn dropped_from(tx: &mut Tx<'_>, postgres: bool, version: i64) -> io::Result<Vec<DroppedTable>> {
+    let mut dropped = Vec::new();
+    for (_, family) in families().filter(|(moved, _)| *moved <= version) {
+        if !holds(tx, postgres, family.kept)? {
+            continue;
+        }
+        let rows = tx
+            .query_opt(&format!("SELECT count(*) FROM {}", family.kept), &[])?
+            .map_or(Ok(0), |row| row.int(0))?;
+        dropped.push(DroppedTable {
+            table: family.kept.to_owned(),
+            rows: rows.unsigned_abs(),
+        });
+    }
+    Ok(dropped)
+}
+
+/// Reads every row an open of this build would move from schema `version`, naming at most `most`
+/// of those it would stop at, and the tables it would drop; writes nothing.
+pub(super) fn check(database: &Database, version: i64, most: usize) -> io::Result<RowsToMove> {
     let postgres = database.is_postgres();
     database.read(|tx| {
-        let mut to_move = RowsToMove::default();
-        for family in FAMILIES {
+        let mut to_move = RowsToMove {
+            drops: dropped_from(tx, postgres, version)?,
+            ..RowsToMove::default()
+        };
+        for family in families_after(version) {
             if !holds(tx, postgres, family.old)? {
                 continue;
             }
-            each_row(tx, family.old, family.columns, |_, row| {
+            each_row(tx, family, |_, row| {
                 to_move.rows += 1;
                 if let Err(error) = (family.check)(row)
                     && to_move.unmovable.len() < most
                 {
                     to_move.unmovable.push(UnmovableRow {
                         table: family.old.to_owned(),
-                        key: row.text(0)?,
+                        key: key_of(family, row)?.join("/"),
                         reason: error.to_string(),
                     });
                 }
@@ -486,9 +595,35 @@ pub(super) fn check(database: &Database, most: usize) -> io::Result<RowsToMove> 
     })
 }
 
-/// Undoes the move, for the build that ran before: the kept tables are brought up to date with
-/// the records, take their names back, and the schema is version 2 again. Every process of this
-/// build must be stopped.
+/// The schema the database came from: the oldest one whose rows were all kept since. Fails when the
+/// last move kept nothing here.
+fn came_from(tx: &mut Tx<'_>, postgres: bool) -> io::Result<i64> {
+    let mut from = SCHEMA_VERSION;
+    for (version, families) in MOVES.iter().rev() {
+        for family in *families {
+            if holds(tx, postgres, family.kept)? {
+                continue;
+            }
+            if from < SCHEMA_VERSION {
+                return Ok(from);
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!(
+                    "this database holds no {}: it was made by this build, or a later one dropped \
+                     the table, and there is nothing to move back to",
+                    family.kept
+                ),
+            ));
+        }
+        from = version - 1;
+    }
+    Ok(from)
+}
+
+/// Undoes the last move, for the build that ran before: the tables it kept are brought up to date
+/// with the records, take their names back, and the schema is the version the database came from.
+/// Every process of this build must be stopped.
 pub(super) fn move_back(database: &Database) -> io::Result<()> {
     let postgres = database.is_postgres();
     database.write_records(|tx| {
@@ -496,35 +631,21 @@ pub(super) fn move_back(database: &Database) -> io::Result<()> {
         if version_in(tx)? < SCHEMA_VERSION {
             return Ok(());
         }
-        let tables: Vec<&dyn AnyTable> = FAMILIES.iter().map(|family| (family.table)()).collect();
+        let to = came_from(tx, postgres)?;
+        let tables: Vec<&dyn AnyTable> =
+            families_after(to).map(|family| (family.table)()).collect();
         tx.records()?.hold(&tables)?;
-        for family in FAMILIES {
-            if !holds(tx, postgres, family.kept)? {
-                return Err(io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!(
-                        "this database holds no {}: it was made by this build, or a later one \
-                         dropped the table, and there is nothing to move back to",
-                        family.kept
-                    ),
-                ));
-            }
+        for family in families_after(to) {
             (family.give_back)(tx, revision)?;
             tx.execute(
                 &format!("ALTER TABLE {} RENAME TO {}", family.kept, family.old),
                 &[],
             )?;
         }
-        empty(tx)?;
-        tx.execute(
-            "DELETE FROM ai6_schema WHERE version > $1",
-            &[TEXT_VERSION.into()],
-        )?;
-        if version_in(tx)? < TEXT_VERSION {
-            tx.execute(
-                "INSERT INTO ai6_schema (version) VALUES ($1)",
-                &[TEXT_VERSION.into()],
-            )?;
+        empty(tx, to)?;
+        tx.execute("DELETE FROM ai6_schema WHERE version > $1", &[to.into()])?;
+        if version_in(tx)? < to {
+            tx.execute("INSERT INTO ai6_schema (version) VALUES ($1)", &[to.into()])?;
         }
         Ok(())
     })
@@ -533,9 +654,9 @@ pub(super) fn move_back(database: &Database) -> io::Result<()> {
 /// How a table of one record a row is given back.
 pub(super) struct GiveBack<'a, T: 'static> {
     pub(super) table: &'static Table<T>,
-    /// The kept table, its key column and its text column.
-    pub(super) kept: (&'static str, &'static str, &'static str),
-    pub(super) key: fn(&T) -> &str,
+    /// The kept table, its key, whose parts are text and in the order of the records' key, and its
+    /// text column.
+    pub(super) kept: (&'static str, &'static [&'static str], &'static str),
     /// Whether the kept text says what the record says.
     pub(super) same: fn(&str, &T) -> bool,
     /// Writes the record over the kept row of its key, or as a new one.
@@ -559,44 +680,58 @@ impl<T: FromWalk> GiveBack<'_, T> {
                 .rows(self.table, &query.order(order.clone()).limit(PAGE as u64))?;
             let Some(last) = page.last() else { break };
             cursor = Some(last.key.clone());
-            let marks: Vec<String> = (1..=page.len()).map(|n| format!("${n}")).collect();
-            let keys: Vec<Value> = page
-                .iter()
-                .map(|stored| Value::from((self.key)(&stored.row)))
+            let asked: Vec<String> = (0..page.len())
+                .map(|n| format!("({})", marks(1 + n * key.len(), key.len())))
                 .collect();
-            let texts: std::collections::HashMap<String, String> = tx
+            let columns = key.join(", ");
+            let keys: Vec<Value> = page.iter().flat_map(|stored| stored.key.clone()).collect();
+            let texts: std::collections::HashMap<Vec<String>, String> = tx
                 .query(
                     &format!(
-                        "SELECT {key}, {text} FROM {kept} WHERE {key} IN ({})",
-                        marks.join(", ")
+                        "SELECT {columns}, {text} FROM {kept} WHERE ({columns}) IN (VALUES {})",
+                        asked.join(", ")
                     ),
                     &keys,
                 )?
                 .iter()
-                .map(|row| Ok((row.text(0)?, row.text(1)?)))
+                .map(|row| {
+                    let held = (0..key.len()).map(|part| row.text(part));
+                    Ok((held.collect::<io::Result<_>>()?, row.text(key.len())?))
+                })
                 .collect::<io::Result<_>>()?;
             for stored in &page {
-                let held = texts.get((self.key)(&stored.row));
+                let held = parts(&stored.key).and_then(|key| texts.get(&key));
                 if !held.is_some_and(|text| (self.same)(text, &stored.row)) {
                     (self.write)(tx, &stored.row)?;
                 }
             }
         }
         let records = self.table.name();
-        let record_key = self
+        let one: Vec<String> = self
             .table
             .key_columns()
-            .next()
-            .map_or("id", coqui_db::records::Column::name);
+            .zip(key)
+            .map(|(record, key)| format!("{records}.{} = {kept}.{key}", record.name()))
+            .collect();
         tx.execute(
             &format!(
-                "DELETE FROM {kept} WHERE NOT EXISTS \
-                 (SELECT 1 FROM {records} WHERE {records}.{record_key} = {kept}.{key})"
+                "DELETE FROM {kept} WHERE NOT EXISTS (SELECT 1 FROM {records} WHERE {})",
+                one.join(" AND ")
             ),
             &[],
         )?;
         Ok(())
     }
+}
+
+/// The parts of a record's key, all of them text.
+fn parts(key: &[Value]) -> Option<Vec<String>> {
+    key.iter()
+        .map(|part| match part {
+            Value::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

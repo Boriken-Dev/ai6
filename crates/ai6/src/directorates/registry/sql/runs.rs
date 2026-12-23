@@ -37,10 +37,10 @@ use crate::directorates::registry::runs::{
 use crate::directorates::registry::store::{invalid_data, validate_station_id};
 
 /// A list of a type that crosses through serde, as one column.
-mod listed {
-    pub(super) use guatiao_serde::adapt::{from_value, to_value_in};
+pub(super) mod listed {
+    pub(in super::super) use guatiao_serde::adapt::{from_value, to_value_in};
 
-    pub(super) fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
+    pub(in super::super) fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
         use guatiao::schema::KindBuilder;
         KindBuilder::list_in(alloc, KindBuilder::any_in(alloc))
     }
@@ -186,7 +186,8 @@ pub(super) static TABLE: LazyLock<Table<RunRow>> = LazyLock::new(|| {
 pub(super) const FAMILY: Family = Family {
     old: "ai6_runs",
     kept: "ai6_kept_runs",
-    columns: &["run_id", "record"],
+    key: &["run_id"],
+    columns: &["record"],
     records: "ai6_rec_runs",
     table: || &*TABLE,
     check: |row| old_row(row).map(|_| ()),
@@ -198,8 +199,7 @@ pub(super) const FAMILY: Family = Family {
     give_back: |tx, revision| {
         GiveBack {
             table: &TABLE,
-            kept: ("ai6_kept_runs", "run_id", "record"),
-            key: |row| &row.id,
+            kept: ("ai6_kept_runs", &["run_id"], "record"),
             same: |text, row| {
                 old_record(text)
                     .and_then(|record| RunRow::of(&record))

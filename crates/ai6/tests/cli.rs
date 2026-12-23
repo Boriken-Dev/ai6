@@ -3749,7 +3749,7 @@ fn config_check_leaves_an_older_schema_as_it_is() {
             let refused = String::from_utf8_lossy(&output.stderr);
             if command[0] == "config" {
                 assert!(
-                    said.contains("would move the schema from 1 to 3; the check changes nothing"),
+                    said.contains("would move the schema from 1 to 4; the check changes nothing"),
                     "{backend}: {said}{refused}"
                 );
             }
@@ -3772,6 +3772,7 @@ fn at_version_two(location: &str) {
         .write(|tx| {
             tx.batch(
                 "DROP TABLE ai6_rec_audit; DROP TABLE ai6_rec_logbook; DROP TABLE ai6_rec_runs; \
+                 DROP TABLE ai6_rec_approvals; DROP TABLE ai6_rec_class_authorizations; \
                  DROP TABLE coqui_db_schema; DROP TABLE coqui_db_revisions; \
                  CREATE TABLE ai6_audit (id TEXT PRIMARY KEY, at DOUBLE PRECISION NOT NULL, \
                  record TEXT NOT NULL, revision BIGINT NOT NULL); \
@@ -3779,6 +3780,12 @@ fn at_version_two(location: &str) {
                  revision BIGINT NOT NULL); \
                  CREATE TABLE ai6_runs (run_id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, \
                  record TEXT NOT NULL, revision BIGINT NOT NULL); \
+                 CREATE TABLE ai6_approvals (operation TEXT NOT NULL, id TEXT NOT NULL, \
+                 mission TEXT NOT NULL, state TEXT NOT NULL, record TEXT NOT NULL, \
+                 seq BIGINT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (operation, id)); \
+                 CREATE TABLE ai6_class_authorizations (operation TEXT NOT NULL, \
+                 id TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, record TEXT NOT NULL, \
+                 revision BIGINT NOT NULL, PRIMARY KEY (operation, id)); \
                  UPDATE ai6_schema SET version = 2",
             )?;
             tx.execute(
@@ -3827,7 +3834,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         };
         let (passed, said) = run(["config", "check", "--config"]);
         assert!(
-            passed && said.contains("from 2 to 3") && said.contains("to this build's tables: 2"),
+            passed && said.contains("from 2 to 4") && said.contains("to this build's tables: 2"),
             "{backend}: {said}"
         );
         assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}: nothing moved");
@@ -3873,6 +3880,18 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}");
         assert_eq!(rows("ai6_runs").unwrap(), 1, "{backend}");
         assert_eq!(schema_state(&location).0, 2, "{backend}");
+
+        // A database schema 3 moved: the check says what of it the next start drops.
+        run(["registry", "move", "--config"]);
+        execute("UPDATE ai6_schema SET version = 3");
+        let (passed, said) = run(["config", "check", "--config"]);
+        assert!(
+            passed
+                && said.contains("from 3 to 4")
+                && said.contains("its first start drops ai6_kept_audit (1 rows)"),
+            "{backend}: {said}"
+        );
+        assert_eq!(rows("ai6_kept_audit").unwrap(), 1, "{backend}: it is there");
     }
 }
 
@@ -3900,7 +3919,7 @@ fn config_check_refuses_a_newer_schema_naming_both() {
         );
         assert_eq!(output.status.code(), Some(1), "{backend}: {said}");
         assert!(
-            said.contains("version 9") && said.contains("up to 3"),
+            said.contains("version 9") && said.contains("up to 4"),
             "{backend}: {said}"
         );
         assert!(!said.contains("every record reads"), "{backend}: {said}");

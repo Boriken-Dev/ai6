@@ -1,290 +1,921 @@
-//! Green ink requests, decisions and class authorisations in `ai6_approvals` and
-//! `ai6_class_authorizations`.
+//! Green ink in two tables of records: requests with their decisions, and class authorisations.
+//!
+//! A request is one row from the time it is filed: `decided_*` is empty while it waits. Its times
+//! are kept to the nanosecond, since an approval is a permission until one of them: rounding one
+//! up would lengthen it. A write holds the tables it decides on before it reads them, and takes no
+//! clock, so a gate's question waits for writers of green ink only.
 
 use std::io;
+use std::sync::LazyLock;
 
-use super::db::Tx;
-use super::{SqlRegistry, bounded_json, from_json};
+use coqui_db::ErrorKind;
+use coqui_db::records::{Expr, Filter, Order, Query, Table};
+use guatiao::schema::SchemaDoc;
+use guatiao::value::visit::FromWalk;
+use guatiao::{Timestamp, Value as Any};
+
+use super::db::{Row, Tx};
+use super::moves::{Family, GiveBack};
+use super::rows::{bounded, end, exact, seconds, unread};
+use super::runs::listed;
+use super::{SqlRegistry, to_json};
 use crate::directorates::m::approvals::ActionScope;
+use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::registry::approvals::earlier::{Earlier, current_text};
 use crate::directorates::registry::approvals::{
-    Amendment, Approval, ApprovalMigration, ApprovalRequest, ApprovalStatus, ApprovalStore,
-    ClassAuthorization, Decision, Reading, Rearming, Revocation, Ruling, amended, enacted, expired,
-    expired_undecided, first_open_decision, match_class_approval, never_used, newest_expired,
-    newest_rejected, pending_for_amendment, rearmed, ruled, still_unused, validate_note,
-    validate_rearming, validate_ruling,
+    Amendment, Approval, ApprovalAnswers, ApprovalForm, ApprovalLink, ApprovalMigration,
+    ApprovalOption, ApprovalRequest, ApprovalStatus, ApprovalStore, Awaiting, ClassAuthorization,
+    Decision, OnExpiry, Reading, Rearming, Revision, Revocation, Ruling, ThreadEntry, amended,
+    enacted, expired, expired_undecided, first_open_decision, match_class_approval,
+    pending_for_amendment, rearmed, ruled, validate_note, validate_rearming, validate_ruling,
 };
 use crate::directorates::registry::limits::ApprovalLimits;
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
 
-fn record_json(value: &impl serde::Serialize, limits: &ApprovalLimits) -> io::Result<String> {
-    bounded_json(value, limits.record_bytes, "green ink record")
+/// An [`ApprovalRequest`] and its decision as the database keeps them.
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+pub(super) struct ApprovalRow {
+    operation: String,
+    id: String,
+    mission: String,
+    /// Orders a Mission's requests as they were filed.
+    seq: i64,
+    run: String,
+    agent: String,
+    scope_kind: String,
+    scope_target: String,
+    reason: String,
+    requested_at: Timestamp,
+    expires_at: Timestamp,
+    proposed_role: Option<String>,
+    rearmed: Option<RearmedRow>,
+    #[map(with = listed)]
+    links: Vec<ApprovalLink>,
+    revision: u32,
+    #[map(with = listed)]
+    earlier: Vec<Revision>,
+    #[map(with = listed)]
+    thread: Vec<ThreadEntry>,
+    awaiting: Awaiting,
+    #[map(with = listed)]
+    options: Vec<ApprovalOption>,
+    question: bool,
+    title: Option<String>,
+    /// The Agent's own schema.
+    form: Option<Any>,
+    recommended: Option<String>,
+    on_expiry: OnExpiry,
+    unchecked: Vec<String>,
+    re_asks: u32,
+    charge: bool,
+    decided: Option<DecidedRow>,
 }
 
-/// What [`earlier_rows`] found: the rows to rewrite, as Operation and ID, and the IDs of the rows
-/// that do not read even so.
-type EarlierRows = (Vec<(String, String)>, Vec<String>);
+/// A [`Rearming`].
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+struct RearmedRow {
+    by: String,
+    at: Timestamp,
+    note: Option<String>,
+    told_at: Option<Timestamp>,
+}
 
-/// The rows an earlier build wrote in a shape this one does not read, and the rows that do not
-/// decode and are not one of those.
-fn earlier_rows(tx: &mut Tx<'_>) -> io::Result<EarlierRows> {
-    let (mut stale, mut unreadable) = (Vec::new(), Vec::new());
-    for row in tx.query(
-        "SELECT operation, id, state, record FROM ai6_approvals ORDER BY operation, id",
-        &[],
-    )? {
-        match current_text(row.text(2)? == "decided", &row.text(3)?) {
-            Earlier::Current => {}
-            Earlier::Rewritten(_) => stale.push((row.text(0)?, row.text(1)?)),
-            Earlier::Unreadable => unreadable.push(row.text(1)?),
+/// What an [`Approval`] adds to its request.
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+struct DecidedRow {
+    decision: Decision,
+    signer: String,
+    at: Timestamp,
+    expires_at: Option<Timestamp>,
+    note: Option<String>,
+    revoked: Option<RevokedRow>,
+    notified_at: Option<Timestamp>,
+    spent_at: Option<Timestamp>,
+    used_at: Option<Timestamp>,
+    superseded_by: Option<String>,
+    option: Option<String>,
+    /// What the person answered the Agent's own schema.
+    answers: Option<Any>,
+}
+
+/// A [`Revocation`].
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+struct RevokedRow {
+    by: String,
+    at: Timestamp,
+    note: Option<String>,
+}
+
+/// A [`ClassAuthorization`] as the database keeps it.
+#[derive(Debug, Clone, PartialEq, guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+pub(super) struct ClassRow {
+    operation: String,
+    id: String,
+    kinds: Vec<String>,
+    target_pattern: String,
+    agents: Vec<String>,
+    roles: Vec<String>,
+    clearance_min: String,
+    max_uses: Option<u32>,
+    uses: u32,
+    expires_at: Timestamp,
+    signer: String,
+    created_at: Timestamp,
+    revoked: Option<RevokedRow>,
+    proposed_roles: Vec<String>,
+}
+
+fn is_pending() -> Filter {
+    Filter::is_null("decided_decision")
+}
+
+/// The approvals of a step that nobody withdrew and no lease, gate or other Run has taken up.
+fn is_unused() -> Filter {
+    Filter::eq("decided_decision", ai6_diptel::word_of(&Decision::Approved))
+        .and(Filter::eq("question", false))
+        .and(Filter::is_null("decided_revoked_by"))
+        .and(Filter::is_null("decided_spent_at"))
+        .and(Filter::is_null("decided_used_at"))
+        .and(Filter::is_null("decided_superseded_by"))
+}
+
+pub(super) static TABLE: LazyLock<Table<ApprovalRow>> = LazyLock::new(|| {
+    Table::new::<ApprovalRow>(FAMILY.records)
+        .key(&["operation", "id"])
+        .flatten("rearmed")
+        .flatten("decided")
+        .flatten("decided_revoked")
+        .index(&["mission", "operation", "seq"])
+        .index(&["operation", "scope_kind"])
+        .index(&["operation", "decided_decision", "decided_at"])
+        .index_where(&["operation", "requested_at"], &is_pending())
+        .index_where(&["operation", "decided_expires_at"], &is_unused())
+});
+
+pub(super) static CLASS_TABLE: LazyLock<Table<ClassRow>> = LazyLock::new(|| {
+    Table::new::<ClassRow>(CLASSES.records)
+        .key(&["operation", "id"])
+        .flatten("revoked")
+        .index(&["operation", "created_at"])
+});
+
+pub(super) const FAMILY: Family = Family {
+    old: "ai6_approvals",
+    kept: "ai6_kept_approvals",
+    key: &["operation", "id"],
+    columns: &["mission", "state", "seq", "record"],
+    records: "ai6_rec_approvals",
+    table: || &*TABLE,
+    check: |row| old_row(row).map(|_| ()),
+    take_in: |tx, row| {
+        let row = old_row(row)?;
+        tx.records()?.insert(&TABLE, &row)?;
+        Ok(1)
+    },
+    give_back: |tx, revision| {
+        GiveBack {
+            table: &TABLE,
+            kept: ("ai6_kept_approvals", &["operation", "id"], "record"),
+            same: |text, row| {
+                [true, false].into_iter().any(|decided| {
+                    old_status(decided, text)
+                        .and_then(|status| ApprovalRow::of(&status, row.seq))
+                        .is_ok_and(|kept| kept == *row)
+                })
+            },
+            write: &|tx, row| {
+                let status = row.clone().status()?;
+                let (state, record) = match &status {
+                    ApprovalStatus::Pending(request) => ("pending", to_json(request)?),
+                    ApprovalStatus::Decided(approval) => ("decided", to_json(approval)?),
+                };
+                tx.execute(
+                    "INSERT INTO ai6_kept_approvals \
+                     (operation, id, mission, state, record, seq, revision) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (operation, id) \
+                     DO UPDATE SET mission = excluded.mission, state = excluded.state, \
+                     record = excluded.record, seq = excluded.seq, revision = excluded.revision",
+                    &[
+                        row.operation.as_str().into(),
+                        row.id.as_str().into(),
+                        row.mission.as_str().into(),
+                        state.into(),
+                        record.into(),
+                        row.seq.into(),
+                        revision.into(),
+                    ],
+                )
+                .map(|_| ())
+            },
         }
-    }
-    Ok((stale, unreadable))
-}
+        .run(tx)?;
+        // The build before numbers a request with the clock, so the clock is past every number.
+        tx.execute(
+            "UPDATE ai6_clock SET revision = revision + \
+             (SELECT coalesce(max(seq), 0) FROM ai6_kept_approvals) \
+             WHERE name = 'registry' \
+             AND revision < (SELECT coalesce(max(seq), 0) FROM ai6_kept_approvals)",
+            &[],
+        )?;
+        Ok(())
+    },
+};
 
-/// The request and its decision, expiring a pending request at `now`; `now` of zero never
-/// expires.
-fn status_in(
-    tx: &mut Tx<'_>,
-    operation: &str,
-    id: &str,
-    now: f64,
-    revision: i64,
-    limits: &ApprovalLimits,
-) -> io::Result<Option<ApprovalStatus>> {
-    let Some(row) = tx.query_opt(
-        "SELECT state, record FROM ai6_approvals WHERE operation = $1 AND id = $2",
-        &[operation.into(), id.into()],
-    )?
-    else {
-        return Ok(None);
+pub(super) const CLASSES: Family = Family {
+    old: "ai6_class_authorizations",
+    kept: "ai6_kept_class_authorizations",
+    key: &["operation", "id"],
+    columns: &["record"],
+    records: "ai6_rec_class_authorizations",
+    table: || &*CLASS_TABLE,
+    check: |row| old_class_row(row).map(|_| ()),
+    take_in: |tx, row| {
+        let row = old_class_row(row)?;
+        tx.records()?.insert(&CLASS_TABLE, &row)?;
+        Ok(1)
+    },
+    give_back: |tx, revision| {
+        GiveBack {
+            table: &CLASS_TABLE,
+            kept: (
+                "ai6_kept_class_authorizations",
+                &["operation", "id"],
+                "record",
+            ),
+            same: |text, row| {
+                old_class(text)
+                    .and_then(|class| ClassRow::of(&class))
+                    .is_ok_and(|kept| kept == *row)
+            },
+            write: &|tx, row| {
+                let class = ClassAuthorization::from(row.clone());
+                tx.execute(
+                    "INSERT INTO ai6_kept_class_authorizations \
+                     (operation, id, created_at, record, revision) VALUES ($1, $2, $3, $4, $5) \
+                     ON CONFLICT (operation, id) DO UPDATE SET created_at = excluded.created_at, \
+                     record = excluded.record, revision = excluded.revision",
+                    &[
+                        class.operation.as_str().into(),
+                        class.id.as_str().into(),
+                        class.created_at.into(),
+                        to_json(&class)?.into(),
+                        revision.into(),
+                    ],
+                )
+                .map(|_| ())
+            },
+        }
+        .run(tx)
+    },
+};
+
+/// The request or decision an earlier build kept as `text`, in any shape one wrote it in.
+fn old_status(decided: bool, text: &str) -> io::Result<ApprovalStatus> {
+    let current = match current_text(decided, text) {
+        Earlier::Rewritten(text) => Some(text),
+        Earlier::Current | Earlier::Unreadable => None,
     };
-    if row.text(0)? == "decided" {
-        return from_json(&row.text(1)?, "green ink record")
-            .map(|a| Some(ApprovalStatus::Decided(a)));
+    let text = current.as_deref().unwrap_or(text);
+    if decided {
+        serde_json::from_str(text)
+            .map(ApprovalStatus::Decided)
+            .map_err(|error| unread("a green ink decision", &error))
+    } else {
+        serde_json::from_str(text)
+            .map(ApprovalStatus::Pending)
+            .map_err(|error| unread("a green ink request", &error))
     }
-    let request: ApprovalRequest = from_json(&row.text(1)?, "green ink record")?;
-    if now > 0.0 && request.expires_at <= now {
-        let approval = expired(&request);
-        settle(tx, &approval, revision, limits)?;
-        return Ok(Some(ApprovalStatus::Decided(approval)));
-    }
-    Ok(Some(ApprovalStatus::Pending(request)))
 }
 
-/// The Mission's requests with their decisions, naming the rows that do not decode.
-fn mission_approvals_reading_in(
-    tx: &mut Tx<'_>,
-    operation: &str,
-    mission: &str,
-    now: f64,
-    revision: i64,
-    limits: &ApprovalLimits,
-) -> io::Result<Reading<ApprovalStatus>> {
-    let rows = tx.query(
-        "SELECT id, state, record FROM ai6_approvals WHERE operation = $1 AND mission = $2 \
-         ORDER BY seq, id",
-        &[operation.into(), mission.into()],
-    )?;
-    let mut reading = Reading::default();
-    for row in rows {
-        let id = row.text(0)?;
-        let record = row.text(2)?;
-        if row.text(1)? == "decided" {
-            match serde_json::from_str::<Approval>(&record) {
-                Ok(approval) => reading.rows.push(ApprovalStatus::Decided(approval)),
-                Err(_) => reading.unreadable.push(id),
-            }
-            continue;
-        }
-        let Ok(request) = serde_json::from_str::<ApprovalRequest>(&record) else {
-            reading.unreadable.push(id);
-            continue;
+fn old_row(row: &Row) -> io::Result<ApprovalRow> {
+    let decided = match row.text(3)?.as_str() {
+        "decided" => true,
+        "pending" => false,
+        _ => return Err(invalid_data("its state is neither pending nor decided")),
+    };
+    let status = old_status(decided, &row.text(5)?)?;
+    let request = status.request();
+    if request.operation != row.text(0)?
+        || request.id != row.text(1)?
+        || request.mission.as_str() != row.text(2)?
+    {
+        return Err(invalid_data(
+            "the request has another Operation, id or Mission than its row",
+        ));
+    }
+    ApprovalRow::of(&status, row.int(4)?)
+}
+
+fn old_class(text: &str) -> io::Result<ClassAuthorization> {
+    serde_json::from_str(text).map_err(|error| unread("a class authorisation", &error))
+}
+
+fn old_class_row(row: &Row) -> io::Result<ClassRow> {
+    let class = old_class(&row.text(2)?)?;
+    if class.operation != row.text(0)? || class.id != row.text(1)? {
+        return Err(invalid_data(
+            "the class authorisation has another Operation or id than its row",
+        ));
+    }
+    ClassRow::of(&class)
+}
+
+fn at(at: Option<f64>) -> io::Result<Option<Timestamp>> {
+    at.map(exact).transpose()
+}
+
+impl ApprovalRow {
+    fn of(status: &ApprovalStatus, seq: i64) -> io::Result<Self> {
+        let request = status.request().clone();
+        Ok(Self {
+            operation: request.operation,
+            id: request.id,
+            mission: request.mission.into(),
+            seq,
+            run: request.run.into(),
+            agent: request.agent,
+            scope_kind: request.scope.kind,
+            scope_target: request.scope.target,
+            reason: request.reason,
+            requested_at: exact(request.requested_at)?,
+            expires_at: end(request.expires_at)?,
+            proposed_role: request.proposed_role,
+            rearmed: request
+                .rearmed
+                .map(|rearmed| {
+                    Ok::<_, io::Error>(RearmedRow {
+                        by: rearmed.by,
+                        at: exact(rearmed.at)?,
+                        note: rearmed.note,
+                        told_at: at(rearmed.told_at)?,
+                    })
+                })
+                .transpose()?,
+            links: request.links,
+            revision: request.revision,
+            earlier: request.earlier,
+            thread: request.thread,
+            awaiting: request.awaiting,
+            options: request.options,
+            question: request.question,
+            title: request.title,
+            form: request
+                .form
+                .map(|form| form.schema().to_value().map_err(io::Error::other))
+                .transpose()?,
+            recommended: request.recommended,
+            on_expiry: request.on_expiry,
+            unchecked: request.unchecked,
+            re_asks: request.re_asks,
+            charge: request.charge,
+            decided: match status {
+                ApprovalStatus::Pending(_) => None,
+                ApprovalStatus::Decided(approval) => Some(DecidedRow::of(approval)?),
+            },
+        })
+    }
+
+    /// The request, or its decision. Fails for a row that holds what no request can.
+    fn status(self) -> io::Result<ApprovalStatus> {
+        let invalid = |what: &str| invalid_data(format!("invalid green ink record: {what}"));
+        let request = ApprovalRequest {
+            id: self.id,
+            operation: self.operation,
+            mission: MissionId::try_new(self.mission).map_err(|_| invalid("its Mission"))?,
+            run: RunId::try_new(self.run).map_err(|_| invalid("its Run"))?,
+            agent: self.agent,
+            scope: ActionScope {
+                kind: self.scope_kind,
+                target: self.scope_target,
+            },
+            reason: self.reason,
+            requested_at: seconds(self.requested_at),
+            expires_at: seconds(self.expires_at),
+            proposed_role: self.proposed_role,
+            rearmed: self.rearmed.map(|rearmed| Rearming {
+                by: rearmed.by,
+                at: seconds(rearmed.at),
+                note: rearmed.note,
+                told_at: rearmed.told_at.map(seconds),
+            }),
+            links: self.links,
+            revision: self.revision,
+            earlier: self.earlier,
+            thread: self.thread,
+            awaiting: self.awaiting,
+            options: self.options,
+            question: self.question,
+            title: self.title,
+            form: self
+                .form
+                .map(|form| SchemaDoc::from_value(&form).map(ApprovalForm::from))
+                .transpose()
+                .map_err(|_| invalid("its form"))?,
+            recommended: self.recommended,
+            on_expiry: self.on_expiry,
+            unchecked: self.unchecked,
+            re_asks: self.re_asks,
+            charge: self.charge,
         };
-        if now > 0.0 && request.expires_at <= now {
-            let approval = expired(&request);
-            settle(tx, &approval, revision, limits)?;
-            reading.rows.push(ApprovalStatus::Decided(approval));
-        } else {
-            reading.rows.push(ApprovalStatus::Pending(request));
+        let Some(decided) = self.decided else {
+            return Ok(ApprovalStatus::Pending(request));
+        };
+        Ok(ApprovalStatus::Decided(Approval {
+            request,
+            decision: decided.decision,
+            signer: decided.signer,
+            at: seconds(decided.at),
+            expires_at: decided.expires_at.map(seconds),
+            note: decided.note,
+            revoked: decided.revoked.map(Into::into),
+            notified_at: decided.notified_at.map(seconds),
+            spent_at: decided.spent_at.map(seconds),
+            used_at: decided.used_at.map(seconds),
+            superseded_by: decided.superseded_by,
+            option: decided.option,
+            answers: decided
+                .answers
+                .map(|answers| ApprovalAnswers::of(answers).ok_or_else(|| invalid("its answers")))
+                .transpose()?,
+        }))
+    }
+}
+
+impl DecidedRow {
+    fn of(approval: &Approval) -> io::Result<Self> {
+        Ok(Self {
+            decision: approval.decision,
+            signer: approval.signer.clone(),
+            // A request nobody decided is decided at its expiry.
+            at: end(approval.at)?,
+            expires_at: approval.expires_at.map(end).transpose()?,
+            note: approval.note.clone(),
+            revoked: approval.revoked.as_ref().map(RevokedRow::of).transpose()?,
+            notified_at: at(approval.notified_at)?,
+            spent_at: at(approval.spent_at)?,
+            used_at: at(approval.used_at)?,
+            superseded_by: approval.superseded_by.clone(),
+            option: approval.option.clone(),
+            answers: approval
+                .answers
+                .as_ref()
+                .map(|answers| answers.as_map().clone().into()),
+        })
+    }
+}
+
+impl RevokedRow {
+    fn of(revoked: &Revocation) -> io::Result<Self> {
+        Ok(Self {
+            by: revoked.by.clone(),
+            at: exact(revoked.at)?,
+            note: revoked.note.clone(),
+        })
+    }
+}
+
+impl From<RevokedRow> for Revocation {
+    fn from(row: RevokedRow) -> Self {
+        Self::new(row.by, seconds(row.at), row.note)
+    }
+}
+
+impl ClassRow {
+    fn of(class: &ClassAuthorization) -> io::Result<Self> {
+        let revoked = class.revoked.as_ref().map(RevokedRow::of).transpose()?;
+        let class = class.clone();
+        Ok(Self {
+            operation: class.operation,
+            id: class.id,
+            kinds: class.kinds,
+            target_pattern: class.target_pattern,
+            agents: class.agents,
+            roles: class.roles,
+            clearance_min: class.clearance_min,
+            max_uses: class.max_uses,
+            uses: class.uses,
+            expires_at: end(class.expires_at)?,
+            signer: class.signer,
+            created_at: exact(class.created_at)?,
+            revoked,
+            proposed_roles: class.proposed_roles,
+        })
+    }
+}
+
+impl From<ClassRow> for ClassAuthorization {
+    fn from(row: ClassRow) -> Self {
+        Self {
+            id: row.id,
+            operation: row.operation,
+            kinds: row.kinds,
+            target_pattern: row.target_pattern,
+            agents: row.agents,
+            roles: row.roles,
+            clearance_min: row.clearance_min,
+            max_uses: row.max_uses,
+            uses: row.uses,
+            expires_at: seconds(row.expires_at),
+            signer: row.signer,
+            created_at: seconds(row.created_at),
+            revoked: row.revoked.map(Into::into),
+            proposed_roles: row.proposed_roles,
+        }
+    }
+}
+
+/// `at`, in Unix seconds, to compare the times of green ink with: one before the years kept is
+/// their first instant.
+fn bound(at: f64) -> io::Result<Timestamp> {
+    const FIRST: i64 = -62_167_219_200;
+    #[expect(clippy::cast_precision_loss, reason = "exact: 36 bits")]
+    let first = FIRST as f64;
+    if at == f64::INFINITY {
+        return end(f64::MAX);
+    }
+    // Not `max`, which would make a number of what is none.
+    end(if at < first { first } else { at })
+}
+
+/// A request or decision and the number that orders it.
+type Kept = (i64, ApprovalStatus);
+
+/// Whether a request that waits has expired at `now`; `now` of zero never expires one.
+fn is_due(status: &ApprovalStatus, now: f64) -> bool {
+    matches!(status, ApprovalStatus::Pending(request) if now > 0.0 && request.expires_at <= now)
+}
+
+fn hold(tx: &mut Tx<'_>) -> io::Result<()> {
+    Ok(tx.records()?.hold(&[&*TABLE])?)
+}
+
+/// Whether `error` says a row did not read, as against the database failing.
+fn is_unread(error: &coqui_db::Error) -> bool {
+    error.kind() == ErrorKind::InvalidData && error.row_key().is_some()
+}
+
+/// The rows of `table` that `filter` answers, in `order`, and the ids of those that do not read,
+/// one by one: what is left to do when a read of them together met one.
+fn one_by_one<T: FromWalk>(
+    tx: &mut Tx<'_>,
+    table: &Table<T>,
+    filter: &Filter,
+    order: &Order,
+) -> io::Result<(Vec<T>, Vec<String>)> {
+    let records = tx.records()?;
+    let keys: Vec<(String, String)> = records.select(
+        &Query::table(table)
+            .filter(filter.clone())
+            .order(order.clone()),
+    )?;
+    let (mut rows, mut unreadable) = (Vec::new(), Vec::new());
+    for (operation, id) in keys {
+        match records.get(table, &[operation.into(), id.as_str().into()]) {
+            Ok(found) => rows.extend(found.map(|stored| stored.row)),
+            Err(error) if is_unread(&error) => unreadable.push(id),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok((rows, unreadable))
+}
+
+/// The requests of `rows`, the ones that hold what no request can among the unreadable.
+fn reading_of((rows, mut unreadable): (Vec<ApprovalRow>, Vec<String>)) -> Reading<Kept> {
+    let mut read = Vec::with_capacity(rows.len());
+    for row in rows {
+        let (seq, id) = (row.seq, row.id.clone());
+        match row.status() {
+            Ok(status) => read.push((seq, status)),
+            Err(_) => unreadable.push(id),
+        }
+    }
+    Reading {
+        rows: read,
+        unreadable,
+    }
+}
+
+/// The requests `filter` answers, in `order`, as they are kept, naming those that do not read.
+fn kept_in(tx: &mut Tx<'_>, filter: &Filter, order: &Order) -> io::Result<Reading<Kept>> {
+    match tx.records()?.find(&TABLE, filter, order, usize::MAX) {
+        Ok(found) => Ok(reading_of((
+            found.into_iter().map(|stored| stored.row).collect(),
+            Vec::new(),
+        ))),
+        Err(error) if is_unread(&error) => one_by_one(tx, &TABLE, filter, order).map(reading_of),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// As [`kept_in`], the requests that expired by `now` decided so. The caller holds the table.
+fn settled_in(
+    tx: &mut Tx<'_>,
+    filter: &Filter,
+    order: &Order,
+    now: f64,
+    limits: &ApprovalLimits,
+) -> io::Result<Reading<Kept>> {
+    let mut reading = kept_in(tx, filter, order)?;
+    for (seq, status) in &mut reading.rows {
+        if is_due(status, now) {
+            let approval = expired(status.request());
+            settle(tx, *seq, &approval, limits)?;
+            *status = ApprovalStatus::Decided(approval);
         }
     }
     Ok(reading)
 }
 
-/// As the reading, refusing when a row does not decode: a decision on a Mission's approvals
-/// must not pass over one it cannot read.
-fn mission_approvals_in(
+/// The request of this key as it is kept.
+fn get(tx: &mut Tx<'_>, operation: &str, id: &str) -> io::Result<Option<Kept>> {
+    tx.records()?
+        .get(&TABLE, &[operation.into(), id.into()])?
+        .map(|stored| Ok((stored.row.seq, stored.row.status()?)))
+        .transpose()
+}
+
+/// The request and its decision, expiring a pending request at `now`. The caller holds the table.
+fn status_in(
     tx: &mut Tx<'_>,
     operation: &str,
-    mission: &str,
+    id: &str,
     now: f64,
-    revision: i64,
     limits: &ApprovalLimits,
-) -> io::Result<Vec<ApprovalStatus>> {
-    let reading = mission_approvals_reading_in(tx, operation, mission, now, revision, limits)?;
-    match reading.notice() {
-        Some(notice) => Err(invalid_data(format!("green ink: {notice}"))),
-        None => Ok(reading.rows),
+) -> io::Result<Option<Kept>> {
+    let Some((seq, status)) = get(tx, operation, id)? else {
+        return Ok(None);
+    };
+    if is_due(&status, now) {
+        let approval = expired(status.request());
+        settle(tx, seq, &approval, limits)?;
+        return Ok(Some((seq, ApprovalStatus::Decided(approval))));
+    }
+    Ok(Some((seq, status)))
+}
+
+/// Refuses a record longer than its limit, counted as the JSON the file Registry writes.
+fn check_size(record: &impl serde::Serialize, limits: &ApprovalLimits) -> io::Result<()> {
+    if bounded(record, limits.record_bytes)? {
+        Ok(())
+    } else {
+        Err(invalid_data("green ink record exceeds the size limit"))
     }
 }
 
-/// Stores a decision in place of its pending request.
+/// Stores a decision over its request.
 fn settle(
     tx: &mut Tx<'_>,
+    seq: i64,
     approval: &Approval,
-    revision: i64,
     limits: &ApprovalLimits,
 ) -> io::Result<()> {
-    tx.execute(
-        "UPDATE ai6_approvals SET state = 'decided', record = $3, revision = $4 \
-         WHERE operation = $1 AND id = $2",
-        &[
-            approval.request.operation.as_str().into(),
-            approval.request.id.as_str().into(),
-            record_json(approval, limits)?.into(),
-            revision.into(),
-        ],
-    )?;
+    check_size(approval, limits)?;
+    let row = ApprovalRow::of(&ApprovalStatus::Decided(approval.clone()), seq)?;
+    tx.records()?.put(&TABLE, &row)?;
     Ok(())
 }
 
 /// Stores `request`, pending, over the row it has.
 fn put_pending(
     tx: &mut Tx<'_>,
+    seq: i64,
     request: &ApprovalRequest,
-    revision: i64,
     limits: &ApprovalLimits,
 ) -> io::Result<()> {
-    tx.execute(
-        "UPDATE ai6_approvals SET state = 'pending', record = $3, revision = $4 \
-         WHERE operation = $1 AND id = $2",
-        &[
-            request.operation.as_str().into(),
-            request.id.as_str().into(),
-            record_json(request, limits)?.into(),
-            revision.into(),
-        ],
-    )?;
+    check_size(request, limits)?;
+    let row = ApprovalRow::of(&ApprovalStatus::Pending(request.clone()), seq)?;
+    tx.records()?.put(&TABLE, &row)?;
     Ok(())
 }
 
-/// Adds a request to its Operation's records, counting it against its Mission's bound.
-fn insert(
-    tx: &mut Tx<'_>,
-    request: &ApprovalRequest,
-    state: &str,
-    record: String,
-    revision: i64,
-    limits: &ApprovalLimits,
-) -> io::Result<()> {
-    let made = tx
-        .query_opt(
-            "SELECT count(*) FROM ai6_approvals WHERE operation = $1 AND mission = $2",
-            &[
-                request.operation.as_str().into(),
-                request.mission.as_str().into(),
-            ],
-        )?
-        .map_or(Ok(0), |row| row.int(0))?;
+/// The requests of one Mission, and the order they were filed in.
+fn of_mission(operation: &str, mission: &str) -> (Filter, Order) {
+    (
+        Filter::eq("mission", mission).and(Filter::eq("operation", operation)),
+        Order::asc("seq").then_asc("id"),
+    )
+}
+
+/// Adds a request or its decision after the Mission's others, counting it against its bound.
+fn insert(tx: &mut Tx<'_>, status: &ApprovalStatus, limits: &ApprovalLimits) -> io::Result<()> {
+    let request = status.request();
+    let (own, _) = of_mission(&request.operation, request.mission.as_str());
+    let found: Vec<(i64, Option<i64>)> =
+        tx.records()?
+            .select(&Query::table(&TABLE).filter(own).select([
+                Expr::count().named("made"),
+                Expr::max(Expr::column("seq")).named("last"),
+            ]))?;
+    let (made, last) = found.first().copied().unwrap_or_default();
     let most = limits.mission_requests;
     if !most.allows(made + 1) {
         return Err(invalid_data(format!(
             "the Mission has made {most} green ink requests"
         )));
     }
-    tx.execute(
-        "INSERT INTO ai6_approvals (operation, id, mission, state, record, seq, revision) \
-         VALUES ($1, $2, $3, $4, $5, $6, $6)",
-        &[
-            request.operation.as_str().into(),
-            request.id.as_str().into(),
-            request.mission.as_str().into(),
-            state.into(),
-            record.into(),
-            revision.into(),
-        ],
-    )?;
+    match status {
+        ApprovalStatus::Pending(request) => check_size(request, limits)?,
+        ApprovalStatus::Decided(approval) => check_size(approval, limits)?,
+    }
+    let row = ApprovalRow::of(status, last.unwrap_or(0) + 1)?;
+    tx.records()?.insert(&TABLE, &row)?;
     Ok(())
 }
 
-fn decided_in(tx: &mut Tx<'_>, operation: &str, id: &str) -> io::Result<Approval> {
-    let row = tx
-        .query_opt(
-            "SELECT record FROM ai6_approvals WHERE operation = $1 AND id = $2 AND state = 'decided'",
-            &[operation.into(), id.into()],
-        )?
-        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no decided green ink request"))?;
-    from_json(&row.text(0)?, "green ink record")
+/// Refuses one more pending request than an Operation may have.
+fn check_waiting(tx: &mut Tx<'_>, operation: &str, limits: &ApprovalLimits) -> io::Result<()> {
+    let pending = tx.records()?.count(
+        &TABLE,
+        &Filter::eq("operation", operation).and(is_pending()),
+    )?;
+    let most = limits.pending;
+    if most.allows(pending + 1) {
+        Ok(())
+    } else {
+        Err(invalid_data(format!(
+            "the Operation has {most} requests waiting for green ink"
+        )))
+    }
 }
 
-fn classes_in(tx: &mut Tx<'_>, operation: &str) -> io::Result<Vec<ClassAuthorization>> {
-    let rows = tx.query(
-        "SELECT record FROM ai6_class_authorizations WHERE operation = $1 ORDER BY created_at, id",
-        &[operation.into()],
-    )?;
-    let mut records = Vec::with_capacity(rows.len());
-    for row in rows {
-        if let Ok(record) = serde_json::from_str::<ClassAuthorization>(&row.text(0)?)
-            && record.operation == operation
-        {
-            records.push(record);
-        }
+fn decided_in(tx: &mut Tx<'_>, operation: &str, id: &str) -> io::Result<(i64, Approval)> {
+    match get(tx, operation, id)? {
+        Some((seq, ApprovalStatus::Decided(approval))) => Ok((seq, approval)),
+        _ => Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "no decided green ink request",
+        )),
     }
-    Ok(records)
+}
+
+/// The Operation's class authorisations `more` answers too, as they were granted. One that does
+/// not read approves nothing and is left out.
+fn classes_in(
+    tx: &mut Tx<'_>,
+    operation: &str,
+    more: Filter,
+) -> io::Result<Vec<ClassAuthorization>> {
+    let filter = Filter::eq("operation", operation).and(more);
+    let order = Order::asc("created_at").then_asc("id");
+    let rows: Vec<ClassRow> = match tx
+        .records()?
+        .find(&CLASS_TABLE, &filter, &order, usize::MAX)
+    {
+        Ok(found) => found.into_iter().map(|stored| stored.row).collect(),
+        Err(error) if is_unread(&error) => one_by_one(tx, &CLASS_TABLE, &filter, &order)?.0,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(rows.into_iter().map(Into::into).collect())
 }
 
 fn put_class(
     tx: &mut Tx<'_>,
-    record: &ClassAuthorization,
-    revision: i64,
+    class: &ClassAuthorization,
     limits: &ApprovalLimits,
 ) -> io::Result<()> {
-    tx.execute(
-        "INSERT INTO ai6_class_authorizations (operation, id, created_at, record, revision) \
-         VALUES ($1, $2, $3, $4, $5) ON CONFLICT (operation, id) \
-         DO UPDATE SET record = excluded.record, revision = excluded.revision",
-        &[
-            record.operation.as_str().into(),
-            record.id.as_str().into(),
-            record.created_at.into(),
-            record_json(record, limits)?.into(),
-            revision.into(),
-        ],
-    )?;
+    check_size(class, limits)?;
+    tx.records()?.put(&CLASS_TABLE, &ClassRow::of(class)?)?;
     Ok(())
 }
 
 impl SqlRegistry {
-    /// Every decision stored for the Operation; a row that does not decode is named.
-    fn decided_reading(&self, operation: &str) -> io::Result<Reading<Approval>> {
-        self.read_lone(|tx| {
-            let rows = tx.query(
-                "SELECT id, record FROM ai6_approvals WHERE operation = $1 AND state = 'decided'",
-                &[operation.into()],
-            )?;
-            let mut reading = Reading::default();
-            for row in rows {
-                match serde_json::from_str::<Approval>(&row.text(1)?) {
-                    Ok(approval) if approval.request.operation == operation => {
-                        reading.rows.push(approval);
-                    }
-                    Ok(_) => {}
-                    Err(_) => reading.unreadable.push(row.text(0)?),
-                }
-            }
-            Ok(reading)
+    /// Changes green ink: `work` runs once the earlier writers of requests are done.
+    fn write_approvals<T>(
+        &self,
+        work: impl FnOnce(&mut Tx<'_>, &ApprovalLimits) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let limits = self.current_limits();
+        self.db.write_records(|tx| {
+            hold(tx)?;
+            work(tx, &limits.approvals)
         })
     }
 
-    /// Overwrites the stored text of a request or decision, as a bad write or an older build
-    /// would leave it.
+    /// Changes the decision of this key.
+    fn change_decided<T>(
+        &self,
+        operation: &str,
+        id: &str,
+        change: impl FnOnce(&mut Approval) -> io::Result<(bool, T)>,
+    ) -> io::Result<T> {
+        validate_registry_key(operation)?;
+        validate_registry_key(id)?;
+        self.write_approvals(|tx, limits| {
+            let (seq, mut approval) = decided_in(tx, operation, id)?;
+            let (changed, answer) = change(&mut approval)?;
+            if changed {
+                settle(tx, seq, &approval, limits)?;
+            }
+            Ok(answer)
+        })
+    }
+
+    /// The first `most` requests `filter` answers, in `order`, as they are kept, naming those that
+    /// do not read; all of them when one does not.
+    fn first_approvals(
+        &self,
+        filter: &Filter,
+        order: &Order,
+        most: usize,
+    ) -> io::Result<Reading<Kept>> {
+        let found = self.read_lone(|tx| -> io::Result<_> {
+            match tx.records()?.find(&TABLE, filter, order, most) {
+                Ok(found) => Ok(Some(found)),
+                Err(error) if is_unread(&error) => Ok(None),
+                Err(error) => Err(error.into()),
+            }
+        })?;
+        match found {
+            Some(found) => Ok(reading_of((
+                found.into_iter().map(|stored| stored.row).collect(),
+                Vec::new(),
+            ))),
+            None => self
+                .read(|tx| one_by_one(tx, &TABLE, filter, order))
+                .map(reading_of),
+        }
+    }
+
+    /// As [`first_approvals`](Self::first_approvals), without a bound.
+    fn kept_approvals(&self, filter: &Filter, order: &Order) -> io::Result<Reading<Kept>> {
+        self.first_approvals(filter, order, usize::MAX)
+    }
+
+    /// As [`kept_approvals`](Self::kept_approvals), the requests that expired by `now` decided so:
+    /// a read alone unless there is one to decide.
+    fn settled_approvals(
+        &self,
+        filter: &Filter,
+        order: &Order,
+        now: f64,
+    ) -> io::Result<Reading<ApprovalStatus>> {
+        let mut reading = self.kept_approvals(filter, order)?;
+        if reading.rows.iter().any(|(_, status)| is_due(status, now)) {
+            reading =
+                self.write_approvals(|tx, limits| settled_in(tx, filter, order, now, limits))?;
+        }
+        Ok(statuses(reading))
+    }
+
+    /// The decisions of `decision` made since, the newest first, no more than one listing holds.
+    fn decided_since(
+        &self,
+        operation: &str,
+        decision: Decision,
+        since: f64,
+    ) -> io::Result<Reading<Approval>> {
+        validate_registry_key(operation)?;
+        let filter = Filter::eq("operation", operation)
+            .and(Filter::eq(
+                "decided_decision",
+                ai6_diptel::word_of(&decision),
+            ))
+            .and(Filter::ge("decided_at", bound(since)?));
+        let order = Order::desc("decided_at").then_asc("id");
+        let most = self.current_limits().approvals.expired_listed.or_max();
+        let mut reading = decided(self.first_approvals(&filter, &order, most)?);
+        reading.rows.truncate(most);
+        Ok(reading)
+    }
+
+    /// The Operation's unused approvals that `ends` answers too, in `order`.
+    fn unused(&self, operation: &str, ends: Filter, order: &Order) -> io::Result<Vec<Approval>> {
+        validate_registry_key(operation)?;
+        let filter = Filter::eq("operation", operation)
+            .and(is_unused())
+            .and(ends);
+        Ok(decided(self.kept_approvals(&filter, order)?).rows)
+    }
+
+    /// Removes the requests of `mission`, with their copies in the table the move kept, and answers
+    /// how many there were. The caller holds the table.
+    pub(super) fn remove_mission_approvals(
+        &self,
+        tx: &mut Tx<'_>,
+        mission: &str,
+    ) -> io::Result<u64> {
+        if self.db.keeps(FAMILY.kept) {
+            tx.execute(
+                "DELETE FROM ai6_kept_approvals WHERE mission = $1",
+                &[mission.into()],
+            )?;
+        }
+        Ok(tx
+            .records()?
+            .delete_where(&TABLE, &Filter::eq("mission", mission))?)
+    }
+
+    /// Spoils the stored links of a request or decision, as a bad write would leave them.
     #[cfg(test)]
     pub(crate) fn corrupt_approval(&self, _state: &str, operation: &str, id: &str, record: &str) {
         self.write(|tx, _| {
             tx.execute(
-                "UPDATE ai6_approvals SET record = $1 WHERE operation = $2 AND id = $3",
-                &[record.into(), operation.into(), id.into()],
+                "UPDATE ai6_rec_approvals SET links = $1 WHERE operation = $2 AND id = $3",
+                &[
+                    super::db::Value::Bytes(record.as_bytes().to_vec()),
+                    operation.into(),
+                    id.into(),
+                ],
             )
             .map(drop)
         })
@@ -292,60 +923,39 @@ impl SqlRegistry {
     }
 }
 
+fn statuses(reading: Reading<Kept>) -> Reading<ApprovalStatus> {
+    Reading {
+        rows: reading.rows.into_iter().map(|(_, status)| status).collect(),
+        unreadable: reading.unreadable,
+    }
+}
+
+/// The decisions among what was read.
+fn decided(reading: Reading<Kept>) -> Reading<Approval> {
+    Reading {
+        rows: reading
+            .rows
+            .into_iter()
+            .filter_map(|(_, status)| match status {
+                ApprovalStatus::Decided(approval) => Some(approval),
+                ApprovalStatus::Pending(_) => None,
+            })
+            .collect(),
+        unreadable: reading.unreadable,
+    }
+}
+
 impl ApprovalStore for SqlRegistry {
+    /// Nothing: a record of an earlier shape is rewritten as it moves into this build's tables.
     fn migrate_approvals(&self) -> io::Result<ApprovalMigration> {
-        // Read first: a write bumps the Registry's clock, which an open that finds nothing to
-        // rewrite must not do.
-        let (stale, mut unreadable) = self.read(earlier_rows)?;
-        if stale.is_empty() {
-            return Ok(ApprovalMigration {
-                rewritten: 0,
-                unreadable,
-            });
-        }
-        // Each row is read again where it is written: another Station may have rewritten it.
-        let (rewritten, still) = self.write(|tx, revision| {
-            let (mut rewritten, mut still) = (0, Vec::new());
-            for (operation, id) in &stale {
-                let Some(row) = tx.query_opt(
-                    "SELECT state, record FROM ai6_approvals WHERE operation = $1 AND id = $2",
-                    &[operation.as_str().into(), id.as_str().into()],
-                )?
-                else {
-                    continue;
-                };
-                match current_text(row.text(0)? == "decided", &row.text(1)?) {
-                    Earlier::Current => {}
-                    Earlier::Rewritten(text) => {
-                        tx.execute(
-                            "UPDATE ai6_approvals SET record = $3, revision = $4 \
-                             WHERE operation = $1 AND id = $2",
-                            &[
-                                operation.as_str().into(),
-                                id.as_str().into(),
-                                text.into(),
-                                revision.into(),
-                            ],
-                        )?;
-                        rewritten += 1;
-                    }
-                    Earlier::Unreadable => still.push(id.clone()),
-                }
-            }
-            Ok::<_, io::Error>((rewritten, still))
-        })?;
-        unreadable.extend(still);
-        Ok(ApprovalMigration {
-            rewritten,
-            unreadable,
-        })
+        Ok(ApprovalMigration::default())
     }
 
     fn check_approvals(&self) -> io::Result<ApprovalMigration> {
-        let (stale, unreadable) = self.read(earlier_rows)?;
+        let reading = self.kept_approvals(&Filter::all(), &Order::by_key())?;
         Ok(ApprovalMigration {
-            rewritten: stale.len(),
-            unreadable,
+            rewritten: 0,
+            unreadable: reading.unreadable,
         })
     }
 
@@ -354,91 +964,43 @@ impl ApprovalStore for SqlRegistry {
         request: &ApprovalRequest,
         coalesce_incident: bool,
     ) -> io::Result<(ApprovalStatus, bool)> {
-        let limits = &self.current_limits().approvals;
-        request.validate(limits)?;
-        self.write(|tx, revision| {
-            if let Some(status) =
-                status_in(tx, &request.operation, &request.id, 0.0, revision, limits)?
-            {
+        request.validate(&self.current_limits().approvals)?;
+        self.write_approvals(|tx, limits| {
+            if let Some((_, status)) = get(tx, &request.operation, &request.id)? {
                 return Ok((status, false));
             }
             if coalesce_incident && !request.question {
-                let statuses = mission_approvals_in(
-                    tx,
-                    &request.operation,
-                    request.mission.as_str(),
-                    request.requested_at,
-                    revision,
-                    limits,
-                )?;
+                let (own, order) = of_mission(&request.operation, request.mission.as_str());
+                let reading = settled_in(tx, &own, &order, request.requested_at, limits)?;
+                let statuses = whole(statuses(reading))?;
                 if let Some(first) = first_open_decision(&statuses, false) {
                     return Ok((ApprovalStatus::Pending(first.clone()), false));
                 }
             }
-            let pending = tx
-                .query_opt(
-                    "SELECT count(*) FROM ai6_approvals WHERE operation = $1 AND state = 'pending'",
-                    &[request.operation.as_str().into()],
-                )?
-                .map_or(Ok(0), |row| row.int(0))?;
-            let most = limits.pending;
-            if !most.allows(pending + 1) {
-                return Err(invalid_data(format!(
-                    "the Operation has {most} requests waiting for green ink"
-                )));
-            }
-            insert(
-                tx,
-                request,
-                "pending",
-                record_json(request, limits)?,
-                revision,
-                limits,
-            )?;
-            Ok((ApprovalStatus::Pending(request.clone()), true))
+            check_waiting(tx, &request.operation, limits)?;
+            let status = ApprovalStatus::Pending(request.clone());
+            insert(tx, &status, limits)?;
+            Ok((status, true))
         })
     }
 
     fn approval(&self, operation: &str, id: &str, now: f64) -> io::Result<Option<ApprovalStatus>> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
-        self.write(|tx, revision| {
-            status_in(
-                tx,
-                operation,
-                id,
-                now,
-                revision,
-                &self.current_limits().approvals,
-            )
-        })
+        let mut found = self.read_lone(|tx| get(tx, operation, id))?;
+        if found
+            .as_ref()
+            .is_some_and(|(_, status)| is_due(status, now))
+        {
+            found = self.write_approvals(|tx, limits| status_in(tx, operation, id, now, limits))?;
+        }
+        Ok(found.map(|(_, status)| status))
     }
 
     fn step_requests(&self, operation: &str, kind: &str) -> io::Result<Vec<ApprovalStatus>> {
         validate_registry_key(operation)?;
-        self.read_lone(|tx| {
-            let mut found = Vec::new();
-            for row in tx.query(
-                "SELECT state, record FROM ai6_approvals WHERE operation = $1",
-                &[operation.into()],
-            )? {
-                let status = if row.text(0)? == "decided" {
-                    serde_json::from_str::<Approval>(&row.text(1)?)
-                        .ok()
-                        .map(ApprovalStatus::Decided)
-                } else {
-                    serde_json::from_str::<ApprovalRequest>(&row.text(1)?)
-                        .ok()
-                        .map(ApprovalStatus::Pending)
-                };
-                if let Some(status) = status
-                    && status.request().scope.kind == kind
-                {
-                    found.push(status);
-                }
-            }
-            Ok(found)
-        })
+        let filter = Filter::eq("operation", operation).and(Filter::eq("scope_kind", kind));
+        Ok(statuses(self.kept_approvals(&filter, &Order::by_key())?).rows)
     }
 
     fn pending_approvals(&self, operation: &str, now: f64) -> io::Result<Vec<ApprovalRequest>> {
@@ -451,41 +1013,21 @@ impl ApprovalStore for SqlRegistry {
         now: f64,
     ) -> io::Result<Reading<ApprovalRequest>> {
         validate_registry_key(operation)?;
-        self.write(|tx, revision| {
-            let rows = tx.query(
-                "SELECT id, record FROM ai6_approvals WHERE operation = $1 AND state = 'pending'",
-                &[operation.into()],
-            )?;
-            let mut waiting = Vec::new();
-            let mut unreadable = Vec::new();
-            for row in rows {
-                let Ok(request) = serde_json::from_str::<ApprovalRequest>(&row.text(1)?) else {
-                    unreadable.push(row.text(0)?);
-                    continue;
-                };
-                if request.operation != operation {
-                    continue;
-                }
-                if request.expires_at <= now {
-                    settle(
-                        tx,
-                        &expired(&request),
-                        revision,
-                        &self.current_limits().approvals,
-                    )?;
-                } else {
-                    waiting.push(request);
-                }
-            }
-            waiting.sort_by(|left, right| {
-                left.requested_at
-                    .total_cmp(&right.requested_at)
-                    .then_with(|| left.id.cmp(&right.id))
-            });
-            Ok(Reading {
-                rows: waiting,
-                unreadable,
-            })
+        let reading = self.settled_approvals(
+            &Filter::eq("operation", operation).and(is_pending()),
+            &Order::asc("requested_at").then_asc("id"),
+            now,
+        )?;
+        Ok(Reading {
+            rows: reading
+                .rows
+                .into_iter()
+                .filter_map(|status| match status {
+                    ApprovalStatus::Pending(request) => Some(request),
+                    ApprovalStatus::Decided(_) => None,
+                })
+                .collect(),
+            unreadable: reading.unreadable,
         })
     }
 
@@ -495,18 +1037,7 @@ impl ApprovalStore for SqlRegistry {
         mission: &str,
         now: f64,
     ) -> io::Result<Vec<ApprovalStatus>> {
-        validate_registry_key(operation)?;
-        validate_registry_key(mission)?;
-        self.write(|tx, revision| {
-            mission_approvals_in(
-                tx,
-                operation,
-                mission,
-                now,
-                revision,
-                &self.current_limits().approvals,
-            )
-        })
+        whole(self.mission_approvals_reading(operation, mission, now)?)
     }
 
     fn mission_approvals_reading(
@@ -517,16 +1048,8 @@ impl ApprovalStore for SqlRegistry {
     ) -> io::Result<Reading<ApprovalStatus>> {
         validate_registry_key(operation)?;
         validate_registry_key(mission)?;
-        self.write(|tx, revision| {
-            mission_approvals_reading_in(
-                tx,
-                operation,
-                mission,
-                now,
-                revision,
-                &self.current_limits().approvals,
-            )
-        })
+        let (own, order) = of_mission(operation, mission);
+        self.settled_approvals(&own, &order, now)
     }
 
     fn live_approval(
@@ -557,40 +1080,31 @@ impl ApprovalStore for SqlRegistry {
         validate_ruling(ruling, &self.current_limits().approvals)?;
         // A request found expired is recorded as expired even though the ruling is refused,
         // so the transaction commits and the refusal is returned after it.
-        self.write(|tx, revision| {
-            Ok::<_, io::Error>(
-                match status_in(
-                    tx,
-                    operation,
-                    id,
-                    ruling.at,
-                    revision,
-                    &self.current_limits().approvals,
-                )? {
-                    None => Err(io::Error::new(
-                        io::ErrorKind::NotFound,
-                        "no such green ink request",
-                    )),
-                    Some(ApprovalStatus::Decided(approval))
-                        if approval.decision == ruling.decision
-                            && (ruling.option.is_none() || approval.option == ruling.option) =>
-                    {
-                        Ok(approval)
-                    }
-                    Some(ApprovalStatus::Decided(approval)) => Err(io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        format!(
-                            "the request was already {}",
-                            ai6_diptel::word_of(&approval.decision)
-                        ),
-                    )),
-                    Some(ApprovalStatus::Pending(request)) => {
-                        let approval = ruled(request, ruling)?;
-                        settle(tx, &approval, revision, &self.current_limits().approvals)?;
-                        Ok(approval)
-                    }
-                },
-            )
+        self.write_approvals(|tx, limits| {
+            Ok(match status_in(tx, operation, id, ruling.at, limits)? {
+                None => Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no such green ink request",
+                )),
+                Some((_, ApprovalStatus::Decided(approval)))
+                    if approval.decision == ruling.decision
+                        && (ruling.option.is_none() || approval.option == ruling.option) =>
+                {
+                    Ok(approval)
+                }
+                Some((_, ApprovalStatus::Decided(approval))) => Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!(
+                        "the request was already {}",
+                        ai6_diptel::word_of(&approval.decision)
+                    ),
+                )),
+                Some((seq, ApprovalStatus::Pending(request))) => {
+                    let approval = ruled(request, ruling)?;
+                    settle(tx, seq, &approval, limits)?;
+                    Ok(approval)
+                }
+            })
         })?
     }
 
@@ -600,22 +1114,19 @@ impl ApprovalStore for SqlRegistry {
         id: &str,
         revocation: &Revocation,
     ) -> io::Result<Approval> {
-        validate_registry_key(operation)?;
-        validate_registry_key(id)?;
         validate_note(revocation.note.as_deref(), &self.current_limits().approvals)?;
-        self.write(|tx, revision| {
-            let mut approval = decided_in(tx, operation, id)?;
+        self.change_decided(operation, id, |approval| {
             if approval.decision != Decision::Approved {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "only an approval can be revoked",
                 ));
             }
-            if approval.revoked.is_none() {
+            let changed = approval.revoked.is_none();
+            if changed {
                 approval.revoked = Some(revocation.clone());
-                settle(tx, &approval, revision, &self.current_limits().approvals)?;
             }
-            Ok(approval)
+            Ok((changed, approval.clone()))
         })
     }
 
@@ -635,15 +1146,7 @@ impl ApprovalStore for SqlRegistry {
         now: f64,
     ) -> io::Result<Reading<Approval>> {
         self.pending_approvals(operation, now)?;
-        let decided = self.decided_reading(operation)?;
-        Ok(Reading {
-            rows: newest_expired(
-                decided.rows,
-                since,
-                self.current_limits().approvals.expired_listed,
-            ),
-            unreadable: decided.unreadable,
-        })
+        self.decided_since(operation, Decision::Expired, since)
     }
 
     fn rejected_approvals(&self, operation: &str, since: f64) -> io::Result<Vec<Approval>> {
@@ -655,16 +1158,7 @@ impl ApprovalStore for SqlRegistry {
         operation: &str,
         since: f64,
     ) -> io::Result<Reading<Approval>> {
-        validate_registry_key(operation)?;
-        let decided = self.decided_reading(operation)?;
-        Ok(Reading {
-            rows: newest_rejected(
-                decided.rows,
-                since,
-                self.current_limits().approvals.expired_listed,
-            ),
-            unreadable: decided.unreadable,
-        })
+        self.decided_since(operation, Decision::Rejected, since)
     }
 
     fn rearm_approval(
@@ -677,29 +1171,12 @@ impl ApprovalStore for SqlRegistry {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
         validate_rearming(rearming, expires_at, &self.current_limits().approvals)?;
-        self.write(|tx, revision| {
-            let approval = expired_undecided(status_in(
-                tx,
-                operation,
-                id,
-                rearming.at,
-                revision,
-                &self.current_limits().approvals,
-            )?)?;
-            let pending = tx
-                .query_opt(
-                    "SELECT count(*) FROM ai6_approvals WHERE operation = $1 AND state = 'pending'",
-                    &[operation.into()],
-                )?
-                .map_or(Ok(0), |row| row.int(0))?;
-            let most = self.current_limits().approvals.pending;
-            if !most.allows(pending + 1) {
-                return Err(invalid_data(format!(
-                    "the Operation has {most} requests waiting for green ink"
-                )));
-            }
+        self.write_approvals(|tx, limits| {
+            let (seq, status) = status_in(tx, operation, id, rearming.at, limits)?.unzip();
+            let approval = expired_undecided(status)?;
+            check_waiting(tx, operation, limits)?;
             let request = rearmed(approval.request, rearming, expires_at);
-            put_pending(tx, &request, revision, &self.current_limits().approvals)?;
+            put_pending(tx, seq.unwrap_or_default(), &request, limits)?;
             Ok(request)
         })
     }
@@ -713,22 +1190,21 @@ impl ApprovalStore for SqlRegistry {
     ) -> io::Result<Approval> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
-        let limits = &self.current_limits().approvals;
         // A request found expired is recorded as expired even though enacting it is refused.
-        self.write(|tx, revision| {
-            Ok::<_, io::Error>(match status_in(tx, operation, id, at, revision, limits)? {
+        self.write_approvals(|tx, limits| {
+            Ok(match status_in(tx, operation, id, at, limits)? {
                 None => Err(io::Error::new(
                     io::ErrorKind::NotFound,
                     "no such green ink request",
                 )),
-                Some(ApprovalStatus::Pending(_)) => Err(io::Error::new(
+                Some((_, ApprovalStatus::Pending(_))) => Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "the request is still waiting",
                 )),
-                Some(ApprovalStatus::Decided(approval)) => {
+                Some((seq, ApprovalStatus::Decided(approval))) => {
                     enacted(approval.clone(), at, expires_at).and_then(|enacted| {
                         if enacted != approval {
-                            settle(tx, &enacted, revision, limits)?;
+                            settle(tx, seq, &enacted, limits)?;
                         }
                         Ok(enacted)
                     })
@@ -748,128 +1224,83 @@ impl ApprovalStore for SqlRegistry {
         validate_registry_key(id)?;
         // A request found expired is recorded as expired even though the change is refused, so
         // the transaction commits and the refusal is returned after it.
-        self.write(|tx, revision| {
-            let limits = &self.current_limits().approvals;
-            Ok::<_, io::Error>(
-                pending_for_amendment(status_in(tx, operation, id, now, revision, limits)?)
-                    .and_then(|request| {
-                        let request = amended(request, amendment, limits)?;
-                        put_pending(tx, &request, revision, limits)?;
-                        Ok(request)
-                    }),
-            )
+        self.write_approvals(|tx, limits| {
+            let (seq, status) = status_in(tx, operation, id, now, limits)?.unzip();
+            Ok(pending_for_amendment(status).and_then(|request| {
+                let request = amended(request, amendment, limits)?;
+                put_pending(tx, seq.unwrap_or_default(), &request, limits)?;
+                Ok(request)
+            }))
         })?
     }
 
     fn mark_rearming_told(&self, operation: &str, id: &str, at: f64) -> io::Result<()> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
-        self.write(|tx, revision| {
-            let row = tx
-                .query_opt(
-                    "SELECT record FROM ai6_approvals \
-                     WHERE operation = $1 AND id = $2 AND state = 'pending'",
-                    &[operation.into(), id.into()],
-                )?
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotFound, "no pending green ink request")
-                })?;
-            let mut request: ApprovalRequest = from_json(&row.text(0)?, "green ink record")?;
+        self.write_approvals(|tx, limits| {
+            let Some((seq, ApprovalStatus::Pending(mut request))) = get(tx, operation, id)? else {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "no pending green ink request",
+                ));
+            };
             if let Some(rearming) = request.rearmed.as_mut().filter(|r| r.told_at.is_none()) {
                 rearming.told_at = Some(at);
-                put_pending(tx, &request, revision, &self.current_limits().approvals)?;
+                put_pending(tx, seq, &request, limits)?;
             }
             Ok(())
         })
     }
 
     fn spend_approval(&self, operation: &str, id: &str, at: f64) -> io::Result<bool> {
-        validate_registry_key(operation)?;
-        validate_registry_key(id)?;
-        self.write(|tx, revision| {
-            let mut approval = decided_in(tx, operation, id)?;
-            if approval.spent_at.is_some() || !approval.is_live(at) {
-                return Ok(false);
+        self.change_decided(operation, id, |approval| {
+            let spends = approval.spent_at.is_none() && approval.is_live(at);
+            if spends {
+                approval.spent_at = Some(at);
             }
-            approval.spent_at = Some(at);
-            settle(tx, &approval, revision, &self.current_limits().approvals)?;
-            Ok(true)
+            Ok((spends, spends))
         })
     }
 
     fn mark_approval_notified(&self, operation: &str, id: &str, at: f64) -> io::Result<()> {
-        validate_registry_key(operation)?;
-        validate_registry_key(id)?;
-        self.write(|tx, revision| {
-            let mut approval = decided_in(tx, operation, id)?;
-            if approval.notified_at.is_none() {
-                approval.notified_at = Some(at);
-                settle(tx, &approval, revision, &self.current_limits().approvals)?;
-            }
-            Ok(())
+        self.change_decided(operation, id, |approval| {
+            let first = approval.notified_at.is_none();
+            approval.notified_at.get_or_insert(at);
+            Ok((first, ()))
         })
     }
 
     fn mark_approval_used(&self, operation: &str, id: &str, at: f64) -> io::Result<()> {
-        validate_registry_key(operation)?;
-        validate_registry_key(id)?;
-        self.write(|tx, revision| {
-            let mut approval = decided_in(tx, operation, id)?;
-            if approval.used_at.is_none() {
-                approval.used_at = Some(at);
-                settle(tx, &approval, revision, &self.current_limits().approvals)?;
-            }
-            Ok(())
+        self.change_decided(operation, id, |approval| {
+            let first = approval.used_at.is_none();
+            approval.used_at.get_or_insert(at);
+            Ok((first, ()))
         })
     }
 
     fn supersede_approval(&self, operation: &str, id: &str, run: &str) -> io::Result<()> {
-        validate_registry_key(operation)?;
-        validate_registry_key(id)?;
-        self.write(|tx, revision| {
-            let mut approval = decided_in(tx, operation, id)?;
-            if approval.superseded_by.is_none() {
-                approval.superseded_by = Some(run.to_owned());
-                settle(tx, &approval, revision, &self.current_limits().approvals)?;
-            }
-            Ok(())
+        self.change_decided(operation, id, |approval| {
+            let first = approval.superseded_by.is_none();
+            approval.superseded_by.get_or_insert_with(|| run.to_owned());
+            Ok((first, ()))
         })
     }
 
     fn lapsed_approvals(&self, operation: &str, since: f64, now: f64) -> io::Result<Vec<Approval>> {
-        validate_registry_key(operation)?;
-        self.read_lone(|tx| {
-            let mut decided = Vec::new();
-            for row in tx.query(
-                "SELECT record FROM ai6_approvals WHERE operation = $1 AND state = 'decided'",
-                &[operation.into()],
-            )? {
-                if let Ok(approval) = serde_json::from_str::<Approval>(&row.text(0)?)
-                    && approval.request.operation == operation
-                {
-                    decided.push(approval);
-                }
-            }
-            Ok(never_used(decided, since, now))
-        })
+        self.unused(
+            operation,
+            Filter::gt("decided_expires_at", bound(since)?)
+                .and(Filter::le("decided_expires_at", bound(now)?)),
+            &Order::asc("decided_expires_at").then_asc("id"),
+        )
     }
 
     fn unused_approvals(&self, operation: &str, now: f64) -> io::Result<Vec<Approval>> {
-        validate_registry_key(operation)?;
-        self.read_lone(|tx| {
-            let mut decided = Vec::new();
-            for row in tx.query(
-                "SELECT record FROM ai6_approvals WHERE operation = $1 AND state = 'decided'",
-                &[operation.into()],
-            )? {
-                if let Ok(approval) = serde_json::from_str::<Approval>(&row.text(0)?)
-                    && approval.request.operation == operation
-                {
-                    decided.push(approval);
-                }
-            }
-            Ok(still_unused(decided, now))
-        })
+        self.unused(
+            operation,
+            Filter::gt("decided_expires_at", bound(now)?),
+            &Order::asc("decided_at").then_asc("id"),
+        )
     }
 
     fn approve_by_class(
@@ -879,69 +1310,55 @@ impl ApprovalStore for SqlRegistry {
         clearance: &str,
         now: f64,
     ) -> io::Result<Option<Approval>> {
-        request.validate(&self.current_limits().approvals)?;
-        self.write(|tx, revision| {
-            if status_in(
-                tx,
-                &request.operation,
-                &request.id,
-                0.0,
-                revision,
-                &self.current_limits().approvals,
-            )?
-            .is_some()
-            {
+        let limits = self.current_limits();
+        let limits = &limits.approvals;
+        request.validate(limits)?;
+        self.db.write_records(|tx| {
+            tx.records()?.hold(&[&*TABLE, &*CLASS_TABLE])?;
+            if get(tx, &request.operation, &request.id)?.is_some() {
                 return Ok(None);
             }
-            let classes = classes_in(tx, &request.operation)?;
+            let standing = Filter::is_null("revoked_by").and(Filter::gt("expires_at", bound(now)?));
+            let classes = classes_in(tx, &request.operation, standing)?;
             let Some((class, approval)) =
                 match_class_approval(classes, request, role, clearance, now)
             else {
                 return Ok(None);
             };
-            put_class(tx, &class, revision, &self.current_limits().approvals)?;
-            insert(
-                tx,
-                &approval.request,
-                "decided",
-                record_json(&approval, &self.current_limits().approvals)?,
-                revision,
-                &self.current_limits().approvals,
-            )?;
+            put_class(tx, &class, limits)?;
+            insert(tx, &ApprovalStatus::Decided(approval.clone()), limits)?;
             Ok(Some(approval))
         })
     }
 
     fn put_class_authorization(&self, record: &ClassAuthorization) -> io::Result<()> {
-        record.validate(&self.current_limits().approvals)?;
-        self.write(|tx, revision| {
-            let held = tx
-                .query(
-                    "SELECT id FROM ai6_class_authorizations WHERE operation = $1",
-                    &[record.operation.as_str().into()],
-                )?
-                .into_iter()
-                .map(|row| row.text(0))
-                .collect::<io::Result<Vec<_>>>()?;
-            if held.contains(&record.id) {
+        let limits = self.current_limits();
+        let limits = &limits.approvals;
+        record.validate(limits)?;
+        self.db.write_records(|tx| {
+            let records = tx.records()?;
+            records.hold(&[&*CLASS_TABLE])?;
+            let own = Filter::eq("operation", record.operation.as_str());
+            let taken = own.clone().and(Filter::eq("id", record.id.as_str()));
+            if records.exists(&Query::table(&CLASS_TABLE).filter(taken))? {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "the class authorisation identity is taken",
                 ));
             }
-            let most = self.current_limits().approvals.class_authorizations;
-            if !most.allows(held.len() + 1) {
+            let most = limits.class_authorizations;
+            if !most.allows(records.count(&CLASS_TABLE, &own)? + 1) {
                 return Err(invalid_data(format!(
                     "the Operation holds {most} class authorisations"
                 )));
             }
-            put_class(tx, record, revision, &self.current_limits().approvals)
+            put_class(tx, record, limits)
         })
     }
 
     fn class_authorizations(&self, operation: &str) -> io::Result<Vec<ClassAuthorization>> {
         validate_registry_key(operation)?;
-        self.read_lone(|tx| classes_in(tx, operation))
+        self.read(|tx| classes_in(tx, operation, Filter::all()))
     }
 
     fn revoke_class_authorization(
@@ -953,21 +1370,30 @@ impl ApprovalStore for SqlRegistry {
     ) -> io::Result<ClassAuthorization> {
         validate_registry_key(operation)?;
         validate_registry_key(id)?;
-        self.write(|tx, revision| {
-            let row = tx
-                .query_opt(
-                    "SELECT record FROM ai6_class_authorizations WHERE operation = $1 AND id = $2",
-                    &[operation.into(), id.into()],
-                )?
+        let limits = self.current_limits();
+        self.db.write_records(|tx| {
+            let records = tx.records()?;
+            records.hold(&[&*CLASS_TABLE])?;
+            let found = records
+                .get(&CLASS_TABLE, &[operation.into(), id.into()])?
                 .ok_or_else(|| {
                     io::Error::new(io::ErrorKind::NotFound, "no such class authorisation")
                 })?;
-            let mut record: ClassAuthorization = from_json(&row.text(0)?, "green ink record")?;
+            let mut record = ClassAuthorization::from(found.row);
             if record.revoked.is_none() {
                 record.revoked = Some(Revocation::new(by, at, None));
-                put_class(tx, &record, revision, &self.current_limits().approvals)?;
+                put_class(tx, &record, &limits.approvals)?;
             }
             Ok(record)
         })
+    }
+}
+
+/// What was read, refusing when a row did not: a decision on a Mission's approvals must not pass
+/// over one it cannot read.
+fn whole(reading: Reading<ApprovalStatus>) -> io::Result<Vec<ApprovalStatus>> {
+    match reading.notice() {
+        Some(notice) => Err(invalid_data(format!("green ink: {notice}"))),
+        None => Ok(reading.rows),
     }
 }

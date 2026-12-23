@@ -1895,11 +1895,20 @@ fn schema_moves(
                 let shown = coqui_db::location::redact(&location);
                 format!("the {name} at {shown} cannot be read: {error}")
             })?;
-            if let Some(to_move) = to_move.filter(|to_move| to_move.rows > 0) {
-                notes.push(format!(
-                    "the {name}: rows its first start moves to this build's tables: {}",
-                    to_move.rows
-                ));
+            if let Some(to_move) = to_move {
+                if to_move.rows > 0 {
+                    notes.push(format!(
+                        "the {name}: rows its first start moves to this build's tables: {}",
+                        to_move.rows
+                    ));
+                }
+                notes.extend(to_move.drops.iter().map(|dropped| {
+                    format!(
+                        "the {name}: its first start drops {} ({} rows), which an earlier build \
+                         kept for a way back to the build before it",
+                        dropped.table, dropped.rows
+                    )
+                }));
                 stops |= !to_move.unmovable.is_empty();
                 notes.extend(to_move.unmovable.iter().map(|row| {
                     format!(

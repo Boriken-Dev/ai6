@@ -10,7 +10,7 @@
 //! previous holder committed, and reads run `REPEATABLE READ READ ONLY`, so a read of several
 //! tables sees one commit.
 //!
-//! A family with tables of records ([`super::records_1`]) is read and written through
+//! A family with tables of records ([`super::records_1`], [`super::records_2`]) is read and written through
 //! [`Tx::records`], in the same transaction as the SQL of the families that are still text. A
 //! write of such families alone takes no clock ([`Database::write_records`]): it holds its
 //! tables' counters, which serialize their writers in the same way.
@@ -30,8 +30,8 @@ use crate::directorates::registry::ready::{NotReady, NotReadyKind, SchemaMove};
 
 /// The schema version this build writes; a newer database is refused. Version 2 moved the
 /// Headquarters lease into the shared lease table; version 3 moved the audit log, the Station
-/// logbooks and the Runs into tables of records ([`moves`]).
-pub(super) const SCHEMA_VERSION: i64 = 3;
+/// logbooks and the Runs into tables of records, and version 4 green ink ([`moves`]).
+pub(super) const SCHEMA_VERSION: i64 = 4;
 
 /// The statements of version 2: what the old Headquarters lease table held moves into
 /// [`LEASES`], the term with it, and the table goes.
@@ -309,8 +309,8 @@ pub(crate) fn schema_of(dialect: coqui_db::Dialect) -> io::Result<coqui_db::Sche
 }
 
 /// The schema of the SQL families at `version`: the files, the clock's seed and the steps in SQL.
-/// Version 3 has no step here: it is written with the rows it moves ([`moves`]). `dialect` names
-/// the file a refusal sends the reader to.
+/// The versions after 2 have no step here: each is written with the rows it moves ([`moves`]).
+/// `dialect` names the file a refusal sends the reader to.
 pub(super) fn schema_at(dialect: coqui_db::Dialect, version: i64) -> io::Result<coqui_db::Schema> {
     let file = match dialect {
         coqui_db::Dialect::Postgres => "postgres.sql",
@@ -558,7 +558,7 @@ impl Database {
             Kept::Records(_) => return Ok(self),
         };
         Ok(Self {
-            kept: Kept::Records(Store::with_database(inner, &super::records_1()?)?),
+            kept: Kept::Records(moves::store_over(inner)?),
             ..self
         })
     }
@@ -583,7 +583,7 @@ impl Database {
                 ),
             ));
         }
-        let store = Store::with_database(builder(settings).open()?, &super::records_1()?)?;
+        let store = moves::store_over(builder(settings).open()?)?;
         Self::moving(store, location.dialect())
     }
 

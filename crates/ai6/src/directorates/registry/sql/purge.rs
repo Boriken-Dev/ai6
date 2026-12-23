@@ -4,8 +4,8 @@ use std::io;
 
 use super::briefs::filed_row;
 use super::db::Tx;
-use super::runs::{hold, mission_records, run_in};
-use super::{SqlRegistry, to_json};
+use super::runs::{mission_records, run_in};
+use super::{SqlRegistry, approvals, runs, to_json};
 use crate::directorates::registry::purge::{
     PurgeError, PurgeStore, Removed, brief_revision, check_mission, check_run, kinds, run_revision,
 };
@@ -25,7 +25,9 @@ impl PurgeStore for SqlRegistry {
     ) -> Result<Removed, PurgeError> {
         validate_registry_key(mission_id)?;
         self.write(|tx, clock| {
-            hold(tx)?;
+            tx.records()?
+                .hold(&[&*runs::TABLE, &*approvals::TABLE])
+                .map_err(io::Error::from)?;
             let row = tx
                 .query_opt(
                     "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs \
@@ -61,6 +63,10 @@ impl PurgeStore for SqlRegistry {
             );
             removed.add(kinds::RUNS, self.remove_mission_runs(tx, mission_id)?);
             removed.add(
+                kinds::APPROVALS,
+                self.remove_mission_approvals(tx, mission_id)?,
+            );
+            removed.add(
                 kinds::LEDGER_LINES,
                 tx.execute(
                     "DELETE FROM ai6_run_ledger_lines WHERE mission = $1",
@@ -71,10 +77,6 @@ impl PurgeStore for SqlRegistry {
                 (
                     kinds::LEDGERS,
                     "DELETE FROM ai6_run_ledgers WHERE mission = $1",
-                ),
-                (
-                    kinds::APPROVALS,
-                    "DELETE FROM ai6_approvals WHERE mission = $1",
                 ),
                 (
                     kinds::REVIEWS,
@@ -137,7 +139,7 @@ impl PurgeStore for SqlRegistry {
         validate_registry_key(run_id)?;
         let limits = self.current_limits();
         self.write(|tx, revision| {
-            hold(tx)?;
+            runs::hold(tx)?;
             let record = run_in(tx, run_id)?.ok_or(PurgeError::NotFound)?;
             check_run(&record, run_revision(&record)?, expected_revision)?;
             let mut removed = Removed::new(record.operation.as_deref(), record.handle.as_deref());
