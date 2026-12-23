@@ -49,6 +49,14 @@ required-features = ["cli"]
 name = "settings_reference"
 required-features = ["cli"]
 
+[[example]]
+name = "standin_claude"
+required-features = ["cli"]
+
+[[example]]
+name = "package"
+required-features = ["cli"]
+
 [[test]]
 name = "station_node"
 path = "tests/station_node.rs"
@@ -72,6 +80,11 @@ required-features = ["acp"]
 [[test]]
 name = "cli"
 path = "tests/cli.rs"
+required-features = ["cli"]
+
+[[test]]
+name = "first_run"
+path = "tests/first_run.rs"
 required-features = ["cli"]
 
 [[test]]
