@@ -237,6 +237,19 @@ ThemeData ooTheme(
         iconRailWidth: ooIconRailWidth,
         railWidth: ooRailWidth,
         barHeight: 68,
+        // The gold-bordered, glowing entry, the accent icon and the 44 px pitch the rail had.
+        selectedDecoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(10),
+          gradient: LinearGradient(
+            colors: tokens.gradient(tokens.selectedFill, tokens.raised),
+          ),
+          border: Border.all(color: tokens.accent.withValues(alpha: 0.7)),
+          boxShadow: tokens.glow(tokens.accent, radius: 10),
+        ),
+        selectedIcon: tokens.accent,
+        railPadding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+        rowHeight: 40,
+        rowGap: 4,
       ),
     ],
   );
