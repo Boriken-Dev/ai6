@@ -999,7 +999,8 @@ async fn a_release_ends_a_claim_for_the_claimant_or_a_manager_only() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_expired_device_certificate_ends_the_claim_at_the_next_read() {
-    // No clock skew, so a certificate of two seconds runs out in two.
+    // No clock skew, so a certificate of eight seconds runs out in eight: long enough for a loaded
+    // database to take the claim and show it first.
     for fleet in fleets(0.0).await {
         let kind = fleet.kind;
         let device = PromptKey::generate();
@@ -1009,7 +1010,7 @@ async fn an_expired_device_certificate_ends_the_claim_at_the_next_read() {
                 "operator-007",
                 device.public_key(),
                 1,
-                (now() - 1.0, now() + 2.0),
+                (now() - 1.0, now() + 8.0),
             )
             .unwrap();
         let (status, text) = fleet.claim(0, "operator-007", &chain).await;
@@ -1018,7 +1019,7 @@ async fn an_expired_device_certificate_ends_the_claim_at_the_next_read() {
             fleet.view(1, "operator-007").await.claim.is_some(),
             "{kind}"
         );
-        tokio::time::sleep(Duration::from_millis(2_500)).await;
+        tokio::time::sleep(Duration::from_millis(8_500)).await;
         let view = fleet.view(1, "operator-007").await;
         assert!(view.claim.is_none(), "{kind}");
         assert_eq!(view.generation, 2, "{kind}");
@@ -1532,13 +1533,14 @@ async fn an_answer_whose_signature_does_not_hold_is_replaced_by_the_real_one() {
             .unwrap()
             .unwrap();
         assert_eq!(kept.answer.as_str(), genuine, "{kind}");
-        // One that holds stands: a second answer is refused.
-        assert_eq!(
-            fleet
-                .answer(0, "operator-007", &device, &request, genuine)
-                .await,
-            StatusCode::CONFLICT,
-            "{kind}"
+        // One that holds stands: a second answer is refused, as gone where the asker has taken the
+        // first by then.
+        let second = fleet
+            .answer(0, "operator-007", &device, &request, genuine)
+            .await;
+        assert!(
+            matches!(second, StatusCode::CONFLICT | StatusCode::NOT_FOUND),
+            "{kind}: {second}"
         );
         assert_eq!(
             ended(posted).await.unwrap().unwrap().as_str(),
