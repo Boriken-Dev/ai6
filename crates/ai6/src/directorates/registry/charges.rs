@@ -266,6 +266,33 @@ pub struct ChargeRecord {
     /// The roster revision and route the Run that took its last turn was started on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ran_on: Option<RanOn>,
+    /// The timer turns in a row that found its own notices as they were, which its timer waits
+    /// longer for; kept here so a restart or a failover goes on from the wait it stood at. Absent
+    /// when its last turn was given none, or anything else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notices_unchanged: Option<NoticesUnchanged>,
+}
+
+/// What the timer turns of a charge found of the notices it holds.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoticesUnchanged {
+    /// The digest of the notices the last timer turn was given and how what they name stood.
+    pub digest: String,
+    /// The timer turns in a row, after the first, that were given the same.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub turns: u32,
+}
+
+impl NoticesUnchanged {
+    /// The notices of `digest`, found unchanged by `turns` timer turns after the first.
+    pub fn new(digest: impl Into<String>, turns: u32) -> Self {
+        Self {
+            digest: digest.into(),
+            turns,
+        }
+    }
 }
 
 /// A decided approval that no step has taken up yet, and what its charge has done about it.
@@ -427,9 +454,18 @@ pub struct ChargeUpdate {
     pub approvals: Option<Vec<ChargeApproval>>,
     /// What the Run that took the turn was started on.
     pub ran_on: Option<RanOn>,
+    /// What its timer turns found of its own notices; `Some(None)` forgets it.
+    pub notices_unchanged: Option<Option<NoticesUnchanged>>,
 }
 
 impl ChargeUpdate {
+    /// Records what its timer turns found of its own notices, or with `None` forgets it.
+    #[must_use]
+    pub fn notices_unchanged(mut self, found: Option<NoticesUnchanged>) -> Self {
+        self.notices_unchanged = Some(found);
+        self
+    }
+
     /// Records the approvals standing and what has passed each by.
     #[must_use]
     pub fn approvals(mut self, approvals: Vec<ChargeApproval>) -> Self {
@@ -815,6 +851,7 @@ pub(super) fn claim(
             approvals: Vec::new(),
             triage: ChargeTriage::default(),
             ran_on: None,
+            notices_unchanged: None,
         });
     };
     let mut log = Vec::new();
@@ -927,6 +964,9 @@ pub(super) fn apply(
             0
         };
         record.failing = if failed { update.failure } else { None };
+    }
+    if let Some(found) = update.notices_unchanged {
+        record.notices_unchanged = found;
     }
     append_log(record, update.log, limits);
     if let Some(mut approvals) = update.approvals {
@@ -1789,7 +1829,8 @@ mod tests {
                     None,
                     ChargeUpdate::default()
                         .turn_ended(true)
-                        .turn_failure(failing.clone()),
+                        .turn_failure(failing.clone())
+                        .notices_unchanged(Some(NoticesUnchanged::new("d1", 2))),
                 )
                 .unwrap();
         }
@@ -1806,6 +1847,9 @@ mod tests {
         let taken = wait_for_takeover(registry.as_ref(), "operation:G", "station-b");
         assert_eq!(taken.failed_turns, 3, "the count is the record's");
         assert_eq!(taken.failing.as_ref(), Some(&failing));
+        // The wait its unchanged notices stood at goes over with it.
+        let stood = NoticesUnchanged::new("d1", 2);
+        assert_eq!(taken.notices_unchanged.as_ref(), Some(&stood));
         let renewed = registry
             .claim_charge("operation:G", "00", "station-b", LONG)
             .unwrap();
@@ -1818,10 +1862,13 @@ mod tests {
                 "station-b",
                 taken.fence,
                 None,
-                ChargeUpdate::default().turn_ended(false),
+                ChargeUpdate::default()
+                    .turn_ended(false)
+                    .notices_unchanged(None),
             )
             .unwrap();
         assert_eq!((cleared.failed_turns, cleared.failing), (0, None));
+        assert_eq!(cleared.notices_unchanged, None);
         registry
             .update_charge(
                 "operation:G",

@@ -327,6 +327,8 @@ fn full_example(record: ConfigRecord) -> Value {
             "operation": "G",
             "wake_every": "none",
             "wake_every_idle": 7200,
+            "wake_backoff_max": 7200,
+            "max_named_per_report": 5,
             "wake_restarts_timer": true,
             "wake_missed_after": 900,
             "max_turns_per_hour": 12,

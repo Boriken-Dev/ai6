@@ -24,7 +24,7 @@ use crate::directorates::m::knowledge::fenced;
 use crate::directorates::m::reports::ReportFiling;
 use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::outcome::{Ended, MissionOutcome};
-use crate::directorates::registry::reports::{ReportFiler, ReportScope};
+use crate::directorates::registry::reports::{Report, ReportFiler, ReportScope};
 use crate::directorates::registry::runs::{RunError, RunRecord, RunResult, RunStatus};
 use crate::directorates::registry::store::{AuditRecord, LeaseRecovery};
 use crate::directorates::registry::timeline::TimelineEvent;
@@ -1130,6 +1130,8 @@ impl AreaDesk {
             scope: placed.scope.clone(),
             occurrences: placed.occurrences,
             subject: &placed.subject,
+            conditions: &placed.conditions,
+            standing: &placed.standing,
         })
     }
 
@@ -1204,7 +1206,12 @@ impl AreaDesk {
                 occurrences: report.occurrences,
                 filed_at: report.created,
                 last_reported: report.last_reported,
-                condition: report.condition.as_ref().map(ToString::to_string),
+                condition: report
+                    .condition
+                    .as_ref()
+                    .filter(|_| report.also.is_empty())
+                    .map(ToString::to_string),
+                conditions: tied_rows(report),
                 by_a_charge: matches!(report.filer, ReportFiler::Charge { .. }),
             })
             .collect();
@@ -1385,6 +1392,12 @@ struct Noticed<'a> {
     #[serde(skip_serializing_if = "is_once")]
     occurrences: u32,
     subject: &'a str,
+    /// The conditions the notice is tied to: it closes itself when the last has cleared.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    conditions: &'a [String],
+    /// Those of them that still stand.
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    standing: &'a [String],
 }
 
 fn is_once(count: &u32) -> bool {
@@ -1407,7 +1420,38 @@ struct OpenRow<'a> {
     last_reported: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     condition: Option<String>,
+    /// For a notice tied to several conditions: each, and whether it still stands.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    conditions: Vec<TiedRow>,
     by_a_charge: bool,
+}
+
+/// One of the conditions a notice is tied to, and whether it still stands.
+#[derive(Serialize)]
+struct TiedRow {
+    condition: String,
+    standing: bool,
+    /// When it cleared, as Unix seconds, once it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cleared_at: Option<f64>,
+}
+
+/// The rows of the conditions `report` is tied to when it is tied to several; none otherwise.
+fn tied_rows(report: &Report) -> Vec<TiedRow> {
+    if report.also.is_empty() {
+        return Vec::new();
+    }
+    report
+        .conditions()
+        .map(|tied| {
+            let done = report.cleared.iter().find(|done| done.condition == *tied);
+            TiedRow {
+                condition: tied.to_string(),
+                standing: done.is_none(),
+                cleared_at: done.map(|done| done.at),
+            }
+        })
+        .collect()
 }
 
 /// A Report filed for a person.

@@ -40,6 +40,7 @@ pub(super) mod notice;
 pub(super) mod oversight;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod settle;
+mod standing;
 pub(super) mod triage;
 mod turn;
 pub(super) mod unowned;
@@ -68,7 +69,7 @@ use crate::directorates::registry::approvals::Decision;
 use crate::directorates::registry::cables::CablePrincipal;
 use crate::directorates::registry::charges::{
     ChargeApproval, ChargeError, ChargeFailing, ChargeLogEntry, ChargeRecord, ChargeUpdate,
-    TURN_WINDOW_SECS,
+    NoticesUnchanged, TURN_WINDOW_SECS,
 };
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::{ReportCondition, ReportFiler};
@@ -277,6 +278,42 @@ impl ChargeEvent {
     }
 }
 
+/// What the timer of a charge knows of the notices it holds: while they are the only open work
+/// and nothing they are about changed since the last timer turn, each timer turn waits twice as
+/// long as the one before (`wake_backoff_max` bounds it).
+#[derive(Debug, Default)]
+struct NoticeWatch {
+    /// The digest of the notices the last look found, when they are the only open work.
+    seen: Option<u64>,
+    /// The digest of the notices the last timer turn was given.
+    turned: Option<u64>,
+    /// Timer turns in a row that were given the same notices, nothing about them changed.
+    unchanged_turns: u32,
+}
+
+impl NoticeWatch {
+    /// What the charge's record kept of it: a Station that restarts, or takes the charge over,
+    /// goes on from the wait it stood at. The first look at the area starts it again when the
+    /// notices are not as that turn found them.
+    fn kept(found: Option<&NoticesUnchanged>) -> Self {
+        let turned = found.and_then(|found| u64::from_str_radix(&found.digest, 16).ok());
+        Self {
+            seen: turned,
+            turned,
+            unchanged_turns: turned.and(found).map_or(0, |found| found.turns),
+        }
+    }
+
+    /// What of it the charge's record keeps.
+    fn to_keep(&self) -> Option<NoticesUnchanged> {
+        let digest = self.turned?;
+        Some(NoticesUnchanged::new(
+            format!("{digest:016x}"),
+            self.unchanged_turns,
+        ))
+    }
+}
+
 /// A charge this Station holds.
 pub(super) struct Live {
     scope: ChargeScope,
@@ -294,6 +331,9 @@ pub(super) struct Live {
     open_work: AtomicBool,
     /// The health summary of its area from the last look, which a timer wake carries.
     summary: Mutex<Option<area::AreaSummary>>,
+    /// What the timer knows of the notices the charge holds, to wait longer for ones that stand
+    /// unchanged.
+    notice_watch: Mutex<NoticeWatch>,
     /// The conditions AI6 tracks that the events of the turn under way name; a notice filed in it
     /// with no condition of its own takes the one it is about from here.
     woken_by: Mutex<Vec<ReportCondition>>,
@@ -535,6 +575,30 @@ impl Live {
             .lock()
             .map(|named| named.clone())
             .unwrap_or_default()
+    }
+
+    /// The interval of the timer wake of `charge` now: `wake_every` or `wake_every_idle` by
+    /// whether its area has open work, and longer while its own notices stand unchanged.
+    fn timer_every(&self, charge: &Charge) -> crate::bounds::TimeLimit {
+        let base = timer_of(charge, self.open_work.load(Ordering::Acquire));
+        let streak = self
+            .notice_watch
+            .lock()
+            .map_or(0, |watch| watch.unchanged_turns);
+        backed_off(base, charge.settings.wake_backoff_max, streak)
+    }
+
+    /// Notes that a timer turn is given notices that digest to `digest`: when the last timer turn
+    /// had the same and nothing else is open, the wait after this one doubles.
+    fn count_timer_turn(&self, digest: u64) {
+        if let Ok(mut watch) = self.notice_watch.lock() {
+            if watch.seen.is_some() && watch.turned == Some(digest) {
+                watch.unchanged_turns = watch.unchanged_turns.saturating_add(1);
+            } else {
+                watch.unchanged_turns = 0;
+            }
+            watch.turned = Some(digest);
+        }
     }
 
     fn set_woken_by(&self, named: Vec<ReportCondition>) {
@@ -937,6 +1001,7 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
             busy: AtomicBool::new(false),
             open_work: AtomicBool::new(true),
             summary: Mutex::new(None),
+            notice_watch: Mutex::new(NoticeWatch::kept(record.notices_unchanged.as_ref())),
             woken_by: Mutex::new(Vec::new()),
             first_seen: Mutex::new(BTreeMap::new()),
             sleepers_seen: Mutex::new(BTreeMap::new()),
@@ -1599,6 +1664,14 @@ fn look_at_area(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
     }
     live.open_work
         .store(survey.has_open_work(), Ordering::Release);
+    if let Ok(mut watch) = live.notice_watch.lock() {
+        watch.seen = survey.only_notices_open().then(|| survey.notices_digest());
+        // What the notices are about changed since the last timer turn, or other work is open:
+        // the timer starts again from `wake_every`.
+        if watch.seen.is_none() || watch.seen != watch.turned {
+            watch.unchanged_turns = 0;
+        }
+    }
     if let Ok(mut summary) = live.summary.lock() {
         *summary = Some(survey.summary());
     }
@@ -1830,7 +1903,7 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
         // While the area has open work the charge looks in on it every `wake_every`; with none, every
         // `wake_every_idle`, which by default is never.
         let open = live.open_work.load(Ordering::Acquire);
-        let every = timer_of(&charge, open);
+        let every = live.timer_every(&charge);
         // A turn that failed is tried once more at the next wake even when nothing else is due,
         // so an idle charge does not stay failed until a person comes.
         let failed = live.failed_turns.load(Ordering::Acquire);
@@ -1840,6 +1913,19 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
             .is_some_and(|every| now - since >= every.as_secs_f64());
         if timed {
             let area = live.summary.lock().ok().and_then(|summary| summary.clone());
+            let area = match area {
+                // The notices it lists say how what they are about stands as of this wake.
+                Some(area) => {
+                    let (looking, asked) = (state.clone(), charge.clone());
+                    let notices =
+                        tokio::task::spawn_blocking(move || area::own_notices(&looking, &asked))
+                            .await
+                            .unwrap_or_default();
+                    live.count_timer_turn(area::notices_digest(&notices));
+                    Some(area.with_notices(notices))
+                }
+                None => None,
+            };
             live.push(ChargeEvent::new(
                 "timer",
                 false,
@@ -1924,6 +2010,13 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
         return;
     }
     let person_only = events.iter().all(|event| event.kind == "control");
+    // Anything but the timer's own look is news: the timer starts again from `wake_every`.
+    if events.iter().any(|event| event.kind != "timer")
+        && let Ok(mut watch) = live.notice_watch.lock()
+    {
+        watch.unchanged_turns = 0;
+        watch.turned = None;
+    }
     // Reports wait for the charge every turn, not once: the oldest open ones are its duty, and
     // what it leaves open is given again to the next turn.
     let (looking, asked) = (state.clone(), charge.clone());
@@ -1967,6 +2060,24 @@ pub(super) fn timer_of(charge: &Charge, open: bool) -> crate::bounds::TimeLimit 
     }
 }
 
+/// How long a timer wait is when the charge's own notices stood unchanged through `streak` timer
+/// turns in a row: `base` doubled for each, up to `most`. A `most` at or under `base`, or no
+/// `base`, leaves the wait as it is.
+pub(super) fn backed_off(
+    base: crate::bounds::TimeLimit,
+    most: crate::bounds::TimeLimit,
+    streak: u32,
+) -> crate::bounds::TimeLimit {
+    let (Some(base_wait), Some(most_wait)) = (base.get(), most.get()) else {
+        return base;
+    };
+    if streak == 0 || most_wait <= base_wait {
+        return base;
+    }
+    let grown = base_wait.saturating_mul(1_u32 << streak.min(30));
+    crate::bounds::TimeLimit::at(grown.min(most_wait))
+}
+
 /// When the next timer wake of `live` is due: its last wake (else its claim) and the interval its
 /// area's state sets; `None` when that is `none`.
 fn timer_due(live: &Live) -> Option<f64> {
@@ -1976,7 +2087,7 @@ fn timer_due(live: &Live) -> Option<f64> {
         .ok()
         .and_then(|last| *last)
         .unwrap_or(live.claimed_at);
-    let every = timer_of(&live.settings(), live.open_work.load(Ordering::Acquire));
+    let every = live.timer_every(&live.settings());
     every.get().map(|every| since + every.as_secs_f64())
 }
 
@@ -2277,6 +2388,9 @@ async fn run_turn(
     live.room.turn(false, "station");
     let kinds: Vec<&str> = events.iter().map(|event| event.kind).collect();
     let mut update = ChargeUpdate::default().woke(now, true);
+    if let Ok(watch) = live.notice_watch.lock() {
+        update = update.notices_unchanged(watch.to_keep());
+    }
     let wake_ids: Vec<String> = events
         .iter()
         .filter_map(|event| event.control.clone())

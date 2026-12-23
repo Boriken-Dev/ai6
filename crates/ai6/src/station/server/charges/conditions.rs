@@ -8,12 +8,17 @@
 //! whose condition has cleared is closed, with the time and the reason as its resolution, and an
 //! audit record says so. A condition AI6 cannot judge from here (a Source this Station does not
 //! poll, a Station it has no check-in of) is left open: not knowing is not clearing.
+//!
+//! A notice about several conditions (two Stations that went dark) is tied to each. It records
+//! each that clears and stays open, showing which still stand, until the last has cleared; then it
+//! closes, and its resolution says for each when it cleared. One that clears and comes back is
+//! taken back into the ones that stand.
 
 use std::time::Duration;
 
 use super::super::{DaemonState, unix_now};
 use crate::directorates::registry::reports::{
-    ReportCondition, ReportFilter, ReportResolution, ReportState,
+    ConditionsJudged, Report, ReportCondition, ReportFilter, ReportState,
 };
 use crate::directorates::registry::store::AuditRecord;
 
@@ -23,8 +28,13 @@ pub(in crate::station::server) const CLEARED_BY: &str = "ai6:condition";
 /// The audit action of a Report closed because its condition cleared.
 pub(in crate::station::server) const CLEARED_ACTION: &str = "report.condition_cleared";
 
-/// One pass: closes every open Report whose condition has cleared. Returns the IDs closed.
-/// Nothing is judged from memory: a Registry that cannot be read closes nothing.
+/// The audit action of a tied condition that stands again after it had cleared.
+pub(in crate::station::server) const BACK_ACTION: &str = "report.condition_back";
+
+/// One pass: judges every condition of every open Report tied to some, and closes a Report whose
+/// conditions have all cleared. A Report tied to several records each that clears and each that
+/// comes back, and stays open while any stands. Returns the IDs closed. Nothing is judged from
+/// memory: a Registry that cannot be read closes nothing.
 pub(in crate::station::server) fn sweep(state: &DaemonState) -> Vec<String> {
     let Ok(open) = state
         .intake
@@ -35,55 +45,63 @@ pub(in crate::station::server) fn sweep(state: &DaemonState) -> Vec<String> {
     let now = unix_now();
     let mut closed = Vec::new();
     for report in open {
-        let Some(condition) = report.condition.clone() else {
+        let judged: Vec<(ReportCondition, Option<String>)> = report
+            .conditions()
+            .map(|condition| (condition.clone(), cleared(state, condition, now)))
+            .collect();
+        if judged.is_empty() {
             continue;
-        };
-        let Some(reason) = cleared(state, &condition, now) else {
-            continue;
-        };
-        if close(state, &report.id, &condition, &reason, now) {
+        }
+        if apply(state, &report, &judged, now) {
             closed.push(report.id);
         }
     }
     closed
 }
 
-/// Closes the Report `id` because `condition` cleared, `reason` saying how: audited first, then
-/// closed with the resolution, only while it is still open and still names that condition.
-fn close(
+/// Applies `judged` (every condition of `report`, in order, with why it cleared) to the Report:
+/// audited first, one record for each condition that cleared or came back, then written only
+/// while the stored Report is still open and still tied to exactly these conditions, so two
+/// Stations judging at once change it once. Returns whether the Report is now closed.
+fn apply(
     state: &DaemonState,
-    id: &str,
-    condition: &ReportCondition,
-    reason: &str,
+    report: &Report,
+    judged: &[(ReportCondition, Option<String>)],
     now: f64,
 ) -> bool {
-    let record = AuditRecord {
-        id: format!("{CLEARED_ACTION}-{}", uuid::Uuid::new_v4().simple()),
-        actor: CLEARED_BY.to_owned(),
-        action: CLEARED_ACTION.to_owned(),
-        operation: String::new(),
-        resource: Some(format!("station:{}", state.station_id)),
-        target: format!("{id} {condition}"),
-        at: now,
-    };
-    if state.intake.record_audit(&record).is_err() {
+    let mut probe = report.clone();
+    let Ok(step) = probe.judge_conditions(judged, CLEARED_BY, now) else {
         return false;
-    }
-    let mut change = |report: &mut crate::directorates::registry::reports::Report| {
-        if report.state != ReportState::Open || report.condition.as_ref() != Some(condition) {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "the report is no longer open on that condition",
-            ));
-        }
-        let mut resolution = ReportResolution::new(CLEARED_BY, now);
-        resolution.note = Some(reason.to_owned());
-        report.state = ReportState::Closed;
-        report.resolution = Some(resolution);
-        report.updated = now;
-        Ok(())
     };
-    state.intake.change_report(id, &mut change).is_ok()
+    let was = |condition: &ReportCondition| {
+        report
+            .cleared
+            .iter()
+            .any(|done| done.condition == *condition)
+    };
+    for (condition, reason) in judged {
+        let action = match (reason.is_some(), was(condition)) {
+            (true, false) => CLEARED_ACTION,
+            (false, true) => BACK_ACTION,
+            _ => continue,
+        };
+        let record = AuditRecord {
+            id: format!("{action}-{}", uuid::Uuid::new_v4().simple()),
+            actor: CLEARED_BY.to_owned(),
+            action: action.to_owned(),
+            operation: String::new(),
+            resource: Some(format!("station:{}", state.station_id)),
+            target: format!("{} {condition}", report.id),
+            at: now,
+        };
+        if state.intake.record_audit(&record).is_err() {
+            return false;
+        }
+    }
+    let mut change =
+        |stored: &mut Report| stored.judge_conditions(judged, CLEARED_BY, now).map(drop);
+    let written = state.intake.change_report(&report.id, &mut change);
+    matches!(step, ConditionsJudged::Closed) && written.is_ok()
 }
 
 /// Why `condition` no longer holds, in a sentence, or `None` while it holds or cannot be judged.

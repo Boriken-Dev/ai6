@@ -266,9 +266,14 @@ fn keeping(scope: &ChargeScope) -> String {
          same subject updates the open notice instead of filing another, and a condition AI6 \
          tracks (station-dark:ID, charge-lapsed:SCOPE, charge-failed:SCOPE, \
          source-poll-frozen:OPERATION/NAME, station-health:ID:memory) is named in `condition` \
-         so the notice closes itself when it clears. Settle what you filed once it is handled: \
-         close it with `assess_report` (no_action and the reason) and never leave your own \
-         notices open.";
+         so the notice closes itself when it clears; a notice filed in a turn that several of \
+         them woke, and that names more than one, is tied to each it names and closes when the \
+         last has cleared (its answer says which still stand). Settle what you filed once it is \
+         handled: close it with `assess_report` (no_action and the reason) and never leave your \
+         own notices open. A `timer` or `reports` event lists them with `about`: how the \
+         Stations and Missions each names stand now, read when the event was built. Judge a \
+         notice by that and never by what you remember: a Station shown as alive has checked in \
+         again.";
     match scope {
         ChargeScope::M => format!(
             "{reading} You keep all of AI6: you may act on any Operation's Missions, any \

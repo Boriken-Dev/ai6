@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::super::DaemonState;
+use super::super::{DaemonState, unix_now};
+use super::standing::{About, Standing};
 use crate::directorates::m::charges::{Charge, ChargeScope, EVERY_STATION_SCOPE};
 use crate::directorates::registry::reports::{
     Report, ReportCondition, ReportFiler, ReportFilter, ReportScope, ReportState,
@@ -84,6 +85,17 @@ impl Survey {
         !self.missions.is_empty() || self.open_reports > 0 || !self.own_notices.is_empty()
     }
 
+    /// Whether the charge's own notices are the only open work its timer is for.
+    pub(in crate::station::server) fn only_notices_open(&self) -> bool {
+        self.missions.is_empty() && self.open_reports == 0 && !self.own_notices.is_empty()
+    }
+
+    /// A digest of the notices and how what they are about stands: equal while nothing about
+    /// them changed (times of reading are not part of it).
+    pub(in crate::station::server) fn notices_digest(&self) -> u64 {
+        notices_digest(&self.own_notices)
+    }
+
     /// A short health summary of the area: counts by state, the oldest Mission that is not over.
     pub(in crate::station::server) fn summary(&self) -> AreaSummary {
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -105,15 +117,38 @@ impl Survey {
             }),
             reports_unassessed: self.open_reports,
             stuck_now: self.stuck.len(),
-            notices_to_settle: (!self.own_notices.is_empty()).then(|| NoticesToSettle {
-                notices: self.own_notices.clone(),
-                how: "These are notices you filed that are still open. Look at each: when what it \
-                      told is handled, close it with assess_report and no_action, giving the \
-                      reason. When it still stands, leave it open and do not file another notice \
-                      about it.",
-            }),
+            notices_to_settle: notices_to_settle(self.own_notices.clone()),
         }
     }
+}
+
+/// The digest of `notices`: their IDs and how what each names stands, never the times.
+pub(in crate::station::server) fn notices_digest(notices: &[OwnNotice]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for notice in notices {
+        notice.id.hash(&mut hasher);
+        if let Some(about) = &notice.about {
+            about.state_hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
+/// What a timer wake says of the notices a charge filed and has yet to settle, when it has any.
+pub(in crate::station::server) fn notices_to_settle(
+    notices: Vec<OwnNotice>,
+) -> Option<NoticesToSettle> {
+    (!notices.is_empty()).then_some(NoticesToSettle {
+        notices,
+        how: "These are notices you filed that are still open and tied to no condition AI6 \
+              tracks. Each says in `about` how the Stations and Missions it names stand now, \
+              read when this event was built (`as_of`). Judge each by that, never by what you \
+              remember or by what the notice says: a Station shown as alive has checked in \
+              again, however long ago the notice said it had not. When what it told is handled, \
+              close it with assess_report and no_action, giving the reason you read in `about`. \
+              When it still stands, leave it open and do not file another notice about it.",
+    })
 }
 
 /// A short health summary of the area, which a timer wake carries.
@@ -127,9 +162,18 @@ pub(in crate::station::server) struct AreaSummary {
     notices_to_settle: Option<NoticesToSettle>,
 }
 
+impl AreaSummary {
+    /// The summary with its notices read again: what a timer wake carries is read when the wake
+    /// is built, not when the area was last looked at.
+    pub(in crate::station::server) fn with_notices(mut self, notices: Vec<OwnNotice>) -> Self {
+        self.notices_to_settle = notices_to_settle(notices);
+        self
+    }
+}
+
 /// The notices a charge filed that stay open, which its timer wake names so the turn has the IDs.
 #[derive(Debug, Clone, Serialize)]
-struct NoticesToSettle {
+pub(in crate::station::server) struct NoticesToSettle {
     notices: Vec<OwnNotice>,
     how: &'static str,
 }
@@ -142,6 +186,9 @@ pub(in crate::station::server) struct OwnNotice {
     pub(in crate::station::server) kind: String,
     /// When it was filed, as Unix seconds.
     pub(in crate::station::server) filed_at: f64,
+    /// How what it names stands now, when it names a Station or a Mission.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::station::server) about: Option<About>,
 }
 
 /// The Mission of the area that has stood longest and is not over.
@@ -854,11 +901,10 @@ pub(in crate::station::server) fn own_notices(
     let filter = ReportFilter::all()
         .in_scope(scope)
         .in_state(ReportState::Open);
-    let mut notices: Vec<(f64, OwnNotice)> = state
-        .intake
-        .reports(&filter)
-        .unwrap_or_default()
-        .into_iter()
+    let open = state.intake.reports(&filter).unwrap_or_default();
+    let held: BTreeMap<String, &Report> = open.iter().map(|r| (r.id.clone(), r)).collect();
+    let mut notices: Vec<(f64, OwnNotice)> = open
+        .iter()
         .filter(|report| {
             matches!(&report.filer, ReportFiler::Charge { scope, .. } if *scope == who)
                 && report.condition.is_none()
@@ -868,19 +914,29 @@ pub(in crate::station::server) fn own_notices(
             (
                 report.created,
                 OwnNotice {
-                    id: report.id,
-                    kind: report.kind,
+                    id: report.id.clone(),
+                    kind: report.kind.clone(),
                     filed_at: report.created,
+                    about: None,
                 },
             )
         })
         .collect();
     notices.sort_by(|a, b| a.0.total_cmp(&b.0));
-    notices
+    let mut listed: Vec<OwnNotice> = notices
         .into_iter()
         .map(|(_, notice)| notice)
         .take(charge.settings.max_reports_per_turn.or_max())
-        .collect()
+        .collect();
+    if !listed.is_empty() {
+        let standing = Standing::read(state, unix_now(), charge.settings.max_named_per_report);
+        for notice in &mut listed {
+            notice.about = held
+                .get(&notice.id)
+                .and_then(|report| standing.about(report));
+        }
+    }
+    listed
 }
 
 /// How many Reports wait for the charge `charge` to assess: the open ones of its scope, and for
@@ -1003,6 +1059,7 @@ pub(in crate::station::server) fn report_duty(
     open.sort_by(|a, b| a.created.total_cmp(&b.created));
     let total = open.len();
     let bound = charge.settings.max_reports_per_turn.or_max();
+    let standing = Standing::read(state, unix_now(), charge.settings.max_named_per_report);
     let oldest: Vec<DutyReport> = open
         .iter()
         .take(bound)
@@ -1011,6 +1068,7 @@ pub(in crate::station::server) fn report_duty(
             kind: report.kind.clone(),
             severity: report.severity,
             filed_at: report.created,
+            about: standing.about(report),
         })
         .collect();
     Some(ReportDuty {
@@ -1019,7 +1077,10 @@ pub(in crate::station::server) fn report_duty(
         assess_now: oldest,
         how: "Read each with read_report (open_reports for a Station's or M's) and decide it \
               with assess_report. A routine entry (a log line, a status that needs no one) is \
-              closed with no_action; so is a notice you filed once what it told is handled.",
+              closed with no_action; so is a notice you filed once what it told is handled. A \
+              Report that names Stations or Missions carries `about`: how they stand now, read \
+              when this event was built. Judge by that, never by what you remember or by what \
+              the Report says.",
     })
 }
 
@@ -1039,4 +1100,7 @@ struct DutyReport {
     kind: String,
     severity: crate::directorates::registry::logbook::Severity,
     filed_at: f64,
+    /// How what it names stands now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    about: Option<About>,
 }

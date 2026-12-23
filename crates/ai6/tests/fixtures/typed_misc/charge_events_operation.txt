@@ -95,6 +95,6 @@ Charge operation:E1 wakes for 4 events. Events marked untrusted carry text writt
       "filed_at": 100.0
     }
   ],
-  "how": "Read each with read_report (open_reports for a Station's or M's) and decide it with assess_report. A routine entry (a log line, a status that needs no one) is closed with no_action; so is a notice you filed once what it told is handled."
+  "how": "Read each with read_report (open_reports for a Station's or M's) and decide it with assess_report. A routine entry (a log line, a status that needs no one) is closed with no_action; so is a notice you filed once what it told is handled. A Report that names Stations or Missions carries `about`: how they stand now, read when this event was built. Judge by that, never by what you remember or by what the Report says."
 }
 

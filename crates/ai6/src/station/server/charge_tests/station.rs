@@ -333,7 +333,11 @@ pub(super) async fn headquarters_until(
 ) {
     let deadline = Instant::now() + Duration::from_secs(90);
     while !done() {
-        assert!(Instant::now() < deadline, "never happened: {what}");
+        if Instant::now() >= deadline {
+            let record = state.intake.charge("m").unwrap();
+            let logbook = record.map(|record| record.logbook);
+            panic!("never happened: {what}; M's logbook: {logbook:#?}");
+        }
         charges::tend(state, true, true).await;
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

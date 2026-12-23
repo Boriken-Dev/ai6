@@ -625,6 +625,56 @@ impl<'de> Deserialize<'de> for ReportCondition {
     }
 }
 
+/// One of the conditions a Report is tied to that has cleared while others still stand.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClearedCondition {
+    /// The condition.
+    pub condition: ReportCondition,
+    /// When it was judged cleared, as Unix seconds.
+    pub at: f64,
+    /// Why it no longer holds, in AI6's own words.
+    pub note: String,
+}
+
+impl ClearedCondition {
+    /// `condition` cleared at `at` for the reason `note`.
+    pub fn new(condition: ReportCondition, at: f64, note: impl Into<String>) -> Self {
+        Self {
+            condition,
+            at,
+            note: note.into(),
+        }
+    }
+}
+
+/// What judging the conditions of a Report did to it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConditionsJudged {
+    /// Every condition had cleared: the Report is closed.
+    Closed,
+    /// Some stand: these cleared now, and these came back that had cleared.
+    Open {
+        /// The conditions newly judged cleared.
+        cleared: Vec<ReportCondition>,
+        /// The conditions that had cleared and are standing again.
+        back: Vec<ReportCondition>,
+    },
+}
+
+/// A Unix time as RFC 3339, for the words of a resolution.
+fn when(at: f64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(at as i64)
+        .ok()
+        .and_then(|moment| {
+            moment
+                .format(&time::format_description::well_known::Rfc3339)
+                .ok()
+        })
+        .unwrap_or_else(|| format!("{at}"))
+}
+
 fn once() -> u32 {
     1
 }
@@ -740,9 +790,117 @@ pub struct Report {
     /// The condition AI6 tracks that this Report is about: it closes when the condition clears.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub condition: Option<ReportCondition>,
+    /// The conditions beside `condition` that a notice about several was tied to; the Report
+    /// closes when the last of them has cleared. Empty for a Report of one condition or none, so
+    /// that a record of one reads as it always did.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also: Vec<ReportCondition>,
+    /// The tied conditions that have cleared while others still stand, each with when and why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cleared: Vec<ClearedCondition>,
 }
 
 impl Report {
+    /// Every condition this Report is tied to, `condition` first.
+    pub fn conditions(&self) -> impl Iterator<Item = &ReportCondition> {
+        self.condition.iter().chain(self.also.iter())
+    }
+
+    /// The tied conditions that have not cleared yet.
+    pub fn standing_conditions(&self) -> Vec<&ReportCondition> {
+        self.conditions()
+            .filter(|tied| self.cleared.iter().all(|done| done.condition != **tied))
+            .collect()
+    }
+
+    /// Ties it to `conditions` (the first is `condition`, the rest `also`), keeping what has
+    /// cleared among them and forgetting the rest. A tie to none leaves it untied.
+    pub fn tie_to(&mut self, conditions: &[ReportCondition]) {
+        self.condition = conditions.first().cloned();
+        self.also = conditions.iter().skip(1).cloned().collect();
+        let tied = conditions;
+        self.cleared.retain(|done| tied.contains(&done.condition));
+    }
+
+    /// Applies one judgement of every condition it is tied to, in order (`conditions`): each is
+    /// paired with why it no longer holds, or `None` while it holds or cannot be judged. A
+    /// condition judged cleared is recorded with `now`; one recorded as cleared that is judged
+    /// standing again is taken back. When every one has cleared the Report is closed by `by`,
+    /// its resolution saying, for each, when it cleared and why.
+    ///
+    /// # Errors
+    ///
+    /// `InvalidInput` when it is no longer open, is no longer tied to exactly these conditions,
+    /// or the judgement changes nothing (another Station applied it first): nothing is written.
+    pub fn judge_conditions(
+        &mut self,
+        judged: &[(ReportCondition, Option<String>)],
+        by: &str,
+        now: f64,
+    ) -> io::Result<ConditionsJudged> {
+        let stale = |why: &str| io::Error::new(io::ErrorKind::InvalidInput, why.to_owned());
+        if self.state != ReportState::Open {
+            return Err(stale("the report is no longer open"));
+        }
+        let held: Vec<&ReportCondition> = self.conditions().collect();
+        if held.is_empty()
+            || held.len() != judged.len()
+            || held
+                .iter()
+                .zip(judged)
+                .any(|(held, (tied, _))| *held != tied)
+        {
+            return Err(stale(
+                "the report is no longer tied to the conditions that were judged",
+            ));
+        }
+        let (mut cleared, mut back, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+        for (condition, reason) in judged {
+            let before = self
+                .cleared
+                .iter()
+                .find(|done| done.condition == *condition);
+            match (reason, before) {
+                (Some(_), Some(done)) => kept.push(done.clone()),
+                (Some(note), None) => {
+                    kept.push(ClearedCondition::new(condition.clone(), now, note));
+                    cleared.push(condition.clone());
+                }
+                (None, Some(_)) => back.push(condition.clone()),
+                (None, None) => {}
+            }
+        }
+        if kept.len() == judged.len() {
+            let mut resolution = ReportResolution::new(by, now);
+            resolution.note = Some(match kept.as_slice() {
+                [only] => only.note.clone(),
+                _ => kept
+                    .iter()
+                    .map(|done| {
+                        format!(
+                            "{} cleared {}: {}",
+                            done.condition,
+                            when(done.at),
+                            done.note
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            });
+            self.state = ReportState::Closed;
+            self.resolution = Some(resolution);
+            self.updated = now;
+            self.cleared = if kept.len() == 1 { Vec::new() } else { kept };
+            return Ok(ConditionsJudged::Closed);
+        }
+        if cleared.is_empty() && back.is_empty() {
+            return Err(stale("the conditions stand as they were judged"));
+        }
+        self.cleared = kept;
+        self.updated = now;
+        Ok(ConditionsJudged::Open { cleared, back })
+    }
+
     /// An open Report of `kind` in `scope`, filed at `at` (Unix seconds).
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -791,6 +949,8 @@ impl Report {
             occurrences: 1,
             last_reported: None,
             condition: None,
+            also: Vec::new(),
+            cleared: Vec::new(),
         }
     }
 
@@ -1055,6 +1215,17 @@ impl Report {
         }
         if self.revision == 0 {
             return Err(bad("a report's revision counts from 1"));
+        }
+        if self.condition.is_none() && !self.also.is_empty()
+            || !limits.links.allows(self.also.len())
+            || self
+                .cleared
+                .iter()
+                .any(|done| !self.conditions().any(|tied| *tied == done.condition))
+        {
+            return Err(bad(
+                "a report's conditions are tied from the first, in bounds, and only a tied one clears",
+            ));
         }
         if !self.is_known() {
             if self.state == ReportState::Standing
@@ -1963,8 +2134,205 @@ mod tests {
         an_agents_storm_is_refused_per_run_and_per_scope,
         closed_reports_go_after_their_age_and_the_count_is_bounded,
         a_clearance_is_kept_per_subject_and_revoked_at_once,
-        stored_v1_report_reads_and_writes_back_byte_identical
+        stored_v1_report_reads_and_writes_back_byte_identical,
+        a_stored_notice_of_one_condition_is_as_before_and_closes,
+        two_stations_judging_the_conditions_of_a_notice_at_once_write_it_once
     );
+
+    fn tied(texts: &[&str]) -> Vec<ReportCondition> {
+        texts.iter().map(|text| text.parse().unwrap()).collect()
+    }
+
+    fn notice_tied_to(id: &str, texts: &[&str]) -> Report {
+        let mut notice = report(
+            id,
+            ReportScope::M,
+            ReportFiler::Charge {
+                agent: "chief".to_owned(),
+                scope: "m".to_owned(),
+                run: "m".to_owned(),
+            },
+            10.0,
+        );
+        notice.tie_to(&tied(texts));
+        notice
+    }
+
+    /// A notice an earlier build tied to one condition is stored as it was, byte for byte, and
+    /// closes when the condition clears, with a record that build would have written.
+    fn a_stored_notice_of_one_condition_is_as_before_and_closes(store: &dyn Store) {
+        let registry = store.handle();
+        let raw = r#"{"id":"one","scope":"m","kind":"charge-notice","severity":"warning","title":"Station a is dark","text":"It has not checked in.","filer":{"type":"charge","agent":"chief","scope":"m","run":"m"},"links":[],"state":"open","created":10.0,"updated":10.0,"revision":1,"updated_by":"ai6","subject":"charge-notice|m|station-dark:a","condition":"station-dark:a"}"#;
+        let expected: Report = serde_json::from_str(raw).unwrap();
+        registry.drop_report(&expected, raw);
+        registry.change_report("one", &mut |_| Ok(())).unwrap();
+        assert_eq!(registry.raw_report("one", &ReportScope::M).unwrap(), raw);
+        let judged = vec![(
+            "station-dark:a".parse().unwrap(),
+            Some("a is back".to_owned()),
+        )];
+        registry
+            .change_report("one", &mut |stored| {
+                stored
+                    .judge_conditions(&judged, "ai6:condition", 20.0)
+                    .map(drop)
+            })
+            .unwrap();
+        let closed = registry.raw_report("one", &ReportScope::M).unwrap();
+        assert!(
+            closed.contains(r#""state":"closed""#)
+                && !closed.contains("\"also\"")
+                && !closed.contains("\"cleared\""),
+            "{closed}"
+        );
+    }
+
+    /// Both Stations read the same Report, judge the same conditions and write: the Registry
+    /// takes the first, and the other finds the Report no longer as it judged it. Once for the
+    /// first condition to clear, once for the last.
+    fn two_stations_judging_the_conditions_of_a_notice_at_once_write_it_once(store: &dyn Store) {
+        let (one, other) = (store.handle(), store.handle());
+        one.file_report(&notice_tied_to("n", &["station-dark:a", "station-dark:b"]))
+            .unwrap();
+        let [a, b]: [ReportCondition; 2] = tied(&["station-dark:a", "station-dark:b"])
+            .try_into()
+            .unwrap();
+        let both_judge = |judged: Vec<(ReportCondition, Option<String>)>, at: f64| {
+            let judging = |registry: &dyn crate::directorates::registry::suite::TestRegistry| {
+                registry
+                    .change_report("n", &mut |stored| {
+                        stored
+                            .judge_conditions(&judged, "ai6:condition", at)
+                            .map(drop)
+                    })
+                    .is_ok()
+            };
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| judging(one.as_ref()));
+                let second = scope.spawn(|| judging(other.as_ref()));
+                [first.join().unwrap(), second.join().unwrap()]
+            })
+        };
+
+        let judged = vec![(a.clone(), Some("a is back".to_owned())), (b.clone(), None)];
+        let wrote = both_judge(judged, 20.0);
+        assert_eq!(wrote.iter().filter(|wrote| **wrote).count(), 1, "{wrote:?}");
+        let held = one.report("n").unwrap().unwrap();
+        assert_eq!(held.state, ReportState::Open);
+        assert_eq!(held.cleared.len(), 1);
+        assert_eq!(held.cleared[0].at, 20.0);
+        assert_eq!(held.standing_conditions(), [&b]);
+
+        let judged = vec![
+            (a.clone(), Some("a is back".to_owned())),
+            (b.clone(), Some("b is back".to_owned())),
+        ];
+        let wrote = both_judge(judged, 30.0);
+        assert_eq!(wrote.iter().filter(|wrote| **wrote).count(), 1, "{wrote:?}");
+        let closed = one.report("n").unwrap().unwrap();
+        assert_eq!(closed.state, ReportState::Closed);
+        assert_eq!(closed.cleared.len(), 2);
+        assert_eq!(
+            closed
+                .cleared
+                .iter()
+                .map(|done| done.at)
+                .collect::<Vec<_>>(),
+            [20.0, 30.0],
+            "each keeps the time it cleared"
+        );
+        let resolution = closed.resolution.unwrap();
+        assert_eq!(resolution.by, "ai6:condition");
+        assert_eq!(resolution.at, 30.0);
+        let note = resolution.note.unwrap();
+        assert!(
+            note.contains("station-dark:a cleared 1970-01-01T00:00:20Z: a is back"),
+            "{note}"
+        );
+        assert!(
+            note.contains("station-dark:b cleared 1970-01-01T00:00:30Z: b is back"),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn a_report_of_one_condition_reads_and_closes_as_it_always_did() {
+        let mut notice = notice_tied_to("n", &["station-dark:a"]);
+        assert!(notice.also.is_empty());
+        let json = serde_json::to_string(&notice).unwrap();
+        assert!(
+            !json.contains("also") && !json.contains("cleared"),
+            "{json}"
+        );
+        let a = notice.condition.clone().unwrap();
+        // Standing: nothing is judged, nothing changes.
+        let standing = vec![(a.clone(), None)];
+        assert!(
+            notice
+                .judge_conditions(&standing, "ai6:condition", 5.0)
+                .is_err()
+        );
+        let done = vec![(a, Some("it checked in".to_owned()))];
+        assert_eq!(
+            notice
+                .judge_conditions(&done, "ai6:condition", 5.0)
+                .unwrap(),
+            ConditionsJudged::Closed
+        );
+        assert_eq!(notice.state, ReportState::Closed);
+        assert!(notice.cleared.is_empty(), "a record of one stays as it was");
+        assert_eq!(
+            notice.resolution.unwrap().note.as_deref(),
+            Some("it checked in")
+        );
+        // A condition judged for another tie, or a Report no longer open, is stale.
+        let mut open = notice_tied_to("m", &["station-dark:b"]);
+        let wrong = vec![("station-dark:c".parse().unwrap(), Some("x".to_owned()))];
+        assert!(open.judge_conditions(&wrong, "ai6:condition", 5.0).is_err());
+    }
+
+    #[test]
+    fn a_condition_that_clears_and_comes_back_is_standing_again_and_the_others_still_hold() {
+        let mut notice = notice_tied_to("n", &["station-dark:a", "station-dark:b"]);
+        let [a, b]: [ReportCondition; 2] = tied(&["station-dark:a", "station-dark:b"])
+            .try_into()
+            .unwrap();
+        let step = |notice: &mut Report, a_back: bool, b_back: bool, at: f64| {
+            let judged = vec![
+                (a.clone(), a_back.then(|| "a is back".to_owned())),
+                (b.clone(), b_back.then(|| "b is back".to_owned())),
+            ];
+            notice.judge_conditions(&judged, "ai6:condition", at)
+        };
+        assert!(
+            step(&mut notice, false, false, 1.0).is_err(),
+            "nothing changed"
+        );
+        assert_eq!(
+            step(&mut notice, true, false, 2.0).unwrap(),
+            ConditionsJudged::Open {
+                cleared: vec![a.clone()],
+                back: vec![]
+            }
+        );
+        assert!(
+            step(&mut notice, true, false, 3.0).is_err(),
+            "judged twice: written once"
+        );
+        assert_eq!(
+            step(&mut notice, false, false, 4.0).unwrap(),
+            ConditionsJudged::Open {
+                cleared: vec![],
+                back: vec![a.clone()]
+            }
+        );
+        assert!(notice.cleared.is_empty());
+        assert_eq!(
+            step(&mut notice, true, true, 5.0).unwrap(),
+            ConditionsJudged::Closed
+        );
+        assert_eq!(notice.state, ReportState::Closed);
+    }
 
     fn agent(run: &str, mission: &str) -> ReportFiler {
         ReportFiler::Agent {

@@ -153,6 +153,13 @@ pub struct ChargeDefinition {
     #[schema(title = "Woken at least every, when idle")]
     #[map(default = ChargeDefinition::DEFAULTS.wake_every_idle)]
     pub wake_every_idle: TimeLimit,
+    /// Longest seconds between timer wakes while the only open work is the charge's own notices
+    /// and nothing they are about changed since its last timer turn: each such turn doubles the
+    /// wait, from `wake_every` up to this. A change in what a notice is about, or any other work,
+    /// starts again from `wake_every`. `none` keeps the wait at `wake_every`.
+    #[schema(title = "Longest wait when nothing changed")]
+    #[map(default = ChargeDefinition::DEFAULTS.wake_backoff_max)]
+    pub wake_backoff_max: TimeLimit,
     /// Whether a turn that only a person's "run now" woke restarts the timer: with `false`, the next
     /// timer turn falls due as if the person had not asked.
     #[schema(title = "A wake by a person restarts the timer")]
@@ -268,6 +275,12 @@ pub struct ChargeDefinition {
     #[schema(title = "Reports assessed a turn")]
     #[map(default = ChargeDefinition::DEFAULTS.max_reports_per_turn)]
     pub max_reports_per_turn: Limit,
+    /// Stations, and Missions, of those a Report names, that an event tells the present state of
+    /// for each Report it lists (a timer's notices to settle, the Reports to assess); the rest
+    /// are left out. `none` lifts the bound.
+    #[schema(title = "Named per Report")]
+    #[map(default = ChargeDefinition::DEFAULTS.max_named_per_report)]
+    pub max_named_per_report: Limit,
     /// Turns in a row that end failed, or take no harness, before the Station reports itself
     /// degraded naming the charge; an operator's acknowledgement or a turn that ends well starts
     /// the count again. `0` flags the first, `none` never flags one.
@@ -299,6 +312,7 @@ impl ChargeDefinition {
         operation: None,
         wake_every: TimeLimit::secs(3_600),
         wake_every_idle: TimeLimit::UNBOUNDED,
+        wake_backoff_max: TimeLimit::secs(21_600),
         wake_restarts_timer: false,
         wake_missed_after: TimeLimit::secs(600),
         max_turns_per_hour: Limit::at(30),
@@ -320,6 +334,7 @@ impl ChargeDefinition {
         approval_unconsumed_wakes: Limit::at(2),
         default_on_expiry: OnExpiry::ReAsk,
         max_reports_per_turn: Limit::at(10),
+        max_named_per_report: Limit::at(10),
         failing_after: Limit::at(3),
         max_redispatches: Limit::at(3),
         max_text_chars: Limit::at(500),
