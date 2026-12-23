@@ -659,6 +659,7 @@ pub universal_exports::LoginLimits::pending_seconds: core::time::Duration
 pub universal_exports::LoginLimits::pending_tries: u32
 pub universal_exports::LoginLimits::per_address: core::num::nonzero::NonZeroU32
 pub universal_exports::LoginLimits::per_name: core::num::nonzero::NonZeroU32
+pub universal_exports::LoginLimits::proxy_secret: core::option::Option<universal_exports::ProxySecret>
 pub universal_exports::LoginLimits::trusted_proxies: universal_exports::TrustedProxies
 impl core::default::Default for universal_exports::LoginLimits
 pub fn universal_exports::LoginLimits::default() -> Self
@@ -690,6 +691,11 @@ pub universal_exports::PlacementPreview::rejections: alloc::vec::Vec<ai6::direct
 #[non_exhaustive] pub struct universal_exports::PoolBoard
 pub universal_exports::PoolBoard::accounts: alloc::vec::Vec<universal_exports::BoardAccount>
 pub universal_exports::PoolBoard::operation_id: alloc::string::String
+pub struct universal_exports::ProxySecret(_)
+impl universal_exports::ProxySecret
+pub fn universal_exports::ProxySecret::new(impl core::convert::Into<alloc::string::String>) -> Self
+impl core::fmt::Debug for universal_exports::ProxySecret
+pub fn universal_exports::ProxySecret::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct universal_exports::ReplyCounts
 pub universal_exports::ReplyCounts::delivered: usize
 pub universal_exports::ReplyCounts::ignored: usize

@@ -1957,7 +1957,7 @@ pub fn ai6::directorates::m::config::removed_key_note(&str) -> core::option::Opt
 pub fn ai6::directorates::m::config::replace_station_pins(&dyn ai6::directorates::m::config::ConfigProvider, alloc::vec::Vec<ai6::directorates::m::config::StationPin>, &[(alloc::string::String, ai6::StoredRecord)], &alloc::collections::btree::set::BTreeSet<(alloc::string::String, alloc::string::String, alloc::string::String)>) -> core::result::Result<(alloc::vec::Vec<ai6::directorates::m::config::StationPin>, alloc::vec::Vec<ai6::directorates::m::config::StationPin>), ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::config::reported_libraries(&dyn ai6::directorates::registry::backend::RegistryBackend) -> core::io::error::Result<alloc::collections::btree::set::BTreeSet<(alloc::string::String, alloc::string::String, alloc::string::String)>>
 pub fn ai6::directorates::m::config::station_pin_conflicts(&dyn ai6::directorates::m::config::ConfigProvider, &[(alloc::string::String, ai6::StoredRecord)]) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::config::StationPin>, ai6::directorates::m::roster::RosterError>
-pub type ai6::directorates::m::config::ConfigShow = alloc::sync::Arc<(dyn core::ops::function::Fn(ai6::directorates::m::config::ConfigRecord, &mut ai6::StoredRecord) + core::marker::Send + core::marker::Sync)>
+pub type ai6::directorates::m::config::ConfigShow = alloc::sync::Arc<(dyn core::ops::function::Fn(ai6::directorates::m::config::ConfigRecord, core::option::Option<&ai6::StoredRecord>, &mut ai6::StoredRecord) + core::marker::Send + core::marker::Sync)>
 pub type ai6::directorates::m::config::ProviderConfig = ai6::provider_settings::ChosenSettings
 pub mod ai6::directorates::m::cover
 #[non_exhaustive] pub enum ai6::directorates::m::cover::Disclosure
@@ -2478,6 +2478,12 @@ pub ai6::directorates::m::mission::MissionState::Queued
 pub ai6::directorates::m::mission::MissionState::Stalled
 pub ai6::directorates::m::mission::MissionState::Verifying
 pub ai6::directorates::m::mission::MissionState::Working
+impl ai6::directorates::m::mission::MissionState
+pub const fn ai6::directorates::m::mission::MissionState::word(self) -> &'static str
+impl core::cmp::PartialEq<ai6::directorates::m::mission::MissionState> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::eq(&self, &ai6::directorates::m::mission::MissionState) -> bool
+impl core::convert::From<ai6::directorates::m::mission::MissionState> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::from(ai6::directorates::m::mission::MissionState) -> Self
 pub enum ai6::directorates::m::mission::Verdict
 pub ai6::directorates::m::mission::Verdict::Done
 pub ai6::directorates::m::mission::Verdict::NotDone
@@ -2614,6 +2620,7 @@ pub ai6::directorates::m::placement::OperationPolicy::scorecard: ai6::directorat
 pub ai6::directorates::m::placement::OperationPolicy::station_labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::directorates::m::placement::OperationPolicy::stations: alloc::vec::Vec<alloc::string::String>
 pub ai6::directorates::m::placement::OperationPolicy::theater: core::option::Option<alloc::string::String>
+pub ai6::directorates::m::placement::OperationPolicy::unknown_use_permille: core::option::Option<u16>
 pub ai6::directorates::m::placement::OperationPolicy::workdir_only: bool
 impl ai6::directorates::m::placement::OperationPolicy
 pub fn ai6::directorates::m::placement::OperationPolicy::from_roster(&ai6::directorates::m::roster::Roster, &str) -> core::result::Result<Self, ai6::directorates::m::roster::RosterError>
@@ -3713,7 +3720,7 @@ impl ai6::directorates::m::roster::RouteBalance
 pub fn ai6::directorates::m::roster::RouteBalance::strategy(self) -> ai6::PoolStrategy
 #[non_exhaustive] pub struct ai6::directorates::m::roster::Agent
 pub ai6::directorates::m::roster::Agent::aliases: alloc::vec::Vec<alloc::string::String>
-pub ai6::directorates::m::roster::Agent::balance: ai6::directorates::m::roster::RouteBalance
+pub ai6::directorates::m::roster::Agent::balance: alloc::vec::Vec<ai6::directorates::m::roster::RouteBalance>
 pub ai6::directorates::m::roster::Agent::budget: ai6::directorates::medical::usage::Budget
 pub ai6::directorates::m::roster::Agent::clearance: alloc::string::String
 pub ai6::directorates::m::roster::Agent::context: alloc::string::String
@@ -3747,6 +3754,7 @@ pub fn ai6::directorates::m::roster::Agent::route_list(&self) -> alloc::vec::Vec
 pub fn ai6::directorates::m::roster::Agent::route_models(&self) -> alloc::vec::Vec<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::m::roster::Agent::route_named(&self, &ai6::directorates::m::roster::RouteRef) -> core::option::Option<ai6::directorates::m::roster::AgentRoute>
 pub fn ai6::directorates::m::roster::Agent::runs_on(&self, &[alloc::string::String]) -> bool
+pub fn ai6::directorates::m::roster::Agent::strategies(&self) -> alloc::vec::Vec<ai6::PoolStrategy>
 impl ai6::directorates::m::roster::Agent
 pub fn ai6::directorates::m::roster::Agent::has_role(&self, &str) -> bool
 pub fn ai6::directorates::m::roster::Agent::new(impl core::convert::Into<alloc::string::String>) -> Self
@@ -6512,6 +6520,11 @@ pub fn ai6::AccountKind::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt:
 #[non_exhaustive] pub enum ai6::directorates::q::CredentialsSource
 pub ai6::directorates::q::CredentialsSource::Secret
 pub ai6::directorates::q::CredentialsSource::SignIn
+pub enum ai6::directorates::q::OneOrInOrder<T>
+pub ai6::directorates::q::OneOrInOrder::InOrder(alloc::vec::Vec<T>)
+pub ai6::directorates::q::OneOrInOrder::One(T)
+impl<T> ai6::OneOrInOrder<T>
+pub fn ai6::OneOrInOrder<T>::as_slice(&self) -> &[T]
 pub enum ai6::directorates::q::PoolChoice<'a>
 pub ai6::directorates::q::PoolChoice::Pools(alloc::vec::Vec<&'a ai6::AccountPool>)
 pub ai6::directorates::q::PoolChoice::Refused(alloc::string::String)
@@ -6594,7 +6607,7 @@ pub fn ai6::AccountPool::allows_inline_credentials(&self) -> bool
 pub fn ai6::AccountPool::assistant_hosts(&self) -> &[alloc::string::String]
 pub fn ai6::AccountPool::assistant_network(self, core::option::Option<ai6::directorates::m::assistant::NetworkPolicy>, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn ai6::AccountPool::assistant_network_policy(&self) -> core::option::Option<ai6::directorates::m::assistant::NetworkPolicy>
-pub fn ai6::AccountPool::balancing(&self) -> ai6::PoolStrategy
+pub fn ai6::AccountPool::balancing(&self) -> &[ai6::PoolStrategy]
 pub fn ai6::AccountPool::credential_scope(&self) -> ai6::directorates::q::sealing::Scope
 pub fn ai6::AccountPool::credential_scope_text(&self) -> &str
 pub fn ai6::AccountPool::get(&self, &str) -> core::option::Option<&ai6::Account>
@@ -6610,6 +6623,7 @@ pub fn ai6::AccountPool::operation_globs(&self) -> &[alloc::string::String]
 pub fn ai6::AccountPool::operations(self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn ai6::AccountPool::seal_credentials_in(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::AccountPool::sole_operation(&self) -> core::option::Option<&str>
+pub fn ai6::AccountPool::strategies(self, impl core::iter::traits::collect::IntoIterator<Item = ai6::PoolStrategy>) -> Self
 pub fn ai6::AccountPool::strategy(self, ai6::PoolStrategy) -> Self
 pub fn ai6::AccountPool::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub struct ai6::directorates::q::CommandLogin
@@ -6909,8 +6923,9 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_ki
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::store(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::store_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::check_pool_acceptance(&ai6::StoredRecord, &ai6::providers::Reports) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::directorates::q::check_strategies(&[ai6::PoolStrategy]) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::q::choose_pools<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a ai6::AccountPool>, core::option::Option<&str>, core::option::Option<&str>, &[alloc::string::String], core::option::Option<&[alloc::string::String]>, core::option::Option<&str>) -> ai6::PoolChoice<'a>
-pub fn ai6::directorates::q::choose_route(ai6::PoolStrategy, &[ai6::RouteStanding], u16) -> core::option::Option<usize>
+pub fn ai6::directorates::q::choose_route(&[ai6::PoolStrategy], &[ai6::RouteStanding], u16) -> core::option::Option<usize>
 pub fn ai6::directorates::q::default_provider_of(&str) -> core::option::Option<&'static str>
 pub fn ai6::directorates::q::is_default_provider(&str) -> bool
 pub fn ai6::directorates::q::legacy_credential_keys(core::option::Option<&str>, &str) -> core::option::Option<&'static [&'static str]>
@@ -7076,7 +7091,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::release_account(&self, 
 pub fn ai6::directorates::registry::store::FileRegistry::renew_account_claims(&self, &str, &[alloc::string::String], core::time::Duration, f64) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::report_quota(&self, &ai6::directorates::registry::accounts::AccountRef, &[ai6::directorates::registry::accounts::QuotaWindow]) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::withdraw_account(&self, &ai6::directorates::registry::accounts::AccountRef, &str) -> core::io::error::Result<()>
-pub fn ai6::directorates::registry::accounts::choose_account<'a>(ai6::PoolStrategy, &'a [ai6::directorates::registry::accounts::AccountCandidate], &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::accounts::AccountState>, core::option::Option<&str>, f64, u16, &str) -> core::option::Option<&'a ai6::directorates::registry::accounts::AccountCandidate>
+pub fn ai6::directorates::registry::accounts::choose_account<'a>(&[ai6::PoolStrategy], &'a [ai6::directorates::registry::accounts::AccountCandidate], &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::accounts::AccountState>, core::option::Option<&str>, f64, u16, &str) -> core::option::Option<&'a ai6::directorates::registry::accounts::AccountCandidate>
 pub mod ai6::directorates::registry::agent_links
 #[non_exhaustive] pub enum ai6::directorates::registry::agent_links::AgentLinkBind
 pub ai6::directorates::registry::agent_links::AgentLinkBind::Bound
@@ -11793,6 +11808,28 @@ pub ai6::directorates::registry::runs::ProbeResult::Found
 pub ai6::directorates::registry::runs::ProbeResult::Missing
 pub ai6::directorates::registry::runs::ProbeResult::Unprobed
 pub ai6::directorates::registry::runs::ProbeResult::Unused
+#[non_exhaustive] pub enum ai6::directorates::registry::runs::ResultState
+pub ai6::directorates::registry::runs::ResultState::Known(ai6::directorates::m::mission::MissionState)
+pub ai6::directorates::registry::runs::ResultState::Other(alloc::string::String)
+impl ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::as_str(&self) -> &str
+pub fn ai6::directorates::registry::runs::ResultState::ends(&self) -> bool
+pub fn ai6::directorates::registry::runs::ResultState::known(&self) -> core::option::Option<ai6::directorates::m::mission::MissionState>
+pub fn ai6::directorates::registry::runs::ResultState::parse(&str) -> Self
+impl core::cmp::PartialEq<ai6::directorates::m::mission::MissionState> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::eq(&self, &ai6::directorates::m::mission::MissionState) -> bool
+impl core::convert::From<&str> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::from(&str) -> Self
+impl core::convert::From<ai6::directorates::m::mission::MissionState> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::from(ai6::directorates::m::mission::MissionState) -> Self
+impl core::convert::From<alloc::string::String> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::from(alloc::string::String) -> Self
+impl core::fmt::Display for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl serde_core::ser::Serialize for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub enum ai6::directorates::registry::runs::RolloverCause
 pub ai6::directorates::registry::runs::RolloverCause::Missing
 pub ai6::directorates::registry::runs::RolloverCause::Refused
@@ -12016,7 +12053,7 @@ pub ai6::directorates::registry::runs::RunResult::changes: core::option::Option<
 pub ai6::directorates::registry::runs::RunResult::denied_tools: u32
 pub ai6::directorates::registry::runs::RunResult::reason: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::runs::RunResult::since: core::option::Option<u64>
-pub ai6::directorates::registry::runs::RunResult::state: alloc::string::String
+pub ai6::directorates::registry::runs::RunResult::state: ai6::directorates::registry::runs::ResultState
 impl ai6::directorates::registry::runs::RunResult
 pub const ai6::directorates::registry::runs::RunResult::HANDED_OFF: &'static str
 pub const ai6::directorates::registry::runs::RunResult::REDISPATCHED: &'static str
@@ -12024,7 +12061,7 @@ pub const ai6::directorates::registry::runs::RunResult::SUPERSEDED: &'static str
 pub const ai6::directorates::registry::runs::RunResult::WINDOW_FULL: &'static str
 pub fn ai6::directorates::registry::runs::RunResult::changes(self, core::option::Option<usize>) -> Self
 pub fn ai6::directorates::registry::runs::RunResult::denied_tools(self, usize) -> Self
-pub fn ai6::directorates::registry::runs::RunResult::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::runs::RunResult::new(impl core::convert::Into<ai6::directorates::registry::runs::ResultState>) -> Self
 pub fn ai6::directorates::registry::runs::RunResult::reason(self, core::option::Option<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::runs::RunStart
 pub ai6::directorates::registry::runs::RunStart::at: f64
@@ -19355,6 +19392,11 @@ pub ai6::OnNoAgreement::Refuse
 #[non_exhaustive] pub enum ai6::OnRetire
 pub ai6::OnRetire::Desk
 pub ai6::OnRetire::Retired
+pub enum ai6::OneOrInOrder<T>
+pub ai6::OneOrInOrder::InOrder(alloc::vec::Vec<T>)
+pub ai6::OneOrInOrder::One(T)
+impl<T> ai6::OneOrInOrder<T>
+pub fn ai6::OneOrInOrder<T>::as_slice(&self) -> &[T]
 #[non_exhaustive] pub enum ai6::Origin
 pub ai6::Origin::Operator
 pub ai6::Origin::Proposal
@@ -19492,6 +19534,28 @@ pub ai6::Restriction::Proposals
 pub ai6::Restriction::Secrets
 impl ai6::directorates::medical::exposure::Restriction
 pub const ai6::directorates::medical::exposure::Restriction::ALL: [Self; 5]
+#[non_exhaustive] pub enum ai6::ResultState
+pub ai6::ResultState::Known(ai6::directorates::m::mission::MissionState)
+pub ai6::ResultState::Other(alloc::string::String)
+impl ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::as_str(&self) -> &str
+pub fn ai6::directorates::registry::runs::ResultState::ends(&self) -> bool
+pub fn ai6::directorates::registry::runs::ResultState::known(&self) -> core::option::Option<ai6::directorates::m::mission::MissionState>
+pub fn ai6::directorates::registry::runs::ResultState::parse(&str) -> Self
+impl core::cmp::PartialEq<ai6::directorates::m::mission::MissionState> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::eq(&self, &ai6::directorates::m::mission::MissionState) -> bool
+impl core::convert::From<&str> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::from(&str) -> Self
+impl core::convert::From<ai6::directorates::m::mission::MissionState> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::from(ai6::directorates::m::mission::MissionState) -> Self
+impl core::convert::From<alloc::string::String> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::from(alloc::string::String) -> Self
+impl core::fmt::Display for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl serde_core::ser::Serialize for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::runs::ResultState
+pub fn ai6::directorates::registry::runs::ResultState::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub enum ai6::Retirement
 pub ai6::Retirement::DeskDuty
 pub ai6::Retirement::Retired
@@ -19926,7 +19990,7 @@ pub fn ai6::AccountPool::allows_inline_credentials(&self) -> bool
 pub fn ai6::AccountPool::assistant_hosts(&self) -> &[alloc::string::String]
 pub fn ai6::AccountPool::assistant_network(self, core::option::Option<ai6::directorates::m::assistant::NetworkPolicy>, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn ai6::AccountPool::assistant_network_policy(&self) -> core::option::Option<ai6::directorates::m::assistant::NetworkPolicy>
-pub fn ai6::AccountPool::balancing(&self) -> ai6::PoolStrategy
+pub fn ai6::AccountPool::balancing(&self) -> &[ai6::PoolStrategy]
 pub fn ai6::AccountPool::credential_scope(&self) -> ai6::directorates::q::sealing::Scope
 pub fn ai6::AccountPool::credential_scope_text(&self) -> &str
 pub fn ai6::AccountPool::get(&self, &str) -> core::option::Option<&ai6::Account>
@@ -19942,6 +20006,7 @@ pub fn ai6::AccountPool::operation_globs(&self) -> &[alloc::string::String]
 pub fn ai6::AccountPool::operations(self, impl core::iter::traits::collect::IntoIterator<Item = impl core::convert::Into<alloc::string::String>>) -> Self
 pub fn ai6::AccountPool::seal_credentials_in(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::AccountPool::sole_operation(&self) -> core::option::Option<&str>
+pub fn ai6::AccountPool::strategies(self, impl core::iter::traits::collect::IntoIterator<Item = ai6::PoolStrategy>) -> Self
 pub fn ai6::AccountPool::strategy(self, ai6::PoolStrategy) -> Self
 pub fn ai6::AccountPool::validate(&self) -> core::result::Result<(), alloc::string::String>
 #[non_exhaustive] pub struct ai6::AccountProfile
@@ -20003,7 +20068,7 @@ pub fn ai6::directorates::m::approvals::ActionScope::try_new(impl core::convert:
 pub fn ai6::directorates::m::approvals::ActionScope::validate(&self) -> core::io::error::Result<()>
 #[non_exhaustive] pub struct ai6::Agent
 pub ai6::Agent::aliases: alloc::vec::Vec<alloc::string::String>
-pub ai6::Agent::balance: ai6::directorates::m::roster::RouteBalance
+pub ai6::Agent::balance: alloc::vec::Vec<ai6::directorates::m::roster::RouteBalance>
 pub ai6::Agent::budget: ai6::directorates::medical::usage::Budget
 pub ai6::Agent::clearance: alloc::string::String
 pub ai6::Agent::context: alloc::string::String
@@ -20037,6 +20102,7 @@ pub fn ai6::directorates::m::roster::Agent::route_list(&self) -> alloc::vec::Vec
 pub fn ai6::directorates::m::roster::Agent::route_models(&self) -> alloc::vec::Vec<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::m::roster::Agent::route_named(&self, &ai6::directorates::m::roster::RouteRef) -> core::option::Option<ai6::directorates::m::roster::AgentRoute>
 pub fn ai6::directorates::m::roster::Agent::runs_on(&self, &[alloc::string::String]) -> bool
+pub fn ai6::directorates::m::roster::Agent::strategies(&self) -> alloc::vec::Vec<ai6::PoolStrategy>
 impl ai6::directorates::m::roster::Agent
 pub fn ai6::directorates::m::roster::Agent::has_role(&self, &str) -> bool
 pub fn ai6::directorates::m::roster::Agent::new(impl core::convert::Into<alloc::string::String>) -> Self
@@ -22746,6 +22812,7 @@ pub ai6::OperationPolicy::scorecard: ai6::directorates::m::scorecard::ScorecardP
 pub ai6::OperationPolicy::station_labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub ai6::OperationPolicy::stations: alloc::vec::Vec<alloc::string::String>
 pub ai6::OperationPolicy::theater: core::option::Option<alloc::string::String>
+pub ai6::OperationPolicy::unknown_use_permille: core::option::Option<u16>
 pub ai6::OperationPolicy::workdir_only: bool
 impl ai6::directorates::m::placement::OperationPolicy
 pub fn ai6::directorates::m::placement::OperationPolicy::from_roster(&ai6::directorates::m::roster::Roster, &str) -> core::result::Result<Self, ai6::directorates::m::roster::RosterError>
@@ -23757,7 +23824,7 @@ pub ai6::RunResult::changes: core::option::Option<u32>
 pub ai6::RunResult::denied_tools: u32
 pub ai6::RunResult::reason: core::option::Option<alloc::string::String>
 pub ai6::RunResult::since: core::option::Option<u64>
-pub ai6::RunResult::state: alloc::string::String
+pub ai6::RunResult::state: ai6::directorates::registry::runs::ResultState
 impl ai6::directorates::registry::runs::RunResult
 pub const ai6::directorates::registry::runs::RunResult::HANDED_OFF: &'static str
 pub const ai6::directorates::registry::runs::RunResult::REDISPATCHED: &'static str
@@ -23765,7 +23832,7 @@ pub const ai6::directorates::registry::runs::RunResult::SUPERSEDED: &'static str
 pub const ai6::directorates::registry::runs::RunResult::WINDOW_FULL: &'static str
 pub fn ai6::directorates::registry::runs::RunResult::changes(self, core::option::Option<usize>) -> Self
 pub fn ai6::directorates::registry::runs::RunResult::denied_tools(self, usize) -> Self
-pub fn ai6::directorates::registry::runs::RunResult::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::runs::RunResult::new(impl core::convert::Into<ai6::directorates::registry::runs::ResultState>) -> Self
 pub fn ai6::directorates::registry::runs::RunResult::reason(self, core::option::Option<alloc::string::String>) -> Self
 pub struct ai6::RunSpec
 pub ai6::RunSpec::argv: alloc::vec::Vec<alloc::string::String>
@@ -26679,10 +26746,11 @@ pub fn ai6::cable_source(&str, ai6_api::limit::Limit) -> alloc::string::String
 pub fn ai6::check_change(&ai6::AccessPolicy, &ai6::AccessPolicy, &ai6::Editor, &ai6::EffectiveAccess, &ai6::Lineage) -> core::result::Result<(), ai6::Refusal>
 pub fn ai6::check_loadouts(&ai6::directorates::m::roster::Roster, core::option::Option<&ai6::directorates::q::LoadoutCatalog>, &dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::loadout_check::LoadoutAsk<'_>) -> core::result::Result<core::option::Option<ai6::wire::quartermaster::LoadoutPreview>, ai6::directorates::q::loadout_check::LoadoutRefusal>
 pub fn ai6::check_operation_change(&str, &ai6::OperationAccess, &ai6::OperationAccess, &ai6::Editor, &ai6::EffectiveAccess, &ai6::AccessSet<'_>) -> core::result::Result<(), ai6::Refusal>
-pub fn ai6::choose_account<'a>(ai6::PoolStrategy, &'a [ai6::directorates::registry::accounts::AccountCandidate], &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::accounts::AccountState>, core::option::Option<&str>, f64, u16, &str) -> core::option::Option<&'a ai6::directorates::registry::accounts::AccountCandidate>
+pub fn ai6::check_strategies(&[ai6::PoolStrategy]) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::choose_account<'a>(&[ai6::PoolStrategy], &'a [ai6::directorates::registry::accounts::AccountCandidate], &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::registry::accounts::AccountState>, core::option::Option<&str>, f64, u16, &str) -> core::option::Option<&'a ai6::directorates::registry::accounts::AccountCandidate>
 pub fn ai6::choose_panel(&ai6::directorates::m::review::ReviewPolicy, &ai6::directorates::m::review::PanelCandidate, &[ai6::directorates::m::review::PanelCandidate]) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::review::Reviewer>, ai6::directorates::m::review::PanelRefusal>
 pub fn ai6::choose_pools<'a>(impl core::iter::traits::collect::IntoIterator<Item = &'a ai6::AccountPool>, core::option::Option<&str>, core::option::Option<&str>, &[alloc::string::String], core::option::Option<&[alloc::string::String]>, core::option::Option<&str>) -> ai6::PoolChoice<'a>
-pub fn ai6::choose_route(ai6::PoolStrategy, &[ai6::RouteStanding], u16) -> core::option::Option<usize>
+pub fn ai6::choose_route(&[ai6::PoolStrategy], &[ai6::RouteStanding], u16) -> core::option::Option<usize>
 pub fn ai6::choose_terminal(ai6::directorates::q::terminal::HarnessStdio, &[ai6::directorates::q::terminal::TerminalOffer], core::option::Option<&str>) -> core::result::Result<alloc::string::String, ai6::directorates::q::terminal::TerminalRefusal>
 pub fn ai6::classify(&str, &dyn ai6::directorates::m::approvals::Repository, usize) -> core::result::Result<alloc::vec::Vec<ai6::directorates::m::approvals::ActionScope>, alloc::string::String>
 pub fn ai6::clear_key(&mut coqui_access::model::Person)
@@ -26776,7 +26844,7 @@ pub fn ai6::vet(&ai6::directorates::registry::store::Brief, &ai6::directorates::
 pub fn ai6::window_label(i64) -> alloc::string::String
 pub fn ai6::window_of(&ai6::directorates::registry::store::Brief) -> core::option::Option<&str>
 pub fn ai6::work_title(&ai6::directorates::registry::store::Brief) -> alloc::string::String
-pub type ai6::ConfigShow = alloc::sync::Arc<(dyn core::ops::function::Fn(ai6::directorates::m::config::ConfigRecord, &mut ai6::StoredRecord) + core::marker::Send + core::marker::Sync)>
+pub type ai6::ConfigShow = alloc::sync::Arc<(dyn core::ops::function::Fn(ai6::directorates::m::config::ConfigRecord, core::option::Option<&ai6::StoredRecord>, &mut ai6::StoredRecord) + core::marker::Send + core::marker::Sync)>
 pub type ai6::ControlEdit<'a> = (dyn core::ops::function::FnMut(core::option::Option<&ai6::directorates::registry::controls::ControlRecord>) -> core::io::error::Result<ai6::directorates::registry::controls::ControlChange> + 'a)
 pub type ai6::GrantReads = alloc::collections::btree::map::BTreeMap<(alloc::string::String, alloc::string::String), core::io::error::Result<ai6::directorates::registry::clearance::ClearanceGrant>>
 pub type ai6::Kept<T> = core::option::Option<core::option::Option<T>>
