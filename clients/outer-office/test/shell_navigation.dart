@@ -1,8 +1,10 @@
 // ignore_for_file: implementation_imports
 import 'package:caney/shell.dart' show SectionRail;
 import 'package:caney/src/shell/frame_phone_bar.dart' show PhoneBar;
+import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show Navigator, Tooltip;
+import 'package:material_ui/material_ui.dart'
+    show EditableText, Navigator, RichText, SelectableText, Tooltip;
 import 'package:outer_office/shell/oo_link.dart' show OoLink;
 import 'package:outer_office/theme/oo_backdrop.dart';
 
@@ -94,4 +96,32 @@ Future<void> openStationHub(WidgetTester tester, String id) async {
   await tester.ensureVisible(link);
   await tester.tap(link);
   await tester.pumpAndSettle();
+}
+
+/// Asserts that [secret] is in no widget of the tree, hidden ones included, and in nothing a
+/// screen reader is told. The test holds a semantics handle.
+void expectForgotten(WidgetTester tester, String secret) {
+  expect(
+    find.byWidgetPredicate(
+      (widget) => switch (widget) {
+        RichText(:final text) => text.toPlainText().contains(secret),
+        EditableText(:final controller) => controller.text.contains(secret),
+        SelectableText(:final data) => data?.contains(secret) ?? false,
+        _ => false,
+      },
+      skipOffstage: false,
+    ),
+    findsNothing,
+  );
+  bool told(SemanticsNode node) {
+    var found = '${node.label} ${node.value} ${node.hint}'.contains(secret);
+    node.visitChildren((child) {
+      found = found || told(child);
+      return !found;
+    });
+    return found;
+  }
+
+  final root = tester.binding.renderViews.first.owner!.semanticsOwner!;
+  expect(told(root.rootSemanticsNode!), isFalse, reason: 'a screen reader');
 }

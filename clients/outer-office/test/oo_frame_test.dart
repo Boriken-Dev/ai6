@@ -6,9 +6,6 @@ import 'package:outer_office/shell/page_section.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'shell_navigation.dart';
-import 'shell_test.dart' show demoAt;
-
 /// A page that holds what was typed in it, as a form does.
 class _Typed extends StatefulWidget {
   const _Typed(this.name, this.builds);
@@ -54,6 +51,8 @@ class _HarnessState extends State<_Harness> {
   OoPage _page = OoPage.secrets;
   final _layout = ShellLayout();
 
+  void go(OoPage page) => setState(() => _page = page);
+
   @override
   void dispose() {
     _layout.dispose();
@@ -64,10 +63,15 @@ class _HarnessState extends State<_Harness> {
   Widget build(BuildContext context) => ValueListenableBuilder<int>(
     valueListenable: widget.tick,
     builder: (context, _, _) => OoShell(
-      pages: const [OoPage.overview, OoPage.secrets, OoPage.agents],
+      pages: const [
+        OoPage.overview,
+        OoPage.secrets,
+        OoPage.agents,
+        OoPage.newMission,
+      ],
       page: _page,
       layout: _layout,
-      onSelect: (page) => setState(() => _page = page),
+      onSelect: go,
       main: (context, page) =>
           PageSection(builder: (_) => _Typed(page.id, widget.builds)),
     ),
@@ -96,53 +100,37 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> open(WidgetTester tester, String label) async {
-    await tester.tap(
-      find.descendant(of: find.byType(SectionRail), matching: find.text(label)),
-    );
+  Future<void> open(WidgetTester tester, OoPage page) async {
+    tester.state<_HarnessState>(find.byType(_Harness)).go(page);
     await tester.pumpAndSettle();
   }
 
-  testWidgets('what was typed on a page that can hold a secret is gone once '
-      'the person leaves it, and a page that holds none keeps it', (
-    tester,
-  ) async {
+  Finder field(OoPage page, {bool skipOffstage = true}) =>
+      find.byKey(ValueKey('field-${page.id}'), skipOffstage: skipOffstage);
+
+  testWidgets('what was typed on a page is gone once the person leaves it, and '
+      'the brief of a new Mission is kept', (tester) async {
     final builds = <String, int>{};
     await pump(tester, builds, ValueNotifier(0));
-    await tester.enterText(
-      find.byKey(const ValueKey('field-secrets')),
-      'hunter2',
-    );
-    await open(tester, 'Agents');
-    await tester.enterText(
-      find.byKey(const ValueKey('field-agents')),
-      'a note',
-    );
-
-    // Secrets is not kept: its field is not built, and not in memory, while hidden.
-    expect(find.byKey(const ValueKey('field-secrets')), findsNothing);
+    for (final page in [OoPage.secrets, OoPage.agents]) {
+      await open(tester, page);
+      await tester.enterText(field(page), 'hunter2');
+      await open(tester, OoPage.newMission);
+      expect(field(page, skipOffstage: false), findsNothing);
+      await open(tester, page);
+      expect(
+        tester.widget<TextField>(field(page)).controller!.text,
+        isEmpty,
+        reason: 'a revealed or typed secret does not outlive the visit',
+      );
+    }
+    await open(tester, OoPage.newMission);
+    await tester.enterText(field(OoPage.newMission), 'a brief');
+    await open(tester, OoPage.overview);
+    await open(tester, OoPage.newMission);
     expect(
-      find.byKey(const ValueKey('field-secrets'), skipOffstage: false),
-      findsNothing,
-    );
-    await open(tester, 'Overview');
-    await open(tester, 'Secrets');
-    expect(
-      tester
-          .widget<TextField>(find.byKey(const ValueKey('field-secrets')))
-          .controller!
-          .text,
-      isEmpty,
-      reason: 'a revealed or typed secret does not outlive the visit',
-    );
-    // Agents is kept: its draft is still there.
-    await open(tester, 'Agents');
-    expect(
-      tester
-          .widget<TextField>(find.byKey(const ValueKey('field-agents')))
-          .controller!
-          .text,
-      'a note',
+      tester.widget<TextField>(field(OoPage.newMission)).controller!.text,
+      'a brief',
     );
   });
 
@@ -153,39 +141,31 @@ void main() {
     final tick = ValueNotifier(0);
     addTearDown(tick.dispose);
     await pump(tester, builds, tick);
-    await open(tester, 'Agents');
-    await open(tester, 'Overview');
-    final before = builds['agents']!;
+    await open(tester, OoPage.newMission);
+    await open(tester, OoPage.overview);
+    final before = builds['new_mission']!;
     for (var i = 0; i < 3; i++) {
       tick.value++;
       await tester.pump();
     }
-    expect(builds['agents'], before, reason: 'a hidden page refreshes nothing');
+    expect(
+      builds['new_mission'],
+      before,
+      reason: 'a hidden page refreshes nothing',
+    );
     expect(builds['overview'], greaterThan(1), reason: 'the shown one does');
   });
 }
 
 void keptPageTests() {
-  testWidgets('on a real page: what was typed in a kept page is still there '
-      'after a visit elsewhere, and a dropped page starts empty as every page '
-      'did before', (tester) async {
-    await demoAt(tester, const Size(1400, 1550));
-    String typed() => tester
-        .widget<TextField>(find.byType(TextField).hitTestable().first)
-        .controller!
-        .text;
-
-    await openPage(tester, 'Agents');
-    await tester.enterText(find.byType(TextField).hitTestable().first, 'half');
-    await openPage(tester, 'Overview');
-    await openPage(tester, 'Agents');
-    expect(typed(), 'half', reason: 'Agents is kept');
-
-    await openPage(tester, 'Runs');
-    await tester.enterText(find.byType(TextField).hitTestable().first, 'half');
-    await openPage(tester, 'Overview');
-    await openPage(tester, 'Runs');
-    expect(typed(), isEmpty, reason: 'Runs is dropped, as every page was');
+  test('only the brief of a new Mission stays built out of sight', () {
+    expect(
+      [
+        for (final page in OoPage.values)
+          if (page.keep) page,
+      ],
+      [OoPage.newMission],
+    );
   });
 }
 

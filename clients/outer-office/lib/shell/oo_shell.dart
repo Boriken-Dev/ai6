@@ -12,20 +12,18 @@ export '../theme/oo_theme.dart' show ooIconRailWidth, ooRailWidth;
 
 /// Addressable pages. [OoRailGroup] defines the order of the rail.
 enum OoPage {
-  overview('overview', 'Overview', OoIconName.overview, '', keep: false),
+  overview('overview', 'Overview', OoIconName.overview, ''),
   operations(
     'operations',
     'Operations',
     OoIconName.operations,
     'The projects you can see, their policy and the Missions under each.',
-    keep: false,
   ),
   missions(
     'missions',
     'Missions',
     OoIconName.missions,
     'Each Mission is one brief of work under an Operation.',
-    keep: false,
   ),
 
   /// What an assistant queued for the person and what waits on them.
@@ -40,21 +38,18 @@ enum OoPage {
     'Runs',
     OoIconName.runs,
     'Each Run is one run of an Agent on a Mission.',
-    keep: false,
   ),
   charges(
     'charges',
     'Charges',
     OoIconName.runs,
     "M's, each Operation's and each Station's standing Run: its state, where it runs, and a way to talk to it.",
-    keep: false,
   ),
   sleepers(
     'sleepers',
     'Sleepers',
     OoIconName.sleeper,
     'Recurring tasks: what starts each, when it fires next, what it did, and running one now.',
-    keep: false,
   ),
   agents(
     'agents',
@@ -67,7 +62,6 @@ enum OoPage {
     'Stations',
     OoIconName.stations,
     'The machines running AI6 and the Theaters they reach.',
-    keep: false,
   ),
   greenInk(
     'green_ink',
@@ -98,7 +92,6 @@ enum OoPage {
     'Account Pools',
     OoIconName.pools,
     'The accounts Runs draw from, and how much of each is used.',
-    keep: false,
   ),
   loadouts(
     'loadouts',
@@ -129,7 +122,6 @@ enum OoPage {
     'Secrets',
     OoIconName.settings,
     'Secret names, values and providers.',
-    keep: false,
   ),
   theaters(
     'theaters',
@@ -137,19 +129,12 @@ enum OoPage {
     OoIconName.stations,
     'The environments Stations use to place Runs.',
   ),
-  systemSettings(
-    'system_settings',
-    'System settings',
-    OoIconName.settings,
-    '',
-    keep: false,
-  ),
+  systemSettings('system_settings', 'System settings', OoIconName.settings, ''),
   timeline(
     'timeline',
     'Timeline',
     OoIconName.timeline,
     'What happened in an Operation, newest first.',
-    keep: false,
   ),
   audit('audit', 'Audit', OoIconName.audit, 'Who did what, for review.'),
   access(
@@ -157,7 +142,6 @@ enum OoPage {
     'Access',
     OoIconName.settings,
     'Who may do what, and the accounts.',
-    keep: false,
   ),
 
   compartments(
@@ -174,6 +158,7 @@ enum OoPage {
     'New Mission',
     OoIconName.newMission,
     'Write the brief, see where it would run, and queue it.',
+    keep: true,
   ),
 
   /// The pages she published for the person and those shared with them; opened from her chat
@@ -198,7 +183,7 @@ enum OoPage {
     this.label,
     this.iconName,
     this.purpose, {
-    this.keep = true,
+    this.keep = false,
   });
 
   /// The page's name in its route, such as `green_ink`.
@@ -209,9 +194,10 @@ enum OoPage {
   /// One line on what the page is for, under its heading; empty on a page that says so itself.
   final String purpose;
 
-  /// Whether the page stays built, with its state, while another is shown. False for a page
-  /// that polls (a hidden page refreshes nothing) and for one that can show a secret, a
-  /// one-time code or a login: leaving it disposes it, and with it what it held.
+  /// Whether the page stays built, with its state, while another is shown. Leaving any other
+  /// page disposes it, and with it a secret or a one-time code it held; coming back reads it
+  /// again. True only for a page that reads nothing that goes stale, never polls and can hold
+  /// no secret: the brief being written.
   final bool keep;
 
   /// The page's line icon, for small sizes.

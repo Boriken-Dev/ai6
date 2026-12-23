@@ -112,10 +112,9 @@ whose origin is not `https://` and the relying party ID is refused before the pr
 - The shell is caney's `ShellFrame` (`lib/shell/oo_shell.dart`: `OoShell`): one `AppSection` per
   `OoPage` (id `OoPage.id`), our router owns which one is shown, so addresses and back/forward are
   ours. The rail, the phone bar with its More sheet, the drawer, arrow keys and focus rings are the
-  frame's. `OoPage.keep` says whether a hidden page stays built: `false` for every page that polls, holds
-  a live connection or can show a secret or a one-time code (Secrets, System settings, API keys,
-  pairing and link codes, provider forms); leaving it disposes what was typed or revealed. A kept page
-  out of sight is not rebuilt (`PageSection`). A page with no rail entry (new Mission, profile, her own
+  frame's. Leaving a page disposes it, and with it a secret or a one-time code it held; coming back reads
+  it again. `OoPage.keep` is `true` only for a page that polls nothing, reads nothing that goes stale and
+  can hold no secret: the brief of a new Mission. Kept out of sight, it is not rebuilt (`PageSection`). A page with no rail entry (new Mission, profile, her own
   agent) is an unlisted section (`AppSection(listed: false)`): no entry is selected while it shows.
 - Messages are caney notices: `OoNotice.of(context).show|error(...)` (`lib/shell/oo_notices.dart`); never a
   `SnackBar`. A notice shown after an `await` goes to the queue of the window where it began, the main

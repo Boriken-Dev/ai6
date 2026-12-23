@@ -6,9 +6,11 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/attention_summary.dart';
+import 'package:outer_office/tasks/tasks_page.dart';
 
 import 'attention_fake.dart';
 import 'routes_test.dart' show locations;
+import 'shell_navigation.dart';
 import 'work_views_test.dart' show openAt;
 
 Map<String, Object?> _proposal(
@@ -250,6 +252,37 @@ void main() {
       final second = gateway.last('POST', '/p-1/confirm')!;
       expect(jsonDecode(second.body), {'digest': 'digest-2'});
       expect(find.byKey(const ValueKey('proposal-p-1')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a password a Confirm answered is gone once the page is left, and '
+    'coming back reads the tasks again',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final gateway = FakeTasksGateway()
+        ..confirmAnswer = {
+          'status': 'done',
+          'proposal': _proposal('p-1'),
+          'secret': 'new-password-xyz',
+        };
+      final board = tasksBoard(gateway);
+      addTearDown(board.dispose);
+      await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+      await tester.tap(find.byKey(const ValueKey('proposal-confirm')));
+      await tester.pumpAndSettle();
+
+      await openPage(tester, 'Reports');
+      expect(find.byType(TasksPage, skipOffstage: false), findsNothing);
+      expectForgotten(tester, 'new-password-xyz');
+      int reads() => gateway.requests
+          .where((request) => request.url.path == '/v1/user/tasks')
+          .length;
+      final read = reads();
+      await openPage(tester, 'Tasks');
+      expect(reads(), greaterThan(read), reason: 'nothing old is shown');
+      expectForgotten(tester, 'new-password-xyz');
+      semantics.dispose();
     },
   );
 

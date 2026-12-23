@@ -23,6 +23,8 @@ import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/theme/oo_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'shell_navigation.dart';
+
 class _SilentChannel implements AssistantChannel {
   final _incoming = StreamController<String>();
 
@@ -348,6 +350,38 @@ void main() {
       );
       expect(copied.single, contains('--code -'));
       expect(copied.single, isNot(contains('--code secret-one-time-code-xyz')));
+    },
+  );
+
+  testWidgets(
+    'a one-time code is gone once the page is left, and a page out of '
+    'sight asks the gateway nothing',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      final gateway = _FakeGateway();
+      final board = await _signedInBoard(gateway);
+      addTearDown(board.dispose);
+      await _pumpApp(tester, board, location: '/own-agent');
+      await tester.tap(find.byKey(const ValueKey('own-agent-connect')));
+      await tester.pumpAndSettle();
+      expect(find.text('secret-one-time-code-xyz'), findsOneWidget);
+
+      await openPage(tester, 'Reports');
+      expect(find.byType(OwnAgentPage, skipOffstage: false), findsNothing);
+      expectForgotten(tester, 'secret-one-time-code-xyz');
+      final asked = gateway.listCalls;
+      await tester.pump(const Duration(minutes: 2));
+      expect(gateway.listCalls, asked);
+
+      await tester.tap(find.byTooltip('Ask Moneypenny (Ctrl+Alt+I)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Moneypenny menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Your agents'));
+      await tester.pumpAndSettle();
+      expect(find.byType(OwnAgentPage), findsOneWidget);
+      expectForgotten(tester, 'secret-one-time-code-xyz');
+      semantics.dispose();
     },
   );
 
@@ -875,6 +909,31 @@ void ownAgentChatTests() {
       expect(find.byKey(const ValueKey('own-agent-strip')), findsNothing);
       expect(find.byKey(const ValueKey('permission-modes')), findsNothing);
       expect(find.byKey(const ValueKey('lost-link')), findsNothing);
+    });
+
+    testWidgets('her menu on a person\'s own agent is the whole menu, where the '
+        'panel sits first', (tester) async {
+      final run = await _pumpChat(tester);
+      run.channel.answer(_ready());
+      await tester.pumpAndSettle();
+      expect(run.chat.controller.runner.isOwnAgent, isTrue);
+      await tester.tap(find.byTooltip('Moneypenny menu'));
+      await tester.pumpAndSettle();
+      final tops = [
+        for (final entry in [
+          'Dock on the left',
+          'Float over the page',
+          'Export conversation',
+        ])
+          tester.getTopLeft(find.text(entry)).dy,
+      ];
+      expect(tops, orderedEquals([...tops]..sort()));
+      expect(find.byType(PopupMenuDivider), findsOneWidget);
+      await tester.tap(find.text('Float over the page'));
+      await tester.pumpAndSettle();
+      expect(run.chat.layout, ChatLayout.floating);
+      // The agent still answers there, and its strip is not lost by the move.
+      expect(find.text(stripText), findsOneWidget);
     });
 
     testWidgets('the strip fits a 390 px window', (tester) async {

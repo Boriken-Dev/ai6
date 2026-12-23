@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show KeptAlive;
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/mission_draft.dart' show DraftPlacement, PlacementLine;
@@ -16,7 +17,8 @@ import 'operation_names.dart';
 /// the instructions, see where it would run, and queue it. Queueing is the call the app has
 /// always made for a Mission, and opens the Mission on the board.
 ///
-/// The route's `operation_id` is picked first when the person may start a Mission there.
+/// The route's `operation_id` is the Operation when the person may start a Mission there, and
+/// picking another changes the route, so a link to a new Mission in one always opens on it.
 /// Without `mission.create` anywhere the page says so and offers nothing.
 class NewMissionPage extends StatefulWidget {
   const NewMissionPage({
@@ -41,7 +43,6 @@ class NewMissionPage extends StatefulWidget {
 class _NewMissionPageState extends State<NewMissionPage> {
   final _title = TextEditingController();
   final _prompt = TextEditingController();
-  String? _picked;
   Future<DraftPlacement?>? _placement;
   String? _placementFor;
   bool _sending = false;
@@ -60,11 +61,21 @@ class _NewMissionPageState extends State<NewMissionPage> {
 
   String? get _operation {
     final operations = _operations;
-    final picked = _picked;
-    if (picked != null && operations.contains(picked)) return picked;
     final asked = widget.route['operation_id'];
     if (asked != null && operations.contains(asked)) return asked;
     return operations.firstOrNull;
+  }
+
+  bool _shown = true;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // The page stays built while another is shown: where a Mission would run is asked again
+    // when the person comes back.
+    final shown = KeptAlive.shownOf(context);
+    if (shown && !_shown) _placementFor = null;
+    _shown = shown;
   }
 
   @override
@@ -100,6 +111,12 @@ class _NewMissionPageState extends State<NewMissionPage> {
         prompt: _prompt.text.trim(),
       );
       if (!mounted) return;
+      // The page stays built: the next Mission starts from an empty brief.
+      setState(() {
+        _sending = false;
+        _title.clear();
+        _prompt.clear();
+      });
       widget.onRoute(
         const OoRoute(OoPage.missions)
             .withField('operation_id', operation)
@@ -158,7 +175,9 @@ class _NewMissionPageState extends State<NewMissionPage> {
                   ],
                   onSelected: _sending
                       ? null
-                      : (id) => setState(() => _picked = id),
+                      : (id) => widget.onRoute(
+                          widget.route.withField('operation_id', id),
+                        ),
                 ),
                 TextField(
                   key: const ValueKey('new-mission-title'),

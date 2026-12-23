@@ -13,6 +13,7 @@ import 'package:outer_office/shell/operation_names.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'routes_test.dart' show locations;
+import 'shell_navigation.dart';
 import 'work_views_test.dart' show openAt;
 
 /// A board whose person holds [actions] in Operation G (called Guatiao); every POST of a
@@ -62,7 +63,76 @@ MissionBoard boardWith(
 
 const _widths = [('desktop', Size(1400, 1000)), ('phone', Size(390, 1400))];
 
+void keptBrief() {
+  testWidgets('a brief half written is there after a visit elsewhere, the '
+      'next one starts empty, and a link to an Operation opens on it', (
+    tester,
+  ) async {
+    final posts = <http.Request>[];
+    final board = boardWith(['mission.read', 'mission.create'], posts);
+    addTearDown(board.dispose);
+    final session = board.userSession!;
+    board.userSession = UserSessionSummary(
+      personId: session.personId,
+      name: session.name,
+      displayName: null,
+      groups: const [],
+      expiresAt: session.expiresAt,
+      operations: [
+        ...session.operations,
+        const UserOperationAccess(
+          operationId: 'H',
+          name: 'Hato',
+          actions: ['mission.read', 'mission.create'],
+        ),
+      ],
+    );
+    OperationNames.use(const {'G': 'Guatiao', 'H': 'Hato'});
+    final reported = await openAt(
+      tester,
+      board,
+      '/new_mission?operation_id=G',
+      size: const Size(1400, 1000),
+    );
+    final title = find.byKey(const ValueKey('new-mission-title'));
+    final prompt = find.byKey(const ValueKey('new-mission-prompt'));
+    String typed(Finder field) =>
+        tester.widget<TextField>(field).controller!.text;
+    await tester.enterText(title, 'Fix the build');
+    await openPage(tester, 'Overview');
+    expect(title.hitTestable(), findsNothing);
+    Future<void> address(String location) async {
+      await tester.binding.handlePushRoute(location);
+      await tester.pumpAndSettle();
+    }
+
+    await address('/new_mission?operation_id=G');
+    expect(typed(title), 'Fix the build');
+
+    // Another Operation is the address's, so a later link names the one that is used.
+    await tester.tap(find.byKey(const ValueKey('new-mission-operation')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Hato').last);
+    await tester.pumpAndSettle();
+    expect(locations(reported).last.$1, '/new_mission?operation_id=H');
+    await openPage(tester, 'Overview');
+    await address('/new_mission?operation_id=G');
+    await tester.enterText(prompt, 'Make CI green.');
+    await tester.pump();
+    final queue = find.byKey(const ValueKey('new-mission-queue'));
+    await tester.tap(queue);
+    await tester.pumpAndSettle();
+    expect(posts.single.url.path, '/v1/user/operations/G/missions');
+
+    await address('/new_mission?operation_id=G');
+    expect(typed(title), isEmpty);
+    expect(typed(prompt), isEmpty);
+    expect(tester.widget<TextField>(title).enabled, isTrue);
+  });
+}
+
 void main() {
+  keptBrief();
   setUp(() {
     SharedPreferences.setMockInitialValues({});
     OperationNames.use(const {'G': 'Guatiao'});
