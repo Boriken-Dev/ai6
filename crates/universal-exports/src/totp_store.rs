@@ -346,6 +346,121 @@ mod tests {
         (registry, table)
     }
 
+    /// Puts `stored` (each `<sealed:PART:TEXT>` sealed for its place) where a gateway of an
+    /// earlier build left it under `key`, reads it, writes it back and gives the record. What is
+    /// written is `stored` again, but for the seals, whose nonces are new.
+    fn kept<T: Walk + FromWalk + Keyed + Sealable + Clone + Send>(
+        family: &'static str,
+        key: &str,
+        stored: &str,
+    ) -> T {
+        let dir = tempfile::tempdir().unwrap();
+        let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(dir.path()));
+        let sealer =
+            Arc::new(FactorSealer::new(Some("a sealing key of enough bytes....."), 8).unwrap());
+        let table = RegistryTable::<T>::new(registry.clone(), family, sealer.clone());
+        let mut document = String::new();
+        let mut masked = String::new();
+        let mut rest = stored;
+        while let Some((before, after)) = rest.split_once("<sealed:") {
+            let (inside, after) = after.split_once('>').unwrap();
+            let (part, plain) = inside.split_once(':').unwrap();
+            document.push_str(before);
+            document.push_str(&sealer.seal(&table.context(key, part), plain).unwrap());
+            masked.push_str(before);
+            masked.push_str("<sealed>");
+            rest = after;
+        }
+        document.push_str(rest);
+        masked.push_str(rest);
+        registry
+            .factor_update(family, key, &mut |_| {
+                Ok(FactorChange::Put(document.clone()))
+            })
+            .unwrap();
+        let record = table.get(key).unwrap().expect("the stored record reads");
+        table.put(record.clone()).unwrap();
+        let written = registry.factor_get(family, key).unwrap().unwrap();
+        let mut again = String::new();
+        let mut rest = written.as_str();
+        while let Some((before, after)) = rest.split_once("aes256gcm1:") {
+            again.push_str(before);
+            again.push_str("<sealed>");
+            rest = &after[after.find('"').unwrap()..];
+        }
+        again.push_str(rest);
+        assert_eq!(again, masked);
+        record
+    }
+
+    #[test]
+    fn one_time_code_records_of_an_earlier_gateway_read_and_write_back_alike() {
+        let held: TotpRecord = kept(
+            ACCOUNTS,
+            "alice-id",
+            concat!(
+                r#"{"name":"alice-id","label":"alice","secret":"<sealed::JBSWY3DPEHPK3PXP>","#,
+                r#""algorithm":"sha1","digits":6,"period":30,"last_step":58880000,"#,
+                r#""codes":["2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"],"#,
+                r#""made_unix":1766400000,"failures":2,"locked_until_unix":1766400900,"#,
+                r#""unlocked_unix":1766300000}"#
+            ),
+        );
+        assert_eq!(held.secret, "JBSWY3DPEHPK3PXP");
+        assert_eq!(held.last_step, Some(58_880_000));
+        assert_eq!(held.failures, 2);
+        assert_eq!(held.codes.len(), 1);
+        let waiting: PendingTotp = kept(
+            ENROLMENTS,
+            "alice-id",
+            concat!(
+                r#"{"name":"alice-id","label":"alice","secret":"<sealed::JBSWY3DPEHPK3PXP>","#,
+                r#""algorithm":"sha1","digits":6,"period":30,"created_unix":1766400000}"#
+            ),
+        );
+        assert_eq!(waiting.secret, "JBSWY3DPEHPK3PXP");
+    }
+
+    #[test]
+    fn passkey_records_of_an_earlier_gateway_read_and_write_back_alike() {
+        use crate::passkey_store;
+        use coqui_access_passkey::{Ceremony, PasskeyAccount, PendingRegistration};
+
+        let held: PasskeyAccount = kept(
+            passkey_store::ACCOUNTS,
+            "alice-id",
+            concat!(
+                r#"{"name":"alice-id","id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","#,
+                r#""display_name":"alice","made_unix":1766400000,"credentials":["#,
+                r#"{"id":"Zmlyc3Q","label":"laptop","made_unix":1766400000,"#,
+                r#""used_unix":1766400100,"key":"<sealed:Zmlyc3Q:first key>"},"#,
+                r#"{"id":"c2Vjb25k","made_unix":1766400001,"disabled":true,"#,
+                r#""key":"<sealed:c2Vjb25k:second key>"}]}"#
+            ),
+        );
+        assert_eq!(held.credentials[0].key, "first key");
+        assert_eq!(held.credentials[1].key, "second key");
+        assert!(held.credentials[1].disabled);
+        let registering: PendingRegistration = kept(
+            passkey_store::REGISTRATIONS,
+            "alice-id",
+            concat!(
+                r#"{"name":"alice-id","id":"0f1e2d3c4b5a69788796a5b4c3d2e1f0","#,
+                r#""state":"<sealed::a challenge>","created_unix":1766400000}"#
+            ),
+        );
+        assert_eq!(registering.state, "a challenge");
+        let asked: Ceremony = kept(
+            passkey_store::CEREMONIES,
+            "Y2hhbGxlbmdl",
+            concat!(
+                r#"{"challenge":"Y2hhbGxlbmdl","name":"alice-id","source":"192.0.2.7","#,
+                r#""created_unix":1766400000,"state":"<sealed::what was asked>"}"#
+            ),
+        );
+        assert_eq!(asked.state, "what was asked");
+    }
+
     #[test]
     fn a_read_and_an_update_touch_only_their_own_record() {
         let dir = tempfile::tempdir().unwrap();

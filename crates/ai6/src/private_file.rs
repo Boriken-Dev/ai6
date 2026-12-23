@@ -385,6 +385,36 @@ pub fn keep_private(files: impl IntoIterator<Item = PathBuf>) -> Kept {
     kept
 }
 
+#[cfg(all(test, feature = "link-key"))]
+mod link_key_tests {
+    use super::*;
+
+    /// The X25519 private key whose bytes are 1 to 32, as PKCS#8 in base64.
+    const KEY: &str = "MC4CAQAwBQYDK2VuBCIEIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g";
+
+    fn stored() -> String {
+        let kind = "PRIVATE KEY";
+        format!("-----BEGIN {kind}-----\n{KEY}\n-----END {kind}-----\n")
+    }
+
+    #[test]
+    fn a_link_key_an_earlier_build_wrote_is_the_same_identity_and_is_written_alike() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("node.key");
+        std::fs::write(&path, stored()).unwrap();
+        let identity = open_link_key(&path, cabuya::auth::Method::DEFAULT).unwrap();
+        assert_eq!(
+            identity.peer_id().to_string(),
+            "sha256:ef1f7d8ef0ab699b890076ef20201662cde62fccd4571b98c263d73c2d1d574f"
+        );
+        let cabuya::auth::Identity::Noise(key) = &identity else {
+            panic!("the default method's key is a Noise key");
+        };
+        assert_eq!(key.to_pkcs8_pem().unwrap().as_str(), stored());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), stored());
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;

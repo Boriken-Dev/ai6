@@ -1879,3 +1879,14 @@ fn mode_of(name: &str) -> Option<AttachMode> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_credential_is_kept_under_the_digest_earlier_gateways_wrote() {
+        assert_eq!(
+            super::digest("golden-session-token"),
+            "7b04a398b6387420bedfd6bb5bf22e4e9c1956e66305a006064d6e2e0ae07141"
+        );
+    }
+}

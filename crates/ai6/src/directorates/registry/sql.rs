@@ -1561,6 +1561,34 @@ mod tests {
         SqlRegistry::open(&role.location()).unwrap();
     }
 
+    /// The statements coqui-db makes of its own beside the schema files: a database made by an
+    /// earlier build holds these tables, and `IF NOT EXISTS` never changes one.
+    #[test]
+    fn the_tables_the_library_writes_are_the_ones_earlier_builds_made() {
+        for (dialect, seconds, version) in [
+            (coqui_db::Dialect::Sqlite, "REAL", "INTEGER"),
+            (coqui_db::Dialect::Postgres, "double precision", "BIGINT"),
+        ] {
+            let schema = db::schema_of(dialect).unwrap();
+            let statements = schema.statements(dialect);
+            assert_eq!(
+                statements[0],
+                format!("CREATE TABLE IF NOT EXISTS ai6_schema (version {version} NOT NULL)")
+            );
+            let leases = statements
+                .iter()
+                .find(|statement| statement.contains(" ai6_leases "))
+                .unwrap();
+            assert_eq!(
+                *leases,
+                format!(
+                    "CREATE TABLE IF NOT EXISTS ai6_leases (name TEXT PRIMARY KEY, \
+                     holder TEXT NOT NULL, expires {seconds} NOT NULL, term BIGINT NOT NULL)"
+                )
+            );
+        }
+    }
+
     #[test]
     fn the_two_schemas_name_the_same_tables_and_indexes() {
         let named = |dialect: coqui_db::Dialect| -> Vec<String> {

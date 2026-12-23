@@ -2648,6 +2648,8 @@ mod tests {
 
     use super::*;
 
+    mod stored_files;
+
     #[test]
     fn a_scan_names_the_directories_it_looked_in() {
         let directory = tempfile::tempdir().unwrap();
