@@ -342,7 +342,8 @@ const double _phoneBarHeight = 60, _barHeight = 68;
 ///
 /// The router owns the section: [page] is the page shown and [onSelect] is told when the person
 /// chooses another. A page that is not in the rail (the account, a new Mission, the person's own
-/// agents) is drawn in the section of [host], the rail page that stands for it.
+/// agents) is a section without an entry: it is reached by its address, and no entry is selected
+/// while it shows.
 class OoShell extends StatelessWidget {
   const OoShell({
     required this.pages,
@@ -350,13 +351,13 @@ class OoShell extends StatelessWidget {
     required this.onSelect,
     required this.main,
     required this.layout,
-    this.host,
     this.actions = const [],
     this.search,
     this.strips = const [],
     this.right,
     this.over,
     this.controller,
+    this.dividerStep = 16,
     this.wrapWindow,
     super.key,
   });
@@ -364,11 +365,8 @@ class OoShell extends StatelessWidget {
   /// The pages this person may open, in rail order.
   final List<OoPage> pages;
 
-  /// The page shown; one that is not in [pages] is drawn under [host].
+  /// The page shown.
   final OoPage page;
-
-  /// The rail page that stands for [page] when it has no entry; the first page when null.
-  final OoPage? host;
   final ValueChanged<OoPage> onSelect;
 
   /// What a section shows: the body of the page it is for.
@@ -390,6 +388,9 @@ class OoShell extends StatelessWidget {
   final ShellPanel? right;
   final Widget? over;
   final ShellFrameController? controller;
+
+  /// How far an arrow key on a divider of the frame moves it (`[oo.chat] width_step`).
+  final double dividerStep;
   final Widget Function(BuildContext context, Widget child)? wrapWindow;
 
   /// The sections of [pages], in the rail's groups.
@@ -404,22 +405,28 @@ class OoShell extends StatelessWidget {
           keep: each.keep,
           main: (context) => main(context, each),
         ),
+    for (final each in pages)
+      if (!OoRailGroup.values.any((group) => group.pages.contains(each)))
+        AppSection(
+          id: each.id,
+          label: each.label,
+          symbol: each.icon,
+          listed: false,
+          keep: each.keep,
+          main: (context) => main(context, each),
+        ),
   ];
 
   @override
   Widget build(BuildContext context) {
     final sections = this.sections();
-    final ids = [for (final section in sections) section.id];
-    final shown = ids.contains(page.id)
-        ? page
-        : (host != null && ids.contains(host!.id) ? host! : null);
     return _WithNotices(
       builder: (notices) => ShellFrame(
         notices: notices,
         sections: sections,
         layout: layout,
         breakpoints: OoBreakpoints.frame,
-        section: shown?.id ?? ids.firstOrNull ?? page.id,
+        section: page.id,
         onSection: (id) {
           for (final each in pages) {
             if (each.id == id) return onSelect(each);
@@ -430,6 +437,7 @@ class OoShell extends StatelessWidget {
         right: right,
         over: over,
         controller: controller,
+        dividerStep: dividerStep,
         wrapWindow: wrapWindow,
       ),
     );

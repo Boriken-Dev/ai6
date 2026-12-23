@@ -53,7 +53,6 @@ class OoSearchWords extends ShellWords {
   static final instance = OoSearchWords._();
 
   /// Set by the search each time it answers.
-  int total = 0;
   bool actions = false;
 
   @override
@@ -63,12 +62,14 @@ class OoSearchWords extends ShellWords {
   String get paletteNothing =>
       actions ? 'No matching actions' : 'No matches in the loaded board';
 
+  String get _what => actions ? 'actions' : 'results in the loaded board';
+
   @override
-  String paletteResults(int count) {
-    final what = actions ? 'actions' : 'results in the loaded board';
-    if (total > count) return 'First $count of $total $what';
-    return actions ? 'Matching actions' : 'Results in the loaded board';
-  }
+  String paletteResults(int count) =>
+      actions ? 'Matching actions' : 'Results in the loaded board';
+
+  @override
+  String paletteFirst(int shown, int count) => 'First $shown of $count $_what';
 }
 
 /// Opens the palette from outside the search (the keyboard shortcut).
@@ -225,13 +226,9 @@ class _OoSearchState extends State<OoSearch> {
         ]..sort(
           (a, b) => a.$1 == b.$1 ? a.$2.compareTo(b.$2) : a.$1.compareTo(b.$1),
         );
-    OoSearchWords.instance
-      ..total = ranked.length
-      ..actions = actions;
-    // The palette limits after it has grouped; so the limit is applied here first, in the order
-    // above, as it always was.
+    OoSearchWords.instance.actions = actions;
     return [
-      for (final (_, _, entry) in ranked.take(widget.limit))
+      for (final (_, _, entry) in ranked)
         CommandItem(
           id: '${entry.group.name}/${entry.title}/${entry.detail}',
           label: entry.title,

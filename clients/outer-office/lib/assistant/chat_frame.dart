@@ -1,6 +1,4 @@
 import 'package:caney/shell.dart';
-import 'package:caney/windows.dart';
-import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -39,6 +37,9 @@ ShellPanel chatShellPanel(
     maxSize: settings.maxWidth,
     maxShare: share,
     keep: false,
+    // Her own window is the chat's: it keeps the person's sign-in alive from input there, says
+    // why a window did not open and floats her instead.
+    windowed: false,
     atStart: chat.side == ChatSide.left,
     // Her own header is the panel's; its buttons carry the frame's controls.
     header: (context, controls) => const SizedBox.shrink(),
@@ -161,12 +162,8 @@ class _ChatFrameBridgeState extends State<ChatFrameBridge> {
     };
   }
 
-  /// Whether the composer had the keys before the frame moved her panel, which builds it anew.
-  bool _hadFocus = false;
-
   void _chatChanged() {
     if (!mounted) return;
-    _hadFocus = _hadFocus || widget.chat.composer.hasFocus;
     _later(_toFrame);
     // A rebuild reads the frame's focus.
     setState(() {});
@@ -225,15 +222,6 @@ class _ChatFrameBridgeState extends State<ChatFrameBridge> {
       frame.setFocus(want);
       _focus = frame.focus;
     }
-    if (_hadFocus) {
-      _hadFocus = false;
-      // After the frame that builds her panel in its new place.
-      SchedulerBinding.instance
-        ..addPostFrameCallback((_) {
-          if (mounted) chat.focusComposer();
-        })
-        ..scheduleFrame();
-    }
   }
 
   @override
@@ -276,44 +264,4 @@ class _ChatFrameBridgeState extends State<ChatFrameBridge> {
       ],
     );
   }
-}
-
-/// The app's [AppWindows] as the frame sees them: all of them but that a panel may go out to
-/// one. Her own window is the chat's (it keeps the person's sign-in alive from input there, says
-/// why a window did not open and floats her instead), so the frame's button that sends a panel
-/// out is not offered.
-class FramedWindows implements AppWindows {
-  FramedWindows(this.inner);
-
-  final AppWindows inner;
-
-  @override
-  bool get available => false;
-
-  @override
-  List<AppWindowHandle> get windows => inner.windows;
-
-  @override
-  WindowRefusal? get lastRefusal => inner.lastRefusal;
-
-  @override
-  WebWindowFallback? get webFallback => inner.webFallback;
-
-  @override
-  ValueListenable<bool> get attended => inner.attended;
-
-  @override
-  AppWindowHandle? open(WindowRequest request) => inner.open(request);
-
-  @override
-  Widget host(Widget app) => inner.host(app);
-
-  @override
-  void addListener(VoidCallback listener) => inner.addListener(listener);
-
-  @override
-  void removeListener(VoidCallback listener) => inner.removeListener(listener);
-
-  @override
-  void dispose() {}
 }

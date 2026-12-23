@@ -554,8 +554,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
-    // The arrow keys step by the frame's 16 px; `width_step` no longer applies.
-    expect(chat.width, 484);
+    // The frame's dividers step by `width_step`.
+    expect(chat.width, 475, reason: 'width_step = 25');
   });
 
   testWidgets('the drag handle resizes the chat by drag and by arrow keys', (

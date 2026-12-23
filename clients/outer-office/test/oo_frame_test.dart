@@ -76,6 +76,7 @@ class _HarnessState extends State<_Harness> {
 
 void main() {
   keptPageTests();
+  unlistedPageTests();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   Future<void> pump(
@@ -185,5 +186,56 @@ void keptPageTests() {
     await openPage(tester, 'Overview');
     await openPage(tester, 'Runs');
     expect(typed(), isEmpty, reason: 'Runs is dropped, as every page was');
+  });
+}
+
+void unlistedPageTests() {
+  testWidgets('a page without an entry is its own section: it shows, no entry '
+      'is selected, and the rail still leads on', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final layout = ShellLayout();
+    addTearDown(layout.dispose);
+    var page = OoPage.profile;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ooTheme(OoThemeId.classic),
+        home: StatefulBuilder(
+          builder: (context, setState) => OoShell(
+            pages: const [OoPage.overview, OoPage.agents, OoPage.profile],
+            page: page,
+            layout: layout,
+            onSelect: (next) => setState(() => page = next),
+            main: (context, each) => Text('page ${each.id}'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('page profile'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(SectionRail),
+        matching: find.text('Account'),
+      ),
+      findsNothing,
+      reason: 'no entry for the account',
+    );
+    final selected = find.descendant(
+      of: find.byType(SectionRail),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.selected == true,
+      ),
+    );
+    expect(selected, findsNothing, reason: 'no entry is selected');
+    await tester.tap(
+      find.descendant(
+        of: find.byType(SectionRail),
+        matching: find.text('Agents'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('page agents'), findsOneWidget);
   });
 }
