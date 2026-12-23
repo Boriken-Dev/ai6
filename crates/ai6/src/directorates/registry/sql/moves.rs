@@ -25,7 +25,7 @@ use coqui_db::records::{AnyTable, Filter, Order, Query, Store, Table};
 use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
-use super::{approvals, audit, logbook, records_1, records_2, runs};
+use super::{approvals, audit, final_reports, logbook, records_1, records_2, runs};
 
 /// The last schema version whose families were all text.
 const TEXT_VERSION: i64 = 2;
@@ -79,7 +79,10 @@ pub(super) struct Family {
 /// The families each schema version moved, in the order they move.
 const MOVES: &[(i64, &[Family])] = &[
     (3, &[audit::FAMILY, logbook::FAMILY, runs::FAMILY]),
-    (4, &[approvals::FAMILY, approvals::CLASSES]),
+    (
+        4,
+        &[approvals::FAMILY, approvals::CLASSES, final_reports::FAMILY],
+    ),
 ];
 
 /// Every family, with the version that moved it.
@@ -107,6 +110,7 @@ fn empty(tx: &mut Tx<'_>, version: i64) -> io::Result<()> {
     if version < 4 {
         records.delete_all(&approvals::TABLE)?;
         records.delete_all(&approvals::CLASS_TABLE)?;
+        records.delete_all(&final_reports::TABLE)?;
     }
     Ok(())
 }

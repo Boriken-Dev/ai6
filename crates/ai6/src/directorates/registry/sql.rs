@@ -40,6 +40,9 @@ mod charges;
 mod controls;
 pub(crate) mod db;
 mod factors;
+mod final_reports;
+#[cfg(test)]
+mod final_reports_tests;
 mod gateway_relay;
 mod holds;
 mod knowledge;
@@ -354,6 +357,7 @@ fn records_2() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_2", 1)
         .table(&approvals::TABLE)
         .table(&approvals::CLASS_TABLE)
+        .table(&final_reports::TABLE)
         .require_hold()
         .build()?)
 }

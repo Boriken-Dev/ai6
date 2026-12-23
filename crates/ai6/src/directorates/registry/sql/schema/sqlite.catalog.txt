@@ -202,10 +202,6 @@ column ai6_factors doc_key TEXT 1 2
 column ai6_factors family TEXT 1 1 
 column ai6_factors revision INTEGER 1 0 
 column ai6_factors text TEXT 1 0 
-column ai6_final_reports mission_id TEXT 1 0 
-column ai6_final_reports record TEXT 1 0 
-column ai6_final_reports revision INTEGER 1 0 
-column ai6_final_reports run_id TEXT 0 1 
 column ai6_gateway_frames at REAL 1 0 
 column ai6_gateway_frames frame BLOB 1 0 
 column ai6_gateway_frames revision INTEGER 1 0 
@@ -361,6 +357,11 @@ column ai6_rec_class_authorizations roles BLOB 1 0
 column ai6_rec_class_authorizations signer TEXT 1 0 
 column ai6_rec_class_authorizations target_pattern TEXT 1 0 
 column ai6_rec_class_authorizations uses INTEGER 1 0 
+column ai6_rec_final_reports at INTEGER 1 0 
+column ai6_rec_final_reports coqui_db_revision INTEGER 1 0 0
+column ai6_rec_final_reports mission_id TEXT 1 0 
+column ai6_rec_final_reports run_id TEXT 1 1 
+column ai6_rec_final_reports text TEXT 1 0 
 column ai6_rec_logbook agent TEXT 0 0 
 column ai6_rec_logbook at INTEGER 1 0 
 column ai6_rec_logbook coqui_db_revision INTEGER 1 0 0
@@ -581,6 +582,7 @@ index coqui_ix_005c51a43570af23 ai6_rec_approvals CREATE INDEX "coqui_ix_005c51a
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX "coqui_ix_0c393f79d053ef80" ON "ai6_rec_audit" ("at", "id")
 index coqui_ix_4520b23140dd3c29 ai6_rec_approvals CREATE INDEX "coqui_ix_4520b23140dd3c29" ON "ai6_rec_approvals" ("operation", "decided_expires_at", "decided_expires_at_nsec") WHERE ((((("decided_decision" = 'approved' AND "question" = 0) AND "decided_revoked_by" IS NULL) AND "decided_spent_at" IS NULL) AND "decided_used_at" IS NULL) AND "decided_superseded_by" IS NULL)
 index coqui_ix_534a0035dc888419 ai6_rec_approvals CREATE INDEX "coqui_ix_534a0035dc888419" ON "ai6_rec_approvals" ("operation", "scope_kind")
+index coqui_ix_53e778b863e46b6f ai6_rec_final_reports CREATE INDEX "coqui_ix_53e778b863e46b6f" ON "ai6_rec_final_reports" ("mission_id")
 index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX "coqui_ix_5ca999f286b0db83" ON "ai6_rec_approvals" ("operation", "requested_at", "requested_at_nsec") WHERE "decided_decision" IS NULL
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX "coqui_ix_6d053dfada95654c" ON "ai6_rec_audit" ("resource", "at", "id")
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX "coqui_ix_730bdab6b07cd70e" ON "ai6_rec_runs" ("mission_id") WHERE ("result_state" IN ('done', 'failed', 'abandoned', 'blown')) IS NOT TRUE
@@ -640,7 +642,6 @@ index sqlite_autoindex_ai6_config_tls_1 ai6_config_tls
 index sqlite_autoindex_ai6_config_unex_1 ai6_config_unex 
 index sqlite_autoindex_ai6_controls_1 ai6_controls 
 index sqlite_autoindex_ai6_factors_1 ai6_factors 
-index sqlite_autoindex_ai6_final_reports_1 ai6_final_reports 
 index sqlite_autoindex_ai6_gateway_frames_1 ai6_gateway_frames 
 index sqlite_autoindex_ai6_gateway_mail_1 ai6_gateway_mail 
 index sqlite_autoindex_ai6_incidents_1 ai6_incidents 
@@ -663,6 +664,7 @@ index sqlite_autoindex_ai6_quarantines_1 ai6_quarantines
 index sqlite_autoindex_ai6_rec_approvals_1 ai6_rec_approvals 
 index sqlite_autoindex_ai6_rec_audit_1 ai6_rec_audit 
 index sqlite_autoindex_ai6_rec_class_authorizations_1 ai6_rec_class_authorizations 
+index sqlite_autoindex_ai6_rec_final_reports_1 ai6_rec_final_reports 
 index sqlite_autoindex_ai6_rec_runs_1 ai6_rec_runs 
 index sqlite_autoindex_ai6_report_clearances_1 ai6_report_clearances 
 index sqlite_autoindex_ai6_report_links_1 ai6_report_links 

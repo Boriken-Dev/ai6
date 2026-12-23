@@ -38,13 +38,19 @@ const OLD_TABLES_4: &[&str] = &[
     "CREATE TABLE ai6_class_authorizations (operation TEXT NOT NULL, id TEXT NOT NULL, \
      created_at DOUBLE PRECISION NOT NULL, record TEXT NOT NULL, revision BIGINT NOT NULL, \
      PRIMARY KEY (operation, id))",
+    "CREATE TABLE ai6_final_reports (run_id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL)",
 ];
 
 /// The tables of records schema 3 brought.
 const NEW_TABLES: &[&str] = &["ai6_rec_audit", "ai6_rec_logbook", "ai6_rec_runs"];
 
 /// The tables of records schema 4 brought.
-const NEW_TABLES_4: &[&str] = &["ai6_rec_approvals", "ai6_rec_class_authorizations"];
+const NEW_TABLES_4: &[&str] = &[
+    "ai6_rec_approvals",
+    "ai6_rec_class_authorizations",
+    "ai6_rec_final_reports",
+];
 
 /// What schema 3 kept of schema 2, and its names there.
 const KEPT_TABLES: &[(&str, &str)] = &[

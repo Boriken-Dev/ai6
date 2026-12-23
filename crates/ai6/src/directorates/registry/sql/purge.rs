@@ -5,7 +5,7 @@ use std::io;
 use super::briefs::filed_row;
 use super::db::Tx;
 use super::runs::{mission_records, run_in};
-use super::{SqlRegistry, approvals, runs, to_json};
+use super::{SqlRegistry, approvals, final_reports, runs, to_json};
 use crate::directorates::registry::purge::{
     PurgeError, PurgeStore, Removed, brief_revision, check_mission, check_run, kinds, run_revision,
 };
@@ -26,7 +26,7 @@ impl PurgeStore for SqlRegistry {
         validate_registry_key(mission_id)?;
         self.write(|tx, clock| {
             tx.records()?
-                .hold(&[&*runs::TABLE, &*approvals::TABLE])
+                .hold(&[&*runs::TABLE, &*approvals::TABLE, &*final_reports::TABLE])
                 .map_err(io::Error::from)?;
             let row = tx
                 .query_opt(
@@ -56,10 +56,7 @@ impl PurgeStore for SqlRegistry {
             }
             removed.add(
                 kinds::FINAL_REPORTS,
-                tx.execute(
-                    "DELETE FROM ai6_final_reports WHERE mission_id = $1",
-                    &[mission_id.into()],
-                )?,
+                self.remove_mission_final_reports(tx, mission_id)?,
             );
             removed.add(kinds::RUNS, self.remove_mission_runs(tx, mission_id)?);
             removed.add(
@@ -139,7 +136,9 @@ impl PurgeStore for SqlRegistry {
         validate_registry_key(run_id)?;
         let limits = self.current_limits();
         self.write(|tx, revision| {
-            runs::hold(tx)?;
+            tx.records()?
+                .hold(&[&*runs::TABLE, &*final_reports::TABLE])
+                .map_err(io::Error::from)?;
             let record = run_in(tx, run_id)?.ok_or(PurgeError::NotFound)?;
             check_run(&record, run_revision(&record)?, expected_revision)?;
             let mut removed = Removed::new(record.operation.as_deref(), record.handle.as_deref());
@@ -170,13 +169,7 @@ impl PurgeStore for SqlRegistry {
                     &[run_id.into()],
                 )?,
             );
-            removed.add(
-                kinds::FINAL_REPORTS,
-                tx.execute(
-                    "DELETE FROM ai6_final_reports WHERE run_id = $1",
-                    &[run_id.into()],
-                )?,
-            );
+            removed.add(kinds::FINAL_REPORTS, self.remove_final_report(tx, run_id)?);
             removed.add(kinds::RUNS, self.remove_run(tx, run_id)?);
             Ok(removed)
         })

@@ -184,14 +184,6 @@ CREATE TABLE IF NOT EXISTS ai6_roster_holds (
     PRIMARY KEY (operation, agent, route)
 );
 
--- An Agent's last message on a Run, apart from its record so a board read stays small.
-CREATE TABLE IF NOT EXISTS ai6_final_reports (
-    run_id TEXT PRIMARY KEY,
-    mission_id TEXT NOT NULL,
-    record TEXT NOT NULL,
-    revision INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS ai6_sleeper_authorizations (
     operation TEXT NOT NULL,
     name TEXT NOT NULL,

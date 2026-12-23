@@ -202,10 +202,6 @@ column ai6_factors doc_key text NO
 column ai6_factors family text NO 
 column ai6_factors revision bigint NO 
 column ai6_factors text text NO 
-column ai6_final_reports mission_id text NO 
-column ai6_final_reports record text NO 
-column ai6_final_reports revision bigint NO 
-column ai6_final_reports run_id text NO 
 column ai6_gateway_frames at double precision NO 
 column ai6_gateway_frames frame bytea NO 
 column ai6_gateway_frames revision bigint NO 
@@ -361,6 +357,11 @@ column ai6_rec_class_authorizations roles bytea NO
 column ai6_rec_class_authorizations signer text NO 
 column ai6_rec_class_authorizations target_pattern text NO 
 column ai6_rec_class_authorizations uses bigint NO 
+column ai6_rec_final_reports at timestamp with time zone NO 
+column ai6_rec_final_reports coqui_db_revision bigint NO 0
+column ai6_rec_final_reports mission_id text NO 
+column ai6_rec_final_reports run_id text NO 
+column ai6_rec_final_reports text text NO 
 column ai6_rec_logbook agent text YES 
 column ai6_rec_logbook at timestamp with time zone NO 
 column ai6_rec_logbook coqui_db_revision bigint NO 0
@@ -597,7 +598,6 @@ index ai6_controls_revision ai6_controls CREATE INDEX ai6_controls_revision ON a
 index ai6_controls_station ai6_controls CREATE INDEX ai6_controls_station ON ai6_controls USING btree (station, status)
 index ai6_factors_pkey ai6_factors CREATE UNIQUE INDEX ai6_factors_pkey ON ai6_factors USING btree (family, doc_key)
 index ai6_factors_revision ai6_factors CREATE INDEX ai6_factors_revision ON ai6_factors USING btree (family, revision)
-index ai6_final_reports_pkey ai6_final_reports CREATE UNIQUE INDEX ai6_final_reports_pkey ON ai6_final_reports USING btree (run_id)
 index ai6_gateway_frames_at ai6_gateway_frames CREATE INDEX ai6_gateway_frames_at ON ai6_gateway_frames USING btree (at)
 index ai6_gateway_frames_pkey ai6_gateway_frames CREATE UNIQUE INDEX ai6_gateway_frames_pkey ON ai6_gateway_frames USING btree (stream, seq)
 index ai6_gateway_frames_revision ai6_gateway_frames CREATE INDEX ai6_gateway_frames_revision ON ai6_gateway_frames USING btree (stream, revision)
@@ -626,6 +626,7 @@ index ai6_quarantines_pkey ai6_quarantines CREATE UNIQUE INDEX ai6_quarantines_p
 index ai6_rec_approvals_pkey ai6_rec_approvals CREATE UNIQUE INDEX ai6_rec_approvals_pkey ON ai6_rec_approvals USING btree (operation, id)
 index ai6_rec_audit_pkey ai6_rec_audit CREATE UNIQUE INDEX ai6_rec_audit_pkey ON ai6_rec_audit USING btree (id)
 index ai6_rec_class_authorizations_pkey ai6_rec_class_authorizations CREATE UNIQUE INDEX ai6_rec_class_authorizations_pkey ON ai6_rec_class_authorizations USING btree (operation, id)
+index ai6_rec_final_reports_pkey ai6_rec_final_reports CREATE UNIQUE INDEX ai6_rec_final_reports_pkey ON ai6_rec_final_reports USING btree (run_id)
 index ai6_rec_logbook_pkey ai6_rec_logbook CREATE UNIQUE INDEX ai6_rec_logbook_pkey ON ai6_rec_logbook USING btree (id)
 index ai6_rec_runs_pkey ai6_rec_runs CREATE UNIQUE INDEX ai6_rec_runs_pkey ON ai6_rec_runs USING btree (id)
 index ai6_report_clearances_pkey ai6_report_clearances CREATE UNIQUE INDEX ai6_report_clearances_pkey ON ai6_report_clearances USING btree (subject)
@@ -660,6 +661,7 @@ index coqui_ix_005c51a43570af23 ai6_rec_approvals CREATE INDEX coqui_ix_005c51a4
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX coqui_ix_0c393f79d053ef80 ON ai6_rec_audit USING btree (at, id)
 index coqui_ix_4520b23140dd3c29 ai6_rec_approvals CREATE INDEX coqui_ix_4520b23140dd3c29 ON ai6_rec_approvals USING btree (operation, decided_expires_at, decided_expires_at_nsec) WHERE ((decided_decision = 'approved'::text) AND (question = false) AND (decided_revoked_by IS NULL) AND (decided_spent_at IS NULL) AND (decided_used_at IS NULL) AND (decided_superseded_by IS NULL))
 index coqui_ix_534a0035dc888419 ai6_rec_approvals CREATE INDEX coqui_ix_534a0035dc888419 ON ai6_rec_approvals USING btree (operation, scope_kind)
+index coqui_ix_53e778b863e46b6f ai6_rec_final_reports CREATE INDEX coqui_ix_53e778b863e46b6f ON ai6_rec_final_reports USING btree (mission_id)
 index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX coqui_ix_5ca999f286b0db83 ON ai6_rec_approvals USING btree (operation, requested_at, requested_at_nsec) WHERE (decided_decision IS NULL)
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX coqui_ix_6d053dfada95654c ON ai6_rec_audit USING btree (resource, at, id)
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX coqui_ix_730bdab6b07cd70e ON ai6_rec_runs USING btree (mission_id) WHERE ((result_state = ANY (ARRAY['done'::text, 'failed'::text, 'abandoned'::text, 'blown'::text])) IS NOT TRUE)

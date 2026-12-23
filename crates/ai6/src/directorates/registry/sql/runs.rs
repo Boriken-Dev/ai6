@@ -17,7 +17,7 @@ use super::db::{Row, Tx};
 use super::moves::{Family, GiveBack};
 use super::rows::{bounded, instant, moment, seconds};
 use super::stations::headquarters_in;
-use super::{SqlRegistry, from_json, to_json};
+use super::{SqlRegistry, to_json};
 use crate::bounds::Limit;
 use crate::directorates::m::deliverables::Deliverable;
 use crate::directorates::m::mission::MissionState;
@@ -843,32 +843,11 @@ impl RunStore for SqlRegistry {
 
     fn file_final_report(&self, report: &FinalReport) -> io::Result<()> {
         validate_final_report(report, &self.current_limits().runs)?;
-        let text = to_json(report)?;
-        self.write(|tx, revision| {
-            tx.execute(
-                "INSERT INTO ai6_final_reports (run_id, mission_id, record, revision) \
-                 VALUES ($1, $2, $3, $4) ON CONFLICT (run_id) \
-                 DO UPDATE SET record = excluded.record, revision = excluded.revision",
-                &[
-                    report.run_id.as_str().into(),
-                    report.mission_id.as_str().into(),
-                    text.as_str().into(),
-                    revision.into(),
-                ],
-            )?;
-            Ok(())
-        })
+        self.put_final_report(report)
     }
 
     fn final_report(&self, run_id: &str) -> io::Result<Option<FinalReport>> {
         validate_run_id(run_id, &self.current_limits().runs)?;
-        self.read_lone(|tx| {
-            tx.query_opt(
-                "SELECT record FROM ai6_final_reports WHERE run_id = $1",
-                &[run_id.into()],
-            )?
-            .map(|row| from_json(&row.text(0)?, "final report"))
-            .transpose()
-        })
+        self.find_final_report(run_id)
     }
 }
