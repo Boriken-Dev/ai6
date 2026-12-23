@@ -119,6 +119,12 @@ whose origin is not `https://` and the relying party ID is refused before the pr
 - The address is the route after `#`. The engine keeps it only for a page of one view, so where the
   windows are views (Chrome, Edge, Firefox) caney's `pageRouteInformationProvider()` keeps it
   (`lib/routes/page_route_provider.dart`), written the same, and the router's state in the history entry.
+- Notices while away (`[oo.notices]`, `lib/notices/away_notices.dart`): `AwayNotices` turns what `MissionBoard` already
+  holds (green ink requests, Moneypenny's busy flag) into caney `NotifyWhenAway` notices, one per kind, never with a
+  request's text. It asks the browser or Windows only in the Save click of the settings section
+  (`OoSettingsSection`, `away.ask()` before any `await`); `ooAppName` and `ooAppId` (`lib/app_name.dart`) are the
+  app's one name and its stable Windows id. `MissionBoard.closeNotices()` runs from `didRequestAppExit`, so a toast
+  is withdrawn before the app ends. A click id is looked up (`ApprovalsTarget`, `ConversationTarget`), never trusted.
 - Messages are caney notices: `OoNotice.of(context).show|error(...)` (`lib/shell/oo_notices.dart`); never a
   `SnackBar`. A notice shown after an `await` goes to the queue of the window where it began, the main
   one when that has closed. The search is caney's `showCommandPalette` over our ranking
