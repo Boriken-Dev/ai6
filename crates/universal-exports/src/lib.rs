@@ -204,7 +204,7 @@ pub use agents::{AgentRoute, AgentView, RetirementNotice};
 use controls::ControlBook;
 pub use controls::ControlStatus;
 pub use factor_seal::{FactorSealer, SealError};
-pub use forwarded::TrustedProxies;
+pub use forwarded::{ProxySecret, TrustedProxies};
 pub use held::{HeldBriefDecision, HeldBriefEntry, HeldBriefSummary};
 pub use issues::{EntryView, IssueView, IssueWrite, MissionIssues, QuestionView, ReplyCounts};
 pub use key_files::KeyFiles;

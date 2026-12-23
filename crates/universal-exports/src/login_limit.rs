@@ -28,7 +28,7 @@ use governor::state::keyed::DashMapStateStore;
 use governor::{Quota, RateLimiter};
 use serde::{Deserialize, Serialize};
 
-use crate::forwarded::{TrustedProxies, unmapped};
+use crate::forwarded::{ProxySecret, TrustedProxies, unmapped};
 use crate::relay::{Driver, Relay, RelayError};
 
 /// The family of the Registry's counts of tries.
@@ -178,6 +178,9 @@ pub struct LoginLimits {
     /// The connections `address_header` is believed from; from any other the address is the
     /// connection's own. Default loopback.
     pub trusted_proxies: TrustedProxies,
+    /// The proxy's secret, when one is configured (`[unex] proxy_secret`): `address_header` is then
+    /// believed only from a request that carries it, whatever the connection. Default none.
+    pub proxy_secret: Option<ProxySecret>,
     /// The longest an account name is told apart by; longer names count as one. Default 64.
     pub name_bytes: usize,
     /// Every this many checks, the counts of addresses and names gone quiet are dropped, at
@@ -208,6 +211,7 @@ impl Default for LoginLimits {
             per_name: NonZeroU32::new(10).unwrap_or(NonZeroU32::MIN),
             address_header: None,
             trusted_proxies: TrustedProxies::default(),
+            proxy_secret: None,
             name_bytes: table.name_bytes.or_max(),
             forget_every: u32::try_from(table.forget_every).unwrap_or(u32::MAX),
             address_window: table.address_window.0,
@@ -229,6 +233,7 @@ pub(crate) struct LoginGuard {
     names: Counted<String>,
     address_header: Option<HeaderName>,
     trusted_proxies: TrustedProxies,
+    proxy_secret: Option<ProxySecret>,
     checks: AtomicU32,
     name_bytes: usize,
     forget_every: u32,
@@ -275,20 +280,36 @@ impl LoginGuard {
             clock,
             address_header: limits.address_header.clone(),
             trusted_proxies: limits.trusted_proxies.clone(),
+            proxy_secret: limits.proxy_secret.clone(),
             checks: AtomicU32::new(0),
             name_bytes: limits.name_bytes,
             forget_every: limits.forget_every.max(1),
         }
     }
 
-    /// The address the proxy says the client has: only from a connection that is a trusted proxy
-    /// (or has no socket address), and then by the walk of `TrustedProxies::client`. From any other
-    /// connection a header is ignored, and noted once per address.
+    /// Whether the address header of this request is believed: the connection is a trusted proxy
+    /// (or has no socket address) and, where a proxy secret is configured, the request carries it.
+    fn believes(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> bool {
+        self.trusted_proxies.trusts(connection)
+            && self
+                .proxy_secret
+                .as_ref()
+                .is_none_or(|secret| secret.sent_in(headers))
+    }
+
+    /// The address the proxy says the client has: only from a request that is believed (see
+    /// `believes`), and then by the walk of `TrustedProxies::client`. From any other request a
+    /// header is ignored, and noted once per address.
     fn forwarded(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> Option<IpAddr> {
         let name = self.address_header.as_ref()?;
-        if !self.trusted_proxies.trusts(connection) {
+        if !self.believes(headers, connection) {
             if let Some(peer) = connection.filter(|_| headers.contains_key(name)) {
-                self.trusted_proxies.note_untrusted(peer.ip(), name);
+                let why = if self.trusted_proxies.trusts(connection) {
+                    "it does not carry the proxy secret"
+                } else {
+                    "it is not in unex.trusted_proxies"
+                };
+                self.trusted_proxies.note_untrusted(peer.ip(), name, why);
             }
             return None;
         }
@@ -305,7 +326,7 @@ impl LoginGuard {
         connection: Option<SocketAddr>,
     ) -> Option<IpAddr> {
         let proxied = self.forwarded(headers, connection);
-        let found = if self.address_header.is_some() && self.trusted_proxies.trusts(connection) {
+        let found = if self.address_header.is_some() && self.believes(headers, connection) {
             proxied
         } else {
             connection.map(|address| address.ip())
@@ -682,6 +703,71 @@ mod tests {
             guard.address(&headers, Some(stranger)),
             Some(address("192.0.2.50"))
         );
+    }
+
+    const PROXY_SECRET: &str = "proxy-secret-of-more-than-thirty-two-bytes";
+
+    fn proven(proxies: &[&str]) -> LoginGuard {
+        LoginGuard::new(&LoginLimits {
+            address_header: Some(HeaderName::from_static("x-forwarded-for")),
+            trusted_proxies: TrustedProxies::new(proxies).unwrap(),
+            proxy_secret: Some(ProxySecret::new(PROXY_SECRET)),
+            ..limits(5, 10)
+        })
+    }
+
+    #[test]
+    fn with_a_proxy_secret_the_header_is_believed_only_with_it_from_any_connection() {
+        let guard = proven(&[]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        // Loopback is every process of the host: a header of its choosing names no address.
+        let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(local)),
+            Some(address("127.0.0.1"))
+        );
+        assert_eq!(guard.source(&headers, Some(local)), address("127.0.0.1"));
+        assert_eq!(
+            guard.address(&headers, None),
+            None,
+            "not even with no socket address"
+        );
+        // A wrong secret is no secret.
+        headers.insert(
+            crate::PROXY_SECRET_HEADER,
+            "not-the-secret".parse().unwrap(),
+        );
+        assert_eq!(guard.source(&headers, Some(local)), address("127.0.0.1"));
+        // With it, the proxy is believed as before.
+        headers.insert(crate::PROXY_SECRET_HEADER, PROXY_SECRET.parse().unwrap());
+        assert_eq!(
+            guard.address(&headers, Some(local)),
+            Some(address("198.51.100.7"))
+        );
+        assert_eq!(guard.source(&headers, Some(local)), address("198.51.100.7"));
+        assert_eq!(guard.address(&headers, None), Some(address("198.51.100.7")));
+        // The secret does not make a stranger a proxy.
+        let stranger: SocketAddr = "192.0.2.50:4000".parse().unwrap();
+        assert_eq!(
+            guard.source(&headers, Some(stranger)),
+            address("192.0.2.50")
+        );
+    }
+
+    #[test]
+    fn with_no_proxy_secret_the_header_is_believed_from_a_trusted_connection_as_before() {
+        let guard = behind(&[]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        assert_eq!(guard.source(&headers, Some(local)), address("198.51.100.7"));
+    }
+
+    #[test]
+    fn a_proxy_secret_is_never_printed() {
+        let shown = format!("{:?}", ProxySecret::new(PROXY_SECRET));
+        assert!(!shown.contains(PROXY_SECRET), "{shown}");
     }
 
     #[test]

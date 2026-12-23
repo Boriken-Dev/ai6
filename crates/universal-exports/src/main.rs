@@ -301,6 +301,12 @@ fn config_check(cli: &Cli) -> Result<ExitCode, String> {
     if let Some(notice) = loopback_proxies_notice(&snapshot.settings.unex) {
         println!("{notice}");
     }
+    if let Some(notice) = unproven_address_notice(
+        &snapshot.settings.unex,
+        settings.located.value.unex.proxy_secret.is_some(),
+    ) {
+        println!("{notice}");
+    }
     // The gateway's keys: how a deployment that keeps them in files moves them into a secret
     // provider, and the key that would stop the start.
     {
@@ -481,6 +487,11 @@ async fn run(cli: Cli) -> Result<(), String> {
     if let Some(notice) = loopback_proxies_notice(&record) {
         eprintln!("universal-exports: {notice}");
     }
+    if let Some(notice) =
+        unproven_address_notice(&record, settings.located.value.unex.proxy_secret.is_some())
+    {
+        eprintln!("universal-exports: {notice}");
+    }
     record
         .limits()
         .validate()
@@ -497,7 +508,10 @@ async fn run(cli: Cli) -> Result<(), String> {
     )
     .map_err(|error| format!("gateway configuration failed: {error}"))?
     .unex_limits(record.limits())
-    .login_limits(login_limits(&record)?);
+    .login_limits(LoginLimits {
+        proxy_secret: proxy_secret_of(&settings)?,
+        ..login_limits(&record)?
+    });
     let registry_location = settings
         .located
         .unex_registry_location()
@@ -864,6 +878,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             sign_in,
             has_keys,
             Applied {
+                proxy_secret: proxy_secret_of(&settings)?,
                 registry: followed_registry,
                 gateway: gateway.config().clone(),
                 server: gateway.clone(),
@@ -1197,6 +1212,8 @@ fn assistant_config(snapshot: &ai6::ConfigSnapshot) -> Result<AssistantConfig, S
 
 /// What a followed record is applied to: the Registry and the gateway's limits.
 struct Applied {
+    /// `[unex] proxy_secret`, when one is configured: kept in the login limits a change of the record applies.
+    proxy_secret: Option<universal_exports::ProxySecret>,
     registry: Arc<dyn ai6::RegistryBackend>,
     gateway: Arc<universal_exports::GatewayConfig>,
     server: Gateway,
@@ -1219,7 +1236,7 @@ async fn follow_policy(
     let mut since = started.revision;
     let mut limits = started.settings.registry.clone();
     let mut unex_limits = started.settings.unex.limits();
-    let mut gateway_applied = gateway_live(&started.settings.unex).ok();
+    let mut gateway_applied = gateway_live(&started.settings.unex, &applied.proxy_secret).ok();
     let mut assistant_applied = (
         started.settings.unex.assistant,
         started
@@ -1240,6 +1257,7 @@ async fn follow_policy(
             let live = live.clone();
             let sign_in = sign_in.clone();
             let policy = applied.server.policies().clone();
+            let proxy_secret = applied.proxy_secret.clone();
             tokio::task::spawn_blocking(move || {
                 let snapshot = match provider.changes_since("", since) {
                     Ok(Some(snapshot)) => snapshot,
@@ -1280,7 +1298,7 @@ async fn follow_policy(
                         .map(|applied| (applied, sign_in.offers_nothing())),
                     None => Ok((false, false)),
                 };
-                let live_gateway = gateway_live(&snapshot.settings.unex);
+                let live_gateway = gateway_live(&snapshot.settings.unex, &proxy_secret);
                 let assistant = (
                     snapshot.settings.unex.assistant,
                     if snapshot.settings.unex.assistant {
@@ -1488,9 +1506,15 @@ struct GatewayLive {
     secrets: (usize, ai6::Limit),
 }
 
-fn gateway_live(record: &UnexRecord) -> Result<GatewayLive, String> {
+fn gateway_live(
+    record: &UnexRecord,
+    proxy_secret: &Option<universal_exports::ProxySecret>,
+) -> Result<GatewayLive, String> {
     Ok(GatewayLive {
-        login: login_limits(record)?,
+        login: LoginLimits {
+            proxy_secret: proxy_secret.clone(),
+            ..login_limits(record)?
+        },
         lifetimes: (
             record.gateway.attach_token_ttl.0,
             record.gateway.write_lease_ttl.0,
@@ -1499,6 +1523,30 @@ fn gateway_live(record: &UnexRecord) -> Result<GatewayLive, String> {
             usize::try_from(record.gateway.station_token_min_bytes).unwrap_or(usize::MAX),
             record.gateway.origin_bytes,
         ),
+    })
+}
+
+/// What to tell the operator when `client_address_header` is set, no `proxy_secret` is, and the
+/// proxies trusted include loopback (the default): every process of this host is then believed
+/// about a client's address, a Station's Run on the same host among them.
+fn unproven_address_notice(record: &UnexRecord, secret_configured: bool) -> Option<String> {
+    if secret_configured || record.client_address_header.is_none() {
+        return None;
+    }
+    let proxies = universal_exports::TrustedProxies::new(&record.trusted_proxies).ok()?;
+    let on_loopback = ["127.0.0.1", "::1"].iter().any(|address| {
+        address
+            .parse()
+            .is_ok_and(|address| proxies.contains(address))
+    });
+    on_loopback.then(|| {
+        "unex.client_address_header is believed from loopback with no [unex] proxy_secret: every \
+         process on this host, a Run of a Station that runs here among them, can post to the \
+         gateway's port with an address of its choosing, so the per-address sign-in limits do not \
+         hold it and a sign-in rule that names networks is met by naming one. Set [unex] \
+         proxy_secret and have the proxy send it in X-AI6-Proxy-Secret on every request: the \
+         header is then believed only with it"
+            .to_owned()
     })
 }
 
@@ -1545,6 +1593,7 @@ fn login_limits(record: &UnexRecord) -> Result<LoginLimits, String> {
         )?,
         address_header,
         trusted_proxies,
+        proxy_secret: None,
         name_bytes: record.login.name_bytes.or_max(),
         forget_every: u32::try_from(record.login.forget_every).unwrap_or(u32::MAX),
         address_window: record.login.address_window.0,
@@ -1995,6 +2044,22 @@ fn proxy_secret_min(settings: &Settings) -> usize {
     usize::try_from(settings.located.proxy_secret_min_bytes()).unwrap_or(usize::MAX)
 }
 
+/// `[unex] proxy_secret` when one is configured, as the login counts hold it: with it, the client
+/// address a proxy names is believed only from a request that carries it.
+fn proxy_secret_of(settings: &Settings) -> Result<Option<universal_exports::ProxySecret>, String> {
+    if settings.located.value.unex.proxy_secret.is_none() {
+        return Ok(None);
+    }
+    let secret = proxy_secret(settings)?;
+    let least = proxy_secret_min(settings);
+    if secret.len() < least {
+        return Err(format!(
+            "[unex] proxy_secret: the proxy secret must be at least {least} characters"
+        ));
+    }
+    Ok(Some(universal_exports::ProxySecret::new(secret)))
+}
+
 /// `[unex] proxy_secret`, which the reverse proxy sends in `X-AI6-Proxy-Secret`.
 fn proxy_secret(settings: &Settings) -> Result<String, String> {
     let secret = settings
@@ -2356,6 +2421,7 @@ mod tests {
             None,
             false,
             Applied {
+                proxy_secret: None,
                 registry,
                 gateway: gateway.clone(),
                 server: server.clone(),
@@ -2481,6 +2547,34 @@ assistant_agent = \"second\"
                 "{entry}"
             );
         }
+    }
+
+    #[test]
+    fn a_header_believed_from_loopback_with_no_proxy_secret_is_reported_with_the_fix() {
+        let record = |json: serde_json::Value| -> UnexRecord {
+            ai6::directorates::m::records::from_json(&json).unwrap()
+        };
+        let bare = record(serde_json::json!({"client_address_header": "x-forwarded-for"}));
+        let notice = unproven_address_notice(&bare, false).unwrap();
+        assert!(
+            notice.contains("Run of a Station that runs here"),
+            "{notice}"
+        );
+        assert!(notice.contains("proxy_secret"), "{notice}");
+        assert!(notice.contains("X-AI6-Proxy-Secret"), "{notice}");
+        // A secret, no header, or proxies that are not on loopback: nothing to say.
+        assert!(unproven_address_notice(&bare, true).is_none());
+        assert!(unproven_address_notice(&record(serde_json::json!({})), false).is_none());
+        let remote = record(serde_json::json!({
+            "client_address_header": "x-forwarded-for",
+            "trusted_proxies": ["10.0.0.0/8"]
+        }));
+        assert!(unproven_address_notice(&remote, false).is_none());
+        let both = record(serde_json::json!({
+            "client_address_header": "x-forwarded-for",
+            "trusted_proxies": ["10.0.0.0/8", "127.0.0.1"]
+        }));
+        assert!(unproven_address_notice(&both, false).is_some());
     }
 
     #[test]

@@ -3,7 +3,9 @@
 //! A reverse proxy tells the gateway the client's address in a header, but a request that
 //! reaches the gateway without the proxy can write any header it likes. The header counts only
 //! when the connection is from a trusted proxy (or has no socket address, as a Unix socket has);
-//! from any other connection the address is the connection's own.
+//! from any other connection the address is the connection's own. Where a proxy secret is
+//! configured the header counts only with it, whatever the connection: every process of the
+//! gateway's own host is on loopback, and loopback is trusted when nothing else is named.
 
 use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -13,6 +15,33 @@ use axum::http::{HeaderMap, HeaderName};
 
 /// Addresses whose first notice is logged, at most; past it the set starts over.
 const NOTED_MOST: usize = 1024;
+
+/// What the reverse proxy sends in [`crate::PROXY_SECRET_HEADER`] with every request: with it
+/// configured, the client-address header is believed only from a request that carries it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ProxySecret(String);
+
+impl ProxySecret {
+    /// The secret `secret` names.
+    pub fn new(secret: impl Into<String>) -> Self {
+        Self(secret.into())
+    }
+
+    /// Whether `headers` carry the secret, compared in constant time.
+    pub(crate) fn sent_in(&self, headers: &HeaderMap) -> bool {
+        let sent = headers
+            .get(crate::PROXY_SECRET_HEADER)
+            .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
+            .unwrap_or_default();
+        coqui_access_kit::secret::same(&self.0, sent)
+    }
+}
+
+impl std::fmt::Debug for ProxySecret {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ProxySecret([REDACTED])")
+    }
+}
 
 /// One address or network, with an IPv4-mapped IPv6 one held as IPv4.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,9 +196,9 @@ impl TrustedProxies {
         None
     }
 
-    /// Logs, once per connecting address (a bounded few), that a connection which is no trusted
-    /// proxy sent `header`.
-    pub(crate) fn note_untrusted(&self, peer: IpAddr, header: &HeaderName) {
+    /// Logs, once per connecting address (a bounded few), that `header` from it is ignored:
+    /// `why` is what it lacks.
+    pub(crate) fn note_untrusted(&self, peer: IpAddr, header: &HeaderName, why: &str) {
         let peer = unmapped(peer);
         let mut noted = self
             .noted
@@ -179,10 +208,7 @@ impl TrustedProxies {
             noted.clear();
         }
         if noted.insert(peer) {
-            tracing::warn!(
-                "{header} from {peer} is ignored: it is not in unex.trusted_proxies, so its \
-                 own address is used"
-            );
+            tracing::warn!("{header} from {peer} is ignored: {why}, so its own address is used");
         }
     }
 }
