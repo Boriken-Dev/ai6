@@ -5,8 +5,13 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../settings/oo_config.dart' show AgentSettings;
+
 import 'agent_connector.dart' show AgentRefused;
 import 'agent_sources.dart';
+
+/// How long pairing with an agent may take, a person typing a PIN included. The time to connect is
+/// `limits.terminal.connectTimeout`.
+const peerPairTimeout = Duration(minutes: 2);
 
 /// An agent a person added by hand: where it is, and the key it must prove.
 ///

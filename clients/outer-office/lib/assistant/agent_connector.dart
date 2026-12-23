@@ -351,6 +351,7 @@ class AgentSources {
     required AgentSettings settings,
     String? person,
     PeerDialer? dialer,
+    Duration? connectTimeout,
   }) {
     final browser = browserAgents();
     final peers =
@@ -358,6 +359,7 @@ class AgentSources {
         platformPeerDialer(
           ai6ctlFromPath: settings.ai6ctlFromPath,
           person: person,
+          connectTimeout: connectTimeout,
         );
     return AgentSources(
       browser: browser,

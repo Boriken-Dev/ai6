@@ -7,6 +7,7 @@ import 'package:outer_office/assistant/agent_connector.dart';
 import 'package:outer_office/assistant/hand_agents.dart';
 import 'package:outer_office/assistant/peer_dialer_io.dart';
 import 'package:outer_office/settings/oo_config.dart';
+import 'package:outer_office/settings/oo_settings.g.dart' show OoDefaults;
 
 /// A child `ai6ctl`: what the app wrote to its standard input is kept, and the test says what it
 /// writes and when it ends.
@@ -308,5 +309,24 @@ void main() {
         r'C:\Users\me\AppData\Local\outer-office\agent-links',
       );
     });
+  });
+
+  group('the time a link has to open', () {
+    test(
+      'is the terminal connect timeout the person set, not a fixed 30 seconds',
+      () {
+        final set = peerDialer(connectTimeout: const Duration(seconds: 3));
+        expect(
+          (set as ChildPeerDialer).connectTimeout,
+          const Duration(seconds: 3),
+        );
+        final unset = peerDialer();
+        expect(
+          (unset as ChildPeerDialer).connectTimeout,
+          OoDefaults.terminalConnectTimeout,
+        );
+        expect(unset.pairTimeout, peerPairTimeout);
+      },
+    );
   });
 }

@@ -112,13 +112,17 @@ import 'widgets/oo_principals.dart';
 const _apiOverride = String.fromEnvironment('OO_API');
 const _demoMode = bool.fromEnvironment('OO_DEMO');
 
+/// Where a desktop app looks for Universal Exports when `ai6.cfg` names no `[unex] url`: the
+/// gateway on this machine, at the port `ai6.cfg` gives it by default.
+final _loopbackUnexUrl = Uri.parse('http://127.0.0.1:7082');
+
 /// Universal Exports' origin: the `OO_API` define, else on the web the page's own origin, else
 /// `ai6.cfg`'s `[unex] url`, else the loopback default.
 Uri _apiOrigin(OoConfig config) => _apiOverride.isNotEmpty
     ? Uri.parse(_apiOverride)
     : kIsWeb
     ? Uri.base
-    : config.unexUrl ?? Uri.parse('http://127.0.0.1:7082');
+    : config.unexUrl ?? _loopbackUnexUrl;
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -8157,6 +8161,7 @@ MoneypennyChat moneypennyChatFor(
             tokens: board,
             settings: board.limits.agents,
             person: person,
+            connectTimeout: board.limits.terminal.connectTimeout,
           ),
         );
   return MoneypennyChat(
@@ -8779,6 +8784,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
           api: board,
           refreshEvery: board.limits.refresh.slow,
           agentSettings: board.limits.agents,
+          connectTimeout: board.limits.terminal.connectTimeout,
           person: board.userSession?.personId,
         ),
       };

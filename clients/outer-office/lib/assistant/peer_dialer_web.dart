@@ -8,6 +8,7 @@ import 'package:web/web.dart' as web;
 
 import '../peer/noise_module_web.dart';
 import 'agent_connector.dart' show AgentRefused;
+import '../settings/oo_settings.g.dart' show OoDefaults;
 import 'hand_agents.dart';
 import 'peer_link.dart';
 
@@ -20,8 +21,8 @@ import 'peer_link.dart';
 class WebPeerDialer implements PeerDialer, BrowserKey {
   WebPeerDialer({
     this.person,
-    this.connectTimeout = const Duration(seconds: 30),
-    this.pairTimeout = const Duration(minutes: 2),
+    this.connectTimeout = OoDefaults.terminalConnectTimeout,
+    this.pairTimeout = peerPairTimeout,
   });
 
   /// The signed-in person's ID, or null in the demo.
@@ -174,8 +175,14 @@ class WebPeerDialer implements PeerDialer, BrowserKey {
 }
 
 /// The dialer of this page: [WebPeerDialer] for [person].
-PeerDialer peerDialer({bool ai6ctlFromPath = false, String? person}) =>
-    WebPeerDialer(person: person);
+PeerDialer peerDialer({
+  bool ai6ctlFromPath = false,
+  String? person,
+  Duration? connectTimeout,
+}) => WebPeerDialer(
+  person: person,
+  connectTimeout: connectTimeout ?? OoDefaults.terminalConnectTimeout,
+);
 
 class _WebCarrier implements Carrier {
   _WebCarrier(this._channel);

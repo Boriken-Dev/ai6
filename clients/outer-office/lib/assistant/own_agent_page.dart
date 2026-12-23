@@ -136,6 +136,7 @@ class OwnAgentPage extends StatefulWidget {
     this.refreshEvery = RefreshSettings.defaultSlow,
     this.sources,
     this.agentSettings,
+    this.connectTimeout,
     this.person,
     super.key,
   });
@@ -147,6 +148,9 @@ class OwnAgentPage extends StatefulWidget {
 
   /// `[oo.agents]`: with it, and an [api] that mints tokens, the page makes its own sources.
   final AgentSettings? agentSettings;
+
+  /// How long a link to an agent has to open and prove its key (`limits.terminal.connectTimeout`).
+  final Duration? connectTimeout;
 
   /// The signed-in person's ID, whose sessions and hand-added agents the page keeps.
   final String? person;
@@ -183,6 +187,7 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
         tokens: api as McpTokenApi,
         settings: widget.agentSettings!,
         person: widget.person,
+        connectTimeout: widget.connectTimeout,
       );
       _ownsSources = true;
     }

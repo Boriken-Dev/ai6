@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'agent_connector.dart' show AgentRefused;
 import 'agent_sources.dart';
+import '../settings/oo_settings.g.dart' show OoDefaults;
 import 'hand_agents.dart';
 
 /// The program that speaks the peer link for the desktop app.
@@ -110,8 +111,8 @@ class ChildPeerDialer implements PeerDialer {
     required this.home,
     this.start = _start,
     this.prepareHome = makePrivate,
-    this.connectTimeout = const Duration(seconds: 30),
-    this.pairTimeout = const Duration(minutes: 2),
+    this.connectTimeout = OoDefaults.terminalConnectTimeout,
+    this.pairTimeout = peerPairTimeout,
   });
 
   /// The program to run, or null when none was found.
@@ -331,14 +332,18 @@ class _Ended implements AgentConnection {
 
 /// The dialer of the desktop app: [ChildPeerDialer] with the program found as
 /// [findDialerProgram] says and the directory [peerHomeFor] names.
-PeerDialer peerDialer({bool ai6ctlFromPath = false, String? person}) =>
-    ChildPeerDialer(
-      program: () => findDialerProgram(
-        fromPath: ai6ctlFromPath,
-        environment: Platform.environment,
-        executableDirectory: File(Platform.resolvedExecutable).parent.path,
-        operatingSystem: Platform.operatingSystem,
-        exists: (path) => File(path).existsSync(),
-      ),
-      home: peerHomeFor(Platform.environment, Platform.operatingSystem),
-    );
+PeerDialer peerDialer({
+  bool ai6ctlFromPath = false,
+  String? person,
+  Duration? connectTimeout,
+}) => ChildPeerDialer(
+  connectTimeout: connectTimeout ?? OoDefaults.terminalConnectTimeout,
+  program: () => findDialerProgram(
+    fromPath: ai6ctlFromPath,
+    environment: Platform.environment,
+    executableDirectory: File(Platform.resolvedExecutable).parent.path,
+    operatingSystem: Platform.operatingSystem,
+    exists: (path) => File(path).existsSync(),
+  ),
+  home: peerHomeFor(Platform.environment, Platform.operatingSystem),
+);

@@ -46,6 +46,10 @@ const RAW_ACCEPT: &str = "application/vnd.github.raw+json";
 // What starts the ID of a review comment, whose numbers are not the conversation comments'.
 use ai6::REVIEW_REPLY_PREFIX as REVIEW_ID_PREFIX;
 
+/// The `per_page` of a request that asks for one item only: a probe that reads whether something is
+/// there, or the one pull request of a branch.
+const ONE_PER_PAGE: &str = "1";
+
 /// What marks a comment the provider posted, whoever the token turns out to be.
 const MARKER_PREFIX: &str = "<!-- ai6:";
 
@@ -809,7 +813,7 @@ impl Tracker for Github {
             let probe = self.call(
                 "GET",
                 &format!("{}/sub_issues", self.issue_url(number)),
-                &[("per_page", "1".to_owned())],
+                &[("per_page", ONE_PER_PAGE.to_owned())],
                 None::<&()>,
             );
             if probe.is_err() {
@@ -950,7 +954,7 @@ impl Tracker for Github {
             &[
                 ("head", format!("{owner}:{branch}")),
                 ("state", "open".to_owned()),
-                ("per_page", "1".to_owned()),
+                ("per_page", ONE_PER_PAGE.to_owned()),
             ],
         )?;
         Ok(found
