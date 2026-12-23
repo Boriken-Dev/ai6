@@ -334,6 +334,7 @@ async fn next_step(
         Ok(match method.as_str() {
             method_words::TOTP | method_words::RECOVERY_CODE => {
                 second_factor_step(
+                    gateway,
                     providers,
                     &person,
                     &method,
@@ -378,6 +379,7 @@ async fn next_step(
                     connection,
                     request.clone(),
                     &offer.providers,
+                    true,
                 )
                 .await?;
                 if named.id != person.id {
@@ -501,6 +503,7 @@ async fn certificate_step(
 
 /// Checks a code of `person`'s by the providers the offer lists.
 async fn second_factor_step(
+    gateway: &Gateway,
     providers: &AccessProviders,
     person: &Person,
     method: &str,
@@ -517,7 +520,15 @@ async fn second_factor_step(
         method: Some(method.to_owned()),
         ..Attempt::default()
     };
+    // A code (a recovery code is hashed) takes a place in the bound on checks, as a person at their
+    // second step does.
+    let place = gateway
+        .hashing()
+        .place(crate::hash_bound::Who::Known)
+        .await
+        .map_err(|busy| ApiError::busy(busy.retry_after))?;
     let verdict = tokio::task::spawn_blocking(move || {
+        let _place = place;
         for signer in asked {
             match signer.authenticator.authenticate(attempt.clone())? {
                 Verdict::Unknown => {}
@@ -980,6 +991,7 @@ async fn begin_enrolment_of(
             code_shaped(&code)?;
             let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
             second_factor_step(
+                gateway,
                 &providers,
                 &signed.person,
                 method_words::TOTP,
@@ -988,7 +1000,13 @@ async fn begin_enrolment_of(
                 source,
             )
             .await
-            .map_err(|_| refused_because("that code is not right"))?;
+            .map_err(|error| {
+                if error.status == StatusCode::SERVICE_UNAVAILABLE {
+                    AdminError::Api(error)
+                } else {
+                    refused_because("that code is not right")
+                }
+            })?;
         }
     }
     // An enrolled person got here only with a current code or a fresh sign-in.

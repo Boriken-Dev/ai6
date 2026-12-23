@@ -88,6 +88,9 @@ pub struct LoginLimits {
     /// The most certificate pins one account may hold, and the most certificate-field entries.
     /// Default 4.
     pub max_pins: usize,
+    /// How many password checks run at once, how long one waits for a place, and the places kept
+    /// for people the gateway knows: one bound for the whole process.
+    pub checks: crate::hash_bound::Checks,
 }
 
 fn at_most_u32(value: u64) -> u32 {
@@ -142,6 +145,7 @@ impl LoginLimits {
             pending_tries: at_most_u32(table.pending_tries),
             enrol_fresh_seconds: table.enrol_fresh_seconds.0,
             max_pins: usize::try_from(table.max_pins).unwrap_or(usize::MAX),
+            checks: crate::hash_bound::Checks::from_table(table),
         }
     }
 }

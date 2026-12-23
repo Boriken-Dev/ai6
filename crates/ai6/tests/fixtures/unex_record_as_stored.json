@@ -54,6 +54,9 @@
   "key_ttl": null,
   "login": {
     "address_window": 60.0,
+    "checks_kept": 2,
+    "checks_most": 8,
+    "checks_wait": 2.0,
     "day": 86400.0,
     "device_days": 30,
     "enrol_fresh_seconds": 300.0,

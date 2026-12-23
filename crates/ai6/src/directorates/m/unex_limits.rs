@@ -713,6 +713,27 @@ pub struct LoginTable {
     #[schema(title = "Slowed tries that may wait at once")]
     #[map(default = LoginTable::default().held_most)]
     pub held_most: u64,
+    /// The password checks one gateway process runs at once: a sign-in, a password step, a second-factor
+    /// code and the making of a new password hash each take one place while they hash. Each check
+    /// takes the memory its hash names (19 MiB for the default Argon2id), so this times that memory is what
+    /// the checks may hold together, on top of what the gateway uses at rest; a hash that names more
+    /// memory takes the same one place. A check past it waits `checks_wait`, then is refused as busy and
+    /// is not counted as a failed try.
+    #[schema(title = "Password checks at once")]
+    #[map(default = LoginTable::default().checks_most)]
+    pub checks_most: u64,
+    /// Seconds a password check waits for a place among `checks_most` before it is refused as busy
+    /// (503, try again).
+    #[schema(title = "Seconds a password check waits for a place")]
+    #[map(default = LoginTable::default().checks_wait)]
+    pub checks_wait: Seconds,
+    /// The places of `checks_most` kept for people the gateway already knows: a browser that holds a
+    /// device mark of the account, a sign-in at its second step, and an administrator making a
+    /// password. Tries of anybody else never take them, so a flood of strangers' tries does not keep
+    /// these out. 0 keeps none; it is less than `checks_most`.
+    #[schema(title = "Password check places kept for known people")]
+    #[map(default = LoginTable::default().checks_kept)]
+    pub checks_kept: u64,
     /// The records of addresses, networks and accounts kept at most; the oldest goes first, and
     /// never one that is refusing somebody.
     #[schema(title = "Records of tries kept")]
@@ -749,6 +770,9 @@ impl Default for LoginTable {
             per_person_day: 20,
             day: Seconds::new(DAY),
             held_most: 64,
+            checks_most: 8,
+            checks_wait: Seconds::new(2),
+            checks_kept: 2,
             records_most: 10_000,
             device_days: 30,
         }
@@ -1382,11 +1406,15 @@ impl UnexLimits {
             ("per_person", login.per_person),
             ("per_person_day", login.per_person_day),
             ("held_most", login.held_most),
+            ("checks_most", login.checks_most),
             ("records_most", login.records_most),
         ] {
             if value == 0 {
                 return Err(format!("login.{key}: at least 1"));
             }
+        }
+        if login.checks_kept != 0 && login.checks_kept >= login.checks_most {
+            return Err("login.checks_kept: less than login.checks_most".to_owned());
         }
         if login.window.0.is_zero() {
             return Err("login.window: more than 0".to_owned());

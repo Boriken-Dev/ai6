@@ -10454,6 +10454,30 @@
               "description": "The tries that may wait at once in one gateway, each holding a connection; one past it is refused and not counted.",
               "default": 64
             },
+            "checks_most": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Password checks at once",
+              "description": "The password checks one gateway process runs at once: a sign-in, a password step, a second-factor code and the making of a new password hash each take one place while they hash. Each check takes the memory its hash names (19 MiB for the default Argon2id), so this times that memory is what the checks may hold together, on top of what the gateway uses at rest; a hash that names more memory takes the same one place. A check past it waits `checks_wait`, then is refused as busy and is not counted as a failed try.",
+              "default": 8
+            },
+            "checks_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Seconds a password check waits for a place",
+              "description": "Seconds a password check waits for a place among `checks_most` before it is refused as busy (503, try again).",
+              "default": 2.0
+            },
+            "checks_kept": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Password check places kept for known people",
+              "description": "The places of `checks_most` kept for people the gateway already knows: a browser that holds a device mark of the account, a sign-in at its second step, and an administrator making a password. Tries of anybody else never take them, so a flood of strangers' tries does not keep these out. 0 keeps none; it is less than `checks_most`.",
+              "default": 2
+            },
             "records_most": {
               "type": "integer",
               "minimum": 0,
@@ -10497,6 +10521,9 @@
             "per_person_day": 20,
             "day": 86400.0,
             "held_most": 64,
+            "checks_most": 8,
+            "checks_wait": 2.0,
+            "checks_kept": 2,
             "records_most": 10000,
             "device_days": 30
           }

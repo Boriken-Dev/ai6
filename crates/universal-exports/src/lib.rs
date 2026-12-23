@@ -62,6 +62,7 @@ pub use node_grants::{
 };
 pub use policy::{GatewayPolicy, GatewaySubject};
 pub use station_link::StationWebTransport;
+mod hash_bound;
 mod moneypenny;
 mod oo_preferences;
 #[cfg(test)]
@@ -209,6 +210,7 @@ use controls::ControlBook;
 pub use controls::ControlStatus;
 pub use factor_seal::{FactorSealer, SealError};
 pub use forwarded::{ProxySecret, TrustedProxies};
+pub use hash_bound::Checks;
 pub use held::{HeldBriefDecision, HeldBriefEntry, HeldBriefSummary};
 pub use issues::{EntryView, IssueView, IssueWrite, MissionIssues, QuestionView, ReplyCounts};
 pub use key_files::KeyFiles;
@@ -1036,6 +1038,8 @@ pub struct Gateway {
     compartment_reads: compartments::AuditMemory,
     accounts: Option<Arc<dyn ai6::Accounts>>,
     login_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<SignInThrottle>>>,
+    /// The bound on password checks, one for the process; it outlives a change of the record.
+    hashing: Arc<hash_bound::HashBound>,
     /// Refused resumes, apart from `login_guard` so they cost nobody a try at their password.
     resume_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<SignInThrottle>>>,
     /// The tries at an attach token, a ticket or a socket, by address, whatever they name.
@@ -1250,6 +1254,11 @@ fn secret_routes() -> Router<Gateway> {
 }
 
 impl Gateway {
+    /// The bound on password checks, one for this process.
+    pub(crate) fn hashing(&self) -> Arc<hash_bound::HashBound> {
+        Arc::clone(&self.hashing)
+    }
+
     pub(crate) fn login_guard(&self) -> std::sync::Arc<SignInThrottle> {
         self.login_guard
             .read()
@@ -1295,6 +1304,7 @@ impl Gateway {
     /// process holds start over; the counts the Registry keeps for the site stand, so nobody
     /// held off is let through by the change.
     pub fn set_login_limits(&self, limits: &LoginLimits) {
+        self.hashing.set(limits);
         for (guard, scope) in [
             (&self.login_guard, Scope::Login),
             (&self.resume_guard, Scope::Resume),
@@ -1313,6 +1323,7 @@ impl Gateway {
 
     /// Creates the bounded gateway state.
     pub fn new(config: GatewayConfig) -> Self {
+        let hashing = Arc::new(hash_bound::HashBound::new(&config.login));
         let login_guard = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
             SignInThrottle::new(&config.login, Scope::Login, None),
         )));
@@ -1340,6 +1351,7 @@ impl Gateway {
             compartment_reads: Default::default(),
             accounts: None,
             login_guard,
+            hashing,
             resume_guard,
             attach_guard,
             controls: Arc::new(std::sync::Mutex::new(controls)),
@@ -5754,6 +5766,7 @@ async fn login_step(
             address,
             request.clone(),
             &offer.providers,
+            false,
         )
         .await?;
         let step = match sign_in::step(method, provider.as_deref(), &person) {
@@ -6211,6 +6224,7 @@ async fn authenticate_password(
     connection: Option<SocketAddr>,
     request: LoginRequest,
     offered: &[String],
+    later_step: bool,
 ) -> Result<(Person, Option<String>, throttle::Counted), ApiError> {
     let asked: Vec<Signer> = if offered.is_empty() {
         providers.authenticators.clone()
@@ -6232,12 +6246,28 @@ async fn authenticate_password(
     let login_guard = gateway.login_guard();
     let source = login_guard.source(headers, connection);
     let device = login_guard.device(headers, &request.name).await;
+    // A mark is made for one account and one browser, so its holder is who it says: known.
+    let who = if device.is_some() || later_step {
+        hash_bound::Who::Known
+    } else {
+        hash_bound::Who::Stranger
+    };
     let counted = login_guard
         .password(source, &request.name, device)
         .await
         .map_err(ApiError::too_many_attempts)?;
     // A name that is tried often is slowed, and what waits holds its connection.
     tokio::time::sleep(counted.wait()).await;
+    // A place in the bound on checks, taken after the slowing so that a try that waits holds none, and
+    // kept by the blocking thread until the hash is done, whatever becomes of this request.
+    let place = match gateway.hashing().place(who).await {
+        Ok(place) => place,
+        Err(busy) => {
+            // Nobody was judged: the try is given back, and the name is not looked at.
+            counted.not_judged().await;
+            return Err(ApiError::busy(busy.retry_after));
+        }
+    };
     let attempt = Attempt {
         name: Some(request.name),
         secret: Some(request.secret),
@@ -6250,6 +6280,7 @@ async fn authenticate_password(
     // `Invalid` is "mine, and refused".
     let verdict =
         tokio::task::spawn_blocking(move || -> Result<_, ai6::guatiao::library::ProviderError> {
+            let _place = place;
             for signer in asked {
                 match signer.authenticator.authenticate(attempt.clone())? {
                     Verdict::Unknown => {}
@@ -8483,6 +8514,19 @@ impl ApiError {
         }
     }
 
+    /// The gateway has no room to check a password just now: not a refusal of the person, so no
+    /// try is counted. Answered as unavailable, with a short time to try again.
+    fn busy(wait: Duration) -> Self {
+        Self {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            message: std::borrow::Cow::Borrowed(
+                "the gateway is busy checking passwords; try again",
+            ),
+            retry_after_seconds: Some(wait.as_secs().max(1)),
+            reason: Some(Refusal::Unavailable),
+        }
+    }
+
     fn too_many_attempts(wait: Duration) -> Self {
         Self {
             status: StatusCode::TOO_MANY_REQUESTS,
@@ -9706,6 +9750,18 @@ mod tests {
         tempfile::TempDir,
         Gateway,
     ) {
+        served_login_gateway_with(limits, Arc::new(OneAccount)).await
+    }
+
+    async fn served_login_gateway_with(
+        limits: LoginLimits,
+        authenticator: Arc<dyn Authenticator>,
+    ) -> (
+        String,
+        tokio::task::JoinHandle<()>,
+        tempfile::TempDir,
+        Gateway,
+    ) {
         let config = GatewayConfig::new(
             "https://localhost",
             "m-token-that-is-long-enough-for-testing",
@@ -9719,7 +9775,7 @@ mod tests {
         let registry = FileRegistry::open(directory.path());
         let gateway = Gateway::with_registry(config, Arc::new(registry)).access_providers(
             AccessProviders::new(
-                Arc::new(OneAccount),
+                authenticator,
                 Arc::new(OneAccount),
                 Arc::new(RoleAuthorizer::default()),
             ),
@@ -11234,6 +11290,188 @@ mod tests {
             address_header: Some(HeaderName::from_static("x-forwarded-for")),
             ..LoginLimits::tries(100, per_account_all)
         }
+    }
+
+    /// A password check that takes a while, and counts the checks that run together.
+    struct Hashing {
+        running: std::sync::atomic::AtomicUsize,
+        most: std::sync::atomic::AtomicUsize,
+        takes_ms: std::sync::atomic::AtomicU64,
+    }
+
+    impl Hashing {
+        fn taking(ms: u64) -> Arc<Self> {
+            Arc::new(Self {
+                running: std::sync::atomic::AtomicUsize::new(0),
+                most: std::sync::atomic::AtomicUsize::new(0),
+                takes_ms: std::sync::atomic::AtomicU64::new(ms),
+            })
+        }
+
+        fn most_at_once(&self) -> usize {
+            self.most.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Authenticator for Hashing {
+        fn authenticate(&self, attempt: Attempt) -> Result<Verdict, ProviderError> {
+            use std::sync::atomic::Ordering::SeqCst;
+            let now = self.running.fetch_add(1, SeqCst) + 1;
+            self.most.fetch_max(now, SeqCst);
+            std::thread::sleep(Duration::from_millis(self.takes_ms.load(SeqCst)));
+            self.running.fetch_sub(1, SeqCst);
+            OneAccount.authenticate(attempt)
+        }
+    }
+
+    /// Limits that count tries generously, with `most` password checks at once, `kept` of them
+    /// kept for known people, and a wait of `wait_ms` for a place.
+    fn bounded(most: usize, kept: usize, wait_ms: u64) -> LoginLimits {
+        LoginLimits {
+            checks: Checks {
+                most,
+                kept,
+                wait: Duration::from_millis(wait_ms),
+            },
+            ..device_limits(1000)
+        }
+    }
+
+    #[tokio::test]
+    async fn two_hundred_tries_at_once_never_run_more_checks_than_the_bound() {
+        let hashing = Hashing::taking(20);
+        let (base, server, _directory, _) =
+            served_login_gateway_with(bounded(4, 1, 60_000), hashing.clone()).await;
+        let tries: Vec<_> = (0..200)
+            .map(|i| {
+                let base = base.clone();
+                tokio::spawn(async move {
+                    page_login(
+                        &base,
+                        &format!("who{i}"),
+                        "wrong",
+                        &format!("10.0.{i}.1"),
+                        None,
+                    )
+                    .await
+                    .status()
+                })
+            })
+            .collect();
+        for tried in tries {
+            assert_eq!(tried.await.unwrap(), StatusCode::UNAUTHORIZED);
+        }
+        let most = hashing.most_at_once();
+        assert!((2..=4).contains(&most), "{most} checks ran together");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_owners_marked_browser_gets_in_while_strangers_checks_fill_the_bound() {
+        let hashing = Hashing::taking(0);
+        let (base, server, _directory, _) =
+            served_login_gateway_with(bounded(3, 1, 300), hashing.clone()).await;
+        let signed = page_login(&base, "alice", "right", "198.51.100.1", None).await;
+        let device = device_cookie_of(&signed)
+            .expect("a complete sign-in marks the device")
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        hashing
+            .takes_ms
+            .store(600, std::sync::atomic::Ordering::SeqCst);
+        let strangers: Vec<_> = (0..20)
+            .map(|i| {
+                let base = base.clone();
+                tokio::spawn(async move {
+                    page_login(
+                        &base,
+                        &format!("who{i}"),
+                        "wrong",
+                        &format!("10.0.{i}.1"),
+                        None,
+                    )
+                    .await
+                    .status()
+                })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let owner = page_login(&base, "alice", "right", "198.51.100.200", Some(&device)).await;
+        assert_eq!(owner.status(), StatusCode::CREATED);
+        let mut busy = 0;
+        for stranger in strangers {
+            match stranger.await.unwrap() {
+                StatusCode::SERVICE_UNAVAILABLE => busy += 1,
+                other => assert_eq!(other, StatusCode::UNAUTHORIZED),
+            }
+        }
+        assert!(busy > 0, "the strangers did not fill the places");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_refusal_for_want_of_room_takes_no_try_and_reads_alike_for_every_name() {
+        let hashing = Hashing::taking(500);
+        let mut limits = bounded(1, 0, 50);
+        limits.tries.per_address = 1;
+        let (base, server, _directory, _) = served_login_gateway_with(limits, hashing).await;
+        let holder = {
+            let base = base.clone();
+            tokio::spawn(async move {
+                page_login(&base, "alice", "wrong", "198.51.100.1", None)
+                    .await
+                    .status()
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        let known = page_login(&base, "alice", "right", "198.51.100.2", None).await;
+        let unknown = page_login(&base, "nobody", "right", "198.51.100.2", None).await;
+        for refused in [&known, &unknown] {
+            assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert!(refused.headers().contains_key(RETRY_AFTER));
+        }
+        let (known, unknown) = (body_text(known).await, body_text(unknown).await);
+        assert_eq!(known, unknown);
+        assert!(known.contains("\"reason\":\"unavailable\""), "{known}");
+        assert_eq!(holder.await.unwrap(), StatusCode::UNAUTHORIZED);
+        // Neither refusal was a try: the address that was told to try again has its one failure
+        // still to make.
+        let first = page_login(&base, "alice", "wrong", "198.51.100.2", None).await;
+        assert_eq!(first.status(), StatusCode::UNAUTHORIZED);
+        let second = page_login(&base, "alice", "wrong", "198.51.100.2", None).await;
+        assert_eq!(second.status(), StatusCode::TOO_MANY_REQUESTS);
+        server.abort();
+    }
+
+    async fn body_text(response: reqwest::Response) -> String {
+        response.text().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_bound_follows_the_setting_changed_live() {
+        let hashing = Hashing::taking(400);
+        let (base, server, _directory, gateway) =
+            served_login_gateway_with(bounded(1, 0, 50), hashing.clone()).await;
+        let holder = {
+            let base = base.clone();
+            tokio::spawn(async move {
+                page_login(&base, "alice", "wrong", "198.51.100.1", None)
+                    .await
+                    .status()
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let full = page_login(&base, "alice", "right", "198.51.100.2", None).await;
+        assert_eq!(full.status(), StatusCode::SERVICE_UNAVAILABLE);
+        // The record changes while the holder still hashes: the next try has room.
+        gateway.set_login_limits(&bounded(2, 0, 50));
+        let room = page_login(&base, "alice", "right", "198.51.100.3", None).await;
+        assert_eq!(room.status(), StatusCode::CREATED);
+        assert_eq!(holder.await.unwrap(), StatusCode::UNAUTHORIZED);
+        assert_eq!(hashing.most_at_once(), 2);
+        server.abort();
     }
 
     #[tokio::test]

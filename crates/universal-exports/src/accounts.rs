@@ -277,7 +277,13 @@ pub(crate) async fn put_account(
     };
     let secret = {
         let (accounts, name) = (accounts.clone(), name.clone());
+        let place = if creating {
+            Some(hashing(&gateway).await?)
+        } else {
+            None
+        };
         tokio::task::spawn_blocking(move || {
+            let _place = place;
             let made = accounts.put(put)?.secret;
             if !creating || made.is_some() {
                 return Ok::<_, ai6::guatiao::library::ProviderError>(made);
@@ -351,7 +357,9 @@ pub(crate) async fn reset_secret(
     let secret = {
         let (accounts, name) = (accounts.clone(), name.clone());
         let candidate = new_secret();
+        let place = hashing(&gateway).await?;
         tokio::task::spawn_blocking(move || {
+            let _place = place;
             let outcome = accounts.put(AccountPut {
                 name,
                 secret: Some(candidate.clone()),
@@ -518,4 +526,15 @@ pub(crate) async fn people_by_id(gateway: &Gateway, id: &str) -> Result<Vec<Pers
         });
     }
     Ok(people)
+}
+
+/// A place in the bound on password checks for the making of a hash, which takes the memory a
+/// check does. The administrator who asks is known, so a flood of strangers' tries does not keep
+/// them out; one past the bound is told to try again.
+async fn hashing(gateway: &Gateway) -> Result<crate::hash_bound::Place, AdminError> {
+    gateway
+        .hashing()
+        .place(crate::hash_bound::Who::Known)
+        .await
+        .map_err(|busy| AdminError::Api(ApiError::busy(busy.retry_after)))
 }
