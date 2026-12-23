@@ -45,7 +45,7 @@ use crate::directorates::medical::exposure::{ExposureDefinition, ExposurePolicy}
 use crate::directorates::medical::quarantine::{QuarantineDefinition, QuarantinePolicy};
 use crate::directorates::medical::usage::{Budget, BudgetDefinition, utc_day};
 use crate::directorates::medical::watchdog::WatchdogOverrides;
-use crate::directorates::q::{PoolStrategy, RunEnv};
+use crate::directorates::q::{OneOrInOrder, PoolStrategy, RunEnv, check_strategies};
 use crate::directorates::registry::clearance::ClearanceGrant;
 use crate::directorates::registry::sleepers::Sleeper;
 use crate::directorates::registry::store::validate_station_id;
@@ -111,8 +111,9 @@ pub struct Agent {
     /// The ways it reaches its model when it has several (`[[agent.<id>.route]]`); empty for one
     /// `handler`. What a route leaves out comes from the fields above ([`Agent::route_list`]).
     pub routes: Vec<AgentRoute>,
-    /// How it chooses among its routes.
-    pub balance: RouteBalance,
+    /// How it chooses among its routes, the first deciding first and each settling the ties the
+    /// ones before it left; empty is [`RouteBalance::Headroom`].
+    pub balance: Vec<RouteBalance>,
     /// Mission roles this Agent can perform.
     pub roles: Vec<String>,
     /// Labels used when selecting an Agent for a Mission.
@@ -355,6 +356,12 @@ pub enum Retirement {
 }
 
 impl Agent {
+    /// The pool strategies its [`balance`](Self::balance) compares routes by, in order; empty is
+    /// the default.
+    pub fn strategies(&self) -> Vec<PoolStrategy> {
+        self.balance.iter().map(|way| way.strategy()).collect()
+    }
+
     /// Whether it lists routes rather than one `handler`.
     pub fn is_routed(&self) -> bool {
         !self.routes.is_empty()
@@ -536,7 +543,7 @@ impl Agent {
             model: None,
             effort: None,
             routes: Vec::new(),
-            balance: RouteBalance::default(),
+            balance: Vec::new(),
             roles: Vec::new(),
             tags: Vec::new(),
             clearance: "field".to_owned(),
@@ -3116,14 +3123,15 @@ pub(crate) struct AgentDefinition {
     #[map(default)]
     #[form(form = AgentRoute)]
     route: Vec<AgentRoute>,
-    /// How it chooses among its routes.
+    /// How it chooses among its routes: one way, or several in order, each settling the ties the
+    /// ones before it left.
     #[schema(
         title = "Balance between routes",
         section = "harness",
         advanced,
-        default = Some(RouteBalance::default())
+        default = Some(OneOrInOrder::One(RouteBalance::default()))
     )]
-    balance: Option<RouteBalance>,
+    balance: Option<OneOrInOrder<RouteBalance>>,
 
     /// The Mission roles it can take.
     #[schema(title = "Roles", section = "duties", format = "record:roles")]
@@ -3551,6 +3559,15 @@ fn resolve_agent(
             "Agent {id:?} gives both `handler` and routes: give one or the other"
         )));
     }
+    if let Some(balance) = &definition.balance {
+        let strategies: Vec<PoolStrategy> = balance
+            .as_slice()
+            .iter()
+            .map(|way| way.strategy())
+            .collect();
+        check_strategies(&strategies)
+            .map_err(|reason| error(format!("Agent {id:?}: balance: {reason}")))?;
+    }
     let mut agent = Agent {
         id,
         description: if definition.description.is_empty() {
@@ -3576,10 +3593,13 @@ fn resolve_agent(
         } else {
             definition.route.clone()
         },
-        balance: definition
-            .balance
-            .or_else(|| base.as_ref().map(|agent| agent.balance))
-            .unwrap_or_default(),
+        balance: match &definition.balance {
+            Some(balance) => balance.as_slice().to_vec(),
+            None => base
+                .as_ref()
+                .map(|agent| agent.balance.clone())
+                .unwrap_or_default(),
+        },
         handler_settings: if definition.handler_settings.is_empty() {
             base.as_ref()
                 .map(|agent| agent.handler_settings.clone())
@@ -3987,11 +4007,31 @@ effort = "low"
     }
 
     #[test]
+    fn a_balance_is_one_way_or_several_in_order_and_an_agent_that_extends_another_takes_it() {
+        let several = ROUTED.replace("\"priority\"", "[\"priority\", \"headroom\"]");
+        let roster = routed_roster(&format!(
+            "{several}\n[agent.008]\nextends = \"007\"\n[agent.009]\nextends = \"007\"\nbalance = \"round_robin\"\n"
+        ))
+        .unwrap();
+        let balance = |id: &str| roster.agent(None, id).unwrap().balance;
+        assert_eq!(
+            balance("007"),
+            [RouteBalance::Priority, RouteBalance::Headroom]
+        );
+        assert_eq!(balance("008"), balance("007"));
+        assert_eq!(balance("009"), [RouteBalance::RoundRobin]);
+
+        let refused = ROUTED.replace("\"priority\"", "[\"round_robin\", \"headroom\"]");
+        let error = routed_roster(&refused).unwrap_err().to_string();
+        assert!(error.contains("balance: round_robin"), "{error}");
+    }
+
+    #[test]
     fn routes_take_what_they_leave_out_from_the_agent_and_keep_its_identity() {
         let agent = routed_roster(ROUTED).unwrap().agent(None, "007").unwrap();
         assert!(agent.is_routed());
         assert_eq!(agent.handler, None);
-        assert_eq!(agent.balance, RouteBalance::Priority);
+        assert_eq!(agent.balance, [RouteBalance::Priority]);
         let routes = agent.route_list();
         assert_eq!(routes.len(), 3);
         assert_eq!(routes[0].effort.as_deref(), Some("high"));

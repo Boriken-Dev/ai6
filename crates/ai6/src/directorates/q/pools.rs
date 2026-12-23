@@ -18,6 +18,7 @@ use crate::directorates::m::assistant::NetworkPolicy;
 use crate::directorates::section_00::assistant::host_pattern;
 use crate::provider_settings::ChosenSettings;
 use guatiao::{FromValue, Schema, ToValue};
+use serde::Deserialize;
 
 /// How a harness reads an account's credential: one of the harness's own kinds, or a kind an account
 /// provider defines ([`AccountKind::Provided`], described by [`Account::provided`]).
@@ -361,6 +362,52 @@ pub enum PoolStrategy {
     Priority,
 }
 
+/// A `strategy` or a `balance` as written: one name, or a list of names applied in order, each
+/// settling the ties the ones before it left.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToValue, FromValue, Schema)]
+#[serde(untagged)]
+#[map(untagged)]
+pub enum OneOrInOrder<T> {
+    /// One, by its name.
+    One(T),
+    /// Several, the first deciding first.
+    #[schema(
+        title = "Several, in order",
+        description = "Each settles the ties the ones before it left"
+    )]
+    InOrder(Vec<T>),
+}
+
+impl<T> OneOrInOrder<T> {
+    /// What is written, first to last: one for a name.
+    pub fn as_slice(&self) -> &[T] {
+        match self {
+            Self::One(only) => std::slice::from_ref(only),
+            Self::InOrder(list) => list,
+        }
+    }
+}
+
+/// Checks a list of strategies as `coqui-acp-pool` does: none named twice, and
+/// [`PoolStrategy::RoundRobin`] only alone or last. The empty list, which is the default, passes.
+///
+/// # Errors
+///
+/// The first thing wrong with it.
+pub fn check_strategies(strategies: &[PoolStrategy]) -> Result<(), String> {
+    use coqui_acp_pool::Strategy;
+    // The crate's own round robin here, not what AI6 runs it as: the rule is about the word.
+    let named: Vec<Strategy> = strategies
+        .iter()
+        .map(|strategy| match strategy {
+            PoolStrategy::Headroom => Strategy::Headroom,
+            PoolStrategy::RoundRobin => Strategy::RoundRobin,
+            PoolStrategy::Priority => Strategy::Priority,
+        })
+        .collect();
+    coqui_acp_pool::check_strategies(&named).map_err(|issue| issue.to_string())
+}
+
 /// One provider account of a pool: `[pool.<id>.account.<name>]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -638,7 +685,7 @@ pub struct AccountPool {
     id: String,
     handler: String,
     operations: Vec<String>,
-    strategy: PoolStrategy,
+    strategies: Vec<PoolStrategy>,
     accounts: BTreeMap<String, Account>,
     login_command: Vec<String>,
     named_only: bool,
@@ -656,7 +703,7 @@ impl AccountPool {
             id: id.into(),
             handler: handler.into(),
             operations: Vec::new(),
-            strategy: PoolStrategy::default(),
+            strategies: vec![PoolStrategy::default()],
             accounts: BTreeMap::new(),
             login_command: vec!["codex".to_owned()],
             named_only: false,
@@ -750,8 +797,19 @@ impl AccountPool {
 
     /// Sets how the pool picks among accounts with room.
     #[must_use]
-    pub fn strategy(mut self, strategy: PoolStrategy) -> Self {
-        self.strategy = strategy;
+    pub fn strategy(self, strategy: PoolStrategy) -> Self {
+        self.strategies([strategy])
+    }
+
+    /// Sets how the pool picks among accounts with room, in order: each strategy settles the ties
+    /// the ones before it left. An empty list is the default, [`PoolStrategy::Headroom`].
+    /// [`check_strategies`] says whether a list is one a record may hold.
+    #[must_use]
+    pub fn strategies(mut self, strategies: impl IntoIterator<Item = PoolStrategy>) -> Self {
+        self.strategies = strategies.into_iter().collect();
+        if self.strategies.is_empty() {
+            self.strategies.push(PoolStrategy::default());
+        }
         self
     }
 
@@ -795,9 +853,9 @@ impl AccountPool {
         }
     }
 
-    /// How the pool picks among accounts.
-    pub fn balancing(&self) -> PoolStrategy {
-        self.strategy
+    /// How the pool picks among accounts, the first strategy deciding first; never empty.
+    pub fn balancing(&self) -> &[PoolStrategy] {
+        &self.strategies
     }
 
     /// The accounts in name order.
@@ -1127,13 +1185,14 @@ pub struct RouteStanding {
     pub priority: i64,
 }
 
-/// Which of `open` an Agent's Run takes, as `strategy` says, an earlier entry winning every
-/// tie: [`PoolStrategy::Headroom`] compares use, then Runs, then who waited longest, then
+/// Which of `open` an Agent's Run takes, as `strategies` say in order (each settles the ties the
+/// ones before it left; none is [`PoolStrategy::Headroom`]), an earlier entry winning what is
+/// still tied after the last: [`PoolStrategy::Headroom`] compares use, then Runs, then who waited longest, then
 /// priority; [`PoolStrategy::RoundRobin`] who waited longest; [`PoolStrategy::Priority`] priority
 /// alone, so routes of equal priority go in the order they are listed. `None` when `open` is empty.
 /// The order is `coqui-acp-pool`'s (through `pool_pick`, which is private).
 pub fn choose_route(
-    strategy: PoolStrategy,
+    strategies: &[PoolStrategy],
     open: &[RouteStanding],
     unknown_use: u16,
 ) -> Option<usize> {
@@ -1148,7 +1207,7 @@ pub fn choose_route(
             unavailable: None,
         })
         .collect();
-    pool_pick::pick(strategy, &entries, None, unknown_use)
+    pool_pick::pick(strategies, &entries, None, unknown_use)
 }
 
 /// Logs a Codex account in to a `CODEX_HOME`, for the kinds Codex reads only from there.
@@ -1649,7 +1708,7 @@ mod tests {
             standing(Some(100), 3, Some(30.0), 1),
             standing(None, 1, Some(20.0), 9),
         ];
-        let choose = |strategy, unknown| choose_route(strategy, &open, unknown);
+        let choose = |strategy, unknown| choose_route(&[strategy], &open, unknown);
         assert_eq!(choose(PoolStrategy::Headroom, 500), Some(1), "least used");
         assert_eq!(
             choose(PoolStrategy::Headroom, 50),
@@ -1662,7 +1721,7 @@ mod tests {
             "who waited longest"
         );
         assert_eq!(choose(PoolStrategy::Priority, 500), Some(2), "highest");
-        assert_eq!(choose_route(PoolStrategy::Priority, &[], 500), None);
+        assert_eq!(choose_route(&[PoolStrategy::Priority], &[], 500), None);
     }
 
     #[test]
@@ -1673,15 +1732,78 @@ mod tests {
             PoolStrategy::RoundRobin,
             PoolStrategy::Priority,
         ] {
-            assert_eq!(choose_route(strategy, &tied, 500), Some(0), "{strategy:?}");
+            assert_eq!(
+                choose_route(&[strategy], &tied, 500),
+                Some(0),
+                "{strategy:?}"
+            );
         }
         let busy = [standing(None, 1, None, 0), standing(None, 0, Some(9.0), 0)];
-        assert_eq!(choose_route(PoolStrategy::Headroom, &busy, 500), Some(1));
+        assert_eq!(choose_route(&[PoolStrategy::Headroom], &busy, 500), Some(1));
         let used = [
             standing(None, 0, Some(9.0), 0),
             standing(None, 0, Some(5.0), 0),
         ];
-        assert_eq!(choose_route(PoolStrategy::Headroom, &used, 500), Some(1));
+        assert_eq!(choose_route(&[PoolStrategy::Headroom], &used, 500), Some(1));
+    }
+
+    #[test]
+    fn a_list_of_strategies_settles_the_ties_the_first_leaves_and_no_list_is_the_default() {
+        let open = [
+            standing(Some(100), 0, None, 1),
+            standing(Some(800), 0, None, 2),
+            standing(Some(300), 0, None, 2),
+        ];
+        let choose = |strategies: &[PoolStrategy]| choose_route(strategies, &open, 500);
+        assert_eq!(choose(&[PoolStrategy::Priority]), Some(1), "listed first");
+        assert_eq!(
+            choose(&[PoolStrategy::Priority, PoolStrategy::Headroom]),
+            Some(2),
+            "of equal priority, the least used"
+        );
+        assert_eq!(
+            choose(&[PoolStrategy::Headroom, PoolStrategy::Priority]),
+            Some(0)
+        );
+        assert_eq!(choose(&[]), Some(0), "headroom, the default");
+    }
+
+    #[test]
+    fn a_strategy_is_a_name_or_a_list_and_a_list_that_decides_nothing_is_refused() {
+        type Written = OneOrInOrder<PoolStrategy>;
+        let one = guatiao::Value::from("priority");
+        let read = Written::from_value(&one).unwrap();
+        assert_eq!(read.as_slice(), [PoolStrategy::Priority]);
+        assert_eq!(guatiao::ToValue::to_value(&read).unwrap(), one);
+        let several = vec!["priority".to_owned(), "headroom".to_owned()]
+            .to_value()
+            .unwrap();
+        let read = Written::from_value(&several).unwrap();
+        assert_eq!(
+            read.as_slice(),
+            [PoolStrategy::Priority, PoolStrategy::Headroom]
+        );
+        assert_eq!(guatiao::ToValue::to_value(&read).unwrap(), several);
+
+        use PoolStrategy::{Headroom, Priority, RoundRobin};
+        for fine in [
+            &[][..],
+            &[RoundRobin],
+            &[Priority, Headroom],
+            &[Priority, RoundRobin],
+        ] {
+            assert_eq!(check_strategies(fine), Ok(()), "{fine:?}");
+        }
+        assert!(
+            check_strategies(&[RoundRobin, Headroom])
+                .unwrap_err()
+                .contains("round_robin")
+        );
+        assert!(
+            check_strategies(&[Headroom, Headroom])
+                .unwrap_err()
+                .contains("twice")
+        );
     }
 
     #[test]

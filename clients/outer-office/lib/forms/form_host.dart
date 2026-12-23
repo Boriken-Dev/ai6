@@ -50,18 +50,24 @@ class OoFormView extends StatelessWidget {
 /// A lifted bound ("No limit") may be stored as `null`; the form shows the one word its schema
 /// offers, so a save writes that word. A number whose schema `format` is `seconds` or `bytes`
 /// shows that unit: the gateway's schemas say it by format, and the shared form reads a unit
-/// only from the form.
+/// only from the form. A choice that takes one name or a list applied in order is drawn as the
+/// list ([oneOrInOrderAsList]).
 OoFormModel ooFormModel({
   required Map<String, Object?> schema,
   Map<String, Object?>? form,
   Map<String, Object?> value = const {},
-}) => OoFormModel(
-  schema: schema,
-  form: form == null ? null : _withUnits(FieldSchema(schema), form),
-  value: _liftedBounds(FieldSchema(schema), value) as Map<String, Object?>,
-);
+}) {
+  final drawn = oneOrInOrderAsList(schema)! as Map<String, Object?>;
+  final at = FieldSchema(drawn);
+  return OoFormModel(
+    schema: drawn,
+    form: form == null ? null : _withUnits(at, form),
+    value: _liftedBounds(at, value) as Map<String, Object?>,
+  );
+}
 
 Object? _liftedBounds(FieldSchema at, Object? value) {
+  if (value is String && isOneOrInOrder(at)) return [value];
   if (value == null) {
     final words = at.wordArm?.choices;
     return words != null && words.length == 1 ? words.single : null;

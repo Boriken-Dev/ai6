@@ -50,47 +50,71 @@ impl From<PoolStrategy> for Strategy {
 }
 
 /// The member of `entries`, listed in the order ties go, that takes the Run, or `None` when none
-/// can. `prefer` is taken whenever it can serve, whatever the strategy. `unknown_use` is what a
-/// member with no reported use counts as, in thousandths.
+/// can. The `strategies` apply in order, each settling the ties the ones before it left; none is
+/// AI6's default. `prefer` is taken whenever it can serve, whatever the strategies. `unknown_use`
+/// is what a member with no reported use counts as, in thousandths.
 pub(crate) fn pick(
-    strategy: PoolStrategy,
+    strategies: &[PoolStrategy],
     entries: &[Entry],
     prefer: Option<usize>,
     unknown_use: u16,
 ) -> Option<usize> {
     if let Some(preferred) = prefer
         && entries.get(preferred).is_some()
-        && decide_among(strategy, entries, &[preferred], unknown_use).is_some()
+        && decide_among(strategies, entries, &[preferred], unknown_use).is_some()
     {
         return Some(preferred);
     }
     let all: Vec<usize> = (0..entries.len()).collect();
-    decide_among(strategy, entries, &all, unknown_use)
+    decide_among(strategies, entries, &all, unknown_use)
 }
 
 /// The crate's decision over the members of `entries` at `at`, as a position in `entries`.
 fn decide_among(
-    strategy: PoolStrategy,
+    strategies: &[PoolStrategy],
     entries: &[Entry],
     at: &[usize],
     unknown_use: u16,
 ) -> Option<usize> {
+    let default = [PoolStrategy::default()];
+    let strategies = if strategies.is_empty() {
+        &default
+    } else {
+        strategies
+    };
+    // `round_robin` alone ignores priority, which the crate would settle its ties with.
+    let ranked = strategies != [PoolStrategy::RoundRobin];
+    let applied = strategies.iter().copied().map(Strategy::from).collect();
+    let (pool, standings) = pool_of(applied, entries, at, unknown_use, ranked);
+    let chosen = decide(&pool, &mut Memory::default(), &standings, &Ask::new(0)).ok()?;
+    at.get(chosen.index).copied()
+}
+
+/// The members of `entries` at `at` as the crate's pool and their standings; `ranked` says whether
+/// their priorities count.
+fn pool_of(
+    strategies: Vec<Strategy>,
+    entries: &[Entry],
+    at: &[usize],
+    unknown_use: u16,
+    ranked: bool,
+) -> (Pool<()>, Vec<Standing>) {
     // Priorities are AI6's `i64`, the crate's `i32`: ranks keep their order whatever their size.
-    // Under `round_robin` AI6 ignores priority, so every member ranks alike.
     let mut priorities: Vec<i64> = at.iter().map(|each| entries[*each].priority).collect();
     priorities.sort_unstable();
     priorities.dedup();
-    let rank = |entry: &Entry| match strategy {
-        PoolStrategy::RoundRobin => 0,
-        _ => i32::try_from(priorities.binary_search(&entry.priority).unwrap_or(0)).unwrap_or(0),
+    let rank = |entry: &Entry| {
+        if ranked {
+            i32::try_from(priorities.binary_search(&entry.priority).unwrap_or(0)).unwrap_or(0)
+        } else {
+            0
+        }
     };
-    let mut pool = Pool::<()>::new("pool")
-        .strategy(Strategy::from(strategy))
-        .settings(
-            Settings::new()
-                .unknown_permille(unknown_use)
-                .stop_permille(u16::MAX),
-        );
+    let mut pool = Pool::<()>::new("pool").strategies(strategies).settings(
+        Settings::new()
+            .unknown_permille(unknown_use)
+            .stop_permille(u16::MAX),
+    );
     let mut standings = Vec::with_capacity(at.len());
     for each in at {
         let entry = &entries[*each];
@@ -101,8 +125,7 @@ fn decide_among(
         pool = pool.member(member);
         standings.push(standing_of(entry));
     }
-    let chosen = decide(&pool, &mut Memory::default(), &standings, &Ask::new(0)).ok()?;
-    at.get(chosen.index).copied()
+    (pool, standings)
 }
 
 /// What the crate is told of one member.
@@ -145,19 +168,28 @@ mod tests {
     #[test]
     fn priorities_of_any_size_keep_their_order() {
         let entries = [entry(i64::MIN), entry(i64::MAX), entry(0)];
-        assert_eq!(pick(PoolStrategy::Priority, &entries, None, 500), Some(1));
+        assert_eq!(
+            pick(&[PoolStrategy::Priority], &entries, None, 500),
+            Some(1)
+        );
         let entries = [entry(5_000_000_000), entry(4_999_999_999)];
-        assert_eq!(pick(PoolStrategy::Priority, &entries, None, 500), Some(0));
+        assert_eq!(
+            pick(&[PoolStrategy::Priority], &entries, None, 500),
+            Some(0)
+        );
     }
 
     #[test]
     fn a_member_that_cannot_serve_is_passed_over_and_none_left_is_none() {
         let mut entries = [entry(9), entry(1)];
         entries[0].unavailable = Some("limited");
-        assert_eq!(pick(PoolStrategy::Priority, &entries, None, 500), Some(1));
+        assert_eq!(
+            pick(&[PoolStrategy::Priority], &entries, None, 500),
+            Some(1)
+        );
         entries[1].max_concurrent = Some(1);
         entries[1].active = 1;
-        assert_eq!(pick(PoolStrategy::Priority, &entries, None, 500), None);
+        assert_eq!(pick(&[PoolStrategy::Priority], &entries, None, 500), None);
     }
 
     #[test]
@@ -165,10 +197,13 @@ mod tests {
         let mut entries = [entry(0), entry(0)];
         entries[0].used_permille = Some(1_000);
         entries[1].used_permille = Some(999);
-        assert_eq!(pick(PoolStrategy::Headroom, &entries, None, 500), Some(1));
+        assert_eq!(
+            pick(&[PoolStrategy::Headroom], &entries, None, 500),
+            Some(1)
+        );
         entries[1].unavailable = Some("limited");
         assert_eq!(
-            pick(PoolStrategy::Headroom, &entries, None, 500),
+            pick(&[PoolStrategy::Headroom], &entries, None, 500),
             Some(0),
             "a fully used member is still taken when it is all there is"
         );
@@ -178,8 +213,14 @@ mod tests {
     fn a_member_with_no_reported_use_counts_as_the_unknown_figure() {
         let mut entries = [entry(0), entry(0)];
         entries[0].used_permille = Some(600);
-        assert_eq!(pick(PoolStrategy::Headroom, &entries, None, 500), Some(1));
-        assert_eq!(pick(PoolStrategy::Headroom, &entries, None, 700), Some(0));
+        assert_eq!(
+            pick(&[PoolStrategy::Headroom], &entries, None, 500),
+            Some(1)
+        );
+        assert_eq!(
+            pick(&[PoolStrategy::Headroom], &entries, None, 700),
+            Some(0)
+        );
     }
 
     #[test]
@@ -188,12 +229,18 @@ mod tests {
         entries[0].last_used = Some(100.0);
         entries[1].last_used = Some(300.0);
         entries[2].last_used = Some(200.0);
-        assert_eq!(pick(PoolStrategy::RoundRobin, &entries, None, 500), Some(0));
+        assert_eq!(
+            pick(&[PoolStrategy::RoundRobin], &entries, None, 500),
+            Some(0)
+        );
         entries[1].last_used = None;
-        assert_eq!(pick(PoolStrategy::RoundRobin, &entries, None, 500), Some(1));
+        assert_eq!(
+            pick(&[PoolStrategy::RoundRobin], &entries, None, 500),
+            Some(1)
+        );
         entries[1].last_used = Some(100.0);
         assert_eq!(
-            pick(PoolStrategy::RoundRobin, &entries, None, 500),
+            pick(&[PoolStrategy::RoundRobin], &entries, None, 500),
             Some(0),
             "equal use goes to the first listed, whatever the priority"
         );
@@ -203,16 +250,16 @@ mod tests {
     fn the_preferred_member_wins_when_it_can_serve_and_is_not_forced_when_it_cannot() {
         let mut entries = [entry(9), entry(0)];
         assert_eq!(
-            pick(PoolStrategy::Priority, &entries, Some(1), 500),
+            pick(&[PoolStrategy::Priority], &entries, Some(1), 500),
             Some(1)
         );
         entries[1].unavailable = Some("limited");
         assert_eq!(
-            pick(PoolStrategy::Priority, &entries, Some(1), 500),
+            pick(&[PoolStrategy::Priority], &entries, Some(1), 500),
             Some(0)
         );
         assert_eq!(
-            pick(PoolStrategy::Priority, &entries, Some(7), 500),
+            pick(&[PoolStrategy::Priority], &entries, Some(7), 500),
             Some(0)
         );
     }
@@ -222,7 +269,10 @@ mod tests {
         let mut entries = [entry(0), entry(0)];
         entries[0].last_used = Some(10.75);
         entries[1].last_used = Some(10.25);
-        assert_eq!(pick(PoolStrategy::RoundRobin, &entries, None, 500), Some(1));
+        assert_eq!(
+            pick(&[PoolStrategy::RoundRobin], &entries, None, 500),
+            Some(1)
+        );
     }
 }
 
@@ -312,7 +362,7 @@ mod equivalence {
                 for prefer in [None, Some(1)] {
                     for unknown in [0, 500, 1_000] {
                         assert_eq!(
-                            pick(strategy, entries, prefer, unknown),
+                            pick(&[strategy], entries, prefer, unknown),
                             before(strategy, entries, prefer, unknown),
                             "{strategy:?} prefer {prefer:?} unknown {unknown}: {entries:?}"
                         );

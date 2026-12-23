@@ -341,7 +341,7 @@ fn none_open(agent: &Agent, survey: &Survey) -> String {
 fn pick(state: &DaemonState, agent: &Agent, survey: &Survey) -> Option<OnRoute> {
     let standings: Vec<RouteStanding> = survey.open.iter().map(|(_, standing)| *standing).collect();
     let unknown_use = state.station.limits().accounts.unknown_use_permille;
-    let chosen = choose_route(agent.balance.strategy(), &standings, unknown_use)?;
+    let chosen = choose_route(&agent.strategies(), &standings, unknown_use)?;
     Some(survey.open[chosen].0.clone())
 }
 
@@ -364,7 +364,7 @@ pub(super) fn spread_facts(state: &DaemonState, operation: &str, agents: &mut [A
         let found = survey(state, Some(operation), &agent, &place);
         let standings: Vec<RouteStanding> =
             found.open.iter().map(|(_, standing)| *standing).collect();
-        let Some(chosen) = choose_route(agent.balance.strategy(), &standings, unknown_use) else {
+        let Some(chosen) = choose_route(&agent.strategies(), &standings, unknown_use) else {
             continue;
         };
         let standing = standings[chosen];

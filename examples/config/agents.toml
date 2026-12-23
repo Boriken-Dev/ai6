@@ -30,7 +30,7 @@ priority = 10
 # [agent.0013]
 # roles = ["technical-officer"]
 # effort = "high"
-# balance = "headroom"           # or "round_robin" or "priority"
+# balance = "headroom"           # or "round_robin" or "priority", or a list applied in order
 # [[agent.0013.route]]
 # handler = "claude"
 # model = "sonnet"

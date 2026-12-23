@@ -1640,7 +1640,7 @@ others. Pools are `pool` records beside the loadouts (edited the same ways); in 
 [pool.claude-team]
 handler = "claude"              # the AgentHandler whose Runs draw from it
 operations = ["ai6-*"]          # globs on Operation IDs or an ancestor's; default: every Operation
-strategy = "headroom"           # or "round_robin" or "priority"
+strategy = "headroom"           # or "round_robin" or "priority", or several in order
 
 [pool.claude-team.account.alice]
 kind = "claude-oauth-token"     # from `claude setup-token`
@@ -1878,6 +1878,9 @@ a person approved.
   unknown_use_permille`; a window past its reset counts as unused), then the
   one with fewest Runs, then the least recently used, then the highest priority.
   `round_robin` takes the least recently used and `priority` the highest priority with room.
+  `strategy` also takes a list, applied in order, each settling the ties the ones before it left:
+  `strategy = ["priority", "headroom"]` is the highest priority and, among equals, the one with
+  the most quota left. No strategy is named twice, and `round_robin` stands alone or last.
 - **Claims and usage**: a claim is released when the Run ends, fails or is fenced out,
   and lapses with the Station's Run leases when the Station goes dark; the Station renews
   the claims of its Runs, those still being handed over included, at each check-in. A
@@ -2129,7 +2132,7 @@ its accounts come from. List them in place of `handler`, and the Station balance
 [agent.007]
 roles = ["case-officer"]
 effort = "high"
-balance = "headroom"            # or "round_robin" or "priority"; the pool strategies' words
+balance = "headroom"            # or "round_robin" or "priority", or several in order, as a pool's `strategy`
 
 [[agent.007.route]]
 handler = "claude"
@@ -2178,7 +2181,7 @@ a model at all; an Agent that needs another model's behaviour is another Agent.
   route with no reported use counts as `[accounts] unknown_use_permille`. Then fewest Runs, the
   least recently used, the highest `priority`, and the order listed. `round_robin` takes the least
   recently used, and `priority` the highest priority with room, then the order listed. The default
-  is `headroom`.
+  is `headroom`, and a list applies in order as a pool's `strategy` does.
 - **A route's cap**: `token_cap` is the most tokens one request to the route may hold, for a route
   whose gateway refuses more (an error such as `Current cap is 300000 tokens`). Nothing is checked
   against it when a request is sent; it is what the Station's compaction measures a conversation

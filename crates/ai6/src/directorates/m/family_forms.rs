@@ -10,7 +10,7 @@ use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
 
 use crate::directorates::m::assistant::NetworkPolicy;
-use crate::directorates::q::RunEnv;
+use crate::directorates::q::{OneOrInOrder, RunEnv};
 use crate::provider_settings::ChosenSettings;
 
 /// How a Station reaches a Theater: one of the groups below.
@@ -503,9 +503,10 @@ pub(crate) struct PoolForm {
     #[schema(title = "Operations", format = "record:operations")]
     #[map(default)]
     operations: Vec<String>,
-    /// How it picks among its accounts.
+    /// How it picks among its accounts: one strategy, or several in order, each settling the ties
+    /// the ones before it left.
     #[schema(title = "Strategy")]
-    strategy: Option<PoolStrategyForm>,
+    strategy: Option<OneOrInOrder<PoolStrategyForm>>,
     /// The command that logs an account in.
     #[schema(title = "Login command", advanced)]
     login_command: Option<Vec<String>>,

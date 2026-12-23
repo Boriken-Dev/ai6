@@ -472,7 +472,7 @@ pub struct AccountCandidate {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AccountClaimRequest {
     pool: String,
-    strategy: PoolStrategy,
+    strategies: Vec<PoolStrategy>,
     candidates: Vec<AccountCandidate>,
     prefer: Option<String>,
     station: String,
@@ -494,7 +494,7 @@ impl AccountClaimRequest {
     ) -> Self {
         Self {
             pool: pool.id().to_owned(),
-            strategy: pool.balancing(),
+            strategies: pool.balancing().to_vec(),
             candidates: pool
                 .accounts()
                 .map(|account| AccountCandidate {
@@ -573,13 +573,13 @@ impl AccountClaimRequest {
     }
 }
 
-/// Which account a pool's strategy picks among `candidates` at `now`, given their states:
-/// [`PoolStrategy`] says how, after `prefer` when it has room. An account has room when it is
+/// Which account a pool's `strategies` pick among `candidates` at `now`, given their states: each
+/// [`PoolStrategy`] settles the ties the ones before it left, after `prefer` when it has room. An account has room when it is
 /// not limited and has fewer live claims than its `max_concurrent`; one whose provider
 /// reported no use counts as `unknown_use` thousandths used. An account whose login is kept sealed
 /// also needs a login that `station` may use.
 pub fn choose_account<'a>(
-    strategy: PoolStrategy,
+    strategies: &[PoolStrategy],
     candidates: &'a [AccountCandidate],
     states: &BTreeMap<String, AccountState>,
     prefer: Option<&str>,
@@ -619,7 +619,7 @@ pub fn choose_account<'a>(
         })
         .collect();
     let prefer = prefer.and_then(|name| listed.iter().position(|each| each.account == name));
-    pool_pick::pick(strategy, &entries, prefer, unknown_use).map(|at| listed[at])
+    pool_pick::pick(strategies, &entries, prefer, unknown_use).map(|at| listed[at])
 }
 
 /// Applies a claim to the candidates' `states`: drops lapsed claims and any earlier claim of
@@ -649,7 +649,7 @@ pub(super) fn claim_in(
         request.candidates.first()
     } else {
         choose_account(
-            request.strategy,
+            &request.strategies,
             &request.candidates,
             states,
             request.prefer.as_deref(),

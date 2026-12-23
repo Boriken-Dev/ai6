@@ -39,9 +39,9 @@ pub(crate) use pools::LEGACY_AUTH_TOKEN;
 pub(crate) use pools::plain_http_beyond_loopback;
 pub use pools::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
-    CommandLogin, CredentialsSource, PoolChoice, PoolStrategy, ProvidedAccount, RouteStanding,
-    SIGN_IN_FILE, choose_pools, choose_route, default_provider_of, is_default_provider,
-    legacy_credential_keys,
+    CommandLogin, CredentialsSource, OneOrInOrder, PoolChoice, PoolStrategy, ProvidedAccount,
+    RouteStanding, SIGN_IN_FILE, check_strategies, choose_pools, choose_route, default_provider_of,
+    is_default_provider, legacy_credential_keys,
 };
 pub(crate) use pools::{GATEWAY_KIND, provider_for, provider_kind, provider_settings};
 pub use sandbox::{SandboxError, SandboxRequest};
@@ -1040,7 +1040,7 @@ struct RawPool {
     #[serde(default)]
     #[map(default)]
     operations: Vec<String>,
-    strategy: Option<String>,
+    strategy: Option<OneOrInOrder<String>>,
     login_command: Option<Vec<String>>,
     #[serde(default)]
     #[map(default)]
@@ -1318,11 +1318,20 @@ impl RawPool {
             pool = pool.seal_credentials_in(scope);
         }
         if let Some(strategy) = self.strategy {
-            pool = pool.strategy(word::<PoolStrategy>(&strategy).ok_or_else(|| {
-                format!(
-                    "pool {id:?}: strategy {strategy:?} is not headroom, round_robin or priority"
-                )
-            })?);
+            let strategies = strategy
+                .as_slice()
+                .iter()
+                .map(|name| {
+                    word::<PoolStrategy>(name).ok_or_else(|| {
+                        format!(
+                            "pool {id:?}: strategy {name:?} is not headroom, round_robin or priority"
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            check_strategies(&strategies)
+                .map_err(|reason| format!("pool {id:?}: strategy: {reason}"))?;
+            pool = pool.strategies(strategies);
         }
         if let Some(command) = self.login_command {
             pool = pool.login_command(command);
@@ -3144,7 +3153,7 @@ kind = "openai-api-key"
         let team = catalog.pool("claude-team").unwrap();
         assert_eq!(team.handler(), "claude");
         assert_eq!(team.operation_globs(), ["ai6-*"]);
-        assert_eq!(team.balancing(), super::PoolStrategy::RoundRobin);
+        assert_eq!(team.balancing(), [super::PoolStrategy::RoundRobin]);
         let alice = team.get("alice").unwrap();
         assert_eq!(alice.kind(), super::AccountKind::ClaudeOauthToken);
         assert_eq!(alice.secret_name(), Some("alice-token"));
@@ -3166,6 +3175,16 @@ kind = "openai-api-key"
             .collect();
         assert_eq!(names, ["alice-token", "carol"]);
 
+        let in_order = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[pool.p]\nhandler = \"claude\"\nstrategy = [\"priority\", \"headroom\"]\n[pool.p.account.a]\nkind = \"claude-oauth-token\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            in_order.pool("p").unwrap().balancing(),
+            [super::PoolStrategy::Priority, super::PoolStrategy::Headroom]
+        );
+
         for (bad, expected) in [
             ("[pool.p]\nhandler = \"claude\"\n", "has no accounts"),
             (
@@ -3174,6 +3193,14 @@ kind = "openai-api-key"
             ),
             (
                 "[pool.p]\nhandler = \"claude\"\nstrategy = \"random\"\n[pool.p.account.a]\nkind = \"anthropic-api-key\"\n",
+                "strategy \"random\"",
+            ),
+            (
+                "[pool.p]\nhandler = \"claude\"\nstrategy = [\"round_robin\", \"priority\"]\n[pool.p.account.a]\nkind = \"anthropic-api-key\"\n",
+                "strategy: round_robin",
+            ),
+            (
+                "[pool.p]\nhandler = \"claude\"\nstrategy = [\"priority\", \"random\"]\n[pool.p.account.a]\nkind = \"anthropic-api-key\"\n",
                 "strategy \"random\"",
             ),
         ] {

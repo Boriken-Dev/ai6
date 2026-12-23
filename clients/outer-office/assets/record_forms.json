@@ -2569,24 +2569,47 @@
         "balance": {
           "anyOf": [
             {
-              "type": "string",
-              "enum": [
-                "headroom",
-                "round_robin",
-                "priority"
-              ],
-              "x-enum-labels": {
-                "headroom": "Headroom: the route with the most quota left",
-                "round_robin": "Round robin: the route that waited longest",
-                "priority": "Priority: the first route with room, in order"
-              }
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "headroom",
+                    "round_robin",
+                    "priority"
+                  ],
+                  "x-enum-labels": {
+                    "headroom": "Headroom: the route with the most quota left",
+                    "round_robin": "Round robin: the route that waited longest",
+                    "priority": "Priority: the first route with room, in order"
+                  },
+                  "description": "One, by its name."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "headroom",
+                      "round_robin",
+                      "priority"
+                    ],
+                    "x-enum-labels": {
+                      "headroom": "Headroom: the route with the most quota left",
+                      "round_robin": "Round robin: the route that waited longest",
+                      "priority": "Priority: the first route with room, in order"
+                    }
+                  },
+                  "title": "Several, in order",
+                  "description": "Each settles the ties the ones before it left"
+                }
+              ]
             },
             {
               "type": "null"
             }
           ],
           "title": "Balance between routes",
-          "description": "How it chooses among its routes.",
+          "description": "How it chooses among its routes: one way, or several in order, each settling the ties the ones before it left.",
           "x-section": "harness",
           "x-advanced": true,
           "default": "headroom"
@@ -8370,24 +8393,47 @@
         "strategy": {
           "anyOf": [
             {
-              "type": "string",
-              "enum": [
-                "headroom",
-                "round_robin",
-                "priority"
-              ],
-              "x-enum-labels": {
-                "headroom": "Headroom: the most quota left",
-                "round_robin": "Round robin",
-                "priority": "Priority"
-              }
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "headroom",
+                    "round_robin",
+                    "priority"
+                  ],
+                  "x-enum-labels": {
+                    "headroom": "Headroom: the most quota left",
+                    "round_robin": "Round robin",
+                    "priority": "Priority"
+                  },
+                  "description": "One, by its name."
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "headroom",
+                      "round_robin",
+                      "priority"
+                    ],
+                    "x-enum-labels": {
+                      "headroom": "Headroom: the most quota left",
+                      "round_robin": "Round robin",
+                      "priority": "Priority"
+                    }
+                  },
+                  "title": "Several, in order",
+                  "description": "Each settles the ties the ones before it left"
+                }
+              ]
             },
             {
               "type": "null"
             }
           ],
           "title": "Strategy",
-          "description": "How it picks among its accounts."
+          "description": "How it picks among its accounts: one strategy, or several in order, each settling the ties the ones before it left."
         },
         "login_command": {
           "type": [

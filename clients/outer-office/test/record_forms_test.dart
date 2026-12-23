@@ -653,6 +653,71 @@ void main() {
       expect(model.value(), {'token': 'hunter2'});
     });
 
+    testWidgets(
+      'a strategy is chosen as one or as several in order, and one is '
+      'written as its name',
+      (tester) async {
+        const names = {
+          'type': 'string',
+          'enum': ['headroom', 'round_robin', 'priority'],
+          'x-enum-labels': {
+            'headroom': 'Headroom: the most quota left',
+            'round_robin': 'Round robin',
+            'priority': 'Priority',
+          },
+        };
+        const schema = <String, Object?>{
+          'type': 'object',
+          'properties': {
+            'strategy': {
+              'anyOf': [
+                {
+                  'anyOf': [
+                    names,
+                    {'type': 'array', 'items': names},
+                  ],
+                },
+                {'type': 'null'},
+              ],
+              'title': 'Strategy',
+              'default': 'headroom',
+            },
+          },
+        };
+        final model = ooFormModel(
+          schema: schema,
+          value: const {'strategy': 'priority'},
+        );
+        addTearDown(model.dispose);
+        expect(model.value(), {'strategy': 'priority'}, reason: 'as stored');
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SingleChildScrollView(child: OoFormView(model: model)),
+            ),
+          ),
+        );
+        expect(find.byKey(const Key('form-entry-strategy-0')), findsOneWidget);
+        await tester.tap(find.text('Headroom: the most quota left'));
+        await tester.pump();
+        expect(model.value(), {
+          'strategy': ['priority', 'headroom'],
+        });
+        expect(model.modified.single.path, 'strategy');
+
+        final unset = ooFormModel(schema: schema);
+        addTearDown(unset.dispose);
+        expect(unset.modified, isEmpty);
+        expect(unset.value(), isEmpty);
+        final fallback = ooFormModel(
+          schema: schema,
+          value: const {'strategy': 'headroom'},
+        );
+        addTearDown(fallback.dispose);
+        expect(fallback.modified, isEmpty, reason: 'the default, written out');
+      },
+    );
+
     testWidgets('a number shows its unit and what it comes to, a bound can be '
         'lifted, and a choice offers its labels', (tester) async {
       final model = _model('assistant');

@@ -696,7 +696,7 @@ pub struct Agent {
     pub max_concurrent: Option<usize>,
     pub pool: Option<String>,                     // pins one account pool; inherited through `extends`
     pub routes: Vec<AgentRoute>,                  // `[[agent.ID.route]]`, in place of `handler`; empty for one handler
-    pub balance: RouteBalance,                    // Headroom (default) | RoundRobin | Priority
+    pub balance: Vec<RouteBalance>,               // in order: Headroom | RoundRobin | Priority; empty = Headroom; Agent::strategies() -> Vec<PoolStrategy>
     pub retire_on: Option<String>,                // UTC date YYYY-MM-DD the model reaches end of life
     pub on_retire: OnRetire,                      // Desk (default) | Retired
     pub retire_warning_days: u32,                 // DEFAULT_RETIRE_WARNING_DAYS = 14; 0 = no warning
@@ -4068,7 +4068,7 @@ pub struct AccountClaimRequest;   // ::new(&AccountPool, station, mission, ttl) 
                                   //   .operation(Option<String>) .in_use() (the first candidate, room or not)
                                   //   .unknown_use(permille) (default 500, [accounts] unknown_use_permille)
 impl AccountClaimRequest { pub fn pool(&self) -> &str; pub fn candidates(&self) -> &[AccountCandidate] }
-pub fn choose_account<'a>(strategy: PoolStrategy, candidates: &'a [AccountCandidate],
+pub fn choose_account<'a>(strategies: &[PoolStrategy], candidates: &'a [AccountCandidate],
     states: &BTreeMap<String, AccountState>, prefer: Option<&str>, now: f64, unknown_use: u16)
     -> Option<&'a AccountCandidate>;
 
@@ -5641,6 +5641,8 @@ pub fn check_pool_acceptance(definition: &StoredRecord, reports: &providers::Rep
 // any other handler refuses one.
 pub static CREDENTIAL_VARIABLES: LazyLock<Vec<String>>;   // the providers' secret variables and the directories their logins are kept in, which a pooled Run is stripped of; no endpoint or cloud switch
 #[non_exhaustive] pub enum PoolStrategy { Headroom /* default */, RoundRobin, Priority }   // ToValue/FromValue: "headroom" | "round_robin" | "priority"; From<PoolStrategy> for coqui_acp_pool::Strategy
+pub enum OneOrInOrder<T> { One(T), InOrder(Vec<T>) }   // a `strategy` or `balance` as written: a name, or a list applied in order; .as_slice()
+pub fn check_strategies(strategies: &[PoolStrategy]) -> Result<(), String>;   // none twice, RoundRobin only alone or last; empty (the default) passes
 pub struct Account;   // Account::new(name, kind) .secret(name) .dir(path) .env(var) .priority(i64) .max_concurrent(n) .label(k, v)
                       // Account::from_provider(name, ProvidedAccount): a kind an account provider defines
                       // HarnessLogin only: .files(paths in a home) .renew_command(argv) .renew_env(k, v)
@@ -5659,13 +5661,13 @@ impl Account { pub fn name(&self) -> &str; pub fn kind(&self) -> AccountKind;
     pub fn concurrency(&self) -> Option<usize>; pub fn labels(&self) -> &BTreeMap<String, String>;
     pub fn variable(&self, handler: &str) -> Option<String>;   // env, else the kind's, else CLAUDE_CONFIG_DIR/CODEX_HOME
     pub fn weakening(&self, pool: &str) -> Option<String> }    // ConfigDir and the Codex login kinds
-pub struct AccountPool;   // AccountPool::new(id, handler) .operations(globs) .strategy(s) .account(a) .login_command(argv)
+pub struct AccountPool;   // AccountPool::new(id, handler) .operations(globs) .strategy(s) .strategies(in order; empty = Headroom) .account(a) .login_command(argv)
                           // .assistant_network(Option<NetworkPolicy>, hosts): Moneypenny's network on its accounts
 impl AccountPool { pub fn id(&self) -> &str; pub fn handler(&self) -> &str;
     pub fn assistant_network_policy(&self) -> Option<NetworkPolicy>; pub fn assistant_hosts(&self) -> &[String];
     pub fn weakenings(&self) -> Vec<String>;   // pool.<id>.assistant_network, when `limited` with hosts or `open`; pool.<id>.allow_inline_credentials; pool.<id>.account.<name>.base_url (plain http beyond this machine)
     pub fn inline_credentials(self, allowed: bool) -> Self; pub fn allows_inline_credentials(&self) -> bool;   // off by default
-    pub fn operation_globs(&self) -> &[String]; pub fn sole_operation(&self) -> Option<&str>;   /* the one Operation the globs name by ID, no pattern */ pub fn balancing(&self) -> PoolStrategy;
+    pub fn operation_globs(&self) -> &[String]; pub fn sole_operation(&self) -> Option<&str>;   /* the one Operation the globs name by ID, no pattern */ pub fn balancing(&self) -> &[PoolStrategy];   /* in order, never empty */
     pub fn seal_credentials_in(self, scope: impl Into<String>) -> Self; pub fn credential_scope_text(&self) -> &str;   // `credential_scope`: the scope whose key seals a moved credential; "global" when unset
     pub fn credential_scope(&self) -> sealing::Scope;   // feature `daemon`
     pub fn accounts(&self) -> impl Iterator<Item = &Account>; pub fn get(&self, name: &str) -> Option<&Account>;
@@ -5683,8 +5685,9 @@ pub fn choose_pools<'a>(pools: impl IntoIterator<Item = &'a AccountPool>, handle
 /// What `choose_route` compares of a route with room; `used_permille: None` counts as `unknown_use`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RouteStanding { pub used_permille: Option<u16>, pub active: usize, pub last_used: Option<f64>, pub priority: i64 }
-/// Which of `open` a Run takes; an earlier entry wins every tie. `None` when empty.
-pub fn choose_route(strategy: PoolStrategy, open: &[RouteStanding], unknown_use: u16) -> Option<usize>;
+/// Which of `open` a Run takes, each strategy settling the ties the ones before it left; an earlier
+/// entry wins what is still tied. `None` when `open` is empty.
+pub fn choose_route(strategies: &[PoolStrategy], open: &[RouteStanding], unknown_use: u16) -> Option<usize>;
 pub trait AccountLogin: Send + Sync {
     fn login(&self, pool: &AccountPool, account: &Account, grant: &coqui_acp_api::AccountGrant, key: Option<&str>, home: &Path, credential: &str) -> Result<(), String>;
 }
