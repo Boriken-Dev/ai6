@@ -1132,8 +1132,8 @@ person's generation and so drop every mark; a mark copied to a sign-in at anothe
 account nothing.
 
 **An administrator's unlock.** `POST /v1/user/accounts/{name}/unlock` (`account.manage` at
-`config:accounts`, audited as `account.unlock`; `ai6ctl accounts unlock NAME`; the Unlock button on the
-account in Outer Office) forgets what was counted against the account from everywhere and against its
+`config:accounts`, audited as `account.unlock`; `ai6ctl accounts unlock NAME`, which also takes the name of a
+person who signs in through a directory and has no account here; the Unlock button on the account in Outer Office) forgets what was counted against the account from everywhere and against its
 person's later steps, at every gateway that shares the Registry (`Throttle::clear_account` and
 `clear_person`). If the counts could not be cleared the answer is `503` ("the counts were not cleared"), and the
 audit record `account.unlock.failed` follows `account.unlock`. What one address or one device counted at the

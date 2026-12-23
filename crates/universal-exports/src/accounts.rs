@@ -393,20 +393,22 @@ pub(crate) async fn unlock(
     )
     .await?;
     checked_name(&gateway, &name)?;
-    let accounts = provider(&gateway)?;
-    let Some(existing) = listed(accounts)
-        .await?
-        .into_iter()
-        .find(|info| info.name == name)
-    else {
-        return Err(AdminError::Api(ApiError::not_found()));
+    let listed = match provider(&gateway) {
+        Ok(accounts) => listed(accounts).await?,
+        Err(_) => Vec::new(),
+    };
+    let id = match listed.into_iter().find(|info| info.name == name) {
+        Some(info) => info.id,
+        // A person of a directory has no account here, and is held off like any other.
+        None => {
+            named_in_directory(&gateway, &name)
+                .await?
+                .ok_or_else(|| AdminError::Api(ApiError::not_found()))?
+                .id
+        }
     };
     audit(&gateway, &person, "account.unlock", &name).await?;
-    if let Err(error) = gateway
-        .login_guard()
-        .unlock(&name, Some(&existing.id))
-        .await
-    {
+    if let Err(error) = gateway.login_guard().unlock(&name, Some(&id)).await {
         // Not a success with a log line: the administrator is told, and the record says so.
         tracing::warn!("the counts of an account were not cleared: {error}");
         audit(&gateway, &person, "account.unlock.failed", &name).await?;
@@ -416,6 +418,27 @@ pub(crate) async fn unlock(
         )));
     }
     Ok(Json(AccountUnlocked { account: name }))
+}
+
+/// Whom the directory has under `name`.
+async fn named_in_directory(gateway: &Gateway, name: &str) -> Result<Option<Person>, AdminError> {
+    let directory = gateway
+        .access
+        .as_ref()
+        .ok_or_else(|| AdminError::Api(ApiError::unavailable()))?
+        .directory
+        .clone();
+    let value = name.to_owned();
+    tokio::task::spawn_blocking(move || {
+        directory.lookup(ai6::Lookup {
+            by: "name".to_owned(),
+            value,
+            ..ai6::Lookup::default()
+        })
+    })
+    .await
+    .map_err(|_| AdminError::Api(ApiError::internal()))?
+    .map_err(|_| AdminError::Api(ApiError::unavailable()))
 }
 
 async fn changed_account(

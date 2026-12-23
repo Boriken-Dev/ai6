@@ -943,6 +943,31 @@ async fn an_unlock_needs_account_manage_is_audited_and_says_when_it_failed() {
 }
 
 #[tokio::test]
+async fn a_person_of_the_directory_with_no_account_here_is_unlocked_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", dir.path().join("config.db").display());
+    let provider = Arc::new(SqlProvider::open(&location).unwrap());
+    provider
+        .put(
+            ConfigRecord::Access,
+            &ConfigScope::Global,
+            "settings",
+            &staffed().to_record(),
+        )
+        .unwrap();
+    let none: Arc<dyn Accounts> = Arc::new(Table::default());
+    let h = serve_with(provider, dir, &["account:boss"], false, Some(none)).await;
+    let acc = login(&h.base, "acc").await;
+    let path = "/v1/user/accounts/guest/unlock";
+    let (status, body) = call(&h, &acc, Method::POST, path, None, None).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(audits(&h, "account.unlock").len(), 1);
+    let nobodys = "/v1/user/accounts/never-was/unlock";
+    let (status, _) = call(&h, &acc, Method::POST, nobodys, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn with_a_plugin_authorizer_the_chief_still_applies_and_the_routes_decline() {
     let h = staffed_sql(&["account:boss"], true).await;
     let boss = login(&h.base, "boss").await;
