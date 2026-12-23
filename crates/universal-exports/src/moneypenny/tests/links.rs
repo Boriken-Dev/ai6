@@ -1225,8 +1225,8 @@ async fn wrong_codes_from_one_address_do_not_stop_a_linked_relay_from_it() {
     bound_link(&served, &relay, "operator-007").await;
     relay.finished().await;
 
-    // Guesses from this address until it is held off: the sixth is past the gateway's count.
-    for attempt in 0..8 {
+    // Guesses from this address until it is held off: the eleventh is past the gateway's count.
+    for attempt in 0..12 {
         let mut guesser = Relay::new();
         guesser.dial(&served, &gateway, hello(&format!("wrong-{attempt}"), "x"));
         until("the guess to end", || guesser.ended()).await;
