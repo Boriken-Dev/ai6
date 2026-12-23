@@ -328,6 +328,24 @@ fn refused(table: &str, row: &Row, reason: &io::Error) -> io::Error {
     )
 }
 
+/// What a move that `error` ended at `row` is refused with: the row is named as the reason only
+/// when it is, so nobody removes one because a connection was lost or a disk was full.
+fn stopped(family: &Family, row: &Row, error: &io::Error) -> io::Error {
+    if let Err(reason) = (family.check)(row) {
+        return refused(family.old, row, &reason);
+    }
+    io::Error::new(
+        error.kind(),
+        format!(
+            "the database ended the move of its rows to this build's tables, at the row keyed \
+             {:?} of {}, which itself can move: {error}. Nothing was changed: the build that ran \
+             before opens this database as it did; see to the database, then start this build again",
+            row.text(0).unwrap_or_default(),
+            family.old,
+        ),
+    )
+}
+
 /// Names the count of rows after which a test's process stops in the middle of a move, to be
 /// killed there.
 #[cfg(test)]
@@ -365,7 +383,7 @@ fn move_in(database: &Database) -> io::Result<()> {
             let (mut rows, mut records) = (0_u64, 0_u64);
             each_row(tx, family.old, family.columns, |tx, row| {
                 records +=
-                    (family.take_in)(tx, row).map_err(|error| refused(family.old, row, &error))?;
+                    (family.take_in)(tx, row).map_err(|error| stopped(family, row, &error))?;
                 rows += 1;
                 #[cfg(test)]
                 pause(rows);

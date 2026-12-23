@@ -349,6 +349,40 @@ fn a_start_killed_in_the_middle_of_the_move_leaves_the_database_to_the_next() {
     });
 }
 
+/// The one text a person reads when the database, and no row, ends a move.
+#[cfg(feature = "postgres")]
+#[test]
+fn a_connection_lost_in_the_middle_of_the_move_blames_no_row() {
+    let Some(store) = crate::directorates::registry::suite::PostgresStore::new() else {
+        eprintln!("skipped a PostgreSQL test");
+        return;
+    };
+    let location = store.location();
+    make_earlier(&location);
+    fill_earlier(&location);
+    let database = raw(&location);
+    std::thread::scope(|scope| {
+        let moving = scope.spawn(|| SqlRegistry::open(&location).map(drop));
+        until(|| {
+            // Its schema is this test's own, so the table is named in no other test's.
+            let ended = int(
+                &database,
+                "SELECT count(pg_terminate_backend(a.pid)) FROM pg_stat_activity a \
+                 JOIN pg_locks l ON l.pid = a.pid JOIN pg_class c ON c.oid = l.relation \
+                 WHERE c.relnamespace = current_schema()::regnamespace \
+                 AND c.relname = 'ai6_rec_audit' AND l.mode = 'RowExclusiveLock'",
+            );
+            (ended > 0).then_some(())
+        });
+        let refused = moving.join().unwrap().unwrap_err();
+        assert_ne!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
+        let said = refused.to_string();
+        assert!(!said.contains("mend or remove the row"), "{said}");
+    });
+    assert_unmoved(&location, 1_203);
+    assert_moved(&location);
+}
+
 /// What a write of the build before does: the clock with the version it checks, then its row.
 fn write_as_before(
     database: &coqui_db::Database,
