@@ -14,6 +14,7 @@ use super::tests::on_each_database;
 use super::{SqlOptions, SqlRegistry, approvals_tests};
 use crate::directorates::registry::approvals::ApprovalStatus;
 use crate::directorates::registry::backend::*;
+use crate::directorates::registry::charges::ChargeError;
 use crate::directorates::registry::store::{AuditCursor, AuditQuery, AuditRecord};
 use crate::directorates::registry::suite::until;
 
@@ -786,6 +787,17 @@ fn a_process_of_this_build_stops_writing_a_database_that_was_moved_back() {
             .unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::Unsupported, "{refused}");
         assert!(refused.to_string().contains("moved back"), "{refused}");
+        // A write of records alone takes no clock, and is refused as well: what it left would be
+        // in the way of the next move forward.
+        let refused = running.record_audit(&entry(9)).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::Unsupported, "{refused}");
+        let claimed = running.claim_charge("m", "00", "station-a", Duration::from_secs(60));
+        assert!(
+            matches!(&claimed, Err(ChargeError::Io(error)) if error.kind() == io::ErrorKind::Unsupported),
+            "{claimed:?}"
+        );
+        drop(running);
+        SqlRegistry::open(location).unwrap();
     });
 }
 
@@ -877,7 +889,8 @@ fn an_open_and_an_entry_send_the_statements_they_need() {
         eprintln!("an open with all in place: {}", registry.tally().1);
         let sent = statements_of(&registry, || registry.record_audit(&entry(1)).unwrap());
         eprintln!("an audit entry: {sent}");
-        assert!(sent <= 4, "{sent}");
+        // The last of them reads the schema, which a person may have moved back meanwhile.
+        assert!(sent <= 5, "{sent}");
     });
 }
 

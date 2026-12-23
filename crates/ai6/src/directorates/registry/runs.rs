@@ -1968,6 +1968,20 @@ pub(crate) fn check_brief(
     })
 }
 
+/// Refuses what `station` files on a Run it was not the last to take, with `fence`.
+pub(super) fn check_taken_by(
+    run: Option<&RunRecord>,
+    station: &str,
+    fence: u64,
+) -> Result<(), RunError> {
+    let run = run.ok_or(RunError::NotFound)?;
+    if run.station == station && run.fence == fence {
+        Ok(())
+    } else {
+        Err(RunError::Stale)
+    }
+}
+
 /// Applies `update` (and a renewal) to `record` if `station` holds it with `fence`. The write
 /// binds a new brief claim when the update carries one; [`check_brief`] judges the result.
 pub(super) fn apply_fenced(
@@ -2847,12 +2861,21 @@ pub trait RunStore {
         at: f64,
     ) -> Result<RunRecord, RunError>;
 
-    /// Keeps a Run's final report, replacing the one it has.
+    /// Keeps a Run's final report, replacing the one it has, when `station` is the last to have
+    /// taken the Run, with `fence`. A lease that lapsed and nobody took is no bar: the message is
+    /// the Run's all the same.
     ///
     /// # Errors
     ///
-    /// `InvalidInput` for an invalid Run ID or a report over its limit; I/O errors otherwise.
-    fn file_final_report(&self, report: &FinalReport) -> io::Result<()>;
+    /// [`RunError::NotFound`] for no such Run, [`RunError::Stale`] when another Station took it or
+    /// it was taken again since, `InvalidInput` for an invalid Run ID or a report over its limit;
+    /// I/O errors otherwise.
+    fn file_final_report(
+        &self,
+        report: &FinalReport,
+        station: &str,
+        fence: u64,
+    ) -> Result<(), RunError>;
 
     /// A Run's final report, if it filed one.
     ///
@@ -3012,11 +3035,19 @@ impl RunStore for FileRegistry {
         Ok(record)
     }
 
-    fn file_final_report(&self, report: &FinalReport) -> io::Result<()> {
-        validate_final_report(report, &self.current_limits().runs)?;
+    fn file_final_report(
+        &self,
+        report: &FinalReport,
+        station: &str,
+        fence: u64,
+    ) -> Result<(), RunError> {
+        let limits = &self.current_limits().runs;
+        validate_final_report(report, limits)?;
         let bytes = serde_json::to_vec(report).map_err(io::Error::other)?;
         let _lock = self.lock()?;
-        self.write_atomic(&self.final_report_path(&report.run_id), &bytes)
+        let run = read_run(&self.run_path(&report.run_id), limits)?;
+        check_taken_by(run.as_ref(), station, fence)?;
+        Ok(self.write_atomic(&self.final_report_path(&report.run_id), &bytes)?)
     }
 
     fn final_report(&self, run_id: &str) -> io::Result<Option<FinalReport>> {
@@ -3244,6 +3275,7 @@ mod tests {
         a_word_on_a_run_whose_brief_moved_is_refused,
         an_outcome_is_filed_only_for_a_run_of_the_window_the_brief_is_queued_for,
         a_final_report_is_kept_by_its_run_and_cut_when_long,
+        a_station_whose_run_was_taken_over_does_not_replace_its_report,
         every_start_is_recorded_with_its_prompt_and_kept_within_bounds,
     );
 
@@ -3947,10 +3979,14 @@ mod tests {
         let registry = store.handle();
         assert_eq!(registry.final_report("s-1").unwrap(), None);
         let first = FinalReport::new("s-1", "m-1", "first", NOW, Limit::at(64));
-        registry.file_final_report(&first).unwrap();
+        let by = "station-a";
+        let nobody = registry.file_final_report(&first, by, 1);
+        assert!(matches!(nobody, Err(RunError::NotFound)), "{nobody:?}");
+        let fence = registry.open_run_at(new_run(), TTL, NOW).unwrap().fence;
+        registry.file_final_report(&first, by, fence).unwrap();
         assert_eq!(registry.final_report("s-1").unwrap().as_ref(), Some(&first));
         let later = FinalReport::new("s-1", "m-1", "later turn", NOW + 1.0, Limit::at(64));
-        registry.file_final_report(&later).unwrap();
+        registry.file_final_report(&later, by, fence).unwrap();
         assert_eq!(registry.final_report("s-1").unwrap(), Some(later));
         assert_eq!(registry.final_report("s-2").unwrap(), None);
 
@@ -3968,11 +4004,36 @@ mod tests {
             NOW,
             Limit::UNBOUNDED,
         );
-        assert_eq!(
-            registry.file_final_report(&over).unwrap_err().kind(),
-            io::ErrorKind::InvalidInput
+        let refused = registry.file_final_report(&over, by, fence);
+        assert!(
+            matches!(&refused, Err(RunError::Io(error)) if error.kind() == io::ErrorKind::InvalidInput),
+            "{refused:?}"
         );
         assert!(registry.final_report("../x").is_err());
+    }
+
+    fn a_station_whose_run_was_taken_over_does_not_replace_its_report(store: &dyn Store) {
+        let registry = store.handle();
+        let said = |text: &str| FinalReport::new("s-1", "mission-1", text, NOW, Limit::at(64));
+        let first = registry.open_run_at(new_run(), TTL, NOW).unwrap();
+        registry
+            .file_final_report(&said("first"), "station-a", first.fence)
+            .unwrap();
+        let after = NOW + TTL.as_secs_f64() + 1.0;
+        let taken = registry
+            .take_run_at("s-1", "station-b", TTL, after)
+            .unwrap();
+        registry
+            .file_final_report(&said("second"), "station-b", taken.fence)
+            .unwrap();
+        for (station, fence) in [("station-a", first.fence), ("station-b", first.fence)] {
+            let late = registry.file_final_report(&said("late"), station, fence);
+            assert!(matches!(late, Err(RunError::Stale)), "{late:?}");
+        }
+        assert_eq!(
+            registry.final_report("s-1").unwrap().unwrap().text,
+            "second"
+        );
     }
 
     fn a_result_is_dated_from_when_the_run_first_reported_its_state(store: &dyn Store) {

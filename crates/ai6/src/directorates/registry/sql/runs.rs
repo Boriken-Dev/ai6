@@ -851,9 +851,14 @@ impl RunStore for SqlRegistry {
         })
     }
 
-    fn file_final_report(&self, report: &FinalReport) -> io::Result<()> {
+    fn file_final_report(
+        &self,
+        report: &FinalReport,
+        station: &str,
+        fence: u64,
+    ) -> Result<(), RunError> {
         validate_final_report(report, &self.current_limits().runs)?;
-        self.put_final_report(report)
+        self.put_final_report(report, station, fence)
     }
 
     fn final_report(&self, run_id: &str) -> io::Result<Option<FinalReport>> {

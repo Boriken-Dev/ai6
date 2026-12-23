@@ -746,8 +746,21 @@ impl Database {
     /// Runs `work`, which writes tables of records alone and decides on nothing else, in a write
     /// transaction that takes no clock: [`RecordTx::hold`] of what it writes, its first step,
     /// waits for the earlier writers of those tables only. An error from `work` rolls everything
-    /// back.
+    /// back, as does a schema this build does not write: it is read once `work` holds its tables,
+    /// which a move holds too.
     pub(crate) fn write_records<T, E: From<io::Error>>(
+        &self,
+        work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.write_any_version(|tx| {
+            let answer = work(tx)?;
+            self.check_current(version_in(tx)?)?;
+            Ok(answer)
+        })
+    }
+
+    /// As [`write_records`](Self::write_records), whatever the schema: a move changes it.
+    pub(super) fn write_any_version<T, E: From<io::Error>>(
         &self,
         work: impl FnOnce(&mut Tx<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
@@ -807,8 +820,13 @@ impl Database {
                 (revision, version_in(tx)?)
             }
         };
-        // A newer ai6 may have migrated the database since this handle opened it; this build
-        // must not write records in a shape it no longer knows.
+        self.check_current(version)?;
+        Ok(revision)
+    }
+
+    /// Refuses a write to a database of schema `version` when this build writes another: a newer
+    /// ai6 may have migrated the database since this handle opened it, or a person moved it back.
+    fn check_current(&self, version: i64) -> io::Result<()> {
         self.schema.check_version(version)?;
         if version < SCHEMA_VERSION {
             return Err(io::Error::new(
@@ -820,7 +838,7 @@ impl Database {
                 ),
             ));
         }
-        Ok(revision)
+        Ok(())
     }
 }
 

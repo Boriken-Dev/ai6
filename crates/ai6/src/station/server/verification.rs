@@ -1593,7 +1593,10 @@ mod by_default {
             state.clock.now() as f64,
             state.intake.limits().runs.final_report_bytes,
         );
-        state.intake.file_final_report(&report).unwrap();
+        state
+            .intake
+            .file_final_report(&report, &state.station_id, hold.fence)
+            .unwrap();
         begin(state, mission);
         idle(state, mission).await;
     }

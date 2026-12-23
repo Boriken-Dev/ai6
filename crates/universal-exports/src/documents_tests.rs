@@ -870,13 +870,11 @@ impl Fixture {
             )
             .unwrap();
         registry
-            .file_final_report(&FinalReport::new(
-                id,
-                "mission-g",
-                report,
-                2.0,
-                Limit::UNBOUNDED,
-            ))
+            .file_final_report(
+                &FinalReport::new(id, "mission-g", report, 2.0, Limit::UNBOUNDED),
+                "worker",
+                opened.fence,
+            )
             .unwrap();
     }
 }

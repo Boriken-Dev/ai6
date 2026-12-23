@@ -1099,13 +1099,17 @@ mod tests {
             .unwrap();
         served
             .registry
-            .file_final_report(&ai6::FinalReport::new(
-                "record-g",
-                "mission-g",
-                "All merged.",
-                1.0,
-                ai6::Limit::UNBOUNDED,
-            ))
+            .file_final_report(
+                &ai6::FinalReport::new(
+                    "record-g",
+                    "mission-g",
+                    "All merged.",
+                    1.0,
+                    ai6::Limit::UNBOUNDED,
+                ),
+                "worker",
+                opened.fence,
+            )
             .unwrap();
         verdict(
             &served,

@@ -108,13 +108,17 @@ fn kept(registry: &dyn TestRegistry, tag: &str, finish: bool) -> Kept {
             )
             .unwrap();
         registry
-            .file_final_report(&FinalReport::new(
-                run.as_str(),
-                &uid,
-                "all done",
-                NOW,
-                crate::bounds::Limit::at(1_000),
-            ))
+            .file_final_report(
+                &FinalReport::new(
+                    run.as_str(),
+                    &uid,
+                    "all done",
+                    NOW,
+                    crate::bounds::Limit::at(1_000),
+                ),
+                "station-a",
+                opened.fence,
+            )
             .unwrap();
         registry
             .file_run_context(&RunContext::new(

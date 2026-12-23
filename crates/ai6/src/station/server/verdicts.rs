@@ -35,7 +35,10 @@ pub(super) fn file_final_report(state: &DaemonState, mission_id: &str, text: Opt
         state.clock.now() as f64,
         state.intake.limits().runs.final_report_bytes,
     );
-    if let Err(error) = state.intake.file_final_report(&report) {
+    if let Err(error) = state
+        .intake
+        .file_final_report(&report, &state.station_id, hold.fence)
+    {
         tracing::error!(%error, "Mission {mission_id:?}: its final report was not kept");
     }
 }

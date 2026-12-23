@@ -10,8 +10,8 @@ use guatiao::Timestamp;
 use super::db::{Row, Tx};
 use super::moves::{Family, GiveBack};
 use super::rows::{instant, seconds, unread};
-use super::{SqlRegistry, to_json};
-use crate::directorates::registry::runs::FinalReport;
+use super::{SqlRegistry, runs, to_json};
+use crate::directorates::registry::runs::{FinalReport, RunError, check_taken_by};
 use crate::directorates::registry::store::invalid_data;
 
 /// A [`FinalReport`] as the database keeps it.
@@ -110,13 +110,22 @@ impl From<FinalReportRow> for FinalReport {
 }
 
 impl SqlRegistry {
-    /// Keeps `report` in place of the one its Run has.
-    pub(super) fn put_final_report(&self, report: &FinalReport) -> io::Result<()> {
+    /// Keeps `report` in place of the one its Run has, when `station` was the last to take the Run,
+    /// with `fence`. The Runs are held too, so nobody takes it meanwhile.
+    pub(super) fn put_final_report(
+        &self,
+        report: &FinalReport,
+        station: &str,
+        fence: u64,
+    ) -> Result<(), RunError> {
         let row = FinalReportRow::of(report)?;
         self.db.write_records(|tx| {
-            let records = tx.records()?;
-            records.hold(&[&*TABLE])?;
-            records.put(&TABLE, &row)?;
+            tx.records()?
+                .hold(&[&*runs::TABLE, &*TABLE])
+                .map_err(io::Error::from)?;
+            let run = runs::run_in(tx, &report.run_id)?;
+            check_taken_by(run.as_ref(), station, fence)?;
+            tx.records()?.put(&TABLE, &row).map_err(io::Error::from)?;
             Ok(())
         })
     }

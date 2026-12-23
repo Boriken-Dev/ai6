@@ -436,7 +436,7 @@ fn pause(rows: u64) {
 fn move_in(database: &Database) -> io::Result<()> {
     let postgres = database.is_postgres();
     let started = Instant::now();
-    database.write_records(|tx| {
+    database.write_any_version(|tx| {
         take_clock(tx)?;
         let from = version_in(tx)?;
         if from >= SCHEMA_VERSION {
@@ -636,7 +636,7 @@ fn came_from(tx: &mut Tx<'_>, postgres: bool) -> io::Result<i64> {
 /// Every process of this build must be stopped.
 pub(super) fn move_back(database: &Database) -> io::Result<()> {
     let postgres = database.is_postgres();
-    database.write_records(|tx| {
+    database.write_any_version(|tx| {
         let revision = take_clock(tx)?;
         if version_in(tx)? < SCHEMA_VERSION {
             return Ok(());
