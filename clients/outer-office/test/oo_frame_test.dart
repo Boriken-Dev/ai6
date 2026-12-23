@@ -6,6 +6,9 @@ import 'package:outer_office/shell/page_section.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'shell_navigation.dart';
+import 'shell_test.dart' show demoAt;
+
 /// A page that holds what was typed in it, as a form does.
 class _Typed extends StatefulWidget {
   const _Typed(this.name, this.builds);
@@ -72,6 +75,7 @@ class _HarnessState extends State<_Harness> {
 }
 
 void main() {
+  keptPageTests();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   Future<void> pump(
@@ -157,5 +161,29 @@ void main() {
     }
     expect(builds['agents'], before, reason: 'a hidden page refreshes nothing');
     expect(builds['overview'], greaterThan(1), reason: 'the shown one does');
+  });
+}
+
+void keptPageTests() {
+  testWidgets('on a real page: what was typed in a kept page is still there '
+      'after a visit elsewhere, and a dropped page starts empty as every page '
+      'did before', (tester) async {
+    await demoAt(tester, const Size(1400, 1550));
+    String typed() => tester
+        .widget<TextField>(find.byType(TextField).hitTestable().first)
+        .controller!
+        .text;
+
+    await openPage(tester, 'Agents');
+    await tester.enterText(find.byType(TextField).hitTestable().first, 'half');
+    await openPage(tester, 'Overview');
+    await openPage(tester, 'Agents');
+    expect(typed(), 'half', reason: 'Agents is kept');
+
+    await openPage(tester, 'Runs');
+    await tester.enterText(find.byType(TextField).hitTestable().first, 'half');
+    await openPage(tester, 'Overview');
+    await openPage(tester, 'Runs');
+    expect(typed(), isEmpty, reason: 'Runs is dropped, as every page was');
   });
 }
