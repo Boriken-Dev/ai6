@@ -25,16 +25,14 @@ cargo build --workspace --all-features
 
 A Station looks for its provider libraries (the handlers of Claude and Codex, the terminals and
 the safe houses) in the directory that holds the `ai6` program and in `../lib/ai6` beside it, so no
-setting names them. Make that layout, with the program in `bin/` and the Claude handler library in
-`lib/ai6/`:
+setting names them. One command makes that layout, with the programs in `bin/` and every provider library (the handlers of Claude and Codex, the terminals, the safe houses and the host's own accounts) in `lib/ai6/`:
 
 ```console
-mkdir -p ai6-home/bin ai6-home/lib/ai6 ai6-home/config
-cp target/debug/ai6 ai6-home/bin/
-cp target/debug/deps/*ai6_agent_claude*.so ai6-home/lib/ai6/
+cargo run -p ai6 --features cli --example package -- ai6-home
+mkdir -p ai6-home/config
 ```
 
-The library is the shared library built under `target/debug/deps/` whose name contains `ai6_agent_claude` (`.so` on Linux, `.dylib` on macOS, `.dll` on Windows); the one for Codex is `ai6_agent_codex`. A
+A release archive has the same tree, so installing a release is unpacking it. The libraries are the shared libraries Cargo built (`.so` on Linux, `.dylib` on macOS, `.dll` on Windows). A
 `[station.plugins] paths` of your own, or `--plugin-path` on the command, replaces the two
 directories, and the start-up log names the directories the Station scanned.
 
@@ -112,8 +110,8 @@ beyond loopback is refused until its keys are configured. The tests check these 
 only.
 
 People sign in with the accounts of the machine, through the `coqui_access_system` library, which the
-gateway loads from a directory named with `--plugin-path`. The start says that sign-in is the host's
-own accounts, and a password the host does not accept is refused as wrong (401).
+gateway loads from `lib/ai6` beside its program (the package above holds it). The start says that sign-in is the host's
+own accounts, and a password the host does not accept is refused as wrong (401). On Linux the host also needs a PAM service file for it, `coqui-access` in `/etc/pam.d`: without one PAM refuses every password, and the start says so before anybody tries, naming the file to make.
 
 ## Before a first Mission
 
@@ -156,7 +154,7 @@ may read it: a secret is not written there ([Loadouts](agents.md#loadouts-are-ca
 
 ## Not covered here
 
-These steps are not on this page because no test of AI6 runs them yet:
+These steps are not on this page because no passing test of AI6 runs them yet (`crates/ai6/tests/first_run.rs` walks them from an empty home with a stand-in harness and is ignored until the gateway reads of a Station it has no configuration for answer, see its `ignore` reason):
 
 - Signing in to the gateway as the machine's own account, and so `ai6ctl login` against it.
 - Registering an Operation and filing a first Mission with `ai6ctl missions create`
