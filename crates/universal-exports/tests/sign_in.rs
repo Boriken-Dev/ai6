@@ -1696,7 +1696,7 @@ async fn a_pending_sign_in_is_shared_by_two_gateways_on_one_registry_and_taken_o
     assert_eq!(status, StatusCode::ACCEPTED, "{body}");
     let pending = body["pending"].as_str().unwrap().to_owned();
     // Only a digest of what the person holds is kept.
-    let kept = first.registry.factor_documents("pending").unwrap();
+    let kept = first.registry.factor_documents("flow").unwrap();
     assert_eq!(kept.len(), 1);
     assert!(!kept[0].0.contains(&pending) && !kept[0].1.contains(&pending));
     let code = json!({"pending": pending, "method": "totp", "secret": "123456"});
@@ -1709,13 +1709,7 @@ async fn a_pending_sign_in_is_shared_by_two_gateways_on_one_registry_and_taken_o
         let (status, _) = login_as_browser(h, None, &[], &code).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
-    assert!(
-        first
-            .registry
-            .factor_documents("pending")
-            .unwrap()
-            .is_empty()
-    );
+    assert!(first.registry.factor_documents("flow").unwrap().is_empty());
     // A sign-in completed by step-up stores every step it passed.
     let record = first
         .registry
@@ -1770,26 +1764,33 @@ async fn a_pending_sign_in_ends_at_its_try_cap_and_at_its_time() {
         2,
         "the third asked nobody"
     );
-    assert!(
-        capped
-            .registry
-            .factor_documents("pending")
-            .unwrap()
-            .is_empty()
-    );
+    // Its tries are used up: the record stays until its end, and every request is told it is
+    // gone, the offer included, with the word that says so.
+    let asked = browser(
+        reqwest::Client::new()
+            .get(format!("{}/v1/auth/methods", capped.base))
+            .header("x-ai6-pending", pending.as_str().unwrap()),
+        None,
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(asked.status(), StatusCode::UNAUTHORIZED);
+    let said: Value = asked.json().await.unwrap();
+    assert_eq!(said["reason"], "ended");
 
     let brief = serve_with(
         Some(two_step()),
         false,
         LoginLimits {
-            pending_seconds: Duration::from_millis(800),
+            pending_seconds: Duration::from_secs(1),
             ..limits(50)
         },
     )
     .await;
     let (_, body) = password(&brief, None, "alice", "pw", true).await;
-    assert!(body["expires_in"].as_f64().unwrap() <= 0.8);
-    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(body["expires_in"].as_f64().unwrap() <= 1.0);
+    tokio::time::sleep(Duration::from_millis(1400)).await;
     let (status, _) = login_as_browser(
         &brief,
         None,
@@ -2060,7 +2061,7 @@ async fn a_sign_in_nobody_holds_costs_the_registry_nothing_and_its_address_a_try
     .await
     .unwrap();
     assert_eq!(asked.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert!(h.registry.factor_documents("pending").unwrap().is_empty());
+    assert!(h.registry.factor_documents("flow").unwrap().is_empty());
     assert_eq!(h.counts.codes.load(Ordering::SeqCst), 0);
 }
 

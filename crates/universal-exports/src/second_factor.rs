@@ -1,9 +1,9 @@
 //! The steps of a sign-in after its first, and the setting up of a second factor.
 //!
-//! A sign-in whose policy decision offers more steps is kept in the Registry as a *pending*
-//! sign-in, by the digest of the value its person holds, so any gateway sharing the Registry
-//! continues it. Every try at its next step is counted twice: against the account in the login
-//! guard and against the pending sign-in's own cap. Enrolling a factor is decided under the
+//! A sign-in whose policy decision offers more steps waits in the Registry (see [`crate::waiting`]),
+//! by the digest of the token its page holds, so any gateway sharing the Registry continues it.
+//! Every try at its next step is counted twice: against the account in the login guard and
+//! against the waiting sign-in's own tries. Enrolling a factor is decided under the
 //! sign-in policy (`enrol`, or `enrol_first` before any session exists), audited before it is
 //! stored, and never audits or logs a code, a recovery code or a provisioning link.
 
@@ -14,7 +14,7 @@ use ai6::directorates::m::access::{
     Person, SignInContext, SignInDecision, methods as method_words, purposes,
 };
 use ai6::guatiao::Status;
-use ai6::wire::login::{FactorBegun, FactorCode, FactorConfirmed, FactorState, SignInStep};
+use ai6::wire::login::{FactorBegun, FactorCode, FactorConfirmed, FactorState};
 use ai6::{
     AccountPut, Accounts, Attempt, CONFIG_ACCOUNTS, Lookup, ProviderConfig, RegistryBackend,
     SignInFactor, Verdict,
@@ -25,16 +25,18 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use coqui_access_totp::{Algorithm, Lockout, TotpAccounts, TotpBuilder};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-use ai6::directorates::registry::factors::FactorChange;
+use coqui_access::Factor;
+use coqui_access_kit::flow::{Marks, Next, SignedIn, Tried};
+use guatiao::{FromValue, ToValue};
 
 use crate::access_admin::{AdminError, audit};
 use crate::factor_seal::FactorSealer;
 use crate::{
     AccessProviders, ApiError, Gateway, LoginRequest, Signer, access_token_digest, bearer,
-    complete_login, new_secret, require_login_origin, require_origin, resolve_user, sign_in,
-    unix_timestamp,
+    complete_login, require_login_origin, require_origin, resolve_user, sign_in, unix_timestamp,
+    waiting,
 };
 
 pub(crate) mod passkey;
@@ -44,41 +46,6 @@ pub const TOTP: &str = "coqui_access_totp";
 
 /// The header a page names a pending sign-in in when it asks what comes next.
 pub(crate) const PENDING_HEADER: &str = "x-ai6-pending";
-
-const PENDING: &str = "pending";
-
-/// A sign-in that has passed some steps and waits for the next, as the Registry keeps it.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Pending {
-    /// The ID of the person its steps named.
-    person: String,
-    factors: Vec<SignInFactor>,
-    /// Unix seconds.
-    expires: f64,
-    /// Tries made at its next step.
-    tries: u32,
-    /// Whether a browser began it: only a browser continues it.
-    browser: bool,
-    ttl_seconds: Option<u64>,
-    session_cookie: Option<bool>,
-}
-
-fn read_pending(text: &str, now: f64) -> Option<Pending> {
-    serde_json::from_str::<Pending>(text)
-        .ok()
-        .filter(|pending| pending.expires > now)
-}
-
-/// What a try at a pending sign-in's next step finds.
-enum Tried {
-    /// There is no such sign-in, or its time is up.
-    Gone,
-    /// Its tries are used up; it has ended.
-    Spent,
-    /// The sign-in, with this try counted.
-    Held,
-}
 
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> std::io::Result<T> + Send + 'static,
@@ -93,176 +60,41 @@ fn registry(gateway: &Gateway) -> Result<Arc<dyn RegistryBackend>, ApiError> {
     gateway.registry.clone().ok_or_else(ApiError::unavailable)
 }
 
-async fn begin_pending(
-    registry: Arc<dyn RegistryBackend>,
-    pending: Pending,
-    sweep: bool,
-) -> Result<String, ApiError> {
-    let token = new_secret();
-    let key = access_token_digest(&token);
-    let text = serde_json::to_string(&pending).map_err(|_| ApiError::internal())?;
-    let now = unix_timestamp()?;
-    blocking(move || {
-        if sweep {
-            registry.factor_retain(PENDING, &mut |_, text| read_pending(text, now).is_some())?;
-        }
-        registry.factor_update(PENDING, &key, &mut |_| Ok(FactorChange::Put(text.clone())))
-    })
-    .await?;
-    Ok(token)
-}
-
-async fn find_pending(
-    registry: Arc<dyn RegistryBackend>,
-    key: String,
-    now: f64,
-) -> Result<Option<Pending>, ApiError> {
-    // A read writes nothing, so a request that names no sign-in costs the shared store nothing.
-    blocking(move || {
-        Ok(registry
-            .factor_get(PENDING, &key)?
-            .and_then(|text| read_pending(&text, now)))
-    })
-    .await
-}
-
-async fn count_try(
-    registry: Arc<dyn RegistryBackend>,
-    key: String,
-    cap: u32,
-    now: f64,
-) -> Result<Tried, ApiError> {
-    blocking(move || {
-        let mut tried = Tried::Gone;
-        registry.factor_update(PENDING, &key, &mut |held| {
-            let Some(mut pending) = held.and_then(|text| read_pending(text, now)) else {
-                tried = Tried::Gone;
-                return Ok(if held.is_some() {
-                    FactorChange::Remove
-                } else {
-                    FactorChange::Keep
-                });
-            };
-            if pending.tries >= cap {
-                tried = Tried::Spent;
-                return Ok(FactorChange::Remove);
-            }
-            pending.tries += 1;
-            let text = serde_json::to_string(&pending).map_err(std::io::Error::other)?;
-            tried = Tried::Held;
-            Ok(FactorChange::Put(text))
-        })?;
-        Ok(tried)
-    })
-    .await
-}
-
-async fn advance_pending(
-    registry: Arc<dyn RegistryBackend>,
-    key: String,
-    factors: Vec<SignInFactor>,
-    now: f64,
-) -> Result<(), ApiError> {
-    blocking(move || {
-        registry.factor_update(PENDING, &key, &mut |held| {
-            let Some(mut pending) = held.and_then(|text| read_pending(text, now)) else {
-                return Ok(FactorChange::Keep);
-            };
-            pending.factors = factors.clone();
-            Ok(FactorChange::Put(
-                serde_json::to_string(&pending).map_err(std::io::Error::other)?,
-            ))
-        })
-    })
-    .await
-}
-
-/// Takes the pending sign-in, so that exactly one request completes it.
-async fn take_pending(
-    registry: Arc<dyn RegistryBackend>,
-    key: String,
-    now: f64,
-) -> Result<Option<Pending>, ApiError> {
-    blocking(move || {
-        let mut taken = None;
-        registry.factor_update(PENDING, &key, &mut |held| {
-            taken = held.and_then(|text| read_pending(text, now));
-            Ok(if held.is_some() {
-                FactorChange::Remove
-            } else {
-                FactorChange::Keep
-            })
-        })?;
-        Ok(taken)
-    })
-    .await
-}
-
-async fn end_pending(registry: Arc<dyn RegistryBackend>, key: String) {
-    let _ =
-        blocking(move || registry.factor_update(PENDING, &key, &mut |_| Ok(FactorChange::Remove)))
-            .await;
-}
-
-/// The method words of `decision`, once each.
-fn method_names(decision: &SignInDecision) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for offer in &decision.methods {
-        if !names.contains(&offer.method) {
-            names.push(offer.method.clone());
-        }
-    }
-    names
-}
-
-/// The `202` answer of a sign-in that waits for its next step.
-fn next_step(token: &str, methods: Vec<String>, seconds: f64) -> Response {
-    let mut response = (
-        StatusCode::ACCEPTED,
-        Json(SignInStep {
-            pending: token.to_owned(),
-            methods,
-            expires_in: seconds,
-        }),
-    )
-        .into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-}
-
 impl Gateway {
-    /// Whether this request is one of the sweeps that drop pending sign-ins gone stale.
-    fn sweeps_now(&self) -> bool {
-        let every = u64::from(self.config.login.forget_every.max(1));
-        self.pending_begun
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            .is_multiple_of(every)
-    }
-
-    /// Keeps a sign-in that `factors` took as far as they did, to wait for its next step, and
-    /// answers `202`.
+    /// Keeps a sign-in that `factors` took as far as they did, to wait for the next step
+    /// `decision` offers, and answers `202`. `marks` say when each factor was given.
     pub(crate) async fn wait_for_next_step(
         &self,
         person: &Person,
         factors: Vec<SignInFactor>,
-        methods: Vec<String>,
+        decision: SignInDecision,
         from_browser: bool,
         request: &LoginRequest,
+        marks: Marks,
     ) -> Result<Response, ApiError> {
-        let seconds = self.config.login.pending_seconds;
-        let pending = Pending {
-            person: person.id.clone(),
-            factors,
-            expires: unix_timestamp()? + seconds.as_secs_f64(),
-            tries: 0,
-            browser: from_browser,
+        let flow = self.flow()?;
+        let asked = waiting::Asked {
             ttl_seconds: request.ttl_seconds,
             session_cookie: request.session_cookie,
         };
-        let token = begin_pending(registry(self)?, pending, self.sweeps_now()).await?;
-        Ok(next_step(&token, methods, seconds.as_secs_f64()))
+        let note = asked.to_value().map_err(|_| ApiError::internal())?;
+        let who = SignedIn::new(waiting::kept_by(person), Gateway::passed(&factors))
+            .name(person.name.clone())
+            .marks(marks);
+        let next = waiting::run(move || {
+            let step = flow.first(waiting::what(from_browser), who)?.note(note);
+            flow.settle(step, &decision)
+        })
+        .await?;
+        match next {
+            Next::More {
+                token,
+                offers,
+                ends,
+            } => waiting::next_step(&token, &offers, ends),
+            // The policy gave a right first step nothing to wait for: refused as a wrong one is.
+            _ => Err(ApiError::unauthorized()),
+        }
     }
 }
 
@@ -300,23 +132,27 @@ pub(crate) async fn offer_next(
     if let Some(wait) = gateway.login_guard().counted_address(source).await {
         return Err(ApiError::too_many_attempts(wait));
     }
-    let now = unix_timestamp()?;
-    let pending = find_pending(registry(gateway)?, access_token_digest(token), now)
-        .await?
-        .ok_or_else(ApiError::unauthorized)?;
-    let person = person_by_id(providers, pending.person.clone())
-        .await?
-        .ok_or_else(ApiError::unauthorized)?;
-    let context = SignInContext {
-        done: Gateway::passed(&pending.factors),
-        person: Some(person),
-        ..gateway.sign_in_context(purposes::SIGN_IN, headers, address, sign_in::SERVICE)
+    let waiting = match waiting::find(gateway, true, token).await? {
+        Some(waiting) => waiting,
+        // A same-origin GET names no Origin, so the page may be a program's.
+        None => waiting::find(gateway, false, token)
+            .await?
+            .ok_or_else(ApiError::ended)?,
     };
-    gateway
+    let person = match waiting::person_id(&waiting) {
+        Some(id) => person_by_id(providers, id).await?,
+        None => None,
+    }
+    .ok_or_else(ApiError::ended)?;
+    let context = waiting.context(
+        person,
+        gateway.sign_in_context(purposes::SIGN_IN, headers, address, sign_in::SERVICE),
+    );
+    let decision = gateway
         .decide_sign_in(providers, context)
         .await
-        .map(|decision| method_names(&decision))
-        .ok_or_else(ApiError::unauthorized)
+        .ok_or_else(ApiError::unauthorized)?;
+    Ok(waiting::methods_of(&decision.methods))
 }
 
 /// The second-factor providers a method is asked of: those the offer lists, else every one.
@@ -352,8 +188,6 @@ pub(crate) async fn continue_login(
     let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
     let method = request.method.clone().ok_or_else(ApiError::bad_request)?;
     let context = gateway.sign_in_context(purposes::SIGN_IN, headers, connection, sign_in::SERVICE);
-    let registry = registry(gateway)?;
-    let now = unix_timestamp()?;
     let Some(token) = request.pending.as_deref() else {
         // Nothing is pending, so nothing an account's code could follow is offered.
         let offered = gateway
@@ -372,22 +206,21 @@ pub(crate) async fn continue_login(
     if let Some(wait) = gateway.login_guard().counted_address(source).await {
         return Err(ApiError::too_many_attempts(wait));
     }
-    let key = access_token_digest(token);
-    let Some(pending) = find_pending(registry.clone(), key.clone(), now).await? else {
-        return Err(ApiError::unauthorized());
+    let flow = gateway.flow()?;
+    // Only the kind of request that began a sign-in continues it.
+    let Some(waiting) = waiting::find(gateway, from_browser, token).await? else {
+        return Err(ApiError::ended());
     };
-    if pending.browser != from_browser {
-        return Err(ApiError::unauthorized());
-    }
-    let Some(person) = person_by_id(&providers, pending.person.clone()).await? else {
-        end_pending(registry, key).await;
-        return Err(ApiError::unauthorized());
+    let person = match waiting::person_id(&waiting) {
+        Some(id) => person_by_id(&providers, id).await?,
+        None => None,
     };
-    let context = SignInContext {
-        done: Gateway::passed(&pending.factors),
-        person: Some(person.clone()),
-        ..context
+    let Some(person) = person else {
+        let (flow, token) = (flow.clone(), token.to_owned());
+        let _ = waiting::run(move || flow.end(&token)).await;
+        return Err(ApiError::ended());
     };
+    let context = waiting.context(person.clone(), context);
     let offer = gateway
         .decide_sign_in(&providers, context.clone())
         .await
@@ -413,24 +246,24 @@ pub(crate) async fn continue_login(
                 .map_err(ApiError::too_many_attempts)?,
         )
     };
-    let waiting = count_try(
-        registry.clone(),
-        key.clone(),
-        gateway.config.login.pending_tries,
-        now,
-    )
-    .await;
-    if !matches!(waiting, Ok(Tried::Held)) {
-        // The sign-in is gone, its tries are used up, or the Registry did not answer: nothing
-        // was judged, so the person's count is given back.
-        if let Some(stepped) = stepped {
-            stepped.not_judged().await;
+    let held = {
+        let flow = flow.clone();
+        waiting::run(move || flow.begin_try(waiting)).await
+    };
+    let trying = match held {
+        Ok(Tried::Held(trying)) => trying,
+        other => {
+            // The sign-in is gone, its tries are used up, or the Registry did not answer: nothing
+            // was judged, so the person's count is given back.
+            if let Some(stepped) = stepped {
+                stepped.not_judged().await;
+            }
+            return Err(match other {
+                Err(error) => error,
+                Ok(_) => ApiError::ended(),
+            });
         }
-        return Err(match waiting {
-            Err(error) => error,
-            _ => ApiError::unauthorized(),
-        });
-    }
+    };
     if !request.name.is_empty() && !by_password && request.name != person.id {
         // A code is only ever checked for the person the sign-in named.
         return Err(ApiError::unauthorized());
@@ -504,40 +337,64 @@ pub(crate) async fn continue_login(
     if let Some(stepped) = stepped {
         stepped.settle(&step).await;
     }
-    let step = step?;
-    let mut factors = pending.factors.clone();
-    factors.push(step);
-    let decision = gateway
-        .decide_sign_in(
-            &providers,
-            SignInContext {
-                done: Gateway::passed(&factors),
-                person: Some(person.clone()),
-                ..context
-            },
-        )
-        .await;
-    match decision {
-        Some(decision) if decision.complete => {
-            // One request takes the sign-in; a second finds it gone.
-            let Some(taken) = take_pending(registry, key, unix_timestamp()?).await? else {
-                return Err(ApiError::unauthorized());
-            };
-            let wants_cookie = from_browser && taken.session_cookie != Some(false);
-            let ttl = crate::sign_in_ttl(
-                &gateway.config.unex().gateway,
-                crate::access_token_ttl(gateway, taken.ttl_seconds)?,
-            );
-            complete_login(gateway, from_browser, wants_cookie, ttl, person, factors).await
+    let factor = match step {
+        Ok(factor) => factor,
+        Err(error) => {
+            // A provider that could not answer judged nothing: the try is given back to the
+            // waiting sign-in as well.
+            if error.status.is_server_error() {
+                let flow = flow.clone();
+                let _ = waiting::run(move || flow.not_judged(trying)).await;
+            }
+            return Err(error);
         }
-        Some(decision) if !decision.methods.is_empty() => {
-            advance_pending(registry, key, factors, now).await?;
-            let left = pending.expires - now;
-            Ok(next_step(token, method_names(&decision), left))
-        }
-        _ => {
-            end_pending(registry, key).await;
-            Err(ApiError::unauthorized())
+    };
+    let marks = if by_password {
+        Marks::default().password_at(unix_timestamp()? as i64)
+    } else {
+        Marks::default()
+    };
+    let kept = Factor {
+        method: factor.method().to_owned(),
+        provider: factor.provider().map(str::to_owned),
+        person: factor.person().map(str::to_owned),
+    };
+    // A step that names another person than the sign-in is a wrong one.
+    let mut step = trying
+        .pass(kept, marks)
+        .map_err(|_| ApiError::unauthorized())?;
+    loop {
+        // A policy that cannot answer is "try again": the sign-in keeps waiting.
+        let decision = gateway
+            .decide_sign_in(&providers, step.context(person.clone(), context.clone()))
+            .await
+            .ok_or_else(ApiError::unavailable)?;
+        let flow = flow.clone();
+        // One request takes a complete sign-in; a second finds it gone. A registry that fails
+        // while one completes is a sign-in to begin again.
+        let next = waiting::run(move || flow.settle(step, &decision))
+            .await
+            .map_err(|_| ApiError::ended())?;
+        match next {
+            Next::Complete { who, note } => {
+                let asked = waiting::Asked::from_value(&note).unwrap_or_default();
+                let wants_cookie = from_browser && asked.session_cookie != Some(false);
+                let ttl = crate::sign_in_ttl(
+                    &gateway.config.unex().gateway,
+                    crate::access_token_ttl(gateway, asked.ttl_seconds)?,
+                );
+                let factors = waiting::kept_steps(&who.steps)?;
+                return complete_login(gateway, from_browser, wants_cookie, ttl, person, factors)
+                    .await;
+            }
+            Next::More {
+                token,
+                offers,
+                ends,
+            } => return waiting::next_step(&token, &offers, ends),
+            // Another step arrived in the meantime: decide again on all of them.
+            Next::Again(merged) => step = merged,
+            Next::Refused | Next::Ended => return Err(ApiError::ended()),
         }
     }
 }
@@ -1094,23 +951,18 @@ async fn enrolling_first(
     if let Some(wait) = gateway.login_guard().counted_address(source).await {
         return Err(AdminError::Api(ApiError::too_many_attempts(wait)));
     }
-    let now = unix_timestamp()?;
-    let key = access_token_digest(token);
-    let registry = registry(gateway)?;
-    let Some(pending) = find_pending(registry.clone(), key.clone(), now).await? else {
-        return Err(AdminError::Api(ApiError::unauthorized()));
+    let Some(waiting) = waiting::find(gateway, from_browser, token).await? else {
+        return Err(AdminError::Api(ApiError::ended()));
     };
-    if pending.browser != from_browser {
-        return Err(AdminError::Api(ApiError::unauthorized()));
+    let person = match waiting::person_id(&waiting) {
+        Some(id) => person_by_id(&providers, id).await?,
+        None => None,
     }
-    let person = person_by_id(&providers, pending.person.clone())
-        .await?
-        .ok_or(AdminError::Api(ApiError::unauthorized()))?;
-    let context = SignInContext {
-        done: Gateway::passed(&pending.factors),
-        person: Some(person.clone()),
-        ..gateway.sign_in_context(purposes::ENROL_FIRST, headers, connection, sign_in::SERVICE)
-    };
+    .ok_or(AdminError::Api(ApiError::ended()))?;
+    let context = waiting.context(
+        person.clone(),
+        gateway.sign_in_context(purposes::ENROL_FIRST, headers, connection, sign_in::SERVICE),
+    );
     let allowed = gateway
         .decide_sign_in(&providers, context)
         .await
@@ -1121,12 +973,13 @@ async fn enrolling_first(
     if let Some(wait) = gateway.login_guard().counted_name(&person.id).await {
         return Err(AdminError::Api(ApiError::too_many_attempts(wait)));
     }
-    // A code tried here is a guess at the factor being made, so it is counted as any is.
+    // A code tried here is a guess at the factor being made, so it is counted as any is: the try
+    // stays counted whatever comes of it.
     if counted {
-        let cap = gateway.config.login.pending_tries;
-        match count_try(registry, key, cap, now).await? {
-            Tried::Held => {}
-            Tried::Gone | Tried::Spent => return Err(AdminError::Api(ApiError::unauthorized())),
+        let flow = gateway.flow()?;
+        match waiting::run(move || flow.begin_try(waiting)).await? {
+            Tried::Held(_) => {}
+            Tried::Ended => return Err(AdminError::Api(ApiError::ended())),
         }
     }
     Ok((person, accounts))

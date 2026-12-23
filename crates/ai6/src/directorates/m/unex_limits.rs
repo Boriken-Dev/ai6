@@ -1368,6 +1368,12 @@ impl UnexLimits {
         if self.login.forget_every == 0 {
             return Err("login.forget_every: at least 1".to_owned());
         }
+        if self.login.pending_seconds.0.is_zero() {
+            return Err("login.pending_seconds: more than 0".to_owned());
+        }
+        if self.login.pending_tries == 0 {
+            return Err("login.pending_tries: at least 1".to_owned());
+        }
         let login = &self.login;
         for (key, value) in [
             ("per_account", login.per_account),

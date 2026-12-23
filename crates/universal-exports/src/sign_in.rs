@@ -497,10 +497,12 @@ pub(crate) fn step(
 /// The refusal of a method the policy does not offer from here: no authenticator is asked and
 /// no try is counted.
 pub(crate) fn not_accepted() -> ApiError {
+    use coqui_access_signin::Refusal;
     ApiError::refused(
         StatusCode::FORBIDDEN,
         "this sign-in method is not accepted from here".to_owned(),
     )
+    .reasoned(Refusal::NotOffered)
 }
 
 fn live(gateway: &Gateway) -> Result<Arc<LiveSignIn>, AdminError> {

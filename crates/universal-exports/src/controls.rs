@@ -1680,6 +1680,7 @@ fn store_unavailable() -> ApiError {
         status: StatusCode::SERVICE_UNAVAILABLE,
         message: std::borrow::Cow::Borrowed("the control queue could not be stored"),
         retry_after_seconds: Some(5),
+        reason: None,
     }
 }
 
@@ -1761,6 +1762,7 @@ fn no_station() -> ApiError {
         status: StatusCode::SERVICE_UNAVAILABLE,
         message: std::borrow::Cow::Borrowed("no Station can take the control now"),
         retry_after_seconds: Some(15),
+        reason: None,
     }
 }
 

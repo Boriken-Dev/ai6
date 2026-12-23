@@ -141,12 +141,14 @@ mod unstarted;
 #[cfg(test)]
 mod unstarted_tests;
 mod verdicts;
+mod waiting;
 
 use ai6::TimelineDetailKey;
 use ai6::wire::login::{IssuedAccessToken, LoginRequest};
 use ai6::wire::missions::{
     CreateMission, MissionCreated, NewMissionIssue, RenameMission, RenamedMission,
 };
+use coqui_access_kit::flow::Marks;
 use coqui_access_kit::secret;
 use core::future::Future;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -191,6 +193,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use coqui_access_passkey::Passkeys;
+use coqui_access_signin::Refusal;
 use coqui_peer::PeerId;
 use futures_util::{SinkExt, StreamExt};
 use guatiao::{Map, TryAsRef};
@@ -1078,8 +1081,8 @@ pub struct Gateway {
     degraded: Arc<Vec<ai6::Degradation>>,
     /// What was last written for each person seen signing in.
     sightings: Arc<principals::Sightings>,
-    /// Sign-ins that have waited for a next step, which paces the sweep of stale ones.
-    pending_begun: Arc<std::sync::atomic::AtomicU64>,
+    /// The flow that keeps sign-ins waiting for their next step, rebuilt when its limits change.
+    waits: Arc<waiting::Waits>,
     /// What the gateways sharing the Registry send each other through it; none without a Registry.
     relay: Option<Arc<relay::Relay>>,
     /// Where each Station's link is up, as the other gateways noted it.
@@ -1362,7 +1365,7 @@ impl Gateway {
             own_providers: Arc::default(),
             degraded: Arc::default(),
             sightings: Arc::default(),
-            pending_begun: Arc::default(),
+            waits: Arc::default(),
             relay: None,
             station_notes: None,
             check_ins: Arc::default(),
@@ -5591,7 +5594,31 @@ struct AuthMethods {
     step: Option<&'static str>,
 }
 
+/// `GET /v1/auth/methods`; a refusal says its word beside its status.
 async fn auth_methods(
+    state: State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+) -> Result<Json<AuthMethods>, ApiError> {
+    methods_offered(state, connection, headers)
+        .await
+        .map_err(ApiError::in_sign_in)
+}
+
+/// `POST /v1/auth/login`; a refusal says its word beside its status.
+async fn login(
+    state: State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    certificates: Option<Extension<tls::ClientCertificates>>,
+    headers: HeaderMap,
+    request: Json<LoginRequest>,
+) -> Result<Response, ApiError> {
+    login_step(state, connection, certificates, headers, request)
+        .await
+        .map_err(ApiError::in_sign_in)
+}
+
+async fn methods_offered(
     State(gateway): State<Gateway>,
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
@@ -5637,7 +5664,7 @@ async fn auth_methods(
     }))
 }
 
-async fn login(
+async fn login_step(
     State(gateway): State<Gateway>,
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     certificates: Option<Extension<tls::ClientCertificates>>,
@@ -5679,6 +5706,11 @@ async fn login(
         .as_ref()
         .is_some_and(|proxy| headers.contains_key(&proxy.header));
     let method = if proxied { "proxy" } else { "password" };
+    let marks = if proxied {
+        Marks::default()
+    } else {
+        Marks::default().password_at(unix_timestamp()? as i64)
+    };
     let context = gateway.sign_in_context(
         ai6::directorates::m::access::purposes::SIGN_IN,
         &headers,
@@ -5746,19 +5778,13 @@ async fn login(
             done
         }
         Some(decision) if !decision.methods.is_empty() => {
-            let mut methods: Vec<String> = Vec::new();
-            for offer in decision.methods {
-                if !methods.contains(&offer.method) {
-                    methods.push(offer.method);
-                }
-            }
             // The password was right and the sign-in waits for its next step, which is counted
             // as the person's own: this try is judged by what comes next, not by itself.
             if let Some(counted) = counted {
                 counted.not_judged().await;
             }
             gateway
-                .wait_for_next_step(&person, factors, methods, from_browser, &request)
+                .wait_for_next_step(&person, factors, decision, from_browser, &request, marks)
                 .await
         }
         // A right password the policy gives nothing to is refused as a wrong one is, and counted
@@ -8360,6 +8386,9 @@ struct ApiError {
     status: StatusCode,
     message: std::borrow::Cow<'static, str>,
     retry_after_seconds: Option<u64>,
+    /// The word of `coqui_access_signin::Refusal` a sign-in refusal carries beside its status
+    /// and text.
+    reason: Option<Refusal>,
 }
 
 impl ApiError {
@@ -8374,6 +8403,7 @@ impl ApiError {
             status,
             message: std::borrow::Cow::Owned(message),
             retry_after_seconds: None,
+            reason: None,
         }
     }
 
@@ -8382,6 +8412,7 @@ impl ApiError {
             status: StatusCode::PAYLOAD_TOO_LARGE,
             message: std::borrow::Cow::Borrowed("request body is too large"),
             retry_after_seconds: None,
+            reason: None,
         }
     }
 
@@ -8390,6 +8421,7 @@ impl ApiError {
             status: StatusCode::NOT_FOUND,
             message: std::borrow::Cow::Borrowed("resource is not available"),
             retry_after_seconds: None,
+            reason: None,
         }
     }
 
@@ -8398,6 +8430,7 @@ impl ApiError {
             status: StatusCode::BAD_REQUEST,
             message: std::borrow::Cow::Borrowed("request is invalid"),
             retry_after_seconds: None,
+            reason: None,
         }
     }
 
@@ -8406,6 +8439,7 @@ impl ApiError {
             status: StatusCode::UNAUTHORIZED,
             message: std::borrow::Cow::Borrowed("authentication is required"),
             retry_after_seconds: None,
+            reason: None,
         }
     }
 
@@ -8414,6 +8448,7 @@ impl ApiError {
             status: StatusCode::FORBIDDEN,
             message: std::borrow::Cow::Borrowed("request is not authorized"),
             retry_after_seconds: None,
+            reason: None,
         }
     }
 
@@ -8422,6 +8457,7 @@ impl ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             message: std::borrow::Cow::Borrowed("gateway operation failed"),
             retry_after_seconds: None,
+            reason: None,
         }
     }
 
@@ -8430,6 +8466,7 @@ impl ApiError {
             status: StatusCode::SERVICE_UNAVAILABLE,
             message: std::borrow::Cow::Borrowed("user access providers are unavailable"),
             retry_after_seconds: None,
+            reason: None,
         }
     }
 
@@ -8438,7 +8475,35 @@ impl ApiError {
             status: StatusCode::TOO_MANY_REQUESTS,
             message: std::borrow::Cow::Borrowed("too many login attempts; try again later"),
             retry_after_seconds: Some(wait.as_secs().max(1)),
+            reason: None,
         }
+    }
+
+    /// The waiting sign-in a request names is gone: it never was, its time or its tries are up,
+    /// or its person has left. Answered as an unauthorized request, with the word that says so.
+    fn ended() -> Self {
+        Self::unauthorized().reasoned(Refusal::Ended)
+    }
+
+    /// This refusal with `reason` as the word beside its status and text.
+    fn reasoned(mut self, reason: Refusal) -> Self {
+        self.reason = Some(reason);
+        self
+    }
+
+    /// This refusal of a sign-in with the word its status says, where none was given: `failed`
+    /// for an unauthorized request, whatever was wrong with it, so that a wrong password, a wrong
+    /// code, an unknown name and somebody else's credential read alike.
+    fn in_sign_in(mut self) -> Self {
+        if self.reason.is_none() {
+            self.reason = match self.status {
+                StatusCode::UNAUTHORIZED => Some(Refusal::Failed),
+                StatusCode::TOO_MANY_REQUESTS => Some(Refusal::TooManyAttempts),
+                StatusCode::SERVICE_UNAVAILABLE => Some(Refusal::Unavailable),
+                _ => None,
+            };
+        }
+        self
     }
 }
 
@@ -8465,13 +8530,31 @@ impl From<GatewayError> for ApiError {
             status,
             message: std::borrow::Cow::Borrowed("gateway request was refused"),
             retry_after_seconds: None,
+            reason: None,
         }
     }
 }
 
+/// A refusal of a sign-in as its page reads it: the text, and the word of what happened.
+#[derive(Serialize)]
+struct RefusedSignIn<'a> {
+    error: &'a str,
+    reason: &'static str,
+}
+
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let mut response = (self.status, self.message).into_response();
+        let mut response = match self.reason {
+            Some(reason) => (
+                self.status,
+                Json(RefusedSignIn {
+                    error: &self.message,
+                    reason: reason.as_str(),
+                }),
+            )
+                .into_response(),
+            None => (self.status, self.message).into_response(),
+        };
         if let Some(seconds) = self.retry_after_seconds {
             response
                 .headers_mut()

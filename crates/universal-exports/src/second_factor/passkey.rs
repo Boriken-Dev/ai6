@@ -37,14 +37,12 @@ use coqui_access_passkey::{
     default_ceremony_limits,
 };
 
-use super::{
-    Signed, address_of, bearer_steps, decided_for, find_pending, no_store, person_by_id, registry,
-};
+use super::{Signed, address_of, bearer_steps, decided_for, no_store, person_by_id};
 use crate::access_admin::{AdminError, audit};
 use crate::factor_seal::FactorSealer;
 use crate::{
-    AccessProviders, ApiError, Gateway, access_token_digest, access_token_ttl, complete_login,
-    require_login_origin, sign_in, sign_in_ttl, unix_timestamp,
+    AccessProviders, ApiError, Gateway, access_token_ttl, complete_login, require_login_origin,
+    sign_in, sign_in_ttl, unix_timestamp, waiting,
 };
 
 /// The ID the passkey provider is listed under in a sign-in policy.
@@ -240,6 +238,17 @@ fn listed(id: &str, providers: &[String]) -> Result<(), ApiError> {
 /// gateway answers it. The policy must offer a passkey for the request, and the address pays one
 /// try for each challenge.
 pub(crate) async fn challenge(
+    state: State<Gateway>,
+    connection: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    body: Option<Json<PasskeyChallengeRequest>>,
+) -> Result<Response, ApiError> {
+    challenge_for(state, connection, headers, body)
+        .await
+        .map_err(ApiError::in_sign_in)
+}
+
+async fn challenge_for(
     State(gateway): State<Gateway>,
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
@@ -268,21 +277,15 @@ pub(crate) async fn challenge(
             if let Some(wait) = gateway.login_guard().counted_passkey(source).await {
                 return Err(ApiError::too_many_attempts(wait));
             }
-            let now = unix_timestamp()?;
-            let pending = find_pending(registry(&gateway)?, access_token_digest(token), now)
+            let waiting = waiting::find(&gateway, from_browser, token)
                 .await?
-                .ok_or_else(ApiError::unauthorized)?;
-            if pending.browser != from_browser {
-                return Err(ApiError::unauthorized());
+                .ok_or_else(ApiError::ended)?;
+            let person = match waiting::person_id(&waiting) {
+                Some(id) => person_by_id(&providers, id).await?,
+                None => None,
             }
-            let person = person_by_id(&providers, pending.person.clone())
-                .await?
-                .ok_or_else(ApiError::unauthorized)?;
-            let context = SignInContext {
-                done: Gateway::passed(&pending.factors),
-                person: Some(person.clone()),
-                ..context
-            };
+            .ok_or_else(ApiError::ended)?;
+            let context = waiting.context(person.clone(), context);
             listed(&id, &offered(&gateway, &providers, context).await?)?;
             Some(person.id)
         }
@@ -420,9 +423,10 @@ pub(crate) async fn first_step(
                 .wait_for_next_step(
                     &person,
                     factors,
-                    super::method_names(&decision),
+                    decision,
                     from_browser,
                     &request,
+                    coqui_access_kit::flow::Marks::default(),
                 )
                 .await
         }
