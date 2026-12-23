@@ -1,7 +1,7 @@
 //! The sweep of the Registry's lapsed documents that gateways leave behind: proof nonces, Cable
 //! claims and notes of links. The counts of sign-in tries sweep themselves (the kit's throttle
 //! forgets a try when its window passes), and the counts the gateway kept before it are removed
-//! once.
+//! once. Waiting sign-ins an older gateway keeps are removed when their time is up.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,6 +21,9 @@ use crate::throttle::RETIRED_FAMILIES;
 struct Lapsing {
     expires: f64,
 }
+
+/// The family an older gateway keeps its waiting sign-ins in, plain documents that lapse.
+const WAITING_BEFORE: &str = "pending";
 
 /// Removes, at each `resync`, the documents of the families it keeps whose `expires` has passed by
 /// more than `presence_ttl` on the Registry's clock (proof nonces, Cable claims and notes of
@@ -83,6 +86,12 @@ impl Driver for Sweep {
         }
         let now = registry.store_now()?;
         let margin = relay.limits().relay.presence_ttl.0.as_secs_f64();
+        // Read before it is swept: a sweep takes the Registry's write lock, and there is seldom one.
+        if !registry.factor_documents(WAITING_BEFORE)?.is_empty() {
+            registry.factor_retain(WAITING_BEFORE, &mut |_, text| {
+                serde_json::from_str::<Lapsing>(text).is_ok_and(|doc| doc.expires + margin >= now)
+            })?;
+        }
         for family in Self::FAMILIES {
             let mut gone = std::collections::HashMap::new();
             for (key, text) in registry.factor_documents(family)? {
