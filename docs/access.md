@@ -811,7 +811,15 @@ every request under `/v1/` the proxy must:
   first hop that is not itself a trusted proxy: that hop is the client's address, or none when it does
   not read (a rule on `networks` does not match none), and what stands further left is never looked
   at. Without the header all clients share one login count. An IPv4-mapped IPv6 address
-  (`::ffff:10.1.2.3`) is the IPv4 address everywhere, the list included;
+  (`::ffff:10.1.2.3`) is the IPv4 address everywhere, the list included. Loopback means every process of
+  the gateway's host, a Run of a Station that runs there among them, so where one is on the host set
+  `[unex] proxy_secret` and have the proxy send it as `X-AI6-Proxy-Secret` on every request it forwards:
+  with a secret configured the header is believed only from a request that carries it, whatever the
+  connection (it is compared in constant time, and a request without it counts by its connection's own
+  address). `universal-exports config check` and the start say so while the header is believed from
+  loopback with no secret. To turn it on, make the proxy send the secret first (it is ignored until then),
+  then set `proxy_secret` in `ai6.cfg` and restart; setting it first makes every request count by the
+  proxy's own address until the proxy sends it;
 - speak HTTP/1.1 to the gateway, not buffer answers (`/v1/moneypenny/mcp` streams), and accept a
   body as large as the `unex` record's `frame_bytes` (256 KiB by default).
 
@@ -854,6 +862,7 @@ server {
         proxy_set_header Connection "upgrade";
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-AI6-Proxy-Secret "the value of [unex] proxy_secret";   # once it is set; see above
     }
 
     # Everything else of the API; /v1/moneypenny/mcp streams and a Station's job poll is held open.
@@ -867,6 +876,7 @@ server {
         proxy_set_header Connection "";
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-AI6-Proxy-Secret "the value of [unex] proxy_secret";   # once it is set; see above
     }
 
     # Its own add_header keeps the server's policy off pages, which carry their own.
@@ -879,6 +889,7 @@ server {
         proxy_set_header Connection "";
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-AI6-Proxy-Secret "the value of [unex] proxy_secret";   # once it is set; see above
         add_header X-Robots-Tag noindex always;
     }
 
@@ -916,11 +927,13 @@ ai6.example.org {
         reverse_proxy 127.0.0.1:7082 {
             flush_interval -1
             stream_timeout 24h
+            header_up X-AI6-Proxy-Secret "the value of [unex] proxy_secret"   # once it is set
         }
     }
     handle /pages/* {
         reverse_proxy 127.0.0.1:7082 {
             flush_interval -1
+            header_up X-AI6-Proxy-Secret "the value of [unex] proxy_secret"   # once it is set
         }
         header X-Robots-Tag noindex
     }

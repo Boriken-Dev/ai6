@@ -66,6 +66,7 @@ pub struct LoginLimits {
     pub per_name: std::num::NonZeroU32,          // tries in ten minutes for one name; default 10
     pub address_header: Option<axum::http::HeaderName>,  // default None
     pub trusted_proxies: TrustedProxies,         // connections the header is believed from; default loopback
+    pub proxy_secret: Option<ProxySecret>,       // `[unex] proxy_secret`: with it, the header is believed only from a request that carries it; default None
     pub name_bytes: usize,                       // 64: a longer name is counted by its first bytes
     pub max_pins: usize,                         // 4 certificate pins, and as many map entries, per account
     pub forget_every: u32,                       // 256 tries between sweeps, at least 1
@@ -1886,7 +1887,7 @@ name), and the last two are printed as a warning at start.
 | `[unex] listen` | Loopback address behind the HTTPS reverse proxy (`127.0.0.1` only); `--listen`. | `127.0.0.1:7082` |
 | `[unex] public_origin` | Browser origin; `--public-origin`. Required beyond loopback; on loopback it is `http://<listen>` (`https` with `[unex.tls]`). | `http://<listen>` on loopback, else none |
 | `[unex] station_token` | The Stations' channel bearer credential. Required beyond loopback; on loopback the gateway makes `station-token` in its state directory, owner-only, and a Station of the same user on the host reads it. | None |
-| `[unex] proxy_secret` | Secret the reverse proxy sends in `X-AI6-Proxy-Secret`; required with a proxy identity header, at least 32 characters. | None |
+| `[unex] proxy_secret` | Secret the reverse proxy sends in `X-AI6-Proxy-Secret`; required with a proxy identity header, at least 32 characters. Set, it also makes `client_address_header` count only on a request that carries it, whatever the connection (loopback is every process of the host). | None |
 | `[unex] state_dir` | Where verified provider libraries, and a default Registry, are kept. | The platform's state directory |
 | `[provider] location`, `password`, `poll` | The configuration provider Stations read; its roster is served under `/v1/user/roster` (a directory read-only, SQL editable); `--provider`. | The file's directory |
 | `[registry] location`, `password`, `headquarters_lease` | Shared Registry for issued access-token records; `--registry`. | The provider's database when SQL, else `registry` in `[unex] state_dir` |
