@@ -1073,7 +1073,7 @@ and a connect need Moneypenny served. `AssistantConfig::own_agent_limits` carrie
 read when a socket opens from the config the gateway already holds.
 
 - `POST /v1/user/assistant/agent-links` (sign-in bearer, `assistant.own_agent` on `config:assistant`):
-  `{code, expires_at, gateway_peer_id}`, `Cache-Control: no-store`. The code (24 random bytes, base64url) is
+  `{code, expires_at, gateway_peer_id}`, `Cache-Control: no-store`. The code (32 random bytes, base64url) is
   kept in the Registry (`put_agent_link_code`) only as its SHA-256, once, for `code_ttl`; a person has one at a
   time. `409` naming `links_per_person`. Audited `moneypenny.own_agent.code_created` before the code exists.
 - `GET /v1/user/assistant/agent-links[?person_id=ID|all=true]`: a signed-in person's own links (no action
@@ -1694,7 +1694,9 @@ sign-in (`resume`), `GET /v1/user/passkeys`, `POST .../begin` (`{options}`), `PO
 audited `passkey.registered` first), `PATCH`/`DELETE .../{id}` (`DELETE` audited `passkey.removed` first; another
 person's id is `404`). `ai6::wire::login` holds the bodies (`PasskeyChallenge`, `PasskeyBegun`, `PasskeyFinish`,
 `PasskeyLabel`, `PasskeyList`, `PasskeyView`; `LoginRequest::challenge`). `[unex.passkey]` (`ai6::UnexPasskey`) with
-`enabled = false` loads nothing; enabled without a usable `factor_key` stops the start.
+`enabled = false` loads nothing; enabled without a usable `factor_key` stops the start. A provider of
+`authenticators` or a `page_authenticator` that refuses its stored configuration is left out instead, and
+listed in `degraded` as `access-provider`.
 
 ### Certificate pins (`account_pins.rs`)
 

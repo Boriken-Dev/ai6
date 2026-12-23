@@ -8308,7 +8308,7 @@ provider's `comment` is false when the credential cannot write: GitHub from a cl
 GitLab from `/personal_access_tokens/self` scopes without `api`, Jira from `mypermissions`
 `ADD_COMMENTS`; an answer a provider cannot get counts as able) and
 `sessions` (Runs held, none progressing), `config-record` (a stored record the Station started
-without, named `<family> <key>`), `config` (a revision refused whole; the Station keeps the one it runs),
+without, named `<family> <key>`), `access-provider` (a gateway's: a sign-in provider that refuses a value the `unex` record holds, left out), `config` (a revision refused whole; the Station keeps the one it runs),
 `bootstrap` (a table or field of `ai6.cfg` this release does not declare, left out), `charge` (a charge this Station runs whose turns failed `failing_after` times in a row, named by its scope; an acknowledgement or a good turn clears it), `claim` (a
 brief whose claim the Registry failed with an error: journaled with the error, and not tried again
 for `[scheduler] claim_backoff` seconds, doubled for each failure in a row up to `claim_backoff_max` (60; a claim that failed because the

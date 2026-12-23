@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The libraries AI6 shares with its family moved together: guatiao 2e2de028 (8ecfa2c2 for Outer Office's Dart packages, whose value and wire formats are the same), coqui-access df8187e, coqui-acp 0aff57a, coqui-db 02411b6, coqui-aos 7ebc733, agentic-host 515dd85, bohio 2de7a4d, cabuya 3e87929, agentic-peer 28daf57 and coqui-a2a 2262e20. Provider libraries are rebuilt together with AI6, since guatiao's allocator table grew. Stored records, account files and keys read and are written as before.
+- Outer Office's settings forms are drawn in the app's own theme whole (its buttons, fields and text), not only its colours.
+- A one-time code that links an agent of a person's own is 43 characters, not 32.
 - An Agent whose account reports no use is no longer placed ahead of every Agent of the same `priority` that reports some: it counts as `[accounts] unknown_use_permille` (half used by default), as in a pool. Placement orders Agents through `coqui-acp-pool` (priority, then the most quota left, then the longest wait, then the codename); `OperationPolicy::unknown_use_permille` carries the figure.
 - A gateway whose `unex` record holds a value that a sign-in provider refuses (`authenticators` or `page_authenticator`) starts without that provider, says so in its journal and in its `degraded` list (`access-provider`), and every other way in works; it used to stop. Nothing signs in through the provider left out. A provider that is not loaded, or an accounts file that cannot be read, still stops the start.
 - `coqui_access_proxy` refuses a `trusted` entry that is every address (`0.0.0.0/0`, `::/0`), as it refused `any`, and a header name no header has; a forwarded chain is refused when any certificate of it does not parse or it holds more than eight. `certificate_encoding` also takes `auto`.

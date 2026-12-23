@@ -28,7 +28,7 @@ Each provider takes a JSON object; every key is optional.
 | `coqui_access_key` | `source`, `prefix` (default `ck_`), `key_hash` (`{ "algorithm": "sha256" }`, or `"argon2id"` with its costs beside it), `max_keys`, `record_limits` |
 | `coqui_access_mtls` | `source`, `waiting`, `max_records`, `waiting_per_source`, `waiting_total`, `waiting_rerecord_secs`, `trust` (`pinned`, `ca`, `pinned-or-ca`), `ca_file`, `subject`, `san`, `ip_in_dns`, `account`, `max_chain`, `record_limits` |
 | `coqui_access_ldap` | `url`, `start_tls`, `ca_file`, `base`, `bind`, `bind_password`, `user_filter`, `name_attribute`, `group_attribute`, `group_filter`, `group_base`, `nested_groups`, `timeout_seconds`, `cache` |
-| `coqui_access_proxy` | `trusted`, `user_header`, `certificate_header`, `certificate_encoding` (`pem-url`, `der-base64`, `xfcc`), `subject_header`, `account`, `max_certificate_bytes` |
+| `coqui_access_proxy` | `trusted`, `user_header`, `certificate_header`, `certificate_encoding` (`pem-url`, `der-base64`, `xfcc`, `auto`), `subject_header`, `account`, `max_certificate_bytes` |
 | `coqui_access_totp` | built into the gateway, over the Registry; `issuer`, `algorithm`, `digits`, `period`, `skew`, `recovery_codes`, `enrol_seconds`, `max_records`, `lockout_after`, `lockout_seconds`, `lockout_longest_seconds` ([a second step](#a-second-step)) |
 | `coqui_roles` | `scope_kinds`, `roles`, `rules`, `limits` |
 
@@ -705,6 +705,17 @@ worth:
 page_authenticator = "coqui_access_mtls"
 page_authenticator_config = { trust = "ca", ca_file = "people-ca.pem", account = [{ field = "san.email", by = "email" }] }
 ```
+
+`trusted` names addresses and networks; `any` and a network of every address (`0.0.0.0/0`, `::/0`)
+are refused. When the `unex` record holds a value a sign-in provider refuses, the gateway starts
+without that provider, in `authenticators` and in `page_authenticator` alike: nobody signs in
+through it, the journal and the gateway's `degraded` list (`access-provider`) say why, and the
+record can be changed through every other way in.
+
+When it was the only way in, nobody can sign in to change the record, and it is corrected on the
+gateway's host. In a configuration directory, edit `unex.toml`. In a database, correct the
+`definition` (JSON) of the one row of `ai6_config_unex` with an empty `scope` and the key `settings`,
+with the database's own client. Then restart the gateway: its journal no longer names the provider.
 
 Neither provider has a default `account` pick: with none, a certificate is answered by its claims (`by = "claims"`) for a matcher to tie to a directory account, so name the pick as above to keep a certificate naming its account directly.
 
