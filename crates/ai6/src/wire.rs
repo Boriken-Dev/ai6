@@ -375,6 +375,12 @@ pub struct BoardStation {
     /// who reads the Station sees it.
     #[serde(default)]
     pub degraded: Vec<Degradation>,
+    /// For each Operation the person may read that has a checkout and no repository address,
+    /// why its branches cannot be checked and the checkout's `origin` to confirm as the
+    /// `repository` (redacted; shown, never used). Empty when every one has an address.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[map(default)]
+    pub repository_notes: BTreeMap<String, String>,
     /// The Missions waiting in the Station's own queue, to start or to be resumed, of the
     /// Operations this user may read.
     #[serde(default)]

@@ -72,6 +72,7 @@ pub fn check_station(
         }
     }
     check_harness_installations(&mut check, snapshot, &loaded);
+    check_repositories(&mut check, snapshot);
     let secrets_dir = located.secrets_dir().ok();
     let catalog = (snapshot.settings.loadouts != LoadoutCatalog::default())
         .then_some(&snapshot.settings.loadouts);
@@ -96,6 +97,22 @@ pub fn check_station(
         Err(error) => check.errors.push(error),
     }
     check
+}
+
+/// A notice for each Operation with a checkout path and no `repository` address: its branches
+/// cannot be checked. A Source's repository page counts as an address, which only a running
+/// Station can read, so an Operation with Sources is left to it. The checkout's `origin` is shown
+/// as a suggestion to confirm, never used.
+fn check_repositories(check: &mut PolicyCheck, snapshot: &ConfigSnapshot) {
+    for operation in snapshot.roster.operations() {
+        let known = !operation.sources.is_empty();
+        if let Some(note) = crate::station::source_reads::RepositoryNote::of(operation, known) {
+            check.notices.push(
+                SettingsNotice::fallback(NoticeKind::Unavailable, "repository")
+                    .detail(note.message),
+            );
+        }
+    }
 }
 
 /// Judges the rule that M and every Station always have a charge: an error for each of `m` and

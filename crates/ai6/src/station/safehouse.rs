@@ -392,6 +392,7 @@ mod tests {
             checkpoint: None,
             trial: None,
             clone: None,
+            repository: None,
             allow_rewritten_base: false,
         }
     }

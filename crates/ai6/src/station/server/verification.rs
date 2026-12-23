@@ -481,14 +481,20 @@ pub(super) fn probe_all(
     let mission_id = mission.mission_id.as_str();
     let limits = state.station.limits().probes.clone();
     let work = works_here(state, mission_id);
-    // The directory `git` reads a remote from: the Mission's own, else its Operation's checkout.
-    let repo = work.clone().or_else(|| {
-        let operation = state
+    // Where a remote is read: the address the Mission's Operation's record names, never one a
+    // checkout names, since a Run can write a checkout's configuration.
+    let address = match mission.operation_id.as_deref() {
+        None => Err("the Mission has no Operation".to_owned()),
+        Some(id) => state
             .roster
-            .operation(mission.operation_id.as_deref()?)
-            .ok()?;
-        operation.path.clone().filter(|path| path.is_dir())
-    });
+            .operation(id)
+            .map_err(|_| format!("there is no Operation {id}"))
+            .and_then(|operation| {
+                crate::station::source_reads::operation_address(operation, &|provider, settings| {
+                    build_source(&state.plugins, provider, settings)
+                })
+            }),
+    };
     let own_branch = mission
         .safe_house
         .as_ref()
@@ -501,7 +507,7 @@ pub(super) fn probe_all(
                 state,
                 mission,
                 deliverable,
-                (repo.as_deref(), work.as_deref(), own_branch.as_deref()),
+                (address.as_ref(), work.as_deref(), own_branch.as_deref()),
                 &limits,
             );
             let at = state.clock.now() as f64;
@@ -532,7 +538,11 @@ fn probe_one(
     state: &DaemonState,
     mission: &Mission,
     deliverable: &Deliverable,
-    (repo, work, own_branch): (Option<&Path>, Option<&Path>, Option<&str>),
+    (address, work, own_branch): (
+        Result<&crate::directorates::m::repository::Address, &String>,
+        Option<&Path>,
+        Option<&str>,
+    ),
     limits: &crate::station::limits::ProbeLimits,
 ) -> (ProbeResult, String) {
     let unprobed = |why: &str| (ProbeResult::Unprobed, why.to_owned());
@@ -540,24 +550,26 @@ fn probe_one(
     let git_wait = limits.git_timeout.0;
     match deliverable.kind {
         DeliverableKind::Branch => {
-            let Some(repo) = repo else {
-                return unprobed("the work is not on this Station's disk");
+            let address = match address {
+                Ok(address) => address,
+                Err(why) => return unprobed(why),
             };
             match target.or(own_branch) {
-                Some(name) => probes::branch(repo, name, git_wait),
+                Some(name) => probes::branch(address, name, git_wait),
                 None => unprobed("no branch is named and the Mission has none"),
             }
         }
         DeliverableKind::CommitOn => {
-            let Some(repo) = repo else {
-                return unprobed("the work is not on this Station's disk");
+            let address = match address {
+                Ok(address) => address,
+                Err(why) => return unprobed(why),
             };
             let (branch, commit) = target
                 .and_then(|target| target.split_once('@'))
                 .map_or((target.unwrap_or_default(), None), |(branch, commit)| {
                     (branch, Some(commit))
                 });
-            probes::commit_on(repo, work, (branch, commit), git_wait)
+            probes::commit_on(address, work, (branch, commit), git_wait)
         }
         DeliverableKind::File => {
             let Some(work) = work else {
@@ -1018,6 +1030,7 @@ mod tests {
         git(&work, &["add", "."]);
         git(&work, &["commit", "-m", "one"]);
         git(&work, &["push", "origin", "main"]);
+        crate::station::source_reads::on_disk::stands_at(&work, &bare);
     }
 
     fn latest(state: &DaemonState, mission_id: &str) -> crate::RunRecord {
@@ -1423,8 +1436,10 @@ mod by_default {
     const AGENTS: &str = "[role.plain]\npurpose = \"Writes\"\npolicy = \"Write it.\"\n\
          [role.shipper]\npurpose = \"Ships\"\npolicy = \"Ship it.\"\n\
          deliverables = [\"file:out.txt\"]\n\
+         [role.brancher]\npurpose = \"Pushes\"\npolicy = \"Push it.\"\n\
+         deliverables = [\"branch:topic\"]\n\
          [agent.007]\nhandler = \"mock-verdict\"\nmodel = \"clear\"\n\
-         roles = [\"plain\", \"shipper\"]\nclearance = \"field\"\n\
+         roles = [\"plain\", \"shipper\", \"brancher\"]\nclearance = \"field\"\n\
          [agent.chief]\nhandler = \"mock-recorder\"\nclearance = \"00\"\n\
          [agent.ghost]\nhandler = \"no-such-handler\"\nclearance = \"00\"\n";
 
@@ -1500,6 +1515,7 @@ mod by_default {
         git(&work, &["add", "."]);
         git(&work, &["commit", "-m", "one"]);
         git(&work, &["push", "origin", "main"]);
+        crate::station::source_reads::on_disk::stands_at(&work, &bare);
     }
 
     fn latest(state: &DaemonState, mission: &str) -> RunRecord {
@@ -1785,14 +1801,9 @@ mod by_default {
         verifying(&state, &mission).await;
         remote(root.path());
         // The remote no longer answers.
-        git(
+        crate::station::source_reads::on_disk::stands_at(
             &root.path().join("checkout"),
-            &[
-                "remote",
-                "set-url",
-                "origin",
-                root.path().join("gone.git").to_str().unwrap(),
-            ],
+            &root.path().join("gone.git"),
         );
         reported(&state, &mission, "I pushed `some-branch`.").await;
         let record = latest(&state, &mission);
@@ -1822,6 +1833,60 @@ mod by_default {
         operation_desk(&state)
             .decide(&mission, "done", "the work is in the report", None)
             .unwrap();
+        stop(&state);
+    }
+
+    /// An Operation whose record names no repository: its declared branch is held as one nothing
+    /// could read, naming the setting that is missing, and the Mission can still be settled.
+    #[tokio::test]
+    async fn a_branch_of_an_operation_with_no_repository_is_unprobed_saying_what_to_set_and_settles()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), OPERATION_CHARGE, "default");
+        let mission = create(&state, "no-repository", Some("G"), Some("brancher"));
+        verifying(&state, &mission).await;
+        reported(&state, &mission, "Done.").await;
+        super::super::verification::probe_and_record(&state, &mission).unwrap();
+        let found = latest(&state, &mission)
+            .evidence
+            .into_iter()
+            .rfind(|found| found.deliverable.to_string() == "branch:topic")
+            .expect("the branch was looked at");
+        assert_eq!(found.result, ProbeResult::Unprobed);
+        assert!(found.detail.contains("set its `repository`"), "{found:?}");
+        let desk = operation_desk(&state);
+        let held = desk
+            .decide(&mission, "done", "looks fine", None)
+            .unwrap_err();
+        assert!(held.contains("branch:topic"), "{held}");
+        // Nothing can ever read it here: the charge ends the Mission.
+        desk.decide(&mission, "failed", "nothing can read the branch back", None)
+            .unwrap();
+        super::super::verdicts::settle_held(&state);
+        wait_for_state(&state, &mission, MissionState::Failed).await;
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn an_address_set_while_a_mission_is_verified_is_read_at_the_next_decision() {
+        let root = tempfile::tempdir().unwrap();
+        let state = station(root.path(), OPERATION_CHARGE, "default");
+        let mission = create(&state, "address-later", Some("G"), Some("brancher"));
+        verifying(&state, &mission).await;
+        reported(&state, &mission, "Done.").await;
+        let desk = operation_desk(&state);
+        let held = desk
+            .decide(&mission, "done", "looks fine", None)
+            .unwrap_err();
+        assert!(held.contains("branch:topic"), "{held}");
+        // A person gives the Operation its address, where the branch is.
+        remote(root.path());
+        let work = root.path().join("checkout");
+        git(&work, &["push", "origin", "main:refs/heads/topic"]);
+        desk.decide(&mission, "done", "the branch is there", None)
+            .unwrap();
+        super::super::verdicts::settle_held(&state);
+        wait_for_state(&state, &mission, MissionState::Done).await;
         stop(&state);
     }
 

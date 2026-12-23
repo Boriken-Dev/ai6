@@ -15,6 +15,9 @@ pub(super) const DETACHED_ACTION: &str = "safe-house.detached";
 /// kept one could not be re-attached.
 pub(super) const ROLLED_OVER_ACTION: &str = "safe-house.rolled-over";
 
+/// The timeline action of a Run whose work is not checkpointed, since no address is known.
+pub(super) const UNSAVED_ACTION: &str = "safe-house.not-checkpointed";
+
 /// What `safe_house` tells about the working area a Run starts in.
 pub(super) fn notes_of(safe_house: Option<&SafeHouse>) -> WorkspaceNotes {
     WorkspaceNotes::new(safe_house.is_some_and(SafeHouse::is_detached))
@@ -72,6 +75,26 @@ pub(super) fn tell(state: &DaemonState, mission: &Mission, notes: &WorkspaceNote
         if let Err(error) = state.intake.record_event(&event) {
             tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
         }
+    }
+}
+
+/// Records on the Mission's timeline that its work is not saved while it runs, and `why`.
+pub(super) fn tell_unsaved(state: &DaemonState, operation: &str, mission_id: &str, why: String) {
+    tracing::warn!("Mission {mission_id:?} is not checkpointed: {why}");
+    // A timeline refuses an event whose text is past its bound.
+    let why =
+        crate::directorates::m::review::one_line(&why, state.intake.limits().timeline.text_bytes);
+    let event = TimelineEvent::new(
+        "mission",
+        UNSAVED_ACTION,
+        operation,
+        state.clock.now() as f64,
+    )
+    .station(state.station_id.clone())
+    .mission(mission_id)
+    .detail(TimelineDetailKey::Reason, why);
+    if let Err(error) = state.intake.record_event(&event) {
+        tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
     }
 }
 
@@ -144,6 +167,7 @@ mod tests {
             checkpoint: None,
             trial: None,
             clone: None,
+            repository: None,
             allow_rewritten_base: false,
         };
         SafeHouse::open(&Source { detached }, &spec).unwrap()

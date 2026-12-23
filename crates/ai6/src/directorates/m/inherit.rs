@@ -11,12 +11,13 @@ use std::collections::BTreeMap;
 use guatiao::{Map, TryAsMut};
 
 /// Keys an Operation never takes from an ancestor, dotted for a key inside a table: they name
-/// a checkout or create work (`sources`, `sleepers`), place the Operation in the tree, or cap or lock its own
+/// a checkout or its repository (`path`, `repository`) or create work (`sources`, `sleepers`), place the Operation in the tree, or cap or lock its own
 /// subtree (`subtree`, `locked`).
-pub const NOT_INHERITED: [&str; 12] = [
+pub const NOT_INHERITED: [&str; 13] = [
     "name",
     "description",
     "path",
+    "repository",
     "theater",
     "config",
     "workspace.source",

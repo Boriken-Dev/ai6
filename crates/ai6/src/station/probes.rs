@@ -10,6 +10,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use crate::directorates::m::repository::{Address, redact, suggestion_of};
 use crate::directorates::registry::approvals::{ApprovalStatus, Decision};
 use crate::directorates::registry::runs::ProbeResult;
 
@@ -58,12 +59,50 @@ fn drain<R: std::io::Read + Send + 'static>(stream: Option<R>) -> std::thread::J
     })
 }
 
+/// Runs `git args` in a private empty directory that is no repository and that `git` may not
+/// leave, so no checkout's own configuration, hooks or remotes are read: the Station's own global
+/// configuration and credentials still apply. Only the address's protocols are allowed, and it
+/// never prompts for a credential. It is killed at `timeout`.
+fn git_outside(args: &[&str], local: bool, timeout: Duration) -> Result<GitRun, String> {
+    let scratch = tempfile::tempdir().map_err(|error| format!("no scratch directory: {error}"))?;
+    run_in(scratch.path(), args, local, timeout)
+}
+
+/// [`git_outside`] in `dir`, a directory of ours that is no checkout.
+fn run_in(dir: &Path, args: &[&str], local: bool, timeout: Duration) -> Result<GitRun, String> {
+    let mut command = Command::new("git");
+    command
+        .current_dir(dir)
+        .args(args)
+        // Git looks no higher than below a ceiling, and a ceiling that is the directory it starts
+        // in stops nothing: the one above is named, so a repository planted there is not found.
+        .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap_or(dir))
+        .env(
+            "GIT_ALLOW_PROTOCOL",
+            if local { "file:https:ssh" } else { "https:ssh" },
+        );
+    for variable in [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_NAMESPACE",
+    ] {
+        command.env_remove(variable);
+    }
+    spawn_and_wait(command, timeout)
+}
+
 /// Runs `git -C dir args`, killing it at `timeout`. It never prompts for a credential.
 fn git(dir: &Path, args: &[&str], timeout: Duration) -> Result<GitRun, String> {
-    let mut child = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
+    let mut command = Command::new("git");
+    command.arg("-C").arg(dir).args(args);
+    spawn_and_wait(command, timeout)
+}
+
+fn spawn_and_wait(mut command: Command, timeout: Duration) -> Result<GitRun, String> {
+    let mut child = command
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -96,39 +135,58 @@ fn first_line(text: &str) -> &str {
     text.lines().next().unwrap_or_default().trim()
 }
 
-/// `text` with the user name and password of any address in it taken out, so that what a remote
-/// said of a failure never carries a credential.
-pub(crate) fn redact(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(at) = rest.find("://") {
-        let (head, tail) = rest.split_at(at + 3);
-        out.push_str(head);
-        let end = tail
-            .find(|c: char| c.is_whitespace() || c == '\'' || c == '"')
-            .unwrap_or(tail.len());
-        let authority_end = tail[..end].find('/').unwrap_or(end);
-        // The user information ends at the last `@` before the path.
-        let skip = tail[..authority_end].rfind('@').map_or(0, |at| at + 1);
-        rest = &tail[skip..];
+/// The `origin` address a checkout's own configuration names, redacted, for a person to confirm as
+/// the Operation's `repository`. It is shown and never used: a Run can write that file. Nothing
+/// is run; only the file is read.
+pub(crate) fn suggested_origin(checkout: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(checkout.join(".git").join("config"))
+        .ok()?
+        .take(256 * 1024)
+        .read_to_string(&mut text)
+        .ok()?;
+    let mut in_origin = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_origin = line.replace(' ', "") == "[remote\"origin\"]";
+        } else if in_origin {
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            if key.trim() == "url"
+                && !value.is_empty()
+                && value.len() <= 300
+                && !value.chars().any(char::is_control)
+            {
+                return Some(suggestion_of(value));
+            }
+        }
     }
-    out.push_str(rest);
-    out
+    None
 }
 
-/// What `origin` of the repository at `repo` lists for `refs`: each ref's object ID and full
-/// name, only the names asked for exactly. Empty when the remote answered and has none of them.
+/// What the remote at `address` lists for `refs`, read outside any checkout: each ref's object ID
+/// and full name, only the names asked for exactly. Empty when the remote answered and has none
+/// of them.
 pub(crate) fn remote_refs(
-    repo: &Path,
+    address: &Address,
     refs: &[String],
     timeout: Duration,
 ) -> Result<Vec<(String, String)>, String> {
     if let Some(bad) = refs.iter().find(|name| !is_ref_name(name)) {
         return Err(format!("{bad:?} is not a ref name"));
     }
-    let mut args = vec!["ls-remote", "origin"];
-    args.extend(refs.iter().map(String::as_str));
-    let run = git(repo, &args, timeout)?;
+    let mut args = vec!["ls-remote", "--", address.as_str()];
+    // An annotated tag names a tag object, and the commit it stands for is listed only when asked.
+    let peeled: Vec<String> = refs
+        .iter()
+        .filter(|name| name.starts_with("refs/tags/"))
+        .map(|name| format!("{name}^{{}}"))
+        .collect();
+    args.extend(refs.iter().chain(&peeled).map(String::as_str));
+    let run = git_outside(&args, address.is_local(), timeout)?;
     if run.code != Some(0) {
         return Err(redact(&format!("git ls-remote: {}", first_line(&run.err))));
     }
@@ -148,14 +206,18 @@ pub(crate) fn remote_refs(
         .collect())
 }
 
-/// The commit `branch` points to on `origin` of the repository at `repo`: `Ok(None)` when the
+/// The commit `branch` points to on the remote at `address`: `Ok(None)` when the
 /// remote has no such branch.
-fn remote_tip(repo: &Path, branch: &str, timeout: Duration) -> Result<Option<String>, String> {
+fn remote_tip(
+    address: &Address,
+    branch: &str,
+    timeout: Duration,
+) -> Result<Option<String>, String> {
     if !is_ref_name(branch) {
         return Err(format!("{branch:?} is not a branch name"));
     }
     let reference = format!("refs/heads/{branch}");
-    let found = remote_refs(repo, std::slice::from_ref(&reference), timeout)?;
+    let found = remote_refs(address, std::slice::from_ref(&reference), timeout)?;
     Ok(found
         .into_iter()
         .find(|(_, name)| *name == reference)
@@ -163,8 +225,8 @@ fn remote_tip(repo: &Path, branch: &str, timeout: Duration) -> Result<Option<Str
 }
 
 /// A branch on the remote.
-pub(crate) fn branch(repo: &Path, branch: &str, timeout: Duration) -> Found {
-    match remote_tip(repo, branch, timeout) {
+pub(crate) fn branch(address: &Address, branch: &str, timeout: Duration) -> Found {
+    match remote_tip(address, branch, timeout) {
         Ok(Some(tip)) => (
             ProbeResult::Found,
             format!("branch {branch} is on the remote at {}", short(&tip)),
@@ -182,14 +244,14 @@ fn short(commit: &str) -> &str {
 }
 
 /// A commit on a branch of the remote: `commit` itself, or when none is named the one the
-/// working directory `work` is at. The branch's objects are fetched to read its history.
+/// working directory `work` is at. The branch's history is fetched to read it, outside any checkout.
 pub(crate) fn commit_on(
-    repo: &Path,
+    address: &Address,
     work: Option<&Path>,
     (branch, commit): (&str, Option<&str>),
     timeout: Duration,
 ) -> Found {
-    let tip = match remote_tip(repo, branch, timeout) {
+    let tip = match remote_tip(address, branch, timeout) {
         Ok(Some(tip)) => tip,
         Ok(None) => {
             return (
@@ -229,25 +291,57 @@ pub(crate) fn commit_on(
         );
     }
     let reference = format!("refs/heads/{branch}");
-    match git(
-        repo,
-        &["fetch", "--quiet", "--no-tags", "origin", &reference],
-        timeout,
-    ) {
-        Ok(run) if run.code == Some(0) => {}
-        Ok(run) => {
+    // The history is fetched into an empty repository of ours, never into the checkout, so the
+    // checkout's own configuration decides nothing about where or how it is read.
+    let scratch = match tempfile::tempdir() {
+        Ok(scratch) => scratch,
+        Err(error) => {
             return (
                 ProbeResult::Failed,
-                format!("git fetch: {}", first_line(&run.err)),
+                format!("no scratch directory: {error}"),
             );
         }
-        Err(error) => return (ProbeResult::Failed, error),
+    };
+    let dir = scratch.path();
+    let local = address.is_local();
+    let step = |args: &[&str]| run_in(dir, args, local, timeout);
+    let failed = |what: &str, run: &GitRun| {
+        (
+            ProbeResult::Failed,
+            redact(&format!("git {what}: {}", first_line(&run.err))),
+        )
+    };
+    match step(&["init", "--quiet", "--bare"]) {
+        Ok(run) if run.code == Some(0) => {}
+        Ok(run) => return failed("init", &run),
+        Err(error) => return (ProbeResult::Failed, redact(&error)),
     }
-    match git(
-        repo,
-        &["merge-base", "--is-ancestor", &commit, "FETCH_HEAD"],
-        timeout,
-    ) {
+    match step(&[
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--filter=blob:none",
+        "--",
+        address.as_str(),
+        &reference,
+    ]) {
+        Ok(run) if run.code == Some(0) => {}
+        Ok(run) => return failed("fetch", &run),
+        Err(error) => return (ProbeResult::Failed, redact(&error)),
+    }
+    // A commit the branch's history does not hold was not fetched either.
+    let held = format!("{commit}^{{commit}}");
+    match step(&["cat-file", "-e", &held]) {
+        Ok(run) if run.code == Some(0) => {}
+        Ok(_) => {
+            return (
+                ProbeResult::Missing,
+                format!("{} is not in the history of {branch}", short(&commit)),
+            );
+        }
+        Err(error) => return (ProbeResult::Failed, redact(&error)),
+    }
+    match step(&["merge-base", "--is-ancestor", &commit, "FETCH_HEAD"]) {
         Ok(run) if run.code == Some(0) => (
             ProbeResult::Found,
             format!("{} is in the history of {branch}", short(&commit)),
@@ -256,11 +350,8 @@ pub(crate) fn commit_on(
             ProbeResult::Missing,
             format!("{} is not in the history of {branch}", short(&commit)),
         ),
-        Ok(run) => (
-            ProbeResult::Failed,
-            format!("git merge-base: {}", first_line(&run.err)),
-        ),
-        Err(error) => (ProbeResult::Failed, error),
+        Ok(run) => failed("merge-base", &run),
+        Err(error) => (ProbeResult::Failed, redact(&error)),
     }
 }
 
@@ -398,29 +489,49 @@ mod tests {
     const WAIT: Duration = Duration::from_secs(20);
 
     #[test]
-    fn what_a_remote_says_of_a_failure_holds_no_user_or_password() {
-        for (said, kept) in [
+    fn the_suggestion_is_read_from_the_checkouts_file_and_carries_no_credential() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(suggested_origin(dir.path()), None);
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        std::fs::write(
+            dir.path().join(".git").join("config"),
+            "[core]\n\turl = https://wrong.example.invalid/x\n\
+             [remote \"upstream\"]\n\turl = https://other.example.invalid/x\n\
+             [remote \"origin\"]\n\turl = https://ci:s3cret@git.example.invalid/team/repo\n",
+        )
+        .unwrap();
+        assert_eq!(
+            suggested_origin(dir.path()).as_deref(),
+            Some("https://git.example.invalid/team/repo")
+        );
+        for (written, shown) in [
             (
-                "fatal: unable to access 'https://user:s3cret@host.example/x.git/': nope",
-                "'https://host.example/x.git/': nope",
+                "git@git.example.invalid:team/repo.git",
+                "ssh://git@git.example.invalid/team/repo.git",
             ),
             (
-                "fatal: https://token@host/x and ssh://git:pw@h:22/y",
-                "https://host/x and ssh://h:22/y",
+                "ssh://git:s3cret@git.example.invalid/team/repo",
+                "ssh://git@git.example.invalid/team/repo",
             ),
             (
-                "no address here, user@host stays",
-                "no address here, user@host stays",
+                "ssh://git@git.example.invalid/team/repo",
+                "ssh://git@git.example.invalid/team/repo",
             ),
-            ("https://host/path@kept", "https://host/path@kept"),
         ] {
-            let redacted = redact(said);
-            assert!(
-                !redacted.contains("s3cret") && !redacted.contains("pw@"),
-                "{redacted}"
-            );
-            assert!(redacted.contains(kept), "{redacted}");
+            assert_eq!(suggestion_of(written), shown);
+            assert!(Address::parse_setting(&suggestion_of(written)).is_ok());
         }
+    }
+
+    #[test]
+    fn a_repository_above_the_directory_git_runs_in_is_not_read() {
+        let above = tempfile::tempdir().unwrap();
+        run(above.path(), &["init"]);
+        run(above.path(), &["config", "planted.key", "yes"]);
+        let below = above.path().join("scratch");
+        std::fs::create_dir(&below).unwrap();
+        let read = run_in(&below, &["config", "--get", "planted.key"], false, WAIT).unwrap();
+        assert_eq!((read.code, read.out.trim()), (Some(1), ""));
     }
 
     fn run(dir: &Path, args: &[&str]) {
@@ -460,44 +571,139 @@ mod tests {
         (root, work, head.trim().to_owned())
     }
 
+    /// The remote of [`repository`], as an Operation's record would name it.
+    fn remote(root: &tempfile::TempDir) -> Address {
+        Address::local(&root.path().join("origin.git"))
+    }
+
+    /// What a Run that works in the checkout can write to its configuration: another `origin`,
+    /// a command for `ssh`, a credential helper, a rewrite of the real address and a protocol
+    /// ban. Each would change what a read through the checkout finds, or run a command.
+    fn plant(root: &tempfile::TempDir, work: &Path) -> PathBuf {
+        let marker = root.path().join("ran");
+        let command = format!("touch {}", marker.to_string_lossy().replace('\\', "/"));
+        run(
+            work,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.invalid/other.git",
+            ],
+        );
+        run(work, &["config", "core.sshCommand", &command]);
+        run(
+            work,
+            &["config", "credential.helper", &format!("!{command}")],
+        );
+        let real = remote(root).as_str().to_owned();
+        run(
+            work,
+            &["config", "url.https://example.invalid/.insteadOf", &real],
+        );
+        run(work, &["config", "protocol.file.allow", "never"]);
+        marker
+    }
+
     #[test]
     fn a_branch_on_the_remote_is_found_and_one_that_is_not_is_missing_by_name() {
-        let (_root, work, _) = repository();
-        let (found, detail) = branch(&work, "feature", WAIT);
+        let (root, _work, _) = repository();
+        let at = remote(&root);
+        let (found, detail) = branch(&at, "feature", WAIT);
         assert_eq!(found, ProbeResult::Found, "{detail}");
-        let (missing, detail) = branch(&work, "never-pushed", WAIT);
+        let (missing, detail) = branch(&at, "never-pushed", WAIT);
         assert_eq!(missing, ProbeResult::Missing);
         assert!(detail.contains("never-pushed"), "{detail}");
-        let (bad, _) = branch(&work, "--upload-pack=x", WAIT);
+        let (bad, _) = branch(&at, "--upload-pack=x", WAIT);
         assert_eq!(bad, ProbeResult::Failed);
     }
 
     #[test]
     fn an_unreachable_remote_is_failed_not_missing() {
-        let root = tempfile::tempdir().unwrap();
-        run(root.path(), &["init"]);
-        run(
-            root.path(),
-            &["remote", "add", "origin", "/no/such/place.git"],
-        );
-        let (result, _) = branch(root.path(), "main", WAIT);
+        let gone = Address::local(Path::new("/no/such/place.git"));
+        let (result, _) = branch(&gone, "main", WAIT);
         assert_eq!(result, ProbeResult::Failed);
     }
 
     #[test]
+    fn a_checkouts_own_configuration_changes_nothing_a_probe_reads() {
+        let (root, work, head) = repository();
+        run(&work, &["push", "origin", "main"]);
+        let at = remote(&root);
+        let marker = plant(&root, &work);
+        assert_eq!(branch(&at, "feature", WAIT).0, ProbeResult::Found);
+        assert_eq!(branch(&at, "never-pushed", WAIT).0, ProbeResult::Missing);
+        let (result, detail) = commit_on(&at, Some(&work), ("main", None), WAIT);
+        assert_eq!(result, ProbeResult::Found, "{detail}");
+        let (result, detail) = commit_on(&at, None, ("feature", Some(&head)), WAIT);
+        assert_eq!(
+            result,
+            ProbeResult::Missing,
+            "the fetch went to the address: {detail}"
+        );
+        let listed = remote_refs(&at, &["refs/heads/main".to_owned()], WAIT).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(!marker.exists(), "no command a checkout names ran");
+    }
+
+    /// The probes against a real `https` or `ssh` remote, whose checkout names other places and
+    /// commands: `AI6_TEST_LIVE_GIT` lists addresses with a branch `main`, as the `git` safe house's
+    /// own live test does.
+    #[test]
+    #[ignore = "needs AI6_TEST_LIVE_GIT"]
+    fn nothing_a_checkout_names_is_used_with_a_real_remote() {
+        let addresses = std::env::var("AI6_TEST_LIVE_GIT").expect("AI6_TEST_LIVE_GIT is not set");
+        for address in addresses.split_whitespace() {
+            let root = tempfile::tempdir().unwrap();
+            run(root.path(), &["clone", "--quiet", address, "work"]);
+            let work = root.path().join("work");
+            let marker = root.path().join("ran");
+            let touch = format!("touch '{}'", marker.display());
+            run(
+                &work,
+                &["remote", "set-url", "origin", "https://example.invalid/x"],
+            );
+            run(
+                &work,
+                &["config", "core.sshCommand", &format!("{touch}; ssh")],
+            );
+            run(
+                &work,
+                &["config", "credential.helper", &format!("!{touch};")],
+            );
+            run(
+                &work,
+                &["config", "url.https://example.invalid/.insteadOf", address],
+            );
+            let at = Address::parse(address).unwrap();
+            let (found, detail) = branch(&at, "main", WAIT);
+            assert_eq!(found, ProbeResult::Found, "{address}: {detail}");
+            assert_eq!(
+                branch(&at, "never-pushed", WAIT).0,
+                ProbeResult::Missing,
+                "{address}"
+            );
+            let (found, detail) = commit_on(&at, Some(&work), ("main", None), WAIT);
+            assert_eq!(found, ProbeResult::Found, "{address}: {detail}");
+            assert!(!marker.exists(), "{address}: a planted command ran");
+        }
+    }
+
+    #[test]
     fn a_commit_is_on_a_branch_only_when_its_history_has_it() {
-        let (_root, work, head) = repository();
+        let (root, work, head) = repository();
+        let at = remote(&root);
         // HEAD ("two") was never pushed: it is on no remote branch.
-        let (result, detail) = commit_on(&work, Some(&work), ("main", None), WAIT);
+        let (result, detail) = commit_on(&at, Some(&work), ("main", None), WAIT);
         assert_eq!(result, ProbeResult::Missing, "{detail}");
         run(&work, &["push", "origin", "main"]);
-        let (result, detail) = commit_on(&work, Some(&work), ("main", None), WAIT);
+        let (result, detail) = commit_on(&at, Some(&work), ("main", None), WAIT);
         assert_eq!(result, ProbeResult::Found, "{detail}");
-        let (result, _) = commit_on(&work, None, ("main", Some(&head)), WAIT);
+        let (result, _) = commit_on(&at, None, ("main", Some(&head)), WAIT);
         assert_eq!(result, ProbeResult::Found);
-        let (result, _) = commit_on(&work, None, ("main", None), WAIT);
+        let (result, _) = commit_on(&at, None, ("main", None), WAIT);
         assert_eq!(result, ProbeResult::Unprobed);
-        let (result, _) = commit_on(&work, None, ("gone", Some(&head)), WAIT);
+        let (result, _) = commit_on(&at, None, ("gone", Some(&head)), WAIT);
         assert_eq!(result, ProbeResult::Missing);
     }
 

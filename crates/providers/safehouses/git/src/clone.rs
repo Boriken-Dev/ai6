@@ -643,8 +643,8 @@ impl Worktree {
         if repo.resolve(&tracking).is_ok_and(|pushed| pushed == head) {
             return saved(branch);
         }
-        if let Some(checks) = self.publish_checks() {
-            let exec = |args: &[&str]| repo.run(args, &env);
+        let exec = |args: &[&str]| repo.run(args, &env);
+        if let Some(checks) = self.publish_checks(&exec, &spec.remote, branch) {
             publish_checks(&exec, &spec.remote, branch, &head, branch, &checks)?;
         }
         let target = format!("HEAD:refs/heads/{branch}");
@@ -922,6 +922,7 @@ mod tests {
                 timeout_secs: None,
                 max_bytes: None,
             }),
+            repository: None,
             allow_rewritten_base: false,
         }
     }

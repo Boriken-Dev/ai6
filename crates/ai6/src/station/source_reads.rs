@@ -7,6 +7,7 @@ use std::time::Duration;
 use guatiao::{FromValue, Schema, ToValue};
 use serde::{Deserialize, Serialize};
 
+use crate::directorates::m::repository::Address;
 use crate::directorates::m::roster::Roster;
 use crate::directorates::registry::sources::SourcePoll;
 use crate::directorates::registry::tracker::{
@@ -171,6 +172,173 @@ fn one(tracker: &dyn Tracker, name: &str, item: &str, most: u32) -> SourceReadAn
     }
 }
 
+/// The address of the repository `operation` works on, from its own record: the `https` page its
+/// first repository Source names (`build` makes the provider, which answers from its settings
+/// with no request). Never read from a checkout: a Run can write a checkout's configuration.
+///
+/// # Errors
+///
+/// That the Operation's record names no address, or one that is not read (`https` and `ssh` only).
+pub(crate) fn operation_address(
+    operation: &crate::directorates::m::roster::Operation,
+    build: &SourceBuilder<'_>,
+) -> Result<Address, String> {
+    #[cfg(test)]
+    if let Some(address) = on_disk::address_of(operation) {
+        return Ok(address);
+    }
+    // The record's own `repository` wins over any Source's page.
+    if let Some(address) = &operation.repository {
+        return Address::parse_setting(address);
+    }
+    let web = source_setups(operation, &SourceLimits::default())
+        .into_iter()
+        .flatten()
+        .map(|setup| crate::station::sources::source_facts(build, &setup.provider, &setup.settings))
+        // A project (Jira's) has a site, not a repository.
+        .find_map(|facts| facts.web.filter(|_| facts.project.is_none()));
+    let web = web.ok_or_else(|| {
+        format!(
+            "Operation {} names no repository address: set its `repository`, or give one of its \
+             Sources an https repository page",
+            operation.id
+        )
+    })?;
+    Address::parse(&web)
+}
+
+/// The address a Mission's work is saved to and fetched from, which the Station keeps and the
+/// copy never says: `remote` as an address (a URL or a path) is used as written; a bare remote
+/// name (`origin`), which the copy's own configuration would resolve to whatever a Run wrote
+/// there, is the address the Operation's record names instead ([`operation_address`]).
+///
+/// # Errors
+///
+/// That `remote` is a name and the Operation's record names no address that is read.
+pub(crate) fn checkpoint_address(
+    operation: &crate::directorates::m::roster::Operation,
+    remote: &str,
+    build: &SourceBuilder<'_>,
+) -> Result<String, String> {
+    if is_address(remote) {
+        return Ok(remote.to_owned());
+    }
+    operation_address(operation, build)
+        .map(|address| address.as_str().to_owned())
+        .map_err(|why| {
+            format!(
+                "`checkpoint_remote` is the name {remote:?}, which only the copy resolves: {why}"
+            )
+        })
+}
+
+/// The address to fetch a checkpoint from that was recorded as saved to `recorded`: the
+/// Operation's `checkpoint_remote` when that is what was recorded (a record keeps no password,
+/// which the setting may hold), else as [`checkpoint_address`] reads it, so a name an older build
+/// recorded is the address of the Operation's record.
+///
+/// # Errors
+///
+/// As [`checkpoint_address`].
+pub(crate) fn recorded_address(
+    operation: &crate::directorates::m::roster::Operation,
+    recorded: &str,
+    build: &SourceBuilder<'_>,
+) -> Result<String, String> {
+    match &operation.workspace.checkpoint_remote {
+        Some(set)
+            if is_address(set)
+                && crate::directorates::m::repository::without_secret(set) == recorded =>
+        {
+            Ok(set.clone())
+        }
+        _ => checkpoint_address(operation, recorded, build),
+    }
+}
+
+/// Whether `remote` is an address, a URL or a path, and no bare remote name.
+pub(crate) fn is_address(remote: &str) -> bool {
+    remote.contains(['/', '\\', ':'])
+}
+
+/// Repositories a test stands up on disk, which a record cannot name (`https` and `ssh` only), each
+/// by the checkout path of the Operation it is the remote of.
+#[cfg(test)]
+pub(crate) mod on_disk {
+    use std::collections::BTreeMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    use crate::directorates::m::repository::Address;
+
+    static REMOTES: Mutex<BTreeMap<PathBuf, PathBuf>> = Mutex::new(BTreeMap::new());
+
+    /// The Operation whose checkout is `checkout` has its repository at `remote`.
+    pub(crate) fn stands_at(checkout: &Path, remote: &Path) {
+        REMOTES
+            .lock()
+            .unwrap()
+            .insert(checkout.to_owned(), remote.to_owned());
+    }
+
+    pub(super) fn address_of(
+        operation: &crate::directorates::m::roster::Operation,
+    ) -> Option<Address> {
+        let remotes = REMOTES.lock().unwrap();
+        remotes
+            .get(operation.path.as_deref()?)
+            .map(|path| Address::local(path))
+    }
+}
+
+/// What a person is told of an Operation whose branches cannot be checked: it has a checkout path
+/// and no address to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RepositoryNote {
+    /// That branches cannot be checked, what to set, and the `origin` of the checkout (redacted)
+    /// for a person to confirm. Shown, never used.
+    pub(crate) message: String,
+}
+
+impl RepositoryNote {
+    /// The note for `operation`, or `None` when it has no checkout path or an address is known
+    /// (`address_known`: its `repository`, or a Source's page where the providers are loaded).
+    pub(crate) fn of(
+        operation: &crate::directorates::m::roster::Operation,
+        address_known: bool,
+    ) -> Option<Self> {
+        let path = operation.path.as_deref()?;
+        if address_known || operation.repository.is_some() {
+            return None;
+        }
+        let suggestion = probes::suggested_origin(path);
+        let unsaved = operation
+            .workspace
+            .checkpoint_remote
+            .as_deref()
+            .filter(|remote| !is_address(remote))
+            .map_or(String::new(), |remote| {
+                format!(
+                    ", and running work is not checkpointed (`checkpoint_remote` is the name \
+                     {remote:?}),"
+                )
+            });
+        Some(Self {
+            message: format!(
+                "Operation {} has a checkout and no `repository` address: a branch deliverable \
+                 reads as unprobed and `repo_ref` is refused{unsaved} until one is set{}",
+                operation.id,
+                suggestion
+                    .as_deref()
+                    .map_or(String::new(), |origin| format!(
+                        "; the checkout's origin is {origin}, to confirm and set as `repository` \
+                     (it is not used until then)"
+                    )),
+            ),
+        })
+    }
+}
+
 /// What kind of ref a [`RefCheck`] named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ToValue, FromValue, Schema, Serialize, Deserialize)]
 #[map(rename_all = "snake_case")]
@@ -260,19 +428,21 @@ fn ref_candidates(name: &str) -> Result<Vec<(RefKind, String)>, String> {
     ])
 }
 
-/// Reads one ref of `check.operation`'s configured repository, through the remote that checkout
-/// itself names: the same reading the deliverable probes make of a branch, with the credentials the
-/// Station's `git` already holds. It writes nothing, takes no remote of its own, and says what it
-/// cannot tell as a refusal with the reason, never as `matches: false`.
+/// Reads one ref of `check.operation`'s configured repository at the address `address_of` takes
+/// from the Operation's own record (never from a checkout), with the reading the deliverable probes
+/// make of a branch and the credentials the Station's `git` already holds. It writes nothing, takes
+/// no remote of its own, and says what it cannot tell as a refusal with the reason, never as
+/// `matches: false`.
 ///
 /// # Errors
 ///
-/// Why it cannot answer: no such Operation or checkout, a name that is not a ref, a remote that
+/// Why it cannot answer: no such Operation, an Operation whose record names no address, a name that is not a ref, a remote that
 /// did not answer, no ref of that name, or a name that is both a branch and a tag. The text holds
 /// no credential.
 pub(crate) fn ref_check(
     check: &RefCheck,
     roster: &Roster,
+    address_of: &dyn Fn(&crate::directorates::m::roster::Operation) -> Result<Address, String>,
     (now, wait): (f64, Duration),
 ) -> Result<RefAnswer, String> {
     let operation = roster
@@ -293,18 +463,9 @@ pub(crate) fn ref_check(
         })
         .transpose()?;
     let candidates = ref_candidates(&check.name)?;
-    let repository = operation
-        .path
-        .as_deref()
-        .filter(|path| path.is_dir())
-        .ok_or_else(|| {
-            format!(
-                "Operation {} has no repository checkout on this Station",
-                check.operation
-            )
-        })?;
+    let address = address_of(operation)?;
     let wanted: Vec<String> = candidates.iter().map(|(_, full)| full.clone()).collect();
-    let listed = probes::remote_refs(repository, &wanted, wait)
+    let listed = probes::remote_refs(&address, &wanted, wait)
         .map_err(|error| format!("the repository's remote could not be read: {error}"))?;
     let mut found = Vec::new();
     for (kind, full) in &candidates {

@@ -735,6 +735,10 @@ pub struct Operation {
     pub description: String,
     /// Local checkout path. A remote Operation has no local path.
     pub path: Option<PathBuf>,
+    /// The `https` or `ssh` address of the project's repository, as the Station's probes read it
+    /// (a branch deliverable, `repo_ref`). It wins over a Source's repository page. Never read
+    /// from the checkout, which a Run can write; it holds no password or token, and a user only in an `ssh` address.
+    pub repository: Option<String>,
     /// Remote Theater name, when the Operation is elsewhere.
     pub theater: Option<String>,
     /// The ephemeral Theater template trials use instead of `theater`.
@@ -2341,6 +2345,14 @@ pub(crate) struct OperationDefinition {
     /// work on a Theater.
     #[schema(title = "Checkout path", section = "checkout")]
     path: Option<String>,
+    /// Where the project's repository is read from, such as `https://git.example.com/team/alpha`:
+    /// an `https` or `ssh` address with no password or token, and a plain user only in an `ssh` one (the Station's own credentials
+    /// sign in). The Station checks a branch deliverable and answers a Run's `repo_ref` against
+    /// it, never against what the checkout says. It wins over a Source's repository page; a child
+    /// Operation does not take its parent's, because a child with its own checkout path is
+    /// another repository.
+    #[schema(title = "Repository address", section = "checkout")]
+    repository: Option<String>,
     /// The Theater where the project is, when it is not on the Station.
     #[schema(title = "Theater", section = "checkout", format = "reported:theaters")]
     theater: Option<String>,
@@ -2574,6 +2586,7 @@ impl Default for OperationDefinition {
             parent: None,
             inherit: true,
             path: None,
+            repository: None,
             theater: None,
             trial_theater: None,
             workspace: WorkspaceDefinition::default(),
@@ -2781,6 +2794,7 @@ impl OperationDefinition {
             name: self.name,
             description: self.description,
             path,
+            repository: self.repository,
             theater: self.theater,
             trial_theater: self.trial_theater,
             config,
@@ -3001,6 +3015,10 @@ impl Operation {
             return Err(error(format!(
                 "Operation {id:?}: web_hosts entry {host:?} is not a host name or *.name"
             )));
+        }
+        if let Some(address) = &self.repository {
+            super::repository::Address::parse_setting(address)
+                .map_err(|reason| error(format!("Operation {id:?}: repository: {reason}")))?;
         }
         crate::directorates::section_00::denied::DenyList::parse(&self.web_denied)
             .map_err(|reason| error(format!("Operation {id:?}: web_denied: {reason}")))?;
@@ -5234,6 +5252,41 @@ sources = {{ jira = \"GUA\" }}\n",
                 .any(|f| f.key == "operations.web_denied_missing"),
             "{fact_findings:?}"
         );
+    }
+
+    #[test]
+    fn the_repository_is_an_address_with_no_credential_and_a_child_does_not_take_its_parents() {
+        let roster = read_operations(
+            "[operation.P]\nrepository = \"https://git.example.invalid/team/p\"\n\
+             [operation.C]\nparent = \"P\"\npath = \"/srv/c\"\n\
+             [operation.T]\nparent = \"P\"\n",
+        )
+        .unwrap();
+        let repository = |id: &str| roster.operation(id).unwrap().repository.clone();
+        assert_eq!(
+            repository("P").as_deref(),
+            Some("https://git.example.invalid/team/p")
+        );
+        assert_eq!(repository("C"), None, "a child with its own path");
+        assert_eq!(
+            repository("T"),
+            None,
+            "the tree cannot tell it shares the repository"
+        );
+        for bad in [
+            "https://ci:s3cret@git.example.invalid/team/p",
+            "ssh://git:s3cret@git.example.invalid/team/p",
+            "https://git@git.example.invalid/team/p",
+            "/srv/s3cret",
+        ] {
+            let message =
+                read_operations(&format!("[operation.G]\nrepository = {bad:?}\n")).unwrap_err();
+            assert!(message.contains("repository"), "{message}");
+            assert!(
+                !message.contains("s3cret") && !message.contains("git@"),
+                "{message}"
+            );
+        }
     }
 
     #[test]

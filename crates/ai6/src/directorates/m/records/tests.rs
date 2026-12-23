@@ -74,6 +74,7 @@ fn full_example(record: ConfigRecord) -> Value {
                 "parent": "PARENT",
                 "inherit": false,
                 "path": "/srv/alpha",
+                "repository": "ssh://git@git.example.invalid/team/alpha",
                 "theater": "lab",
                 "workspace": {
                     "provider": "git",

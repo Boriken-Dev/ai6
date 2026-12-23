@@ -141,6 +141,16 @@ pub struct CheckIn {
     #[serde(default, deserialize_with = "read_key")]
     #[map(default)]
     pub operation_names: BTreeMap<String, String>,
+    /// For each Operation with a checkout and no repository address, what a person is told: its
+    /// branches cannot be checked, and the checkout's `origin` (redacted) to confirm. Empty when
+    /// every Operation has one.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "read_key"
+    )]
+    #[map(default, skip_serializing_if = BTreeMap::is_empty)]
+    pub repository_notes: BTreeMap<String, String>,
     /// What the Source providers say of each instance; absent when it did not fit the
     /// check-in's budget.
     #[serde(
@@ -480,6 +490,7 @@ impl CheckIn {
         "runnable_operations",
         "operation_lineage",
         "operation_names",
+        "repository_notes",
         "source_facts",
         "settings",
     ];

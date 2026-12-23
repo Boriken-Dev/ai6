@@ -3432,6 +3432,29 @@ fn persisted_station_id(dir: &Path, fresh: impl FnOnce() -> String) -> String {
     id
 }
 
+/// For each Operation in `served` with a checkout and no repository address (its `repository`,
+/// or a Source's page), why its branches cannot be checked and the checkout's `origin`, redacted.
+fn published_repository_notes(
+    state: &DaemonState,
+    served: &BTreeSet<&str>,
+) -> BTreeMap<String, String> {
+    use crate::station::source_reads::{RepositoryNote, operation_address};
+    use crate::station::sources::build_source;
+    let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+        build_source(&state.plugins, provider, settings)
+    };
+    state
+        .roster
+        .operations()
+        .filter(|operation| served.contains(operation.id.as_str()))
+        .filter_map(|operation| {
+            let known = operation_address(operation, &build).is_ok();
+            let note = RepositoryNote::of(operation, known)?;
+            Some((operation.id.clone(), note.message))
+        })
+        .collect()
+}
+
 /// What the Source providers this Station loaded say of each instance of the Operations in
 /// `served`: the page, the project and the intake labels, which a gateway cannot ask for.
 fn published_source_facts(state: &DaemonState, served: &BTreeSet<&str>) -> crate::PublishedSources {
@@ -3571,6 +3594,7 @@ fn publish_station_check_in(state: &DaemonState) {
         .chain(runnable.iter())
         .map(String::as_str)
         .collect();
+    check_in.common.repository_notes = published_repository_notes(state, &served);
     let sources = published_source_facts(state, &served);
     match serde_json::to_vec(&sources) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
@@ -6094,6 +6118,25 @@ fn open_safe_house(
     let provider = plugins
         .safehouse(&provider_id, None)
         .map_err(|error| error.to_string())?;
+    let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+        crate::station::sources::build_source(plugins, provider, settings)
+    };
+    // A checkpoint an older build recorded names its remote, which the source checkout's own
+    // configuration resolves: it is read at the address of the Operation's record, or refused.
+    let checkpoint = checkpoint
+        .filter(|_| reopen.is_none() && isolate)
+        .map(|mut checkpoint| {
+            checkpoint.remote = crate::station::source_reads::recorded_address(
+                operation,
+                &checkpoint.remote,
+                &build,
+            )?;
+            Ok::<_, String>(checkpoint)
+        })
+        .transpose()?;
+    let repository = crate::station::source_reads::operation_address(operation, &build)
+        .ok()
+        .map(|address| address.as_str().to_owned());
     let spec = SafeHouseSpec {
         operation_id: operation.id.clone(),
         mission_id: name.to_owned(),
@@ -6104,15 +6147,19 @@ fn open_safe_house(
         isolate,
         state_root: root.to_string_lossy().into_owned(),
         // Only a new safe house starts from a checkpoint.
-        checkpoint: checkpoint.filter(|_| reopen.is_none() && isolate),
+        checkpoint,
         reopen,
         trial: None,
         clone: None,
+        repository,
         allow_rewritten_base: operation.workspace.allow_rewritten_base,
     };
     SafeHouse::open(provider.as_ref(), &spec)
         .map(Some)
-        .map_err(|error| error.to_string())
+        .map_err(|error| {
+            let from = spec.checkpoint.as_ref().map_or("", |saved| &saved.remote);
+            crate::directorates::m::repository::said_of(from, &error.to_string())
+        })
 }
 
 fn configure_station_cover(
@@ -16674,6 +16721,7 @@ handler = \"mock-agent\"
             checkpoint: None,
             trial: None,
             clone: None,
+            repository: None,
             allow_rewritten_base: false,
         };
         let house = SafeHouse::open(&MockPlainProvider, &spec).unwrap();

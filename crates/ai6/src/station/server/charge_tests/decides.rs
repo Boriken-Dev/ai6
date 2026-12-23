@@ -203,6 +203,7 @@ fn remote(root: &Path, with_branch: bool) {
     git(&work, &["add", "."]);
     git(&work, &["commit", "-m", "one"]);
     git(&work, &["push", "origin", "main"]);
+    crate::station::source_reads::on_disk::stands_at(&work, &bare);
     if with_branch {
         git(&work, &["branch", "feature-x"]);
         git(&work, &["push", "origin", "feature-x"]);
@@ -362,7 +363,7 @@ async fn a_mission_whose_branch_is_missing_is_redispatched_with_the_reason_and_i
             .collect::<Vec<_>>(),
         // The entry probe, before the remote existed, then the charge's own look.
         [
-            ("branch:feature-x".to_owned(), ProbeResult::Failed),
+            ("branch:feature-x".to_owned(), ProbeResult::Unprobed),
             ("branch:feature-x".to_owned(), ProbeResult::Missing),
         ]
     );

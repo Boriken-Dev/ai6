@@ -1704,6 +1704,10 @@ impl Notes {
     }
 }
 
+/// The Run record of each Mission whose person was told its work is not saved, since no address
+/// is known to save it to.
+static UNSAVED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
 /// Runs whose checkpoint is being saved now, by Run record ID.
 static CHECKPOINTING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
@@ -1750,13 +1754,38 @@ pub(super) fn checkpoint_due(state: &DaemonState) {
                     .checkpointed_at
                     .is_none_or(|at| now - at >= operation.workspace.checkpoint_secs as f64)
             });
+        if !due {
+            continue;
+        }
+        // The address the Station keeps, never a remote name the copy resolves.
+        let build = |provider: &str, settings: &crate::station::sources::SourceSettings| {
+            crate::station::sources::build_source(&state.plugins, provider, settings)
+        };
+        let remote =
+            match crate::station::source_reads::checkpoint_address(operation, &remote, &build) {
+                Ok(address) => address,
+                Err(why) => {
+                    // Asked again at every tick, since the address may be set meanwhile; told once.
+                    let first = UNSAVED.lock().is_ok_and(|mut told| {
+                        told.insert(mission_id.clone(), hold.id.clone()).as_ref() != Some(&hold.id)
+                    });
+                    if first {
+                        super::workspace_notes::tell_unsaved(
+                            state,
+                            &operation.id,
+                            &mission_id,
+                            why,
+                        );
+                    }
+                    continue;
+                }
+            };
         let Ok(cover) = state.roster.cover(&operation.cover) else {
             continue;
         };
-        if !due
-            || !CHECKPOINTING
-                .lock()
-                .is_ok_and(|mut running| running.insert(hold.id.clone()))
+        if !CHECKPOINTING
+            .lock()
+            .is_ok_and(|mut running| running.insert(hold.id.clone()))
         {
             continue;
         }
@@ -1776,6 +1805,10 @@ pub(super) fn checkpoint_due(state: &DaemonState) {
             match house.checkpoint(&spec) {
                 Ok(checkpoint) => save_checkpoint(&state, &hold, checkpoint),
                 Err(error) => {
+                    let error = crate::directorates::m::repository::said_of(
+                        &spec.remote,
+                        &error.to_string(),
+                    );
                     tracing::warn!(%error, "Mission {mission_id:?} checkpoint not saved")
                 }
             }
@@ -1786,7 +1819,9 @@ pub(super) fn checkpoint_due(state: &DaemonState) {
     }
 }
 
-fn save_checkpoint(state: &DaemonState, hold: &RunHold, checkpoint: SafeHouseCheckpoint) {
+fn save_checkpoint(state: &DaemonState, hold: &RunHold, mut checkpoint: SafeHouseCheckpoint) {
+    // The record is read by people and told to the next Run: it holds no password.
+    checkpoint.remote = crate::directorates::m::repository::without_secret(&checkpoint.remote);
     let update = RunUpdate::default().checkpoint(checkpoint, unix_now());
     if let Err(error) = state
         .intake
@@ -2196,7 +2231,7 @@ mod tests {
     async fn a_run_lost_with_its_station_is_tried_again_elsewhere_from_its_checkpoint() {
         let root = tempfile::tempdir().unwrap();
         let registry = root.path().join("registry");
-        let operation = "workspace = { provider = \"mock-safehouse\", settings = { checkpoint_remote = \"origin\", checkpoint_secs = 1 } }\n";
+        let operation = "workspace = { provider = \"mock-safehouse\", settings = { checkpoint_remote = \"https://git.example.invalid/team/g\", checkpoint_secs = 1 } }\n";
         // Each Station posts 007 on its own handler, so the runs get distinct provider IDs.
         let a = station(
             root.path(),
@@ -2248,7 +2283,7 @@ mod tests {
             .unwrap()
             .checkpoint
             .unwrap();
-        assert_eq!(saved.remote, "origin");
+        assert_eq!(saved.remote, "https://git.example.invalid/team/g");
 
         // Station A was also the Theater: nothing can re-attach, so the Run is lost and
         // the brief goes to Station B as a second run.
@@ -2307,6 +2342,128 @@ mod tests {
         assert!(hand_off.contains(&saved.branch), "{hand_off}");
         assert!(hand_off.contains("starts from it"), "{hand_off}");
         assert!(hand_off.ends_with("- blocked"), "{hand_off}");
+        a.stopping.store(true, Ordering::Release);
+        b.stopping.store(true, Ordering::Release);
+    }
+
+    /// Station `id` of an Operation that checkpoints to the name `origin`, whose record names
+    /// `repository` when there is one.
+    fn saving_to_origin(
+        root: &Path,
+        id: &str,
+        registry: &Path,
+        handler: &str,
+        repository: Option<&str>,
+    ) -> DaemonState {
+        let address = repository.map_or(String::new(), |address| {
+            format!("repository = {address:?}\n")
+        });
+        station(
+            root,
+            id,
+            registry,
+            &format!(
+                "{address}workspace = {{ provider = \"mock-safehouse\", settings = {{ \
+                 checkpoint_remote = \"origin\", checkpoint_secs = 1 }} }}\n"
+            ),
+            &format!("[agent.007]\nhandler = \"{handler}\"\n"),
+            None,
+        )
+    }
+
+    const REPOSITORY: &str = "ssh://git@git.example.invalid/team/g";
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn work_with_no_address_to_save_to_is_told_once_and_saved_when_one_is_set() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = root.path().join("registry");
+        let mut a = saving_to_origin(root.path(), "station-a", &registry, "mock-agent", None);
+        let mission_id = submit(
+            a.intake.as_ref(),
+            &format!("unsaved-{}", std::process::id()),
+        );
+        publish_station_check_in(&a);
+        assert!(schedule_intake_once(&a));
+        schedule_queued_once(&a).await;
+        wait_for_state(&a, &mission_id, MissionState::Blocked).await;
+        let run = run_hold(&a, &mission_id).unwrap();
+        for _ in 0..3 {
+            checkpoint_due(&a);
+        }
+        let told: Vec<String> = a
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.action == "safe-house.not-checkpointed")
+            .map(|event| format!("{:?}", event.detail))
+            .collect();
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("set its `repository`"), "{told:?}");
+        let checkpoint = |state: &DaemonState| {
+            let record = state.intake.run(&run.id).unwrap().unwrap();
+            record.checkpoint
+        };
+        assert_eq!(checkpoint(&a), None);
+
+        // A person sets the address: the Run that is on is saved there, with no restart.
+        let named = saving_to_origin(
+            root.path(),
+            "station-a",
+            &registry,
+            "mock-agent",
+            Some(REPOSITORY),
+        );
+        a.roster = named.roster.clone();
+        checkpoint_due(&a);
+        until("the checkpoint", || checkpoint(&a).is_some()).await;
+        assert_eq!(checkpoint(&a).unwrap().remote, REPOSITORY);
+        a.stopping.store(true, Ordering::Release);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_checkpoint_an_older_build_recorded_by_name_is_continued_at_the_operations_address() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = root.path().join("registry");
+        let address = Some(REPOSITORY);
+        let a = saving_to_origin(root.path(), "station-a", &registry, "mock-agent", address);
+        let b = saving_to_origin(
+            root.path(),
+            "station-b",
+            &registry,
+            "mock-recorder",
+            address,
+        );
+        let mission_id = submit(a.intake.as_ref(), &format!("older-{}", std::process::id()));
+        publish_station_check_in(&a);
+        publish_station_check_in(&b);
+        assert!(schedule_intake_once(&a));
+        schedule_queued_once(&a).await;
+        wait_for_state(&a, &mission_id, MissionState::Blocked).await;
+        let run = run_hold(&a, &mission_id).unwrap();
+        let saved = SafeHouseCheckpoint {
+            remote: "origin".to_owned(),
+            branch: "the-branch".to_owned(),
+            commit: "the-commit".to_owned(),
+            base: None,
+        };
+        save_checkpoint(&a, &run, saved.clone());
+        go_dark(&a, &mission_id);
+        publish_station_check_in(&b);
+        assert!(schedule_intake_once(&b));
+        schedule_queued_once(&b).await;
+        wait_for_state(&b, &mission_id, MissionState::Blocked).await;
+        let opened = SAFE_HOUSE_OPENS
+            .lock()
+            .unwrap()
+            .iter()
+            .rfind(|(mission, _)| *mission == mission_id)
+            .and_then(|(_, checkpoint)| checkpoint.clone());
+        let expected = SafeHouseCheckpoint {
+            remote: REPOSITORY.to_owned(),
+            ..saved
+        };
+        assert_eq!(opened, Some(expected));
         a.stopping.store(true, Ordering::Release);
         b.stopping.store(true, Ordering::Release);
     }

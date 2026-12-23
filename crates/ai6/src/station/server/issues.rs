@@ -501,7 +501,7 @@ impl IssueDesk {
     }
 
     /// What a ref of the Run's own Operation's configured repository points at, read by this
-    /// Station through the checkout's own remote. Nothing is written, the Agent names no remote,
+    /// Station at the address its own record names. Nothing is written, the Agent names no remote,
     /// and the Station's git credentials are used here and never shown.
     pub(super) fn repo_ref(&self, caller: &Caller, check: RefCheck) -> Result<RefAnswer, Refusal> {
         if !check.operation.is_empty() && check.operation != caller.operation {
@@ -514,7 +514,17 @@ impl IssueDesk {
             ..check
         };
         let wait = self.state.station.limits().probes.git_timeout.0;
-        crate::station::source_reads::ref_check(&check, &self.state.roster, (self.now(), wait))
+        let address_of = |operation: &crate::directorates::m::roster::Operation| {
+            crate::station::source_reads::operation_address(operation, &|provider, settings| {
+                build_source(&self.state.plugins, provider, settings)
+            })
+        };
+        crate::station::source_reads::ref_check(
+            &check,
+            &self.state.roster,
+            &address_of,
+            (self.now(), wait),
+        )
     }
 
     /// Marks the Run exposed by text read from an issue of `tracker`.
@@ -3519,13 +3529,12 @@ mod tests {
             option.contains("not a branch, tag or pull request name"),
             "{option}"
         );
-        // The Operation's checkout here is no repository: what cannot be read is a refusal.
-        let unread = asked(serde_json::json!({ "ref": "main", "expect": "0123456" })).await;
+        // A malformed expectation is refused before any remote is asked.
+        let odd = asked(serde_json::json!({ "ref": "main", "expect": "not-hex" })).await;
         assert!(
-            unread.contains("refused") && unread.contains("could not be read"),
-            "{unread}"
+            odd.contains("refused") && odd.contains("not an object ID"),
+            "{odd}"
         );
-        assert!(!unread.contains("\"matches\""), "{unread}");
         state.stopping.store(true, Ordering::Release);
     }
 

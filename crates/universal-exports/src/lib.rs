@@ -3780,6 +3780,11 @@ fn board_station(
         settings,
         head_of_station: check_in.head_of_station,
         degraded: check_in.degraded,
+        repository_notes: common
+            .repository_notes
+            .into_iter()
+            .filter(|(operation, _)| operations.contains(operation))
+            .collect(),
         queue: check_in
             .queue
             .into_iter()

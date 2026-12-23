@@ -313,13 +313,10 @@ impl DecisionDesk {
         };
         let mut evidence = record.evidence.clone();
         // What the charge already read back and found for this Run stands; anything else is read
-        // now.
+        // now, also what could not be looked at then: its Operation may have an address since.
         if here
             && owed.iter().any(|(wanted, _)| {
-                !matches!(
-                    latest(&evidence, wanted),
-                    Some((ProbeResult::Found | ProbeResult::Unprobed, true))
-                )
+                !matches!(latest(&evidence, wanted), Some((ProbeResult::Found, true)))
             })
         {
             verification::probe_and_record(&self.state, &record.mission_id)?;

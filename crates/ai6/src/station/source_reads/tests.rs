@@ -335,6 +335,24 @@ struct Repositories {
     roster: Roster,
     head: String,
     bare: std::path::PathBuf,
+    /// Each Operation's remote, as its record would name it.
+    remotes: std::collections::BTreeMap<String, std::path::PathBuf>,
+    /// The Operations' checkouts.
+    checkouts: std::collections::BTreeMap<String, std::path::PathBuf>,
+}
+
+impl Repositories {
+    /// What the Station takes an Operation's address from: its record, here a local remote.
+    fn address_of(
+        &self,
+    ) -> impl Fn(&crate::directorates::m::roster::Operation) -> Result<Address, String> + '_ {
+        |operation| {
+            self.remotes
+                .get(&operation.id)
+                .map(|path| Address::local(path))
+                .ok_or_else(|| format!("Operation {} names no repository address", operation.id))
+        }
+    }
 }
 
 fn repositories() -> Repositories {
@@ -360,7 +378,7 @@ fn repositories() -> Repositories {
     git(&work, &["push", "origin", "HEAD:refs/pull/7/head"]);
     git(&work, &["push", "origin", "HEAD:refs/heads/shared"]);
     git(&work, &["push", "origin", "HEAD:refs/tags/shared"]);
-    let (_, other) = made("h");
+    let (other_bare, other) = made("h");
     git(&other, &["push", "origin", "HEAD:refs/heads/only-in-h"]);
     fs::write(
         root.path().join("operations.toml"),
@@ -376,6 +394,8 @@ fn repositories() -> Repositories {
         _root: root,
         roster,
         head,
+        remotes: [("G".to_owned(), bare.clone()), ("H".to_owned(), other_bare)].into(),
+        checkouts: [("G".to_owned(), work), ("H".to_owned(), other)].into(),
         bare,
     }
 }
@@ -396,29 +416,65 @@ fn a_ref_check_answers_the_object_id_without_lending_a_credential() {
     let head = &repositories.head;
     let at = (42.0, WAIT);
 
-    let branch = ref_check(&asked("main", Some(&head[..12])), &repositories.roster, at).unwrap();
+    let branch = ref_check(
+        &asked("main", Some(&head[..12])),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap();
     assert_eq!(
         (branch.kind, branch.object_id.as_str(), branch.matches),
         (RefKind::Branch, head.as_str(), Some(true))
     );
     assert_eq!(branch.observed_at, 42.0);
-    let other = ref_check(&asked("main", Some("0123456")), &repositories.roster, at).unwrap();
+    let other = ref_check(
+        &asked("main", Some("0123456")),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap();
     assert_eq!(other.matches, Some(false), "another commit than expected");
-    let read = ref_check(&asked("main", None), &repositories.roster, at).unwrap();
+    let read = ref_check(
+        &asked("main", None),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap();
     assert_eq!(read.matches, None, "nothing expected, nothing compared");
 
     // A tag answers the commit it names, not the tag object.
-    let tag = ref_check(&asked("v1", Some(head)), &repositories.roster, at).unwrap();
+    let tag = ref_check(
+        &asked("v1", Some(head)),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap();
     assert_eq!(
         (tag.kind, tag.object_id.as_str(), tag.matches),
         (RefKind::Tag, head.as_str(), Some(true))
     );
-    let pull = ref_check(&asked("pull/7", None), &repositories.roster, at).unwrap();
+    let pull = ref_check(
+        &asked("pull/7", None),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap();
     assert_eq!(
         (pull.kind, pull.object_id.as_str()),
         (RefKind::Pull, head.as_str())
     );
-    let pull = ref_check(&asked("pull/7/head", None), &repositories.roster, at).unwrap();
+    let pull = ref_check(
+        &asked("pull/7/head", None),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap();
     assert_eq!(pull.kind, RefKind::Pull);
 
     // What comes back is the answer's own fields: no address of the remote, and no credential.
@@ -429,26 +485,45 @@ fn a_ref_check_answers_the_object_id_without_lending_a_credential() {
         "{wire}"
     );
 
-    // A remote that cannot be read is a refusal that holds no secret and is not `matches: false`.
-    let work = repositories
-        .roster
-        .operation("G")
-        .unwrap()
-        .path
-        .clone()
-        .unwrap();
+    // A remote that cannot be read is a refusal, not `matches: false`.
+    let gone = |_: &crate::directorates::m::roster::Operation| {
+        Ok(Address::local(std::path::Path::new("/no/such/place.git")))
+    };
+    let refused =
+        ref_check(&asked("main", Some(head)), &repositories.roster, &gone, at).unwrap_err();
+    assert!(refused.contains("could not be read"), "{refused}");
+    // Nor does what the checkout's own configuration says change the answer.
+    let checkout = &repositories.checkouts["G"];
     git(
-        &work,
+        checkout,
         &[
             "remote",
             "set-url",
             "origin",
-            "http://user:s3cret-value@127.0.0.1:0/x.git",
+            "https://example.invalid/other.git",
         ],
     );
-    let refused = ref_check(&asked("main", Some(head)), &repositories.roster, at).unwrap_err();
-    assert!(refused.contains("could not be read"), "{refused}");
-    assert!(!refused.contains("s3cret-value"), "{refused}");
+    git(checkout, &["config", "core.sshCommand", "false"]);
+    git(checkout, &["config", "credential.helper", "!false"]);
+    git(
+        checkout,
+        &[
+            "config",
+            "url.https://example.invalid/.insteadOf",
+            repositories.bare.to_str().unwrap(),
+        ],
+    );
+    let again = ref_check(
+        &asked("main", Some(head)),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap();
+    assert_eq!(
+        (again.object_id.as_str(), again.matches),
+        (head.as_str(), Some(true))
+    );
 }
 
 #[test]
@@ -479,14 +554,26 @@ fn a_ref_check_names_no_remote() {
         "merge-requests/1/2",
         "",
     ] {
-        let refused = ref_check(&asked(name, None), &repositories.roster, at).unwrap_err();
+        let refused = ref_check(
+            &asked(name, None),
+            &repositories.roster,
+            &repositories.address_of(),
+            at,
+        )
+        .unwrap_err();
         assert!(
             refused.contains("not a branch, tag or pull request name"),
             "{name:?}: {refused}"
         );
     }
     // Only the Operation's own configured repository is read: H's branch is not G's.
-    let refused = ref_check(&asked("only-in-h", None), &repositories.roster, at).unwrap_err();
+    let refused = ref_check(
+        &asked("only-in-h", None),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap_err();
     assert!(
         refused.contains("no branch, tag or pull request head"),
         "{refused}"
@@ -494,26 +581,234 @@ fn a_ref_check_names_no_remote() {
     let mut h = asked("only-in-h", None);
     h.operation = "H".to_owned();
     assert_eq!(
-        ref_check(&h, &repositories.roster, at).unwrap().kind,
+        ref_check(&h, &repositories.roster, &repositories.address_of(), at)
+            .unwrap()
+            .kind,
         RefKind::Branch
     );
-    // An Operation with no checkout, and one that does not exist, answer a refusal.
+    // An Operation whose record names no address, and one that does not exist, answer a refusal.
     h.operation = "N".to_owned();
     assert!(
-        ref_check(&h, &repositories.roster, at)
+        ref_check(&h, &repositories.roster, &repositories.address_of(), at)
             .unwrap_err()
-            .contains("no repository checkout")
+            .contains("names no repository address")
     );
     h.operation = "nowhere".to_owned();
     assert!(
-        ref_check(&h, &repositories.roster, at)
+        ref_check(&h, &repositories.roster, &repositories.address_of(), at)
             .unwrap_err()
             .contains("no Operation")
     );
     // A name that is both a branch and a tag is not answered with either; an expectation that
     // is no object ID is refused, not read as `false`.
-    let both = ref_check(&asked("shared", None), &repositories.roster, at).unwrap_err();
+    let both = ref_check(
+        &asked("shared", None),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap_err();
     assert!(both.contains("both a branch and a tag"), "{both}");
-    let odd = ref_check(&asked("main", Some("not-hex")), &repositories.roster, at).unwrap_err();
+    let odd = ref_check(
+        &asked("main", Some("not-hex")),
+        &repositories.roster,
+        &repositories.address_of(),
+        at,
+    )
+    .unwrap_err();
     assert!(odd.contains("not an object ID"), "{odd}");
+}
+
+/// A source that says what its settings say of itself and polls nothing.
+struct Facing(crate::directorates::registry::sources::SourceFacts);
+
+impl Source for Facing {
+    fn facts(&self) -> Result<crate::directorates::registry::sources::SourceFacts, ProviderError> {
+        Ok(self.0.clone())
+    }
+
+    fn poll(&self, _: SourcePoll) -> Result<SourceBatch, ProviderError> {
+        unreachable!("an address is read from the settings alone")
+    }
+}
+
+#[test]
+fn an_operations_address_comes_from_its_record_and_is_refused_when_it_names_none() {
+    use crate::directorates::registry::sources::SourceFacts;
+    let (_dir, roster) = roster();
+    let operation = roster.operation("G").unwrap();
+    let said = |facts: SourceFacts| {
+        let build = move |_: &str,
+                          _: &crate::station::sources::SourceSettings|
+              -> Result<Box<dyn Source>, String> {
+            Ok(Box::new(Facing(facts.clone())))
+        };
+        operation_address(operation, &build)
+    };
+    let web = |web: Option<&str>, project: Option<&str>| SourceFacts {
+        web: web.map(str::to_owned),
+        project: project.map(str::to_owned),
+        ..SourceFacts::default()
+    };
+    assert!(said(web(Some("https://example.invalid/o/r"), None)).is_ok());
+    for (why, facts) in [
+        ("no page", web(None, None)),
+        (
+            "a tracker's project, not a repository",
+            web(Some("https://example.invalid/"), Some("OPS")),
+        ),
+        ("not https", web(Some("http://example.invalid/o/r"), None)),
+    ] {
+        let refused = said(facts).unwrap_err();
+        assert!(
+            refused.contains("names no repository address") || refused.contains("https or ssh"),
+            "{why}: {refused}"
+        );
+    }
+    // A provider that cannot be built says nothing, so the Operation names no address.
+    let broken = |_: &str,
+                  _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Source>, String> { Err("no such provider".to_owned()) };
+    assert!(
+        operation_address(operation, &broken)
+            .unwrap_err()
+            .contains("names no repository address")
+    );
+}
+
+/// A roster with one Operation per case: `A` has a checkout path and an address, `B` a path only,
+/// `C` a path and a Source, `D` an address and a Source, and `E` neither.
+fn repository_roster(checkout: &std::path::Path) -> (tempfile::TempDir, Roster) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = checkout.to_string_lossy().replace('\\', "/");
+    fs::write(
+        dir.path().join("operations.toml"),
+        format!(
+            "[operation.A]\npath = \"{path}\"\nrepository = \"https://git.example.invalid/team/a\"\n\
+             [operation.B]\npath = \"{path}\"\n\
+             [operation.C]\npath = \"{path}\"\n\
+             [operation.C.sources.gh]\nprovider = \"github\"\nrepo = \"o/r\"\ntoken_env = \"AI6_TEST_NONE\"\n\
+             [operation.D]\nrepository = \"ssh://git.example.invalid/team/d\"\n\
+             [operation.D.sources.gh]\nprovider = \"github\"\nrepo = \"o/r\"\ntoken_env = \"AI6_TEST_NONE\"\n\
+             [operation.E]\n"
+        ),
+    )
+    .unwrap();
+    let roster = Roster::read_dir(dir.path()).unwrap();
+    (dir, roster)
+}
+
+#[test]
+fn an_operations_own_repository_is_its_address_and_wins_over_a_sources_page() {
+    use crate::directorates::registry::sources::SourceFacts;
+    let checkout = tempfile::tempdir().unwrap();
+    let (_dir, roster) = repository_roster(checkout.path());
+    // Only `repository` set: no Source is asked.
+    let never = |_: &str,
+                 _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Source>, String> { panic!("a Source was asked") };
+    assert_eq!(
+        operation_address(roster.operation("A").unwrap(), &never)
+            .unwrap()
+            .as_str(),
+        "https://git.example.invalid/team/a"
+    );
+    // Both set: the record wins over the page the Source names.
+    let page =
+        |_: &str, _: &crate::station::sources::SourceSettings| -> Result<Box<dyn Source>, String> {
+            Ok(Box::new(Facing(SourceFacts {
+                web: Some("https://other.example.invalid/o/r".to_owned()),
+                ..SourceFacts::default()
+            })))
+        };
+    assert_eq!(
+        operation_address(roster.operation("D").unwrap(), &page)
+            .unwrap()
+            .as_str(),
+        "ssh://git.example.invalid/team/d"
+    );
+    // Neither set: the refusal names the setting.
+    let none = |_: &str,
+                _: &crate::station::sources::SourceSettings|
+     -> Result<Box<dyn Source>, String> { Err("no such provider".to_owned()) };
+    let refused = operation_address(roster.operation("E").unwrap(), &none).unwrap_err();
+    assert!(refused.contains("`repository`"), "{refused}");
+}
+
+#[test]
+fn an_operation_with_a_checkout_and_no_address_is_told_so_with_the_origin_redacted() {
+    let checkout = tempfile::tempdir().unwrap();
+    git(checkout.path(), &["init", "-q"]);
+    git(
+        checkout.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://ci:s3cret@git.example.invalid/team/b",
+        ],
+    );
+    let (_dir, roster) = repository_roster(checkout.path());
+    let note = |id: &str, known: bool| RepositoryNote::of(roster.operation(id).unwrap(), known);
+    let told = note("B", false).unwrap().message;
+    assert!(told.contains("no `repository` address"), "{told}");
+    assert!(
+        told.contains("https://git.example.invalid/team/b"),
+        "{told}"
+    );
+    assert!(!told.contains("s3cret") && !told.contains("ci:"), "{told}");
+    // Said of nothing that has an address, or a Source's page, or no checkout.
+    assert!(note("A", false).is_none());
+    assert!(note("C", true).is_none());
+    assert!(note("E", false).is_none());
+    // A checkout with no origin still says branches cannot be checked, with no suggestion.
+    let bare = tempfile::tempdir().unwrap();
+    git(bare.path(), &["init", "-q"]);
+    let (_dir, roster) = repository_roster(bare.path());
+    let told = RepositoryNote::of(roster.operation("B").unwrap(), false)
+        .unwrap()
+        .message;
+    assert!(!told.contains("origin is"), "{told}");
+}
+
+#[test]
+fn a_remote_name_is_the_operations_repository_and_an_address_stands_as_written() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("operations.toml"),
+        "[operation.A]\nrepository = \"ssh://git@git.example.invalid/team/a\"\n[operation.B]\n\
+         [operation.C]\nworkspace = { settings = { checkpoint_remote = \"https://ci:s3cret@git.example.invalid/c\" } }\n",
+    )
+    .unwrap();
+    let roster = Roster::read_dir(dir.path()).unwrap();
+    let (a, b) = (
+        roster.operation("A").unwrap(),
+        roster.operation("B").unwrap(),
+    );
+    let none = |_: &str, _: &_| Err("no Source provider is loaded".to_owned());
+    assert_eq!(
+        checkpoint_address(a, "origin", &none).unwrap(),
+        "ssh://git@git.example.invalid/team/a"
+    );
+    for address in ["https://git.example.invalid/x", "/srv/x.git", "C:\\x.git"] {
+        assert_eq!(checkpoint_address(b, address, &none).unwrap(), address);
+    }
+    let refused = checkpoint_address(b, "origin", &none).unwrap_err();
+    assert!(refused.contains("`repository`"), "{refused}");
+    // What was recorded without its password is fetched with the one the setting holds.
+    let c = roster.operation("C").unwrap();
+    assert_eq!(
+        recorded_address(c, "https://git.example.invalid/c", &none).unwrap(),
+        "https://ci:s3cret@git.example.invalid/c"
+    );
+    // Saved somewhere else before the setting changed: read there.
+    assert_eq!(
+        recorded_address(c, "https://old.example.invalid/c", &none).unwrap(),
+        "https://old.example.invalid/c"
+    );
+    // An older build recorded the name.
+    assert_eq!(
+        recorded_address(a, "origin", &none).unwrap(),
+        "ssh://git@git.example.invalid/team/a"
+    );
 }

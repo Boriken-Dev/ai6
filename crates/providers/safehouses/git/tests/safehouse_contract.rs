@@ -34,6 +34,7 @@ fn spec(source: &Path, state: &Path) -> SafeHouseSpec {
         checkpoint: None,
         trial: None,
         clone: None,
+        repository: None,
         allow_rewritten_base: false,
     }
 }
@@ -475,6 +476,7 @@ fn a_worktree_based_on_a_branch_the_origin_has_reset_is_refused() {
     reset_history(&bare);
     let spec = SafeHouseSpec {
         base: "main".to_owned(),
+        repository: Some(bare.to_string_lossy().into_owned()),
         ..spec(&source, &root.path().join("worktree-state"))
     };
     let Err(error) = Git::default().open(&spec.to_value().unwrap()) else {
@@ -715,10 +717,13 @@ fn work_that_no_longer_descends_from_where_it_started_is_refused() {
     assert!(on_remote(&bare, "work.txt"));
 }
 
-fn checkpoint_to_own_branch(run: &Object<dyn SafeHouseRun>) -> Result<(), ProviderError> {
+fn checkpoint_to_own_branch(
+    run: &Object<dyn SafeHouseRun>,
+    remote: &Path,
+) -> Result<(), ProviderError> {
     run.checkpoint(
         &CheckpointSpec {
-            remote: "origin".to_owned(),
+            remote: remote.to_string_lossy().into_owned(),
             message: "wip".to_owned(),
             author_name: Some("Eve".to_owned()),
             author_email: Some("eve@example.invalid".to_owned()),
@@ -767,7 +772,7 @@ fn a_checkpoint_of_a_worktree_on_a_force_pushed_base_is_refused_but_an_unpushed_
     let relaxed = open_worktree(&source, root.path(), "mission-2", true);
     rewrite_tip(root.path(), &bare);
 
-    let Err(error) = checkpoint_to_own_branch(&strict) else {
+    let Err(error) = checkpoint_to_own_branch(&strict, &bare) else {
         panic!("a checkpoint of work on a rewritten base must be refused");
     };
     let text = error.to_string();
@@ -775,7 +780,7 @@ fn a_checkpoint_of_a_worktree_on_a_force_pushed_base_is_refused_but_an_unpushed_
         text.contains("was rewritten after the work began") && text.contains("second"),
         "{text}"
     );
-    checkpoint_to_own_branch(&relaxed).expect("allow_rewritten_base saves it");
+    checkpoint_to_own_branch(&relaxed, &bare).expect("allow_rewritten_base saves it");
 
     // A base that was never pushed is not a rewrite, whatever the branch did since.
     let local = root.path().join("checkout-local");
@@ -793,5 +798,5 @@ fn a_checkpoint_of_a_worktree_on_a_force_pushed_base_is_refused_but_an_unpushed_
     let pusher = root.path().join("pusher");
     commit_file(&pusher, "d.txt", "d\n", "upstream moved");
     git(&pusher, &["push", "--quiet", "origin", "main"]);
-    checkpoint_to_own_branch(&ahead).expect("an unpushed base is not a rewrite");
+    checkpoint_to_own_branch(&ahead, &bare).expect("an unpushed base is not a rewrite");
 }

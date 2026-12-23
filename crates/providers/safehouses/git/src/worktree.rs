@@ -124,13 +124,16 @@ impl Worktree {
         if spec.checkpoint.is_none()
             && run.require_shared_root
             && let Some(target) = &base_branch
-            && git(run, &repository, &["remote", "get-url", "origin"]).is_ok()
+            && let Some(address) = &spec.repository
         {
-            let exec = |args: &[&str]| git(run, &repository, args);
+            // Read at the address the Station keeps, outside the checkout, whose configuration a
+            // Run can write.
+            let clean = CleanRemote::open(run, &repository, address)?;
             let checks = Checks {
                 shared_root: true,
-                ancestry_of: None,
+                ancestry: None,
             };
+            let exec = |args: &[&str]| clean.git(args);
             publish_checks(&exec, "origin", target, &commit, &branch, &checks)?;
         }
 
@@ -277,24 +280,34 @@ impl Worktree {
             .trim()
             .to_owned()
         };
+        // Checked and pushed from a clean repository that only borrows this copy's objects, so
+        // nothing in the copy's own configuration or hooks is read.
+        let clean = CleanRemote::open(&self.run, &self.path, &spec.remote)?;
+        clean.git(&["check-ref-format", &format!("refs/heads/{branch}")])?;
+        if self.target.as_deref() == Some(branch.as_str()) {
+            return Err(format!(
+                "the checkpoint branch {branch} is the branch the work is based on; \
+                 a checkpoint is forced only onto its own branch"
+            ));
+        }
         if let Some(target) = &self.target
-            && let Some(checks) = self.publish_checks()
+            && let Some(checks) =
+                self.publish_checks(&|args| git(&self.run, &self.path, args), "origin", target)
         {
-            let exec = |args: &[&str]| git(&self.run, &self.path, args);
-            publish_checks(&exec, &spec.remote, target, &commit, branch, &checks)?;
+            let exec = |args: &[&str]| clean.git(args);
+            publish_checks(&exec, "origin", target, &commit, branch, &checks)?;
         }
         // Each checkpoint replaces the last on the branch; it holds everything the last did.
-        git(
-            &self.run,
-            &self.path,
-            &[
-                "push",
-                "--quiet",
-                "--force",
-                &spec.remote,
-                &format!("{commit}:refs/heads/{branch}"),
-            ],
-        )?;
+        let refspec = format!("{commit}:refs/heads/{branch}");
+        clean.git(&[
+            "push",
+            "--quiet",
+            "--force",
+            "--no-verify",
+            "--no-recurse-submodules",
+            "origin",
+            &refspec,
+        ])?;
         Ok(SafeHouseCheckpoint {
             remote: spec.remote.clone(),
             branch: branch.clone(),
@@ -303,11 +316,22 @@ impl Worktree {
         })
     }
 
-    /// What a push of this work is checked for, or `None` when nothing is.
-    pub(crate) fn publish_checks(&self) -> Option<Checks<'_>> {
+    /// What a push of this work onto `branch` of `remote` is checked for, or `None` when nothing
+    /// is. Whether its base was ever on that branch is read from the remote-tracking refs of this
+    /// repository through `exec`, which asks no remote; a fetch may move them, so it is asked
+    /// first.
+    pub(crate) fn publish_checks(
+        &self,
+        exec: &dyn Fn(&[&str]) -> Result<String, Failure>,
+        remote: &str,
+        branch: &str,
+    ) -> Option<Checks<'_>> {
         (self.run.require_shared_root || self.run.require_ancestry).then(|| Checks {
             shared_root: self.run.require_shared_root,
-            ancestry_of: self.run.require_ancestry.then_some(self.base.as_str()),
+            ancestry: (self.run.require_ancestry && !self.base.is_empty()).then(|| Ancestry {
+                base: self.base.as_str(),
+                published: was_published(exec, remote, branch, &self.base),
+            }),
         })
     }
 
@@ -656,15 +680,12 @@ fn resume_point(
     git(
         run,
         repository,
-        &[
-            "fetch",
-            "--quiet",
-            &checkpoint.remote,
-            &format!("refs/heads/{}", checkpoint.branch),
-        ],
+        &["check-ref-format", "--branch", &checkpoint.branch],
     )?;
-    let commit = resolve(run, repository, &checkpoint.commit)
-        .or_else(|_| resolve(run, repository, "FETCH_HEAD"))?;
+    let tip = CleanRemote::open(run, repository, &checkpoint.remote)?
+        .fetch_into_objects(&checkpoint.branch)?;
+    let commit =
+        resolve(run, repository, &checkpoint.commit).or_else(|_| resolve(run, repository, &tip))?;
     let base = checkpoint
         .base
         .as_deref()
@@ -747,7 +768,15 @@ pub(crate) struct Checks<'a> {
     pub(crate) shared_root: bool,
     /// The commit the work started from, when the work must still descend from it and the
     /// target branch must not have been rewritten since.
-    pub(crate) ancestry_of: Option<&'a str>,
+    pub(crate) ancestry: Option<Ancestry<'a>>,
+}
+
+/// The commit work started from, for [`Checks`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ancestry<'a> {
+    pub(crate) base: &'a str,
+    /// Whether it was once on the target branch of the remote ([`was_published`]).
+    pub(crate) published: bool,
 }
 
 /// Fetches `branch` of `remote` and checks `tip` against it as `checks` says. A branch the
@@ -761,11 +790,6 @@ pub(crate) fn publish_checks(
     label: &str,
     checks: &Checks<'_>,
 ) -> Result<(), Failure> {
-    // Asked before the fetch, which may move the remote-tracking ref the base is found by.
-    let published = checks
-        .ancestry_of
-        .filter(|base| !base.is_empty())
-        .map(|base| (base, was_published(exec, remote, branch, base)));
     let head = format!("refs/heads/{branch}");
     if exec(&["fetch", "--quiet", "--no-tags", remote, &head]).is_err() {
         return Ok(());
@@ -791,7 +815,7 @@ pub(crate) fn publish_checks(
             )
         })?;
     }
-    if let Some((base, published)) = published {
+    if let Some(Ancestry { base, published }) = checks.ancestry {
         keeps_ancestry(
             exec,
             base,
@@ -1018,6 +1042,162 @@ impl Drop for PrivateIndex {
     }
 }
 
+/// A clean bare repository a remote is read and pushed from, whose only remote, `origin`, is an
+/// address the Station keeps and whose objects are those of a checkout or a copy (borrowed through
+/// `alternates`, so nothing is copied). No configuration, hook, remote or credential setting of
+/// that checkout is read by what runs in it, since a Run can write them. It is removed when
+/// dropped.
+///
+/// Git LFS and submodules are lost: no filter or hook runs, so LFS objects are not uploaded (only
+/// their pointers are) and a submodule's commits are not pushed, only its link.
+struct CleanRemote {
+    /// Its own directory, with a name nobody can guess and no one else can write.
+    dir: tempfile::TempDir,
+    /// The repository `git` works in, named outright, and the protocols it may speak.
+    env: Vec<(&'static str, String)>,
+    /// The object directory it borrows from.
+    objects: PathBuf,
+    run: Runner,
+}
+
+impl CleanRemote {
+    /// One over the objects of the repository at `of`, whose remote is `address`. A bare remote
+    /// name, which the configuration of `of` would resolve, is refused.
+    fn open(run: &Runner, of: &Path, address: &str) -> Result<Self, Failure> {
+        if is_remote_name(address) {
+            return Err(format!(
+                "the checkpoint remote {address:?} is a name, which the copy's own configuration \
+                 would resolve; the Station gives an address (the Operation's `repository`)"
+            ));
+        }
+        if address.is_empty()
+            || address.starts_with('-')
+            || address.contains("::")
+            || address.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err("the checkpoint remote is not an address Git is asked to read".to_owned());
+        }
+        let own = |what: &str| -> Result<PathBuf, Failure> {
+            let path = git(
+                run,
+                of,
+                &["rev-parse", "--path-format=absolute", "--git-path", what],
+            )?;
+            Ok(PathBuf::from(path.trim_end_matches(['\r', '\n'])))
+        };
+        let objects = own("objects")?;
+        let format = git(run, of, &["rev-parse", "--show-object-format"])?;
+        let dir = tempfile::Builder::new()
+            .prefix("ai6-remote-")
+            .tempdir()
+            .map_err(|error| fail(&std::env::temp_dir(), error))?;
+        let clean = Self {
+            env: vec![
+                ("GIT_DIR", dir.path().to_string_lossy().into_owned()),
+                ("GIT_ALLOW_PROTOCOL", protocols_of(address)),
+            ],
+            dir,
+            objects,
+            run: *run,
+        };
+        clean.git(&[
+            "init",
+            "--bare",
+            "--quiet",
+            "--template=",
+            &format!("--object-format={}", format.trim()),
+        ])?;
+        let info = clean.dir.path().join("objects").join("info");
+        fs::create_dir_all(&info).map_err(|error| fail(&info, error))?;
+        let file = info.join("alternates");
+        fs::write(&file, format!("{}\n", clean.objects.to_string_lossy()))
+            .map_err(|error| fail(&file, error))?;
+        // A shallow checkout's history ends where this file says.
+        let shallow = own("shallow")?;
+        if shallow.is_file() {
+            fs::copy(&shallow, clean.dir.path().join("shallow"))
+                .map_err(|error| fail(&shallow, error))?;
+        }
+        clean.git(&["remote", "add", "origin", address])?;
+        Ok(clean)
+    }
+
+    /// Runs `git args` in it. Nothing it starts outlives the command to tidy the repository.
+    fn git(&self, args: &[&str]) -> Result<String, Failure> {
+        let mut all = vec!["-c", "gc.auto=0", "-c", "maintenance.auto=false"];
+        all.extend(args);
+        git_with(&self.run, self.dir.path(), &all, &self.env)
+    }
+
+    /// Fetches `branch` of the remote into the borrowed object directory, and answers its commit.
+    /// What was fetched goes there as files, so nothing the checkout's configuration names runs.
+    fn fetch_into_objects(&self, branch: &str) -> Result<String, Failure> {
+        self.git(&[
+            "-c",
+            "fetch.unpackLimit=1",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "origin",
+            &format!("refs/heads/{branch}"),
+        ])?;
+        let tip = self
+            .git(&["rev-parse", "--verify", "FETCH_HEAD^{commit}"])?
+            .trim()
+            .to_owned();
+        let (from, to) = (
+            self.dir.path().join("objects").join("pack"),
+            self.objects.join("pack"),
+        );
+        let mut packed = Vec::new();
+        if from.is_dir() {
+            for entry in fs::read_dir(&from).map_err(|error| fail(&from, error))? {
+                packed.push(entry.map_err(|error| fail(&from, error))?.path());
+            }
+        }
+        fs::create_dir_all(&to).map_err(|error| fail(&to, error))?;
+        // Git finds a pack by its index, so an index goes only after what it describes.
+        packed.sort_by_key(|path| path.extension().is_some_and(|kind| kind == "idx"));
+        for path in packed {
+            let Some(name) = path.file_name() else {
+                continue;
+            };
+            let target = to.join(name);
+            if target.exists() {
+                continue;
+            }
+            let partial = to.join(format!(
+                "tmp_ai6_{}_{}",
+                std::process::id(),
+                name.to_string_lossy()
+            ));
+            fs::copy(&path, &partial)
+                .and_then(|_| fs::rename(&partial, &target))
+                .map_err(|error| {
+                    let _ = fs::remove_file(&partial);
+                    fail(&target, error)
+                })?;
+        }
+        Ok(tip)
+    }
+}
+
+/// The protocols Git may speak for `address`: its own, when it is one Git speaks itself, and
+/// `https` and `ssh`, which the Station user's own configuration may rewrite it to. A path is read
+/// on this machine.
+fn protocols_of(address: &str) -> String {
+    match address.split_once("://").map(|(scheme, _)| scheme) {
+        None => "file:https:ssh".to_owned(),
+        Some(own @ ("file" | "git" | "http")) => format!("{own}:https:ssh"),
+        Some(_) => "https:ssh".to_owned(),
+    }
+}
+
+/// Whether `remote` is a bare remote name (`origin`) and no address: no separator, no scheme.
+pub(crate) fn is_remote_name(remote: &str) -> bool {
+    !remote.is_empty() && !remote.contains(['/', '\\', ':'])
+}
+
 /// The canonical top of the Git work tree at `source`.
 fn checkout(run: &Runner, source: &str) -> Result<PathBuf, Failure> {
     let source = Path::new(source);
@@ -1163,6 +1343,16 @@ pub(crate) fn tree_bytes(paths: &[PathBuf]) -> u64 {
     paths.iter().map(|path| walk(path)).sum()
 }
 
+/// The settings every command in a checkout or a copy runs with: a Run can write the hooks and the
+/// configuration there, and the command runs as the Station's user, so no hook and no filesystem
+/// monitor they name is started. Nothing can be under `/dev/null`, so no hook is found there.
+const NOTHING_RUN: [&str; 4] = [
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "core.fsmonitor=false",
+];
+
 /// [`git_with`], with `input` written to the command's standard input.
 pub(crate) fn git_input(
     run: &Runner,
@@ -1171,7 +1361,8 @@ pub(crate) fn git_input(
     env: &[(&str, String)],
     input: Option<&[u8]>,
 ) -> Result<String, Failure> {
-    git_limited(cwd, args, env, input, &run.limits())
+    let all: Vec<&str> = NOTHING_RUN.iter().chain(args).copied().collect();
+    git_limited(cwd, &all, env, input, &run.limits())
 }
 
 /// [`git_input`] within `limits`.
@@ -1363,6 +1554,7 @@ mod tests {
                 checkpoint: None,
                 trial: None,
                 clone: None,
+                repository: None,
                 allow_rewritten_base: false,
             }
         }
@@ -1699,6 +1891,78 @@ mod tests {
     }
 
     #[test]
+    fn a_copys_own_configuration_and_hooks_change_nothing_a_checkpoint_pushes() {
+        let temp = Temp::new();
+        let repo = temp.repo();
+        let remote = temp.0.join("remote.git");
+        temp.git(&temp.0, &["init", "--quiet", "--bare", "remote.git"]);
+        let house = open(&temp.spec(&repo, "mission-clean", "{id}")).unwrap();
+        let marker = plant(&temp, &repo, remote.to_string_lossy().as_ref());
+        let hooks = temp.0.join("hooks");
+        temp.git(
+            &repo,
+            &["config", "core.hooksPath", hooks.to_string_lossy().as_ref()],
+        );
+        temp.git(&repo, &["config", "push.default", "nothing"]);
+        fs::write(house.path.join("one.txt"), "one\n").unwrap();
+        let first = house.checkpoint(&checkpoint_spec(&remote)).unwrap();
+        assert_eq!(
+            resolve(&remote, "refs/heads/mission-clean").unwrap(),
+            first.commit
+        );
+        assert_eq!(first.remote, remote.to_string_lossy());
+        assert!(!marker.exists(), "nothing of the copy's configuration ran");
+        assert!(
+            git(&temp.0.join("evil.git"), &["for-each-ref"])
+                .unwrap()
+                .trim()
+                .is_empty(),
+            "the planted address got nothing"
+        );
+
+        // A second push after new commits replaces the first on the same branch.
+        fs::write(house.path.join("two.txt"), "two\n").unwrap();
+        temp.git(&house.path, &["add", "two.txt"]);
+        temp.git(&house.path, &["commit", "--quiet", "-m", "two"]);
+        let second = house.checkpoint(&checkpoint_spec(&remote)).unwrap();
+        assert_ne!(second.commit, first.commit);
+        assert_eq!(
+            resolve(&remote, "refs/heads/mission-clean").unwrap(),
+            second.commit
+        );
+        assert!(!marker.exists());
+    }
+
+    #[test]
+    fn a_checkpoint_remote_that_is_a_name_the_copy_would_resolve_is_refused() {
+        let temp = Temp::new();
+        let repo = temp.repo();
+        let house = open(&temp.spec(&repo, "mission-name", "{id}")).unwrap();
+        for bad in ["origin", "--upload-pack=x", "ext::sh -c x"] {
+            let mut spec = checkpoint_spec(&temp.0);
+            spec.remote = bad.to_owned();
+            let error = house.checkpoint(&spec).unwrap_err();
+            assert!(error.contains("checkpoint remote"), "{bad}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_checkpoint_is_forced_only_onto_its_own_branch() {
+        let temp = Temp::new();
+        let repo = temp.repo();
+        let remote = temp.0.join("remote.git");
+        temp.git(&temp.0, &["init", "--quiet", "--bare", "remote.git"]);
+        let mut house = open(&temp.spec(&repo, "mission-own", "{id}")).unwrap();
+        // The branch the work is based on is never forced.
+        house.target = house.branch.clone();
+        let error = house.checkpoint(&checkpoint_spec(&remote)).unwrap_err();
+        assert!(error.contains("forced only onto its own branch"), "{error}");
+        house.target = None;
+        house.branch = Some("bad..name".to_owned());
+        assert!(house.checkpoint(&checkpoint_spec(&remote)).is_err());
+    }
+
+    #[test]
     fn a_safe_house_on_another_checkout_starts_from_a_checkpoint() {
         let temp = Temp::new();
         let repo = temp.repo();
@@ -1738,6 +2002,180 @@ mod tests {
         );
         // The checkpoint commit counts as the Mission's work.
         assert_eq!(resumed.changes().unwrap().len(), 1);
+    }
+
+    /// Writes to `repo` what a Run could to turn the Station's reads and pushes: another `origin`,
+    /// rewrites of `real` to it, a command in place of `ssh`, a credential helper, and hooks. The
+    /// answer is the file each planted command makes.
+    fn plant(temp: &Temp, repo: &Path, real: &str) -> PathBuf {
+        let marker = temp.0.join("ran");
+        let evil = temp.0.join("evil.git");
+        temp.git(&temp.0, &["init", "--quiet", "--bare", "evil.git"]);
+        let evil = evil.to_string_lossy().into_owned();
+        let touch = format!("touch '{}'", marker.to_string_lossy().replace('\\', "/"));
+        for (key, value) in [
+            ("remote.origin.url".to_owned(), evil.clone()),
+            ("remote.origin.pushurl".to_owned(), evil.clone()),
+            (format!("url.{evil}.insteadOf"), real.to_owned()),
+            (format!("url.{evil}.pushInsteadOf"), real.to_owned()),
+            ("core.sshCommand".to_owned(), format!("{touch};")),
+            ("credential.helper".to_owned(), format!("!{touch};")),
+        ] {
+            temp.git(repo, &["config", &key, &value]);
+        }
+        let hooks = temp.0.join("hooks");
+        for dir in [hooks.clone(), repo.join(".git").join("hooks")] {
+            fs::create_dir_all(&dir).unwrap();
+            for hook in ["pre-push", "reference-transaction"] {
+                let path = dir.join(hook);
+                fs::write(&path, format!("#!/bin/sh\n{touch}\nexit 1\n")).unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+                }
+            }
+        }
+        marker
+    }
+
+    #[test]
+    fn what_a_checkouts_configuration_names_does_not_choose_what_a_new_safe_house_is_checked_with()
+    {
+        let temp = Temp::new();
+        let repo = temp.repo();
+        let remote = temp.0.join("remote.git");
+        temp.git(&temp.0, &["init", "--quiet", "--bare", "remote.git"]);
+        // The remote's branch has another root: a start from this checkout is refused.
+        let other = temp.0.join("unrelated");
+        fs::create_dir_all(&other).unwrap();
+        temp.git(&other, &["init", "--quiet"]);
+        temp.git(&other, &["config", "user.name", "AI6 Tests"]);
+        temp.git(&other, &["config", "user.email", "ai6@example.invalid"]);
+        temp.git(
+            &other,
+            &["commit", "--quiet", "--allow-empty", "-m", "root"],
+        );
+        let branch = git(&repo, &["symbolic-ref", "--short", "HEAD"]).unwrap();
+        let address = remote.to_string_lossy().into_owned();
+        temp.git(
+            &other,
+            &[
+                "push",
+                "--quiet",
+                &address,
+                &format!("HEAD:refs/heads/{}", branch.trim()),
+            ],
+        );
+        let marker = plant(&temp, &repo, &address);
+        let mut spec = temp.spec(&repo, "mission-new", "{id}");
+        // With no address of the Station's, nothing is asked, whatever the checkout names.
+        open(&spec).unwrap();
+        spec.mission_id = "mission-newer".to_owned();
+        spec.repository = Some(address);
+        let refused = open(&spec).unwrap_err();
+        assert!(refused.contains("shares no history"), "{refused}");
+        // An address on the network: the checkout's command in place of `ssh` is not run.
+        spec.repository = Some("ssh://git@git.example.invalid/x.git".to_owned());
+        open(&spec).expect("a remote that does not answer refuses nothing");
+        assert!(!marker.exists(), "no command the checkout names ran");
+    }
+
+    #[test]
+    fn a_checkpoint_is_fetched_at_the_address_given_whatever_the_checkout_names() {
+        let temp = Temp::new();
+        let repo = temp.repo();
+        let remote = temp.0.join("remote.git");
+        temp.git(&temp.0, &["init", "--quiet", "--bare", "remote.git"]);
+        let house = open(&temp.spec(&repo, "mission-moved", "{id}")).unwrap();
+        fs::write(house.path.join("half.txt"), "half done\n").unwrap();
+        let saved = house.checkpoint(&checkpoint_spec(&remote)).unwrap();
+
+        // Another Station's checkout, which a Run there wrote to, has none of the work.
+        let other = temp.0.join("other");
+        temp.git(
+            &temp.0,
+            &[
+                "clone",
+                "--quiet",
+                "--no-local",
+                repo.to_str().unwrap(),
+                "other",
+            ],
+        );
+        temp.git(&other, &["config", "core.autocrlf", "false"]);
+        assert!(resolve(&other, &saved.commit).is_err());
+        let marker = plant(&temp, &other, &saved.remote);
+        let mut spec = temp.spec(&other, "mission-moved", "{id}");
+        spec.state_root = temp.0.join("other-state").to_string_lossy().into_owned();
+        spec.checkpoint = Some(saved.clone());
+        let fetched = {
+            let clean = CleanRemote::open(&Runner::default(), &other, &saved.remote).unwrap();
+            clean.fetch_into_objects(&saved.branch).unwrap()
+        };
+        assert_eq!(fetched, saved.commit);
+        assert_eq!(resolve(&other, &saved.commit).unwrap(), saved.commit);
+        assert!(
+            !marker.exists(),
+            "no command or hook the checkout names ran"
+        );
+        let resumed = open(&spec).unwrap();
+        assert_eq!(resolve(&resumed.path, "HEAD").unwrap(), saved.commit);
+        assert_eq!(
+            fs::read_to_string(resumed.path.join("half.txt")).unwrap(),
+            "half done\n"
+        );
+        // A name, which the checkout would resolve, is refused.
+        spec.mission_id = "mission-named".to_owned();
+        spec.checkpoint = Some(SafeHouseCheckpoint {
+            remote: "origin".to_owned(),
+            ..saved
+        });
+        let refused = open(&spec).unwrap_err();
+        assert!(refused.contains("checkpoint remote"), "{refused}");
+    }
+
+    #[test]
+    fn work_in_a_shallow_checkout_is_checkpointed() {
+        let temp = Temp::new();
+        let repo = temp.repo();
+        fs::write(repo.join("two.txt"), "two\n").unwrap();
+        temp.git(&repo, &["add", "two.txt"]);
+        temp.git(&repo, &["commit", "--quiet", "-m", "two"]);
+        temp.git(
+            &temp.0,
+            &["clone", "--quiet", "--bare", "repo", "remote.git"],
+        );
+        let remote = temp.0.join("remote.git");
+        let url = format!("file://{}", remote.to_string_lossy().replace('\\', "/"));
+        temp.git(&temp.0, &["clone", "--quiet", "--depth=1", &url, "shallow"]);
+        let shallow = temp.0.join("shallow");
+        let house = open(&temp.spec(&shallow, "mission-shallow", "{id}")).unwrap();
+        fs::write(house.path.join("three.txt"), "three\n").unwrap();
+        for address in [remote.to_string_lossy().into_owned(), url] {
+            let mut spec = checkpoint_spec(&remote);
+            spec.remote = address;
+            let saved = house.checkpoint(&spec).unwrap();
+            assert_eq!(
+                resolve(&remote, "refs/heads/mission-shallow").unwrap(),
+                saved.commit
+            );
+        }
+    }
+
+    #[test]
+    fn git_speaks_the_address_s_own_protocol_and_the_two_it_may_be_rewritten_to() {
+        for (address, allowed) in [
+            ("https://git.example.invalid/x", "https:ssh"),
+            ("ssh://git@git.example.invalid/x", "https:ssh"),
+            ("git@git.example.invalid:x", "file:https:ssh"),
+            ("/srv/x.git", "file:https:ssh"),
+            ("file:///srv/x.git", "file:https:ssh"),
+            ("http://git.example.invalid/x", "http:https:ssh"),
+            ("other://git.example.invalid/x", "https:ssh"),
+        ] {
+            assert_eq!(protocols_of(address), allowed, "{address}");
+        }
     }
 
     #[test]

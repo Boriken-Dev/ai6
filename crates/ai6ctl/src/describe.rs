@@ -199,6 +199,13 @@ fn operation(id: &str, reads: &Reads, lines: &mut Vec<Line>) {
     let queued = mine.iter().filter(|mission| is_queued(mission)).count();
     let running = mine.iter().filter(|mission| is_running(mission)).count();
     let hosts = hosting(stations, id);
+    // Why its branches cannot be checked, from any Station that hosts it.
+    if let Some(note) = hosts
+        .iter()
+        .find_map(|station| station.repository_notes.get(id))
+    {
+        lines.push(("REPOSITORY", note.clone()));
+    }
     lines.push((
         "STATE",
         match (running, queued) {
@@ -831,6 +838,33 @@ mod tests {
             .map(|(key, value)| format!("{key}\t{value}"))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    #[test]
+    fn describe_says_an_operation_with_a_checkout_and_no_address_cannot_have_branches_checked() {
+        let mut hosting = station("a", true, 0, 2, &["G"]);
+        hosting.repository_notes.insert(
+            "G".to_owned(),
+            "Operation G has a checkout and no `repository` address; the checkout's origin is \
+             https://git.example.invalid/team/g"
+                .to_owned(),
+        );
+        let reads = Reads {
+            stations: Some(vec![hosting, station("b", true, 0, 2, &["L"])]),
+            missions: Some(Vec::new()),
+            ..Reads::default()
+        };
+        let text = said(&explain(Kind::Operation, "G", 2000.0, &reads));
+        assert!(
+            text.contains("REPOSITORY") && text.contains("no `repository` address"),
+            "{text}"
+        );
+        assert!(
+            text.contains("https://git.example.invalid/team/g"),
+            "{text}"
+        );
+        let other = said(&explain(Kind::Operation, "L", 2000.0, &reads));
+        assert!(!other.contains("REPOSITORY"), "{other}");
     }
 
     #[test]

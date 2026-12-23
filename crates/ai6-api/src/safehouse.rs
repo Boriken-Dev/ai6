@@ -48,6 +48,11 @@ pub struct SafeHouseSpec {
     pub clone: Option<SafeHouseClone>,
     /// A throwaway trial clone, whose base may be a commit and which may never publish.
     pub trial: Option<bool>,
+    /// The address of the repository `source` is a checkout of, as the Station keeps it: what a
+    /// provider asks of the remote when the safe house opens is asked there, never of a remote
+    /// `source`'s own configuration names, which a Run can write. `None`: nothing is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<String>,
     /// Let work be published although its base branch was rewritten since it began, or its
     /// history no longer descends from the commit it started from. `false` refuses it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -330,6 +335,7 @@ mod tests {
             checkpoint: None,
             trial: None,
             clone: None,
+            repository: None,
             allow_rewritten_base: false,
         }
     }
