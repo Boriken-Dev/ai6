@@ -6570,7 +6570,7 @@ async fn ha_login_a_refusal_at_one_gateway_is_told_how_long_to_wait_at_the_other
         let (status, wait) = try_login(&pair.b, "ana").await;
         assert_eq!(status, 429, "{name}");
         let wait: u64 = wait.expect("a wait").parse().unwrap();
-        assert!((1..=900).contains(&wait), "{name}: {wait} seconds");
+        assert!((899..=900).contains(&wait), "{name}: {wait} seconds");
     }
 }
 
@@ -6626,10 +6626,26 @@ async fn two_gateways_count_together_an_account_and_what_an_unlock_forgets() {
         assert_eq!(try_login(&pair.a, "ana").await.0, 429, "{name}: held at A");
         assert_eq!(try_login(&pair.b, "ana").await.0, 429, "{name}: held at B");
         // One gateway's unlock frees the account at both.
+        // An unlock the Registry could not take is an error, not a success: the account is still
+        // held at B.
+        pair.a.relay().writes_fail.store(true, Ordering::SeqCst);
         assert!(
-            pair.a.gateway.login_guard().unlock("ana", None).await,
+            pair.a
+                .gateway
+                .login_guard()
+                .unlock("ana", None)
+                .await
+                .is_err(),
             "{name}"
         );
+        assert_eq!(try_login(&pair.b, "ana").await.0, 429, "{name}: still held");
+        pair.a.relay().writes_fail.store(false, Ordering::SeqCst);
+        pair.a
+            .gateway
+            .login_guard()
+            .unlock("ana", None)
+            .await
+            .unwrap();
         assert_eq!(try_login(&pair.b, "ana").await.0, 401, "{name}: freed at B");
     }
 }
@@ -6782,7 +6798,7 @@ async fn ha_login_a_gateway_whose_clock_runs_ahead_reads_the_registrys_window() 
         let (status, wait) = try_login(&pair.b, "ana").await;
         assert_eq!(status, 429, "{name}: the window A opened still stands");
         let wait: u64 = wait.expect("a wait").parse().unwrap();
-        assert!((1..=900).contains(&wait), "{name}: {wait} seconds");
+        assert!((899..=900).contains(&wait), "{name}: {wait} seconds");
     }
 }
 

@@ -402,14 +402,20 @@ pub(crate) async fn unlock(
         return Err(AdminError::Api(ApiError::not_found()));
     };
     audit(&gateway, &person, "account.unlock", &name).await?;
-    let everywhere = gateway
+    if let Err(error) = gateway
         .login_guard()
         .unlock(&name, Some(&existing.id))
-        .await;
-    Ok(Json(AccountUnlocked {
-        account: name,
-        everywhere,
-    }))
+        .await
+    {
+        // Not a success with a log line: the administrator is told, and the record says so.
+        tracing::warn!("the counts of an account were not cleared: {error}");
+        audit(&gateway, &person, "account.unlock.failed", &name).await?;
+        return Err(AdminError::Api(ApiError::refused(
+            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+            "the counts were not cleared".to_owned(),
+        )));
+    }
+    Ok(Json(AccountUnlocked { account: name }))
 }
 
 async fn changed_account(

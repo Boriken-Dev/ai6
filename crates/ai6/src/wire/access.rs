@@ -233,10 +233,6 @@ pub struct AccountChanged {
 pub struct AccountUnlocked {
     /// The account that was unlocked.
     pub account: String,
-    /// Whether what was counted against it from everywhere is gone from every gateway: `false`
-    /// when the Registry could not be written, and another gateway may still hold the account
-    /// off until the window passes.
-    pub everywhere: bool,
 }
 
 /// The change a `PUT` asks for; an absent key is left as it is.

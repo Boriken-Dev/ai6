@@ -36,18 +36,18 @@ coqui-aos = { git = "https://github.com/Boriken-Dev/coqui-aos", rev = "7ebc73360
 anycfg = { git = "https://github.com/jose-pr/anycfg-rs", rev = "bf71f7097a550037972a0651e8bd35747b8dcd11" }
 # Shared access kinds, models, role authorizer and the five access providers, pinned to the
 # same guatiao revision as above so kinds and plugins agree.
-coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
-coqui-roles = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
+coqui-access = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }
+coqui-roles = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }
 # Short-lived caches in front of the Directory and Authorizer a gateway loads.
-coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56", features = ["cache"] }
+coqui-access-kit = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29", features = ["cache"] }
 # Which proxies are believed about a client's address, certificate and subject.
-coqui-access-claims = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
+coqui-access-claims = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }
 # One-time codes (TOTP) as a second step, with enrolment and recovery codes.
-coqui-access-totp = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
+coqui-access-totp = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }
 # Passkeys (WebAuthn) as a first or a second step, with registration.
-coqui-access-passkey = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
+coqui-access-passkey = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }
 # The sign-in policy: which methods a sign-in may use, from where, and what it still needs.
-coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
+coqui-access-signin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
 clap = { version = "4", default-features = false, features = ["derive", "help", "std", "usage"] }
 serde = { version = "1", default-features = false, features = ["derive"] }

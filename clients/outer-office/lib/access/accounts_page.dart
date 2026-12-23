@@ -114,18 +114,10 @@ class _AccountsTabState extends State<AccountsTab> {
 
   Future<void> _unlock(String name) async {
     try {
-      final everywhere = await widget.api.unlock(name);
+      await widget.api.unlock(name);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            everywhere
-                ? 'Unlocked $name.'
-                : 'Unlocked $name here; another gateway may hold it off until '
-                      'the window passes.',
-          ),
-        ),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Unlocked $name.')));
     } on AccessRefused catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)

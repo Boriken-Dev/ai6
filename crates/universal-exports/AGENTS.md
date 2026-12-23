@@ -275,9 +275,10 @@ the counts are sealed Registry documents (`RelayTable`: families `throttle-login
 gateway; a refused try writes nothing, a let-through try writes up to three documents and settling it
 writes them again (about `3 x per_address` a window from one flood). A Registry that cannot be written
 leaves the kit counting in this process; one that does not answer within `[unex.relay] registry_wait`
-refuses the try with the `429` of a counted refusal, whose `Retry-After` is the window (`slow_most` for a
-held-off account). `unlock(name, person)` removes the account's count from everywhere and the person's
-later steps. A gateway that holds no relay key counts for itself alone; `Relay::key_fault` reports that
+refuses the try with the `429` of a counted refusal, whose `Retry-After` is the kit's `clears_in` after
+`Address`, `Device` and `Held` (their own doing, at least a second) and the whole window after any other
+limit. `unlock(name, person)` is `Throttle::clear_account` and `clear_person` and answers a `Result`;
+the route answers `503` and audits `account.unlock.failed` when it fails. A gateway that holds no relay key counts for itself alone; `Relay::key_fault` reports that
 while other gateways are up. The device cookie `__Secure-ai6_device` (`device`, `mark`, `forget_devices`)
 is a kit mark bound to the person and a per-person generation kept in Registry family `device-generation`;
 a password change, a removed account and `account.factor.revoke` raise it. `Sweep` removes, at each `resync`,

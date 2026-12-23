@@ -567,7 +567,7 @@ void main() {
     final requests = <http.Request>[];
     final controller = board(requests, ['account.manage'], (request) {
       if (request.method == 'POST') {
-        return json({'account': 'ann', 'everywhere': true});
+        return json({'account': 'ann'});
       }
       return json([
         {'name': 'ann', 'groups': <String>[], 'disabled': false},
@@ -579,6 +579,25 @@ void main() {
     final post = requests.lastWhere((r) => r.method == 'POST');
     expect(post.url.path, '/v1/user/accounts/ann/unlock');
     expect(find.text('Unlocked ann.'), findsOneWidget);
+  });
+
+  testWidgets('an unlock the gateway could not carry out says so', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final controller = board(requests, ['account.manage'], (request) {
+      if (request.method == 'POST') {
+        return json({'error': 'the counts were not cleared'}, 503);
+      }
+      return json([
+        {'name': 'ann', 'groups': <String>[], 'disabled': false},
+      ]);
+    });
+    await openAccess(tester, controller);
+    await tester.tap(find.text('Unlock'));
+    await tester.pumpAndSettle();
+    expect(find.text('the counts were not cleared'), findsOneWidget);
+    expect(find.text('Unlocked ann.'), findsNothing);
   });
 
   testWidgets('an account manager sees an account\'s pins and adds and removes '

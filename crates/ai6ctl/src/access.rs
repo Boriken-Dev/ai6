@@ -908,15 +908,7 @@ pub(crate) async fn run_accounts(
                 None::<&()>,
             )
             .await?;
-            if answer.everywhere {
-                println!("account {} unlocked", plain(&answer.account));
-            } else {
-                println!(
-                    "account {} unlocked here; another gateway may hold it off until the window \
-                     passes",
-                    plain(&answer.account)
-                );
-            }
+            println!("account {} unlocked", plain(&answer.account));
         }
         AccountsCommand::Pins {
             name,

@@ -127,7 +127,7 @@ public-suffix = "0.2"
 async-trait = "0.1"
 # Libraries to load, never to link: depending on them has Cargo build each beside the test
 # binaries, where the page tests load the real page authenticators.
-coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
-coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
-coqui-access-signin-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
-coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "df8187e3aaa649132bbcdaa00e1e509fcd113c56" }
+coqui-access-mtls-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }
+coqui-access-proxy-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }
+coqui-access-signin-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }
+coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }

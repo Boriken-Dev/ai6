@@ -28,7 +28,7 @@ use ai6::directorates::registry::factors::FactorChange;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, header::COOKIE};
 use coqui_access::Person;
 use coqui_access_kit::throttle::{
-    Attempt, Device, Devices, Limit, Origin, Subject, Throttle, ThrottleLimits, Tries,
+    Attempt, Device, Devices, Limit, Origin, Refused, Subject, Throttle, ThrottleLimits, Tries,
 };
 use coqui_access_kit::{Keyed, Revision, Snapshot, SourceError, Table, UpdateOne};
 use guatiao_serde::{Presentation, Walked, from_deserializer};
@@ -49,10 +49,6 @@ const NAMES_LABEL: &str = "ai6 throttle names v1";
 
 /// What the device marks are made under: a subkey of the relay key made for it.
 const MARKS_LABEL: &str = "ai6 throttle device marks v1";
-
-/// The domain the kit digests a name under, which the unlock reproduces to find the record of an
-/// account's tries from everywhere.
-const KIT_NAME_DOMAIN: &str = "coqui-access-kit throttle name";
 
 /// How password and key tries are counted, and where the address of a try is read. Every field
 /// has a default that is safe for a gateway on the public internet.
@@ -403,28 +399,22 @@ enum Who {
 /// The counts of one budget, and the rules for reading an address and a device mark with them.
 pub(crate) struct SignInThrottle {
     throttle: Arc<Throttle>,
-    table: Option<Arc<RelayTable>>,
     forwarding: Forwarding,
     name_bytes: usize,
     limits: ThrottleLimits,
     registry_wait: Option<Duration>,
     marks: Option<Marks>,
-    /// The key the throttle's names are digested under, kept to find an account's record.
-    names: Option<[u8; 32]>,
 }
 
 impl SignInThrottle {
     /// The counts of `scope`, shared through the Registry `relay` reaches when it holds a key.
     pub(crate) fn new(limits: &LoginLimits, scope: Scope, relay: Option<Arc<Relay>>) -> Self {
         let mut throttle = Throttle::new(limits.tries);
-        let mut table = None;
-        let mut names = None;
         let mut registry_wait = None;
         if let Some(key) = relay.as_ref().and_then(|relay| relay.subkey(NAMES_LABEL)) {
             match Throttle::new(limits.tries).keyed(&key) {
                 Ok(keyed) => {
                     throttle = keyed;
-                    names = Some(key);
                 }
                 Err(error) => tracing::warn!("the sign-in counts keep names unkeyed: {error}"),
             }
@@ -432,21 +422,18 @@ impl SignInThrottle {
         if let Some(relay) = &relay {
             registry_wait = Some(relay.limits().relay.registry_wait.0);
             let shared = Arc::new(RelayTable::new(Arc::clone(relay), scope));
-            throttle = throttle.shared(shared.clone());
-            table = Some(shared);
+            throttle = throttle.shared(shared);
         }
         let marks = (scope == Scope::Login)
             .then(|| Marks::new(limits, relay))
             .flatten();
         Self {
             throttle: Arc::new(throttle),
-            table,
             forwarding: Forwarding::new(limits),
             name_bytes: limits.name_bytes,
             limits: limits.tries,
             registry_wait,
             marks,
-            names,
         }
     }
 
@@ -468,13 +455,20 @@ impl SignInThrottle {
         self.forwarding.source(headers, connection)
     }
 
-    /// What a person is told to wait after a refusal: as long as a failed try counts, which is
-    /// the most a limit can last. It says nothing about the account, since every account is
-    /// counted alike.
-    fn told(&self, limit: Option<Limit>) -> Duration {
-        match limit {
-            Some(Limit::Held) => Duration::from_secs(self.limits.slow_most_s.max(1)),
-            _ => Duration::from_secs(self.limits.window_s),
+    /// What a person is told to wait after a refusal. Where the limit is the person's own doing
+    /// (their address, their own device, an account held off for how it was tried) it is when the
+    /// kit says the limit clears, never less and at least a second. After a limit that counts
+    /// other people's tries (the account from everywhere, a network, the unknown) or when the
+    /// counts did not answer, it is the whole window, so the time shows nobody's tries.
+    fn told(&self, refused: Option<&Refused>) -> Duration {
+        let window = Duration::from_secs(self.limits.window_s.max(1));
+        match refused {
+            Some(refused)
+                if matches!(refused.limit, Limit::Address | Limit::Device | Limit::Held) =>
+            {
+                refused.clears_in.max(Duration::from_secs(1))
+            }
+            _ => window,
         }
     }
 
@@ -535,7 +529,7 @@ impl SignInThrottle {
             Some(Ok(Err(refused))) => {
                 tokio::time::sleep(refused.answer_in).await;
                 tracing::debug!(limit = ?refused.limit, "a sign-in try was held off");
-                Err(self.told(Some(refused.limit)))
+                Err(self.told(Some(&refused)))
             }
             _ => {
                 tracing::warn!("a sign-in try was refused: the counts did not answer in time");
@@ -586,7 +580,7 @@ impl SignInThrottle {
             }),
             Some(Ok(Err(refused))) => {
                 tokio::time::sleep(refused.answer_in).await;
-                Err(self.told(Some(refused.limit)))
+                Err(self.told(Some(&refused)))
             }
             _ => {
                 tracing::warn!("a sign-in step was refused: the counts did not answer in time");
@@ -633,14 +627,16 @@ impl SignInThrottle {
 
     /// The same as [`counted_address`](Self::counted_address), for a caller that is not async.
     pub(crate) fn tried_address(&self, source: IpAddr) -> Option<Duration> {
-        let Ok(attempt) = self
+        match self
             .throttle
             .begin(Origin::new(Self::known(source)), Subject::Certificate)
-        else {
-            return Some(self.told(None));
-        };
-        drop(attempt);
-        None
+        {
+            Ok(attempt) => {
+                drop(attempt);
+                None
+            }
+            Err(refused) => Some(self.told(Some(&refused))),
+        }
     }
 
     /// The device `headers` carry a mark of, for a try at the account `name`.
@@ -682,45 +678,29 @@ impl SignInThrottle {
     }
 
     /// An administrator's unlock of `account`: what was counted against it from everywhere goes,
-    /// and what was counted against `person`'s later steps. What one address counted against it
-    /// stays, and ends with the window.
+    /// and what was counted against `person`'s later steps. What one address or one device counted
+    /// against it stays, and ends with the window.
     ///
-    /// Whether the unlock held in the Registry: `false` when it could not be written, so another
-    /// gateway may still hold the account off.
-    pub(crate) async fn unlock(&self, account: &str, person: Option<&str>) -> bool {
+    /// # Errors
+    ///
+    /// When the counts could not be cleared (the Registry could not be written): the account may
+    /// still be held off at another gateway.
+    pub(crate) async fn unlock(&self, account: &str, person: Option<&str>) -> Result<(), String> {
         let throttle = Arc::clone(&self.throttle);
-        let table = self.table.clone();
-        let key = self.names;
         let account = self.cut(account).to_owned();
         let person = person.map(str::to_owned);
         tokio::task::spawn_blocking(move || {
             if let Some(person) = &person {
-                throttle.clear_person(person);
+                throttle
+                    .clear_person(person)
+                    .map_err(|error| error.to_string())?;
             }
-            let Some(table) = table else {
-                return true;
-            };
-            let record = format!("all:{}", name_digest(key.as_ref(), &account));
-            table.remove(&record).is_ok()
+            throttle
+                .clear_account(&account)
+                .map_err(|error| error.to_string())
         })
         .await
-        .unwrap_or(false)
-    }
-}
-
-/// The digest the kit keeps a name under: HMAC-SHA-256 under the throttle's key with the kit's
-/// domain, or a plain SHA-256 of the domain-separated name without one, cut to 32 hex digits. A
-/// test holds this to what the kit writes.
-fn name_digest(key: Option<&[u8; 32]>, name: &str) -> String {
-    let name = name.trim().to_lowercase();
-    match key {
-        Some(key) => data_encoding::HEXLOWER.encode(&coqui_access_kit::secret::mac(
-            key,
-            KIT_NAME_DOMAIN,
-            &[name.as_bytes()],
-        ))[..32]
-            .to_owned(),
-        None => coqui_access_kit::secret::hash(&name, Some(KIT_NAME_DOMAIN))[..32].to_owned(),
+        .map_err(|_| "the unlock did not finish".to_owned())?
     }
 }
 
@@ -875,6 +855,64 @@ pub fn retired_keys_notice(table: &LoginTable, per_name: Option<u32>) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ip(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_person_is_told_when_their_own_limit_clears_and_the_window_after_other_peoples() {
+        // One address's own tries: told when they clear, which has begun to run.
+        let own = SignInThrottle::new(&LoginLimits::tries(1, 100), Scope::Login, None);
+        let first = own.password(ip("198.51.100.1"), "ana", None).await.unwrap();
+        drop(first);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let wait = own
+            .password(ip("198.51.100.1"), "ana", None)
+            .await
+            .err()
+            .expect("the second try is refused");
+        assert!(
+            wait >= Duration::from_secs(1) && wait <= Duration::from_secs(897),
+            "{wait:?}"
+        );
+        // An account's tries from everywhere are other people's: the whole window, whenever.
+        let others = SignInThrottle::new(&LoginLimits::tries(100, 1), Scope::Login, None);
+        let first = others
+            .password(ip("198.51.100.1"), "ana", None)
+            .await
+            .unwrap();
+        drop(first);
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let wait = others
+            .password(ip("198.51.100.2"), "ana", None)
+            .await
+            .err()
+            .expect("the account is held off");
+        assert_eq!(wait, Duration::from_secs(900));
+    }
+
+    #[tokio::test]
+    async fn an_unlock_clears_an_accounts_tries_from_everywhere() {
+        let guard = SignInThrottle::new(&LoginLimits::tries(100, 1), Scope::Login, None);
+        let first = guard
+            .password(ip("198.51.100.1"), "ana", None)
+            .await
+            .unwrap();
+        drop(first);
+        assert!(
+            guard
+                .password(ip("198.51.100.2"), "Ana ", None)
+                .await
+                .is_err()
+        );
+        guard.unlock("ana", None).await.unwrap();
+        let again = guard
+            .password(ip("198.51.100.3"), "ana", None)
+            .await
+            .unwrap();
+        drop(again);
+    }
 
     #[test]
     fn the_records_defaults_are_the_kits_defaults() {

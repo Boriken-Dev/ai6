@@ -11079,7 +11079,8 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        assert!((1..=900).contains(&wait));
+        // An address's own tries clear when the first of them leaves the window.
+        assert!((899..=900).contains(&wait), "{wait}");
         server.abort();
     }
 
@@ -11168,7 +11169,17 @@ mod tests {
         }
         let stranger = page_login(&base, "alice", "right", "198.51.100.13", None).await;
         assert_eq!(stranger.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert!(stranger.headers().contains_key(RETRY_AFTER));
+        // The account's tries from everywhere are other people's too: the whole window, 15
+        // minutes, shows when nobody tried.
+        assert_eq!(
+            stranger
+                .headers()
+                .get(RETRY_AFTER)
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "900"
+        );
         // The owner's own device, from an address of its own, gets in.
         let owner = page_login(&base, "alice", "right", "198.51.100.50", Some(&device)).await;
         assert_eq!(owner.status(), StatusCode::CREATED);
@@ -11238,12 +11249,11 @@ mod tests {
         let held = page_login(&base, "alice", "right", "198.51.100.13", None).await;
         assert_eq!(held.status(), StatusCode::TOO_MANY_REQUESTS);
         // What the throttle named the account's count is what an unlock removes.
-        assert!(
-            gateway
-                .login_guard()
-                .unlock("alice", Some("alice-id"))
-                .await
-        );
+        gateway
+            .login_guard()
+            .unlock("alice", Some("alice-id"))
+            .await
+            .unwrap();
         let freed = page_login(&base, "alice", "right", "198.51.100.14", None).await;
         assert_eq!(freed.status(), StatusCode::CREATED);
         server.abort();
