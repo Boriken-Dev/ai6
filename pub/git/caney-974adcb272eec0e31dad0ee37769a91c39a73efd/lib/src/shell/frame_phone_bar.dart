@@ -159,60 +159,67 @@ class _PhoneEntry extends StatelessWidget {
         selected: selected,
         label: count > 0 ? '$label, ${words.badge(count)}' : label,
         onTap: onTap,
-        excludeSemantics: true,
         child: FocusRing(
           radius: radius,
           child: InkWell(
             borderRadius: radius,
             onTap: onTap,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 64),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Stack(
-                      clipBehavior: Clip.none,
-                      children: [
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? look.selected
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 4,
+            // The node above says the tap and the words; the ink's focus joins that node.
+            excludeFromSemantics: true,
+            child: ExcludeSemantics(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 64),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 8,
+                    horizontal: 2,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? look.selected
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(16),
                             ),
-                            child: IconTheme.merge(
-                              data: IconThemeData(color: color, size: 22),
-                              child: icon,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 4,
+                              ),
+                              child: IconTheme.merge(
+                                data: IconThemeData(color: color, size: 22),
+                                child: icon,
+                              ),
                             ),
                           ),
-                        ),
-                        if (count > 0)
-                          PositionedDirectional(
-                            top: -2,
-                            end: 6,
-                            child: _Badge(count: count),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: color,
-                        fontWeight: selected ? FontWeight.w600 : null,
+                          if (count > 0)
+                            PositionedDirectional(
+                              top: -2,
+                              end: 6,
+                              child: _Badge(count: count),
+                            ),
+                        ],
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 4),
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: color,
+                              fontWeight: selected ? FontWeight.w600 : null,
+                            ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

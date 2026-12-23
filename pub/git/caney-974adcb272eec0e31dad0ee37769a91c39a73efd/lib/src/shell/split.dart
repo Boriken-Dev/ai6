@@ -219,6 +219,7 @@ class SplitPane extends StatefulWidget {
     this.otherMin = 120,
     this.onChanged,
     this.onEnd,
+    this.onReset,
     this.label,
     this.step = _step,
     this.dividerKey,
@@ -246,6 +247,10 @@ class SplitPane extends StatefulWidget {
 
   /// A drag, a key press or a reset finished: the size is worth keeping.
   final ValueChanged<double>? onEnd;
+
+  /// Home or a double click, told in place of [onChanged] and [onEnd]: for an owner that forgets the size
+  /// and goes back to its default itself.
+  final VoidCallback? onReset;
 
   /// What a screen reader calls the divider; [ShellWords.resize] when null.
   final String? label;
@@ -290,6 +295,7 @@ class _SplitPaneState extends State<SplitPane> {
 
   void _reset() {
     setState(() => _size = widget.defaultSize ?? _initial);
+    if (widget.onReset case final reset?) return reset();
     widget.onChanged?.call(_current);
     _end();
   }

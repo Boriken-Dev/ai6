@@ -352,7 +352,9 @@ class _Entry extends StatelessWidget {
               focusNode: node,
               borderRadius: radius,
               onTap: onTap,
-              child: content,
+              // The entry's node below says the tap and the words; the ink's focus joins that node.
+              excludeFromSemantics: true,
+              child: ExcludeSemantics(child: content),
             ),
           ),
         );
@@ -375,7 +377,6 @@ class _Entry extends StatelessWidget {
                 ? '${section.label}, ${words.badge(count)}'
                 : section.label,
             onTap: onTap,
-            excludeSemantics: true,
             child: entry,
           ),
         );

@@ -22,9 +22,12 @@ class _FocusRingState extends State<FocusRing> {
     final ring =
         _focused &&
         FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    // It never takes the focus itself, so it says nothing of it to the semantics tree: the focusable
+    // node inside reports its own.
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
+      includeSemantics: false,
       onFocusChange: (focused) => setState(() => _focused = focused),
       child: DecoratedBox(
         position: DecorationPosition.foreground,

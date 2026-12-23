@@ -21,11 +21,19 @@ class NoticeAction {
 /// A short message for the person.
 @immutable
 class ShellNotice {
-  const ShellNotice(this.text, {this.kind = NoticeKind.info, this.action});
+  const ShellNotice(
+    this.text, {
+    this.kind = NoticeKind.info,
+    this.action,
+    this.duration,
+  });
 
   final String text;
   final NoticeKind kind;
   final NoticeAction? action;
+
+  /// How long it stays, [ShellNotices.stays] until it is dismissed; null: as its [kind] does.
+  final Duration? duration;
 
   bool _same(ShellNotice other) =>
       other.text == text &&
@@ -54,6 +62,9 @@ class ShellNotices extends ChangeNotifier {
     NoticeKind.error: null,
   };
 
+  /// The [ShellNotice.duration] of a notice that stays until it is dismissed.
+  static const Duration stays = Duration(microseconds: -1);
+
   /// How long a notice of each kind stays; null, or a kind left out, until it is dismissed.
   final Map<NoticeKind, Duration?> durations;
 
@@ -62,6 +73,7 @@ class ShellNotices extends ChangeNotifier {
 
   /// How long [notice] stays, or null when it stays until it is dismissed.
   Duration? durationOf(ShellNotice notice) {
+    if (notice.duration case final own?) return own == stays ? null : own;
     final kind = durations[notice.kind];
     if (kind == null || notice.action == null) return kind;
     return kind > actionDuration ? kind : actionDuration;
@@ -95,14 +107,21 @@ class ShellNotices extends ChangeNotifier {
   /// How many notices wait behind [current].
   int get waiting => _waiting.length;
 
-  /// Shows [text] now, or after the ones before it.
+  /// Shows [text] now, or after the ones before it, for [duration] ([stays]: until it is dismissed;
+  /// null: as long as its [kind] does).
   void show(
     String text, {
     NoticeKind kind = NoticeKind.info,
     NoticeAction? action,
+    Duration? duration,
   }) {
     if (_disposed) return;
-    final notice = ShellNotice(text, kind: kind, action: action);
+    final notice = ShellNotice(
+      text,
+      kind: kind,
+      action: action,
+      duration: duration,
+    );
     final last = _waiting.isNotEmpty ? _waiting.last : _current;
     if (last != null && last._same(notice)) return;
     if (_current == null) {
@@ -242,6 +261,8 @@ class _NoticeViewState extends State<NoticeView> {
   void dispose() {
     _detach(widget.notices);
     widget.notices.removeListener(_changed);
+    // A view that goes tells nobody that the pointer left it.
+    if (_hover || _focus) widget.notices.held = false;
     super.dispose();
   }
 

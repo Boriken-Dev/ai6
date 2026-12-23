@@ -12,13 +12,17 @@
 /// Shell: [AppSection], [SectionRail], [SplitPane], [ShellLayout], [CommandPalette] and the rest of the pieces a shell is built
 /// from. See `shell.dart`.
 ///
+/// Notices: [AppNotifier] tells the person from outside the window, [NotifyWhenAway] only while no window is looked at. See `notify.dart`.
+///
 /// Files and links: [FileDropArea], [FilePasteArea], [pickFiles], [openLink], [openLinkWhen], [saveFile]. See `window_files.dart`.
 library;
 
 export 'look.dart';
+export 'notify.dart';
 export 'shell.dart';
 export 'sign_in.dart';
 export 'src/windows/app_windows.dart';
+export 'src/windows/page_address.dart' show pageRouteInformationProvider;
 export 'src/windows/seam.dart' show WebWindowingOwner;
 export 'src/windows/view_backend.dart'
     show

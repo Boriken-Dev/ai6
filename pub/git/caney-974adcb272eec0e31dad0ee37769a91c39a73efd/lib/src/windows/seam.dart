@@ -15,6 +15,7 @@ import 'package:flutter/src/foundation/_features.dart' show isWindowingEnabled;
 import 'package:flutter/src/widgets/_window.dart';
 import 'package:flutter/widgets.dart';
 
+import '../main_view.dart';
 import 'app_windows.dart';
 import 'view_backend.dart';
 
@@ -288,10 +289,14 @@ final class _ManagedRootState extends State<_ManagedRoot> {
       title: widget.title,
       delegate: _MainDelegate(widget.onMainClosed),
     );
+    dartMainView = _mainView = _main.rootView.viewId;
   }
+
+  int? _mainView;
 
   @override
   void dispose() {
+    if (dartMainView == _mainView) dartMainView = null;
     _main.dispose();
     super.dispose();
   }

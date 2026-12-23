@@ -16,6 +16,8 @@ do that, `open` returns null and the caller shows the content inline.
   either the stock runner's view or one the app makes.
 - **Windows on the web** — `window.open` and `app.addView`, so typing, IME composition, Enter, Tab, shortcuts and focus work in the
   new window as they do in the page, in Chrome, Edge, Chromium, Firefox and Safari on a Mac (typing with an input method is not tested in Firefox or Safari); a blocked pop-up opens nothing and the caller shows the content inline.
+- **The page's address** — `pageRouteInformationProvider()` gives a `Router` the browser's address, history entries, back and forward and the
+  router's state where the app's windows are views and the engine keeps no address; it is Flutter's own provider everywhere else.
 - **One sign-in screen**: `SignInScreen` takes the methods offered (password, one-time code, recovery code, passkey, certificate), a callback
   for each that answers in, refused, wait or next step, a brand and a background design, and works for the web and the desktop: centred
   tabs or a picker, password-manager autofill, passkeys through the platform (`navigator.credentials.get` in a browser, Windows Hello through webauthn.dll, macOS through AuthenticationServices), light and dark, and a
@@ -86,12 +88,14 @@ void openRun(BuildContext context, String id) {
 | `WindowsHost` | `wrap` an app with its windows, or `run` it, in a browser too |
 | `WebWindowFallback` | Why a browser page has no views (`AppWindows.webFallback`): `engine`, `frame`, `start`, `windowing`, `app` |
 | `WebWindowingOwner` | The windowing owner a browser installs; Flutter has none for the web |
+| `pageRouteInformationProvider` | A `Router`'s address and history in a page whose windows are views; Flutter's own provider elsewhere |
 | `servedBase`, `viewDocument` | Where the page is served from (below `<base href>`), and the view's `ownerDocument`; null off the web |
 | `SignInScreen`, `SignInCallbacks`, `SignInResult` | The sign-in screen, one callback per method, and what a callback answers |
 | `SignInFlow`, `SignInBackend`, `SignInOffer`, `SignInAnswer` | The app's half of a sign-in over a backend: loads the offer, the panels, the later step, the refusals |
 | `SignInBrand`, `SignInBackground`, `SignInStep`, `SignInStrings` | The product's name and mark, the background design, the step, the texts |
 | `FileDropArea`, `FilePasteArea`, `WindowFile` | Take files dropped or pasted in the window they are drawn in (a browser and Windows; nothing on macOS and Linux) |
 | `pickFiles`, `openLink`, `openLinkWhen`, `saveFile` | Ask for files, open a link (also one that comes later), save a file, from the window of a click |
+| `AppNotifier`, `AppNotice`, `NotifyWhenAway`, `NotifyLeave` | Tell the person from outside the window, and only while no window of the app is looked at (the web and Windows; `unavailable` elsewhere) |
 | `PasskeyAuthenticator` | Passkeys through the platform: the browser's WebAuthn, Windows' webauthn.dll, macOS' AuthenticationServices; not available on Linux |
 | `LookTokens`, `checkContrast` | The semantic colours and sizes a shell, widgets and an app's theme share, from a `ColorScheme` or the theme's own; a test of their 4.5:1 contrast |
 | `AppSection`, `SectionGroup`, `SectionRail` | The sections of an app and the rail that chooses between them: icon or labelled, groups, foot entries, badges, keys, a scrolling list |
@@ -170,6 +174,31 @@ A browser opens a chooser or a tab only for the window that has the person's cli
 file dropped on a window where no area takes it does not open in the browser. On Windows each window that has an area takes files dropped
 from another program, and Ctrl+V pastes files and pictures into a paste area, through `dart:ffi` with no plug-in; macOS and Linux take
 nothing. `AGENTS.md` has the rules.
+
+### Telling the person when no window is looked at
+
+```dart
+import 'package:caney/notify.dart';
+
+final notifier = AppNotifier(appName: 'Example', appId: 'example');
+final away = NotifyWhenAway(notifier: notifier, attended: AppWindows.of(context).attended);
+notifier.opened.listen((id) => showJob(id));        // the person chose a notice; the page is in front
+
+// In the click that starts the long job, so a browser takes the question:
+onPressed: () async {
+  await notifier.ask();                               // given, refused, or unavailable here
+  final job = await startJob();
+  await job.done;
+  await away.show(AppNotice(id: job.id, title: 'Your job finished'));
+}
+```
+
+On the web a notice is the page's own `Notification`: it shows while the page is behind another tab or minimized, and not at all once the
+page is closed. On Windows it is a toast under the app's own application id, registered in the current user's part of the registry at the
+first show, with no Start menu shortcut and no plug-in; a click restores and fronts the main window. A toast stays in the notification
+centre after the app ends, where nothing opens it, so dispose the notifier before the app exits. `AppNotifier.forget` takes the id away
+again. The words are on a lock screen, so they hold nothing the person did not ask to show. Other platforms answer `unavailable` for now.
+`AGENTS.md` has the rules.
 
 ### Sign in
 
@@ -287,6 +316,8 @@ CANEY_BROWSER=path/to/chromium CANEY_PAGE=app/build/web node start_failure.mjs
 CANEY_BROWSER=path/to/chromium CANEY_PAGE=app/build/web node views_reason.mjs
 CANEY_BROWSER=path/to/chromium CANEY_PAGE=app/build/web node window_calls.mjs
 CANEY_BROWSER=path/to/chromium CANEY_PAGE=app/build/web node window_files.mjs
+CANEY_BROWSER=path/to/chromium CANEY_PAGE=app/build/web node notify.mjs
+CANEY_BROWSER=path/to/chromium CANEY_PAGE=app/build/web node address.mjs
 CANEY_DRIVER=bidi CANEY_BROWSER=path/to/firefox CANEY_PAGE=app/build/web node popup_view.mjs
 CANEY_DRIVER=webdriver CANEY_BROWSER=http://127.0.0.1:4467 CANEY_PAGE=app/build/web node popup_view.mjs
 ```
@@ -298,8 +329,11 @@ shows a prompt before a page reads text another page copied, which no driver ans
 `pbpaste` instead; keep the Mac's screen unlocked while it runs.
 
 `start_failure.mjs` starts the page with a file missing or held back, an unknown option, another script's failure and the app's own words, and
-reads what the splash shows (the failed or slow words and the reload button). `window_calls.mjs` prints a table of what a browser does with `window.open`, links, downloads and file choosers made from a click in a page's view and a pop-up's view. `window_files.mjs` drops, pastes, picks, opens links (also ones that come later) and saves from the page and from a window of its own, and prints which inputs are the browser's own and which the test makes. `views_reason.mjs` starts the page in each way the bootstrap decides (the engine list emptied, a frame, no check in the
+reads what the splash shows (the failed or slow words and the reload button). `window_calls.mjs` prints a table of what a browser does with `window.open`, links, downloads and file choosers made from a click in a page's view and a pop-up's view. `window_files.mjs` drops, pastes, picks, opens links (also ones that come later) and saves from the page and from a window of its own, and prints which inputs are the browser's own and which the test makes. `notify.mjs` shows real notices from the page, with the permission set through the driver, and reads back what the browser showed, withdrew and told; a case a headless browser cannot be made to do is printed as a skip with its reason. `views_reason.mjs` starts the page in each way the bootstrap decides (the engine list emptied, a frame, no check in the
 bootstrap), reads the reason the page and the app give, and checks `open` returns null and opens no window when views are unavailable. `popup_view.mjs` also draws a window on a screen of another scale (emulated) and checks the canvas has one pixel per device pixel and that input lands in the right place.
+
+`address.mjs` drives a `Router` over `pageRouteInformationProvider()`: a link into the app, navigation, replacement, back and forward, a
+hash typed, a reload with the router's state, the path strategy under a prefix, a navigation made in a pop-up, and the page in one view.
 
 `first_paint.mjs` serves the page under a path prefix with the content security policy of `tool/web/content_security_policy.txt` and every
 request outside its origin blocked, and checks the splash, the first frame and that nothing was refused.
@@ -307,6 +341,8 @@ request outside its origin blocked, and checks the splash, the first frame and t
 `tool/desktop_test/app` is a small Windows app of two windows that draws the file and link calls (`flutter build windows`).
 `tool/desktop_test/check.ps1` runs its own checks of drops and pastes in both windows, with no pointer and no key of the person's, and
 calls the windows' drop targets from another process (`-Runs 20` for twenty runs).
+`tool/desktop_test/notify.ps1` shows, replaces and withdraws silent toasts and reads them back from Windows' history, clicks one while the
+main window is minimized, and removes what the check's application id left in the registry.
 
 `docs/upstream/` holds the engine change that would make the shims in `lib/src/windows/web_views.dart` unnecessary, ready to send.
 

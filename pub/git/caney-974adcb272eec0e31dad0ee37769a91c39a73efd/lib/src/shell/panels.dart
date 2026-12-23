@@ -26,8 +26,8 @@ enum PanelFocus {
 ///
 /// The frame places it as [ShellLayout.panelPlacement] says, or by the window's width: beside the
 /// main view, a sheet over it or full screen, as [ShellBreakpoints.placementFor] says. The body keeps
-/// its state between those, and while the panel is closed unless [keep] is false; in a window of its
-/// own it is built again.
+/// its state between those and a window of its own, and while the panel is closed unless [keep] is
+/// false.
 @immutable
 class ShellPanel {
   const ShellPanel({
@@ -39,6 +39,7 @@ class ShellPanel {
     this.maxShare = 1,
     this.keep = true,
     this.atStart = false,
+    this.underMain = false,
     this.header,
     this.windowed = true,
     this.windowTitle,
@@ -71,6 +72,10 @@ class ShellPanel {
   /// room from it as it does at the end; a bottom panel ignores it. Its body keeps its state when
   /// this changes.
   final bool atStart;
+
+  /// Whether a bottom panel lies under the main view alone, with the section's side pane at its full
+  /// height beside both; a right panel ignores it.
+  final bool underMain;
 
   /// Whether the panel may go out to a window of its own where the app has windows; false leaves the
   /// button out.
