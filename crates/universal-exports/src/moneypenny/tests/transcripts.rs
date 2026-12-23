@@ -662,6 +662,8 @@ async fn version_one_transcript_replies_keep_their_bytes() {
     use ai6::directorates::registry::assistant_log::AssistantLogStore;
 
     let served = served(AssistantConfig::default()).await;
+    // The log's writer drops old entries as it starts, and this one is of 1970.
+    served.assistant.flush_log().await;
     let row = r#"{"id":"row-1","conversation":"c-1","person":"operator-007","at":1.0,"kind":"person","text":"Hello"}"#;
     let entry = serde_json::from_str::<AssistantLogEntry>(row).unwrap();
     served.registry.log_assistant_entry(&entry).unwrap();

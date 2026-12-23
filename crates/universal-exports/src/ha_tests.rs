@@ -2188,8 +2188,9 @@ async fn ha_the_load_on_the_registry_is_fixed_by_the_settings_and_input_adds_a_t
             "{name}: B wrote {writes_b} for 50 inputs"
         );
         assert!(
-            // Two more than before: the run mirror reads once for the Run registered a moment ago.
-            reads_b <= 50 + 4 + (seconds * 10.0) as u64,
+            // However short the time, one look of each kind may fall in it: the newest revisions,
+            // the mail, the controls, the frames, the watches, the run mirror and the presence.
+            reads_b <= 50 + 7 + (seconds * 10.0) as u64,
             "{name}: B read {reads_b} for 50 inputs in {seconds}s"
         );
     }
