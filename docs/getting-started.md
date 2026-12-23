@@ -125,6 +125,10 @@ own accounts, and a password the host does not accept is refused as wrong (401).
   its keeper needs; one that sets a lower ceiling keeps it and is told it has no charge. A child that
   sets none keeps its parent's ceiling, which may be locked, and is given a charge only when that
   ceiling is `00`.
+- `ai6ctl apply` (`POST /v1/user/resources/apply`) seeds the same charge for each Operation it
+  creates, once. It writes only what the document says, so a new Operation whose ceiling is not `00`
+  once the records are stored is told it has no charge (write `clearance = "00"` in it), and a
+  repeated apply seeds nothing.
 - With no bootstrap file at all, the provider is a SQLite file `ai6.db` in the platform's
   configuration directory when that directory is empty (or already holds that file); a directory
   that holds files of yours stays the provider. A provider that takes no changes (a directory of
