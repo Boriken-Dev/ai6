@@ -259,13 +259,13 @@ pub(crate) async fn challenge(
         None => {
             // A method the policy does not offer from here costs the address nothing.
             listed(&id, &offered(&gateway, &providers, context).await?)?;
-            if let Some(wait) = gateway.login_guard().counted_address(source).await {
+            if let Some(wait) = gateway.login_guard().counted_passkey(source).await {
                 return Err(ApiError::too_many_attempts(wait));
             }
             None
         }
         Some(token) => {
-            if let Some(wait) = gateway.login_guard().counted_address(source).await {
+            if let Some(wait) = gateway.login_guard().counted_passkey(source).await {
                 return Err(ApiError::too_many_attempts(wait));
             }
             let now = unix_timestamp()?;

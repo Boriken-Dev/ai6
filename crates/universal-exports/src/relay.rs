@@ -238,6 +238,18 @@ impl RelayKey {
         data_encoding::HEXLOWER.encode(&mac.finalize().into_bytes())
     }
 
+    /// A key of its own for what is made under `label`: an HMAC-SHA-256 of the label under this
+    /// key, so a use of it cannot be turned against another.
+    pub(crate) fn subkey(&self, label: &str) -> [u8; 32] {
+        use hmac::{KeyInit, Mac};
+        let mut key = [0u8; 32];
+        if let Ok(mut mac) = hmac::Hmac::<Sha256>::new_from_slice(&self.bytes) {
+            mac.update(&aad("ai6 relay subkey v1", &[label.as_bytes()]));
+            key.copy_from_slice(&mac.finalize().into_bytes());
+        }
+        key
+    }
+
     /// The key kept in the file at `path`, made there when there is none: 32 random bytes, written
     /// readable by this user alone. Of gateways that start together, all end with the key written
     /// first.
@@ -1780,6 +1792,11 @@ impl Relay {
             Ok(Err(error)) => Err(RelayError::Registry(io::Error::other(error))),
             Err(_) => Err(RelayError::Timeout),
         }
+    }
+
+    /// The key for what is made under `label`, taken from the relay key; `None` without one.
+    pub(crate) fn subkey(&self, label: &str) -> Option<[u8; 32]> {
+        self.key.get().map(|key| key.subkey(label))
     }
 
     /// Whether this gateway holds a relay key, so what it keeps in the Registry for every gateway

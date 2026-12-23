@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use ai6::directorates::m::records::EditorForm;
-use ai6::wire::access::{AccountBody, AccountChanged, AccountView};
+use ai6::wire::access::{AccountBody, AccountChanged, AccountUnlocked, AccountView};
 use ai6::{AccountInfo, AccountPut, Accounts, CONFIG_ACCESS, CONFIG_ACCOUNTS, Editor, Person};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -364,10 +364,51 @@ pub(crate) async fn reset_secret(
         .map_err(|error| AdminError::Refused(error.to_string()))?
     };
     audit(&gateway, &person, "account.secret", &name).await?;
+    // A new password ends what was known of the old one: the browsers that were the person's
+    // devices are known no more.
+    gateway.login_guard().forget_devices(&existing.id).await;
     let account = changed_account(accounts, &name).await?;
     Ok(Json(AccountChanged {
         account,
         secret: Some(secret),
+    }))
+}
+
+/// `POST /v1/user/accounts/{name}/unlock`: forgets what was counted against the account from
+/// everywhere, and against its person's later steps, so that someone who was held off by other
+/// people's wrong tries signs in at once. Needs `account.manage` at `config:accounts` and is
+/// audited before anything is changed. What one address counted against the account stays and
+/// ends with the window.
+pub(crate) async fn unlock(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+) -> Result<Json<AccountUnlocked>, AdminError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    authorize_resource_action(
+        &gateway,
+        person.clone(),
+        CONFIG_ACCOUNTS.to_owned(),
+        "account.manage",
+    )
+    .await?;
+    checked_name(&gateway, &name)?;
+    let accounts = provider(&gateway)?;
+    let Some(existing) = listed(accounts)
+        .await?
+        .into_iter()
+        .find(|info| info.name == name)
+    else {
+        return Err(AdminError::Api(ApiError::not_found()));
+    };
+    audit(&gateway, &person, "account.unlock", &name).await?;
+    let everywhere = gateway
+        .login_guard()
+        .unlock(&name, Some(&existing.id))
+        .await;
+    Ok(Json(AccountUnlocked {
+        account: name,
+        everywhere,
     }))
 }
 

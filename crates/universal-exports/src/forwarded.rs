@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::{HeaderMap, HeaderName};
 
+use crate::throttle::LoginLimits;
+
 /// Addresses whose first notice is logged, at most; past it the set starts over.
 const NOTED_MOST: usize = 1024;
 
@@ -213,6 +215,93 @@ impl TrustedProxies {
     }
 }
 
+/// How a request's client address is read: the header a trusted proxy sets, the connections it
+/// is believed from, and the secret that proxy must send.
+#[derive(Debug, Clone)]
+pub(crate) struct Forwarding {
+    header: Option<HeaderName>,
+    trusted: TrustedProxies,
+    secret: Option<ProxySecret>,
+}
+
+impl Forwarding {
+    pub(crate) fn new(limits: &LoginLimits) -> Self {
+        Self {
+            header: limits.address_header.clone(),
+            trusted: limits.trusted_proxies.clone(),
+            secret: limits.proxy_secret.clone(),
+        }
+    }
+
+    /// Whether the address header of this request is believed: the connection is a trusted proxy
+    /// (or has no socket address) and, where a proxy secret is configured, the request carries it.
+    fn believes(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> bool {
+        self.trusted.trusts(connection)
+            && self
+                .secret
+                .as_ref()
+                .is_none_or(|secret| secret.sent_in(headers))
+    }
+
+    /// The address the proxy says the client has: only from a request that is believed (see
+    /// `believes`), and then by the walk of `TrustedProxies::client`. From any other request a
+    /// header is ignored, and noted once per address.
+    fn forwarded(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> Option<IpAddr> {
+        let name = self.header.as_ref()?;
+        if !self.believes(headers, connection) {
+            if let Some(peer) = connection.filter(|_| headers.contains_key(name)) {
+                let why = if self.trusted.trusts(connection) {
+                    "it does not carry the proxy secret"
+                } else {
+                    "it is not in unex.trusted_proxies"
+                };
+                self.trusted.note_untrusted(peer.ip(), name, why);
+            }
+            return None;
+        }
+        self.trusted.client(headers, name)
+    }
+
+    /// The address a request came from, for a sign-in policy: with a header configured and the
+    /// connection a trusted proxy, what the header says (none when it says nothing readable);
+    /// from any other connection, and with no header configured, the connection's own. An
+    /// IPv4-mapped IPv6 address is the IPv4 address.
+    pub(crate) fn address(
+        &self,
+        headers: &HeaderMap,
+        connection: Option<SocketAddr>,
+    ) -> Option<IpAddr> {
+        let proxied = self.forwarded(headers, connection);
+        let found = if self.header.is_some() && self.believes(headers, connection) {
+            proxied
+        } else {
+            connection.map(|address| address.ip())
+        };
+        found.map(unmapped)
+    }
+
+    /// What a request is counted against: the client the proxy names, else the connection's
+    /// address, else a single shared bucket for the unknown.
+    pub(crate) fn source(&self, headers: &HeaderMap, connection: Option<SocketAddr>) -> IpAddr {
+        self.forwarded(headers, connection)
+            .or_else(|| connection.map(|address| address.ip()))
+            .map(unmapped)
+            .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+    }
+}
+
+/// What a try is counted against for an address: itself, or for IPv6 the /64 network it is in,
+/// since whoever has one address there has all of them.
+pub(crate) fn network(address: IpAddr) -> IpAddr {
+    match address {
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => IpAddr::V4(v4),
+            None => IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !u128::from(u64::MAX))),
+        },
+        v4 => v4,
+    }
+}
+
 /// An address as a header writes it, with or without a port.
 fn read(text: &str) -> Option<IpAddr> {
     text.parse::<IpAddr>()
@@ -346,5 +435,257 @@ mod tests {
         assert!(proxies.trusts(Some("127.0.0.1:5000".parse().unwrap())));
         assert!(proxies.trusts(Some("[::ffff:127.0.0.1]:5000".parse().unwrap())));
         assert!(!proxies.trusts(Some("192.0.2.1:5000".parse().unwrap())));
+    }
+
+    fn limits() -> LoginLimits {
+        LoginLimits {
+            address_header: None,
+            ..LoginLimits::default()
+        }
+    }
+
+    fn forwarding(limits: LoginLimits) -> Forwarding {
+        Forwarding::new(&limits)
+    }
+
+    #[test]
+    fn the_source_is_the_proxy_header_then_the_connection_then_one_shared_bucket() {
+        let mut configured = limits();
+        configured.address_header = Some(HeaderName::from_static("x-forwarded-for"));
+        let guard = forwarding(configured);
+        let connection: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        assert_eq!(
+            guard.source(&headers, Some(connection)),
+            address("127.0.0.1")
+        );
+        assert_eq!(guard.source(&headers, None), address("0.0.0.0"));
+        // The trusted proxy appends the address it saw; what came before is the client's claim.
+        headers.insert(
+            "x-forwarded-for",
+            "203.0.113.50, 198.51.100.7".parse().unwrap(),
+        );
+        assert_eq!(
+            guard.source(&headers, Some(connection)),
+            address("198.51.100.7")
+        );
+        headers.insert("x-forwarded-for", "not an address".parse().unwrap());
+        assert_eq!(
+            guard.source(&headers, Some(connection)),
+            address("127.0.0.1")
+        );
+        // Without a configured header the claim is ignored.
+        let plain = forwarding(limits());
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        assert_eq!(
+            plain.source(&headers, Some(connection)),
+            address("127.0.0.1")
+        );
+    }
+
+    #[test]
+    fn the_policy_reads_the_last_line_and_rightmost_entry_of_the_address_header() {
+        let guard = forwarding(LoginLimits {
+            address_header: Some(HeaderName::from_static("x-forwarded-for")),
+            ..limits()
+        });
+        let mut headers = HeaderMap::new();
+        // The client's own line comes first; the proxy's, last, is the one that counts.
+        headers.append("x-forwarded-for", "6.6.6.6".parse().unwrap());
+        headers.append("x-forwarded-for", "203.0.113.7, 10.1.2.3".parse().unwrap());
+        assert_eq!(guard.address(&headers, None), Some(address("10.1.2.3")));
+    }
+
+    #[test]
+    fn a_missing_or_unreadable_header_is_no_address_to_the_policy_whatever_the_peer() {
+        let guard = forwarding(LoginLimits {
+            address_header: Some(HeaderName::from_static("x-forwarded-for")),
+            ..limits()
+        });
+        let peer: SocketAddr = "127.0.0.1:5000".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        assert_eq!(guard.address(&headers, Some(peer)), None);
+        headers.insert("x-forwarded-for", "not an address".parse().unwrap());
+        assert_eq!(guard.address(&headers, Some(peer)), None);
+        // Counting keeps its shared bucket for the peer.
+        assert_eq!(guard.source(&headers, Some(peer)), address("127.0.0.1"));
+        // With no header configured the peer is the address.
+        let plain = forwarding(limits());
+        assert_eq!(
+            plain.address(&headers, Some(peer)),
+            Some(address("127.0.0.1"))
+        );
+    }
+
+    fn behind(proxies: &[&str]) -> Forwarding {
+        forwarding(LoginLimits {
+            address_header: Some(HeaderName::from_static("x-forwarded-for")),
+            trusted_proxies: TrustedProxies::new(proxies).unwrap(),
+            ..limits()
+        })
+    }
+
+    #[test]
+    fn the_header_is_ignored_from_a_connection_that_is_no_trusted_proxy() {
+        let guard = behind(&["10.0.0.0/8"]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        let stranger: SocketAddr = "192.0.2.50:4000".parse().unwrap();
+        // Both the policy's address and the limits' source are the connection's own.
+        assert_eq!(
+            guard.address(&headers, Some(stranger)),
+            Some(address("192.0.2.50"))
+        );
+        assert_eq!(
+            guard.source(&headers, Some(stranger)),
+            address("192.0.2.50")
+        );
+        // Loopback is not trusted once the list names another network.
+        let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        assert_eq!(guard.source(&headers, Some(local)), address("127.0.0.1"));
+        // A trusted proxy's header counts, and a connection with no socket address is trusted.
+        let proxy: SocketAddr = "10.1.1.1:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(proxy)),
+            Some(address("198.51.100.7"))
+        );
+        assert_eq!(guard.source(&headers, Some(proxy)), address("198.51.100.7"));
+        assert_eq!(guard.address(&headers, None), Some(address("198.51.100.7")));
+    }
+
+    #[test]
+    fn with_no_list_the_header_is_believed_from_loopback_only() {
+        let guard = behind(&[]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        let local: SocketAddr = "[::1]:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(local)),
+            Some(address("198.51.100.7"))
+        );
+        let mapped: SocketAddr = "[::ffff:127.0.0.1]:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(mapped)),
+            Some(address("198.51.100.7"))
+        );
+        let stranger: SocketAddr = "192.0.2.50:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(stranger)),
+            Some(address("192.0.2.50"))
+        );
+    }
+
+    const PROXY_SECRET: &str = "proxy-secret-of-more-than-thirty-two-bytes";
+
+    fn proven(proxies: &[&str]) -> Forwarding {
+        forwarding(LoginLimits {
+            address_header: Some(HeaderName::from_static("x-forwarded-for")),
+            trusted_proxies: TrustedProxies::new(proxies).unwrap(),
+            proxy_secret: Some(ProxySecret::new(PROXY_SECRET)),
+            ..limits()
+        })
+    }
+
+    #[test]
+    fn with_a_proxy_secret_the_header_is_believed_only_with_it_from_any_connection() {
+        let guard = proven(&[]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        // Loopback is every process of the host: a header of its choosing names no address.
+        let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        assert_eq!(
+            guard.address(&headers, Some(local)),
+            Some(address("127.0.0.1"))
+        );
+        assert_eq!(guard.source(&headers, Some(local)), address("127.0.0.1"));
+        assert_eq!(
+            guard.address(&headers, None),
+            None,
+            "not even with no socket address"
+        );
+        // A wrong secret is no secret.
+        headers.insert(
+            crate::PROXY_SECRET_HEADER,
+            "not-the-secret".parse().unwrap(),
+        );
+        assert_eq!(guard.source(&headers, Some(local)), address("127.0.0.1"));
+        // With it, the proxy is believed as before.
+        headers.insert(crate::PROXY_SECRET_HEADER, PROXY_SECRET.parse().unwrap());
+        assert_eq!(
+            guard.address(&headers, Some(local)),
+            Some(address("198.51.100.7"))
+        );
+        assert_eq!(guard.source(&headers, Some(local)), address("198.51.100.7"));
+        assert_eq!(guard.address(&headers, None), Some(address("198.51.100.7")));
+        // The secret does not make a stranger a proxy.
+        let stranger: SocketAddr = "192.0.2.50:4000".parse().unwrap();
+        assert_eq!(
+            guard.source(&headers, Some(stranger)),
+            address("192.0.2.50")
+        );
+    }
+
+    #[test]
+    fn with_no_proxy_secret_the_header_is_believed_from_a_trusted_connection_as_before() {
+        let guard = behind(&[]);
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "198.51.100.7".parse().unwrap());
+        let local: SocketAddr = "127.0.0.1:4000".parse().unwrap();
+        assert_eq!(guard.source(&headers, Some(local)), address("198.51.100.7"));
+    }
+
+    #[test]
+    fn a_proxy_secret_is_never_printed() {
+        let shown = format!("{:?}", ProxySecret::new(PROXY_SECRET));
+        assert!(!shown.contains(PROXY_SECRET), "{shown}");
+    }
+
+    #[test]
+    fn an_address_further_left_of_a_trusted_hop_is_the_clients_not_the_proxys() {
+        let guard = behind(&["10.0.0.0/8"]);
+        let proxy: SocketAddr = "10.1.1.1:4000".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            "garbage, 203.0.113.9, 10.2.2.2".parse().unwrap(),
+        );
+        assert_eq!(
+            guard.address(&headers, Some(proxy)),
+            Some(address("203.0.113.9"))
+        );
+        // An unreadable hop met first is no address to the policy, and counts against the proxy's.
+        headers.insert("x-forwarded-for", "203.0.113.9, garbage".parse().unwrap());
+        assert_eq!(guard.address(&headers, Some(proxy)), None);
+        assert_eq!(guard.source(&headers, Some(proxy)), address("10.1.1.1"));
+    }
+
+    #[test]
+    fn an_ipv4_mapped_address_is_the_ipv4_address_to_the_policy() {
+        let guard = forwarding(LoginLimits {
+            address_header: Some(HeaderName::from_static("x-forwarded-for")),
+            ..limits()
+        });
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", "::ffff:10.1.2.3".parse().unwrap());
+        assert_eq!(guard.address(&headers, None), Some(address("10.1.2.3")));
+        let plain = forwarding(limits());
+        let peer: SocketAddr = "[::ffff:10.9.9.9]:5000".parse().unwrap();
+        assert_eq!(
+            plain.address(&HeaderMap::new(), Some(peer)),
+            Some(address("10.9.9.9"))
+        );
+    }
+
+    #[test]
+    fn an_ipv6_address_counts_as_its_network() {
+        assert_eq!(
+            network(address("2001:db8:1:2::1")),
+            network(address("2001:db8:1:2:ffff::9"))
+        );
+        assert_ne!(
+            network(address("2001:db8:1:2::1")),
+            network(address("2001:db8:1:3::1"))
+        );
+        assert_eq!(network(address("::ffff:192.0.2.1")), address("192.0.2.1"));
     }
 }

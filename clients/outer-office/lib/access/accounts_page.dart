@@ -112,6 +112,27 @@ class _AccountsTabState extends State<AccountsTab> {
     await _reset(made);
   }
 
+  Future<void> _unlock(String name) async {
+    try {
+      final everywhere = await widget.api.unlock(name);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            everywhere
+                ? 'Unlocked $name.'
+                : 'Unlocked $name here; another gateway may hold it off until '
+                      'the window passes.',
+          ),
+        ),
+      );
+    } on AccessRefused catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.reason)));
+    }
+  }
+
   Future<void> _reset(String name) async {
     try {
       final secret = await widget.api.resetPassword(name);
@@ -245,6 +266,10 @@ class _AccountsTabState extends State<AccountsTab> {
                             name: account.name,
                           ),
                         ),
+                      ),
+                      TextButton(
+                        onPressed: () => _unlock(account.name),
+                        child: const Text('Unlock'),
                       ),
                       TextButton(
                         onPressed: () => _reset(account.name),

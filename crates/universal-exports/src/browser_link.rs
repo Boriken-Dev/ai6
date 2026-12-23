@@ -178,7 +178,7 @@ impl BrowserLinks {
     /// prove itself.
     fn admit(&self, gateway: &Gateway, address: IpAddr) -> Option<Unproven> {
         let limits = &gateway.config.unex().gateway;
-        let address = crate::login_limit::network(address);
+        let address = crate::forwarded::network(address);
         let mut held = held(&self.admission);
         let at_address = held.addresses.get(&address).copied().unwrap_or(0);
         if !limits.browser_unproven_links.allows(held.unproven + 1)

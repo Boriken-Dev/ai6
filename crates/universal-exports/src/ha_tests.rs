@@ -6493,11 +6493,7 @@ async fn ha_attach_a_gateway_alone_keeps_its_person_when_its_watch_is_not_renewe
 
 /// Gives both gateways of `pair` these limits on tries at login and resume.
 fn limit_tries(pair: &Pair, per_address: u32, per_name: u32) {
-    let limits = crate::LoginLimits {
-        per_address: std::num::NonZeroU32::new(per_address).unwrap(),
-        per_name: std::num::NonZeroU32::new(per_name).unwrap(),
-        ..crate::LoginLimits::default()
-    };
+    let limits = crate::LoginLimits::tries(per_address, per_name);
     pair.a.gateway.set_login_limits(&limits);
     pair.b.gateway.set_login_limits(&limits);
 }
@@ -6533,7 +6529,7 @@ async fn try_resume(node: &Node) -> u16 {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ha_login_tries_alternating_between_gateways_stop_at_the_limit_and_not_at_twice_it() {
+async fn two_gateways_count_together() {
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
         limit_tries(&pair, 3, 100);
@@ -6574,7 +6570,7 @@ async fn ha_login_a_refusal_at_one_gateway_is_told_how_long_to_wait_at_the_other
         let (status, wait) = try_login(&pair.b, "ana").await;
         assert_eq!(status, 429, "{name}");
         let wait: u64 = wait.expect("a wait").parse().unwrap();
-        assert!((1..=60).contains(&wait), "{name}: {wait} seconds");
+        assert!((1..=900).contains(&wait), "{name}: {wait} seconds");
     }
 }
 
@@ -6595,29 +6591,46 @@ async fn ha_login_resume_refusals_alternating_between_gateways_stop_at_the_limit
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn ha_login_with_the_registry_unwritable_is_refused() {
+async fn an_outage_uses_up_nobodys_tries() {
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
-        limit_tries(&pair, 1, 100);
+        limit_tries(&pair, 3, 100);
         pair.a.relay().writes_fail.store(true, Ordering::SeqCst);
-        let (status, wait) = try_login(&pair.a, "ana").await;
-        assert_eq!(
-            status, 429,
-            "{name}: a try the Registry cannot count is refused as a counted one is"
+        // A gateway that cannot write the Registry counts for itself alone, and writes nothing.
+        let mut away = Vec::new();
+        for _ in 0..4 {
+            away.push(try_login(&pair.a, "ana").await.0);
+        }
+        assert_eq!(away, [401, 401, 401, 429], "{name}: counted here alone");
+        assert!(
+            names_in(&pair, "throttle-login").is_empty(),
+            "{name}: nothing of the outage is in the Registry"
         );
-        assert!(wait.is_some(), "{name}: it says how long to wait");
-        assert_eq!(try_resume(&pair.a).await, 429, "{name}");
-        // The other gateway can write, and counts: its first try is let through and its second,
-        // past the one the site allows, is refused.
+        // The site's count is untouched: the other gateway has all three tries, whoever tried
+        // during the outage.
+        let mut site = Vec::new();
+        for _ in 0..4 {
+            site.push(try_login(&pair.b, "ana").await.0);
+        }
+        assert_eq!(site, [401, 401, 401, 429], "{name}: the site's own count");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_gateways_count_together_an_account_and_what_an_unlock_forgets() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        limit_tries(&pair, 100, 2);
+        assert_eq!(try_login(&pair.a, "ana").await.0, 401, "{name}");
         assert_eq!(try_login(&pair.b, "ana").await.0, 401, "{name}");
-        assert_eq!(try_login(&pair.b, "ana").await.0, 429, "{name}: B counted");
-        // Once A can write it finds the site's count full, though its own was never used.
-        pair.a.relay().writes_fail.store(false, Ordering::SeqCst);
-        assert_eq!(
-            try_login(&pair.a, "ana").await.0,
-            429,
-            "{name}: the count is the site's"
+        assert_eq!(try_login(&pair.a, "ana").await.0, 429, "{name}: held at A");
+        assert_eq!(try_login(&pair.b, "ana").await.0, 429, "{name}: held at B");
+        // One gateway's unlock frees the account at both.
+        assert!(
+            pair.a.gateway.login_guard().unlock("ana", None).await,
+            "{name}"
         );
+        assert_eq!(try_login(&pair.b, "ana").await.0, 401, "{name}: freed at B");
     }
 }
 
@@ -6731,28 +6744,21 @@ async fn ha_login_the_registry_holds_no_address_or_account_name_in_a_guessable_f
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
         assert_eq!(try_login(&pair.a, "Ana").await.0, 401, "{name}");
-        let held = names_in(&pair, "login-tries");
-        assert_eq!(
-            held.len(),
-            2,
-            "{name}: one for the address, one for the name"
+        let held = names_in(&pair, "throttle-login");
+        assert!(
+            held.len() >= 2,
+            "{name}: one for the address and one for the name at least: {held:?}"
         );
-        let relay = pair.a.relay();
-        let mut want = vec![
-            relay
-                .doc_name("login-tries", &["login", "address", "127.0.0.1"])
-                .unwrap(),
-            relay
-                .doc_name("login-tries", &["login", "name", "ana"])
-                .unwrap(),
-        ];
-        want.sort();
-        assert_eq!(held, want, "{name}: named by the key");
+        assert!(
+            names_in(&pair, "login-tries").is_empty(),
+            "{name}: the retired family is not written"
+        );
         for guess in [
-            "login|address|127.0.0.1",
-            "login|name|ana",
             "127.0.0.1",
             "ana",
+            "Ana",
+            "addr:password:127.0.0.1",
+            "throttle-login|addr:password:127.0.0.1",
         ] {
             assert!(
                 !held.contains(&digest(guess)),
@@ -6760,7 +6766,7 @@ async fn ha_login_the_registry_holds_no_address_or_account_name_in_a_guessable_f
             );
         }
         // Another key names the same address otherwise.
-        let other = key_of(9).doc_key("login-tries", &["login", "address", "127.0.0.1"]);
+        let other = key_of(9).doc_key("throttle-login", &["addr:password:127.0.0.1"]);
         assert!(!held.contains(&other), "{name}");
     }
 }
@@ -6776,7 +6782,7 @@ async fn ha_login_a_gateway_whose_clock_runs_ahead_reads_the_registrys_window() 
         let (status, wait) = try_login(&pair.b, "ana").await;
         assert_eq!(status, 429, "{name}: the window A opened still stands");
         let wait: u64 = wait.expect("a wait").parse().unwrap();
-        assert!((1..=60).contains(&wait), "{name}: {wait} seconds");
+        assert!((1..=900).contains(&wait), "{name}: {wait} seconds");
     }
 }
 
@@ -6851,10 +6857,7 @@ async fn ha_login_without_a_relay_key_counts_here_alone_and_the_fault_is_reporte
     for pair in pairs(test_limits()).await {
         let name = pair.backing.name();
         let keyless = node(pair.registry.clone(), &pair.limits, None).await;
-        let limits = crate::LoginLimits {
-            per_address: std::num::NonZeroU32::new(2).unwrap(),
-            ..crate::LoginLimits::default()
-        };
+        let limits = crate::LoginLimits::tries(2, 100);
         pair.a.gateway.set_login_limits(&limits);
         keyless.gateway.set_login_limits(&limits);
         let mut answers = Vec::new();
@@ -6955,12 +6958,7 @@ async fn ha_sweep_removes_lapsed_documents_and_those_that_do_not_open_in_every_f
     for pair in pairs(limits).await {
         let name = pair.backing.name();
         let now = pair.a.relay().store_now().unwrap();
-        for family in [
-            "login-tries",
-            "station-proof",
-            "liaison-carry",
-            "liaison-link",
-        ] {
+        for family in ["station-proof", "liaison-carry", "liaison-link"] {
             put_sealed(
                 &pair,
                 family,
@@ -6983,21 +6981,16 @@ async fn ha_sweep_removes_lapsed_documents_and_those_that_do_not_open_in_every_f
         }
         let started = Instant::now();
         loop {
-            let swept = [
-                "login-tries",
-                "station-proof",
-                "liaison-carry",
-                "liaison-link",
-            ]
-            .iter()
-            .all(|family| names_in(&pair, family) == ["standing"]);
+            let swept = ["station-proof", "liaison-carry", "liaison-link"]
+                .iter()
+                .all(|family| names_in(&pair, family) == ["standing"]);
             if swept {
                 break;
             }
             assert!(
                 started.elapsed() < Duration::from_secs(30),
                 "{name}: left {:?}",
-                names_in(&pair, "login-tries")
+                names_in(&pair, "station-proof")
             );
             tokio::time::sleep(Duration::from_millis(100)).await;
         }

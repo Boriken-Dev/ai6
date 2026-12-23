@@ -561,6 +561,26 @@ void main() {
     },
   );
 
+  testWidgets('an account manager unlocks an account held off by wrong tries', (
+    tester,
+  ) async {
+    final requests = <http.Request>[];
+    final controller = board(requests, ['account.manage'], (request) {
+      if (request.method == 'POST') {
+        return json({'account': 'ann', 'everywhere': true});
+      }
+      return json([
+        {'name': 'ann', 'groups': <String>[], 'disabled': false},
+      ]);
+    });
+    await openAccess(tester, controller);
+    await tester.tap(find.text('Unlock'));
+    await tester.pumpAndSettle();
+    final post = requests.lastWhere((r) => r.method == 'POST');
+    expect(post.url.path, '/v1/user/accounts/ann/unlock');
+    expect(find.text('Unlocked ann.'), findsOneWidget);
+  });
+
   testWidgets('an account manager sees an account\'s pins and adds and removes '
       'them', (tester) async {
     const held =

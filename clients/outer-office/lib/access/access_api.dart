@@ -474,6 +474,19 @@ class AccessApi {
     );
     return answer['secret'] as String;
   }
+
+  /// Forgets what was counted against [name] from everywhere, so that a person held off by
+  /// other people's wrong tries signs in at once. `false` when another gateway may still hold the
+  /// account until the window passes.
+  Future<bool> unlock(String name) async {
+    final answer = _ok(
+      await board.accessRequest(
+        'POST',
+        '/v1/user/accounts/${Uri.encodeComponent(name)}/unlock',
+      ),
+    );
+    return answer['everywhere'] as bool? ?? false;
+  }
 }
 
 /// Why a person cannot give a role [action], or `null` when they can: the server's guard

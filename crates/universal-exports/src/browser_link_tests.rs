@@ -171,7 +171,7 @@ fn application_with(
 
 /// A gateway that counts a link's address from `x-forwarded-for`, as one behind a proxy does.
 fn behind_proxy(gateway: Gateway) -> Gateway {
-    gateway.set_login_limits(&crate::login_limit::LoginLimits {
+    gateway.set_login_limits(&crate::LoginLimits {
         address_header: Some(HeaderName::from_static("x-forwarded-for")),
         ..Default::default()
     });

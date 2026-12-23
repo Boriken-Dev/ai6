@@ -599,8 +599,12 @@ impl Default for UnexSearchLimits {
     }
 }
 
-/// `[login]`. The tries allowed are the flat `login_tries_per_address` and
-/// `login_tries_per_name`.
+/// `[login]`. The tries allowed from one address are the flat `login_tries_per_address`; the
+/// rest of the limits on tries are the keys below.
+///
+/// `address_window` and `name_window` are kept so that a record that holds them is still read;
+/// they no longer count anything (see their docs), and the gateway names each one that differs
+/// from its default in a notice.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe)]
 #[map(deny_unknown_fields)]
@@ -610,16 +614,18 @@ pub struct LoginTable {
     #[map(default = LoginTable::default().name_bytes)]
     #[builder(rank = "descending")]
     pub name_bytes: Limit,
-    /// Tries between sweeps that forget old counters, at least 1.
-    #[schema(title = "Tries between sweeps of old counters")]
+    /// Sign-ins begun between the sweeps that drop pending sign-ins gone stale, at least 1.
+    #[schema(title = "Sign-ins between sweeps of stale pending sign-ins")]
     #[map(default = LoginTable::default().forget_every)]
     pub forget_every: u64,
-    /// Seconds one client address's tries are counted over.
-    #[schema(title = "One address's tries are counted over")]
+    /// No longer counts anything: every try is counted over `window`. Read and named in a notice
+    /// when it is not 60 seconds.
+    #[schema(title = "One address's tries are counted over (no longer used)")]
     #[map(default = LoginTable::default().address_window)]
     pub address_window: Seconds,
-    /// Seconds one account name's tries are counted over.
-    #[schema(title = "One account name's tries are counted over")]
+    /// No longer counts anything: every try is counted over `window`. Read and named in a notice
+    /// when it is not 600 seconds.
+    #[schema(title = "One account name's tries are counted over (no longer used)")]
     #[map(default = LoginTable::default().name_window)]
     pub name_window: Seconds,
     /// Seconds a sign-in that has passed its first step waits for the next one.
@@ -644,6 +650,77 @@ pub struct LoginTable {
     #[map(default = LoginTable::default().max_pins)]
     #[builder(rank = "descending")]
     pub max_pins: u64,
+    /// Seconds a failed try counts. Every limit below is over this window.
+    #[schema(title = "A failed try counts for")]
+    #[map(default = LoginTable::default().window)]
+    pub window: Seconds,
+    /// The failures one address may make at one account in a window.
+    #[schema(title = "Failures one address may make at one account")]
+    #[map(default = LoginTable::default().per_account)]
+    pub per_account: u64,
+    /// The failures one IPv6 /48 network may make at any account in a window. One /48 holds
+    /// 65,536 /64s, each counted as an address.
+    #[schema(title = "Failures one IPv6 /48 network may make")]
+    #[map(default = LoginTable::default().per_network)]
+    pub per_network: u64,
+    /// The failures at one account from everywhere in a window, devices that have signed in as
+    /// it apart. Keep it well above what a person makes by mistake: past it the person on a new
+    /// device waits for the window to pass.
+    #[schema(title = "Failures at one account from everywhere")]
+    #[map(default = LoginTable::default().per_account_all)]
+    pub per_account_all: u64,
+    /// The failures one device that has signed in as an account may make at it in a window. The
+    /// limits above do not touch such a device.
+    #[schema(title = "Failures one known device may make")]
+    #[map(default = LoginTable::default().per_device)]
+    pub per_device: u64,
+    /// The failures every visitor whose address is not known may make together in a window.
+    #[schema(title = "Failures all visitors of unknown address may make")]
+    #[map(default = LoginTable::default().per_unknown)]
+    pub per_unknown: u64,
+    /// The failures at an account, from anywhere, after which each further try waits longer.
+    #[schema(title = "Failures after which tries slow down")]
+    #[map(default = LoginTable::default().slow_after)]
+    pub slow_after: u64,
+    /// Seconds each such try waits longer than the one before.
+    #[schema(title = "Seconds each slowed try waits longer")]
+    #[map(default = LoginTable::default().slow)]
+    pub slow: Seconds,
+    /// The longest a slowed try waits, in seconds.
+    #[schema(title = "Longest a slowed try waits")]
+    #[map(default = LoginTable::default().slow_most)]
+    pub slow_most: Seconds,
+    /// The least time a refusal takes to be answered, in seconds, so that a refusal and a wrong
+    /// secret take alike.
+    #[schema(title = "Least time a refusal takes")]
+    #[map(default = LoginTable::default().refusal)]
+    pub refusal: Seconds,
+    /// The failures of the steps after the first that one person may make in a window.
+    #[schema(title = "Failures at a person's later steps in a window")]
+    #[map(default = LoginTable::default().per_person)]
+    pub per_person: u64,
+    /// The failures of the steps after the first that one person may make in a day.
+    #[schema(title = "Failures at a person's later steps in a day")]
+    #[map(default = LoginTable::default().per_person_day)]
+    pub per_person_day: u64,
+    /// Seconds the day of `per_person_day` lasts.
+    #[schema(title = "How long the day of the daily limit is")]
+    #[map(default = LoginTable::default().day)]
+    pub day: Seconds,
+    /// The tries that may wait at once in one gateway, each holding a connection; one past it is
+    /// refused and not counted.
+    #[schema(title = "Slowed tries that may wait at once")]
+    #[map(default = LoginTable::default().held_most)]
+    pub held_most: u64,
+    /// The records of addresses, networks and accounts kept at most; the oldest goes first, and
+    /// never one that is refusing somebody.
+    #[schema(title = "Records of tries kept")]
+    #[map(default = LoginTable::default().records_most)]
+    pub records_most: u64,
+    /// Days a browser that has signed in is known as that account's device; 0 marks no device.
+    #[schema(title = "Days a browser is known as a device")]
+    #[map(default = LoginTable::default().device_days)]
+    pub device_days: u64,
 }
 
 impl Default for LoginTable {
@@ -657,6 +734,22 @@ impl Default for LoginTable {
             pending_tries: 5,
             enrol_fresh_seconds: Seconds::new(300),
             max_pins: 4,
+            window: Seconds::new(900),
+            per_account: 5,
+            per_network: 50,
+            per_account_all: 100,
+            per_device: 5,
+            per_unknown: 100,
+            slow_after: 4,
+            slow: Seconds::new(2),
+            slow_most: Seconds::new(30),
+            refusal: Seconds::new(2),
+            per_person: 5,
+            per_person_day: 20,
+            day: Seconds::new(DAY),
+            held_most: 64,
+            records_most: 10_000,
+            device_days: 30,
         }
     }
 }
@@ -1274,6 +1367,28 @@ impl UnexLimits {
         }
         if self.login.forget_every == 0 {
             return Err("login.forget_every: at least 1".to_owned());
+        }
+        let login = &self.login;
+        for (key, value) in [
+            ("per_account", login.per_account),
+            ("per_network", login.per_network),
+            ("per_account_all", login.per_account_all),
+            ("per_device", login.per_device),
+            ("per_unknown", login.per_unknown),
+            ("per_person", login.per_person),
+            ("per_person_day", login.per_person_day),
+            ("held_most", login.held_most),
+            ("records_most", login.records_most),
+        ] {
+            if value == 0 {
+                return Err(format!("login.{key}: at least 1"));
+            }
+        }
+        if login.window.0.is_zero() {
+            return Err("login.window: more than 0".to_owned());
+        }
+        if login.day.0 < login.window.0 {
+            return Err("login.day: at least login.window".to_owned());
         }
         at_least_one(
             "pairing",

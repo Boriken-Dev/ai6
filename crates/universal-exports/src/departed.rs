@@ -267,6 +267,9 @@ async fn clear_person(
     if ended > 0 {
         note("sign-ins");
     }
+    // The browsers that were known as the person's devices are nobody's: an account made again
+    // under the name starts with none.
+    gateway.login_guard().forget_devices(id).await;
     Ok(())
 }
 

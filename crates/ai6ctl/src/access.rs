@@ -2,8 +2,8 @@
 //! gateway's routes. A refusal prints the gateway's reason.
 
 use ai6::wire::access::{
-    AccessView, AccountBody, AccountChanged, AccountView, Changed, Checked, ChiefBody,
-    DelegableBody, OperationView, PinsBody, PinsView, RoleView, RuleBody, RulesBody,
+    AccessView, AccountBody, AccountChanged, AccountUnlocked, AccountView, Changed, Checked,
+    ChiefBody, DelegableBody, OperationView, PinsBody, PinsView, RoleView, RuleBody, RulesBody,
     SignInPolicyBody, SignInPolicyChanged, SignInPolicyView,
 };
 use ai6::{PinMatch, RoleDef, RuleDef};
@@ -188,6 +188,12 @@ pub(crate) enum AccountsCommand {
     },
     /// Set a new password; it is printed once, to stdout only.
     ResetPassword {
+        /// The account name.
+        name: String,
+    },
+    /// Forget the wrong tries counted against an account from everywhere (needs
+    /// account.manage), so that the person it locked out signs in at once.
+    Unlock {
         /// The account name.
         name: String,
     },
@@ -891,6 +897,26 @@ pub(crate) async fn run_accounts(
             )
             .await?;
             show_secret(&answer);
+        }
+        AccountsCommand::Unlock { name } => {
+            let answer: AccountUnlocked = exchange_typed(
+                client,
+                token,
+                Method::POST,
+                account_url(&name, &["unlock"])?,
+                None,
+                None::<&()>,
+            )
+            .await?;
+            if answer.everywhere {
+                println!("account {} unlocked", plain(&answer.account));
+            } else {
+                println!(
+                    "account {} unlocked here; another gateway may hold it off until the window \
+                     passes",
+                    plain(&answer.account)
+                );
+            }
         }
         AccountsCommand::Pins {
             name,

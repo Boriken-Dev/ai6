@@ -1,7 +1,6 @@
 //! Universal Exports gateway command.
 
 use ai6::station::settings_status::{NoticeKind, SettingsNotice, log};
-use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -301,6 +300,9 @@ fn config_check(cli: &Cli) -> Result<ExitCode, String> {
     if let Some(notice) = loopback_proxies_notice(&snapshot.settings.unex) {
         println!("{notice}");
     }
+    if let Some(notice) = retired_login_keys_notice(&snapshot.settings.unex) {
+        println!("{notice}");
+    }
     if let Some(notice) = unproven_address_notice(
         &snapshot.settings.unex,
         settings.located.value.unex.proxy_secret.is_some(),
@@ -485,6 +487,9 @@ async fn run(cli: Cli) -> Result<(), String> {
     }
     let record = snapshot.settings.unex.clone();
     if let Some(notice) = loopback_proxies_notice(&record) {
+        eprintln!("universal-exports: {notice}");
+    }
+    if let Some(notice) = retired_login_keys_notice(&record) {
         eprintln!("universal-exports: {notice}");
     }
     if let Some(notice) =
@@ -1562,12 +1567,10 @@ fn loopback_proxies_notice(record: &UnexRecord) -> Option<String> {
 }
 
 fn login_limits(record: &UnexRecord) -> Result<LoginLimits, String> {
-    let defaults = LoginLimits::default();
-    let tries = |value: Option<u32>, default: NonZeroU32, key: &str| match value {
-        Some(value) => {
-            NonZeroU32::new(value).ok_or_else(|| format!("unex.{key} must be at least 1"))
-        }
-        None => Ok(default),
+    // The tries one address may make are the one count the record keeps as a flat key.
+    let per_address = match record.login_tries_per_address {
+        Some(0) => return Err("unex.login_tries_per_address must be at least 1".to_owned()),
+        other => other,
     };
     let address_header = record
         .client_address_header
@@ -1581,28 +1584,16 @@ fn login_limits(record: &UnexRecord) -> Result<LoginLimits, String> {
     let trusted_proxies = universal_exports::TrustedProxies::new(&record.trusted_proxies)
         .map_err(|error| format!("unex.trusted_proxies: {error}"))?;
     Ok(LoginLimits {
-        per_address: tries(
-            record.login_tries_per_address,
-            defaults.per_address,
-            "login_tries_per_address",
-        )?,
-        per_name: tries(
-            record.login_tries_per_name,
-            defaults.per_name,
-            "login_tries_per_name",
-        )?,
         address_header,
         trusted_proxies,
-        proxy_secret: None,
-        name_bytes: record.login.name_bytes.or_max(),
-        forget_every: u32::try_from(record.login.forget_every).unwrap_or(u32::MAX),
-        address_window: record.login.address_window.0,
-        name_window: record.login.name_window.0,
-        pending_seconds: record.login.pending_seconds.0,
-        pending_tries: u32::try_from(record.login.pending_tries).unwrap_or(u32::MAX),
-        enrol_fresh_seconds: record.login.enrol_fresh_seconds.0,
-        max_pins: usize::try_from(record.login.max_pins).unwrap_or(usize::MAX),
+        ..LoginLimits::from_table(&record.login, per_address)
     })
+}
+
+/// What to tell the operator about the keys of the sign-in counts that no longer mean anything and
+/// are still in the record: they are read and ignored, so that the gateway starts.
+fn retired_login_keys_notice(record: &UnexRecord) -> Option<String> {
+    universal_exports::retired_login_keys_notice(&record.login, record.login_tries_per_name)
 }
 
 /// The provider library policy, chosen as a Station chooses its own: the provider's `plugin`
@@ -2521,7 +2512,19 @@ assistant_agent = \"second\"
                 .exceeds_default()
         );
         assert!(access_cache(&record(serde_json::json!({"access_cache_ttl": -1}))).is_err());
-        assert!(login_limits(&record(serde_json::json!({"login_tries_per_name": 0}))).is_err());
+        assert!(login_limits(&record(serde_json::json!({"login_tries_per_address": 0}))).is_err());
+        // A key that no longer counts anything is read, and named in a notice, so the gateway
+        // starts on a record that still holds it.
+        let old = record(serde_json::json!({
+            "login_tries_per_name": 7,
+            "login": {"address_window": 30, "name_window": 120}
+        }));
+        assert!(login_limits(&old).is_ok());
+        let notice = retired_login_keys_notice(&old).unwrap();
+        for key in ["login_tries_per_name", "address_window", "name_window"] {
+            assert!(notice.contains(key), "{notice}");
+        }
+        assert!(retired_login_keys_notice(&record(serde_json::json!({}))).is_none());
     }
 
     #[test]

@@ -211,22 +211,29 @@ fn proxied(value: &Value) -> Value {
 }
 
 fn limits(per_address: u32) -> LoginLimits {
-    LoginLimits {
-        per_address: std::num::NonZeroU32::new(per_address).unwrap(),
-
-        address_header: Some(axum::http::HeaderName::from_static("x-forwarded-for")),
-        ..LoginLimits::default()
-    }
+    let mut limits = LoginLimits::default();
+    limits.tries.per_address = per_address;
+    // The counts the tests are not about are out of the way.
+    limits.tries.per_account = 1000;
+    limits.tries.per_account_all = 1000;
+    limits.tries.per_network = 1000;
+    limits.tries.per_device = 1000;
+    limits.tries.per_unknown = 1000;
+    limits.tries.per_person = 1000;
+    limits.tries.per_person_day = 1000;
+    limits.address_header = Some(axum::http::HeaderName::from_static("x-forwarded-for"));
+    limits
 }
 
 /// The tries the vectors assume: a person's wrong codes end at the third, and are forgotten
-/// after a quiet period that the test shortens to a second and a half.
+/// after a quiet period that the test shortens to two seconds.
 fn flow_limits() -> LoginLimits {
-    LoginLimits {
-        per_name: std::num::NonZeroU32::new(3).unwrap(),
-        name_window: Duration::from_millis(1500),
-        ..limits(50)
-    }
+    let mut limits = limits(50);
+    limits.tries.per_person = 3;
+    limits.tries.per_account_all = 3;
+    limits.tries.window_s = 2;
+    limits.tries.day_s = 2;
+    limits
 }
 
 struct Served {
@@ -2268,9 +2275,10 @@ async fn enrolment_calls_are_counted_per_person_and_a_code_is_checked_for_its_sh
         dir,
         Some(open_policy()),
         false,
-        LoginLimits {
-            per_name: std::num::NonZeroU32::new(3).unwrap(),
-            ..limits(50)
+        {
+            let mut limits = limits(50);
+            limits.tries.per_person = 3;
+            limits
         },
         Some(second),
     )

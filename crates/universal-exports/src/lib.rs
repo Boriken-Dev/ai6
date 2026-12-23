@@ -50,7 +50,6 @@ mod libraries;
 mod libraries_tests;
 mod link_key;
 mod loadouts;
-mod login_limit;
 mod mcp_tools;
 #[cfg(test)]
 mod mcp_tools_tests;
@@ -129,7 +128,9 @@ mod station_link_tests;
 mod stations_pairing;
 #[cfg(test)]
 mod stations_pairing_tests;
+mod sweep;
 mod tasks;
+mod throttle;
 mod timeline;
 mod tls;
 mod totp_store;
@@ -210,12 +211,13 @@ pub use issues::{EntryView, IssueView, IssueWrite, MissionIssues, QuestionView, 
 pub use key_files::KeyFiles;
 pub use keys::KeyProvider;
 pub use link_key::{identity_from_text, identity_text};
-use login_limit::LoginGuard;
-pub use login_limit::LoginLimits;
 pub use moneypenny::{AssistantConfig, PagesConfig, PagesKey, ViewLimits};
 pub use pools::{
     BoardAccount, BoardClaim, BoardLogin, BoardLoginRequest, BoardUsageRead, BoardWindow, PoolBoard,
 };
+pub use throttle::LoginLimits;
+pub use throttle::retired_keys_notice as retired_login_keys_notice;
+use throttle::{Scope, SignInThrottle};
 /// What is known of a Source instance, from its Operation ID, its name, its provider ID and its
 /// settings; `None` when nothing is, and the gateway falls back to the instance's own `labels`.
 pub type SourceFactsFn =
@@ -1024,9 +1026,9 @@ pub struct Gateway {
     access_admin: Option<Arc<access_admin::LiveAccess>>,
     compartment_reads: compartments::AuditMemory,
     accounts: Option<Arc<dyn ai6::Accounts>>,
-    login_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<LoginGuard>>>,
+    login_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<SignInThrottle>>>,
     /// Refused resumes, apart from `login_guard` so they cost nobody a try at their password.
-    resume_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<LoginGuard>>>,
+    resume_guard: std::sync::Arc<std::sync::RwLock<std::sync::Arc<SignInThrottle>>>,
     /// The tries at an attach token, a ticket or a socket, by address, whatever they name.
     attach_guard: Arc<std::sync::Mutex<AttachGuard>>,
     controls: Arc<std::sync::Mutex<ControlBook>>,
@@ -1188,7 +1190,7 @@ struct WriteLease {
 struct AttachGuard {
     login: LoginLimits,
     tries: u64,
-    counter: Arc<LoginGuard>,
+    counter: Arc<SignInThrottle>,
 }
 
 impl AttachGuard {
@@ -1196,7 +1198,11 @@ impl AttachGuard {
         Self {
             login: login.clone(),
             tries,
-            counter: Arc::new(LoginGuard::new(&attach_limits(login, tries))),
+            counter: Arc::new(SignInThrottle::new(
+                &attach_limits(login, tries),
+                Scope::Attach,
+                None,
+            )),
         }
     }
 }
@@ -1235,14 +1241,14 @@ fn secret_routes() -> Router<Gateway> {
 }
 
 impl Gateway {
-    pub(crate) fn login_guard(&self) -> std::sync::Arc<LoginGuard> {
+    pub(crate) fn login_guard(&self) -> std::sync::Arc<SignInThrottle> {
         self.login_guard
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
     }
 
-    pub(crate) fn attach_guard(&self) -> std::sync::Arc<LoginGuard> {
+    pub(crate) fn attach_guard(&self) -> std::sync::Arc<SignInThrottle> {
         let mut guard = self
             .attach_guard
             .lock()
@@ -1269,7 +1275,7 @@ impl Gateway {
         }
     }
 
-    pub(crate) fn resume_guard(&self) -> std::sync::Arc<LoginGuard> {
+    pub(crate) fn resume_guard(&self) -> std::sync::Arc<SignInThrottle> {
         self.resume_guard
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -1277,14 +1283,17 @@ impl Gateway {
     }
 
     /// Makes the login and resume routes count tries by `limits` from now on. The counts this
-    /// process holds start over, so an address or name it was holding off is let through by it
-    /// once; the counts the Registry keeps for the site stand.
+    /// process holds start over; the counts the Registry keeps for the site stand, so nobody
+    /// held off is let through by the change.
     pub fn set_login_limits(&self, limits: &LoginLimits) {
-        for (guard, scope) in [(&self.login_guard, "login"), (&self.resume_guard, "resume")] {
+        for (guard, scope) in [
+            (&self.login_guard, Scope::Login),
+            (&self.resume_guard, Scope::Resume),
+        ] {
             *guard
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                std::sync::Arc::new(LoginGuard::new(limits).at_site(self.relay.clone(), scope));
+                std::sync::Arc::new(SignInThrottle::new(limits, scope, self.relay.clone()));
         }
         *self
             .attach_guard
@@ -1296,10 +1305,10 @@ impl Gateway {
     /// Creates the bounded gateway state.
     pub fn new(config: GatewayConfig) -> Self {
         let login_guard = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
-            LoginGuard::new(&config.login),
+            SignInThrottle::new(&config.login, Scope::Login, None),
         )));
         let resume_guard = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
-            LoginGuard::new(&config.login),
+            SignInThrottle::new(&config.login, Scope::Resume, None),
         )));
         let controls = ControlBook::new(config.unex().controls.clone());
         let attach_guard = Arc::new(std::sync::Mutex::new(AttachGuard::new(
@@ -1436,7 +1445,7 @@ impl Gateway {
         ));
         gateway.shared = Some(run_share::RunShare::start(&relay, &gateway.config));
         gateway.attach = run_attach::Relay::with_relay(Arc::clone(&relay));
-        login_limit::Sweep::start(&relay);
+        sweep::Sweep::start(&relay);
         gateway.relay = Some(relay);
         gateway.registry = Some(registry);
         // The tries at login and resume are the site's, counted in the Registry as well.
@@ -1454,6 +1463,8 @@ impl Gateway {
                 "a relay key is set on a gateway with no Registry, which has no relay to use it"
             ),
         }
+        // The counts of tries and the marks of devices are keyed from it.
+        self.set_login_limits(&self.config.login.clone());
         self
     }
 
@@ -3172,6 +3183,10 @@ impl Gateway {
             .route(
                 "/v1/user/accounts/{name}/secret",
                 post(accounts::reset_secret),
+            )
+            .route(
+                "/v1/user/accounts/{name}/unlock",
+                post(accounts::unlock),
             )
             .route(
                 "/v1/user/accounts/{name}/pins",
@@ -5674,14 +5689,14 @@ async fn login(
                 .find(|offer| offer.method == method)
         })
         .ok_or_else(sign_in::not_accepted)?;
-    let (person, step) = if proxied {
+    let (person, step, counted) = if proxied {
         let person = proxy_person(&gateway, &providers, &headers)
             .await?
             .ok_or_else(ApiError::unauthorized)?;
         let step = sign_in::step(method, None, &person)?;
-        (person, step)
+        (person, step, None)
     } else {
-        let (person, provider) = authenticate_password(
+        let (person, provider, counted) = authenticate_password(
             &gateway,
             &providers,
             &headers,
@@ -5690,8 +5705,14 @@ async fn login(
             &offer.providers,
         )
         .await?;
-        let step = sign_in::step(method, provider.as_deref(), &person)?;
-        (person, step)
+        let step = match sign_in::step(method, provider.as_deref(), &person) {
+            Ok(step) => step,
+            Err(error) => {
+                counted.not_judged().await;
+                return Err(error);
+            }
+        };
+        (person, step, Some(counted))
     };
     // A valid factor is decided again with the person. A complete sign-in is issued; one the
     // policy offers more steps to waits for them; anything else is answered as a wrong
@@ -5709,7 +5730,14 @@ async fn login(
         .await;
     match decision {
         Some(decision) if decision.complete => {
-            complete_login(&gateway, from_browser, wants_cookie, ttl, person, factors).await
+            let done =
+                complete_login(&gateway, from_browser, wants_cookie, ttl, person, factors).await;
+            // A try that signed somebody in is no failure; one the gateway could not finish is
+            // given back, not counted against the person.
+            if let Some(counted) = counted {
+                counted.settle(&done).await;
+            }
+            done
         }
         Some(decision) if !decision.methods.is_empty() => {
             let mut methods: Vec<String> = Vec::new();
@@ -5718,10 +5746,17 @@ async fn login(
                     methods.push(offer.method);
                 }
             }
+            // The password was right and the sign-in waits for its next step, which is counted
+            // as the person's own: this try is judged by what comes next, not by itself.
+            if let Some(counted) = counted {
+                counted.not_judged().await;
+            }
             gateway
                 .wait_for_next_step(&person, factors, methods, from_browser, &request)
                 .await
         }
+        // A right password the policy gives nothing to is refused as a wrong one is, and counted
+        // as one.
         _ => Err(ApiError::unauthorized()),
     }
 }
@@ -5740,6 +5775,7 @@ async fn complete_login(
     let table = &gateway.config.unex().gateway;
     let session_max = table.session_max;
     let issued_at = unix_timestamp()?;
+    let named = person.clone();
     let cookie = if wants_cookie && session_cookies_on(table) {
         Some(
             store_session_cookie(
@@ -5774,9 +5810,19 @@ async fn complete_login(
     let page_cookie = from_browser
         .then(|| page_cookie_for(gateway, &issued, sign_in.as_deref()))
         .flatten();
+    // A complete sign-in in a browser marks that browser as the person's device: a budget of its
+    // own for later tries at their account, and nothing else.
+    let device = if from_browser {
+        gateway.login_guard().mark(&named).await
+    } else {
+        None
+    };
     let mut response = (StatusCode::CREATED, Json(issued)).into_response();
     if let Some(cookie) = cookie {
         response.headers_mut().insert(SET_COOKIE, cookie.header);
+    }
+    if let Some(device) = device {
+        response.headers_mut().append(SET_COOKIE, device);
     }
     page_access::append(response.headers_mut(), page_cookie);
     Ok(response)
@@ -6104,9 +6150,11 @@ async fn still_complete(
         .is_some_and(|decision| decision.complete)
 }
 
-/// The person a name and a password name, and the ID of the provider that accepted them when it
-/// has one. Only `offered` providers are asked, in that order; an empty list is every provider,
-/// in the gateway's own order.
+/// The person a name and a password name, the ID of the provider that accepted them when it has
+/// one, and the try the password was counted as: the caller settles it once the sign-in is decided
+/// (`Counted::succeeded` for one that completes, `not_judged` for one that waits or that the
+/// gateway could not finish), and a try it only drops stays a failure. Only `offered` providers
+/// are asked, in that order; an empty list is every provider, in the gateway's own order.
 async fn authenticate_password(
     gateway: &Gateway,
     providers: &AccessProviders,
@@ -6114,7 +6162,7 @@ async fn authenticate_password(
     connection: Option<SocketAddr>,
     request: LoginRequest,
     offered: &[String],
-) -> Result<(Person, Option<String>), ApiError> {
+) -> Result<(Person, Option<String>, throttle::Counted), ApiError> {
     let asked: Vec<Signer> = if offered.is_empty() {
         providers.authenticators.clone()
     } else {
@@ -6134,9 +6182,13 @@ async fn authenticate_password(
     }
     let login_guard = gateway.login_guard();
     let source = login_guard.source(headers, connection);
-    if let Some(wait) = login_guard.counted(source, &request.name).await {
-        return Err(ApiError::too_many_attempts(wait));
-    }
+    let device = login_guard.device(headers, &request.name).await;
+    let counted = login_guard
+        .password(source, &request.name, device)
+        .await
+        .map_err(ApiError::too_many_attempts)?;
+    // A name that is tried often is slowed, and what waits holds its connection.
+    tokio::time::sleep(counted.wait()).await;
     let attempt = Attempt {
         name: Some(request.name),
         secret: Some(request.secret),
@@ -6147,28 +6199,40 @@ async fn authenticate_password(
     };
     // Each provider answers for what it claims: `Unknown` is "not mine", asked of the next, and
     // `Invalid` is "mine, and refused".
-    let verdict = tokio::task::spawn_blocking(move || {
-        for signer in asked {
-            match signer.authenticator.authenticate(attempt.clone())? {
-                Verdict::Unknown => {}
-                decided => return Ok((decided, signer.id)),
+    let verdict =
+        tokio::task::spawn_blocking(move || -> Result<_, ai6::guatiao::library::ProviderError> {
+            for signer in asked {
+                match signer.authenticator.authenticate(attempt.clone())? {
+                    Verdict::Unknown => {}
+                    decided => return Ok((decided, signer.id)),
+                }
             }
+            Ok((Verdict::Unknown, None))
+        })
+        .await;
+    let verdict = match verdict {
+        Ok(Ok(verdict)) => verdict,
+        // A provider that did not answer judged nothing: the try is given back.
+        Ok(Err(_)) | Err(_) => {
+            counted.not_judged().await;
+            return Err(ApiError::internal());
         }
-        Ok((Verdict::Unknown, None))
-    })
-    .await
-    .map_err(|_| ApiError::internal())?
-    .map_err(|_: ai6::guatiao::library::ProviderError| ApiError::internal())?;
+    };
     let (Verdict::Valid(lookup), provider) = verdict else {
         return Err(ApiError::unauthorized());
     };
     let directory = providers.directory.clone();
-    let person = tokio::task::spawn_blocking(move || directory.lookup(lookup))
-        .await
-        .map_err(|_| ApiError::internal())?
-        .map_err(|_| ApiError::internal())?
-        .ok_or_else(ApiError::unauthorized)?;
-    Ok((person, provider))
+    let found = tokio::task::spawn_blocking(move || directory.lookup(lookup)).await;
+    let person = match found {
+        Ok(Ok(Some(person))) => person,
+        Ok(Ok(None)) => return Err(ApiError::unauthorized()),
+        // A directory that did not answer judged nothing either.
+        Ok(Err(_)) | Err(_) => {
+            counted.not_judged().await;
+            return Err(ApiError::internal());
+        }
+    };
+    Ok((person, provider, counted))
 }
 
 #[cfg(test)]
@@ -8422,11 +8486,9 @@ fn prune_expired(inner: &mut Inner) {
 
 /// The login limits with the tries one address may make at an attach route.
 fn attach_limits(limits: &LoginLimits, tries: u64) -> LoginLimits {
-    LoginLimits {
-        per_address: std::num::NonZeroU32::new(u32::try_from(tries).unwrap_or(u32::MAX))
-            .unwrap_or(std::num::NonZeroU32::MIN),
-        ..limits.clone()
-    }
+    let mut attach = limits.clone();
+    attach.tries.per_address = u32::try_from(tries).unwrap_or(u32::MAX).max(1);
+    attach
 }
 
 fn pending_credential_capacity(config: &GatewayConfig) -> usize {
@@ -8631,15 +8693,12 @@ mod tests {
     fn a_running_gateway_follows_its_login_counts_lifetimes_and_secret_bounds() {
         let gateway = gateway();
         let source: std::net::IpAddr = "203.0.113.9".parse().unwrap();
-        let strict = LoginLimits {
-            per_address: std::num::NonZeroU32::MIN,
-            ..LoginLimits::default()
-        };
+        let strict = LoginLimits::tries(1, 100);
         gateway.set_login_limits(&strict);
         assert!(gateway.resume_guard().tried_address(source).is_none());
         assert!(gateway.resume_guard().tried_address(source).is_some());
-        assert!(gateway.login_guard().tried(source, "ana").is_none());
-        assert!(gateway.login_guard().tried(source, "ana").is_some());
+        assert!(gateway.login_guard().tried_address(source).is_none());
+        assert!(gateway.login_guard().tried_address(source).is_some());
         gateway.set_login_limits(&LoginLimits::default());
         assert!(
             gateway.resume_guard().tried_address(source).is_none(),
@@ -9527,6 +9586,18 @@ mod tests {
     async fn login_gateway(
         limits: LoginLimits,
     ) -> (String, tokio::task::JoinHandle<()>, tempfile::TempDir) {
+        let (base, server, directory, _) = served_login_gateway(limits).await;
+        (base, server, directory)
+    }
+
+    async fn served_login_gateway(
+        limits: LoginLimits,
+    ) -> (
+        String,
+        tokio::task::JoinHandle<()>,
+        tempfile::TempDir,
+        Gateway,
+    ) {
         let config = GatewayConfig::new(
             "https://localhost",
             "m-token-that-is-long-enough-for-testing",
@@ -9547,6 +9618,7 @@ mod tests {
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = gateway.clone();
         let server = tokio::spawn(async move {
             let _ = axum::serve(
                 listener,
@@ -9556,7 +9628,7 @@ mod tests {
             )
             .await;
         });
-        (base, server, directory)
+        (base, server, directory, handle)
     }
 
     async fn try_login(
@@ -9754,8 +9826,7 @@ mod tests {
         let login = LoginLimits::default();
         assert_eq!(login.name_bytes, 64);
         assert_eq!(login.forget_every, 256);
-        assert_eq!(login.address_window, Duration::from_secs(60));
-        assert_eq!(login.name_window, Duration::from_secs(600));
+        assert_eq!(login.tries.window_s, 900);
     }
 
     #[tokio::test]
@@ -10010,11 +10081,24 @@ mod tests {
         }
     }
 
+    /// The session cookie a response sets (its device cookie is `device_cookie_of`).
     fn set_cookie_of(response: &reqwest::Response) -> Option<String> {
         response
             .headers()
-            .get(SET_COOKIE)
+            .get_all(SET_COOKIE)
+            .iter()
             .map(|value| value.to_str().unwrap().to_owned())
+            .find(|cookie| cookie.starts_with("__Secure-ai6_session="))
+    }
+
+    /// The device cookie a response sets, whole.
+    fn device_cookie_of(response: &reqwest::Response) -> Option<String> {
+        response
+            .headers()
+            .get_all(SET_COOKIE)
+            .iter()
+            .map(|value| value.to_str().unwrap().to_owned())
+            .find(|cookie| cookie.starts_with("__Secure-ai6_device="))
     }
 
     /// Says the response tells the browser to drop the session cookie.
@@ -10896,17 +10980,7 @@ mod tests {
 
     #[tokio::test]
     async fn refused_resumes_are_counted_apart_from_login_tries() {
-        let signing = Signing::built(
-            |_| {},
-            LoginLimits {
-                per_address: std::num::NonZeroU32::new(3).unwrap(),
-                per_name: std::num::NonZeroU32::new(3).unwrap(),
-                address_header: None,
-                ..LoginLimits::default()
-            },
-            |providers| providers,
-        )
-        .await;
+        let signing = Signing::built(|_| {}, LoginLimits::tries(3, 3), |providers| providers).await;
         let (_, good) = signing.web_login().await;
 
         // No cookie is what every signed-out page sends: it is not counted.
@@ -10978,13 +11052,7 @@ mod tests {
 
     #[tokio::test]
     async fn login_is_refused_without_being_judged_past_the_tries_of_an_address() {
-        let (base, server, _directory) = login_gateway(LoginLimits {
-            per_address: std::num::NonZeroU32::new(3).unwrap(),
-            per_name: std::num::NonZeroU32::new(100).unwrap(),
-            address_header: None,
-            ..LoginLimits::default()
-        })
-        .await;
+        let (base, server, _directory) = login_gateway(LoginLimits::tries(3, 100)).await;
         let client = reqwest::Client::new();
         for _ in 0..3 {
             let wrong = try_login(&client, &base, "alice", "wrong", None).await;
@@ -11001,17 +11069,15 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        assert!((1..=60).contains(&wait));
+        assert!((1..=900).contains(&wait));
         server.abort();
     }
 
     #[tokio::test]
     async fn login_counts_a_name_across_addresses_and_addresses_the_proxy_names() {
         let (base, server, _directory) = login_gateway(LoginLimits {
-            per_address: std::num::NonZeroU32::new(100).unwrap(),
-            per_name: std::num::NonZeroU32::new(2).unwrap(),
             address_header: Some(HeaderName::from_static("x-forwarded-for")),
-            ..LoginLimits::default()
+            ..LoginLimits::tries(100, 2)
         })
         .await;
         let client = reqwest::Client::new();
@@ -11027,14 +11093,12 @@ mod tests {
         server.abort();
 
         let (base, server, _directory) = login_gateway(LoginLimits {
-            per_address: std::num::NonZeroU32::new(1).unwrap(),
-            per_name: std::num::NonZeroU32::new(100).unwrap(),
             address_header: Some(HeaderName::from_static("x-forwarded-for")),
-            ..LoginLimits::default()
+            ..LoginLimits::tries(1, 100)
         })
         .await;
-        let first = try_login(&client, &base, "alice", "right", Some("198.51.100.1")).await;
-        assert_eq!(first.status(), StatusCode::CREATED);
+        let first = try_login(&client, &base, "alice", "wrong", Some("198.51.100.1")).await;
+        assert_eq!(first.status(), StatusCode::UNAUTHORIZED);
         let same = try_login(&client, &base, "alice", "right", Some("198.51.100.1")).await;
         assert_eq!(same.status(), StatusCode::TOO_MANY_REQUESTS);
         let elsewhere = try_login(&client, &base, "alice", "right", Some("198.51.100.9")).await;
@@ -11042,25 +11106,157 @@ mod tests {
         server.abort();
     }
 
+    /// A sign-in from the app's page, from `address`, with the device cookie `device` when the
+    /// browser has one.
+    async fn page_login(
+        base: &str,
+        name: &str,
+        secret: &str,
+        address: &str,
+        device: Option<&str>,
+    ) -> reqwest::Response {
+        let mut request = reqwest::Client::new()
+            .post(format!("{base}/v1/auth/login"))
+            .header(ORIGIN, "https://localhost")
+            .header("x-forwarded-proto", "https")
+            .header("x-forwarded-for", address)
+            .json(&serde_json::json!({"name": name, "secret": secret}));
+        if let Some(device) = device {
+            request = request.header(COOKIE, device);
+        }
+        request.send().await.unwrap()
+    }
+
+    fn device_limits(per_account_all: u32) -> LoginLimits {
+        LoginLimits {
+            address_header: Some(HeaderName::from_static("x-forwarded-for")),
+            ..LoginLimits::tries(100, per_account_all)
+        }
+    }
+
+    #[tokio::test]
+    async fn guessing_a_name_from_elsewhere_leaves_its_owners_device_a_way_in() {
+        let (base, server, _directory, _) = served_login_gateway(device_limits(3)).await;
+        let signed = page_login(&base, "alice", "right", "198.51.100.1", None).await;
+        assert_eq!(signed.status(), StatusCode::CREATED);
+        let mark = device_cookie_of(&signed).expect("a complete sign-in marks the device");
+        for attribute in ["HttpOnly", "Secure", "SameSite=Strict", "Path=/v1/auth"] {
+            assert!(mark.contains(attribute), "{mark}");
+        }
+        let device = mark.split(';').next().unwrap().to_owned();
+        // Guessing from many networks uses up what the account is counted for from everywhere.
+        for network in 10..13 {
+            let wrong = page_login(
+                &base,
+                "alice",
+                "wrong",
+                &format!("198.51.100.{network}"),
+                None,
+            )
+            .await;
+            assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        }
+        let stranger = page_login(&base, "alice", "right", "198.51.100.13", None).await;
+        assert_eq!(stranger.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert!(stranger.headers().contains_key(RETRY_AFTER));
+        // The owner's own device, from an address of its own, gets in.
+        let owner = page_login(&base, "alice", "right", "198.51.100.50", Some(&device)).await;
+        assert_eq!(owner.status(), StatusCode::CREATED);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_device_mark_is_no_factor_and_is_bound_to_the_person_who_signed_in() {
+        let (base, server, _directory, gateway) = served_login_gateway(device_limits(3)).await;
+        let signed = page_login(&base, "alice", "right", "198.51.100.1", None).await;
+        let device = device_cookie_of(&signed)
+            .unwrap()
+            .split(';')
+            .next()
+            .unwrap()
+            .to_owned();
+        // The mark does not make a wrong password right.
+        let wrong = page_login(&base, "alice", "wrong", "198.51.100.2", Some(&device)).await;
+        assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        assert!(set_cookie_of(&wrong).is_none());
+        // Copied to a sign-in at another account, it buys that account nothing.
+        for network in 10..13 {
+            let guess = page_login(
+                &base,
+                "bob",
+                "wrong",
+                &format!("198.51.100.{network}"),
+                None,
+            )
+            .await;
+            assert_eq!(guess.status(), StatusCode::UNAUTHORIZED);
+        }
+        let copied = page_login(&base, "bob", "wrong", "198.51.100.20", Some(&device)).await;
+        assert_eq!(copied.status(), StatusCode::TOO_MANY_REQUESTS);
+        // A person's devices are dropped when their password changes or the account goes.
+        for network in 30..33 {
+            let guess = page_login(
+                &base,
+                "alice",
+                "wrong",
+                &format!("198.51.100.{network}"),
+                None,
+            )
+            .await;
+            assert_eq!(guess.status(), StatusCode::UNAUTHORIZED);
+        }
+        gateway.login_guard().forget_devices("alice-id").await;
+        let dropped = page_login(&base, "alice", "right", "198.51.100.60", Some(&device)).await;
+        assert_eq!(dropped.status(), StatusCode::TOO_MANY_REQUESTS);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn an_administrators_unlock_lets_a_held_off_account_sign_in_at_once() {
+        let (base, server, _directory, gateway) = served_login_gateway(device_limits(2)).await;
+        for network in 10..12 {
+            let wrong = page_login(
+                &base,
+                "alice",
+                "wrong",
+                &format!("198.51.100.{network}"),
+                None,
+            )
+            .await;
+            assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+        }
+        let held = page_login(&base, "alice", "right", "198.51.100.13", None).await;
+        assert_eq!(held.status(), StatusCode::TOO_MANY_REQUESTS);
+        // What the throttle named the account's count is what an unlock removes.
+        assert!(
+            gateway
+                .login_guard()
+                .unlock("alice", Some("alice-id"))
+                .await
+        );
+        let freed = page_login(&base, "alice", "right", "198.51.100.14", None).await;
+        assert_eq!(freed.status(), StatusCode::CREATED);
+        server.abort();
+    }
+
     #[tokio::test]
     async fn login_ignores_the_address_header_from_a_connection_that_is_no_trusted_proxy() {
         let (base, server, _directory) = login_gateway(LoginLimits {
-            per_address: std::num::NonZeroU32::new(1).unwrap(),
-            per_name: std::num::NonZeroU32::new(100).unwrap(),
             address_header: Some(HeaderName::from_static("x-forwarded-for")),
             trusted_proxies: crate::TrustedProxies::new(["10.0.0.0/8"]).unwrap(),
-            ..LoginLimits::default()
+            ..LoginLimits::tries(1, 100)
         })
         .await;
         let client = reqwest::Client::new();
-        let first = try_login(&client, &base, "alice", "right", Some("198.51.100.1")).await;
-        assert_eq!(first.status(), StatusCode::CREATED);
+        let first = try_login(&client, &base, "alice", "wrong", Some("198.51.100.1")).await;
+        assert_eq!(first.status(), StatusCode::UNAUTHORIZED);
         // This test's connection is on loopback, which this list does not trust: a new address in
         // the header does not escape the connection's own count.
         let other = try_login(&client, &base, "alice", "right", Some("198.51.100.9")).await;
         assert_eq!(other.status(), StatusCode::TOO_MANY_REQUESTS);
         server.abort();
     }
+
     #[tokio::test]
     async fn user_access_filters_stations_and_scopes_attach_grants() {
         struct TestAuthenticator;

@@ -41,7 +41,7 @@ use uuid::Uuid;
 
 use self::socket::SocketChannel;
 use super::{Assistant, audit, cut, digest, gateway_limits, now};
-use crate::login_limit::LoginGuard;
+use crate::throttle::SignInThrottle;
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_signed_in};
 
 /// The action that lets a person link their own agent, at [`RESOURCE`].
@@ -594,7 +594,7 @@ struct Context {
     /// Where the socket came from, as the gateway counts a login.
     source: IpAddr,
     /// The gateway's count of what an address was refused, shared with refused sign-in resumes.
-    refusals: Arc<LoginGuard>,
+    refusals: Arc<SignInThrottle>,
 }
 
 impl Context {

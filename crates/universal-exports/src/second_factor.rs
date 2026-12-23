@@ -398,88 +398,113 @@ pub(crate) async fn continue_login(
                 .find(|offer| offer.method == method)
         })
         .ok_or_else(sign_in::not_accepted)?;
-    // Counted before anything is asked, under the account, whatever the address: a refusal is
-    // not judged, and the right code along with the wrong ones.
+    // Counted before anything is asked, under the person, whatever the address: a refusal is
+    // not judged, and the right code along with the wrong ones. A try held off here is checked
+    // by nobody, so it never reaches the waiting sign-in's own count.
     let by_password = method == "password";
-    if !by_password && let Some(wait) = gateway.login_guard().counted_name(&person.id).await {
-        return Err(ApiError::too_many_attempts(wait));
-    }
-    match count_try(
+    let stepped = if by_password {
+        None
+    } else {
+        Some(
+            gateway
+                .login_guard()
+                .step(&person.id)
+                .await
+                .map_err(ApiError::too_many_attempts)?,
+        )
+    };
+    let waiting = count_try(
         registry.clone(),
         key.clone(),
         gateway.config.login.pending_tries,
         now,
     )
-    .await?
-    {
-        Tried::Gone | Tried::Spent => return Err(ApiError::unauthorized()),
-        Tried::Held => {}
+    .await;
+    if !matches!(waiting, Ok(Tried::Held)) {
+        // The sign-in is gone, its tries are used up, or the Registry did not answer: nothing
+        // was judged, so the person's count is given back.
+        if let Some(stepped) = stepped {
+            stepped.not_judged().await;
+        }
+        return Err(match waiting {
+            Err(error) => error,
+            _ => ApiError::unauthorized(),
+        });
     }
     if !request.name.is_empty() && !by_password && request.name != person.id {
         // A code is only ever checked for the person the sign-in named.
         return Err(ApiError::unauthorized());
     }
-    let step = match method.as_str() {
-        method_words::TOTP | method_words::RECOVERY_CODE => {
-            second_factor_step(
-                &providers,
-                &person,
-                &method,
-                &offer.providers,
-                request.secret.clone(),
-                source,
-            )
-            .await?
-        }
-        method_words::PASSKEY => {
-            passkey::step(
-                &providers,
-                &person,
-                &offer.providers,
-                request.challenge.clone(),
-                request.secret.clone(),
-                source,
-            )
-            .await?
-        }
-        // A certificate the gateway's own TLS proved is named by the page authenticator.
-        "certificate" if certificates.as_ref().is_some_and(|chain| !chain.is_empty()) => {
-            certificate_step(
-                &providers,
-                &person,
-                certificates.unwrap_or_default(),
-                source,
-            )
-            .await?
-        }
-        // `certificate` is only a chain the gateway's own TLS proved; a header never makes one.
-        "certificate" => return Err(ApiError::unauthorized()),
-        "proxy" => {
-            let named = crate::proxy_person(gateway, &providers, headers)
+    let step: Result<SignInFactor, ApiError> = async {
+        Ok(match method.as_str() {
+            method_words::TOTP | method_words::RECOVERY_CODE => {
+                second_factor_step(
+                    &providers,
+                    &person,
+                    &method,
+                    &offer.providers,
+                    request.secret.clone(),
+                    source,
+                )
                 .await?
-                .ok_or_else(ApiError::unauthorized)?;
-            if named.id != person.id {
-                return Err(ApiError::unauthorized());
             }
-            sign_in::step(&method, None, &named)?
-        }
-        "password" => {
-            let (named, provider) = crate::authenticate_password(
-                gateway,
-                &providers,
-                headers,
-                connection,
-                request.clone(),
-                &offer.providers,
-            )
-            .await?;
-            if named.id != person.id {
-                return Err(ApiError::unauthorized());
+            method_words::PASSKEY => {
+                passkey::step(
+                    &providers,
+                    &person,
+                    &offer.providers,
+                    request.challenge.clone(),
+                    request.secret.clone(),
+                    source,
+                )
+                .await?
             }
-            sign_in::step(&method, provider.as_deref(), &named)?
-        }
-        _ => return Err(ApiError::bad_request()),
-    };
+            // A certificate the gateway's own TLS proved is named by the page authenticator.
+            "certificate" if certificates.as_ref().is_some_and(|chain| !chain.is_empty()) => {
+                certificate_step(
+                    &providers,
+                    &person,
+                    certificates.unwrap_or_default(),
+                    source,
+                )
+                .await?
+            }
+            // `certificate` is only a chain the gateway's own TLS proved; a header never makes one.
+            "certificate" => return Err(ApiError::unauthorized()),
+            "proxy" => {
+                let named = crate::proxy_person(gateway, &providers, headers)
+                    .await?
+                    .ok_or_else(ApiError::unauthorized)?;
+                if named.id != person.id {
+                    return Err(ApiError::unauthorized());
+                }
+                sign_in::step(&method, None, &named)?
+            }
+            "password" => {
+                let (named, provider, counted) = crate::authenticate_password(
+                    gateway,
+                    &providers,
+                    headers,
+                    connection,
+                    request.clone(),
+                    &offer.providers,
+                )
+                .await?;
+                if named.id != person.id {
+                    return Err(ApiError::unauthorized());
+                }
+                // The password is right, and for this person.
+                counted.succeeded().await;
+                sign_in::step(&method, provider.as_deref(), &named)?
+            }
+            _ => return Err(ApiError::bad_request()),
+        })
+    }
+    .await;
+    if let Some(stepped) = stepped {
+        stepped.settle(&step).await;
+    }
+    let step = step?;
     let mut factors = pending.factors.clone();
     factors.push(step);
     let decision = gateway
@@ -919,7 +944,11 @@ async fn end_logins(
     )
     .await?;
     let (registry, person_id) = (registry(gateway)?, person_id.to_owned());
+    let devices = person_id.clone();
     blocking(move || registry.revoke_person_logins(&person_id, &keep)).await?;
+    // Every sign-in but the ones kept ended, and the browsers known as the person's devices with
+    // them.
+    gateway.login_guard().forget_devices(&devices).await;
     Ok(())
 }
 
