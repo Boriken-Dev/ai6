@@ -21,10 +21,17 @@ const OLD_TABLES: &[&str] = &[
     "CREATE TABLE ai6_audit (id TEXT PRIMARY KEY, at DOUBLE PRECISION NOT NULL, \
      record TEXT NOT NULL, revision BIGINT NOT NULL)",
     "CREATE INDEX ai6_audit_at ON ai6_audit (at, id)",
+    "CREATE TABLE ai6_logbooks (station TEXT PRIMARY KEY, reports TEXT NOT NULL, \
+     revision BIGINT NOT NULL)",
 ];
 
 /// The tables of records of this build, and where coqui-db keeps their versions.
-const NEW_TABLES: &[&str] = &["ai6_rec_audit", "coqui_db_schema", "coqui_db_revisions"];
+const NEW_TABLES: &[&str] = &[
+    "ai6_rec_audit",
+    "ai6_rec_logbook",
+    "coqui_db_schema",
+    "coqui_db_revisions",
+];
 
 pub(super) fn raw(location: &str) -> coqui_db::Database {
     coqui_db::Database::builder(Location::parse(location).unwrap())

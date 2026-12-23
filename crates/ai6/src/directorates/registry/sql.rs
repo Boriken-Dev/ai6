@@ -43,6 +43,9 @@ mod holds;
 mod knowledge;
 mod leases;
 mod ledgers;
+mod logbook;
+#[cfg(test)]
+mod logbook_tests;
 mod mission_issues;
 mod moves;
 #[cfg(test)]
@@ -332,6 +335,7 @@ impl SqlOptionsBuilder {
 fn records_1() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_1", 1)
         .table(&audit::TABLE)
+        .table(&logbook::TABLE)
         .require_hold()
         .build()?)
 }

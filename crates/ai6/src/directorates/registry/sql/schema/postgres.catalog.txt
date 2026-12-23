@@ -255,9 +255,6 @@ column ai6_leases expires double precision NO
 column ai6_leases holder text NO 
 column ai6_leases name text NO 
 column ai6_leases term bigint NO 
-column ai6_logbooks reports text NO 
-column ai6_logbooks revision bigint NO 
-column ai6_logbooks station text NO 
 column ai6_mission_counters last bigint NO 
 column ai6_mission_counters name text NO 
 column ai6_mission_counters revision bigint NO 
@@ -301,6 +298,14 @@ column ai6_rec_audit id text NO
 column ai6_rec_audit operation text NO 
 column ai6_rec_audit resource text YES 
 column ai6_rec_audit target text NO 
+column ai6_rec_logbook agent text YES 
+column ai6_rec_logbook at timestamp with time zone NO 
+column ai6_rec_logbook coqui_db_revision bigint NO 0
+column ai6_rec_logbook findings bytea NO 
+column ai6_rec_logbook id bigint NO 
+column ai6_rec_logbook mission text YES 
+column ai6_rec_logbook station text NO 
+column ai6_rec_logbook summary text NO 
 column ai6_report_clearances record text NO 
 column ai6_report_clearances revision bigint NO 
 column ai6_report_clearances subject text NO 
@@ -479,7 +484,6 @@ index ai6_issue_proposals_pkey ai6_issue_proposals CREATE UNIQUE INDEX ai6_issue
 index ai6_issue_questions_pkey ai6_issue_questions CREATE UNIQUE INDEX ai6_issue_questions_pkey ON ai6_issue_questions USING btree (mission_id)
 index ai6_issue_replies_pkey ai6_issue_replies CREATE UNIQUE INDEX ai6_issue_replies_pkey ON ai6_issue_replies USING btree (mission_id)
 index ai6_leases_pkey ai6_leases CREATE UNIQUE INDEX ai6_leases_pkey ON ai6_leases USING btree (name)
-index ai6_logbooks_pkey ai6_logbooks CREATE UNIQUE INDEX ai6_logbooks_pkey ON ai6_logbooks USING btree (station)
 index ai6_mission_counters_pkey ai6_mission_counters CREATE UNIQUE INDEX ai6_mission_counters_pkey ON ai6_mission_counters USING btree (name)
 index ai6_mission_ids_entry_key ai6_mission_ids CREATE UNIQUE INDEX ai6_mission_ids_entry_key ON ai6_mission_ids USING btree (entry)
 index ai6_mission_ids_pkey ai6_mission_ids CREATE UNIQUE INDEX ai6_mission_ids_pkey ON ai6_mission_ids USING btree (folded)
@@ -491,6 +495,7 @@ index ai6_oo_preferences_pkey ai6_oo_preferences CREATE UNIQUE INDEX ai6_oo_pref
 index ai6_principals_pkey ai6_principals CREATE UNIQUE INDEX ai6_principals_pkey ON ai6_principals USING btree (id)
 index ai6_quarantines_pkey ai6_quarantines CREATE UNIQUE INDEX ai6_quarantines_pkey ON ai6_quarantines USING btree (agent, scope)
 index ai6_rec_audit_pkey ai6_rec_audit CREATE UNIQUE INDEX ai6_rec_audit_pkey ON ai6_rec_audit USING btree (id)
+index ai6_rec_logbook_pkey ai6_rec_logbook CREATE UNIQUE INDEX ai6_rec_logbook_pkey ON ai6_rec_logbook USING btree (id)
 index ai6_report_clearances_pkey ai6_report_clearances CREATE UNIQUE INDEX ai6_report_clearances_pkey ON ai6_report_clearances USING btree (subject)
 index ai6_report_links_pkey ai6_report_links CREATE UNIQUE INDEX ai6_report_links_pkey ON ai6_report_links USING btree (report_id, kind, target)
 index ai6_report_links_target ai6_report_links CREATE INDEX ai6_report_links_target ON ai6_report_links USING btree (kind, target)
@@ -524,4 +529,5 @@ index coqui_db_schema_pkey coqui_db_schema CREATE UNIQUE INDEX coqui_db_schema_p
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX coqui_ix_0c393f79d053ef80 ON ai6_rec_audit USING btree (at, id)
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX coqui_ix_6d053dfada95654c ON ai6_rec_audit USING btree (resource, at, id)
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX coqui_ix_9221997959dd3d0f ON ai6_rec_audit USING btree (operation, at, id)
+index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX coqui_ix_c18c5fc1c2dcd321 ON ai6_rec_logbook USING btree (station, id)
 # views

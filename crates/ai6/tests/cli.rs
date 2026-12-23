@@ -3769,10 +3769,12 @@ fn at_version_two(location: &str) {
     open_raw(location)
         .write(|tx| {
             tx.batch(
-                "DROP TABLE ai6_rec_audit; \
+                "DROP TABLE ai6_rec_audit; DROP TABLE ai6_rec_logbook; \
                  DROP TABLE coqui_db_schema; DROP TABLE coqui_db_revisions; \
                  CREATE TABLE ai6_audit (id TEXT PRIMARY KEY, at DOUBLE PRECISION NOT NULL, \
                  record TEXT NOT NULL, revision BIGINT NOT NULL); \
+                 CREATE TABLE ai6_logbooks (station TEXT PRIMARY KEY, reports TEXT NOT NULL, \
+                 revision BIGINT NOT NULL); \
                  UPDATE ai6_schema SET version = 2",
             )?;
             tx.execute(

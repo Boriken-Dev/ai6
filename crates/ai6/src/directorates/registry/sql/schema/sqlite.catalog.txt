@@ -255,9 +255,6 @@ column ai6_leases expires REAL 1 0
 column ai6_leases holder TEXT 1 0 
 column ai6_leases name TEXT 0 1 
 column ai6_leases term BIGINT 1 0 
-column ai6_logbooks reports TEXT 1 0 
-column ai6_logbooks revision INTEGER 1 0 
-column ai6_logbooks station TEXT 0 1 
 column ai6_mission_counters last INTEGER 1 0 
 column ai6_mission_counters name TEXT 0 1 
 column ai6_mission_counters revision INTEGER 1 0 
@@ -301,6 +298,14 @@ column ai6_rec_audit id TEXT 1 1
 column ai6_rec_audit operation TEXT 1 0 
 column ai6_rec_audit resource TEXT 0 0 
 column ai6_rec_audit target TEXT 1 0 
+column ai6_rec_logbook agent TEXT 0 0 
+column ai6_rec_logbook at INTEGER 1 0 
+column ai6_rec_logbook coqui_db_revision INTEGER 1 0 0
+column ai6_rec_logbook findings BLOB 1 0 
+column ai6_rec_logbook id INTEGER 0 1 
+column ai6_rec_logbook mission TEXT 0 0 
+column ai6_rec_logbook station TEXT 1 0 
+column ai6_rec_logbook summary TEXT 1 0 
 column ai6_report_clearances record TEXT 1 0 
 column ai6_report_clearances revision INTEGER 1 0 
 column ai6_report_clearances subject TEXT 0 1 
@@ -443,6 +448,7 @@ index ai6_timeline_order ai6_timeline CREATE INDEX ai6_timeline_order ON ai6_tim
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX "coqui_ix_0c393f79d053ef80" ON "ai6_rec_audit" ("at", "id")
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX "coqui_ix_6d053dfada95654c" ON "ai6_rec_audit" ("resource", "at", "id")
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX "coqui_ix_9221997959dd3d0f" ON "ai6_rec_audit" ("operation", "at", "id")
+index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX "coqui_ix_c18c5fc1c2dcd321" ON "ai6_rec_logbook" ("station", "id")
 index sqlite_autoindex_ai6_access_tokens_1 ai6_access_tokens 
 index sqlite_autoindex_ai6_access_tokens_2 ai6_access_tokens 
 index sqlite_autoindex_ai6_accounts_1 ai6_accounts 
@@ -503,7 +509,6 @@ index sqlite_autoindex_ai6_issue_proposals_1 ai6_issue_proposals
 index sqlite_autoindex_ai6_issue_questions_1 ai6_issue_questions 
 index sqlite_autoindex_ai6_issue_replies_1 ai6_issue_replies 
 index sqlite_autoindex_ai6_leases_1 ai6_leases 
-index sqlite_autoindex_ai6_logbooks_1 ai6_logbooks 
 index sqlite_autoindex_ai6_mission_counters_1 ai6_mission_counters 
 index sqlite_autoindex_ai6_mission_ids_1 ai6_mission_ids 
 index sqlite_autoindex_ai6_mission_ids_2 ai6_mission_ids 

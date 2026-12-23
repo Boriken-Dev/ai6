@@ -230,13 +230,6 @@ CREATE TABLE IF NOT EXISTS ai6_sleeper_authorizations (
     PRIMARY KEY (operation, name)
 );
 
--- Each Station's logbook: the newest Head of Station reports, oldest first.
-CREATE TABLE IF NOT EXISTS ai6_logbooks (
-    station TEXT PRIMARY KEY,
-    reports TEXT NOT NULL,
-    revision INTEGER NOT NULL
-);
-
 -- Each charge: its standing Run, lease and logbook as JSON, keyed by its scope.
 CREATE TABLE IF NOT EXISTS ai6_charges (
     scope TEXT PRIMARY KEY,

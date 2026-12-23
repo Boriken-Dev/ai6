@@ -89,7 +89,8 @@ impl fmt::Display for Severity {
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[derive(guatiao::Schema)]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(deny_unknown_fields)]
 pub struct StationFinding {
     /// What it is about.
     pub kind: StationFindingKind,

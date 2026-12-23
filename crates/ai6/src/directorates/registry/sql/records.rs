@@ -1,5 +1,5 @@
 //! The smaller record families: access tokens, Agent roles, Cables and their
-//! quotas, quarantines, Sleeper authorizations, Station logbooks, the timeline and the
+//! quotas, quarantines, Sleeper authorizations, the timeline and the
 //! usage ledger.
 
 use crate::TimelineDetailKey;
@@ -13,7 +13,6 @@ use crate::directorates::medical::quarantine::Incident;
 use crate::directorates::medical::usage::{CacheAsk, MissionUsage, UsageTotals};
 use crate::directorates::registry::cables::{Cable, CableState};
 use crate::directorates::registry::limits::{CableLimits, QuarantineLimits, TimelineLimits};
-use crate::directorates::registry::logbook::{LogbookStore, StationReport, append_report};
 use crate::directorates::registry::quarantine::{
     Quarantine, QuarantineStore, add_incident, quarantine_report, validate_quarantine,
 };
@@ -25,7 +24,7 @@ use crate::directorates::registry::store::{
     AccessTokenStore, AgentRoleStore, CableStore, cable_error, cable_sent_event,
     check_quota_buckets, extended_token, invalid_data, quota_allows, quota_balances, revoked_token,
     sign_in_stands, unix_time, validate_access_token_record, validate_cable_id,
-    validate_registry_key, validate_station_id, validate_token_digest, validate_token_id,
+    validate_registry_key, validate_token_digest, validate_token_id,
 };
 use crate::directorates::registry::timeline::{TimelineEvent, TimelineStore};
 use crate::directorates::registry::usage::{UsageStore, add_usage, cost_on_day, parse_ledger};
@@ -1048,47 +1047,6 @@ impl SleeperStore for SqlRegistry {
                 ],
             )?;
             Ok(true)
-        })
-    }
-}
-
-impl LogbookStore for SqlRegistry {
-    fn file_station_report(&self, report: &StationReport) -> io::Result<()> {
-        report.validate(&self.current_limits().logbook)?;
-        self.write(|tx, revision| {
-            let mut logbook: Vec<StationReport> = match tx.query_opt(
-                "SELECT reports FROM ai6_logbooks WHERE station = $1",
-                &[report.station.as_str().into()],
-            )? {
-                Some(row) => from_json(&row.text(0)?, "Station logbook")?,
-                None => Vec::new(),
-            };
-            append_report(&mut logbook, report, &self.current_limits().logbook);
-            let text = bounded_json(
-                &logbook,
-                self.current_limits().logbook.record_bytes(),
-                "Station logbook",
-            )?;
-            tx.execute(
-                "INSERT INTO ai6_logbooks (station, reports, revision) VALUES ($1, $2, $3) \
-                 ON CONFLICT (station) DO UPDATE SET reports = excluded.reports, \
-                 revision = excluded.revision",
-                &[report.station.as_str().into(), text.into(), revision.into()],
-            )?;
-            Ok(())
-        })
-    }
-
-    fn logbook(&self, station: &str) -> io::Result<Vec<StationReport>> {
-        validate_station_id(station)?;
-        self.read_lone(|tx| {
-            match tx.query_opt(
-                "SELECT reports FROM ai6_logbooks WHERE station = $1",
-                &[station.into()],
-            )? {
-                Some(row) => from_json(&row.text(0)?, "Station logbook"),
-                None => Ok(Vec::new()),
-            }
         })
     }
 }
