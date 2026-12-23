@@ -225,12 +225,8 @@ pub(crate) fn audit(registry: &dyn RegistryBackend, what: &str, entry: &OutboxEn
         && let Some(publication) = &stored.publication.0
         && let (Some(publisher), Some(draft)) = (&publication.agent.0, &publication.draft.0)
     {
-        let hex = |bytes: &[u8]| -> String {
-            Sha256::digest(bytes)
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect()
-        };
+        let hex =
+            |bytes: &[u8]| -> String { data_encoding::HEXLOWER.encode(&Sha256::digest(bytes)) };
         event = event
             .detail(TimelineDetailKey::Publisher, publisher)
             .detail(TimelineDetailKey::DraftSha256, hex(draft.as_bytes()));

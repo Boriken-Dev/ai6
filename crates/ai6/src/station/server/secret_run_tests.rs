@@ -31,7 +31,7 @@ const VALUE: &str = "Tr0ub4dor&3 /x+y=?\u{e9}\"q-stand-in";
 fn forms(value: &str) -> Vec<(&'static str, String)> {
     use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
     let json = serde_json::to_string(value).unwrap();
-    let hex: String = value.bytes().map(|b| format!("{b:02x}")).collect();
+    let hex: String = data_encoding::HEXLOWER.encode(value.as_bytes());
     vec![
         ("raw", value.to_owned()),
         ("base64", STANDARD.encode(value)),

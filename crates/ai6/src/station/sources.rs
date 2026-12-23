@@ -583,11 +583,7 @@ fn notice_of(instance: &str, change: &str, report: &Report) -> (String, String) 
         .and_then(|item| serde_json::to_vec(item).ok())
         .map(|bytes| {
             let digest = <sha2::Sha256 as sha2::Digest>::digest(&bytes);
-            digest
-                .iter()
-                .take(8)
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
+            data_encoding::HEXLOWER.encode(&digest[..8])
         })
         .unwrap_or_default();
     (

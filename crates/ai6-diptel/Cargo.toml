@@ -14,3 +14,6 @@ exclude = [".*", "*.local.*"]
 guatiao = { workspace = true, features = ["derive"] }
 serde = { workspace = true, features = ["alloc"] }
 serde_json.workspace = true
+
+[dev-dependencies]
+data-encoding = { workspace = true, features = ["alloc"] }

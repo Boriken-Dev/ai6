@@ -786,11 +786,7 @@ fn control_id_of(key: &IdempotencyKey) -> String {
         hash.update((part.len() as u64).to_be_bytes());
         hash.update(part.as_bytes());
     }
-    hash.finalize()
-        .iter()
-        .take(16)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    data_encoding::HEXLOWER.encode(&hash.finalize()[..16])
 }
 
 /// What a control's record says was asked of it.

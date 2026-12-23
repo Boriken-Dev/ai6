@@ -832,10 +832,7 @@ mod migration_rig {
     }
 
     pub(super) fn sha256_hex(text: &str) -> String {
-        sha2::Sha256::digest(text.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        data_encoding::HEXLOWER.encode(&sha2::Sha256::digest(text.as_bytes()))
     }
 }
 

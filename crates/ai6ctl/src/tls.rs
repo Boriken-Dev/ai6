@@ -46,11 +46,7 @@ fn ambiguous(candidates: &[Identity]) -> String {
         .iter()
         .map(|identity| {
             let info = identity.info();
-            let thumbprint: String = info
-                .sha1()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
+            let thumbprint: String = data_encoding::HEXLOWER.encode(info.sha1());
             format!(
                 "{} (thumbprint {}, keystore {})",
                 crate::plain(info.subject()),

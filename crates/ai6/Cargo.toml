@@ -149,6 +149,7 @@ serde_json = { workspace = true, features = ["raw_value"] }
 rmcp = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 sha2.workspace = true
+data-encoding = { workspace = true, features = ["std"] }
 coqui-net-acl = { workspace = true }
 coqui-peer = { workspace = true, features = ["serde"] }
 # Ed25519 for publisher signatures on provider libraries; already built for rustls.

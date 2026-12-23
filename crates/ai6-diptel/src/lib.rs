@@ -1084,10 +1084,7 @@ mod tests {
             receiver.accept(&value).unwrap(),
             Some(IncomingFrame::Lifecycle(event))
         );
-        let hex = value
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let hex = data_encoding::HEXLOWER.encode(&value);
         let expected = include_str!("../tests/vectors/frames.txt")
             .lines()
             .find_map(|line| line.strip_prefix("lifecycle_value_quarantined="))
@@ -1112,10 +1109,7 @@ mod tests {
             receiver.accept(&value).unwrap(),
             Some(IncomingFrame::Lifecycle(event.clone()))
         );
-        let hex = value
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let hex = data_encoding::HEXLOWER.encode(&value);
         let expected = include_str!("../tests/vectors/frames.txt")
             .lines()
             .find_map(|line| line.strip_prefix("lifecycle_value_green_ink="))
@@ -1282,10 +1276,7 @@ mod tests {
                 "lifecycle_value_quarantined" | "lifecycle_value_green_ink" => continue,
                 _ => panic!("unknown vector name"),
             };
-            let actual = actual
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
+            let actual = data_encoding::HEXLOWER.encode(actual);
             assert_eq!(actual, encoded, "{name} must match the shared vector");
         }
     }

@@ -231,10 +231,7 @@ fn check_bases(
                     &["cat-file", "blob", at.as_deref().unwrap_or_default()],
                     &[],
                 )?;
-                Sha256::digest(text.as_bytes())
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect()
+                data_encoding::HEXLOWER.encode(&Sha256::digest(text.as_bytes()))
             }
             Some(Ok(kind)) => kind.trim().to_owned(),
             Some(Err(_)) | None => String::new(),
@@ -1428,10 +1425,7 @@ mod tests {
     #[test]
     fn an_exact_save_is_refused_when_a_file_changed_since_its_base() {
         let hex = |text: &str| -> String {
-            Sha256::digest(text.as_bytes())
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect()
+            data_encoding::HEXLOWER.encode(&Sha256::digest(text.as_bytes()))
         };
         let file = |path: &str, text: &str, base: Option<String>| CheckpointFile {
             path: path.to_owned(),

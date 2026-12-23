@@ -111,14 +111,7 @@ pub(in crate::station::server) fn describe(approval: &Approval) -> (String, Stri
     }
     let digest = Sha256::digest(text.as_bytes());
     let short: String = summary.chars().take(120).collect();
-    let target = format!(
-        "{short} #{}",
-        digest
-            .iter()
-            .take(8)
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>()
-    );
+    let target = format!("{short} #{}", data_encoding::HEXLOWER.encode(&digest[..8]));
     (target, text)
 }
 

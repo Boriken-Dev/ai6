@@ -5244,10 +5244,9 @@ mod tests {
 
     fn access_token(now: f64) -> crate::AccessTokenRecord {
         let secret = "ai6_device_secret_0123456789abcdef";
-        let digest = Sha256::digest([b"ai6-access-token\0".as_slice(), secret.as_bytes()].concat())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let digest = data_encoding::HEXLOWER.encode(&Sha256::digest(
+            [b"ai6-access-token\0".as_slice(), secret.as_bytes()].concat(),
+        ));
         crate::AccessTokenRecord::try_new(
             "e747dbba-9a28-4463-a1ab-e31ed79d8991",
             digest,
@@ -6640,10 +6639,7 @@ mod tests {
         );
 
         // One past its time stays over, however late the new time.
-        let digest = Sha256::digest(b"another token")
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let digest = data_encoding::HEXLOWER.encode(&Sha256::digest(b"another token"));
         let over = crate::AccessTokenRecord::try_new(
             "d1d9a2be-52b3-4a58-b3b5-5a9a1f7e8c10",
             digest,
@@ -6665,12 +6661,8 @@ mod tests {
     fn a_sign_ins_steps_stay_with_its_token_and_cookie_through_an_extension(store: &dyn Store) {
         let registry = store.handle();
         let now = unix_time().unwrap();
-        let digest = |secret: &str| {
-            Sha256::digest(secret.as_bytes())
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        };
+        let digest =
+            |secret: &str| data_encoding::HEXLOWER.encode(&Sha256::digest(secret.as_bytes()));
         let steps = vec![
             crate::SignInFactor::try_new(
                 "password",
@@ -6790,10 +6782,7 @@ mod tests {
         let verifier = store.handle();
         let now = unix_time().unwrap();
         let record = |id: &str, secret: &str| {
-            let digest = Sha256::digest(secret.as_bytes())
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>();
+            let digest = data_encoding::HEXLOWER.encode(&Sha256::digest(secret.as_bytes()));
             crate::AccessTokenRecord::try_new(id, digest, "person-007", now, now + 3_600.0, None)
                 .unwrap()
         };

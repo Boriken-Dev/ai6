@@ -2327,12 +2327,7 @@ mod client_certificates {
                     id,
                 ],
             );
-            leaf.info()
-                .unwrap()
-                .sha1()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect()
+            data_encoding::HEXLOWER.encode(leaf.info().unwrap().sha1())
         }
 
         fn health(

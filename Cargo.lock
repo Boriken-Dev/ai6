@@ -289,6 +289,7 @@ dependencies = [
  "coqui-transport",
  "coqui-transport-web",
  "crypto_box",
+ "data-encoding",
  "fs2",
  "futures",
  "futures-util",
@@ -411,6 +412,7 @@ dependencies = [
 name = "ai6-diptel"
 version = "0.1.0"
 dependencies = [
+ "data-encoding",
  "guatiao",
  "serde",
  "serde_json",
@@ -430,6 +432,7 @@ name = "ai6-safehouse-git"
 version = "0.1.0"
 dependencies = [
  "ai6",
+ "data-encoding",
  "rustix",
  "sha2 0.11.1",
  "tempfile",
@@ -564,6 +567,7 @@ dependencies = [
  "coqui-syshttp",
  "coqui-transport",
  "coqui-transport-web",
+ "data-encoding",
  "futures-util",
  "rcgen",
  "reqwest 0.13.5",
@@ -8180,6 +8184,7 @@ dependencies = [
  "coqui-peer-webcrypto",
  "coqui-sslcontext",
  "coqui-transport-web",
+ "data-encoding",
  "futures",
  "futures-util",
  "governor",

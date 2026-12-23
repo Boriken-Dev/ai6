@@ -641,10 +641,7 @@ mod tests {
             VALUE.to_owned(),
             URL_SAFE_NO_PAD.encode(VALUE),
             base64::engine::general_purpose::STANDARD.encode(VALUE),
-            VALUE
-                .bytes()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>(),
+            data_encoding::HEXLOWER.encode(VALUE.as_bytes()),
         ] {
             assert!(!text.contains(&form), "the answer carries the value");
         }

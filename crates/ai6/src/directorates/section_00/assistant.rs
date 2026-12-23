@@ -388,10 +388,7 @@ pub struct AssistantPageFile {
 #[must_use]
 pub fn page_call_digest(path: &str) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(path.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    data_encoding::HEXLOWER.encode(&Sha256::digest(path.as_bytes()))
 }
 
 /// Where a person's conversation with the assistant keeps its work, sent with each message
@@ -478,11 +475,7 @@ impl AssistantChange {
                 entry(path, digest);
             }
         }
-        hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        data_encoding::HEXLOWER.encode(&hasher.finalize())
     }
 
     /// Checks the change: at most `limits.change_files` files and `limits.change_bytes` of
@@ -1002,11 +995,7 @@ impl AssistantCable {
             hasher.update(format!("{}:", part.len()).as_bytes());
             hasher.update(part.as_bytes());
         }
-        hasher
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        data_encoding::HEXLOWER.encode(&hasher.finalize())
     }
 }
 

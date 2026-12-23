@@ -1574,7 +1574,7 @@ impl IssueDesk {
             caller.mission,
             link.name()
         ));
-        let key: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let key: String = data_encoding::HEXLOWER.encode(&digest);
         let asked = Asked {
             operation: caller.operation.clone(),
             mission: caller.mission.clone(),

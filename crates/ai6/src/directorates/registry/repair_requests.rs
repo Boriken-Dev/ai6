@@ -149,13 +149,7 @@ impl RepairRequest {
         for argument in args {
             part(argument.as_bytes());
         }
-        hash.finalize()
-            .iter()
-            .fold(String::with_capacity(64), |mut text, byte| {
-                use fmt::Write as _;
-                let _ = write!(text, "{byte:02x}");
-                text
-            })
+        data_encoding::HEXLOWER.encode(&hash.finalize())
     }
 
     /// Where the request stands at `now`: a pending or approved one past its end has lapsed.

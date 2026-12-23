@@ -46,6 +46,7 @@ url = { workspace = true }
 coqui-acp = { workspace = true, features = ["secret"] }
 ring = "0.17.14"
 base64 = { workspace = true }
+data-encoding = { workspace = true, features = ["std"] }
 zeroize = { workspace = true }
 rpassword = "7"
 

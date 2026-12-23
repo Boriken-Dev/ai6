@@ -366,7 +366,7 @@ fn sha256(bytes: &[u8]) -> [u8; 32] {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    data_encoding::HEXLOWER.encode(bytes)
 }
 
 /// Standard base64 with padding: what a PEM file holds.
@@ -2695,10 +2695,8 @@ fn secret_trust_check_reports_sha256_and_audits_on_file_and_sqlite_and_refuses_n
 
     const SECRET_NAME: &str = "deploy-token";
     const SECRET_VALUE: &str = "planted-check-value-0451";
-    let expected_sha256: String = sha2::Sha256::digest(SECRET_VALUE.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let expected_sha256: String =
+        data_encoding::HEXLOWER.encode(&sha2::Sha256::digest(SECRET_VALUE.as_bytes()));
 
     for backend in ["file", "sqlite"] {
         let dir = tempfile::tempdir().unwrap();

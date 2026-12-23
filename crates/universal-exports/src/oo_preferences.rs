@@ -64,10 +64,7 @@ fn version(settings: Option<&OpaqueJson>) -> String {
     let text = settings
         .map(OpaqueJson::canonical)
         .unwrap_or_else(|| "null".to_owned());
-    let digest: String = Sha256::digest(text.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest: String = data_encoding::HEXLOWER.encode(&Sha256::digest(text.as_bytes()));
     format!("\"{digest}\"")
 }
 

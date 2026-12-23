@@ -1463,11 +1463,7 @@ impl AssistantSettingsBuilder {
 
 /// 16 hex digits of the SHA-256 of `person`, the same everywhere.
 pub fn person_digest(person: &str) -> String {
-    Sha256::digest(person.as_bytes())
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    data_encoding::HEXLOWER.encode(&Sha256::digest(person.as_bytes())[..8])
 }
 
 /// Whether `person` may stand in a path or URL as it is: lowercase only, so no two

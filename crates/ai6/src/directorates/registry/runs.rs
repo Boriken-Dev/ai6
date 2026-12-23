@@ -229,10 +229,7 @@ impl PromptRecord {
         Self {
             excerpt: prompt.chars().take(excerpt_chars).collect(),
             chars: prompt.chars().count() as u64,
-            sha256: Sha256::digest(prompt.as_bytes())
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect(),
+            sha256: data_encoding::HEXLOWER.encode(&Sha256::digest(prompt.as_bytes())),
         }
     }
 }

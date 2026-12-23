@@ -354,10 +354,7 @@ fn theater_name(template: &str, mission: &str, bytes: crate::bounds::Limit) -> S
         return name;
     }
     let digest = Sha256::digest(name.as_bytes());
-    let suffix: String = digest[..4]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let suffix: String = data_encoding::HEXLOWER.encode(&digest[..4]);
     format!("{}-{suffix}", &name[..bytes.or_max().saturating_sub(9)])
 }
 

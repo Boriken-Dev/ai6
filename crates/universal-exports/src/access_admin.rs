@@ -7,7 +7,6 @@
 //! overwrite each other.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use ai6::directorates::m::records::EditorForm;
@@ -365,11 +364,7 @@ pub(crate) fn token(record: Option<&ai6::StoredRecord>) -> String {
     let Some(record) = record else {
         return "0".to_owned();
     };
-    let mut hex = String::new();
-    for byte in &Sha256::digest(record.to_string().as_bytes())[..12] {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
+    data_encoding::HEXLOWER.encode(&Sha256::digest(record.to_string().as_bytes())[..12])
 }
 
 /// The records as the provider holds them now.

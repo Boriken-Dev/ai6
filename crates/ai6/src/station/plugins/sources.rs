@@ -1291,11 +1291,7 @@ pub(super) fn scoped_copy(
     let bytes = std::fs::read(from)?;
     let digest = PeerId::of(&bytes);
     let tag = sha2::Sha256::digest(reach.join("\n").as_bytes());
-    let tag: String = tag
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let tag: String = data_encoding::HEXLOWER.encode(&tag[..8]);
     let path = directory.join(format!(
         "sha256-{}-reach-{tag}.{}",
         digest.hex(),

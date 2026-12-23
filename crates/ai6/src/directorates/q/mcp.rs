@@ -78,11 +78,7 @@ impl LoadoutCatalog {
             QError::new(QErrorKind::Schema, None)
                 .because(format!("loadout {:?}: {error}", loadout.id()))
         })?;
-        Ok(Sha256::digest(&text)
-            .iter()
-            .take(8)
-            .map(|byte| format!("{byte:02x}"))
-            .collect())
+        Ok(data_encoding::HEXLOWER.encode(&Sha256::digest(&text)[..8]))
     }
 }
 

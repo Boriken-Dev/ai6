@@ -276,15 +276,7 @@ impl ManifestFile {
 /// The SHA-256 of `bytes`, as 64 lowercase hex digits.
 #[must_use]
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    hex(&Sha256::digest(bytes))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
+    data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
 }
 
 /// What `status` found.
@@ -1292,7 +1284,7 @@ impl Repair {
                 io::Write::write_all(&mut copy, &piece[..read])
                     .map_err(|error| RepairError::io(&to, &error))?;
             }
-            let found = hex(&digest.finalize());
+            let found = data_encoding::HEXLOWER.encode(&digest.finalize());
             if !found.eq_ignore_ascii_case(&file.sha256) {
                 return Err(RepairError::refused(format!(
                     "{}: its SHA-256 is {}..., the manifest says {}...",
@@ -1348,7 +1340,10 @@ impl Repair {
                 }
                 digest.update(&piece[..read]);
             }
-            if !hex(&digest.finalize()).eq_ignore_ascii_case(&file.sha256) {
+            if !data_encoding::HEXLOWER
+                .encode(&digest.finalize())
+                .eq_ignore_ascii_case(&file.sha256)
+            {
                 return Err(RepairError::refused(format!(
                     "{}: it is not what release {release:?} was installed with",
                     file.path

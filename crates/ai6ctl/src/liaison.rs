@@ -256,7 +256,7 @@ fn new_token() -> io::Result<String> {
     coqui_peer_webcrypto::random()
         .fill(&mut bytes)
         .map_err(|_| io::Error::other("this machine has no randomness to make one with"))?;
-    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+    Ok(data_encoding::HEXLOWER.encode(&bytes))
 }
 
 fn write_token(file: &Path, token: &str) -> io::Result<()> {

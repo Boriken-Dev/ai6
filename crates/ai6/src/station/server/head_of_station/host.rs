@@ -223,10 +223,7 @@ impl HostAct {
 
 /// SHA-256 of `bytes`, as lowercase hex.
 fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    data_encoding::HEXLOWER.encode(&Sha256::digest(bytes))
 }
 
 /// Part of a file.

@@ -331,7 +331,7 @@ fn request_ink(
     let issue = format!("{}:{}", entry.tracker, entry.item);
     let post = format!("{text}{}", request.footer);
     let digest = Sha256::digest(format!("{}\n{post}", entry.id));
-    let key: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let key: String = data_encoding::HEXLOWER.encode(&digest);
     let reason = gate_reason(
         None,
         &format!("Post this reviewed text on {issue}:\n\n{post}"),

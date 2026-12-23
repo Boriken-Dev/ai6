@@ -148,13 +148,7 @@ impl StationMover {
 
 /// The SHA-256 of `text`, hex.
 fn digest(text: &str) -> String {
-    use std::fmt::Write as _;
-    Sha256::digest(text.as_bytes())
-        .iter()
-        .fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        })
+    data_encoding::HEXLOWER.encode(&Sha256::digest(text.as_bytes()))
 }
 
 /// The record of the secret after the move: it reads `name` from the Registry under `scope`, and

@@ -717,10 +717,8 @@ async fn a_claimed_prompt_is_answered_through_another_gateway_and_no_secret_is_k
         assert_eq!(view.prompts[0].request_id, request);
         assert_eq!(view.prompts[0].kind, PromptKind::Request);
         // The device seals the value to the receiver's key and answers with the ciphertext only.
-        let sealed: String = SECRET
-            .bytes()
-            .map(|byte| format!("{:02x}", byte ^ 0x5a))
-            .collect();
+        let sealed: String = data_encoding::HEXLOWER
+            .encode(&SECRET.bytes().map(|byte| byte ^ 0x5a).collect::<Vec<u8>>());
         let text = format!(r#"{{"sealed":"{sealed}"}}"#);
         let status = fleet
             .answer(0, "operator-007", &device, &request, &text)
@@ -1225,10 +1223,8 @@ async fn while_a_prompt_and_its_answer_wait_the_registry_holds_the_ciphertext_an
         });
         let request = fleet.waiting().await;
         // The device seals the value and answers with the ciphertext only.
-        let sealed: String = SECRET
-            .bytes()
-            .map(|byte| format!("{:02x}", byte ^ 0x5a))
-            .collect();
+        let sealed: String = data_encoding::HEXLOWER
+            .encode(&SECRET.bytes().map(|byte| byte ^ 0x5a).collect::<Vec<u8>>());
         let text = format!(r#"{{"sealed":"{sealed}"}}"#);
         assert_eq!(
             fleet

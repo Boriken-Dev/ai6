@@ -160,13 +160,7 @@ impl LoginFiles {
             digest.update((bytes.len() as u64).to_be_bytes());
             digest.update(bytes);
         }
-        digest
-            .finalize()
-            .iter()
-            .fold(String::with_capacity(64), |mut hex, byte| {
-                hex.push_str(&format!("{byte:02x}"));
-                hex
-            })
+        data_encoding::HEXLOWER.encode(&digest.finalize())
     }
 
     /// When the login ends, as Unix seconds, when its files say: the earliest `expires_at`,

@@ -1361,7 +1361,7 @@ fn write_cable_audit(
 fn idempotency_key(peer: &str, message_id: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(format!("{peer}\n{message_id}").as_bytes());
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let hex: String = data_encoding::HEXLOWER.encode(&digest);
     format!("a2a-{hex}")
 }
 

@@ -61,12 +61,7 @@ fn id_of(operation: &str, filer: &ReportFiler, kind: &str, about: &str) -> Strin
         digest.update((part.len() as u64).to_le_bytes());
         digest.update(part.as_bytes());
     }
-    let hex: String = digest
-        .finalize()
-        .iter()
-        .take(16)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let hex: String = data_encoding::HEXLOWER.encode(&digest.finalize()[..16]);
     format!("obs-{hex}")
 }
 

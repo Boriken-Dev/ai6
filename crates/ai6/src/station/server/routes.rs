@@ -96,12 +96,7 @@ pub(super) fn implicit_pool(agent: &str, route: &AgentRoute) -> AccountPool {
         digest.update(part.as_bytes());
         digest.update([0]);
     }
-    let id: String = digest
-        .finalize()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let id: String = data_encoding::HEXLOWER.encode(&digest.finalize()[..8]);
     let account = Account::new(IMPLICIT_ACCOUNT, AccountKind::HarnessLogin)
         .label("agent", agent)
         .label("handler", &route.handler);

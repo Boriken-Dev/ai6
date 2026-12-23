@@ -108,10 +108,7 @@ fn a_command_longer_than_the_cap_is_cut_beside_the_hash_of_all_of_it() {
     assert!(target.contains("truncated=true"), "{target}");
     assert!(!target.contains("curl"), "{target}");
     let whole = serde_json::to_string(&argv).unwrap();
-    let digest: String = sha2::Sha256::digest(whole.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let digest: String = data_encoding::HEXLOWER.encode(&sha2::Sha256::digest(whole.as_bytes()));
     assert!(
         target.contains(&format!("argv_sha256={digest}")),
         "{target}"

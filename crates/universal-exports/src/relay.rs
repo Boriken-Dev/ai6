@@ -235,11 +235,7 @@ impl RelayKey {
         let mut named: Vec<&[u8]> = vec![family.as_bytes()];
         named.extend(parts.iter().map(|part| part.as_bytes()));
         mac.update(&aad("ai6 relay document name v1", &named));
-        mac.finalize()
-            .into_bytes()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        data_encoding::HEXLOWER.encode(&mac.finalize().into_bytes())
     }
 
     /// The key kept in the file at `path`, made there when there is none: 32 random bytes, written
@@ -281,12 +277,7 @@ impl RelayKey {
             return String::new();
         };
         mac.update(FINGERPRINT_LABEL);
-        mac.finalize()
-            .into_bytes()
-            .iter()
-            .take(8)
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        data_encoding::HEXLOWER.encode(&mac.finalize().into_bytes()[..8])
     }
 
     /// `plain` sealed for `aad`, as text.
@@ -719,10 +710,7 @@ pub fn frames_rows_notice(frames_rows: u64) -> Option<String> {
 }
 
 fn stream_digest(stream: &str) -> String {
-    Sha256::digest(stream.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    data_encoding::HEXLOWER.encode(&Sha256::digest(stream.as_bytes()))
 }
 
 /// A typed copy of a family of documents: what the poller has read of it.

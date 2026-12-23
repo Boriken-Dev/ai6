@@ -101,10 +101,7 @@ impl<'a> Act<'a> {
     #[must_use]
     pub fn detail(&self) -> String {
         let json = serde_json::to_string(self.argv).unwrap_or_default();
-        let sha: String = Sha256::digest(json.as_bytes())
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let sha: String = data_encoding::HEXLOWER.encode(&Sha256::digest(json.as_bytes()));
         let truncated = json.len() > self.limit;
         let mut shown = json;
         if truncated {

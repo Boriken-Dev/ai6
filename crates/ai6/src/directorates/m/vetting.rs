@@ -679,11 +679,7 @@ impl ReviewTarget {
             Self::Proposal { id } => format!("proposal:{id}"),
         };
         let digest = Sha256::digest(name.as_bytes());
-        let hex = digest
-            .iter()
-            .take(16)
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let hex = data_encoding::HEXLOWER.encode(&digest[..16]);
         format!("review-{hex}")
     }
 

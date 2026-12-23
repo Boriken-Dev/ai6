@@ -1427,11 +1427,7 @@ impl PanelTarget {
             "panel:{}:{}:{}:{}:{}",
             self.mission, self.gate, self.iteration, self.round, self.seat
         );
-        let hex = Sha256::digest(name.as_bytes())
-            .iter()
-            .take(16)
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>();
+        let hex = data_encoding::HEXLOWER.encode(&Sha256::digest(name.as_bytes())[..16]);
         format!("review-{hex}")
     }
 

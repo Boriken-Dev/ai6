@@ -244,7 +244,7 @@ fn take(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
 }
 
 pub(super) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+    data_encoding::HEXLOWER.encode(bytes)
 }
 
 pub(super) fn unhex(text: &str) -> Option<Vec<u8>> {

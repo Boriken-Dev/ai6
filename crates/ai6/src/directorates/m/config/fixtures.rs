@@ -177,7 +177,7 @@ pub(super) fn digests(layer: &Layer) -> String {
     let mut text = String::new();
     for record in ConfigRecord::ALL {
         let digest = fingerprint(layer, record);
-        let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let hex: String = data_encoding::HEXLOWER.encode(&digest);
         writeln!(text, "{record} {hex}").unwrap();
     }
     text

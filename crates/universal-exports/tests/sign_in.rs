@@ -1123,11 +1123,7 @@ fn digest_of(token: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"ai6-access-token\0");
     hasher.update(token.as_bytes());
-    hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    data_encoding::HEXLOWER.encode(&hasher.finalize())
 }
 
 async fn renewal(h: &Served, token: &str) -> reqwest::Response {
