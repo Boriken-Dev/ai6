@@ -493,7 +493,7 @@ again. A sign-in is taken by one request, so a code is never spent twice.
 | `POST /v1/user/factors/totp` | a sign-in the policy decides for `enrol`; answers `{ "uri", "recovery_codes" }` once. A person who already has a factor replaces it only with `{ "code" }` from it, or from a sign-in made within `[login] enrol_fresh_seconds` (default 300) |
 | `POST /v1/user/factors/totp/confirm` | the same, and `{ "code" }` from the app; until then the old factor, if any, stands. Replacing a factor ends the person's other sign-ins |
 | `POST /v1/auth/enrol`, `POST /v1/auth/enrol/confirm` | a waiting sign-in (`pending`) the policy decides for `enrol_first`, by a rule that names it |
-| `DELETE /v1/user/access/factors/{person}` | `account.manage` at `config:accounts`; the person enrols again, and every sign-in they have ends |
+| `DELETE /v1/user/access/factors/{person}` | `account.manage` at `config:accounts`, and a chief for a person who is chief (by name, ID or group, as the directory and the roster of people seen have them); the person enrols again, and every sign-in they have ends |
 
 The provisioning link (shown as a QR code) and the recovery codes are shown once and kept nowhere
 as themselves. Beginning, confirming and resetting are audited (`account.factor.enrol`,
@@ -1029,8 +1029,16 @@ the writes answer `409`.
 `DELETE /v1/user/accounts/{name}` removes the account from its provider and, in the same act, everything
 that can sign in or act as it: its certificate pins and map entries (kept by account **name**), and, by person
 ID, its second factor, passkeys, sign-ins, personal API keys and Bohío keys. It is audited `account.remove`
-before anything is taken and `account.remove.cleared` with what was taken. A chief's account only a chief
-removes, and nobody removes the account they are signed in as. What only records history stays: the audit log,
+before anything is taken and `account.remove.cleared` with what was taken and what was left. A chief's account only
+a chief removes, and nobody removes the account they are signed in as.
+
+The person IDs cleared are the account's own and those the roster of people seen has under its name, and each is
+asked of the directory first: a person it still has, under that name or another, keeps everything (a key account
+that shares a person's name is removed alone), and so does one it did not answer for, since a directory that is
+down is not a person who is gone. The answer says what was left in `kept` (`id`, `name`, `because`: `in_directory`
+or `directory_did_not_answer`, and `now`, the name the directory has for them), and so does the audit record. Every
+person that would be cleared is judged as a chief by the roster's ID, name and groups, not by the account's name
+alone: only a chief clears one that is, and nobody clears themselves. What only records history stays: the audit log,
 the roster of people seen, conversations and preferences, and grants that name the person (a person the
 directory no longer knows is answered no).
 

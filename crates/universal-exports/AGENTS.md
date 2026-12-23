@@ -1675,7 +1675,7 @@ request takes the sign-in. `GET /v1/auth/methods` with `X-AI6-Pending` answers `
 `method: "passkey"` is a first step (see Passkeys) or, with `pending`, the next one.
 `GET /v1/user/factors`, `POST /v1/user/factors/totp[/confirm]` (decided under `enrol`), `POST /v1/auth/enrol[/confirm]`
 (`enrol_first`, on a pending sign-in) and `DELETE /v1/user/access/factors/{person}` (`account.manage` at
-`config:accounts`) set up and reset factors, audited first as `account.factor.enrol`, `.confirm`, `.reset`.
+`config:accounts`; a reset of a person who is chief needs a chief, judged on the directory's person and the roster's record) set up and reset factors, audited first as `account.factor.enrol`, `.confirm`, `.reset`.
 
 ### Passkeys (`second_factor/passkey.rs`, `passkey_store.rs`)
 
@@ -1765,7 +1765,7 @@ A revision is `0` for no stored record, else a digest of the stored record.
 | `PUT`, `DELETE .../operations/{op}/access/roles/{role}`, `PUT .../access/rules` | `access.manage` at the Operation | `{revision}` |
 | `GET /v1/user/accounts` | `account.manage` at `config:accounts` | accounts, never a secret |
 | `PUT /v1/user/accounts/{name}` | same | `{groups?, disabled?, expires_unix?}`; makes or changes; a new account's password is in `secret` once; a `groups` change also needs `access.manage` (`400`); an account that is, or would become, chief needs a chief (`400`) |
-| `DELETE /v1/user/accounts/{name}` | same | removes the account and what signs in as it (pins and map entries by name; second factor, passkeys, sign-ins, personal keys and Bohío keys by person ID) in one audited act (`account.remove`, then `account.remove.cleared`); answers `{account, cleared}`; with no such account it clears what is left under the name (`404` when nothing); a chief needs a chief and one's own account is refused (`400`); a provider that fails to remove leaves everything (`503`) |
+| `DELETE /v1/user/accounts/{name}` | same | removes the account and what signs in as it (pins and map entries by name; second factor, passkeys, sign-ins, personal keys and Bohío keys by person ID) in one audited act (`account.remove`, then `account.remove.cleared`); answers `{account, cleared, kept}` (`kept`: each person that went by the name and the directory still has, or did not answer for, left whole, with `because`); with no such account it clears what is left under the name (`404` when nothing); a chief, or a person to clear that the roster's ID, name and groups make chief, needs a chief and one's own account is refused (`400`); a provider that fails to remove leaves everything (`503`) |
 | `POST /v1/user/accounts/{name}/secret` | same | a new password in `secret`, once, in no audit record or log |
 | `GET /v1/user/oo-preferences[?person_id=ID]` | a sign-in bearer for the owner or `account.manage` at `config:accounts` for a different person | `{settings}` with the saved `[oo]` object or `null` before the first save, with an `ETag` for that record |
 | `PUT /v1/user/oo-preferences[?person_id=ID]` | the same access as `GET` | Takes a `[oo]` object as the JSON body, replaces the person's Registry record and returns `{settings}` and its `ETag`. With `If-Match` it replaces the record only when the version matches (`412` otherwise). The deployment sets `[oo.assets]` before sign-in. Audits `oo_preferences.write_requested` before replacing the record. |
