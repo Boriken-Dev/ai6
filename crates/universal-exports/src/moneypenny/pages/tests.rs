@@ -807,6 +807,17 @@ fn the_page_key_is_written_for_its_owner_alone_and_read_back() {
 }
 
 #[test]
+fn a_page_cookie_is_marked_as_earlier_gateways_marked_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let key = PagesKey::from_bytes(&[7; 32]).unwrap();
+    let store = PageStore::open_keyed(directory.path().join("pages"), Some(key)).unwrap();
+    assert_eq!(
+        store.keyed_text(&["page-cookie", "sign-in-1"]),
+        "KekWHeLtd4S1RbjILlfgsCpLzlMrIzuMANFde0b1Nd8"
+    );
+}
+
+#[test]
 fn a_key_the_caller_holds_signs_in_place_of_a_key_file_and_makes_none() {
     let directory = tempfile::tempdir().unwrap();
     let pages = directory.path().join("pages");

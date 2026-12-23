@@ -34,13 +34,13 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use coqui_access_kit::secret;
 use coqui_acp_api::{jsonrpc::Carried, mcp::ToolCall};
 use coqui_peer::PeerId;
 use guatiao::{FromValue, Schema};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use serde_json::{Value, json};
-use sha2::Sha256;
 use tokio::sync::Notify;
 
 use super::tools;
@@ -431,17 +431,11 @@ fn random_bytes() -> [u8; 32] {
     bytes
 }
 
-/// The HMAC-SHA256 under `key` of `parts`, each ended by a NUL so no two lists run together.
-fn keyed(key: &[u8], parts: &[&str]) -> Vec<u8> {
-    use hmac::{KeyInit, Mac};
-    let Ok(mut mac) = hmac::Hmac::<Sha256>::new_from_slice(key) else {
-        unreachable!("HMAC takes a key of any length")
-    };
-    for part in parts {
-        mac.update(part.as_bytes());
-        mac.update(&[0]);
-    }
-    mac.finalize().into_bytes().to_vec()
+/// The HMAC-SHA256 under `key` of `parts`, each ended by a NUL so no two lists run together: the
+/// bytes page cookies and view tokens are marked with. The parts are the domain of
+/// [`secret::mac`], which ends it with the last NUL.
+fn keyed(key: &[u8], parts: &[&str]) -> [u8; secret::MAC_BYTES] {
+    secret::mac(key, &parts.join("\0"), &[])
 }
 
 /// The key at `path`, made of 32 random bytes and written there (owner-only) when there is none.
@@ -669,7 +663,7 @@ impl PageStore {
         let policy =
             ai6_diptel::from_word::<PageNetwork>(network).ok_or("a view token that is none")?;
         let expected = self.keyed_text(&["view", page, viewer, network, expires]);
-        if !coqui_access_kit::secret::same(&expected, mark) {
+        if !secret::same(&expected, mark) {
             return Err("a view token that is not this viewer's for this page");
         }
         match expires.parse::<f64>() {

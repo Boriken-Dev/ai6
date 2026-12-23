@@ -31,7 +31,6 @@ use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use base64::Engine as _;
-use ring::rand::{SecureRandom as _, SystemRandom};
 
 use crate::{
     ApiError, Gateway, bearer, known_operations, resolve_sign_in_token, resource_action_allowed,
@@ -128,11 +127,7 @@ pub(crate) fn issue_nonce(
     if !nonces_per_person.allows(outstanding + 1) {
         return Err(NonceRefused::Full);
     }
-    let mut bytes = [0u8; 16];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| NonceRefused::Registry)?;
-    let nonce: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let nonce = coqui_access_kit::secret::identifier().map_err(|_| NonceRefused::Registry)?;
     let copies = std::collections::BTreeMap::from([(
         "ends".to_owned(),
         SealedCopy {

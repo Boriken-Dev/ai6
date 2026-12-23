@@ -30,15 +30,12 @@ use axum::http::header::{CACHE_CONTROL, RETRY_AFTER};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{CloseReason, Heartbeat, LinkState, LinkStream, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
 use coqui_transport_web::{Channel as _, Failure};
 use futures::SinkExt as _;
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -1402,11 +1399,7 @@ pub(crate) async fn create(
         &person.id,
     )
     .await?;
-    let mut bytes = [0_u8; 24];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| ApiError::internal())?;
-    let code = URL_SAFE_NO_PAD.encode(bytes);
+    let code = coqui_access_kit::secret::generate("").map_err(|_| ApiError::internal())?;
     let (at, ttl) = (now(), settings.code_ttl.0);
     let (registry, owner, held) = (served.registry.clone(), person.id.clone(), digest(&code));
     tokio::task::spawn_blocking(move || {

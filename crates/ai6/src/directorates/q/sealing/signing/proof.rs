@@ -11,7 +11,6 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ring::rand::{SecureRandom as _, SystemRandom};
 use serde::{Deserialize, Serialize};
 
 use super::{SigningKey, StationCertificate, Trust, base64_text, from_base64, hex, put, unhex};
@@ -99,11 +98,8 @@ impl StationCredential {
     /// The words to report: this Station has no certificate that holds.
     pub fn header_value(&self, method: &str, target: &str, now: f64) -> Result<String, String> {
         let certificate = self.certificate(now)?;
-        let mut random = [0u8; 16];
-        SystemRandom::new()
-            .fill(&mut random)
+        let nonce = coqui_access_kit::secret::identifier()
             .map_err(|_| "the operating system's random generator failed".to_owned())?;
-        let nonce = hex(&random);
         let signature = hex(&self.key.sign(&message(method, target, now, &nonce)));
         let proof = Proof {
             certificate,

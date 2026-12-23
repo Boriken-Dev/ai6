@@ -262,11 +262,9 @@ impl RelayKey {
             path,
             read,
             || {
-                let mut bytes = [0u8; 32];
-                SystemRandom::new()
-                    .fill(&mut bytes)
+                let mut text = coqui_access_kit::secret::generate("")
                     .map_err(|_| "the system made no random bytes".to_owned())?;
-                let text = format!("{}\n", URL_SAFE_NO_PAD.encode(bytes));
+                text.push('\n');
                 Ok((Self::parse(&text)?, text))
             },
             |error| at("cannot be written", &error),
@@ -3113,6 +3111,17 @@ pub(crate) mod tests {
 
     fn key(byte: u8) -> RelayKey {
         RelayKey::parse(&URL_SAFE_NO_PAD.encode([byte; 32])).unwrap()
+    }
+
+    /// Gateways of two builds share these: a document kept under another name is not found, and
+    /// another fingerprint reads as another key.
+    #[test]
+    fn a_documents_name_and_the_keys_fingerprint_are_the_ones_earlier_gateways_wrote() {
+        assert_eq!(
+            key(7).doc_key("login-tries", &["login", "address", "127.0.0.1"]),
+            "9b4f3bc3a2489741e655453a518b6b4dc0c7a4ca285c3111b0c4f7339b0810fe"
+        );
+        assert_eq!(key(7).fingerprint(), "e2ce89bd108b8b79");
     }
 
     #[test]
