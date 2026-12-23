@@ -1612,7 +1612,7 @@ pub struct UnexLimits { pub gateway, pub controls, pub timeline, pub login, pub 
 // UnexLiaisonLimits ([unex.liaison]): dial_wait, proof_wait: Seconds (10 s, 10 s); page, max_page: Limit (50, 100)
 impl UnexLimits { pub fn validate(&self) -> Result<(), String>;   // zeros where nothing could pass
 }
-// bootstrap: UnexSettings.proxy_secret_min_bytes (32, DEFAULT_PROXY_SECRET_MIN_BYTES), smaller is a weakening
+// bootstrap: UnexSettings.proxy_secret_min_bytes (32, DEFAULT_PROXY_SECRET_MIN_BYTES), a smaller one is outside the `unex_bootstrap` policy rule
 #[non_exhaustive] #[derive(Clone)]
 pub struct ConfigSnapshot {
     pub revision: ConfigRevision, pub roster: Roster, pub settings: Settings,
