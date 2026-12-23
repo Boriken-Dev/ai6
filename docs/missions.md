@@ -915,6 +915,15 @@ request is filed and again at expiry; where it does not accept, the request stay
 green ink (a referral held for a person) is enacted without that check. An approval the expiry signed is never
 read as a person's green ink: clearance changes, stewardship and promotion steps, which need a person, ignore it.
 
+A request that expires while its Mission is stalled is not judged then: no Station delivers a decision to
+a stalled Mission. The Mission shows that a request of it expired and waits for it (`waiting`, and an
+`expired_waits_for_mission` event on the timeline, once), and the request stays expired. When the Mission
+goes on (a resume, a retry or a person's answer that revives it) the request is judged by its mode under
+the policy of that moment, not the one it was filed or expired under, once and audited
+(`approval.expired.enacted`, or `approval.expired.re_ask`). A Mission that ends instead settles it as not
+enacted: nothing is approved, the audit says `approval.expired.not_enacted`, the timeline `not_enacted`, and
+a person may still re-arm it. A request that asked for `park` is left as it is either way.
+
 ### Expired requests
 
 A request nobody decided in time leaves the inbox without being refused; it does not vanish. The
