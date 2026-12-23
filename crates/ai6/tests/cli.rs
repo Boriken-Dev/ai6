@@ -1712,6 +1712,50 @@ fn config_check_passes_a_station_kept_by_the_template() {
     );
 }
 
+/// An Operation nobody keeps and a policy that lets nobody add a factor are said, and stop nothing.
+#[test]
+fn config_check_names_an_operation_with_no_charge_and_a_policy_that_enrols_nobody() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = bootstrap(dir.path(), "id = \"hq-1\"\n");
+    write_charges(dir.path(), M_AND_TEMPLATE);
+    std::fs::write(
+        dir.path().join("operations.toml"),
+        "[operation.H]\nclearance = \"field\"\n",
+    )
+    .unwrap();
+    let unex = |purposes: &str| {
+        std::fs::write(
+            dir.path().join("unex.toml"),
+            format!(
+                "[[authenticators]]\nprovider = \"coqui_access_passkey\"\n\
+                 [sign_in_policy]\nprovider = \"coqui_signin_rules\"\n\
+                 [[sign_in_policy.config.rule]]\n{purposes}allow = [[\"password\"]]\n"
+            ),
+        )
+        .unwrap();
+    };
+    let check = || {
+        let output = ai6()
+            .args(["config", "check", "--config"])
+            .arg(&file)
+            .output()
+            .expect("the AI6 command should start");
+        let said = String::from_utf8_lossy(&output.stdout).into_owned();
+        assert!(output.status.success(), "{said}");
+        said
+    };
+    unex("");
+    let said = check();
+    assert!(
+        said.contains("Operation H has no charge of its own") && said.contains("operation:H"),
+        "{said}"
+    );
+    assert!(said.contains("no rule is for `enrol`"), "{said}");
+    unex("purposes = [\"enrol\"]\n");
+    let said = check();
+    assert!(!said.contains("no rule is for `enrol`"), "{said}");
+}
+
 /// The provider libraries are loaded to ask what each harness needs, before the services start and
 /// maybe as another user: a directory that is not there is said, a handler whose file is no library
 /// is said to have none, and neither fails the check, with pins or without.

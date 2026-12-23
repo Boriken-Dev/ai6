@@ -1856,6 +1856,9 @@ fn configured_access(
     if sign_in.offers_nothing() {
         eprintln!("{}", nothing_offered(access.has_keys()));
     }
+    if let Some(note) = record.enrols_nobody() {
+        eprintln!("unex.sign_in_policy: {note}");
+    }
     let access = access.sign_in(sign_in.clone());
     Ok(Some((access, accounts, plugins.catalog(), sign_in)))
 }

@@ -43,7 +43,7 @@ use crate::{
 pub(crate) mod passkey;
 
 /// The ID the one-time code provider is listed under in `authenticators` and in a policy.
-pub const TOTP: &str = "coqui_access_totp";
+pub const TOTP: &str = ai6::directorates::m::config::SignInProvider::TOTP;
 
 /// The header a page names a pending sign-in in when it asks what comes next.
 pub(crate) const PENDING_HEADER: &str = "x-ai6-pending";

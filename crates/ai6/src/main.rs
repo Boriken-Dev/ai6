@@ -1905,7 +1905,8 @@ fn schema_moves(
                 notes.extend(to_move.drops.iter().map(|dropped| {
                     format!(
                         "the {name}: its first start drops {} ({} rows), which an earlier build \
-                         kept for a way back to the build before it",
+                         kept for a way back to the build before it; from then on `ai6 registry \
+                         move-back` leads to the build that ran last and no further",
                         dropped.table, dropped.rows
                     )
                 }));

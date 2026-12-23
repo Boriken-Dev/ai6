@@ -5,7 +5,7 @@
 use super::elevation;
 use super::plugins::{LibraryCheck, PluginPolicy, Plugins, check_libraries_under};
 use crate::bootstrap::{Bootstrap, Located};
-use crate::directorates::m::charges::{EVERY_STATION_SCOPE, M_SCOPE, coverage_gaps};
+use crate::directorates::m::charges::{ChargeScope, EVERY_STATION_SCOPE, M_SCOPE, coverage_gaps};
 use crate::directorates::m::config::ConfigSnapshot;
 use crate::directorates::m::policies::check::{PolicyCheck, StationEvalInput, evaluate_candidate};
 use crate::directorates::m::policies::{BootstrapKeys, SystemFile};
@@ -73,6 +73,12 @@ pub fn check_station(
     }
     check_harness_installations(&mut check, snapshot, &loaded);
     check_repositories(&mut check, snapshot);
+    check_uncharged_operations(&mut check, snapshot);
+    if let Some(note) = snapshot.settings.unex.enrols_nobody() {
+        check.notices.push(
+            SettingsNotice::fallback(NoticeKind::Unavailable, "unex.sign_in_policy").detail(note),
+        );
+    }
     let secrets_dir = located.secrets_dir().ok();
     let catalog = (snapshot.settings.loadouts != LoadoutCatalog::default())
         .then_some(&snapshot.settings.loadouts);
@@ -110,6 +116,26 @@ fn check_repositories(check: &mut PolicyCheck, snapshot: &ConfigSnapshot) {
             check.notices.push(
                 SettingsNotice::fallback(NoticeKind::Unavailable, "repository")
                     .detail(note.message),
+            );
+        }
+    }
+}
+
+/// A notice for each Operation with no charge of its own: one may be left so on purpose, or an
+/// apply that set no ceiling of `00` left it so.
+fn check_uncharged_operations(check: &mut PolicyCheck, snapshot: &ConfigSnapshot) {
+    let charges = snapshot.roster.charges();
+    for operation in snapshot.roster.operations() {
+        let scope = ChargeScope::Operation(operation.id.clone()).to_string();
+        if !charges.contains_key(&scope) {
+            check.notices.push(
+                SettingsNotice::fallback(NoticeKind::Unavailable, "charge").detail(format!(
+                    "Operation {} has no charge of its own, so nobody keeps it: M only verifies its \
+                     Missions, once one has waited M's `stuck_verifying_after`; add a \
+                     `[charge.\"{scope}\"]` record, whose Agent holds `00` there, so the \
+                     Operation's `clearance` must be `00` (it is {})",
+                    operation.id, operation.clearance,
+                )),
             );
         }
     }

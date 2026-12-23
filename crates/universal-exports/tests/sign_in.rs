@@ -3038,6 +3038,44 @@ async fn a_policys_enrol_rules_say_who_may_add_a_passkey() {
 }
 
 #[tokio::test]
+async fn a_person_who_may_add_no_passkey_is_told_why_and_still_takes_one_away() {
+    let policy = json!({"rule": [
+        {"allow": [["password"]]},
+        enrol_from_the_office()
+    ]});
+    let h = serve_passkeys(policy).await;
+    let office = signed_in_by_password(&h, "10.1.2.3", "alice").await;
+    let list = register_passkey(&h, "10.1.2.3", &office, &mut Device::new(), "laptop").await;
+    let id = list["passkeys"][0]["id"].as_str().unwrap().to_owned();
+
+    // The laptop is lost and she is outside: she may add none, which is said with the reason, but
+    // the lost one goes, and the answer says as the list does that she may not add another.
+    let outside = Some("203.0.113.7");
+    let token = signed_in_by_password(&h, "203.0.113.7", "alice").await;
+    let begin = "/v1/user/passkeys/begin";
+    let (status, refused) = post_json(&h, begin, outside, Some(&token), &json!({})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(refused.to_string().contains("`enrol`"), "{refused}");
+    let path = format!("/v1/user/passkeys/{id}");
+    let label = json!({"label": "lost laptop"});
+    let (status, named) = send_json(
+        &h,
+        Method::PATCH,
+        &path,
+        outside,
+        Some(&token),
+        Some(&label),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{named}");
+    assert_eq!(named["may_register"], false, "{named}");
+    let (status, left) = send_json(&h, Method::DELETE, &path, outside, Some(&token), None).await;
+    assert_eq!(status, StatusCode::OK, "{left}");
+    assert_eq!(left["passkeys"], json!([]));
+    assert_eq!(left["may_register"], false, "{left}");
+}
+
+#[tokio::test]
 async fn without_a_policy_any_signed_in_person_may_add_a_passkey() {
     let h = serve_passkeys_under(None, false, limits(50)).await;
     let token = signed_in_by_password(&h, "203.0.113.7", "alice").await;

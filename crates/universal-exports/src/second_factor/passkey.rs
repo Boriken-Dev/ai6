@@ -440,10 +440,39 @@ pub(crate) async fn first_step(
     }
 }
 
-/// The signed-in person whom the policy lets register a passkey (`enrol` where a `sign_in_policy`
-/// is configured, `resume` where none is), with the provider, and
-/// the count of this request, which the caller settles by how it ends.
-async fn registering(
+/// What a person does with their own passkeys.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Doing {
+    /// Adding one: judged under `enrol` where a `sign_in_policy` is configured.
+    Adding,
+    /// Naming one or taking one away, which any sign-in the policy still accepts does: a lost
+    /// device must not stay a way in because nobody may add another.
+    Keeping,
+}
+
+/// Whether the policy lets this sign-in add a passkey from here.
+async fn may_add(
+    gateway: &Gateway,
+    headers: &HeaderMap,
+    address: Option<SocketAddr>,
+    signed: &Signed,
+) -> Result<bool, ApiError> {
+    let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
+    decided_for(
+        gateway,
+        headers,
+        address,
+        providers.passkey_registration_purpose(),
+        &signed.person,
+        &signed.factors,
+    )
+    .await
+}
+
+/// The signed-in person whom the policy lets do this from here, with the provider, and the count
+/// of this request, which the caller settles by how it ends.
+async fn managing(
+    doing: Doing,
     gateway: &Gateway,
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: &HeaderMap,
@@ -452,20 +481,30 @@ async fn registering(
     let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
     let (_, passkeys) = passkeys_of(&providers)?;
     let signed = bearer_steps(gateway, headers).await?;
-    // Signed in by a method the policy still allows from here, as a renewal asks.
-    if !decided_for(
-        gateway,
-        headers,
-        address,
-        providers.passkey_registration_purpose(),
-        &signed.person,
-        &signed.factors,
-    )
-    .await?
-    {
-        return Err(super::refused_because(
-            "passkeys are not managed from this sign-in",
-        ));
+    match doing {
+        Doing::Adding if !may_add(gateway, headers, address, &signed).await? => {
+            return Err(super::refused_because(
+                "the sign-in policy lets nobody add a passkey with this sign-in from here: it \
+                 needs a rule for `enrol` that does, which an administrator writes",
+            ));
+        }
+        // Signed in by a method the policy still allows from here, as a renewal asks.
+        Doing::Keeping
+            if !decided_for(
+                gateway,
+                headers,
+                address,
+                purposes::RESUME,
+                &signed.person,
+                &signed.factors,
+            )
+            .await? =>
+        {
+            return Err(super::refused_because(
+                "passkeys are not managed from this sign-in",
+            ));
+        }
+        Doing::Adding | Doing::Keeping => {}
     }
     let refusal = providers.factor_sealer.as_ref().map_or_else(
         || Some("no [unex] factor_key is configured".to_owned()),
@@ -586,15 +625,7 @@ pub(crate) async fn list(
         ));
     };
     let signed = bearer_steps(&gateway, &headers).await?;
-    let may_register = decided_for(
-        &gateway,
-        &headers,
-        address,
-        providers.passkey_registration_purpose(),
-        &signed.person,
-        &signed.factors,
-    )
-    .await?;
+    let may_register = may_add(&gateway, &headers, address, &signed).await?;
     listing(passkeys, signed.person, may_register).await
 }
 
@@ -605,7 +636,8 @@ pub(crate) async fn begin(
     connection: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
 ) -> Result<Response, AdminError> {
-    let (signed, passkeys, source, counted) = registering(&gateway, connection, &headers).await?;
+    let (signed, passkeys, source, counted) =
+        managing(Doing::Adding, &gateway, connection, &headers).await?;
     let person = signed.person;
     let done: Result<Response, AdminError> = async {
         // What is begun is kept until it ends, so beginning is counted however it goes.
@@ -641,7 +673,8 @@ pub(crate) async fn finish(
     headers: HeaderMap,
     Json(finish): Json<PasskeyFinish>,
 ) -> Result<Response, AdminError> {
-    let (signed, passkeys, _, counted) = registering(&gateway, connection, &headers).await?;
+    let (signed, passkeys, _, counted) =
+        managing(Doing::Adding, &gateway, connection, &headers).await?;
     let person = signed.person;
     let done: Result<Response, AdminError> = async {
         audit(
@@ -678,7 +711,10 @@ pub(crate) async fn relabel(
     Json(change): Json<PasskeyLabel>,
 ) -> Result<Response, AdminError> {
     passkey_id(&id)?;
-    let (signed, passkeys, _, counted) = registering(&gateway, connection, &headers).await?;
+    let address = address_of(connection);
+    let (signed, passkeys, _, counted) =
+        managing(Doing::Keeping, &gateway, connection, &headers).await?;
+    let may_register = may_add(&gateway, &headers, address, &signed).await?;
     let person = signed.person;
     let done: Result<Response, AdminError> = async {
         owned(passkeys.clone(), person.clone(), &id).await?;
@@ -691,7 +727,7 @@ pub(crate) async fn relabel(
         put(passkeys.clone(), changed)
             .await
             .map_err(|error| refusal(&error))?;
-        Ok(listing(passkeys, person, true).await?)
+        Ok(listing(passkeys, person, may_register).await?)
     }
     .await;
     counted.settle(&done).await;
@@ -707,7 +743,10 @@ pub(crate) async fn remove(
     Path(id): Path<String>,
 ) -> Result<Response, AdminError> {
     passkey_id(&id)?;
-    let (signed, passkeys, _, counted) = registering(&gateway, connection, &headers).await?;
+    let address = address_of(connection);
+    let (signed, passkeys, _, counted) =
+        managing(Doing::Keeping, &gateway, connection, &headers).await?;
+    let may_register = may_add(&gateway, &headers, address, &signed).await?;
     let person = signed.person;
     let done: Result<Response, AdminError> = async {
         owned(passkeys.clone(), person.clone(), &id).await?;
@@ -728,7 +767,7 @@ pub(crate) async fn remove(
         put(passkeys.clone(), removed)
             .await
             .map_err(|error| refusal(&error))?;
-        Ok(listing(passkeys, person, true).await?)
+        Ok(listing(passkeys, person, may_register).await?)
     }
     .await;
     counted.settle(&done).await;

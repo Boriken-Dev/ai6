@@ -1039,6 +1039,12 @@ pub struct SignInProvider {
 }
 
 impl SignInProvider {
+    /// The ID of the provider of passkeys.
+    pub const PASSKEY: &'static str = "coqui_access_passkey";
+
+    /// The ID of the provider of one-time codes.
+    pub const TOTP: &'static str = "coqui_access_totp";
+
     /// The provider `provider` with no configuration.
     pub fn new(provider: impl Into<String>) -> Self {
         Self {
@@ -1113,6 +1119,35 @@ impl SignInPolicyProvider {
 
     fn default_provider() -> String {
         Self::RULES.to_owned()
+    }
+
+    /// Whether a rule is for `purpose` by name. `None` for a provider other than the rules, whose
+    /// configuration only it reads.
+    #[must_use]
+    pub fn names_purpose(&self, purpose: &str) -> Option<bool> {
+        if self.provider != Self::RULES {
+            return None;
+        }
+        let rules = self
+            .config
+            .as_ref()
+            .and_then(|config| config.get("rule"))
+            .and_then(guatiao::TryAsRef::<guatiao::List>::try_as_ref);
+        Some(
+            rules
+                .into_iter()
+                .flat_map(|rules| rules.iter())
+                .any(|rule| {
+                    guatiao::TryAsRef::<guatiao::Map>::try_as_ref(rule)
+                        .and_then(|rule| rule.get("purposes"))
+                        .and_then(guatiao::TryAsRef::<guatiao::List>::try_as_ref)
+                        .is_some_and(|purposes| {
+                            purposes.iter().any(|named| {
+                                guatiao::TryAsRef::<str>::try_as_ref(named) == Some(purpose)
+                            })
+                        })
+                }),
+        )
     }
 }
 
@@ -1414,6 +1449,20 @@ impl Default for UnexRecord {
 }
 
 impl UnexRecord {
+    /// What a person should know when nobody may add a passkey or a code app of their own: such a
+    /// provider is configured, and the `sign_in_policy` has no rule for `enrol`.
+    #[must_use]
+    pub fn enrols_nobody(&self) -> Option<&'static str> {
+        let offered = self.authenticators.iter().any(|one| {
+            [SignInProvider::PASSKEY, SignInProvider::TOTP].contains(&one.provider.as_str())
+        });
+        let policy = self.sign_in_policy.as_ref()?;
+        (offered && policy.names_purpose(super::access::purposes::ENROL) == Some(false)).then_some(
+            "no rule is for `enrol`, so nobody adds a passkey or sets up a code app of their own; \
+             write one with `purposes = [\"enrol\"]` that says who may",
+        )
+    }
+
     /// This record as a running gateway holds it, `self` being the one it started with and `latest`
     /// the record now: `latest`'s `[controls]`, `[timeline]`, `[search]`, `[attach]`, `[text]`
     /// `[pairing]` and `[secret_prompts]` tables and Moneypenny's keys, `[login]` with the tries and address header it counts by, and the `[gateway]` keys read per request or per token issued, and `self`'s everything else. It differs
