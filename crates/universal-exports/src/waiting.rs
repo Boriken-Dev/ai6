@@ -111,11 +111,7 @@ impl Gateway {
                 }
                 .max(1),
             )
-            .tries(
-                u32::try_from(login.pending_tries)
-                    .unwrap_or(u32::MAX)
-                    .max(1),
-            );
+            .tries(login.pending_tries.max(1));
         self.waits
             .flow(&registry, limits)
             .map_err(|error| failed(&error))
