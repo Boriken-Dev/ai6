@@ -186,8 +186,11 @@ void main() {
           ooClock = clock.now;
           addTearDown(() => ooClock = DateTime.now);
           final api = Api()
-            ..login = () =>
-                http.Response('slow down', 429, headers: {'retry-after': '2'});
+            ..login = () => http.Response(
+              '{"error":"slow down","reason":"too_many_attempts"}',
+              429,
+              headers: {'retry-after': '2'},
+            );
           await open(tester, api, size);
           await tester.enterText(find.byType(TextField).at(0), 'operator');
           await tester.enterText(find.byType(TextField).at(1), 'wrong');

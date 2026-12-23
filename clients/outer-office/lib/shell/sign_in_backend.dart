@@ -135,10 +135,13 @@ class OoSignInBackend extends SignInBackend {
     }
     final reason = _reason(response);
     if (reason == 'ended') board.cancelPendingSignIn();
-    if (reason != null) return SignInDenied(reason);
     final wait = int.tryParse(response.headers['retry-after'] ?? '');
+    // A hold counts down from its Retry-After, whatever else the refusal says.
+    if (response.statusCode == 429 && wait != null && wait > 0) {
+      return SignInHeld(wait);
+    }
+    if (reason != null) return SignInDenied(reason);
     return switch (response.statusCode) {
-      429 when wait != null && wait > 0 => SignInHeld(wait),
       429 => const SignInDenied('try_later'),
       403 => const SignInDenied('origin'),
       401 when later => const SignInDenied('failed_or_ended'),
