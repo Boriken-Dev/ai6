@@ -277,13 +277,7 @@ pub(crate) async fn put_account(
     };
     let secret = {
         let (accounts, name) = (accounts.clone(), name.clone());
-        let place = if creating {
-            Some(hashing(&gateway).await?)
-        } else {
-            None
-        };
-        tokio::task::spawn_blocking(move || {
-            let _place = place;
+        let work = move || {
             let made = accounts.put(put)?.secret;
             if !creating || made.is_some() {
                 return Ok::<_, ai6::guatiao::library::ProviderError>(made);
@@ -295,9 +289,13 @@ pub(crate) async fn put_account(
                 ..AccountPut::default()
             })?;
             Ok(Some(secret))
-        })
-        .await
-        .map_err(|_| AdminError::Api(ApiError::internal()))?
+        };
+        if creating {
+            hashing(&gateway).await?.run(work).await.ok()
+        } else {
+            tokio::task::spawn_blocking(work).await.ok()
+        }
+        .ok_or_else(|| AdminError::Api(ApiError::internal()))?
         .map_err(|error| AdminError::Refused(error.to_string()))?
     };
     audit(
@@ -358,18 +356,18 @@ pub(crate) async fn reset_secret(
         let (accounts, name) = (accounts.clone(), name.clone());
         let candidate = new_secret();
         let place = hashing(&gateway).await?;
-        tokio::task::spawn_blocking(move || {
-            let _place = place;
-            let outcome = accounts.put(AccountPut {
-                name,
-                secret: Some(candidate.clone()),
-                ..AccountPut::default()
-            })?;
-            Ok::<_, ai6::guatiao::library::ProviderError>(outcome.secret.unwrap_or(candidate))
-        })
-        .await
-        .map_err(|_| AdminError::Api(ApiError::internal()))?
-        .map_err(|error| AdminError::Refused(error.to_string()))?
+        place
+            .run(move || {
+                let outcome = accounts.put(AccountPut {
+                    name,
+                    secret: Some(candidate.clone()),
+                    ..AccountPut::default()
+                })?;
+                Ok::<_, ai6::guatiao::library::ProviderError>(outcome.secret.unwrap_or(candidate))
+            })
+            .await
+            .map_err(|_| AdminError::Api(ApiError::internal()))?
+            .map_err(|error| AdminError::Refused(error.to_string()))?
     };
     audit(&gateway, &person, "account.secret", &name).await?;
     // A new password ends what was known of the old one: the browsers that were the person's

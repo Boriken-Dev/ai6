@@ -527,19 +527,19 @@ async fn second_factor_step(
         .place(crate::hash_bound::Who::Known)
         .await
         .map_err(|busy| ApiError::busy(busy.retry_after))?;
-    let verdict = tokio::task::spawn_blocking(move || {
-        let _place = place;
-        for signer in asked {
-            match signer.authenticator.authenticate(attempt.clone())? {
-                Verdict::Unknown => {}
-                decided => return Ok((decided, signer.id)),
+    let verdict = place
+        .run(move || {
+            for signer in asked {
+                match signer.authenticator.authenticate(attempt.clone())? {
+                    Verdict::Unknown => {}
+                    decided => return Ok((decided, signer.id)),
+                }
             }
-        }
-        Ok((Verdict::Unknown, None))
-    })
-    .await
-    .map_err(|_| ApiError::internal())?
-    .map_err(|_: ai6::guatiao::library::ProviderError| ApiError::internal())?;
+            Ok((Verdict::Unknown, None))
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_: ai6::guatiao::library::ProviderError| ApiError::internal())?;
     let (Verdict::Valid(lookup), provider) = verdict else {
         return Err(ApiError::unauthorized());
     };

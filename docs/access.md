@@ -1162,7 +1162,8 @@ a sign-in at its second step and an administrator making a password may take any
 leaves the owner's marked browser a way in. The gateway cannot read a hash's parameters before the check (the provider
 holds the hash), so the bound is on the number and not on the memory: a hash that names more memory than the default
 (an old or imported one) takes one place like any other, and `checks_most` times the largest such hash is what a host
-must have. Lower `checks_most` on a small host (a 512 MB gateway with 110 MB at rest holds eight 19 MiB checks with room to
+must have. Each check runs on one of as many threads as there are places, and the C library may keep a hash's
+memory for each of those threads afterwards: a gateway that ran them all goes on holding about what they took. Lower `checks_most` on a small host (a 512 MB gateway with 110 MB at rest holds eight 19 MiB checks with room to
 spare), and change it in the record: a running gateway follows it, the places already taken staying taken. A check that a
 directory outside the gateway answers (LDAP, the system's accounts) takes a place too, since the gateway cannot tell
 which provider hashes here: while such a directory hangs, its checks hold places until it answers or gives up, and

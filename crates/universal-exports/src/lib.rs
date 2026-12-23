@@ -6259,7 +6259,7 @@ async fn authenticate_password(
     // A name that is tried often is slowed, and what waits holds its connection.
     tokio::time::sleep(counted.wait()).await;
     // A place in the bound on checks, taken after the slowing so that a try that waits holds none, and
-    // kept by the blocking thread until the hash is done, whatever becomes of this request.
+    // kept until the hash is done, whatever becomes of this request.
     let place = match gateway.hashing().place(who).await {
         Ok(place) => place,
         Err(busy) => {
@@ -6278,9 +6278,8 @@ async fn authenticate_password(
     };
     // Each provider answers for what it claims: `Unknown` is "not mine", asked of the next, and
     // `Invalid` is "mine, and refused".
-    let verdict =
-        tokio::task::spawn_blocking(move || -> Result<_, ai6::guatiao::library::ProviderError> {
-            let _place = place;
+    let verdict = place
+        .run(move || -> Result<_, ai6::guatiao::library::ProviderError> {
             for signer in asked {
                 match signer.authenticator.authenticate(attempt.clone())? {
                     Verdict::Unknown => {}
