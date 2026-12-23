@@ -249,6 +249,10 @@ async fn serve_with(
         .unwrap(),
         registry_dyn,
     )
+    .relay_key(
+        universal_exports::relay::RelayKey::parse("BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc")
+            .unwrap(),
+    )
     .access_providers(AccessProviders::new(
         table.clone(),
         table.clone(),
@@ -879,6 +883,63 @@ async fn accounts_are_made_disabled_and_reset_with_the_secret_shown_once() {
     }
     assert!(!audits(&h, "account.secret").is_empty());
     assert!(!audits(&h, "account.refused").is_empty());
+}
+
+#[tokio::test]
+async fn an_unlock_needs_account_manage_is_audited_and_says_when_it_failed() {
+    let h = staffed_sql(&["account:boss"], false).await;
+    let acc = login(&h.base, "acc").await;
+    let aud = login(&h.base, "aud").await;
+    let guest = login(&h.base, "guest").await;
+    let wrong = reqwest::Client::new()
+        .post(format!("{}/v1/auth/login", h.base))
+        .json(&json!({"name": "guest", "secret": "wrong"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::UNAUTHORIZED);
+    let counted = || {
+        h.registry
+            .factor_documents("throttle-login")
+            .unwrap()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>()
+    };
+    let before = counted();
+    let path = "/v1/user/accounts/guest/unlock";
+
+    // Nobody without `account.manage`, the account's own person included.
+    for token in [&aud, &guest] {
+        let (status, _) = call(&h, token, Method::POST, path, None, None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+    assert_eq!(counted(), before, "a refused unlock clears nothing");
+    assert!(audits(&h, "account.unlock").is_empty());
+
+    let (status, body) = call(&h, &acc, Method::POST, path, None, None).await;
+    assert_eq!(
+        (status, &body),
+        (StatusCode::OK, &json!({"account": "guest"}))
+    );
+    assert_ne!(counted(), before, "what was counted at the account is gone");
+    assert_eq!(audits(&h, "account.unlock").len(), 1);
+    let nobodys = "/v1/user/accounts/never-was/unlock";
+    let (status, _) = call(&h, &acc, Method::POST, nobodys, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(audits(&h, "account.unlock").len(), 1);
+    assert!(audits(&h, "account.unlock.failed").is_empty());
+
+    // Counts that cannot be cleared: a file stands where the Registry keeps them.
+    let kept = h.registry.root().join("factors").join("throttle-login");
+    std::fs::remove_dir_all(&kept).unwrap();
+    std::fs::write(&kept, b"in the way").unwrap();
+    let (status, body) = call(&h, &acc, Method::POST, path, None, None).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(body["error"], "the counts were not cleared");
+    assert_eq!(audits(&h, "account.unlock").len(), 2);
+    let failed = audits(&h, "account.unlock.failed");
+    assert_eq!(failed.len(), 1);
+    assert!(failed[0].target.contains("guest"), "{failed:?}");
 }
 
 #[tokio::test]
