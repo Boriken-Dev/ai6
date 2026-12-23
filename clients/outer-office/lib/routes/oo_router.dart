@@ -93,8 +93,13 @@ class OoRouterDelegate extends RouterDelegate<OoRoute>
   @override
   OoRoute get currentConfiguration => _route;
 
+  /// Follows the browser: back, forward or another address. A dialog of the page left goes with
+  /// it, and with it the secret it may show.
   @override
   Future<void> setNewRoutePath(OoRoute configuration) {
+    if (redirectRosterRoute(configuration) != _route) {
+      navigatorKey?.currentState?.popUntil((route) => route.settings is Page);
+    }
     _set(configuration);
     return SynchronousFuture(null);
   }

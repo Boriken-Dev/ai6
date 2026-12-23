@@ -76,51 +76,52 @@ void main() {
   });
 
   for (final size in [const Size(1400, 1550), const Size(1000, 1550)]) {
-    testWidgets('a screen reader hears each button of the top bar and each page '
-        'of the rail, and opens the search, at ${size.width} px', (
-      tester,
-    ) async {
-      final semantics = tester.ensureSemantics();
-      await demoAt(tester, size);
-      SemanticsNode root() => tester
-          .binding
-          .renderViews
-          .first
-          .owner!
-          .semanticsOwner!
-          .rootSemanticsNode!;
-      final buttons = <String, SemanticsNode>{};
-      void read(SemanticsNode node) {
-        final data = node.getSemanticsData();
-        if (data.flagsCollection.isButton &&
-            data.hasAction(SemanticsAction.tap)) {
-          final name = data.label.isEmpty ? data.tooltip : data.label;
-          buttons.putIfAbsent(name.split('\n').first, () => node);
+    testWidgets(
+      'a screen reader hears each button of the top bar and each page '
+      'of the rail, and opens the search, at ${size.width} px',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        await demoAt(tester, size);
+        SemanticsNode root() => tester
+            .binding
+            .renderViews
+            .first
+            .owner!
+            .semanticsOwner!
+            .rootSemanticsNode!;
+        final buttons = <String, SemanticsNode>{};
+        void read(SemanticsNode node) {
+          final data = node.getSemanticsData();
+          if (data.flagsCollection.isButton &&
+              data.hasAction(SemanticsAction.tap)) {
+            final name = data.label.isEmpty ? data.tooltip : data.label;
+            buttons.putIfAbsent(name.split('\n').first, () => node);
+          }
+          node.visitChildren((child) {
+            read(child);
+            return true;
+          });
         }
-        node.visitChildren((child) {
-          read(child);
-          return true;
-        });
-      }
 
-      read(root());
-      final search = size.width < 1200 ? 'Open command palette' : 'Search';
-      expect(
-        buttons.keys,
-        containsAll([
-          search,
-          'Copy link to this page',
-          ...railPages,
-        ]),
-      );
-      expect(buttons.keys, contains(startsWith('Needs attention')));
-      expect(buttons.keys, isNot(contains('')), reason: 'a button with no name');
-      final open = buttons[search]!;
-      open.owner!.performAction(open.id, SemanticsAction.tap);
-      await tester.pumpAndSettle();
-      expect(find.byType(CommandPalette), findsOneWidget);
-      semantics.dispose();
-    });
+        read(root());
+        final search = size.width < 1200 ? 'Open command palette' : 'Search';
+        expect(
+          buttons.keys,
+          containsAll([search, 'Copy link to this page', ...railPages]),
+        );
+        expect(buttons.keys, contains(startsWith('Needs attention')));
+        expect(
+          buttons.keys,
+          isNot(contains('')),
+          reason: 'a button with no name',
+        );
+        final open = buttons[search]!;
+        open.owner!.performAction(open.id, SemanticsAction.tap);
+        await tester.pumpAndSettle();
+        expect(find.byType(CommandPalette), findsOneWidget);
+        semantics.dispose();
+      },
+    );
   }
 
   testWidgets('a wide window has the labelled rail', (tester) async {

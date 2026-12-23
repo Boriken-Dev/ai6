@@ -92,4 +92,37 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     expect(bar._changed, isNull, reason: 'it stops listening');
   });
+
+  testWidgets('back closes a dialog of the page left, and the secret in it', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1550);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final bar = FakeBar('/missions');
+    await tester.pumpWidget(
+      OuterOfficeApp(
+        board: demoBoard(),
+        desktopWindows: false,
+        addressBar: bar,
+      ),
+    );
+    await tester.pumpAndSettle();
+    await openPage(tester, 'Agents');
+    final answer = showDialog<String>(
+      context: tester.element(find.byType(OoShell)),
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(content: SelectableText('hunter2')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('hunter2'), findsOneWidget);
+
+    bar.go(-1);
+    await tester.pumpAndSettle();
+    expect(tester.widget<OoShell>(find.byType(OoShell)).page, OoPage.missions);
+    expectForgotten(tester, 'hunter2');
+    expect(await answer, isNull);
+    semantics.dispose();
+  });
 }
