@@ -200,7 +200,7 @@ tokio-tungstenite = "0.29"
 tempfile = "3"
 # The SQL Registry and roster's database layer: SQLite and PostgreSQL behind one transaction API,
 # the schema's migration, reconnects and rustls.
-coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "176b23c7428295bdb4ef76ee2f26625294b4d331", default-features = false }
+coqui-db = { git = "https://github.com/Boriken-Dev/coqui-db", rev = "02411b6c9e1703e88754a167b837a1d1d86bd2b3", default-features = false }
 # Tokio's TLS streams over the workspace's rustls, on the ring provider.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 

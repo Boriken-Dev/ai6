@@ -2179,7 +2179,7 @@ dependencies = [
 [[package]]
 name = "coqui-db"
 version = "0.0.0-alpha.0"
-source = "git+https://github.com/Boriken-Dev/coqui-db?rev=176b23c7428295bdb4ef76ee2f26625294b4d331#176b23c7428295bdb4ef76ee2f26625294b4d331"
+source = "git+https://github.com/Boriken-Dev/coqui-db?rev=02411b6c9e1703e88754a167b837a1d1d86bd2b3#02411b6c9e1703e88754a167b837a1d1d86bd2b3"
 dependencies = [
  "coqui-builder",
  "rusqlite",
