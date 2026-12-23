@@ -7277,6 +7277,57 @@ async fn ha_station_proof_is_refused_when_the_registry_hangs_or_the_key_differs(
     }
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_a_change_of_related_documents_is_decided_from_what_the_other_gateway_left() {
+    use ai6::directorates::registry::factors::FactorChange;
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        for round in 0..20 {
+            let family = format!("related-{round}");
+            let barrier = Arc::new(std::sync::Barrier::new(3));
+            let mut work = Vec::new();
+            // Each gateway claims only where nobody has.
+            for (node, claim) in [(&pair.a, "held-a"), (&pair.b, "held-b")] {
+                let registry = node.gateway.registry.clone().unwrap();
+                let (barrier, family) = (barrier.clone(), family.clone());
+                work.push(tokio::task::spawn_blocking(move || {
+                    barrier.wait();
+                    registry
+                        .factor_mutate(&family, &mut |held| {
+                            if held.iter().any(|(key, _)| key.starts_with("held-")) {
+                                return Ok(Vec::new());
+                            }
+                            Ok(vec![(
+                                claim.to_owned(),
+                                FactorChange::Put("mine".to_owned()),
+                            )])
+                        })
+                        .unwrap();
+                }));
+            }
+            // And one of them goes on writing another document of the family between the two.
+            let registry = pair.b.gateway.registry.clone().unwrap();
+            let (gate, between) = (barrier.clone(), family.clone());
+            work.push(tokio::task::spawn_blocking(move || {
+                gate.wait();
+                for turn in 0..5 {
+                    registry
+                        .factor_update(&between, "other", &mut |_| {
+                            Ok(FactorChange::Put(turn.to_string()))
+                        })
+                        .unwrap();
+                }
+            }));
+            for done in work {
+                done.await.unwrap();
+            }
+            let held = pair.registry.factor_documents(&family).unwrap();
+            assert_eq!(held.len(), 2, "{name}, round {round}: {held:?}");
+            assert_eq!(held[1], ("other".to_owned(), "4".to_owned()), "{name}");
+        }
+    }
+}
+
 /// Two right steps at the same moment at two gateways, one at each, end in one completed
 /// sign-in: whichever settles first receives it, and the other finds it gone.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
