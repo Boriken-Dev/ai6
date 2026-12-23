@@ -47,6 +47,15 @@
           "description": "The project's checkout on the Station, such as /srv/projects/alpha. Leave it empty for work on a Theater.",
           "x-section": "checkout"
         },
+        "repository": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "title": "Repository address",
+          "description": "Where the project's repository is read from, such as `https://git.example.com/team/alpha`: an `https` or `ssh` address with no password or token, and a plain user only in an `ssh` one (the Station's own credentials sign in). The Station checks a branch deliverable and answers a Run's `repo_ref` against it, never against what the checkout says. It wins over a Source's repository page; a child Operation does not take its parent's, because a child with its own checkout path is another repository.",
+          "x-section": "checkout"
+        },
         "theater": {
           "type": [
             "string",
@@ -7025,6 +7034,28 @@
           "description": "As `wake_every`, while its area has no open work; `none` takes no timer turn then. Events still wake the charge.",
           "default": "none"
         },
+        "wake_backoff_max": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "none"
+              ],
+              "x-enum-labels": {
+                "none": "No limit"
+              }
+            }
+          ],
+          "format": "seconds",
+          "title": "Longest wait when nothing changed",
+          "description": "Longest seconds between timer wakes while the only open work is the charge's own notices and nothing they are about changed since its last timer turn: each such turn doubles the wait, from `wake_every` up to this. A change in what a notice is about, or any other work, starts again from `wake_every`. `none` keeps the wait at `wake_every`.",
+          "default": 21600.0
+        },
         "wake_restarts_timer": {
           "type": "boolean",
           "title": "A wake by a person restarts the timer",
@@ -7422,6 +7453,26 @@
           ],
           "title": "Reports assessed a turn",
           "description": "Open Reports a charge is given to assess in one turn, oldest first; it decides each with `assess_report`, and `no_action` closes a routine one. `none` gives it every open Report.",
+          "default": 10
+        },
+        "max_named_per_report": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "string",
+              "enum": [
+                "none"
+              ],
+              "x-enum-labels": {
+                "none": "No limit"
+              }
+            }
+          ],
+          "title": "Named per Report",
+          "description": "Stations, and Missions, of those a Report names, that an event tells the present state of for each Report it lists (a timer's notices to settle, the Reports to assess); the rest are left out. `none` lifts the bound.",
           "default": 10
         },
         "failing_after": {
@@ -10863,10 +10914,10 @@
             },
             "frames_rows": {
               "type": "integer",
-              "minimum": 0,
-              "maximum": 18446744073709551615,
+              "minimum": 16,
+              "maximum": 65536,
               "title": "Frames kept per stream",
-              "description": "Frames the Registry keeps of one stream, and a gateway keeps to write when another starts to watch, at least 1.",
+              "description": "Frames the Registry keeps of one stream, and a gateway keeps to write when another starts to watch, from 16 to 65,536 when written. A number an earlier build stored outside that still reads: the gateway starts, says so, and holds a watcher's buffer to those bounds.",
               "default": 2000
             },
             "frames_bytes": {
