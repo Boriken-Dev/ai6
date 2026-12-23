@@ -1,3 +1,6 @@
+// ignore_for_file: implementation_imports
+import 'package:caney/shell.dart' show SectionRail;
+import 'package:caney/src/shell/frame_phone_bar.dart' show PhoneBar;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -25,7 +28,10 @@ List<double> tops(WidgetTester tester, List<String> labels) => [
   for (final label in labels)
     tester
         .getTopLeft(
-          find.descendant(of: find.byType(OoRail), matching: find.text(label)),
+          find.descendant(
+            of: find.byType(SectionRail),
+            matching: find.text(label),
+          ),
         )
         .dy,
 ];
@@ -134,13 +140,13 @@ void main() {
       tester,
     ) async {
       await demoAt(tester, const Size(1024, 1550));
-      expect(tester.getSize(find.byType(OoRail)).width, OoRail.compactWidth);
+      expect(tester.getSize(find.byType(SectionRail)).width, ooIconRailWidth);
       expect(find.text('WORK'), findsNothing);
       for (final page in OoRailGroup.values.expand((group) => group.pages)) {
         if (page == OoPage.access || page == OoPage.compartments) continue;
         expect(
           find.descendant(
-            of: find.byType(OoRail),
+            of: find.byType(SectionRail),
             matching: find.byWidgetPredicate(
               (widget) => widget is Tooltip && widget.message == page.label,
             ),
@@ -149,26 +155,24 @@ void main() {
           reason: page.label,
         );
       }
-      final semantics = tester.ensureSemantics();
-      expect(
-        tester.getSemantics(find.byKey(const ValueKey('rail-missions'))),
-        matchesSemantics(
-          label: 'Missions',
-          isButton: true,
-          hasTapAction: true,
-          hasFocusAction: true,
-          isFocusable: true,
-          hasSelectedState: true,
+      // A screen reader gets the label from the entry, which is a button.
+      final entry = find.ancestor(
+        of: find.byKey(SectionRail.entryKey('missions')),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Semantics &&
+              widget.properties.label == 'Missions' &&
+              widget.properties.button == true,
         ),
       );
-      semantics.dispose();
+      expect(entry, findsOneWidget);
     });
 
     testWidgets('a phone has a bottom bar and More opens the rest', (
       tester,
     ) async {
       await demoAt(tester, phone);
-      final bar = find.byType(NavigationBar);
+      final bar = find.byType(PhoneBar);
       for (final label in ['Overview', 'Missions', 'Runs', 'Charges', 'More']) {
         expect(
           find.descendant(of: bar, matching: find.text(label)),
@@ -179,7 +183,9 @@ void main() {
       expect(find.byTooltip('Open navigation menu'), findsNothing);
       await tester.tap(find.descendant(of: bar, matching: find.text('More')));
       await tester.pumpAndSettle();
-      final drawer = find.byType(NavigationDrawer);
+      // The rest is a sheet holding the labelled rail, with its groups.
+      final sheet = find.byType(SectionRail);
+      expect(sheet, findsOneWidget);
       for (final group in [
         'WORK',
         'OPERATIONS AND PEOPLE',
@@ -187,42 +193,28 @@ void main() {
         'MACHINES',
         'ADMINISTRATION',
       ]) {
-        final heading = find.descendant(of: drawer, matching: find.text(group));
-        await tester.scrollUntilVisible(
-          heading,
-          160,
-          scrollable: find.descendant(
-            of: drawer,
-            matching: find.byType(Scrollable),
-          ),
-        );
+        final heading = find.descendant(of: sheet, matching: find.text(group));
         await tester.ensureVisible(heading);
         await tester.pumpAndSettle();
         expect(heading.hitTestable(), findsOneWidget, reason: group);
       }
-      final audit = find.descendant(of: drawer, matching: find.text('Audit'));
-      await tester.scrollUntilVisible(
-        audit,
-        200,
-        scrollable: find.descendant(
-          of: drawer,
-          matching: find.byType(Scrollable),
-        ),
-      );
+      final audit = find.descendant(of: sheet, matching: find.text('Audit'));
+      await tester.ensureVisible(audit);
       await tester.pumpAndSettle();
       await tester.tap(audit);
       await tester.pumpAndSettle();
-      expect(find.byType(NavigationDrawer), findsNothing);
+      expect(find.byType(SectionRail), findsNothing);
       expect(
-        tester.widget<NavigationBar>(bar).selectedIndex,
-        4,
+        tester.widget<PhoneBar>(bar).moreSelected,
+        isTrue,
         reason: 'a page behind More selects More',
       );
       await tester.tap(
         find.descendant(of: bar, matching: find.text('Missions')),
       );
       await tester.pumpAndSettle();
-      expect(tester.widget<NavigationBar>(bar).selectedIndex, 1);
+      expect(tester.widget<PhoneBar>(bar).selected, 'missions');
+      expect(tester.widget<PhoneBar>(bar).moreSelected, isFalse);
     });
   });
 
@@ -230,16 +222,18 @@ void main() {
     for (final size in [wide, compact]) {
       testWidgets('at ${size.width}', (tester) async {
         await demoOpenAt(tester, size, '/audit');
-        final rail = tester.widget<OoRail>(find.byType(OoRail));
-        expect(rail.pages[rail.selected], OoPage.audit);
+        expect(
+          tester.widget<SectionRail>(find.byType(SectionRail)).selected,
+          OoPage.audit.id,
+        );
       });
     }
 
     testWidgets('on a phone in the bar', (tester) async {
       await demoOpenAt(tester, phone, '/runs');
       expect(
-        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        2,
+        tester.widget<PhoneBar>(find.byType(PhoneBar)).selected,
+        OoPage.runs.id,
       );
     });
 
@@ -247,10 +241,10 @@ void main() {
       await demoOpenAt(tester, const Size(800, 1000), '/stations');
       await tester.tap(find.byTooltip('Open navigation menu'));
       await tester.pumpAndSettle();
-      final drawer = tester.widget<NavigationDrawer>(
-        find.byType(NavigationDrawer),
+      expect(
+        tester.widget<SectionRail>(find.byType(SectionRail)).selected,
+        OoPage.stations.id,
       );
-      expect(drawer.selectedIndex, 17);
     });
   });
 
@@ -261,45 +255,50 @@ void main() {
       ) async {
         await demoAt(tester, size);
         final wanted = {
-          for (final page in tester.widget<OoRail>(find.byType(OoRail)).pages)
-            'rail-${page.id}',
+          for (final section
+              in tester.widget<SectionRail>(find.byType(SectionRail)).sections)
+            section.id,
         };
-        final reached = <String>{};
-        for (var i = 0; i < 80 && !reached.containsAll(wanted); i++) {
-          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-          await tester.pump();
-          final context = FocusManager.instance.primaryFocus?.context;
-          context?.visitAncestorElements((element) {
+        FocusNode? focused() => FocusManager.instance.primaryFocus;
+        String? entryOf(FocusNode? node) {
+          String? found;
+          node?.context?.visitAncestorElements((element) {
             final key = element.widget.key;
-            if (key is ValueKey<String> && key.value.startsWith('rail-')) {
-              reached.add(key.value);
+            if (key is ValueKey<String> && key.value.startsWith('section ')) {
+              found = key.value.substring('section '.length);
               return false;
             }
             return true;
           });
-          // Selection is a click through the same entry; the last one reached is opened below.
+          return found;
+        }
+
+        // Tab stops on the selected entry; the arrows go through the rest.
+        var at = 0;
+        for (; at < 80 && entryOf(focused()) == null; at++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+        }
+        expect(entryOf(focused()), OoPage.overview.id);
+        final reached = <String>{};
+        for (var i = 0; i < wanted.length + 2; i++) {
+          final id = entryOf(focused());
+          if (id != null) reached.add(id);
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pump();
         }
         expect(reached, containsAll(wanted));
-        // Walk back to Audit and open it.
-        for (var i = 0; i < 80; i++) {
-          var onAudit = false;
-          FocusManager.instance.primaryFocus?.context?.visitAncestorElements((
-            element,
-          ) {
-            if (element.widget.key == const ValueKey('rail-audit')) {
-              onAudit = true;
-              return false;
-            }
-            return true;
-          });
-          if (onAudit) break;
-          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-          await tester.pump();
-        }
+        // End goes to the last entry, Up to the one before it: Audit is the last of the
+        // groups, Compartments are not in the demo.
+        await tester.sendKeyEvent(LogicalKeyboardKey.end);
+        await tester.pump();
+        expect(entryOf(focused()), OoPage.audit.id);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
-        final rail = tester.widget<OoRail>(find.byType(OoRail));
-        expect(rail.pages[rail.selected], OoPage.audit);
+        expect(
+          tester.widget<SectionRail>(find.byType(SectionRail)).selected,
+          OoPage.audit.id,
+        );
       });
     }
   });

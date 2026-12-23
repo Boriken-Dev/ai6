@@ -9,7 +9,9 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:caney/sign_in.dart' show PasskeyAuthenticator;
-import 'package:caney/windows.dart' show MainWindow, WindowsHost;
+import 'package:caney/shell.dart' show ShellLayout;
+import 'package:caney/windows.dart'
+    show AppWindows, AppWindowsScope, MainWindow, WindowsHost;
 import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -31,6 +33,7 @@ import 'assistant/chat_commands.dart';
 import 'assistant/chat_layout.dart';
 import 'assistant/chat_talk.dart';
 import 'assistant/chat_region.dart';
+import 'assistant/chat_frame.dart';
 import 'assistant/chat_window.dart';
 import 'assistant/demo_conversation.dart';
 import 'assistant/mission_draft.dart';
@@ -89,6 +92,7 @@ import 'shell/board_reads.dart';
 import 'shell/board_search.dart';
 import 'shell/stay_signed_in.dart';
 import 'shell/oo_shell.dart';
+import 'shell/page_section.dart';
 import 'operations/operation_tree.dart';
 import 'shell/operations_page.dart';
 import 'shell/missions_board.dart';
@@ -8817,6 +8821,72 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     }
   }
 
+  /// What the frame remembers; Moneypenny's place is the chat's own record, which the bridge
+  /// mirrors into it.
+  final _layout = ShellLayout();
+
+  /// The rail page the person was on last: the section a page without an entry (the account,
+  /// a new Mission) is drawn in.
+  OoPage _host = OoPage.overview;
+
+  /// The route each rail page showed last, which a hidden page keeps showing.
+  final _lastRoutes = <OoPage, OoRoute>{};
+
+  @override
+  void dispose() {
+    _layout.dispose();
+    super.dispose();
+  }
+
+  FramedWindows? _framed;
+
+  /// [frame] with the windows the app has, less the frame's own button that sends a panel out:
+  /// her window is the chat's.
+  Widget _framedWindows(BuildContext context, Widget frame) {
+    final windows = AppWindows.maybeOf(context);
+    if (windows == null) return frame;
+    if (_framed?.inner != windows) _framed = FramedWindows(windows);
+    return AppWindowsScope(windows: _framed!, child: frame);
+  }
+
+  /// The section of [page], drawn for the route it shows: the shown route's own page, a page that
+  /// has no entry in the host's section, or what the page showed last while it is out of sight.
+  Widget _sectionMain(
+    BuildContext context,
+    OoPage page,
+    OoRoute route,
+    List<OoPage> pages,
+    bool railed,
+  ) {
+    final shownRoute = route.page == page || (!railed && _host == page)
+        ? route
+        : (_lastRoutes[page] ?? OoRoute(page));
+    return PageSection(
+      builder: (context) => Column(
+        children: [
+          AnimatedBuilder(
+            animation: widget.board,
+            builder: (context, _) => FreshnessNote(
+              board: widget.board,
+              sources: _sourcesOf(shownRoute.page),
+            ),
+          ),
+          OoPageHeading(shownRoute.page),
+          Expanded(
+            child: OoPrincipalsScope(
+              principals: widget.board.principals,
+              child: OoLinks(
+                pages: pages,
+                onRoute: _openRoute,
+                child: _pageBody(context, shownRoute, pages),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final pages = _pages(widget.board);
@@ -8825,6 +8895,13 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
         ? requested
         : const OoRoute(OoPage.overview);
     widget.board.showPage(route.page);
+    final railed = OoRailGroup.values.any(
+      (group) => group.pages.contains(route.page),
+    );
+    if (railed) {
+      _host = route.page;
+      _lastRoutes[route.page] = route;
+    }
     final chat = widget.chat;
     final width = MediaQuery.sizeOf(context).width;
     final phone = width < OoBreakpoints.phone;
@@ -8846,106 +8923,106 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
       onOwnAgent: widget.board.canOwnAgent && !widget.board.agentLinksForbidden
           ? (context) => _openFromChat(const OoRoute(OoPage.ownAgent))
           : null,
-      child: OoShell(
-        pages: pages,
-        page: route.page,
-        onSelect: _open,
-        search: (expanded) => AnimatedBuilder(
-          animation: widget.board,
-          builder: (context, _) => OoSearch(
-            entries: () => boardSearch(
-              board: widget.board,
-              pages: [
-                ..._pages(widget.board),
-                if (widget.chat != null && !widget.board.demo) OoPage.pages,
-              ],
-              open: _openRoute,
-              previewPlacement: _previewPlacement,
-              askMoneypenny: widget.chat?.open,
-            ),
-            changes: widget.board,
-            limit: widget.board.limits.pages.search,
-            expanded: expanded,
-          ),
-        ),
-        actions: [
-          if (widget.board.demo) const _DemoChip(),
-          if (!phone)
-            Builder(
-              builder: (context) => IconButton(
-                tooltip: 'Copy link to this page',
-                onPressed: () => unawaited(_copyLink(context, route)),
-                icon: const Icon(Icons.link),
-              ),
-            ),
-          if (chat != null) MoneypennyButton(chat: chat),
-          AnimatedBuilder(
+      child: _framedWindows(
+        context,
+        OoShell(
+          pages: pages,
+          page: route.page,
+          host: _host,
+          onSelect: _open,
+          layout: _layout,
+          main: (context, page) =>
+              _sectionMain(context, page, route, pages, railed),
+          right: chat == null
+              ? null
+              : chatShellPanel(
+                  chat,
+                  pageLabel: route.page.label,
+                  windowWidth: width,
+                ),
+          over: chat == null
+              ? null
+              : ChatFrameBridge(
+                  key: ObjectKey(chat),
+                  chat: chat,
+                  layout: _layout,
+                ),
+          search: (expanded) => AnimatedBuilder(
             animation: widget.board,
-            builder: (context, _) => AttentionBell(
-              board: widget.board,
-              pages: pages,
-              onOpen: _openRoute,
+            builder: (context, _) => OoSearch(
+              entries: () => boardSearch(
+                board: widget.board,
+                pages: [
+                  ..._pages(widget.board),
+                  if (widget.chat != null && !widget.board.demo) OoPage.pages,
+                ],
+                open: _openRoute,
+                previewPlacement: _previewPlacement,
+                askMoneypenny: widget.chat?.open,
+              ),
+              changes: widget.board,
+              limit: widget.board.limits.pages.search,
+              expanded: expanded,
             ),
           ),
-          const SizedBox(width: 4),
-          AnimatedBuilder(
-            animation: widget.board,
-            builder: (context, _) => UserChip(
-              run: widget.board.userSession,
-              compact: width < OoBreakpoints.wide,
-              onPressed: () => unawaited(
-                showOperatorPopover(
-                  context,
-                  widget.board,
-                  onOpenAccount: () => _openRoute(profileRoute()),
-                ),
+          strips: [
+            if (notice != null)
+              MaterialBanner(
+                content: Text(notice),
+                leading: const Icon(Icons.link_off),
+                actions: [
+                  TextButton(
+                    onPressed: widget.onDismissNotice,
+                    child: const Text('Dismiss'),
+                  ),
+                ],
+              ),
+            if (widget.openedByMoneypenny) const OpenedByMoneypenny(),
+            AnimatedBuilder(
+              animation: widget.board,
+              builder: (context, _) => Column(
+                children: [
+                  GatewayStrip(board: widget.board),
+                  SignInEndingStrip(board: widget.board),
+                ],
               ),
             ),
-          ),
-        ],
-        body: ChatRegion(
-          chat: chat,
-          pageLabel: route.page.label,
-          child: Column(
-            children: [
-              if (notice != null)
-                MaterialBanner(
-                  content: Text(notice),
-                  leading: const Icon(Icons.link_off),
-                  actions: [
-                    TextButton(
-                      onPressed: widget.onDismissNotice,
-                      child: const Text('Dismiss'),
-                    ),
-                  ],
-                ),
-              if (widget.openedByMoneypenny) const OpenedByMoneypenny(),
-              AnimatedBuilder(
-                animation: widget.board,
-                builder: (context, _) => Column(
-                  children: [
-                    GatewayStrip(board: widget.board),
-                    SignInEndingStrip(board: widget.board),
-                    FreshnessNote(
-                      board: widget.board,
-                      sources: _sourcesOf(route.page),
-                    ),
-                  ],
+          ],
+          actions: [
+            if (widget.board.demo) const _DemoChip(),
+            if (!phone)
+              Builder(
+                builder: (context) => IconButton(
+                  tooltip: 'Copy link to this page',
+                  onPressed: () => unawaited(_copyLink(context, route)),
+                  icon: const Icon(Icons.link),
                 ),
               ),
-              OoPageHeading(route.page),
-              Expanded(
-                child: OoPrincipalsScope(
-                  principals: widget.board.principals,
-                  child: OoLinks(
-                    pages: pages,
-                    onRoute: _openRoute,
-                    child: _pageBody(context, route, pages),
+            if (chat != null) MoneypennyButton(chat: chat),
+            AnimatedBuilder(
+              animation: widget.board,
+              builder: (context, _) => AttentionBell(
+                board: widget.board,
+                pages: pages,
+                onOpen: _openRoute,
+              ),
+            ),
+            const SizedBox(width: 4),
+            AnimatedBuilder(
+              animation: widget.board,
+              builder: (context, _) => UserChip(
+                run: widget.board.userSession,
+                compact: width < OoBreakpoints.wide,
+                onPressed: () => unawaited(
+                  showOperatorPopover(
+                    context,
+                    widget.board,
+                    onOpenAccount: () => _openRoute(profileRoute()),
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

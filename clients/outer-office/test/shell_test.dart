@@ -1,8 +1,9 @@
 import 'dart:ui' show Size;
 
+import 'package:caney/shell.dart' show SectionRail;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
-    show ListTile, NavigationDrawer, NavigationDrawerDestination, Tab, ValueKey;
+    show Drawer, ListTile, Tab, ValueKey;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/widgets/oo_data_table.dart';
 import 'package:outer_office/shell/missions_board.dart';
@@ -75,8 +76,11 @@ void main() {
 
   testWidgets('a wide window has the labelled rail', (tester) async {
     await demoAt(tester, const Size(1400, 1550));
-    expect(tester.widget<OoRail>(find.byType(OoRail)).extended, isTrue);
-    expect(tester.getSize(find.byType(OoRail)).width, 226);
+    expect(
+      tester.widget<SectionRail>(find.byType(SectionRail)).labelled,
+      isTrue,
+    );
+    expect(tester.getSize(find.byType(SectionRail)).width, 226);
     for (final page in railPages) {
       expect(navLabel(page), findsOneWidget, reason: page);
     }
@@ -87,10 +91,10 @@ void main() {
     tester,
   ) async {
     await demoAt(tester, const Size(1000, 1600));
-    final rail = tester.widget<OoRail>(find.byType(OoRail));
-    expect(rail.extended, isFalse);
-    expect(rail.pages, hasLength(22));
-    expect(tester.getSize(find.byType(OoRail)).width, OoRail.compactWidth);
+    final rail = tester.widget<SectionRail>(find.byType(SectionRail));
+    expect(rail.labelled, isFalse);
+    expect(rail.sections, hasLength(22));
+    expect(tester.getSize(find.byType(SectionRail)).width, ooIconRailWidth);
     for (final page in railPages) {
       expect(navLabel(page), findsOneWidget, reason: page);
     }
@@ -103,20 +107,24 @@ void main() {
     tester,
   ) async {
     await demoAt(tester, const Size(800, 1600));
-    expect(find.byType(OoRail), findsNothing);
+    expect(find.byType(SectionRail), findsNothing);
     expect(find.byTooltip('Open navigation menu'), findsOneWidget);
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
     expect(
       find.descendant(
-        of: find.byType(NavigationDrawer),
-        matching: find.byType(NavigationDrawerDestination),
+        of: find.byType(Drawer),
+        matching: find.byType(SectionRail),
       ),
-      findsNWidgets(22),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<SectionRail>(find.byType(SectionRail)).sections,
+      hasLength(22),
     );
     await tester.tap(navLabel('Runs'));
     await tester.pumpAndSettle();
-    expect(find.byType(NavigationDrawer), findsNothing);
+    expect(find.byType(Drawer), findsNothing);
     expect(find.byType(OoDataTable<RunSummary>), findsOneWidget);
   });
 

@@ -1,3 +1,7 @@
+// ignore_for_file: implementation_imports
+import 'package:caney/shell.dart' show SectionRail;
+import 'package:caney/src/shell/frame_phone_bar.dart' show PhoneBar;
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -82,7 +86,7 @@ void main() {
   testWidgets('a phone shows one page, the menu as icon tiles and tables as '
       'rows', (tester) async {
     await demoAt(tester, const Size(390, 844));
-    expect(find.byType(OoRail), findsNothing);
+    expect(find.byType(SectionRail), findsNothing);
     expect(find.byType(NavigationRail), findsNothing);
     // The top bar keeps the page title, search, Moneypenny, the bell and the user chip.
     expect(
@@ -113,22 +117,19 @@ void main() {
     expect(lefts, hasLength(1));
 
     await tester.tap(
-      find.descendant(
-        of: find.byType(NavigationBar),
-        matching: find.text('More'),
-      ),
+      find.descendant(of: find.byType(PhoneBar), matching: find.text('More')),
     );
     await tester.pumpAndSettle();
-    final drawer = find.byType(NavigationDrawer);
-    expect(
-      tester
-          .widget<NavigationDrawer>(drawer)
-          .children
-          .whereType<NavigationDrawerDestination>()
-          .where((entry) => entry.icon is OoTile),
-      hasLength(22),
+    // The sheet holds what the bar does not: 22 pages less its 4.
+    final drawer = find.byType(SectionRail);
+    expect(tester.widget<SectionRail>(drawer).sections, hasLength(18));
+    // Runs is in the bar: close the sheet and open it there.
+    await tester.tapAt(const Offset(195, 30));
+    await tester.pumpAndSettle();
+    expect(find.byType(SectionRail), findsNothing);
+    await tester.tap(
+      find.descendant(of: find.byType(PhoneBar), matching: find.text('Runs')),
     );
-    await tester.tap(find.descendant(of: drawer, matching: find.text('Runs')));
     await tester.pumpAndSettle();
     expect(find.byType(DataTable), findsNothing);
     expect(find.text('preview-run-007'), findsOneWidget);
@@ -249,7 +250,11 @@ void main() {
     await tester.tap(find.byTooltip('Ask Moneypenny (Ctrl+Alt+I)'));
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(ChatPanel)).width, 390);
-    expect(find.byType(AppBar), findsNothing, reason: 'one view at a time');
+    expect(
+      find.byType(AppBar).hitTestable(),
+      findsNothing,
+      reason: 'one view at a time',
+    );
     expect(channel.sent.single['type'], 'hello');
     channel.answer({'type': 'ready', 'conversation': 'c-1', 'entries': []});
     await tester.pumpAndSettle();

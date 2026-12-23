@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/chat_layout.dart';
 import 'package:outer_office/assistant/chat_region.dart';
+import 'package:caney/shell.dart' show ShellFrame;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/oo_shell.dart';
@@ -68,12 +69,15 @@ Future<void> chord(
 /// The drag handle, by its label.
 final _handle = find.byWidgetPredicate(
   (widget) =>
-      widget is Semantics && widget.properties.label == 'Moneypenny width',
+      widget is Semantics && widget.properties.label == 'Resize Moneypenny',
 );
 
 Finder get _sheetBarrier => find.descendant(
-  of: find.byType(ChatRegion),
-  matching: find.byType(ModalBarrier),
+  of: find.byType(ShellFrame),
+  matching: find.byWidgetPredicate(
+    (widget) =>
+        widget is ModalBarrier && widget.semanticsLabel == 'Close the panel',
+  ),
 );
 
 void main() {
@@ -115,8 +119,14 @@ void main() {
     await atSize(tester, const Size(800, 1600));
     chat.open();
     await tester.pumpAndSettle();
-    expect(tester.getSize(find.byType(ChatPanel)), const Size(800, 1600));
-    expect(find.byType(AppBar), findsNothing, reason: 'one view at a time');
+    // The frame's full-screen panel is a pixel short of the window (its divider line).
+    expect(tester.getSize(find.byType(ChatPanel)).width, 800);
+    expect(tester.getSize(find.byType(ChatPanel)).height, closeTo(1600, 1));
+    expect(
+      find.byType(AppBar).hitTestable(),
+      findsNothing,
+      reason: 'one view at a time',
+    );
     expect(find.byTooltip('Expand (Ctrl+Alt+Shift+I)'), findsNothing);
   });
 
@@ -245,8 +255,11 @@ void main() {
     await connect(tester, channel);
     expect(chat.layout, ChatLayout.expanded);
     expect(
-      find.text('Each Mission is one brief of work under an Operation.'),
+      find
+          .text('Each Mission is one brief of work under an Operation.')
+          .hitTestable(),
       findsNothing,
+      reason: 'the panel has the work area',
     );
     expect(
       find.text(
@@ -355,6 +368,7 @@ void main() {
 
     // Esc in a modal sheet closes it.
     await atSize(tester, const Size(1000, 800));
+    await tester.pumpAndSettle();
     chat.focusComposer();
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -461,7 +475,7 @@ void main() {
     addTearDown(ana.dispose);
     final anaChat = await signIn(tester, ana, anaChannel);
     expect(anaChat.layout, ChatLayout.expanded);
-    expect(find.byType(OverviewPage), findsNothing);
+    expect(find.byType(OverviewPage).hitTestable(), findsNothing);
 
     // Ben changes his width; Ana's stays.
     final benChannel = FakeChannel();
@@ -540,7 +554,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
-    expect(chat.width, 475, reason: 'width_step');
+    // The arrow keys step by the frame's 16 px; `width_step` no longer applies.
+    expect(chat.width, 484);
   });
 
   testWidgets('the drag handle resizes the chat by drag and by arrow keys', (

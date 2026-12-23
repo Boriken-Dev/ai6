@@ -1,3 +1,5 @@
+import 'package:caney/shell.dart' show SectionRail;
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -257,7 +259,7 @@ void main() {
 
     expect(
       find.descendant(
-        of: find.byType(OoRail),
+        of: find.byType(SectionRail),
         matching: find.text('Your agents'),
       ),
       findsNothing,

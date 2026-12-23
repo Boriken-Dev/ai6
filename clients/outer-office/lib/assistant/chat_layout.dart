@@ -493,6 +493,10 @@ class MoneypennyChat extends ChangeNotifier {
   /// The person whose choice is restored and saved, once known.
   String? get person => _person;
   bool _changedBeforeRestore = false;
+
+  /// Which of the placement values the person set before their record arrived: the record
+  /// never replaces what they chose meanwhile.
+  bool _widthChosen = false, _sideChosen = false, _floatChosen = false;
   bool _focusPending = false;
   FocusNode? _returnFocus;
   AppWindow? _window;
@@ -503,6 +507,11 @@ class MoneypennyChat extends ChangeNotifier {
   /// stays popped only where she can pop out.
   Future<void> restore(String personId, {required bool narrow}) async {
     if (_person == personId) return;
+    // Another person's record does not inherit what the last one chose.
+    if (_person != null) {
+      _changedBeforeRestore = false;
+      _widthChosen = _sideChosen = _floatChosen = false;
+    }
     _person = personId;
     final ChatPlace? saved;
     final bool follow;
@@ -518,9 +527,9 @@ class MoneypennyChat extends ChangeNotifier {
       notifyListeners();
     }
     if (saved == null || _disposed || _person != personId) return;
-    _width = settings.clamp(saved.width);
-    _side = saved.side;
-    _float = saved.float;
+    if (!_widthChosen) _width = settings.clamp(saved.width);
+    if (!_sideChosen) _side = saved.side;
+    if (!_floatChosen) _float = saved.float;
     if (!_changedBeforeRestore) {
       var layout = saved.layout;
       if (layout == ChatLayout.popped && (!canPopOut || !windowOutlivesPage)) {
@@ -595,6 +604,7 @@ class MoneypennyChat extends ChangeNotifier {
   /// Back beside the page, from the centre, the floating panel or her own window; [to] picks
   /// the side, the one it was on by default.
   void dock({ChatSide? to}) {
+    if (to != null) _sideChosen = true;
     if (to != null && to != _side) {
       _side = to;
       _changedBeforeRestore = true;
@@ -619,6 +629,7 @@ class MoneypennyChat extends ChangeNotifier {
       return;
     }
     _float = place;
+    _floatChosen = true;
     if (save) _save();
     notifyListeners();
   }
@@ -650,6 +661,7 @@ class MoneypennyChat extends ChangeNotifier {
       return;
     }
     _width = clamped;
+    _widthChosen = true;
     if (save) _save();
     notifyListeners();
   }

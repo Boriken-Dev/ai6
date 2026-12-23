@@ -1,8 +1,15 @@
+import 'package:caney/shell.dart' show ShellLook;
 import 'package:material_ui/material_ui.dart';
 
 import 'oo_tokens.dart';
 
 export 'oo_tokens.dart';
+
+/// The labelled rail's width, in logical pixels.
+const double ooRailWidth = 226;
+
+/// The icon rail's width, in logical pixels.
+const double ooIconRailWidth = 72;
 
 /// The display face of the wordmark and section labels: Cinzel (SIL OFL 1.1), bundled in
 /// `assets/fonts/`. Body text stays Roboto.
@@ -215,7 +222,21 @@ ThemeData ooTheme(
             },
           )
         : const PageTransitionsTheme(),
-    extensions: [tokens, tokens.look],
+    // caney's shell reads the look and its own measures from the theme: the selected entry is
+    // `raised` washed with `accent`, as the rail always drew it.
+    extensions: [
+      tokens,
+      tokens.look,
+      ShellLook(
+        rail: tokens.surface,
+        bar: tokens.surface,
+        selected: tokens.selectedFill,
+        onSelected: tokens.text,
+        iconRailWidth: ooIconRailWidth,
+        railWidth: ooRailWidth,
+        barHeight: 68,
+      ),
+    ],
   );
 }
 

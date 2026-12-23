@@ -1,74 +1,53 @@
+// ignore_for_file: implementation_imports
+import 'package:caney/shell.dart' show SectionRail;
+import 'package:caney/src/shell/frame_phone_bar.dart' show PhoneBar;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart'
-    show
-        NavigationBar,
-        NavigationDrawer,
-        Scaffold,
-        ScaffoldState,
-        Scrollable,
-        Tooltip;
+import 'package:material_ui/material_ui.dart' show Navigator, Tooltip;
 import 'package:outer_office/shell/oo_link.dart' show OoLink;
-import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/theme/oo_backdrop.dart';
 
 final _menu = find.byTooltip('Open navigation menu');
-final _bar = find.byType(NavigationBar);
+final _bar = find.byType(PhoneBar);
 
-/// The narrow window's way to the drawer: the menu button, or a phone's **More**.
+/// The narrow window's way to the rail: the menu button, or a phone's **More**.
 Finder get _opener => _bar.evaluate().isEmpty
     ? _menu
     : find.descendant(of: _bar, matching: find.text('More'));
 
-bool get _inDrawer => _menu.evaluate().isNotEmpty || _bar.evaluate().isNotEmpty;
+bool get _narrow => _menu.evaluate().isNotEmpty || _bar.evaluate().isNotEmpty;
 
 /// A phone's bottom bar entry [label], when it has one.
 Finder _inBar(String label) =>
     find.descendant(of: _bar, matching: find.text(label));
 
-/// The rail entry or, in a narrow window with the menu open, the drawer entry [label]. The icon
-/// rail names its entries in tooltips.
+/// The rail entry or, in a narrow window with the menu (or **More**) open, the entry [label] of
+/// the rail it opened. The icon rail names its entries in tooltips.
 Finder navLabel(String label) {
-  if (_inDrawer) {
-    return find.descendant(
-      of: find.byType(NavigationDrawer),
-      matching: find.text(label),
-    );
-  }
   final labelled = find.descendant(
-    of: find.byType(OoRail),
+    of: find.byType(SectionRail),
     matching: find.text(label),
   );
   return labelled.evaluate().isNotEmpty
       ? labelled
       : find.descendant(
-          of: find.byType(OoRail),
+          of: find.byType(SectionRail),
           matching: find.byWidgetPredicate(
             (widget) => widget is Tooltip && widget.message == label,
           ),
         );
 }
 
-/// Opens the page [label] from the rail, or from the menu drawer in a narrow window.
+/// Opens the page [label] from the rail, or from the menu drawer or **More** sheet in a narrow
+/// window.
 Future<void> openPage(WidgetTester tester, String label) async {
   if (_inBar(label).evaluate().isNotEmpty) {
     await tester.tap(_inBar(label));
     await tester.pumpAndSettle();
     return;
   }
-  if (_inDrawer) {
+  if (_narrow) {
     await tester.tap(_opener);
     await tester.pumpAndSettle();
-  }
-  // A drawer builds its rows as they come into view.
-  if (_inDrawer && navLabel(label).evaluate().isEmpty) {
-    await tester.scrollUntilVisible(
-      navLabel(label),
-      200,
-      scrollable: find.descendant(
-        of: find.byType(NavigationDrawer),
-        matching: find.byType(Scrollable),
-      ),
-    );
   }
   await tester.ensureVisible(navLabel(label));
   await tester.pumpAndSettle();
@@ -76,19 +55,19 @@ Future<void> openPage(WidgetTester tester, String label) async {
   await tester.pumpAndSettle();
 }
 
-/// Whether the rail, or the menu drawer in a narrow window, offers [label]; the drawer is
-/// closed again.
+/// Whether the rail, or the menu drawer or **More** sheet in a narrow window, offers [label];
+/// what was opened is closed again.
 Future<bool> offersPage(WidgetTester tester, String label) async {
   if (_inBar(label).evaluate().isNotEmpty) return true;
   // With every page in the bar there is no More.
-  final narrow = _inDrawer && _opener.evaluate().isNotEmpty;
+  final narrow = _narrow && _opener.evaluate().isNotEmpty;
   if (narrow) {
     await tester.tap(_opener);
     await tester.pumpAndSettle();
   }
   final found = navLabel(label).evaluate().isNotEmpty;
   if (narrow) {
-    tester.firstState<ScaffoldState>(find.byType(Scaffold)).closeDrawer();
+    Navigator.of(tester.element(find.byType(SectionRail).first)).pop();
     await tester.pumpAndSettle();
   }
   return found;

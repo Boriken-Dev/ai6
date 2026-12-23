@@ -1,3 +1,4 @@
+import 'package:caney/shell.dart' show SectionRail;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/routes/oo_record_home.dart';
@@ -118,7 +119,7 @@ void main() {
     tester,
   ) async {
     await demoOpenAt(tester, const Size(1400, 1550), '/roster?kind=cover');
-    expect(find.byKey(const ValueKey('rail-system_settings')), findsOneWidget);
+    expect(find.byKey(SectionRail.entryKey('system_settings')), findsOneWidget);
     expect(find.text('Cover policies'), findsWidgets);
   });
 
@@ -126,7 +127,7 @@ void main() {
     await demoOpenAt(tester, const Size(390, 844), '/');
     await tester.tap(find.text('More'));
     await tester.pumpAndSettle();
-    final drawer = find.byType(NavigationDrawer);
+    final drawer = find.byType(SectionRail);
     final sandboxes = find.descendant(
       of: drawer,
       matching: find.text('Sandboxes'),

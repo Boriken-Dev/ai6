@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,7 +11,6 @@ import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'assistant_panel.dart';
-import 'chat_float.dart';
 import 'chat_layout.dart';
 import 'chat_scope.dart';
 import 'chat_talk.dart';
@@ -172,193 +170,7 @@ class _ChatShellState extends State<ChatShell> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final chat = widget.chat;
-    if (chat == null) return widget.child;
-    final full =
-        chatPlacement(chat.layout, MediaQuery.sizeOf(context).width) ==
-        ChatPlacement.fullScreen;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // One view at a time; the page stays mounted underneath.
-        Offstage(
-          key: const ValueKey('app-page'),
-          offstage: full,
-          child: TickerMode(enabled: !full, child: widget.child),
-        ),
-        if (full)
-          _Entrance(
-            chat: chat,
-            key: const ValueKey('chat-full'),
-            from: const Offset(0, 0.03),
-            child: Material(
-              color: OoTokens.of(context).bg,
-              child: SafeArea(
-                child: ChatPanel(
-                  chat: chat,
-                  placement: ChatPlacement.fullScreen,
-                ),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// The page [child] in the shell's centre, with Moneypenny's chat beside it (resizable),
-/// over it (a modal sheet), in its place (expanded, the page kept offstage so its scroll
-/// and filters survive), or a note that she is in her own window.
-class ChatRegion extends StatelessWidget {
-  const ChatRegion({
-    required this.chat,
-    required this.pageLabel,
-    required this.child,
-    super.key,
-  });
-
-  final MoneypennyChat? chat;
-
-  /// The current page's name, for "Back to …" when expanded.
-  final String pageLabel;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final chat = this.chat;
-    if (chat == null) return child;
-    return ListenableBuilder(
-      listenable: chat,
-      builder: (context, _) {
-        final placement = chatPlacement(
-          chat.layout,
-          MediaQuery.sizeOf(context).width,
-        );
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final settings = chat.settings;
-            final widest = settings.clamp(
-              constraints.maxWidth - settings.minPageWidth,
-            );
-            final width = chat.width.clamp(settings.minWidth, widest);
-            final side = placement == ChatPlacement.side;
-            final onLeft = chat.side == ChatSide.left;
-            final centre = placement == ChatPlacement.centre;
-            return Stack(
-              children: [
-                Positioned.fill(
-                  key: const ValueKey('app-page'),
-                  left: side && onLeft ? width + _ResizeHandle.width : 0,
-                  right: side && !onLeft ? width + _ResizeHandle.width : 0,
-                  child: Offstage(
-                    offstage: centre,
-                    child: TickerMode(enabled: !centre, child: child),
-                  ),
-                ),
-                if (side)
-                  Positioned(
-                    key: const ValueKey('chat-side'),
-                    top: 0,
-                    bottom: 0,
-                    left: onLeft ? 0 : null,
-                    right: onLeft ? null : 0,
-                    width: width + _ResizeHandle.width,
-                    child: _Entrance(
-                      chat: chat,
-                      from: Offset(onLeft ? -0.08 : 0.08, 0),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (!onLeft)
-                            _ResizeHandle(chat: chat, widest: widest),
-                          Expanded(
-                            child: Material(
-                              color: OoTokens.of(context).surface,
-                              child: ChatPanel(
-                                chat: chat,
-                                placement: placement,
-                              ),
-                            ),
-                          ),
-                          if (onLeft)
-                            _ResizeHandle(
-                              chat: chat,
-                              widest: widest,
-                              fromLeft: true,
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (placement == ChatPlacement.sheet) ...[
-                  Positioned.fill(
-                    key: const ValueKey('chat-barrier'),
-                    child: ModalBarrier(
-                      color: Colors.black54,
-                      dismissible: true,
-                      onDismiss: chat.collapse,
-                      semanticsLabel: 'Close Moneypenny',
-                    ),
-                  ),
-                  Positioned(
-                    key: const ValueKey('chat-sheet'),
-                    top: 0,
-                    bottom: 0,
-                    right: 0,
-                    width: width.clamp(0, constraints.maxWidth),
-                    child: BlockSemantics(
-                      child: _Entrance(
-                        chat: chat,
-                        from: const Offset(1, 0),
-                        child: Material(
-                          elevation: 8,
-                          color: OoTokens.of(context).surface,
-                          child: ChatPanel(chat: chat, placement: placement),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-                if (centre)
-                  Positioned.fill(
-                    key: const ValueKey('chat-centre'),
-                    child: _Entrance(
-                      chat: chat,
-                      from: const Offset(0, 0.02),
-                      child: Material(
-                        color: OoTokens.of(context).bg,
-                        child: ChatPanel(
-                          chat: chat,
-                          placement: placement,
-                          pageLabel: pageLabel,
-                        ),
-                      ),
-                    ),
-                  ),
-                if (placement == ChatPlacement.floating)
-                  Positioned.fill(
-                    key: const ValueKey('chat-float-area'),
-                    child: FloatingChat(
-                      chat: chat,
-                      area: constraints.biggest,
-                      child: ChatPanel(chat: chat, placement: placement),
-                    ),
-                  ),
-                if (placement == ChatPlacement.away)
-                  Positioned(
-                    key: const ValueKey('chat-away'),
-                    right: 16,
-                    bottom: 16,
-                    child: _AwayNote(chat: chat),
-                  ),
-              ],
-            );
-          },
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// The one mounted chat: the conversation, its header buttons for [placement], and the
@@ -670,8 +482,8 @@ class _FocusWhenConnectedState extends State<_FocusWhenConnected> {
 }
 
 /// Where she is in her own window: says so, with Bring back.
-class _AwayNote extends StatelessWidget {
-  const _AwayNote({required this.chat});
+class ChatAwayNote extends StatelessWidget {
+  const ChatAwayNote({required this.chat, super.key});
 
   final MoneypennyChat chat;
 
@@ -699,136 +511,6 @@ class _AwayNote extends StatelessWidget {
           ],
         ),
       ),
-    ),
-  );
-}
-
-/// The handle between the page and the docked chat: dragged, or moved with the arrow keys
-/// [ChatSettings.widthStep] at a time, it sets the chat's width up to [widest].
-class _ResizeHandle extends StatefulWidget {
-  const _ResizeHandle({
-    required this.chat,
-    required this.widest,
-    this.fromLeft = false,
-  });
-
-  /// Its own width, in logical pixels.
-  static const double width = 8;
-
-  final MoneypennyChat chat;
-  final double widest;
-
-  /// The chat is on the left, so the handle on its right edge widens it moving right.
-  final bool fromLeft;
-
-  @override
-  State<_ResizeHandle> createState() => _ResizeHandleState();
-}
-
-class _ResizeHandleState extends State<_ResizeHandle> {
-  bool _hovered = false;
-  bool _focused = false;
-
-  double get _width =>
-      widget.chat.width.clamp(widget.chat.settings.minWidth, widget.widest);
-
-  void _resize(double width, {bool save = true}) => widget.chat.resize(
-    width.clamp(widget.chat.settings.minWidth, widget.widest),
-    save: save,
-  );
-
-  KeyEventResult _key(FocusNode _, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    // On the right the handle moving left widens the chat; on the left, moving right does.
-    final wider = widget.fromLeft
-        ? LogicalKeyboardKey.arrowRight
-        : LogicalKeyboardKey.arrowLeft;
-    final narrower = widget.fromLeft
-        ? LogicalKeyboardKey.arrowLeft
-        : LogicalKeyboardKey.arrowRight;
-    if (event.logicalKey == wider) {
-      _resize(_width + widget.chat.settings.widthStep);
-    } else if (event.logicalKey == narrower) {
-      _resize(_width - widget.chat.settings.widthStep);
-    } else {
-      return KeyEventResult.ignored;
-    }
-    return KeyEventResult.handled;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = OoTokens.of(context);
-    final active = _hovered || _focused;
-    final width = _width.round();
-    return Semantics(
-      slider: true,
-      label: 'Moneypenny width',
-      value: '$width pixels',
-      increasedValue:
-          '${(_width + widget.chat.settings.widthStep).clamp(widget.chat.settings.minWidth, widget.widest).round()} pixels',
-      decreasedValue:
-          '${(_width - widget.chat.settings.widthStep).clamp(widget.chat.settings.minWidth, widget.widest).round()} pixels',
-      onIncrease: () => _resize(_width + widget.chat.settings.widthStep),
-      onDecrease: () => _resize(_width - widget.chat.settings.widthStep),
-      child: Focus(
-        onKeyEvent: _key,
-        onFocusChange: (focused) => setState(() => _focused = focused),
-        child: MouseRegion(
-          cursor: SystemMouseCursors.resizeColumn,
-          onEnter: (_) => setState(() => _hovered = true),
-          onExit: (_) => setState(() => _hovered = false),
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            // The window's text selection competes for the drag; from the touch-down point
-            // the edge still follows the pointer the whole way.
-            dragStartBehavior: DragStartBehavior.down,
-            onHorizontalDragUpdate: (details) => _resize(
-              _width + (widget.fromLeft ? details.delta.dx : -details.delta.dx),
-              save: false,
-            ),
-            onHorizontalDragEnd: (_) => _resize(_width),
-            child: SizedBox(
-              width: _ResizeHandle.width,
-              child: Center(
-                child: AnimatedContainer(
-                  duration: chatTransition(context, widget.chat),
-                  width: active ? 3 : 1,
-                  color: _focused ? tokens.accent : tokens.border,
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Slides and fades [child] in from [from] (a fraction of its size) when it appears.
-class _Entrance extends StatelessWidget {
-  const _Entrance({
-    required this.chat,
-    required this.from,
-    required this.child,
-    super.key,
-  });
-
-  final MoneypennyChat chat;
-  final Offset from;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
-    tween: Tween(begin: 0, end: 1),
-    duration: chatTransition(context, chat),
-    curve: Curves.easeOutCubic,
-    child: child,
-    builder: (context, t, child) => FractionalTranslation(
-      translation: from * (1 - t),
-      child: Opacity(opacity: t, child: child),
     ),
   );
 }

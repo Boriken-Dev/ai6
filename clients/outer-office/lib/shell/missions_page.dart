@@ -241,7 +241,7 @@ class _MissionsPageState extends State<MissionsPage> {
   Widget _page(BuildContext context, double width) {
     final missionId = route['mission_id'];
     // The page's width beside the labelled rail at the wide breakpoint.
-    final beside = width >= OoBreakpoints.wide - OoRail.width - 1;
+    final beside = width >= OoBreakpoints.wide - ooRailWidth - 1;
     final showRunPane = !widget.desktopWindows && beside;
     final listRoute = route.without('mission_id').without('tab');
     final selected = missionId == null

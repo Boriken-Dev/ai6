@@ -1,23 +1,28 @@
+import 'package:caney/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/oo_decor.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 
+export '../theme/oo_theme.dart' show ooIconRailWidth, ooRailWidth;
+
 /// Addressable pages. [OoRailGroup] defines the order of the rail.
 enum OoPage {
-  overview('overview', 'Overview', OoIconName.overview, ''),
+  overview('overview', 'Overview', OoIconName.overview, '', keep: false),
   operations(
     'operations',
     'Operations',
     OoIconName.operations,
     'The projects you can see, their policy and the Missions under each.',
+    keep: false,
   ),
   missions(
     'missions',
     'Missions',
     OoIconName.missions,
     'Each Mission is one brief of work under an Operation.',
+    keep: false,
   ),
 
   /// What an assistant queued for the person and what waits on them.
@@ -32,18 +37,21 @@ enum OoPage {
     'Runs',
     OoIconName.runs,
     'Each Run is one run of an Agent on a Mission.',
+    keep: false,
   ),
   charges(
     'charges',
     'Charges',
     OoIconName.runs,
     "M's, each Operation's and each Station's standing Run: its state, where it runs, and a way to talk to it.",
+    keep: false,
   ),
   sleepers(
     'sleepers',
     'Sleepers',
     OoIconName.sleeper,
     'Recurring tasks: what starts each, when it fires next, what it did, and running one now.',
+    keep: false,
   ),
   agents(
     'agents',
@@ -56,6 +64,7 @@ enum OoPage {
     'Stations',
     OoIconName.stations,
     'The machines running AI6 and the Theaters they reach.',
+    keep: false,
   ),
   greenInk(
     'green_ink',
@@ -86,6 +95,7 @@ enum OoPage {
     'Account Pools',
     OoIconName.pools,
     'The accounts Runs draw from, and how much of each is used.',
+    keep: false,
   ),
   loadouts(
     'loadouts',
@@ -116,6 +126,7 @@ enum OoPage {
     'Secrets',
     OoIconName.settings,
     'Secret names, values and providers.',
+    keep: false,
   ),
   theaters(
     'theaters',
@@ -123,12 +134,19 @@ enum OoPage {
     OoIconName.stations,
     'The environments Stations use to place Runs.',
   ),
-  systemSettings('system_settings', 'System settings', OoIconName.settings, ''),
+  systemSettings(
+    'system_settings',
+    'System settings',
+    OoIconName.settings,
+    '',
+    keep: false,
+  ),
   timeline(
     'timeline',
     'Timeline',
     OoIconName.timeline,
     'What happened in an Operation, newest first.',
+    keep: false,
   ),
   audit('audit', 'Audit', OoIconName.audit, 'Who did what, for review.'),
   access(
@@ -136,6 +154,7 @@ enum OoPage {
     'Access',
     OoIconName.settings,
     'Who may do what, and the accounts.',
+    keep: false,
   ),
 
   compartments(
@@ -171,7 +190,13 @@ enum OoPage {
     'Connect an agent running on your own machine, and check or disconnect your links.',
   );
 
-  const OoPage(this.id, this.label, this.iconName, this.purpose);
+  const OoPage(
+    this.id,
+    this.label,
+    this.iconName,
+    this.purpose, {
+    this.keep = true,
+  });
 
   /// The page's name in its route, such as `green_ink`.
   final String id;
@@ -180,6 +205,11 @@ enum OoPage {
 
   /// One line on what the page is for, under its heading; empty on a page that says so itself.
   final String purpose;
+
+  /// Whether the page stays built, with its state, while another is shown. False for a page
+  /// that polls (a hidden page refreshes nothing) and for one that can show a secret, a
+  /// one-time code or a login: leaving it disposes it, and with it what it held.
+  final bool keep;
 
   /// The page's line icon, for small sizes.
   Widget get icon => OoIcon(iconName);
@@ -274,10 +304,8 @@ class OoPageHeading extends StatelessWidget {
   }
 }
 
-/// How many pages a phone's bottom bar holds besides **More**.
-const _phoneBarPages = 4;
-
-/// Window widths at which the layout changes, in logical pixels.
+/// Window widths at which the layout changes, in logical pixels. They are caney's
+/// [ShellBreakpoints] defaults, named here for the pages that lay out by them.
 abstract final class OoBreakpoints {
   /// From here: the labelled rail and the board, with room for a panel beside it.
   static const double wide = 1200;
@@ -288,82 +316,139 @@ abstract final class OoBreakpoints {
   /// Below this: a phone. The top bar keeps only what fits, Overview is one column, tables
   /// become lists and Moneypenny opens full screen.
   static const double phone = 600;
+
+  /// The frame's breakpoints.
+  static const ShellBreakpoints frame = ShellBreakpoints(
+    phone: phone,
+    compact: compact,
+    wide: wide,
+  );
 }
 
-/// The application frame: a top bar, the rail of [pages] and the current page's [body].
+/// A top bar's height on a phone and elsewhere.
+const double _phoneBarHeight = 60, _barHeight = 68;
+
+/// The application frame: caney's [ShellFrame] with the top bar, the rail of [pages] in their
+/// groups and the page [main] draws.
 ///
 /// The top bar holds the wordmark, the [search] field (an icon below
 /// [OoBreakpoints.wide]) and [actions]. At [OoBreakpoints.wide] and wider the rail is
-/// 226 px with labels beside the icons, in groups; down to [OoBreakpoints.compact] it is icons
-/// with labels on hover; narrower, a modal drawer behind a menu button; on a phone the first
-/// pages sit in a bottom bar and **More** opens the drawer.
+/// [ooRailWidth] px with labels beside the icons, in groups; down to [OoBreakpoints.compact] it
+/// is icons with labels on hover; narrower, a drawer behind a menu button; on a phone the first
+/// pages sit in a bottom bar and **More** opens the rest in a sheet.
+///
+/// The router owns the section: [page] is the page shown and [onSelect] is told when the person
+/// chooses another. A page that is not in the rail (the account, a new Mission, the person's own
+/// agents) is drawn in the section of [host], the rail page that stands for it.
 class OoShell extends StatelessWidget {
   const OoShell({
     required this.pages,
     required this.page,
     required this.onSelect,
-    required this.body,
+    required this.main,
+    required this.layout,
+    this.host,
     this.actions = const [],
     this.search,
-    this.scaffoldKey,
+    this.strips = const [],
+    this.right,
+    this.over,
+    this.controller,
+    this.wrapWindow,
     super.key,
   });
 
   /// The pages this person may open, in rail order.
   final List<OoPage> pages;
+
+  /// The page shown; one that is not in [pages] is drawn under [host].
   final OoPage page;
+
+  /// The rail page that stands for [page] when it has no entry; the first page when null.
+  final OoPage? host;
   final ValueChanged<OoPage> onSelect;
-  final Widget body;
+
+  /// What a section shows: the body of the page it is for.
+  final Widget Function(BuildContext context, OoPage page) main;
+
+  /// What the frame remembers.
+  final ShellLayout layout;
 
   /// Top-bar buttons, after the search.
   final List<Widget> actions;
 
   /// The search: a field when given `true` (wide windows), else a button that opens it.
   final Widget Function(bool expanded)? search;
-  final GlobalKey<ScaffoldState>? scaffoldKey;
+
+  /// Full-width notices under the top bar.
+  final List<Widget> strips;
+
+  /// Moneypenny's panel, and what floats over the frame.
+  final ShellPanel? right;
+  final Widget? over;
+  final ShellFrameController? controller;
+  final Widget Function(BuildContext context, Widget child)? wrapWindow;
+
+  /// The sections of [pages], in the rail's groups.
+  List<AppSection> sections() => [
+    for (final (group, pages) in OoRailGroup.of(pages))
+      for (final each in pages)
+        AppSection(
+          id: each.id,
+          label: each.label,
+          symbol: each.icon,
+          group: SectionGroup(id: group.name, label: group.label),
+          keep: each.keep,
+          main: (context) => main(context, each),
+        ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final sections = this.sections();
+    final ids = [for (final section in sections) section.id];
+    final shown = ids.contains(page.id)
+        ? page
+        : (host != null && ids.contains(host!.id) ? host! : null);
+    return ShellFrame(
+      sections: sections,
+      layout: layout,
+      breakpoints: OoBreakpoints.frame,
+      section: shown?.id ?? ids.firstOrNull ?? page.id,
+      onSection: (id) {
+        for (final each in pages) {
+          if (each.id == id) return onSelect(each);
+        }
+      },
+      topBar: _TopBar(page: page, actions: actions, search: search),
+      strips: strips,
+      right: right,
+      over: over,
+      controller: controller,
+      wrapWindow: wrapWindow,
+    );
+  }
+}
+
+/// The top bar: the wordmark, the page's name where the rail does not show it, the search
+/// and the buttons.
+class _TopBar extends StatelessWidget {
+  const _TopBar({required this.page, required this.actions, this.search});
+
+  final OoPage page;
+  final List<Widget> actions;
+  final Widget Function(bool expanded)? search;
 
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final groups = OoRailGroup.of(pages);
-    final ordered = [for (final (_, pages) in groups) ...pages];
-    final selected = ordered.indexOf(page);
     final wide = width >= OoBreakpoints.wide;
     final phone = width < OoBreakpoints.phone;
     final tokens = OoTokens.of(context);
-    return Scaffold(
-      key: scaffoldKey,
-      drawer: width < OoBreakpoints.compact
-          ? Builder(
-              builder: (context) => NavigationDrawer(
-                selectedIndex: selected < 0 ? null : selected,
-                onDestinationSelected: (index) {
-                  Scaffold.of(context).closeDrawer();
-                  onSelect(ordered[index]);
-                },
-                children: [
-                  const _DrawerHeading(),
-                  for (final (group, pages) in groups) ...[
-                    _GroupLabel(
-                      group.label,
-                      padding: const EdgeInsets.fromLTRB(28, 14, 16, 8),
-                    ),
-                    for (final page in pages)
-                      NavigationDrawerDestination(
-                        icon: OoTile(page.iconName, size: 38),
-                        label: Text(page.label),
-                      ),
-                  ],
-                ],
-              ),
-            )
-          : null,
-      bottomNavigationBar: phone && ordered.isNotEmpty
-          ? _PhoneBar(pages: ordered, page: page, onSelect: onSelect)
-          : null,
-      appBar: AppBar(
-        automaticallyImplyLeading: !phone,
-        toolbarHeight: phone ? 60 : 68,
+    return SizedBox(
+      height: phone ? _phoneBarHeight : _barHeight,
+      child: AppBar(
+        toolbarHeight: phone ? _phoneBarHeight : _barHeight,
         titleSpacing: phone ? 16 : 20,
         title: Row(
           children: [
@@ -408,333 +493,8 @@ class OoShell extends StatelessWidget {
           SizedBox(width: phone ? 4 : 12),
         ],
       ),
-      body: Row(
-        children: [
-          if (width >= OoBreakpoints.compact) ...[
-            OoRail(
-              pages: ordered,
-              selected: selected,
-              extended: wide,
-              onSelect: (index) => onSelect(ordered[index]),
-            ),
-            const VerticalDivider(width: 1),
-          ],
-          Expanded(child: body),
-        ],
-      ),
     );
   }
-}
-
-/// A phone's bottom bar: the first pages the person may open and, when there are more,
-/// **More**, which opens the drawer with all of them and stands selected for a page not here.
-class _PhoneBar extends StatelessWidget {
-  const _PhoneBar({
-    required this.pages,
-    required this.page,
-    required this.onSelect,
-  });
-
-  final List<OoPage> pages;
-  final OoPage page;
-  final ValueChanged<OoPage> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final more = pages.length > _phoneBarPages + 1;
-    final shown = more ? pages.take(_phoneBarPages).toList() : pages;
-    final at = shown.indexOf(page);
-    return NavigationBar(
-      height: 64,
-      selectedIndex: at >= 0 ? at : (more ? shown.length : 0),
-      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-      onDestinationSelected: (index) => index < shown.length
-          ? onSelect(shown[index])
-          : Scaffold.of(context).openDrawer(),
-      destinations: [
-        for (final page in shown)
-          NavigationDestination(icon: page.icon, label: page.label),
-        if (more)
-          const NavigationDestination(icon: Icon(Icons.menu), label: 'More'),
-      ],
-    );
-  }
-}
-
-/// The rail of pages beside the board, in [OoRailGroup]s: [width] wide with labels beside the
-/// icons when [extended], else [compactWidth] wide with icons alone and each label on hover.
-/// Each entry takes the keyboard's focus in turn, and says its label to a screen reader.
-class OoRail extends StatelessWidget {
-  const OoRail({
-    required this.pages,
-    required this.selected,
-    required this.extended,
-    required this.onSelect,
-    super.key,
-  });
-
-  /// The labelled rail's width, in logical pixels.
-  static const double width = 226;
-
-  /// The icon rail's width, in logical pixels.
-  static const double compactWidth = 72;
-
-  final List<OoPage> pages;
-
-  /// The index of the current page in [pages], or -1.
-  final int selected;
-  final bool extended;
-  final ValueChanged<int> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = OoTokens.of(context);
-    final groups = OoRailGroup.of(pages);
-    Widget entry(OoPage page) {
-      final index = pages.indexOf(page);
-      return extended
-          ? _RailEntry(
-              page: page,
-              selected: index == selected,
-              onTap: () => onSelect(index),
-            )
-          : _IconRailEntry(
-              page: page,
-              selected: index == selected,
-              onTap: () => onSelect(index),
-            );
-    }
-
-    return Material(
-      color: tokens.surface,
-      child: SizedBox(
-        width: extended ? width : compactWidth,
-        child: ListView(
-          padding: extended
-              ? const EdgeInsets.fromLTRB(12, 4, 12, 16)
-              : const EdgeInsets.fromLTRB(10, 8, 10, 16),
-          children: [
-            for (final (index, (group, pages)) in groups.indexed) ...[
-              if (extended)
-                _GroupLabel(group.label)
-              else if (index > 0)
-                Semantics(
-                  label: group.label,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Divider(height: 1, color: tokens.border),
-                  ),
-                ),
-              for (final page in pages) entry(page),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A group's quiet heading in the rail or the drawer.
-class _GroupLabel extends StatelessWidget {
-  const _GroupLabel(
-    this.text, {
-    this.padding = const EdgeInsets.fromLTRB(14, 14, 14, 6),
-  });
-
-  final String text;
-  final EdgeInsetsGeometry padding;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: padding,
-    child: Semantics(
-      header: true,
-      child: Text(
-        text.toUpperCase(),
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: OoTokens.of(context).muted,
-          letterSpacing: 1.1,
-          fontSize: 11,
-        ),
-      ),
-    ),
-  );
-}
-
-/// One entry of the icon rail: its label on hover and to a screen reader, and the selected
-/// highlight of the labelled rail.
-class _IconRailEntry extends StatelessWidget {
-  const _IconRailEntry({
-    required this.page,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final OoPage page;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = OoTokens.of(context);
-    final radius = BorderRadius.circular(10);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Tooltip(
-        message: page.label,
-        preferBelow: false,
-        waitDuration: Duration.zero,
-        excludeFromSemantics: true,
-        child: Semantics(
-          button: true,
-          selected: selected,
-          label: page.label,
-          child: DecoratedBox(
-            decoration: selected
-                ? BoxDecoration(
-                    borderRadius: radius,
-                    color: tokens.selectedFill,
-                    border: Border.all(
-                      color: tokens.accent.withValues(alpha: 0.7),
-                    ),
-                    boxShadow: tokens.glow(tokens.accent, radius: 10),
-                  )
-                : const BoxDecoration(),
-            child: Material(
-              type: MaterialType.transparency,
-              borderRadius: radius,
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: ValueKey('rail-${page.id}'),
-                onTap: onTap,
-                focusColor: tokens.accent.withValues(alpha: 0.3),
-                child: SizedBox(
-                  height: 48,
-                  child: Center(
-                    child: IconTheme.merge(
-                      data: IconThemeData(
-                        color: selected ? tokens.accent : tokens.muted,
-                        size: 22,
-                      ),
-                      child: page.icon,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// One labelled rail entry. Selected: the gilt highlight of the design reference, a fill
-/// washed with the accent, an accent edge and glow, the icon in accent and the label in
-/// `text` (accent on the fill is below 4.5:1 in some themes).
-class _RailEntry extends StatelessWidget {
-  const _RailEntry({
-    required this.page,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final OoPage page;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = OoTokens.of(context);
-    final iconColor = selected ? tokens.accent : tokens.muted;
-    final labelColor = selected ? tokens.text : tokens.muted;
-    final radius = BorderRadius.circular(10);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
-      child: Semantics(
-        selected: selected,
-        button: true,
-        child: DecoratedBox(
-          decoration: selected
-              ? BoxDecoration(
-                  borderRadius: radius,
-                  gradient: LinearGradient(
-                    colors: tokens.gradient(tokens.selectedFill, tokens.raised),
-                  ),
-                  border: Border.all(
-                    color: tokens.accent.withValues(alpha: 0.7),
-                  ),
-                  boxShadow: tokens.glow(tokens.accent, radius: 10),
-                )
-              : const BoxDecoration(),
-          child: Material(
-            type: MaterialType.transparency,
-            borderRadius: radius,
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: ValueKey('rail-${page.id}'),
-              onTap: onTap,
-              focusColor: tokens.accent.withValues(alpha: 0.3),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                child: Row(
-                  children: [
-                    IconTheme.merge(
-                      data: IconThemeData(color: iconColor, size: 20),
-                      child: page.icon,
-                    ),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Text(
-                        page.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: labelColor,
-                          fontWeight: selected ? FontWeight.w600 : null,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The menu drawer's heading: the app's mark and the wordmark.
-class _DrawerHeading extends StatelessWidget {
-  const _DrawerHeading();
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(24, 20, 16, 16),
-    child: Row(
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Image.asset(
-            ooAppMark,
-            width: 52,
-            height: 52,
-            filterQuality: FilterQuality.medium,
-            excludeFromSemantics: true,
-          ),
-        ),
-        const SizedBox(width: 14),
-        const Flexible(
-          child: FittedBox(fit: BoxFit.scaleDown, child: OoWordmark(size: 22)),
-        ),
-      ],
-    ),
-  );
 }
 
 /// The Outer Office app icon from the brand pack, 256 px.
