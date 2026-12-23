@@ -2462,6 +2462,21 @@ mod tests {
                           [agent.007.limits]\nstall_timeout = 5\n\
                           [agent.desk]\nhandler = \"mock-recorder\"\nclearance = \"desk\"\n";
 
+    /// Ends the Station of a test when the test ends, whether it passed or failed.
+    struct EndsStation(Arc<std::sync::atomic::AtomicBool>);
+
+    impl EndsStation {
+        fn of(state: &DaemonState) -> Self {
+            Self(state.stopping.clone())
+        }
+    }
+
+    impl Drop for EndsStation {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
     /// A Station with one queued Mission of a unique ID for Agent 007 of Operation G.
     fn station(root: &FsPath, name: &str) -> (DaemonState, String) {
         station_with(root, name, AGENTS)
@@ -3958,7 +3973,10 @@ mod tests {
      {
         use crate::directorates::m::policies::{PoliciesRecord, PolicyLayers};
         let root = tempfile::tempdir().unwrap();
-        let (mut state, mission_id) = station(root.path(), "expiry-modes");
+        // The Mission has to be there for every step: a quiet Run is stalled by the Watchdog after
+        // its `stall_timeout`, and a stalled Mission is not one a decision is delivered to.
+        let (mut state, mission_id) = patient_station(root.path(), "expiry-modes");
+        let _ends = EndsStation::of(&state);
         start_mission_by_id(&state, &mission_id).await;
         wait_for_state(&state, &mission_id, MissionState::Blocked).await;
         let status = |state: &DaemonState, id: &str| {
@@ -4068,7 +4086,64 @@ mod tests {
             Some(crate::EXPIRY_SIGNER)
         );
         assert_eq!(audited(&state, "approval.expired.re_ask"), 1);
-        state.stopping.store(true, Ordering::Release);
+    }
+
+    /// What the Station of a test does when the Watchdog stalls its Run before the test is done:
+    /// the Mission is not one a decision is delivered to, so an expired request is left as it was.
+    #[tokio::test]
+    async fn an_expired_request_of_a_stalled_mission_is_left_until_it_goes_on() {
+        use crate::directorates::m::policies::{PoliciesRecord, PolicyLayers};
+        let root = tempfile::tempdir().unwrap();
+        // Patient, so that only the back-dating below stalls the Run, however slow the machine is.
+        let (mut state, mission_id) = patient_station(root.path(), "expiry-stalled");
+        let _ends = EndsStation::of(&state);
+        start_mission_by_id(&state, &mission_id).await;
+        wait_for_state(&state, &mission_id, MissionState::Blocked).await;
+        let mut limits = state.station.limits().clone();
+        limits.approvals.enact_on_expiry_for_green_ink = true;
+        state.station = state.station.clone().into_builder().limits(limits).build();
+        state.config.use_policy(
+            PolicyLayers::fresh()
+                .unwrap()
+                .with_record(PoliciesRecord {
+                    using: "open".to_owned(),
+                    ..PoliciesRecord::default()
+                })
+                .unwrap()
+                .effective()
+                .unwrap(),
+        );
+        // The Run has been quiet for longer than its `stall_timeout`.
+        state.runs.lock().unwrap()[&mission_id]
+            .watchdog
+            .backdate(Duration::from_secs(900));
+        wait_for_state(&state, &mission_id, MissionState::Stalled).await;
+
+        let enacts = expired_with_mode(
+            &state,
+            &mission_id,
+            "mode-stalled",
+            OnExpiry::EnactRecommendation,
+        );
+        deliver_decisions(&state).await;
+        let ApprovalStatus::Decided(approval) = state
+            .intake
+            .approval("G", &enacts.id, now(&state))
+            .unwrap()
+            .expect("the request is recorded")
+        else {
+            panic!("expired");
+        };
+        assert!(!approval.enacted_on_expiry(), "{approval:?}");
+        assert_eq!(approval.decision, Decision::Expired);
+        assert!(
+            state
+                .intake
+                .audit_records()
+                .unwrap()
+                .iter()
+                .all(|record| record.action != "approval.expired.enacted")
+        );
     }
 
     #[tokio::test]
