@@ -61,7 +61,7 @@ impl StationStop {
 ///
 /// `InvalidInput` for a Station ID that is none, an empty or oversized reason or name, a control
 /// character in one, or a `length` of nothing or past `stop_longest`, naming the limit.
-pub(super) fn check_call(
+pub fn check_call(
     station: &str,
     length: Duration,
     reason: &str,

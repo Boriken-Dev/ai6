@@ -1525,7 +1525,7 @@ impl Default for StationLimits {
             gone_dark_after: Seconds::new(180),
             stop_usual: Seconds::new(15 * 60),
             stop_longest: Seconds::new(2 * 3_600),
-            stop_text_bytes: Limit::at(512),
+            stop_text_bytes: Limit::at(256),
             verifying_gone_after: TimeLimit::secs(6 * 3_600),
             verifying_report_after: TimeLimit::secs(24 * 3_600),
         }

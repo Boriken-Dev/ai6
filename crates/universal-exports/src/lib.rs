@@ -126,6 +126,7 @@ mod station_link;
 mod station_link_e2e_tests;
 #[cfg(test)]
 mod station_link_tests;
+mod station_stop;
 mod stations_pairing;
 #[cfg(test)]
 mod stations_pairing_tests;
@@ -3332,6 +3333,10 @@ impl Gateway {
                 axum::routing::delete(station_forget::forget),
             )
             .route(
+                "/v1/user/stations/{station_id}/stopped",
+                axum::routing::put(station_stop::stop).delete(station_stop::resume),
+            )
+            .route(
                 "/v1/user/stations/{station_id}/link",
                 axum::routing::delete(station_link::unlink),
             )
@@ -3660,13 +3665,14 @@ async fn stations(
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let authorizer = gateway.authorizer()?;
-    let (station_records, headquarters, dark) = tokio::task::spawn_blocking(move || {
+    let (station_records, headquarters, dark, stops) = tokio::task::spawn_blocking(move || {
         let stations = registry
             .stations(Duration::MAX)
             .map_err(|_| ApiError::internal())?;
         let headquarters = registry.headquarters().map_err(|_| ApiError::internal())?;
         let dark = registry.limits().stations.gone_dark_after.0;
-        Ok::<_, ApiError>((stations, headquarters, dark))
+        let stops = registry.station_stops().map_err(|_| ApiError::internal())?;
+        Ok::<_, ApiError>((stations, headquarters, dark, stops))
     })
     .await
     .map_err(|_| ApiError::internal())??;
@@ -3727,6 +3733,12 @@ async fn stations(
             operations.dedup();
             reads_any_station |= reads_station;
             let mut board = board_station(station, &operations, now, headquarters.as_ref(), dark);
+            // Wherever the Station is shown, so is why nobody is woken for its silence.
+            board.stopped = stops
+                .iter()
+                .find(|stop| stop.station == board.station_id)
+                .cloned()
+                .map(Into::into);
             // The report covers every Operation on the Station: it is the Station's to read.
             if !reads_station {
                 board.head_of_station = None;
@@ -3841,6 +3853,7 @@ fn board_station(
             .into_iter()
             .filter(|entry| operations.contains(&entry.operation_id))
             .collect(),
+        stopped: None,
     }
 }
 

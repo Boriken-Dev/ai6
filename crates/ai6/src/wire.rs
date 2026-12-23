@@ -385,6 +385,64 @@ pub struct BoardStation {
     /// Operations this user may read.
     #[serde(default)]
     pub queue: Vec<BoardQueueEntry>,
+    /// Set while a person or a deploy has said the Station is stopped on purpose: until when, by
+    /// whom and why. Nobody is woken for its silence until then; the mark is shown wherever the
+    /// Station is, since it hides a fault if it is forgotten.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<StationStopped>,
+}
+
+/// A Station stopped on purpose, as the board and the gateway name it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
+pub struct StationStopped {
+    /// When the mark ends by itself, as Unix seconds of the Registry's clock.
+    pub until: f64,
+    /// Why the Station is stopped.
+    pub reason: String,
+    /// Who said so.
+    pub by: String,
+    /// When it was said, as Unix seconds of the Registry's clock.
+    pub at: f64,
+}
+
+impl From<crate::directorates::registry::stops::StationStop> for StationStopped {
+    fn from(stop: crate::directorates::registry::stops::StationStop) -> Self {
+        Self {
+            until: stop.until,
+            reason: stop.reason,
+            by: stop.by,
+            at: stop.at,
+        }
+    }
+}
+
+impl StationStopped {
+    /// The one sentence every place a Station is shown says of it: "stopped on purpose until
+    /// 2026-12-24T10:00:00Z, by alice: deploy".
+    #[must_use]
+    pub fn line(&self) -> String {
+        use time::format_description::well_known::Rfc3339;
+        #[expect(clippy::cast_possible_truncation, reason = "whole seconds of a date")]
+        let until = time::OffsetDateTime::from_unix_timestamp(self.until as i64)
+            .ok()
+            .and_then(|at| at.format(&Rfc3339).ok())
+            .unwrap_or_else(|| format!("{:.0}", self.until));
+        format!(
+            "stopped on purpose until {until}, by {}: {}",
+            self.by, self.reason
+        )
+    }
+}
+
+/// `PUT /v1/user/stations/{id}/stopped`: say a Station is stopped on purpose.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
+pub struct StationStopRequest {
+    /// For how many seconds; absent takes `[registry.limits.stations] stop_usual`. A time past
+    /// `stop_longest` is refused naming that limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seconds: Option<u64>,
+    /// Why, as a person reads it later.
+    pub reason: String,
 }
 
 /// One entry of a Station's own queue.

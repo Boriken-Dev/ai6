@@ -58,6 +58,7 @@ class WireStationBoardStations {
     this.degraded = const [],
     this.repositoryNotes = const {},
     this.queue = const [],
+    this.stopped,
   });
 
   /// Daemon Station identity.
@@ -111,6 +112,9 @@ class WireStationBoardStations {
   /// The Missions waiting in the Station's own queue, to start or to be resumed, of the Operations this user may read.
   final List<WireStationBoardStationsQueue> queue;
 
+  /// Set while a person or a deploy has said the Station is stopped on purpose: until when, by whom and why. Nobody is woken for its silence until then; the mark is shown wherever the Station is, since it hides a fault if it is forgotten.
+  final WireStationBoardStationsStopped? stopped;
+
   factory WireStationBoardStations.fromJson(Map<String, dynamic> json) => WireStationBoardStations(
     stationId: json['station_id'] as String,
     handlers: json['handlers'] == null ? const [] : [for (final item0 in json['handlers'] as List<dynamic>) item0 as String],
@@ -129,6 +133,7 @@ class WireStationBoardStations {
     degraded: json['degraded'] == null ? const [] : [for (final item0 in json['degraded'] as List<dynamic>) WireStationBoardStationsDegraded.fromJson(item0 as Map<String, dynamic>)],
     repositoryNotes: json['repository_notes'] == null ? const {} : {for (final entry in (json['repository_notes'] as Map<String, dynamic>).entries) entry.key: entry.value as String},
     queue: json['queue'] == null ? const [] : [for (final item0 in json['queue'] as List<dynamic>) WireStationBoardStationsQueue.fromJson(item0 as Map<String, dynamic>)],
+    stopped: json['stopped'] == null ? null : WireStationBoardStationsStopped.fromJson(json['stopped'] as Map<String, dynamic>),
   );
 }
 
@@ -687,6 +692,35 @@ class WireStationBoardStationsDegraded {
 }
 
 typedef WireStationBoardStationsQueue = WireBoardQueueEntry;
+
+/// Set while a person or a deploy has said the Station is stopped on purpose: until when, by whom and why. Nobody is woken for its silence until then; the mark is shown wherever the Station is, since it hides a fault if it is forgotten.
+class WireStationBoardStationsStopped {
+  const WireStationBoardStationsStopped({
+    required this.until,
+    required this.reason,
+    required this.by,
+    required this.at,
+  });
+
+  /// When the mark ends by itself, as Unix seconds of the Registry's clock.
+  final double until;
+
+  /// Why the Station is stopped.
+  final String reason;
+
+  /// Who said so.
+  final String by;
+
+  /// When it was said, as Unix seconds of the Registry's clock.
+  final double at;
+
+  factory WireStationBoardStationsStopped.fromJson(Map<String, dynamic> json) => WireStationBoardStationsStopped(
+    until: (json['until'] as num).toDouble(),
+    reason: json['reason'] as String,
+    by: json['by'] as String,
+    at: (json['at'] as num).toDouble(),
+  );
+}
 
 typedef WireStationBoardGatewayDegraded = WireStationBoardStationsDegraded;
 

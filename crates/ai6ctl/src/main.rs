@@ -28,6 +28,7 @@ mod secrets;
 mod sources;
 mod stations_host;
 mod stations_pairing;
+mod stations_stop;
 mod tls;
 
 use ai6::directorates::registry::mission_issues::LinkRelation;
@@ -2167,6 +2168,29 @@ async fn run() -> Result<(), String> {
                 }
                 Some(stations_pairing::StationsCommand::Forget { station }) => {
                     stations_pairing::run_forget(&client, &server, &token, &station).await?;
+                }
+                Some(stations_pairing::StationsCommand::Stopping {
+                    which,
+                    length,
+                    reason,
+                }) => {
+                    let board = if which.all {
+                        Some(stations(&client, &server, &token).await?)
+                    } else {
+                        None
+                    };
+                    stations_stop::run_stopping(
+                        &client, &server, &token, which, length, reason, board,
+                    )
+                    .await?;
+                }
+                Some(stations_pairing::StationsCommand::Resuming { which }) => {
+                    let board = if which.all {
+                        Some(stations(&client, &server, &token).await?)
+                    } else {
+                        None
+                    };
+                    stations_stop::run_resuming(&client, &server, &token, which, board).await?;
                 }
             }
         }
