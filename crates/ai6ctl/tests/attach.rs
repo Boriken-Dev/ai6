@@ -88,6 +88,7 @@ impl ai6::Directory for People {
                 email: None,
                 groups: Vec::new(),
                 attributes: BTreeMap::new(),
+                ..Person::default()
             }),
         )
     }

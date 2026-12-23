@@ -11095,6 +11095,7 @@ mod tests {
                     email: None,
                     groups: groups.into_iter().map(str::to_owned).collect(),
                     attributes: BTreeMap::new(),
+                    ..Person::default()
                 }))
             }
         }

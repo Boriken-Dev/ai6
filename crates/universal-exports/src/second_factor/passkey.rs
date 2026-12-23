@@ -479,7 +479,7 @@ async fn registering(
 async fn put(passkeys: Arc<Passkeys>, put: AccountPut) -> Result<Option<String>, ProviderError> {
     tokio::task::spawn_blocking(move || passkeys.put(put).map(|outcome| outcome.secret))
         .await
-        .map_err(|_| coqui_access::error::internal("a passkey call did not finish"))?
+        .map_err(|_| ProviderError::internal("a passkey call did not finish"))?
 }
 
 fn view(passkeys: &Passkeys, person: &Person) -> Result<Vec<PasskeyView>, ApiError> {

@@ -930,6 +930,7 @@ async fn certificate_pins_are_managed_audited_capped_and_read_by_another_gateway
         by: "claims".to_owned(),
         value: "certificate".to_owned(),
         claims: Some(coqui_claims(&digest)),
+        ..ai6::Lookup::default()
     };
     let other = ai6::directorates::m::access::CertificateDirectory::new(
         h.table.clone(),

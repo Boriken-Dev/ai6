@@ -118,6 +118,7 @@ impl Directory for CertificateDirectory {
                     by: "name".to_owned(),
                     value: named.remove(0),
                     claims: None,
+                    ..Lookup::default()
                 });
             }
             // Two accounts name one certificate: refused, never a choice.
@@ -184,6 +185,7 @@ mod tests {
                 values,
                 ..Claims::default()
             }),
+            ..Lookup::default()
         }
     }
 
@@ -232,6 +234,7 @@ mod tests {
             by: "name".to_owned(),
             value: "bob".to_owned(),
             claims: None,
+            ..Lookup::default()
         };
         assert!(second.lookup(by_name).unwrap().is_some());
     }

@@ -42,6 +42,7 @@ impl Directory for TestDirectory {
                 email: None,
                 groups: Vec::new(),
                 attributes: BTreeMap::new(),
+                ..Person::default()
             }),
         )
     }

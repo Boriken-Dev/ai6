@@ -299,6 +299,7 @@ mod tests {
             email: None,
             groups: Vec::new(),
             attributes: std::collections::BTreeMap::new(),
+            ..Person::default()
         }
     }
 
