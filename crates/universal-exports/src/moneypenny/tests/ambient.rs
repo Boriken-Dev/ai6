@@ -151,6 +151,21 @@ async fn status(url: &str, headers: &[(&str, &str)]) -> StatusCode {
     request.send().await.unwrap().status()
 }
 
+#[test]
+fn a_proxy_provider_that_trusts_every_address_is_a_value_its_provider_refuses() {
+    for all in ["0.0.0.0/0", "::/0"] {
+        let settings = json!({"trusted": [all], "user_header": "x-remote-user"});
+        let built = plugins().authenticator("coqui_access_proxy", Some(&provided(&settings)));
+        assert!(
+            matches!(
+                built.err(),
+                Some(ai6::station::plugins::PluginBuildError::InvalidConfiguration { .. })
+            ),
+            "{all}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn behind_a_front_door_its_user_or_certificate_header_opens_a_page_and_never_v1() {
     let served = served_ambient(authenticator(

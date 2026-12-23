@@ -897,3 +897,49 @@ fn a_gateway_with_no_ai6_cfg_signs_the_host_s_own_accounts_in() {
         "the start says how people sign in: {said}"
     );
 }
+
+/// A gateway whose only way in is a provider that refuses the value its record holds (one an
+/// earlier build took) serves, and says which and why; a value the provider takes, written on the
+/// host, opens it again.
+#[cfg(unix)]
+#[test]
+fn a_gateway_whose_only_sign_in_provider_refuses_its_stored_value_serves_and_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let plugins = dir.path().join("libraries");
+    std::fs::create_dir_all(&plugins).unwrap();
+    for fragment in ["coqui_access_system_plugin", "coqui_access_proxy_plugin"] {
+        let library = built_library(fragment).expect("a dev-dependency built beside this test");
+        std::fs::copy(&library, plugins.join(library.file_name().unwrap())).unwrap();
+    }
+    let port = free_port();
+    let config = keyed_gateway(dir.path(), port, KEYS);
+    make_keys(&config);
+    let start = |trusted: &str| {
+        std::fs::write(
+            dir.path().join("unex.toml"),
+            format!(
+                "assistant = false\ndirectory = \"coqui_access_system\"\n[[authenticators]]\n\
+                 provider = \"coqui_access_proxy\"\n[authenticators.config]\n\
+                 trusted = [\"{trusted}\"]\nuser_header = \"x-remote-user\"\n"
+            ),
+        )
+        .unwrap();
+        let mut command = gateway();
+        command
+            .arg("--config")
+            .arg(&config)
+            .arg("--plugin-path")
+            .arg(&plugins);
+        listens_on(&mut command, port)
+    };
+    let left_out = "unex.authenticators[0] (coqui_access_proxy) is left out";
+    let (listening, said) = start("0.0.0.0/0");
+    assert!(listening, "{said}");
+    assert!(
+        said.contains(left_out) && said.contains("0.0.0.0/0"),
+        "{said}"
+    );
+    let (listening, said) = start("127.0.0.1");
+    assert!(listening, "{said}");
+    assert!(!said.contains(left_out), "{said}");
+}

@@ -536,8 +536,16 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
     }
     live.apply(&snapshot);
-    let access = configured_access(&settings, &snapshot, &live, &provider, &registry)
-        .map_err(|error| format!("user access configuration failed: {error}"))?;
+    let mut left_out = Vec::new();
+    let access = configured_access(
+        &settings,
+        &snapshot,
+        &live,
+        &provider,
+        &registry,
+        &mut left_out,
+    )
+    .map_err(|error| format!("user access configuration failed: {error}"))?;
     if access.is_some() && live.has_no_chief() {
         eprintln!(
             "universal-exports: access: no chief; nobody can change access; set [unex.access] chief in ai6.cfg"
@@ -615,6 +623,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     };
     gateway = gateway.station_auth(shared, proof_nonces);
     let mut degraded = degradations(&settings, &snapshot);
+    degraded.extend(left_out);
     // How this process runs, judged with its settings by the effective policy: a refusing rule
     // stops the start before anything is served.
     {
@@ -1664,6 +1673,7 @@ fn configured_access(
     live: &Arc<LiveAccess>,
     store: &Arc<dyn ConfigProvider>,
     registry: &Arc<dyn ai6::RegistryBackend>,
+    left_out: &mut Vec<ai6::Degradation>,
 ) -> Result<Option<Configured>, String> {
     let record = &snapshot.settings.unex;
     let needs_directory = user_access_configured(record) || snapshot.settings.access.is_some();
@@ -1697,7 +1707,7 @@ fn configured_access(
     )?;
     let sealer = Arc::new(factor_sealer(settings)?);
     let (people, keys, first_accounts, second) =
-        sign_in_providers(&plugins, record, &config, registry, &sealer)?;
+        sign_in_providers(&plugins, record, &config, registry, &sealer, left_out)?;
     let passkeys = passkey_provider(settings, record, registry, &sealer)?;
     let cache = access_cache(record)?;
     let directory: Arc<dyn Directory> = plugins
@@ -1746,7 +1756,7 @@ fn configured_access(
             record.proxy_lookup_by.clone(),
         )
         .proxy_secret(proxy_secret(settings)?, proxy_secret_min(settings))?,
-        (None, None) if keys.is_some() || passkeys.is_some() => {
+        (None, None) if keys.is_some() || passkeys.is_some() || !left_out.is_empty() => {
             AccessProviders::keys_only(directory, authorizer)
         }
         (None, None) => {
@@ -1771,12 +1781,15 @@ fn configured_access(
     let access = match record.page_authenticator.as_deref() {
         Some(id) => {
             let page_config = config(id, &record.page_authenticator_config)?;
-            let page_authenticator = plugins
-                .authenticator(id, page_config.as_ref())
-                .map_err(|error| format!("unex.page_authenticator: {error}"))?;
-            access
-                .page_authenticator(Arc::from(page_authenticator))
-                .page_authenticator_id(id)
+            let built = plugins.authenticator(id, page_config.as_ref());
+            match or_left_out("unex.page_authenticator", built, left_out)
+                .map_err(|error| format!("unex.page_authenticator: {error}"))?
+            {
+                Some(page_authenticator) => access
+                    .page_authenticator(Arc::from(page_authenticator))
+                    .page_authenticator_id(id),
+                None => access,
+            }
         }
         None => access,
     };
@@ -1820,8 +1833,37 @@ type SignIn = (
 type ConfigReader<'a> =
     dyn Fn(&str, &Option<ai6::ProviderConfig>) -> Result<Option<Value>, String> + 'a;
 
+/// What `built` holds, or none when the provider refuses a value the record at `place` holds: that
+/// way in stays closed, the reason is journaled and added to `left_out`, and the gateway serves
+/// without it, so a record written before a provider refused the value is still one a person can
+/// open Outer Office to change.
+///
+/// # Errors
+///
+/// Every other failure: a provider that is not loaded, or that could not do its work.
+fn or_left_out<T>(
+    place: &str,
+    built: Result<T, ai6::station::plugins::PluginBuildError>,
+    left_out: &mut Vec<ai6::Degradation>,
+) -> Result<Option<T>, String> {
+    match built {
+        Ok(built) => Ok(Some(built)),
+        Err(ai6::station::plugins::PluginBuildError::InvalidConfiguration { provider, reason }) => {
+            eprintln!("universal-exports: {place} ({provider}) is left out: {reason}");
+            left_out.push(ai6::Degradation::new(
+                "access-provider",
+                format!("{place} ({provider})"),
+                format!("left out, its provider refuses what the record holds: {reason}"),
+                vec![format!("signing in through {provider}")],
+            ));
+            Ok(None)
+        }
+        Err(error) => Err(error.to_string()),
+    }
+}
+
 /// Builds each of `record.authenticators`, its configuration checked against the provider's own
-/// schema. A provider that takes keys is the key provider, and answers only bearer keys; the
+/// schema. One whose provider refuses a value of it is left out ([`or_left_out`]). A provider that takes keys is the key provider, and answers only bearer keys; the
 /// rest answer a name and a password.
 fn sign_in_providers(
     plugins: &ai6::station::plugins::Plugins,
@@ -1829,6 +1871,7 @@ fn sign_in_providers(
     config: &ConfigReader<'_>,
     registry: &Arc<dyn ai6::RegistryBackend>,
     sealer: &Arc<universal_exports::FactorSealer>,
+    left_out: &mut Vec<ai6::Degradation>,
 ) -> Result<SignIn, String> {
     let offered = plugins.account_managers();
     let mut second = Vec::new();
@@ -1850,10 +1893,12 @@ fn sign_in_providers(
         if let Some(value) = &value {
             plugins.check_settings(id, value).map_err(at)?;
         }
-        let authenticator: Arc<dyn Authenticator> = plugins
-            .authenticator(id, value.as_ref())
-            .map(Arc::from)
-            .map_err(|error| at(error.to_string()))?;
+        let built = plugins.authenticator(id, value.as_ref());
+        let place = format!("unex.authenticators[{index}]");
+        let Some(authenticator) = or_left_out(&place, built, left_out).map_err(at)? else {
+            continue;
+        };
+        let authenticator: Arc<dyn Authenticator> = Arc::from(authenticator);
         let takes = authenticator
             .describe()
             .ok()
@@ -2714,6 +2759,30 @@ assistant_agent = \"second\"
             "named-token-of-more-than-32-bytes-for-it"
         );
         assert!(!state.path().join("station-token").exists());
+    }
+
+    #[test]
+    fn a_provider_that_refuses_a_stored_value_is_left_out_and_any_other_failure_stands() {
+        let mut left_out = Vec::new();
+        let place = "unex.authenticators[0]";
+        assert_eq!(or_left_out(place, Ok(1), &mut left_out), Ok(Some(1)));
+        assert!(left_out.is_empty());
+        let refused = ai6::station::plugins::PluginBuildError::InvalidConfiguration {
+            provider: "coqui_access_proxy".to_owned(),
+            reason: "`trusted`: `0.0.0.0/0`: every address".to_owned(),
+        };
+        assert_eq!(
+            or_left_out::<u8>(place, Err(refused), &mut left_out),
+            Ok(None)
+        );
+        assert_eq!(left_out[0].kind, "access-provider");
+        assert!(left_out[0].subject.contains(place));
+        assert!(left_out[0].reason.contains("0.0.0.0/0"));
+        let missing = ai6::station::plugins::PluginBuildError::NotFound {
+            provider: "coqui_access_proxy".to_owned(),
+        };
+        assert!(or_left_out::<u8>(place, Err(missing), &mut left_out).is_err());
+        assert_eq!(left_out.len(), 1);
     }
 
     #[test]
