@@ -123,7 +123,7 @@ class OoShortcuts extends StatelessWidget {
           focused.findAncestorWidgetOfExactType<EditableText>() != null ||
           focused.findAncestorWidgetOfExactType<TerminalView>() != null,
     ),
-    child: Focus(autofocus: true, canRequestFocus: false, child: child),
+    child: child,
   );
 }
 

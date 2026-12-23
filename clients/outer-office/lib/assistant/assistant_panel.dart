@@ -56,6 +56,23 @@ import 'turns.dart' show SourcesChecked;
 /// [route], the app page the person is on, so "this Mission" means something to her. Its menu
 /// opens her memory of the person ([onMemory]), with [pageActions] her pages, and exports the
 /// conversation. Enter sends; Shift+Enter starts a new line.
+/// One entry the host puts at the top of the panel's ⋮ menu.
+class PanelMenuEntry {
+  const PanelMenuEntry({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.shortcut,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback onTap;
+
+  /// The chord that does the same, shown beside the label.
+  final String? shortcut;
+}
+
 class AssistantPanel extends StatefulWidget {
   const AssistantPanel({
     required this.controller,
@@ -69,6 +86,7 @@ class AssistantPanel extends StatefulWidget {
     this.onClose,
     this.closeTooltip = 'Close Moneypenny',
     this.actions = const [],
+    this.menuEntries = const [],
     this.message,
     this.composerFocus,
     this.textWidth,
@@ -120,8 +138,12 @@ class AssistantPanel extends StatefulWidget {
   final VoidCallback? onClose;
   final String closeTooltip;
 
-  /// Header buttons after New conversation, such as Expand and Pop out.
+  /// Header buttons after the menu, such as Expand and Pop out.
   final List<Widget> actions;
+
+  /// What the host adds at the top of the ⋮ menu (where she sits); the menu is shown with only
+  /// these when she runs as somebody's own agent.
+  final List<PanelMenuEntry> menuEntries;
 
   /// The composer's text and focus when they outlive the panel; else the panel's own.
   final TextEditingController? message;
@@ -587,7 +609,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                       onPressed: widget.onClose,
                       icon: const Icon(Icons.arrow_back),
                     )
-                  else if (constraints.maxWidth >= 360)
+                  else if (constraints.maxWidth >= 480)
                     // The title names her; the portrait beside it is decoration.
                     ExcludeSemantics(
                       child:
@@ -630,7 +652,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                       ],
                     ),
                   ),
-                  if (widget.talkingTo == null) ...[
+                  if (widget.talkingTo == null && constraints.maxWidth >= 400)
                     IconButton(
                       tooltip: 'New conversation',
                       visualDensity: VisualDensity.compact,
@@ -639,95 +661,126 @@ class _AssistantPanelState extends State<AssistantPanel> {
                           : null,
                       icon: const Icon(Icons.add_comment_outlined),
                     ),
+                  if (widget.talkingTo == null || widget.menuEntries.isNotEmpty)
                     PopupMenuButton<void>(
                       tooltip: 'Moneypenny menu',
+                      padding: const EdgeInsets.all(4),
+                      iconSize: 20,
                       style: const ButtonStyle(
                         visualDensity: VisualDensity.compact,
+                        minimumSize: WidgetStatePropertyAll(Size(32, 32)),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                       itemBuilder: (menuContext) => [
-                        PopupMenuItem(
-                          enabled: controller.entries.isNotEmpty,
-                          onTap: () => unawaited(_export()),
-                          child: const ListTile(
-                            leading: Icon(Icons.download_outlined),
-                            title: Text('Export conversation'),
+                        for (final entry in widget.menuEntries)
+                          PopupMenuItem<void>(
+                            onTap: entry.onTap,
+                            child: ListTile(
+                              leading: Icon(entry.icon),
+                              title: Text(entry.label),
+                              trailing: entry.shortcut == null
+                                  ? null
+                                  : Text(
+                                      entry.shortcut!,
+                                      style: theme.textTheme.bodySmall,
+                                    ),
+                            ),
                           ),
-                        ),
-                        if ((widget.transcripts, controller.conversationId)
-                            case (final reads?, final conversation?))
+                        if (widget.talkingTo == null) ...[
+                          if (widget.menuEntries.isNotEmpty)
+                            const PopupMenuDivider(),
+                          if (constraints.maxWidth < 400)
+                            PopupMenuItem<void>(
+                              enabled: controller.connected,
+                              onTap: controller.startOver,
+                              child: const ListTile(
+                                leading: Icon(Icons.add_comment_outlined),
+                                title: Text('New conversation'),
+                              ),
+                            ),
                           PopupMenuItem(
-                            onTap: () => unawaited(
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => ConversationLogPage(
-                                    reads: reads,
-                                    conversation: conversation,
+                            enabled: controller.entries.isNotEmpty,
+                            onTap: () => unawaited(_export()),
+                            child: const ListTile(
+                              leading: Icon(Icons.download_outlined),
+                              title: Text('Export conversation'),
+                            ),
+                          ),
+                          if ((widget.transcripts, controller.conversationId)
+                              case (final reads?, final conversation?))
+                            PopupMenuItem(
+                              onTap: () => unawaited(
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => ConversationLogPage(
+                                      reads: reads,
+                                      conversation: conversation,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            child: const ListTile(
-                              leading: Icon(Icons.receipt_long_outlined),
-                              title: Text('Conversation log'),
-                            ),
-                          ),
-                        if (widget.transcripts case final reads?)
-                          PopupMenuItem(
-                            onTap: () => unawaited(
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      ConversationsPage(reads: reads),
-                                ),
+                              child: const ListTile(
+                                leading: Icon(Icons.receipt_long_outlined),
+                                title: Text('Conversation log'),
                               ),
                             ),
-                            child: const ListTile(
-                              leading: Icon(Icons.forum_outlined),
-                              title: Text('Logged conversations'),
-                            ),
-                          ),
-                        if (widget.onMemory case final onMemory?)
-                          PopupMenuItem(
-                            onTap: onMemory,
-                            child: const ListTile(
-                              leading: Icon(Icons.psychology_outlined),
-                              title: Text('Her memory of you'),
-                            ),
-                          ),
-                        if (widget.pageActions case final actions?)
-                          PopupMenuItem(
-                            onTap: () => unawaited(
-                              Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) =>
-                                      HerPagesPage(actions: actions),
+                          if (widget.transcripts case final reads?)
+                            PopupMenuItem(
+                              onTap: () => unawaited(
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        ConversationsPage(reads: reads),
+                                  ),
                                 ),
                               ),
+                              child: const ListTile(
+                                leading: Icon(Icons.forum_outlined),
+                                title: Text('Logged conversations'),
+                              ),
                             ),
-                            child: const ListTile(
-                              leading: Icon(Icons.web_outlined),
-                              title: Text('Her pages'),
+                          if (widget.onMemory case final onMemory?)
+                            PopupMenuItem(
+                              onTap: onMemory,
+                              child: const ListTile(
+                                leading: Icon(Icons.psychology_outlined),
+                                title: Text('Her memory of you'),
+                              ),
                             ),
-                          ),
-                        if (widget.onOwnAgent case final onOwnAgent?)
-                          PopupMenuItem<void>(
-                            onTap: onOwnAgent,
-                            child: const ListTile(
-                              leading: Icon(Icons.hub_outlined),
-                              title: Text('Your agents'),
+                          if (widget.pageActions case final actions?)
+                            PopupMenuItem(
+                              onTap: () => unawaited(
+                                Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        HerPagesPage(actions: actions),
+                                  ),
+                                ),
+                              ),
+                              child: const ListTile(
+                                leading: Icon(Icons.web_outlined),
+                                title: Text('Her pages'),
+                              ),
                             ),
-                          ),
-                        if (widget.onFollowAtOnce case final onFollow?)
-                          CheckedPopupMenuItem(
-                            checked: widget.followAtOnce,
-                            onTap: () => onFollow(!widget.followAtOnce),
-                            child: const Text(
-                              "Open Moneypenny's links at once",
+                          if (widget.onOwnAgent case final onOwnAgent?)
+                            PopupMenuItem<void>(
+                              onTap: onOwnAgent,
+                              child: const ListTile(
+                                leading: Icon(Icons.hub_outlined),
+                                title: Text('Your agents'),
+                              ),
                             ),
-                          ),
+                          if (widget.onFollowAtOnce case final onFollow?)
+                            CheckedPopupMenuItem(
+                              checked: widget.followAtOnce,
+                              onTap: () => onFollow(!widget.followAtOnce),
+                              child: const Text(
+                                "Open Moneypenny's links at once",
+                              ),
+                            ),
+                        ],
                       ],
                     ),
-                  ],
                   ...widget.actions,
                 ],
               ),

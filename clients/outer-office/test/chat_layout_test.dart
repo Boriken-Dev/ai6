@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
 import 'package:flutter_test/flutter_test.dart';
@@ -81,6 +82,7 @@ Finder get _sheetBarrier => find.descendant(
 );
 
 void main() {
+  headerTests();
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
   testWidgets('docked is beside the board when wide, a modal sheet when medium '
@@ -644,5 +646,89 @@ void main() {
     expect(window.closed, isTrue);
     expect(chat.layout, ChatLayout.docked);
     expect(opened, hasLength(2));
+  });
+}
+
+void headerTests() {
+  Finder name() => find.descendant(
+    of: find.byType(ChatPanel),
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is RichText &&
+          widget.text.toPlainText().toLowerCase() == 'moneypenny',
+    ),
+  );
+
+  void expectWhole(WidgetTester tester, String where) {
+    final paragraph = tester.renderObject<RenderParagraph>(name());
+    expect(paragraph.didExceedMaxLines, isFalse, reason: 'her name, $where');
+  }
+
+  for (final width in [360.0, 400.0, 480.0]) {
+    testWidgets(
+      'her name is whole at $width px, beside the page and floating',
+      (tester) async {
+        await atSize(tester, const Size(1400, 900));
+        final channel = FakeChannel();
+        final board = signedIn(channel);
+        addTearDown(board.dispose);
+        final chat = await signIn(tester, board, channel);
+        chat.resize(width);
+        chat.open(focus: false);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(find.byType(ChatPanel)).width, width);
+        expectWhole(tester, 'beside the page at $width px');
+        chat.toggleFloating();
+        chat.setFloat(ChatFloat(width: width, height: 600), save: false);
+        await tester.pumpAndSettle();
+        expect(chat.layout, ChatLayout.floating);
+        expect(tester.getSize(find.byType(ChatPanel)).width, width);
+        expectWhole(tester, 'floating at $width px');
+      },
+    );
+  }
+
+  testWidgets('docking and floating are the first entries of her menu, with '
+      'the other entries below a divider; New conversation joins them below '
+      '400 px', (tester) async {
+    await atSize(tester, const Size(1400, 900));
+    final channel = FakeChannel();
+    final board = signedIn(channel);
+    addTearDown(board.dispose);
+    final chat = await signIn(tester, board, channel);
+    chat.resize(360);
+    chat.open(focus: false);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Dock on the left'), findsNothing);
+    expect(find.byTooltip('New conversation'), findsNothing);
+    await tester.tap(find.byTooltip('Moneypenny menu'));
+    await tester.pumpAndSettle();
+    final dock = tester.getTopLeft(find.text('Dock on the left')).dy;
+    final float = tester.getTopLeft(find.text('Float over the page')).dy;
+    final export = tester.getTopLeft(find.text('Export conversation')).dy;
+    expect(dock, lessThan(float));
+    expect(float, lessThan(export));
+    expect(find.byType(PopupMenuDivider), findsOneWidget);
+    expect(find.text('New conversation'), findsOneWidget);
+    await tester.tap(find.text('Dock on the left'));
+    await tester.pumpAndSettle();
+    expect(chat.side, ChatSide.left);
+    await tester.tap(find.byTooltip('Moneypenny menu'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Float over the page'));
+    await tester.pumpAndSettle();
+    expect(chat.layout, ChatLayout.floating);
+    chat.resize(480);
+    chat.setFloat(const ChatFloat(width: 480, height: 600), save: false);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('New conversation'), findsOneWidget);
+    await tester.tap(find.byTooltip('Moneypenny menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Back beside the page'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(chat.layout, ChatLayout.docked, reason: 'Tab and Enter reach it');
   });
 }

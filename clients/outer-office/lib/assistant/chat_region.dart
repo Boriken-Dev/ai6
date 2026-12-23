@@ -250,6 +250,7 @@ class ChatPanel extends StatelessWidget {
                 : null,
             closeTooltip: withShortcut('Close Moneypenny', ChatShortcut.toggle),
             actions: _actions(),
+            menuEntries: _menuEntries(),
             message: chat.message,
             composerFocus: chat.composer,
             label: chat.label,
@@ -333,11 +334,46 @@ class ChatPanel extends StatelessWidget {
     );
   }
 
+  /// Where she sits, at the top of the panel's menu.
+  List<PanelMenuEntry> _menuEntries() {
+    if (inWindow ||
+        placement == ChatPlacement.fullScreen ||
+        placement == ChatPlacement.hidden) {
+      return const [];
+    }
+    final left = chat.side == ChatSide.left;
+    return [
+      if (placement == ChatPlacement.side)
+        PanelMenuEntry(
+          label: left ? 'Dock on the right' : 'Dock on the left',
+          icon: left
+              ? Icons.align_horizontal_right
+              : Icons.align_horizontal_left,
+          onTap: () => chat.dock(to: left ? ChatSide.right : ChatSide.left),
+        ),
+      if (placement == ChatPlacement.floating)
+        PanelMenuEntry(
+          label: 'Back beside the page',
+          icon: Icons.dock,
+          onTap: chat.dock,
+        )
+      else
+        PanelMenuEntry(
+          label: 'Float over the page',
+          icon: Icons.filter_none,
+          onTap: chat.toggleFloating,
+        ),
+    ];
+  }
+
   List<Widget> _actions() {
     IconButton button(String tooltip, IconData icon, VoidCallback onPressed) =>
         IconButton(
           tooltip: tooltip,
           visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.all(4),
+          constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+          iconSize: 20,
           onPressed: onPressed,
           icon: Icon(icon),
         );
@@ -361,23 +397,6 @@ class ChatPanel extends StatelessWidget {
             Icons.open_in_full,
             chat.toggleExpanded,
           ),
-        if (placement == ChatPlacement.side)
-          button(
-            chat.side == ChatSide.left
-                ? 'Dock on the right'
-                : 'Dock on the left',
-            chat.side == ChatSide.left
-                ? Icons.align_horizontal_right
-                : Icons.align_horizontal_left,
-            () => chat.dock(
-              to: chat.side == ChatSide.left ? ChatSide.right : ChatSide.left,
-            ),
-          ),
-        if (placement == ChatPlacement.floating)
-          button('Back beside the page', Icons.dock, chat.dock)
-        else if (placement == ChatPlacement.side ||
-            placement == ChatPlacement.centre)
-          button('Float over the page', Icons.filter_none, chat.toggleFloating),
         if (chat.canPopOut)
           button(
             withShortcut('Pop out', ChatShortcut.popOut),
