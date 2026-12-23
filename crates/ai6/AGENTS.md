@@ -2347,7 +2347,7 @@ pub trait StationStore;      // check-ins, Station settings, Headquarters electi
 pub trait AccessTokenStore;  // Universal Exports access tokens (store.rs)
 pub trait FactorStore;       // sign-in factor documents by family and key: factor_documents(family), factor_update_timed(family, key, edit(held, registry_now)) (as factor_update, with the Registry's clock: the database's on SQL), factor_update(family,
                              //   key, edit) (one atomic change from what is held: Keep, Put(text), Remove), factor_retain(family,
-                             //   keep) (factors.rs; SQL: ai6_factors). Pending sign-ins and one-time code accounts
+                             //   keep), factor_mutate(family, edit(all documents) -> [(key, FactorChange)]) (several documents changed from every one held, in one transaction on SQL and under the lock on the files; nothing written when edit refuses or a key or size is not allowed) (factors.rs; SQL: ai6_factors). Waiting sign-ins (family `flow`) and one-time code accounts
 pub trait PinStore: FactorStore; // certificate pins and explicit map entries per account (pins.rs), kept as `pins` factor
                              //   documents keyed by account name: account_pins(account), all_pins(), change_pins(account, &PinChange
                              //   {add, remove, match_add, match_remove}, max) (one atomic change, removals first; QuotaExceeded past

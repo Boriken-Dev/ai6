@@ -461,29 +461,49 @@ When the policy offers a second step after the first, `POST /v1/auth/login` answ
 { "pending": "…", "methods": ["totp", "recovery_code"], "expires_in": 300 }
 ```
 
-The sign-in waits in the Registry, kept by a digest of `pending`. `pending` is a bearer secret:
-whoever holds it holds the sign-in's place, so it is long and random, lasts `pending_seconds`, and
-only the kind of client that began the sign-in (a browser, or not) continues it; it is no
-binding to one machine. The
+The sign-in waits in the Registry as a document of the `flow` family, kept by a digest of `pending`
+and held by the shared flow (`coqui_access_kit::flow`), for a browser (`sign_in/browser`) or for a
+program (`sign_in/program`). `pending` is a bearer secret:
+whoever holds it holds the sign-in's place, so it is long and random, lasts `pending_seconds`
+(whole seconds, at least 1), and only the kind of client that began the sign-in (a browser, or
+not) continues it; it is no binding to one machine. What the first request asked for
+(`ttl_seconds`, `session_cookie`) waits with it. A person holds at most 8 waiting sign-ins; the
+oldest goes when a ninth begins. The
 next step is `POST /v1/auth/login` with `{ "pending", "method", "secret" }` (`totp`,
 `recovery_code`, or `proxy` with the proxy's headers); it answers `201` with the token, `202` when
 a further step is offered, `403` when the method is not offered after the steps already passed,
 and `401` for a wrong code, the wrong person, or a sign-in that has ended. `GET /v1/auth/methods`
-with the header `X-AI6-Pending` says what is offered next (`{"step": "next", "methods": [...]}`).
-A sign-in completed this way records every step it passed, and is decided again by all of them
+with the header `X-AI6-Pending` says what is offered next (`{"step": "next", "methods": [...]}`),
+and answers `401` for a sign-in that is gone or whose tries are used up. A sign-in completed this
+way records every step it passed, and is decided again by all of them
 when it renews or resumes. Only a browser continues what a browser began.
 
+**A refusal of a sign-in carries a `reason`** beside its status and text, as a JSON body
+`{"error": "…", "reason": "…"}`: `failed` (a wrong password, a wrong code, an unknown name and
+somebody else's credential alike, so the answer never says which name exists), `ended` (the
+waiting sign-in is gone: begin again; said only to a request that names a token), `not_offered`
+(the method is not offered from here), `too_many_attempts` (`429`) and `unavailable` (`503`: try
+again, the step is kept). They are the words of `coqui_access_signin::Refusal`; a gateway of an
+earlier build answers without one, and the page then reads the status.
+
+Two right steps arriving at two gateways at the same moment complete the sign-in once: the first
+to settle receives it, the other is told it ended, or, when its step arrived while the other was
+deciding, decides again from both steps. A directory or policy that cannot answer is "try again",
+and keeps the sign-in waiting; a Registry that fails while a sign-in completes is "begin again".
+
 Every try at a next step is counted three ways: against the address and the account in the login
-limits (`429` past them), against the pending sign-in's own cap, and by the provider's delay after
+limits (`429` past them), against the waiting sign-in's own tries, and by the provider's delay after
 wrong codes. **The login limits are counted in each gateway's memory and, for the gateways of one
 Registry, in the Registry too ([Login limits](#login-limits)),** so a person's wrong codes are bounded
-site-wide by the same count, by the pending sign-in's try cap (`pending_tries`, in the Registry, so
+site-wide by the same count, by the waiting sign-in's tries (`pending_tries`, in the Registry, so
 every gateway shares it) and by the provider's lockout (also in the Registry). A request that
-names a pending sign-in is counted against its address before the Registry is read, whether or
-not the sign-in exists, and a read of a pending sign-in writes nothing. The `[login]` table of the
-`unex` record holds `pending_seconds` (how long a sign-in waits, default 300), `pending_tries`
-(default 5) and `enrol_fresh_seconds` (below); past the cap the sign-in ends and the person starts
-again. A sign-in is taken by one request, so a code is never spent twice.
+names a waiting sign-in is counted against its address before the Registry is read, whether or
+not the sign-in exists, and a read of a waiting sign-in writes nothing. A try the login guard held
+off is checked by nobody and is not counted against the sign-in; one no provider could judge is
+given back. The `[login]` table of the
+`unex` record holds `pending_seconds` (how long a sign-in waits, default 300, never 0), `pending_tries`
+(default 5, never 0) and `enrol_fresh_seconds` (below); past the tries the sign-in is gone and the
+person starts again. A sign-in is taken by one request, so a code is never spent twice.
 
 ### Setting up a factor
 
