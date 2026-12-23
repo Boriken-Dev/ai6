@@ -79,7 +79,7 @@ async fn post(
     client: &Client,
     server: &Url,
     body: &LoginRequest,
-) -> Result<(StatusCode, Vec<u8>), String> {
+) -> Result<(StatusCode, Vec<u8>, Option<u64>), String> {
     let mut url = server.clone();
     url.set_path("/v1/auth/login");
     let response = client
@@ -89,15 +89,19 @@ async fn post(
         .await
         .map_err(|error| crate::contact_failure(&error))?;
     let status = response.status();
+    let wait = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok()?.parse().ok());
     let body = response
         .bytes()
         .await
         .map(|bytes| bytes.to_vec())
         .unwrap_or_default();
-    Ok((status, body))
+    Ok((status, body, wait))
 }
 
-fn refused(status: StatusCode, body: &[u8]) -> String {
+fn refused(status: StatusCode, body: &[u8], wait: Option<u64>) -> String {
     #[derive(Deserialize)]
     struct Refusal {
         error: Option<String>,
@@ -106,7 +110,9 @@ fn refused(status: StatusCode, body: &[u8]) -> String {
         .ok()
         .and_then(|refusal| refusal.error)
         .map_or_else(String::new, |reason| format!(": {}", plain(&reason)));
-    format!("Universal Exports returned HTTP {status}{reason}")
+    // How long a person held off waits; the gateway says it only then.
+    let wait = wait.map_or_else(String::new, |seconds| format!(" (in {seconds} seconds)"));
+    format!("Universal Exports returned HTTP {status}{reason}{wait}")
 }
 
 pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Result<(), String> {
@@ -120,7 +126,7 @@ pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Res
         (None, Ok(secret)) if !secret.is_empty() => secret,
         _ => read_line("Password: ")?,
     };
-    let (mut status, mut body) = post(
+    let (mut status, mut body, mut wait) = post(
         client,
         server,
         &LoginRequest {
@@ -158,7 +164,7 @@ pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Res
                 "Code: "
             })?,
         };
-        (status, body) = post(
+        (status, body, wait) = post(
             client,
             server,
             &LoginRequest {
@@ -171,7 +177,7 @@ pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Res
         .await?;
     }
     if status != StatusCode::CREATED {
-        return Err(refused(status, &body));
+        return Err(refused(status, &body, wait));
     }
     let issued: IssuedAccessToken =
         serde_json::from_slice(&body).map_err(|_| "the gateway issued no token")?;
@@ -256,4 +262,22 @@ pub(crate) async fn run(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_person_held_off_is_told_how_long() {
+        let body =
+            br#"{"error":"too many login attempts; try again later","reason":"too_many_attempts"}"#;
+        let said = refused(StatusCode::TOO_MANY_REQUESTS, body, Some(900));
+        assert!(
+            said.ends_with("too many login attempts; try again later (in 900 seconds)"),
+            "{said}"
+        );
+        let said = refused(StatusCode::UNAUTHORIZED, b"", None);
+        assert!(said.ends_with("401 Unauthorized"), "{said}");
+    }
 }
