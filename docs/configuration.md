@@ -73,9 +73,9 @@ read before any provider library loads, and before the configuration provider th
 file.
 
 A file is the strongest form. A variable is inherited by every process the reader starts, and an
-inline value is copied and committed with the file, so both are **weakenings**: printed at start,
-and sent at check-in as `bootstrap_weakened`, as is a limit looser than its default
-([Limits](#limits)). They are allowed. A secret's value never appears in a message, a log or
+inline value is copied and committed with the file, so both are outside the shipped `default` policy
+(its `bootstrap` rules): `ai6 config check` lists them, and so does the Station's check-in, as findings
+of its `settings`, as it does a limit above its default ([Limits](#limits)). They are allowed. A secret's value never appears in a message, a log or
 `Debug` output.
 
 ### What it holds
@@ -225,7 +225,7 @@ it is saved, because the provider could no longer read them.
 It is edited like the other families: Outer Office's Roster page (Registry limits), `ai6ctl edit
 registry settings` or `ai6ctl set registry settings limits.runs.records=50000`, and the gateway's
 `/v1/user/roster/registry` routes, under `config.read` and `config.manage` on `config:registry`. A
-write is audited with the revision it made. A limit looser than its default is logged when it is
+write is audited with the revision it made. A limit above its default is reported against the policy in force (the `registry` section of [Policies](#policies-the-policies-record)) when it is
 applied. An `ai6.cfg` that still holds `[registry.limits]` or the `[provider]` keys `loadout_bytes`,
 `loadout_value_chars`, `access_policy_bytes` or `replace_retry` is refused at start, naming this
 record.
@@ -234,21 +234,21 @@ The tables on this page are generated from the settings' own declarations, so th
 disagree with them; `ai6 config schema record.registry` prints the same as JSON Schema. A count or
 size is a whole number; `null`, or the string `"none"` in TOML, which has no
 null, takes the bound away. A number of seconds may be fractional. Only nonsense is refused:
-a negative number, or a word other than `none`. A value looser than its default (larger, or
-no bound) is a weakening, logged when the record is applied:
-`registry.limits.runs.records none is looser than the default 100000`.
+a negative number, or a word other than `none`. A value above its default (larger, or
+no bound) is reported when the record is applied, as a finding of the policy in force:
+`outside policy "default": registry limits.runs.records is ...; "default" expects at_least 100000 (Run records: ...)`.
 
 A document that sets the record (`ai6ctl apply -f limits.toml`), with only the keys it changes:
 
 ```toml
 [registry.provider]
-loadout_bytes = 2097152               # a larger loadout document; logged as a weakening
+loadout_bytes = 2097152               # a larger loadout document; reported against the policy
 
 [registry.limits.runs]
 records = 50000
 
 [registry.limits.audit]
-records = "none"                      # keep every audit record; logged as a weakening
+records = "none"                      # keep every audit record; reported against the policy
 ```
 
 What stays in `ai6.cfg` is how to reach the Registry: `[registry] location`, `password`,
@@ -297,13 +297,17 @@ like a shipped one replaces it; one that derives from its own name derives from 
 `use` or `from` that names no policy, a loop of `from`, a section that names nothing, and a rule its
 section's keys cannot hold are refused when the record is written.
 
-The sections judged so far are the `station`, `unex`, `registry`, `roster`, `cables`, `tls`,
-`assistant`, `compartment` and `review` records, and `facts`: what AI6 computes from several
+A rule is written at a section: a record family (`station`, `unex`, `registry`, `roster`, `cables`,
+`assistant`, `compartment`, `review`, `tls`, `operation`, `pool` and `theater`), one record of it
+(`operation:G`) or one Station's copy (`operation:G@alpha`), a provider's own settings
+(`provider:agent/acp`, `provider:agent/claude`, `provider:agent/codex`,
+`provider:agent/antigravity`), the bootstrap files (`bootstrap`, `unex_bootstrap`), the plugin scan
+(`plugin_scan`), Outer Office's settings (`oo`) or `facts`: what AI6 computes from several
 settings, or from a setting and the machine (the secrets a Station reads from outside its secrets
 directory, the Operations whose Missions reach the web, whether Moneypenny's allowance runs her on an
 elevated Station). A fact that is a list is judged with `items_equal`; `default` expects none.
-`default` holds the rules the lists of settings outside their defaults were made from. The other
-families follow. A fact only a moment knows is judged when it comes: `facts.address.has_login`,
+`default` holds the rules the lists of settings outside their defaults were made from.
+A fact only a moment knows is judged when it comes: `facts.address.has_login`,
 `facts.peer.*` and `facts.charge.keeper_clearance` (refused by `default`), and `facts.runner.other_build`
 ([a runner of another build](theaters.md#the-field-runner), reported by `default`) and
 `facts.route.ambient_login` ([a route with no account](agents.md#routes) that runs on the login its

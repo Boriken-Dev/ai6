@@ -297,7 +297,7 @@ pub fn is_review_reason(reason: &str) -> bool;
     pub rounds: u32 /* 1 */, pub redo_limit: u32 /* 1 */, pub on_no_agreement: OnNoAgreement,
     pub arbiter: Option<ArbiterSeat> /* set exactly when on_no_agreement is arbiter */, pub max_turns: Option<u64>,
     pub max_tokens: Option<u64>, pub reviewer_timeout_secs: u64 /* 3600; 0 no limit */ }
-                  // new, validate -> Result<(), String>, weakenings, at_least_as_strict_as
+                  // new, validate -> Result<(), String>, at_least_as_strict_as
 pub fn policies_from_records(records) -> Result<BTreeMap<String, ReviewPolicy>, String>;
 #[non_exhaustive] pub enum BriefAuthority { Person, ZeroZero(String), Outside }
 #[non_exhaustive] pub struct BriefNaming { pub choice: ReviewChoice, pub authority: BriefAuthority } // new
@@ -399,10 +399,10 @@ no policy authority. The `compartment` family is global and applies live.
     pub limits: CompartmentLimits }
 impl Compartment { pub fn new(id) -> Self; /* description, actions, cover, read_in,
     min_clearance, limits */ pub fn validate(&self) -> Result<(), RosterError>;
-    pub fn weakenings(&self) -> Vec<String>; pub fn to_definition(&self) -> StoredRecord;
+    pub fn to_definition(&self) -> StoredRecord;
     pub fn from_definition(id, &StoredRecord) -> Result<Self, RosterError>; }
 pub struct CompartmentSettings { pub description, pub actions, pub limits, .. } // the form: from_record(&StoredRecord), apply(id, base)
-pub struct Compartments;   // of(iter), from_records(iter), get, iter, is_empty, weakenings,
+pub struct Compartments;   // of(iter), from_records(iter), get, iter, is_empty,
                            // compile(&Roster) -> Result<CompiledCompartments, RosterError>
 pub struct CompiledCompartments; // Default grants nothing
 impl CompiledCompartments {
@@ -507,7 +507,7 @@ person, `prompt_bytes` 16 KiB, `frame_slack` 4 KiB, `socket_bytes` 1 MiB, `hello
 `OverlayLimits` (`[overlays]`: `manifest_bytes` 1 MiB, `manifest_depth` 64, `files` 4096,
 `bytes` 64 MiB, `file_bytes` 16 MiB, `unpinned` false, `context_bytes` 24 KiB, `fetch_timeout` 300 s,
 `deps_timeout` 600 s, `output_bytes` 1 MiB, `dotagents_pyz` and `dotagents_pin` none) has `tree() ->
-TreeLimits`, `manifest() -> ReadLimits` and `weakenings()` (looser limits, and `unpinned = true`).
+TreeLimits`, `manifest() -> ReadLimits` (a looser limit, and `unpinned = true`, are judged by the `plugin_scan` and `station` policy sections).
 
 A Station hands `&StationLimits` (or one table) to whatever does the work; there is no
 global. Free functions that bounded with a constant take the table or the value:
@@ -920,7 +920,6 @@ impl RosterSettings {   // Default: the defaults above
     #[must_use] pub fn max_operation_depth(self, depth: Limit) -> Self;
     #[must_use] pub fn reports(self, reports: ReportSettings) -> Self;
     pub fn validate(&self) -> Result<(), RosterError>;
-    pub fn weakenings(&self) -> Vec<String>;  // "roster.max_operation_depth none is looser than the default 64"
 }
 pub const DEFAULT_MAX_OPERATION_DEPTH: usize = 64;
 pub fn config_dir() -> Result<PathBuf, RosterError>;
@@ -969,7 +968,7 @@ pub struct AssistantPageLimits { pub max_file_bytes, max_page_bytes, max_page_fi
     max_person_bytes, max_total_bytes, inline_bytes, title_chars, max_feeds, feed_reads_per_minute,
     staged_uploads, handoffs: Limit, pub default_ttl, open_ttl, handoff_ttl, live_refresh, upload_wait, stage_ttl, sweep_every: Seconds,
     pub scripts, feeds, frame, sharing: bool, pub network: PageNetwork }   // [assistant.pages]; network
-    // is own by default; validate() refuses a zero; weakenings() reports only network = open (a quota moves either way)
+    // is own by default; validate() refuses a zero; the policy section `assistant` judges network (a quota moves either way)
 #[non_exhaustive] pub enum PageNetwork { Open, Own, None }   // lowercase; default Own; tighter(other)
 impl AssistantSettings { pub fn pages(&self) -> &AssistantPageLimits;
                          pub fn pages(self, pages: AssistantPageLimits) -> Self; }
@@ -979,7 +978,7 @@ pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_tim
     card_input_bytes, page_tokens, idle_misses, stream_queue, tool_cards_per_turn, commands: Limit,
     pub recheck, send_wait: Seconds }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 600 s, 5 s, 5 s, 60 s, 900 s, 300 s;
     // 4, 1 MiB, 64, 2, 32 (256 in all), 4, 2, 120, 2048, 4, 3, 256, 1024, 256; recheck 1 s, send_wait 30 s; validate() refuses a zero (card_input_bytes may be 0);
-    // weakenings() reports every raised bound but idle_ping and refusal_window (pace)
+    // each raised bound is judged by the policy in force (the `assistant` section), as `idle_ping` and `refusal_window`, which pace, are not
 impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
                          pub fn own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }
 pub struct AssistantExternalLimits { pub session_token_ttl: Seconds, pub session_tokens: Limit,
@@ -993,8 +992,8 @@ impl AssistantSettings { pub fn external(&self) -> &AssistantExternalLimits;
 // entry of an upload; page_call_digest(path) -> String matches an upload to its publish_page call;
 // ASSISTANT_PUBLISH_PAGE_TOOL = "publish_page".
 // each: validate() -> Result<(), String> refuses only what cannot work ("assistant.<table>.<key>:
-// at least 1"); weakenings() -> Vec<String>, one line per bound looser than its default
-// (bounds::looser; pace keys left out)
+// at least 1"); the policy in force judges each bound against its default
+// (`policies`; pace keys have no rule)
 impl AssistantSettings {
     pub fn new() -> Self;   // keeps nothing, python3 in the sandbox, no host, no skill, refuses elevated Stations
     pub fn views(&self) -> &AssistantViewLimits;
@@ -1026,7 +1025,6 @@ impl AssistantSettings {
     /// allow_elevated, each write = true, network = "open", unsandboxed_scripts = true,
     /// skills_allow_tools, then each looser bound of
     /// limits, desk and gateway
-    pub fn weakenings(&self) -> Vec<String>;
     /// What replacing `current` loosens or redirects: weakenings `current` lacks, interpreters,
     /// hosts or a looser network, a changed personal/shared/org repository, a skill added or
     /// with another path or pin, a group or person table removed or a key it set changed
@@ -1138,7 +1136,7 @@ without one is a root. Every roster source (`load`, `from_parts`, `builder`, eac
 `ConfigProvider`) refuses a `parent` that is not registered and a cycle (the message names
 the chain, `A -> C -> B -> A`), whatever the settings, and a tree deeper than
 `RosterSettings::max_operation_depth`; so a provider refuses removing an Operation that still
-has children. The Station logs `RosterSettings::weakenings` at start and on reload.
+has children. The Station judges the roster's settings against the policy in force at start and on reload.
 
 A definition (files, a `ConfigProvider`) is layered over its ancestors' before it is read:
 as JSON tables, root first and the Operation last, tables merging key by key at any depth
@@ -1196,7 +1194,6 @@ pub const PROJECT_FILES: [&str; 5];            // ".mcp.json", ".agents/hooks.js
 impl HarnessPolicy {
     pub fn pinned(pin: PeerId) -> Self;  pub fn with(project_settings: ProjectSettings) -> Self;
     pub fn validate(&self) -> Result<(), String>;    // pinned needs a pin
-    pub fn weakenings(&self) -> Vec<String>;         // load; a SHA-1 pin
     pub fn decide(&self, root: &Path, limits: &HarnessLimits) -> ProjectDecision; // reads the manifest under pinned (blocking)
 }
 #[non_exhaustive] pub struct ProjectDecision { pub load: bool, pub mcp: bool,
@@ -1427,7 +1424,6 @@ impl Located<Bootstrap> {
     pub fn identity_dir(&self) -> Result<PathBuf, BootstrapError>;       // [station.identity] dir, else state_dir
     pub fn secrets_dir(&self) -> Result<PathBuf, BootstrapError>;        // [station.secrets] dir, else secrets/ beside the file
     pub fn listen(&self) -> SocketAddr;                                  // [station] listen
-    pub fn weakenings(&self) -> Vec<String>;                             // each Env or Inline secret, a set [unex] ca_file
     // The gateway's own:
     pub fn unex_state_dir(&self) -> Result<PathBuf, BootstrapError>;     // [unex] state_dir, else platform_state_dir()
     pub fn unex_registry_location(&self) -> Result<String, BootstrapError>; // as registry_location, in unex_state_dir
@@ -1440,7 +1436,6 @@ impl Located<Bootstrap> {
     pub fn browser_link_identity(&self) -> Result<GatewayKey, BootstrapError>;   // [unex] browser_link_identity, else the file browser-link-identity in unex_state_dir()
     pub fn pages_key(&self) -> Result<GatewayKey, BootstrapError>;   // [unex] pages_key (32 bytes as base64 text), else the raw file PAGES_KEY_FILE (".key") in pages_dir()
     pub fn relay_key(&self) -> Result<PathBuf, BootstrapError>;   // [unex] relay_key (every gateway sharing a Registry holds the same key), else relay-key in unex_state_dir()
-    pub fn unex_weakenings(&self) -> Vec<String>;
 }
 pub struct SearchPath { pub explicit: Option<PathBuf>, pub variable: Option<(String, PathBuf)>, pub candidates: Vec<PathBuf> }
 impl SearchPath { pub fn new(name: &str, variable: &str, explicit: Option<&Path>) -> Self;
@@ -1483,8 +1478,8 @@ pub fn tls::system_roots() -> ureq::tls::TlsConfig;                        // fe
 
 `StationConfig::state_dir`, `protected_path` (a directory an assistant's
 interpreters may never read; the state and secrets directories always are, sent as
-`AssistantMode::station_paths`) and `bootstrap_weakenings` (sent at check-in as
-`bootstrap_weakened`), `bootstrap_refusals` (the `Degradation`s of `Located::refused`, sent as
+`AssistantMode::station_paths`) and the bootstrap findings (sent at check-in in `settings.findings`, section `bootstrap`),
+`bootstrap_refusals` (the `Degradation`s of `Located::refused`, sent as
 `degraded`), and `ServeConfig::secrets_dir`, carry the file into a Station.
 
 ## Configuration providers (`ai6::directorates::m::config`)
@@ -1515,7 +1510,6 @@ pub struct Settings {
 #[non_exhaustive] #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
 pub struct ConfigLimits { pub loadout_bytes: Limit, pub loadout_value_chars: Limit, pub access_policy_bytes: Limit,
     pub replace_retry: TimeLimit }
-impl ConfigLimits { pub fn weakenings(&self) -> Vec<String>; }   // "registry.provider.KEY VALUE is looser than the default D"
 // The `cache` record (ConfigRecord::Cache: a singleton, the whole `cache` file, a Station's own record over the
 // global one, applies live, `config:cache`; table `ai6_config_cache`): the prompt cache lifetime a Run of each
 // kind asks for, `directorates::m::cache`. `Settings::cache`; a running Station reads it at each launch.
@@ -1539,7 +1533,6 @@ impl CacheRecord {   // CacheLifetime is coqui_acp_api's, re-exported at the cra
 #[non_exhaustive] #[derive(Clone, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
 pub struct RegistryRecord { pub limits: RegistryLimits, pub provider: ConfigLimits }
 impl RegistryRecord {
-    pub fn weakenings(&self) -> Vec<String>;
     pub fn apply_to(&self, registry: &dyn Limited);   // set_limits(self.limits.clone())
 }
 impl Settings {
@@ -1560,7 +1553,6 @@ pub struct StationRuntime { max_concurrent_missions, stall_timeout, loop_timeout
     providers: BTreeMap<String, ChosenSettings> }   // [providers.<id>], each a table
 impl StationRuntime { pub fn validate(&self) -> Result<(), String>;   // includes StationLimits::validate
     pub fn limits(&self) -> StationLimits;                             // the tables and providers
-    pub fn weakenings(&self) -> Vec<String>;
     pub fn duration(seconds: Option<f64>) -> Option<Duration>; }
 pub struct SignInProvider { provider: String, config: Option<ProviderConfig> }   // new(), config()
 pub type ProviderConfig = ChosenSettings;   // a provider's configuration as guatiao's object
@@ -1614,12 +1606,12 @@ pub struct UnexRecord { authenticators: Vec<SignInProvider> /* ordered; each ans
 //   registry: Arc<dyn RegistryBackend>) answers a `by: "claims"` lookup from the Registry (explicit map first, then rules on san.upn,
 //   san.email, subject.cn that also need the account to hold a pin of the certificate; two accounts naming it refuse it) and every
 //   other lookup from `inner`. RegistryPins is the coqui-access-kit PinSource over the same pins. Nothing is cached.
-impl UnexRecord { pub fn weakenings(&self) -> Vec<String>;   // inline credentials, and each looser limit
+impl UnexRecord {
     pub fn limits(&self) -> UnexLimits; }                   // the five tables together
 pub struct UnexLimits { pub gateway, pub controls, pub timeline, pub login, pub text, pub liaison: UnexLiaisonLimits }
 // UnexLiaisonLimits ([unex.liaison]): dial_wait, proof_wait: Seconds (10 s, 10 s); page, max_page: Limit (50, 100)
 impl UnexLimits { pub fn validate(&self) -> Result<(), String>;   // zeros where nothing could pass
-    pub fn weakenings(&self) -> Vec<String>; }
+}
 // bootstrap: UnexSettings.proxy_secret_min_bytes (32, DEFAULT_PROXY_SECRET_MIN_BYTES), smaller is a weakening
 #[non_exhaustive] #[derive(Clone)]
 pub struct ConfigSnapshot {
@@ -1688,7 +1680,6 @@ pub fn parse_document(path: &Path, format: Option<Format>, text: &str)
     -> Result<Vec<(ConfigRecord, String, StoredRecord)>, RosterError>;   // a document's records, keys sorted
 pub fn document_records(document: &guatiao::Value) -> Result<Vec<(ConfigRecord, String, StoredRecord)>, RosterError>;
 pub fn document_tables(record: ConfigRecord, records: impl IntoIterator<Item = (String, StoredRecord)>) -> StoredRecord;
-pub fn record_weakenings(record: ConfigRecord, records: &[(String, StoredRecord)]) -> Vec<String>;
 pub const IMPORT_ORDER: [ConfigRecord; 26];   // each family after those it refers to
 pub fn family_document(record: ConfigRecord, records) -> Result<String, RosterError>;   // TOML
 pub fn export(provider: &dyn ConfigProvider, dir: &Path) -> Result<usize, RosterError>;
@@ -1905,7 +1896,6 @@ impl Theater {
     pub fn provision(self, provision: ProvisionSpec) -> Self;
     pub fn cables(self, cables: CableReach) -> Self;
     pub fn runner_build(self, runner_build: RunnerBuildMatch) -> Self;
-    pub fn weakenings(&self) -> Vec<String>;    // settings looser than their defaults
     pub fn summary(&self) -> TheaterSummary;     // no capabilities: the Station adds them
 }
 #[non_exhaustive]
@@ -1918,7 +1908,7 @@ pub struct TheaterSummary {                  // what a Station publishes; no use
     pub workdir: Option<String>,
     pub runner: bool,                        // a runner supervises harnesses there; omitted when false
     pub unavailable: Option<String>,
-    pub weakened: Vec<String>,               // loose settings + "ambient credential on the Theater: …"
+    pub findings: Vec<SettingFinding>,       // what the Theater's record is outside the policy in force (section `theater:ID`)
     pub requires: Option<Requirements>,
     pub report: Option<ProbeReport>,         // the Station's last probe; absent until one finishes
     pub made_for: Option<String>,            // the Mission an ephemeral Theater was made for
@@ -2432,7 +2422,6 @@ pub struct RegistryLimits { pub accounts: AccountLimits, pub agents: AgentLimits
     pub timeline: TimelineLimits, pub tokens: TokenLimits, pub usage: UsageLimits,
     pub charges: ChargeLimits }
 impl RegistryLimits {
-    pub fn weakenings(&self) -> Vec<String>;   // "registry.limits.T.KEY VALUE is looser than the default D"
     pub fn held_record_bytes(&self) -> Limit;  // briefs.record_bytes + 64 KiB
 }
 impl LogbookLimits { pub fn record_bytes(&self) -> Limit; }       // a whole logbook, from its four keys
@@ -2492,14 +2481,13 @@ pub fn tighten(path: &Path) -> io::Result<bool>;     // restrict unless owner-on
 // directory is InvalidInput). `rustix` is a dependency on Unix for the effective user.
 pub fn keep_private(files: impl IntoIterator<Item = PathBuf>) -> Kept;   // tighten each; a file that is not there is no error
 pub struct Kept { pub tightened: Vec<PathBuf>, pub refused: Vec<(PathBuf, String)> }   // non_exhaustive; also `station::private_files::Kept`
-impl Kept { pub fn report(&self) -> Option<String>; pub fn weakenings(&self) -> Vec<String>; }
+impl Kept { pub fn report(&self) -> Option<String>; pub fn weakenings(&self) -> Vec<SettingsNotice>; }
 
 // Start-up: the Station's own private files (identity.pem, identity.next.pem, identity.switch.pem,
 // sealing.key, sealing.sign in the identity directory; gateway-link-identity and api-token in the state directory).
 pub const LINK_IDENTITY_FILE: &str;   // "gateway-link-identity"
 pub fn files(state_dir: &Path, identity_dir: &Path) -> Vec<PathBuf>;
 pub fn keep_private(state_dir: &Path, identity_dir: &Path) -> Kept;   // `private_file::keep_private` over `files`
-// StationConfig::key_file_weakenings(Vec<String>): reported at check-in under `secrets_weakened`.
 ```
 
 `ai6 serve` calls `keep_private` before it opens its identity, prints `ai6: info: private files = ...: made
@@ -2789,9 +2777,6 @@ impl SqlDatabases { pub fn new() -> Self; pub fn opened(&self) -> usize; }
 
 /// The location with its password (userinfo or `password=`) replaced by `***`.
 pub fn redact(location: &str) -> String;
-/// What a location gives up, for a log line: sslmode=disable, sslmode=require, a password
-/// in the location. Empty at the defaults and for directories and SQLite.
-pub fn weakenings(location: &str) -> Vec<String>;
 ```
 
 `open` fails `InvalidInput` for another location or an `sslmode` other than `verify-full`,
@@ -2809,7 +2794,7 @@ TLS: `sslmode=verify-full` is the default: TLS (rustls, ring), with the server's
 checked against the platform's roots (`coqui-db`'s `rustls-native-certs`), or, as libpq does, only
 against `sslrootcert=PATH` (PEM) when given (`sslrootcert=system` keeps the platform's),
 and its name or IP address checked. `sslmode=require` encrypts but accepts any certificate;
-`sslmode=disable` sends everything in clear. Both are accepted and named by `weakenings`;
+`sslmode=disable` sends everything in clear. Both are accepted and reported by the `bootstrap` policy rules `registry.sql_tls`, `provider.sql_tls` and the like;
 `ai6 serve` and `universal-exports` print them at start. A password comes from the location,
 or from `SqlOptions::password` when the location has none (the commands pass their
 bootstrap file's `[provider]` and `[registry] password`); a password in the location is
@@ -4200,7 +4185,6 @@ impl GreenInkPolicy {
     pub fn coalesce(&self) -> GreenInkCoalesce;
     pub fn pause_lane(&self) -> bool;
     pub fn check_issue_links(&self) -> bool;   // an issue-* step must name an issue the Mission is linked to
-    pub fn weakenings(&self) -> Vec<String>;   // every setting looser than strict
 }
 pub struct GreenInkDefinition;   // [operation.ID.green_ink]; resolve() -> Result<GreenInkPolicy, String>
 pub fn clearance_at_least(have: &str, min: &str) -> bool;   // desk < field < 00; unknown is false
@@ -4738,7 +4722,7 @@ dropped oldest first), `entry_bytes` 128 KiB. Station `[sources]` gains `outbox_
 `links` (`tracker`, `any`), `create` (`propose`, `direct`, `off`), `max_created` 10,
 `max_created_per_day` 50, `max_split_depth` 2; counts are `Limit`s. It is parsed as written,
 the one declaration of these keys with their titles (`Schema`); `validate()` refuses what cannot
-work, `weakenings()` lists each value looser than the default, printed at start and published at check-in as `issues_weakened`;
+work, the policy in force judges each value against its default (the `station` section, `limits.issues.*`), reported at check-in in `settings.findings`;
 `source_pages(impl IntoIterator<Item = (&str provider, &SourceFacts)>) -> Vec<SourcePage { provider, web, project }>` says where Source instances are read on the web, from what their providers say (`Source::facts`). `compose_status(disclosure, phase)` words a status for the cover policy; `is_ready_label(&[SourceFacts],
 label)` says whether a label would start work.
 
@@ -4811,7 +4795,7 @@ within `[sources] read_wait`, remembers the answer by the brief's content digest
 holds a brief the tracker proves for a person (`FindingKind::Landed`, `related` = the branch; the gateway's
 `held-briefs/{key}/confirm` files it with `VettingStore::settle_held` as `AlreadyImplemented { by: tracker }`, and a
 release clears `Landed` so `admit` places it), or with `settle_unverified` settles it itself (`MissionOutcome::AlreadyImplemented`, filed done, no
-Mission, timeline `preflight`/`settled`, Audit `mission.already_implemented`, a weakening in `issues::weakenings`); `unchecked`, an error or a
+Mission, timeline `preflight`/`settled`, Audit `mission.already_implemented`, a setting outside the policy in force); `unchecked`, an error or a
 timeout is `unknown` and an empty answer `checked`, and the brief goes on. A brief a plan or output review could apply to
 (`PolicyLookup` over the brief's naming, the Operation, and its role or every roster role when it names none, an unreadable policy counting as one that
 applies) is not asked (`kept`). Only a brief whose provenance says `Source` is judged. With `decide`,
@@ -4834,7 +4818,7 @@ comment as an ignored reply (never given to the Agent), then settles it: an auth
 (compared with `Reply::author_id`), no request or several waiting for the Mission, or a `clearance`
 or `hold` request is audited `green_ink.refused` and decides nothing; otherwise `green_ink.approved` or
 `green_ink.rejected` (actor `tracker:INSTANCE:ACCOUNT`, target request, kind, target and comment ID) is
-audited first and `decide_approval` follows. Listing approvers is a weakening (`issues::weakenings`).
+audited first and `decide_approval` follows. Listing approvers is a setting the policy in force may report.
 
 `reopen` (`label` default, `comment`, `never`) decides what queues a settled item again as its
 Mission's next run (`BriefStore::reenter_brief`, only over the item's own Source brief): a poll
@@ -5241,7 +5225,7 @@ pub struct VettingPolicy {   // Default: every check on
     pub max_proposal_reviews_per_hour: Option<u32>,             // 20; past it a proposal is held (rate)
     pub max_proposal_reviews_per_run_per_hour: Option<u32>, // 5, per proposing Run
 }
-impl VettingPolicy { pub fn off() -> Self; pub fn weakenings(&self) -> Vec<String>; }
+impl VettingPolicy { pub fn off() -> Self; }
 pub struct VettingDefinition;   // the `[operation.ID.vetting]` table; .resolve() -> Result<VettingPolicy, String>
                                 // a rate limit of 0 is no limit; `vetting = "off"` (or "on") in TOML
 #[non_exhaustive] pub struct KnownWork { pub reference: String, pub title: String, pub url: Option<String>,
@@ -5664,7 +5648,6 @@ pub fn default_provider_of(kind: &str) -> Option<&'static str>;
 /// (`["auth_token"]`; the gateway keeps it as `api_key`); `None` for any other kind. A reader that shows or writes back a
 /// stored pool record judges these, not the gateway's schema. A record naming provider `api_key_accounts` is the same kind.
 pub fn legacy_credential_keys(provider: Option<&str>, kind: &str) -> Option<&'static [&'static str]>;
-// Account::by_standard_weakenings(&self, pool: &str) -> Vec<String>: each by_standard address that is plain http beyond this machine.
 /// Refuses a pool record (as the gateway judges one) an account of which provides no standard its handler accepts, as the hosts report the kind.
 pub fn check_pool_acceptance(definition: &StoredRecord, reports: &providers::Reports) -> Result<(), String>;
 // What a kind reads, and what applying one does, are the providers' (`coqui_acp_claude::accounts::apply`, `coqui_acp_codex::accounts::apply_with`):
@@ -5693,12 +5676,11 @@ impl Account { pub fn name(&self) -> &str; pub fn kind(&self) -> AccountKind;
     pub fn login_dir(&self) -> Option<&Path>; pub fn priority_value(&self) -> i64;
     pub fn concurrency(&self) -> Option<usize>; pub fn labels(&self) -> &BTreeMap<String, String>;
     pub fn variable(&self, handler: &str) -> Option<String>;   // env, else the kind's, else CLAUDE_CONFIG_DIR/CODEX_HOME
-    pub fn weakening(&self, pool: &str) -> Option<String> }    // ConfigDir and the Codex login kinds
+}
 pub struct AccountPool;   // AccountPool::new(id, handler) .operations(globs) .strategy(s) .strategies(in order; empty = Headroom) .account(a) .login_command(argv)
                           // .assistant_network(Option<NetworkPolicy>, hosts): Moneypenny's network on its accounts
 impl AccountPool { pub fn id(&self) -> &str; pub fn handler(&self) -> &str;
     pub fn assistant_network_policy(&self) -> Option<NetworkPolicy>; pub fn assistant_hosts(&self) -> &[String];
-    pub fn weakenings(&self) -> Vec<String>;   // pool.<id>.assistant_network, when `limited` with hosts or `open`; pool.<id>.allow_inline_credentials; pool.<id>.account.<name>.base_url (plain http beyond this machine)
     pub fn inline_credentials(self, allowed: bool) -> Self; pub fn allows_inline_credentials(&self) -> bool;   // off by default
     pub fn operation_globs(&self) -> &[String]; pub fn sole_operation(&self) -> Option<&str>;   /* the one Operation the globs name by ID, no pattern */ pub fn balancing(&self) -> &[PoolStrategy];   /* in order, never empty */
     pub fn seal_credentials_in(self, scope: impl Into<String>) -> Self; pub fn credential_scope_text(&self) -> &str;   // `credential_scope`: the scope whose key seals a moved credential; "global" when unset
@@ -5929,7 +5911,6 @@ impl SecretDefinition {
     pub fn green_ink(&self) -> bool; pub fn kinds(&self) -> &[String];   // empty: any approval kind
     pub fn targets(&self) -> &[String];                   // globs on the approval's target; empty: any
     pub fn unlocked_by(&self, kind: &str, target: &str) -> bool;
-    pub fn green_ink_weakening(&self) -> Option<String>;  // Some for green ink without targets
     pub fn source(&self) -> &SecretSource;
 }
 pub struct SecretInstance;   // name(), provider() (a loaded provider, never another instance), settings() -> &SecretFields
@@ -6397,10 +6378,10 @@ Codex's runs `codex sandbox -P` once in 15 minutes. `AgentHandler::assistant_ski
 Result<Option<String>, ProviderError>`, a further appended slot: `None` when the harness loads
 exactly `AssistantMode::skills` and no other skill, else why not (default: it cannot; Claude
 answers `None`, Codex why not); a Station installs no skill for a handler that cannot.
-`AgentHandler::weakenings(&self) -> Result<Vec<String>, ProviderError>`, a further appended slot:
-each way this handler's settings are looser than its default, one line each (default: none). The
-Station prefixes each with `Agent "ID" is weakened: `, logs them at start and on a roster change
-and publishes them at check-in as `agents_weakened`, leaving out an Agent whose handler it cannot
+`AgentHandler::weakenings(&self) -> Result<Vec<SettingsNotice>, ProviderError>`, a further appended slot:
+each way this handler's settings differ from its default, one notice each (default: none). The
+Station names the Agent on each, logs them at start and on a roster change
+and publishes them at check-in in `settings.notices`, leaving out an Agent whose handler it cannot
 build; a field runner logs them at each launch.
 `AgentHandler::check_model(&self, environment: BTreeMap<String, String>, model: Option<String>) -> Result<Option<String>,
 ProviderError>`, a further appended slot: asks the model one short line with the account behind `environment` and
@@ -7398,7 +7379,7 @@ past 500,000 entries), `age_secs` (since it or anything at its top level changed
 (`path` relative, `size_bytes`; outermost directories named in the hygiene list; `.git` is
 never walked, links never followed), `exported` (nothing unexported, nothing uncommitted, and
 every ignored path inside a cache directory), `unexported` and `ignored` (at most 20 each),
-`dirty`, `note` when the provider cannot tell), `plugins_weakened` and `limits` (the cache list
+`dirty`, `note` when the provider cannot tell), `limits` (the cache list
 and age and the unattended, green ink and never lists the Station enforces); no environment
 value, token, loadout or brief text. Commit subjects and branch names in it were written by
 other Missions' Agents, so a successful call marks the Run exposed (`STATION_REPORT`). `file_report {summary, findings: [{kind, severity, text}]}` files a `StationReport` (filed
@@ -7904,7 +7885,7 @@ an error counts as elevated) every job is `rejected` naming `assistant.allow_ele
 the roster sets it; with it set, each harness start logs `ai6: weakening:
 assistant.allow_elevated = true: …`. The roster's assistant weakenings
 (`AssistantSettings::weakenings`, plus this Station running elevated when allowed) are logged
-at start and on a roster change, and published at check-in as `assistant_weakened`.
+at start and on a roster change, and published at check-in in `settings.notices`.
 
 With `cables-mcp`, a job whose `cables` is not empty also gets the conversation a Cable
 endpoint (loopback, its own bearer token, accepted until the job's `token_expires_at`) as a
@@ -8089,10 +8070,10 @@ impl PluginPolicyBuilder {   // Default; build() -> PluginPolicy
     pub fn bundle_limits(self, limits: BundleLimits) -> Self;
     pub fn source_settings(self, serves: impl Into<String>, settings: guatiao::Map) -> Self;
     // checked against the source file's own declared schema before the source is added; each setting given at other than
-    // its declared default is listed in `weakened` under every profile as "`key` = value (default: d)"
+    // its declared default is listed in `notices` under every profile as "`key` = value (default: d)"
 }
 pub struct PluginScanSummary { pub profile: String, pub scanned: Vec<String> /* the paths looked in */, pub loaded, skipped, failed, unreadable: Vec<String>,
-    pub checked: Vec<LibraryCheck>, pub refused: Vec<String>, pub weakened: Vec<String>,
+    pub checked: Vec<LibraryCheck>, pub refused: Vec<String>, pub notices: Vec<SettingsNotice>,
     pub notes: Vec<String>, pub source_settings: Vec<SourceSettingsEntry> }
 pub struct SourceSettingsEntry { pub serves: String, pub file: String,
     pub schema: SerdeValue /* the source file's settings schema */, pub form: Option<SerdeValue> }
@@ -8125,7 +8106,6 @@ impl PinSet {
     pub fn load(path: &Path) -> io::Result<Option<Self>>;   // None when the file is absent; as `read`
     pub fn file_in(dir: &Path) -> io::Result<Option<PathBuf>>;  // plugins.{cfg,toml,json,yaml,yml}; more than one is an error
     pub fn validate(&self) -> Result<(), String>;
-    pub fn weakenings(&self) -> Vec<String>; // SHA-1 pins; a publisher whose signature alone is enough, one line per key
     pub fn check(&self, file: &str, bytes: &[u8], signature: Option<&[u8]>,
                  verify: &SignatureCheck<'_>) -> PinCheck;
 }
@@ -8148,12 +8128,12 @@ SHA-256, since the path shown to a check is only a label). Guatiao's own weakeni
 publisher entry needs `FILE.sig` beside the library: the 64-byte Ed25519 signature of
 `publisher_message(FILE, sha256)`, so a signature is valid only under the file name it was
 made for. A publisher entry without `require = "both"` admits anything that key signed for the
-name, older builds included, with no revocation; `PinSet::weakenings` lists each such key. A pin covers the library file
+name, older builds included, with no revocation. A pin covers the library file
 only: a non-system library it imports is found by
 the operating system's loader (on Windows also beside the executable, in the current
 directory and on `PATH`). Under `report` libraries load from where they were found and each
-unaccepted one is a `weakened` line; `off` checks nothing. The Station's check-in carries
-`plugins_weakened` when the list is not empty.
+unaccepted one is a notice; `off` checks nothing. The Station's check-in carries
+`settings.notices` for each.
 
 `Plugins::handler_from_settings(provider, settings)` builds a handler with an Agent's `handler_settings`
 beside its provider's `[providers.<id>]` table: both are keys of the provider's own configuration type.
