@@ -1,8 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/live_report.dart';
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 
 /// A gateway that answers a live report and its feeds from what a test sets.
 class FakeReports implements LiveReports {
@@ -96,7 +94,6 @@ Future<void> open(WidgetTester tester, FakeReports reports) async {
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
-      localizationsDelegates: const [flutterMaterialLocalizations],
       home: Scaffold(
         body: SingleChildScrollView(
           child: LiveReportView(id: 'page-1', reports: reports),

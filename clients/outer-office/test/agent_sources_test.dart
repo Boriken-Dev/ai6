@@ -10,8 +10,6 @@ import 'package:outer_office/assistant/agent_sources.dart';
 import 'package:outer_office/assistant/agent_sources_view.dart';
 import 'package:outer_office/assistant/hand_agents.dart';
 import 'package:outer_office/assistant/mcp_tokens.dart';
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -586,7 +584,6 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(
             body: SingleChildScrollView(
               child: AgentSourcesView(

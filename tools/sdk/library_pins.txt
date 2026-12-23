@@ -3,7 +3,7 @@
 # two revisions agree, so each line is a fact about the tree and not a standing exemption.
 #
 #   <repository> <revision of the Dart package> <revision of the Rust crates>
-Boriken-Dev/cabuya 5fb2a34cb2b3fb5b289b6958c145a5f124ff5879 040660e08d0f0971dda51492e5eedbe00639aa13
-Boriken-Dev/coqui-acp 171e08ec92af4044377bcae77e9fb6aa391ca499 4c62a2db589950a69d8a719b2c3bd35f8c85b916
-Boriken-Dev/coqui-aos fb732b2fc8de8aed70b89b5fa849d7391a4521db 907e43da87099b932d922bed8899e9c58c4bb2f4
-Boriken-Dev/coqui-transport-web 51ec0f127dbba5100ea709d36724e49c4829c351 229434c420a9a55282c6b2e413cff905eb8721d8
+# guatiao: guatiao_flutter draws with package:material_ui from ae4a3f0f on, and the crates the
+# workspace shares name 2e2de028. Between the two no file of guatiao's value, wire or schema code
+# (the core crates, guatiao_serde, guatiao_intake) differs.
+Boriken-Dev/guatiao 8ecfa2c23bd268ed8a569e61892191b1070505f9 2e2de028905cf9d5d272761a632d1281363987d0

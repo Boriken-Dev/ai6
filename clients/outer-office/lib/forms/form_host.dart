@@ -1,6 +1,3 @@
-// Flutter's own Material is what guatiao_flutter draws with; the app's theme is material_ui's.
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as flutter;
 import 'package:guatiao_flutter/guatiao_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,68 +8,7 @@ export 'form_tools.dart' show OoFormModel;
 export 'package:guatiao_flutter/guatiao_flutter.dart'
     show ChoicesFor, FieldChoices, FieldSchema, FormModel;
 
-/// Flutter's Material localizations, which `guatiao_flutter`'s menus and fields look up: the
-/// app's own are `material_ui`'s, a different type.
-const flutterMaterialLocalizations =
-    flutter.DefaultMaterialLocalizations.delegate;
-
-/// The app's theme as Flutter's own Material theme, which `guatiao_flutter` draws with.
-///
-/// The app uses `material_ui`, whose `Theme` is a separate widget from `flutter/material.dart`'s,
-/// so the form would otherwise draw in Flutter's default colours. Every colour is the app's
-/// (`OoTokens` through its colour scheme).
-flutter.ThemeData flutterThemeOf(BuildContext context) {
-  final theme = Theme.of(context);
-  final c = theme.colorScheme;
-  final scheme = flutter.ColorScheme(
-    brightness: c.brightness,
-    primary: c.primary,
-    onPrimary: c.onPrimary,
-    primaryContainer: c.primaryContainer,
-    onPrimaryContainer: c.onPrimaryContainer,
-    secondary: c.secondary,
-    onSecondary: c.onSecondary,
-    secondaryContainer: c.secondaryContainer,
-    onSecondaryContainer: c.onSecondaryContainer,
-    tertiary: c.tertiary,
-    onTertiary: c.onTertiary,
-    tertiaryContainer: c.tertiaryContainer,
-    onTertiaryContainer: c.onTertiaryContainer,
-    error: c.error,
-    onError: c.onError,
-    errorContainer: c.errorContainer,
-    onErrorContainer: c.onErrorContainer,
-    surface: c.surface,
-    onSurface: c.onSurface,
-    surfaceDim: c.surfaceDim,
-    surfaceBright: c.surfaceBright,
-    surfaceContainerLowest: c.surfaceContainerLowest,
-    surfaceContainerLow: c.surfaceContainerLow,
-    surfaceContainer: c.surfaceContainer,
-    surfaceContainerHigh: c.surfaceContainerHigh,
-    surfaceContainerHighest: c.surfaceContainerHighest,
-    onSurfaceVariant: c.onSurfaceVariant,
-    outline: c.outline,
-    outlineVariant: c.outlineVariant,
-    shadow: c.shadow,
-    scrim: c.scrim,
-    inverseSurface: c.inverseSurface,
-    onInverseSurface: c.onInverseSurface,
-    inversePrimary: c.inversePrimary,
-    surfaceTint: c.surfaceTint,
-  );
-  return flutter.ThemeData(
-    useMaterial3: true,
-    colorScheme: scheme,
-    dividerColor: theme.dividerColor,
-    canvasColor: theme.canvasColor,
-    scaffoldBackgroundColor: theme.scaffoldBackgroundColor,
-  );
-}
-
-/// [IntakeFormView] inside the app's look: Flutter's Material theme from the app's tokens, a
-/// transparent Material for the fields to draw on. Menus open above the page, so the app must
-/// carry [flutterMaterialLocalizations] ([OoMaterialApp] does).
+/// [IntakeFormView] in the app's own theme, on a transparent Material for the fields to draw on.
 class OoFormView extends StatelessWidget {
   const OoFormView({
     required this.model,
@@ -96,18 +32,15 @@ class OoFormView extends StatelessWidget {
   final Map<String, Map<String, String>> unavailableChoices;
 
   @override
-  Widget build(BuildContext context) => flutter.Theme(
-    data: flutterThemeOf(context),
-    child: flutter.Material(
-      type: flutter.MaterialType.transparency,
-      child: IntakeFormView(
-        model: model,
-        choicesFor: choicesFor,
-        problems: problems,
-        enabled: enabled,
-        unavailable: unavailable,
-        unavailableChoices: unavailableChoices,
-      ),
+  Widget build(BuildContext context) => Material(
+    type: MaterialType.transparency,
+    child: IntakeFormView(
+      model: model,
+      choicesFor: choicesFor,
+      problems: problems,
+      enabled: enabled,
+      unavailable: unavailable,
+      unavailableChoices: unavailableChoices,
     ),
   );
 }

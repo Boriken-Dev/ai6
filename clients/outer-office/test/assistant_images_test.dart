@@ -11,9 +11,6 @@ import 'package:outer_office/assistant/images.dart';
 
 import 'assistant_test.dart' show FakeChannel;
 
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
-
 /// A 1x1 transparent PNG.
 final Uint8List png = base64Decode(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
@@ -82,10 +79,7 @@ AssistantController _controller(WidgetTester tester, FakeChannel channel) {
   return controller;
 }
 
-Widget _app(Widget panel) => MaterialApp(
-  localizationsDelegates: const [flutterMaterialLocalizations],
-  home: Scaffold(body: panel),
-);
+Widget _app(Widget panel) => MaterialApp(home: Scaffold(body: panel));
 
 /// Pasted into the chat, as caney's paste area gives it.
 void paste(WidgetTester tester, List<WindowFile> files) =>

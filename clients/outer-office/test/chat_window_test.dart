@@ -8,8 +8,6 @@ import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/chat_float.dart';
 import 'package:outer_office/assistant/chat_layout.dart';
 import 'package:outer_office/assistant/chat_window.dart';
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 import 'package:outer_office/settings/oo_config.dart';
 
 import 'chat_settings_fixture.dart';
@@ -91,7 +89,6 @@ Future<BuildContext> _page(WidgetTester tester, AppWindows windows) async {
     AppWindowsScope(
       windows: windows,
       child: MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Builder(
           builder: (c) {
             context = c;
@@ -124,10 +121,7 @@ void main() {
 
     // What the window draws is a view of this chat: the one controller, not a copy of it.
     await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
-        home: Builder(builder: request.builder),
-      ),
+      MaterialApp(home: Builder(builder: request.builder)),
     );
     final view = tester.widget<ChatWindowView>(find.byType(ChatWindowView));
     expect(view.chat, same(chat));

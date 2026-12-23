@@ -19,8 +19,6 @@ import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/settings/oo_config.dart' show ChatSettings;
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/terminal/run_connection.dart' show runSocketUri;
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 
 /// One view of every kind and the views Universal Exports refuses, shared with its tests.
 final Map<String, Object?> fixture = (jsonDecode(
@@ -44,7 +42,6 @@ Future<void> showView(
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(
     MaterialApp(
-      localizationsDelegates: const [flutterMaterialLocalizations],
       home: Scaffold(
         body: SingleChildScrollView(
           child: AssistantViewCard(
@@ -100,7 +97,6 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(body: AssistantPanel(controller: controller)),
         ),
       );
@@ -165,7 +161,6 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -550,7 +545,6 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -584,7 +578,6 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -632,7 +625,6 @@ void main() {
     final saved = <(String, String)>[];
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(
           body: AssistantPanel(
             controller: controller,
@@ -699,7 +691,6 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -736,7 +727,6 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(
           body: AssistantPanel(
             controller: controller,
@@ -969,7 +959,6 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(body: AssistantPanel(controller: controller)),
         ),
       );
@@ -1026,7 +1015,6 @@ void main() {
   ) async {
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(
           body: ProposalCard(
             proposal: {
@@ -1073,7 +1061,6 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(body: AssistantPanel(controller: controller)),
       ),
     );
@@ -1136,7 +1123,6 @@ void main() {
       addTearDown(controller.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(body: AssistantPanel(controller: controller)),
         ),
       );

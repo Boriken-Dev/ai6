@@ -6,8 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 import 'package:outer_office/roster/roster_page.dart' show ConfigurationRecords;
 import 'package:outer_office/shell/oo_search.dart' show focusTakesKeys;
 import 'package:outer_office/widgets/oo_entity_hub.dart';
@@ -247,7 +245,6 @@ void keyTests() {
     addTearDown(plainFocus.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(
           body: Column(
             children: [

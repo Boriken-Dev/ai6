@@ -1,9 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-// Flutter's own TextField is what guatiao_flutter draws; the app's is material_ui's.
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as flutter show TextField;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -12,6 +9,7 @@ import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/record_summary.dart';
 import 'package:outer_office/settings/oo_config.dart';
+import 'package:outer_office/theme/oo_theme.dart';
 
 import 'setting_findings.dart';
 import 'shell_navigation.dart';
@@ -570,6 +568,53 @@ void main() {
   });
 
   group('the form', () {
+    for (final id in OoThemeId.values) {
+      testWidgets('it is drawn in the app\'s own theme: ${id.name}', (
+        tester,
+      ) async {
+        final model = FormModel(
+          schema: const {
+            'type': 'object',
+            'properties': {
+              'name': {'type': 'string', 'title': 'Name'},
+              'tags': {
+                'type': 'array',
+                'title': 'Tags',
+                'items': {'type': 'string'},
+              },
+            },
+          },
+          form: const {},
+          value: const {'name': 'M'},
+        );
+        addTearDown(model.dispose);
+        final theme = ooTheme(id);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: theme,
+            home: Scaffold(
+              body: SingleChildScrollView(child: OoFormView(model: model)),
+            ),
+          ),
+        );
+        final typed = tester.widget<EditableText>(
+          find.descendant(
+            of: _field('name'),
+            matching: find.byType(EditableText),
+          ),
+        );
+        expect(typed.style.color, theme.colorScheme.onSurface);
+        final inside = Theme.of(tester.element(_field('name')));
+        expect(inside.colorScheme, theme.colorScheme);
+        expect(
+          inside.textButtonTheme,
+          theme.textButtonTheme,
+          reason: 'its buttons have the app\'s shape, not only its colours',
+        );
+        expect(inside.extension<OoTokens>(), theme.extension<OoTokens>());
+      });
+    }
+
     testWidgets('a secret is masked and never put back in its box', (
       tester,
     ) async {
@@ -591,13 +636,12 @@ void main() {
       addTearDown(model.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(
             body: SingleChildScrollView(child: OoFormView(model: model)),
           ),
         ),
       );
-      final box = tester.widget<flutter.TextField>(_field('token'));
+      final box = tester.widget<TextField>(_field('token'));
       expect(box.obscureText, isTrue);
       expect(box.controller!.text, isEmpty);
       expect(find.text('hunter2'), findsNothing);
@@ -617,7 +661,6 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(
             body: SingleChildScrollView(child: OoFormView(model: model)),
           ),
@@ -651,7 +694,6 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(
             body: SingleChildScrollView(child: OoFormView(model: model)),
           ),
@@ -678,7 +720,6 @@ void main() {
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(
             body: SingleChildScrollView(child: OoFormView(model: model)),
           ),

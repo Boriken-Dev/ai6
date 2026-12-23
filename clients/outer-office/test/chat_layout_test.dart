@@ -17,9 +17,6 @@ import 'polish_test.dart' show FakeChannel, atSize, signedIn;
 import 'chat_settings_fixture.dart';
 import 'shell_navigation.dart';
 
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
-
 /// A window that only records being closed.
 class FakeWindow implements AppWindow {
   bool closed = false;
@@ -597,7 +594,6 @@ void main() {
     addTearDown(chat.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: MissionBoardPage(
           board: board,
           desktopWindows: true,

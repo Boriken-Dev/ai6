@@ -14,8 +14,6 @@ import 'package:outer_office/assistant/assistant_view.dart'
     show AssistantViewCard;
 import 'package:outer_office/assistant/chat_entries.dart';
 import 'package:outer_office/assistant/chat_look.dart';
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 import 'package:outer_office/theme/oo_theme.dart';
 
 import 'contrast.dart';
@@ -49,7 +47,6 @@ Future<(AssistantController, FakeChannel)> _panel(
   await tester.pumpWidget(
     MaterialApp(
       theme: ooTheme(theme),
-      localizationsDelegates: const [flutterMaterialLocalizations],
       home: Scaffold(
         body: AssistantPanel(controller: controller, textWidth: textWidth),
       ),
@@ -336,7 +333,6 @@ void main() {
         addTearDown(controller.dispose);
         Widget app(OoThemeId id) => MaterialApp(
           theme: ooTheme(id),
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(body: AssistantPanel(controller: controller)),
         );
         await tester.pumpWidget(app(OoThemeId.nightOps));

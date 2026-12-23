@@ -13,8 +13,6 @@ import 'package:outer_office/assistant/chat_region.dart';
 import 'package:outer_office/assistant/demo_conversation.dart';
 import 'package:outer_office/assistant/own_agent_chat.dart';
 import 'package:outer_office/assistant/own_agent_page.dart';
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/settings/oo_config.dart';
@@ -788,7 +786,6 @@ Future<({_Chan channel, MoneypennyChat chat, _Links api})> _pumpChat(
   addTearDown(chat.dispose);
   await tester.pumpWidget(
     MaterialApp(
-      localizationsDelegates: const [flutterMaterialLocalizations],
       home: Scaffold(
         body: ChatPanel(
           chat: chat,
@@ -1321,7 +1318,6 @@ void ownAgentChatTests() {
       addTearDown(chat.dispose);
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(
             body: ChatPanel(chat: chat, placement: ChatPlacement.side),
           ),

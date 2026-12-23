@@ -6,8 +6,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
     show Dialog, Key, MaterialApp, Scaffold, Tab, TextField;
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 import 'package:outer_office/green_ink/green_ink_page.dart';
 import 'package:outer_office/green_ink/note_limit.dart';
 import 'package:outer_office/main.dart';
@@ -792,7 +790,6 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(
             body: GreenInkPage(
               board: board,

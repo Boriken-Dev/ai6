@@ -8,9 +8,6 @@ import 'package:outer_office/assistant/chat_commands.dart';
 
 import 'polish_test.dart' show FakeChannel;
 
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
-
 class FakeCommands implements ChatCommands {
   FakeCommands(this.commands);
 
@@ -46,7 +43,6 @@ panel(WidgetTester tester) async {
   addTearDown(text.dispose);
   await tester.pumpWidget(
     MaterialApp(
-      localizationsDelegates: const [flutterMaterialLocalizations],
       home: Scaffold(
         body: AssistantPanel(
           controller: controller,

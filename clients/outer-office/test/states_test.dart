@@ -4,8 +4,6 @@ import 'attention_fake.dart';
 
 import 'dart:convert';
 
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as flutter show TextField;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -496,7 +494,7 @@ void main() {
     await openAt(tester, board, '/');
     final field = find.byWidgetPredicate(
       (widget) =>
-          (widget is TextField || widget is flutter.TextField) &&
+          (widget is TextField || widget is TextField) &&
           !_overviewSearch(widget),
     );
     expect(
@@ -535,7 +533,7 @@ void main() {
     await tester.pumpAndSettle();
     final field = find.byWidgetPredicate(
       (widget) =>
-          (widget is TextField || widget is flutter.TextField) &&
+          (widget is TextField || widget is TextField) &&
           !_overviewSearch(widget),
     );
     await tester.tap(field);

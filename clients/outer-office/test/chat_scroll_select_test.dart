@@ -5,8 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
 import 'package:outer_office/assistant/assistant_panel.dart';
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 import 'package:outer_office/theme/oo_theme.dart';
 
 import 'polish_test.dart' show FakeChannel;
@@ -31,7 +29,6 @@ Future<FakeChannel> _open(
   await tester.pumpWidget(
     MaterialApp(
       theme: ooTheme(OoThemeId.nightOps),
-      localizationsDelegates: const [flutterMaterialLocalizations],
       home: Scaffold(body: AssistantPanel(controller: controller)),
     ),
   );

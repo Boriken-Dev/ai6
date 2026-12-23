@@ -1,15 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
-// Guatiao uses Flutter's Material controls.
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as flutter;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/access/access_api.dart';
-import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 
@@ -245,10 +241,10 @@ void main() {
       await tester.pumpAndSettle();
       Finder offer(String action) => find.ancestor(
         of: find.textContaining('$action ·'),
-        matching: find.byType(flutter.ActionChip),
+        matching: find.byType(ActionChip),
       );
       expect(offer('assistant.memory.admin'), findsOneWidget);
-      final blocked = tester.widget<flutter.ActionChip>(
+      final blocked = tester.widget<ActionChip>(
         offer('assistant.memory.admin'),
       );
       expect(blocked.onPressed, isNull);
@@ -359,7 +355,7 @@ void main() {
     await tester.tap(find.text('field agents'));
     await tester.enterText(_field('scope'), '  operation:G  ');
     final propagate = _field('propagate');
-    expect(tester.widget<flutter.SwitchListTile>(propagate).value, isTrue);
+    expect(tester.widget<SwitchListTile>(propagate).value, isTrue);
     await tester.tap(propagate);
     await tester.tap(find.widgetWithText(FilledButton, 'Add'));
     await tester.pumpAndSettle();
@@ -423,10 +419,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Groups of ann'));
     await tester.pumpAndSettle();
-    expect(
-      tester.widget<flutter.TextField>(_field('groups')).controller!.text,
-      'ops',
-    );
+    expect(tester.widget<TextField>(_field('groups')).controller!.text, 'ops');
     await tester.enterText(_field('groups'), ' ops, , readers ');
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
@@ -472,7 +465,6 @@ void main() {
     addTearDown(controller.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        localizationsDelegates: const [flutterMaterialLocalizations],
         home: Scaffold(
           body: AgentRolesPage(
             board: controller,
@@ -486,7 +478,7 @@ void main() {
     await tester.tap(find.byTooltip('Edit reviewer'));
     await tester.pumpAndSettle();
     expect(_field('id'), findsOneWidget);
-    expect(tester.widget<flutter.TextField>(_field('id')).enabled, isFalse);
+    expect(tester.widget<TextField>(_field('id')).enabled, isFalse);
     expect(
       find.text('The ID of an existing Agent role cannot be changed.'),
       findsOneWidget,

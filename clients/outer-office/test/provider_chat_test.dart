@@ -13,8 +13,6 @@ import 'package:outer_office/assistant/mcp_tokens.dart';
 import 'package:outer_office/assistant/own_agent_chat.dart';
 import 'package:outer_office/assistant/own_agent_page.dart';
 import 'package:outer_office/assistant/provider_chat.dart';
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
@@ -386,7 +384,6 @@ Future<_Run> _pump(
   if (tearDownChat) addTearDown(chat.dispose);
   await tester.pumpWidget(
     MaterialApp(
-      localizationsDelegates: const [flutterMaterialLocalizations],
       home: Scaffold(
         body: ChatPanel(chat: chat, placement: ChatPlacement.side),
       ),

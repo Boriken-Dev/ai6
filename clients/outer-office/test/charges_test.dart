@@ -28,9 +28,6 @@ import 'package:outer_office/theme/oo_theme.dart';
 import 'polish_test.dart' show FakeChannel;
 import 'surface_support.dart';
 
-import 'package:outer_office/forms/form_host.dart'
-    show flutterMaterialLocalizations;
-
 /// A stand-in for the attach socket: what the app sent, and frames the test makes arrive.
 class FakeAttach implements AttachChannel {
   final _frames = StreamController<String>();
@@ -212,7 +209,6 @@ Future<void> _show(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
-      localizationsDelegates: const [flutterMaterialLocalizations],
       theme: ooTheme(OoThemeId.values.first),
       home: Scaffold(body: child),
     ),

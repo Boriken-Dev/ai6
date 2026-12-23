@@ -1,9 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-// Intake forms use Flutter's TextField.
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart' as flutter show TextField;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -209,7 +206,6 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
         MaterialApp(
-          localizationsDelegates: const [flutterMaterialLocalizations],
           home: Scaffold(
             body: Padding(
               padding: const EdgeInsets.all(8),
@@ -410,7 +406,7 @@ cdn = "fonts"
         }
 
         Future<void> changeField(String label, String value) async {
-          final field = find.widgetWithText(flutter.TextField, label);
+          final field = find.widgetWithText(TextField, label);
           await tester.ensureVisible(field);
           await tester.enterText(field, value);
           await tester.pumpAndSettle();
