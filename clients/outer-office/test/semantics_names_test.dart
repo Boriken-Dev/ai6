@@ -1,3 +1,6 @@
+// A control a screen reader can press must have a name. The Operation menu of New Mission had
+// none in the browser only (Flutter leaves its text field out of the semantics there), so run this
+// file as well with `flutter test --platform chrome test/semantics_names_test.dart`.
 import 'dart:ui' show SemanticsAction, Size;
 
 import 'package:flutter/semantics.dart' show SemanticsNode;

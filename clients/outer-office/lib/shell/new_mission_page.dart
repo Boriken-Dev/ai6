@@ -11,6 +11,7 @@ import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import 'oo_empty.dart';
 import 'oo_shell.dart';
+import '../widgets/oo_menu_name.dart';
 import 'operation_names.dart';
 
 /// A page to start a Mission without a conversation: pick the Operation, write the title and
@@ -160,24 +161,28 @@ class _NewMissionPageState extends State<NewMissionPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               spacing: 12,
               children: [
-                DropdownMenu<String>(
-                  key: const ValueKey('new-mission-operation'),
-                  label: const Text('Operation'),
-                  initialSelection: operation,
-                  requestFocusOnTap: false,
-                  expandedInsets: EdgeInsets.zero,
-                  dropdownMenuEntries: [
-                    for (final id in _operations)
-                      DropdownMenuEntry(
-                        value: id,
-                        label: OperationNames.of(id),
-                      ),
-                  ],
-                  onSelected: _sending
-                      ? null
-                      : (id) => widget.onRoute(
-                          widget.route.withField('operation_id', id),
+                OoMenuName(
+                  label: 'Operation',
+                  value: OperationNames.of(operation),
+                  child: DropdownMenu<String>(
+                    key: const ValueKey('new-mission-operation'),
+                    label: const Text('Operation'),
+                    initialSelection: operation,
+                    requestFocusOnTap: false,
+                    expandedInsets: EdgeInsets.zero,
+                    dropdownMenuEntries: [
+                      for (final id in _operations)
+                        DropdownMenuEntry(
+                          value: id,
+                          label: OperationNames.of(id),
                         ),
+                    ],
+                    onSelected: _sending
+                        ? null
+                        : (id) => widget.onRoute(
+                            widget.route.withField('operation_id', id),
+                          ),
+                  ),
                 ),
                 TextField(
                   key: const ValueKey('new-mission-title'),

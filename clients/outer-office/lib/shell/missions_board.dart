@@ -1,3 +1,4 @@
+import '../widgets/oo_menu_name.dart';
 import 'operation_names.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -1160,16 +1161,20 @@ class _EmptyBoardState extends State<EmptyBoard> {
                 'Runs show here.',
       controls: operation == null || (onCreate == null && onDraft == null)
           ? null
-          : DropdownMenu<String>(
-              key: const ValueKey('new-mission-operation'),
-              label: const Text('Operation'),
-              initialSelection: operation,
-              requestFocusOnTap: false,
-              dropdownMenuEntries: [
-                for (final id in widget.operations)
-                  DropdownMenuEntry(value: id, label: OperationNames.of(id)),
-              ],
-              onSelected: (id) => setState(() => _picked = id),
+          : OoMenuName(
+              label: 'Operation',
+              value: OperationNames.of(operation),
+              child: DropdownMenu<String>(
+                key: const ValueKey('new-mission-operation'),
+                label: const Text('Operation'),
+                initialSelection: operation,
+                requestFocusOnTap: false,
+                dropdownMenuEntries: [
+                  for (final id in widget.operations)
+                    DropdownMenuEntry(value: id, label: OperationNames.of(id)),
+                ],
+                onSelected: (id) => setState(() => _picked = id),
+              ),
             ),
       actions: [
         if (operation != null && onCreate != null)
