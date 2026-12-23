@@ -116,6 +116,8 @@ false` those last two are still offered, and `call_mcp_tool` is not.) A tool not
 and `.agents/rules` did not reach the request, so project instructions are not read in any mode. A
 unique name keeps a checkout's `.agents/agents/` from shadowing it.
 
+**The Station user's own MCP servers** (measured with agy 1.6.3 on Windows, stand-in model, a loopback server in the user-level `mcp_config.json` of a private home, `inheritMcp: true`): agy connects to such a server (`initialize`, `tools/list`) at the start of a Run, but `call_mcp_tool` on it is refused in headless mode ("a tool required the `mcp` permission that headless mode cannot prompt for") while the launch settings allow only `mcp(<AI6 server>/*)`; with `mcp(<that server>/*)` allowed, the same call reaches the server. So a Run reaches no server it was not granted unless the user's own settings allow it, and the user's servers are started and listed. Not measured: a user-level `permissions.allow` in the user's `settings.json`, and Linux.
+
 **A conversation keeps the agent of its first launch**: its tools and system prompt, under another
 `--agent`, with no `--agent`, and with the agent's file gone. So resume passes no agent, and
 `AgentResume::initial_context` is not used. `--settings` is read at each launch, so a clearance that
