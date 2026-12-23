@@ -35,6 +35,8 @@ struct Table(
     Mutex<BTreeMap<String, Account>>,
     /// Whether the provider answers `remove` with an error, as a directory that is down does.
     std::sync::atomic::AtomicBool,
+    /// The name whose lookup by ID gets an error, as a directory that cannot be reached for it.
+    Mutex<Option<String>>,
 );
 
 impl Table {
@@ -81,6 +83,12 @@ impl Directory for Table {
         } else {
             lookup.value
         };
+        if lookup.by == "id" && self.2.lock().unwrap().as_deref() == Some(name.as_str()) {
+            return Err(ProviderError::new(
+                ai6::guatiao::Status::GUATIAO_ERR_BAD_VALUE,
+                "the directory does not answer",
+            ));
+        }
         Ok(self.0.lock().unwrap().get(&name).map(|a| Person {
             id: format!("{name}-id"),
             name: name.clone(),
@@ -177,6 +185,18 @@ async fn serve(
     chiefs: &[&str],
     plugin: bool,
 ) -> Harness {
+    serve_with(provider, dir, chiefs, plugin, None).await
+}
+
+/// As `serve`, with `accounts` as the account provider when given: one of its own, beside the
+/// directory the people sign in through.
+async fn serve_with(
+    provider: Arc<dyn ConfigProvider>,
+    dir: tempfile::TempDir,
+    chiefs: &[&str],
+    plugin: bool,
+    accounts: Option<Arc<dyn Accounts>>,
+) -> Harness {
     let registry = FileRegistry::open(dir.path().join("registry"));
     registry
         .check_in(
@@ -235,7 +255,7 @@ async fn serve(
         authorizer,
     ))
     .access_admin(live.clone())
-    .accounts(table.clone());
+    .accounts(accounts.unwrap_or_else(|| table.clone()));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (stop, stopped) = oneshot::channel();
@@ -1247,4 +1267,224 @@ async fn removing_an_account_is_guarded_as_changing_it_is() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "not one's own");
     assert!(h.table.0.lock().unwrap().contains_key("boss"));
     assert!(h.table.0.lock().unwrap().contains_key("acc"));
+}
+
+/// An account provider that is not the directory the people sign in through: it has account IDs
+/// of its own, as the provider of keys does.
+#[derive(Default)]
+struct Keys(Mutex<Vec<String>>);
+
+impl Keys {
+    fn with(names: &[&str]) -> Arc<Self> {
+        Arc::new(Self(Mutex::new(
+            names.iter().map(|name| (*name).to_owned()).collect(),
+        )))
+    }
+}
+
+impl Accounts for Keys {
+    fn accounts(&self) -> Result<Vec<AccountInfo>, ProviderError> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|name| AccountInfo {
+                id: format!("key-{name}"),
+                name: name.clone(),
+                ..AccountInfo::default()
+            })
+            .collect())
+    }
+
+    fn put(&self, put: AccountPut) -> Result<PutOutcome, ProviderError> {
+        let mut names = self.0.lock().unwrap();
+        if !names.contains(&put.name) {
+            names.push(put.name);
+        }
+        Ok(PutOutcome::default())
+    }
+
+    fn remove(&self, name: String) -> Result<(), ProviderError> {
+        self.0.lock().unwrap().retain(|held| *held != name);
+        Ok(())
+    }
+}
+
+/// `staffed_sql` with `accounts` as the account provider.
+async fn staffed_over(chiefs: &[&str], accounts: Arc<dyn Accounts>) -> Harness {
+    let dir = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", dir.path().join("config.db").display());
+    let provider = Arc::new(SqlProvider::open(&location).unwrap());
+    provider
+        .put(
+            ConfigRecord::Access,
+            &ConfigScope::Global,
+            "settings",
+            &staffed().to_record(),
+        )
+        .unwrap();
+    serve_with(provider, dir, chiefs, false, Some(accounts)).await
+}
+
+/// Waits for the roster of people seen to have person `id` (it is written in the background).
+async fn seen_as_principal(h: &Harness, id: &str) -> ai6::PrincipalRecord {
+    use ai6::PrincipalStore as _;
+    for _ in 0..200 {
+        if let Some(record) = h.registry.principal(id).unwrap() {
+            return record;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("{id} was never noted as seen");
+}
+
+#[tokio::test]
+async fn removing_a_key_account_clears_nothing_of_the_person_who_goes_by_its_name_and_is_in_the_directory()
+ {
+    let h = staffed_over(&["account:boss"], Keys::with(&["guest", "svc"])).await;
+    let acc = login(&h.base, "acc").await;
+    let guest = login(&h.base, "guest").await;
+    // A request of guest's notes them in the roster of people seen, under the name `guest`.
+    let (status, _) = call(&h, &guest, Method::GET, "/v1/user/accounts", None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    seen_as_principal(&h, "guest-id").await;
+
+    let (status, removed) = call(
+        &h,
+        &acc,
+        Method::DELETE,
+        "/v1/user/accounts/guest",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(removed["account"], true, "the key account is gone");
+    assert_eq!(removed["cleared"], json!([]), "{removed}");
+    assert_eq!(
+        removed["kept"],
+        json!([{
+            "id": "guest-id",
+            "name": "guest",
+            "because": "in_directory",
+            "now": "guest",
+        }]),
+        "names who was left and why"
+    );
+    let (still, _) = call(&h, &guest, Method::GET, "/v1/user/accounts", None, None).await;
+    assert_eq!(still, StatusCode::FORBIDDEN, "the person's sign-in stands");
+    let said = audits(&h, "account.remove.cleared")[0].target.clone();
+    assert!(said.contains("left alone: guest-id"), "{said}");
+    assert!(said.contains("still in the directory"), "{said}");
+}
+
+#[tokio::test]
+async fn a_directory_that_does_not_answer_for_a_person_clears_nothing_of_theirs_and_says_so() {
+    let h = staffed_over(&["account:boss"], Keys::with(&["guest"])).await;
+    let acc = login(&h.base, "acc").await;
+    let guest = login(&h.base, "guest").await;
+    let (status, _) = call(&h, &guest, Method::GET, "/v1/user/accounts", None, None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    seen_as_principal(&h, "guest-id").await;
+    *h.table.2.lock().unwrap() = Some("guest".to_owned());
+
+    let (status, removed) = call(
+        &h,
+        &acc,
+        Method::DELETE,
+        "/v1/user/accounts/guest",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{removed}");
+    assert_eq!(
+        removed["kept"],
+        json!([{
+            "id": "guest-id",
+            "name": "guest",
+            "because": "directory_did_not_answer",
+        }])
+    );
+    *h.table.2.lock().unwrap() = None;
+    let (still, _) = call(&h, &guest, Method::GET, "/v1/user/accounts", None, None).await;
+    assert_eq!(still, StatusCode::FORBIDDEN, "nothing of guest's was taken");
+    let said = audits(&h, "account.remove.cleared")[0].target.clone();
+    assert!(said.contains("did not answer"), "{said}");
+}
+
+#[tokio::test]
+async fn a_person_who_is_a_chief_by_group_is_not_cleared_by_someone_who_is_not() {
+    let h = staffed_sql(&["account:boss", "group:qa"], false).await;
+    let acc = login(&h.base, "acc").await;
+    let boss = login(&h.base, "boss").await;
+    let qa1 = login(&h.base, "qa1").await;
+    let (status, _) = call(&h, &qa1, Method::GET, "/v1/user/access", None, None).await;
+    assert_ne!(status, StatusCode::UNAUTHORIZED);
+    let seen = seen_as_principal(&h, "qa1-id").await;
+    assert_eq!(seen.groups, ["qa"], "the roster has the groups it saw");
+    // The account goes from the directory without AI6 being asked; the name alone says no chief.
+    h.table.remove("qa1".to_owned()).unwrap();
+
+    let (status, refused) = call(
+        &h,
+        &acc,
+        Method::DELETE,
+        "/v1/user/accounts/qa1",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    assert!(audits(&h, "account.remove").is_empty(), "nothing was begun");
+    assert_eq!(audits(&h, "account.refused").len(), 1);
+    let (status, _) = call(&h, &qa1, Method::GET, "/v1/user/access", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "the directory has gone");
+
+    // A chief does.
+    let (status, cleared) = call(
+        &h,
+        &boss,
+        Method::DELETE,
+        "/v1/user/accounts/qa1",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(cleared["cleared"].to_string().contains("sign-ins"));
+}
+
+#[tokio::test]
+async fn a_second_factor_is_reset_for_a_chief_only_by_a_chief() {
+    let h = staffed_sql(&["account:boss", "group:qa", "person:nobody-id"], false).await;
+    let acc = login(&h.base, "acc").await;
+    let boss = login(&h.base, "boss").await;
+    for chief in ["boss-id", "qa1-id", "nobody-id"] {
+        let (status, refused) = call(
+            &h,
+            &acc,
+            Method::DELETE,
+            &format!("/v1/user/access/factors/{chief}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{chief}: {refused}");
+    }
+    assert!(audits(&h, "account.factor.reset").is_empty());
+    // Past the check: this gateway keeps no second factors, so there is none to reset.
+    for (token, person) in [(&boss, "boss-id"), (&acc, "guest-id")] {
+        let (status, _) = call(
+            &h,
+            token,
+            Method::DELETE,
+            &format!("/v1/user/access/factors/{person}"),
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{person}");
+    }
 }

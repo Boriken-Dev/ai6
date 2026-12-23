@@ -1163,10 +1163,27 @@ pub(crate) async fn reset(
         "account.manage",
     )
     .await?;
-    let accounts = factors_of(&gateway)?;
     if person_id.trim().is_empty() || person_id.chars().any(char::is_control) {
         return Err(AdminError::Api(ApiError::bad_request()));
     }
+    // A chief's second factor is reset by a chief, as their password is.
+    let live = crate::access_admin::live(&gateway)?;
+    let effective = live.effective();
+    let editor = ai6::Editor::new(admin.clone(), &effective);
+    let judged = crate::accounts::people_by_id(&gateway, &person_id).await?;
+    if let Err(error) = crate::accounts::chief_guard_people(&effective, &editor, &judged) {
+        audit(
+            &gateway,
+            &admin,
+            "account.refused",
+            None,
+            CONFIG_ACCOUNTS,
+            &format!("{person_id}: chief"),
+        )
+        .await?;
+        return Err(error);
+    }
+    let accounts = factors_of(&gateway)?;
     audit(
         &gateway,
         &admin,

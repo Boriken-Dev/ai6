@@ -8,7 +8,9 @@
 //! conversations, preferences, grants that name the person and are answered "no" for a person the
 //! directory no longer knows) stays.
 //!
-//! A directory that does not answer removes nothing: only this act clears, and only after the
+//! Only a person the directory no longer has is cleared: one it still has, under that name or
+//! another, or did not answer for, keeps everything, and the answer names who was left and why. A
+//! directory that does not answer removes nothing: only this act clears, and only after the
 //! provider has removed the account or says there was none.
 
 use ai6::directorates::registry::node_grants::{NodeGrantStore as _, Sealer};
@@ -21,9 +23,9 @@ use serde::Serialize;
 use std::sync::Arc;
 
 use crate::access_admin::{AdminError, live};
-use crate::accounts::{audit, checked_name, chief_guard, listed, provider};
+use crate::accounts::{audit, checked_name, chief_guard, chief_guard_people, listed, provider};
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_user};
-use ai6::{CONFIG_ACCOUNTS, Editor};
+use ai6::{CONFIG_ACCOUNTS, Editor, Lookup, Person};
 
 /// What removing an account took, by what it was.
 #[derive(Debug, Default, Serialize)]
@@ -33,6 +35,9 @@ pub(crate) struct Removed {
     /// What was taken beside it: `certificate pins`, `certificate map entries`, `second factor`, `passkeys`, `sign-ins`,
     /// `personal keys`, `bohio keys`.
     pub cleared: Vec<String>,
+    /// The people that went by the account's name and were left alone: the directory still has
+    /// them, or did not answer.
+    pub kept: Vec<Kept>,
 }
 
 fn registry(gateway: &Gateway) -> Result<Arc<dyn RegistryBackend>, AdminError> {
@@ -91,22 +96,106 @@ async fn remove_from(accounts: Arc<dyn Accounts>, id: String) -> Result<bool, Ad
     }
 }
 
-/// The person IDs that went by `name`: the account's own, and any the principals roster saw
-/// under that name (an account that is gone from its directory is still found that way).
-async fn ids_of(
+/// The people the roster of people seen has under `name`, other than `own_id`, as it last saw
+/// each: ID, name and groups (an account that is gone from its directory is still found that way).
+async fn seen_as(
     gateway: &Gateway,
     name: &str,
-    existing: Option<&str>,
-) -> Result<Vec<String>, AdminError> {
+    own_id: Option<&str>,
+) -> Result<Vec<Person>, AdminError> {
     let registry = registry(gateway)?;
     let seen = blocking(move || registry.principals()).await?;
-    let mut ids: Vec<String> = existing.map(str::to_owned).into_iter().collect();
-    for principal in seen {
-        if principal.name == name && !ids.contains(&principal.id) {
-            ids.push(principal.id);
+    Ok(seen
+        .into_iter()
+        .filter(|principal| principal.name == name && Some(principal.id.as_str()) != own_id)
+        .map(|principal| Person {
+            id: principal.id,
+            name: principal.name,
+            groups: principal.groups,
+            ..Person::default()
+        })
+        .collect())
+}
+
+/// What the directory says of a person ID.
+enum Standing {
+    /// It answers for the person, now under this name.
+    Live(String),
+    /// It answers that it has no such person.
+    Gone,
+    /// It did not answer.
+    Silent,
+}
+
+/// Asks the directory for person `id`.
+async fn standing(gateway: &Gateway, id: &str) -> Result<Standing, AdminError> {
+    let directory = gateway
+        .access
+        .as_ref()
+        .ok_or_else(|| AdminError::Api(ApiError::unavailable()))?
+        .directory
+        .clone();
+    let lookup = Lookup {
+        by: "id".to_owned(),
+        value: id.to_owned(),
+        ..Lookup::default()
+    };
+    let answer = tokio::task::spawn_blocking(move || directory.lookup(lookup))
+        .await
+        .map_err(|_| AdminError::Api(ApiError::internal()))?;
+    Ok(match answer {
+        Ok(Some(person)) => Standing::Live(person.name),
+        Ok(None) => Standing::Gone,
+        Err(_) => Standing::Silent,
+    })
+}
+
+/// Why a person was left alone.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum KeptBecause {
+    /// The directory still has the person, under the name in `now` (the same or another).
+    InDirectory,
+    /// The directory did not answer, so nothing is cleared for the person.
+    DirectoryDidNotAnswer,
+}
+
+/// A person the removal left alone: they went by the account's name, and the directory has them.
+#[derive(Debug, Serialize)]
+pub(crate) struct Kept {
+    pub id: String,
+    /// The name the roster of people seen has for them.
+    pub name: String,
+    pub because: KeptBecause,
+    /// The name the directory has for them now, when it answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<String>,
+}
+
+impl Kept {
+    fn of(person: &Person, standing: Standing) -> Option<Self> {
+        let (because, now) = match standing {
+            Standing::Gone => return None,
+            Standing::Live(now) => (KeptBecause::InDirectory, Some(now)),
+            Standing::Silent => (KeptBecause::DirectoryDidNotAnswer, None),
+        };
+        Some(Self {
+            id: person.id.clone(),
+            name: person.name.clone(),
+            because,
+            now,
+        })
+    }
+
+    /// As the audit record words it.
+    fn said(&self) -> String {
+        match (&self.because, &self.now) {
+            (KeptBecause::InDirectory, Some(now)) => {
+                format!("{} (still in the directory as {now})", self.id)
+            }
+            _ => format!("{} (the directory did not answer)", self.id),
         }
     }
-    Ok(ids)
 }
 
 /// Takes from the Registry and the providers what can sign in or act as person `id`.
@@ -234,20 +323,57 @@ pub(crate) async fn remove_account(
         .await?;
         return Err(error);
     }
-    let ids = ids_of(
-        &gateway,
-        &name,
-        existing.as_ref().map(|info| info.id.as_str()),
-    )
-    .await?;
+    // Only a person the directory no longer has is cleared. The account's own ID is asked after
+    // the provider has removed it (a directory behind the same provider then answers no), the
+    // others, who went by the name in the roster of people seen, before anything is taken.
+    let own = existing.as_ref().map(|info| Person {
+        id: info.id.clone(),
+        name: info.name.clone(),
+        groups: info.groups.clone(),
+        ..Person::default()
+    });
+    let seen = seen_as(&gateway, &name, own.as_ref().map(|own| own.id.as_str())).await?;
+    let mut kept = Vec::new();
+    let mut leaving = Vec::new();
+    for other in seen {
+        let answer = standing(&gateway, &other.id).await?;
+        match Kept::of(&other, answer) {
+            Some(held) => kept.push(held),
+            None => leaving.push(other),
+        }
+    }
+    let refusal = if leaving.iter().any(|gone| gone.id == person.id) {
+        Some(AdminError::Refused(
+            "an account is not removed by the person signed in as it".to_owned(),
+        ))
+    } else {
+        chief_guard_people(&effective, &editor, &leaving).err()
+    };
+    if let Some(error) = refusal {
+        audit(
+            &gateway,
+            &person,
+            "account.refused",
+            &format!("{name}: person to clear"),
+        )
+        .await?;
+        return Err(error);
+    }
     let pins = left_under_name(&gateway, &name).await?;
-    if existing.is_none() && pins.is_empty() && ids.is_empty() {
+    if existing.is_none() && pins.is_empty() && leaving.is_empty() && kept.is_empty() {
         return Err(AdminError::Api(ApiError::not_found()));
     }
     audit(&gateway, &person, "account.remove", &name).await?;
     let mut removed = Removed::default();
     if existing.is_some() {
         removed.account = remove_from(accounts, name.clone()).await?;
+    }
+    if let Some(own) = own {
+        let answer = standing(&gateway, &own.id).await?;
+        match Kept::of(&own, answer) {
+            Some(held) => kept.push(held),
+            None => leaving.push(own),
+        }
     }
     // From here the provider has said the account is gone (or never was); an error before this
     // point took nothing.
@@ -267,15 +393,24 @@ pub(crate) async fn remove_account(
             .cleared
             .extend(named_items(&held).into_iter().map(str::to_owned));
     }
-    for id in &ids {
-        clear_person(&gateway, id, &mut removed.cleared).await?;
+    for gone in &leaving {
+        clear_person(&gateway, &gone.id, &mut removed.cleared).await?;
     }
+    let left = if kept.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "; left alone: {}",
+            kept.iter().map(Kept::said).collect::<Vec<_>>().join(", ")
+        )
+    };
     audit(
         &gateway,
         &person,
         "account.remove.cleared",
-        &format!("{name}: {}", removed.cleared.join(", ")),
+        &format!("{name}: {}{left}", removed.cleared.join(", ")),
     )
     .await?;
+    removed.kept = kept;
     Ok(Json(removed))
 }

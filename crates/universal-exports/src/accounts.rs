@@ -157,6 +157,22 @@ pub(crate) fn chief_guard(
     Ok(())
 }
 
+/// Refuses a change that takes anything from one of `people` who is a chief subject (by name,
+/// ID or a group), unless a chief makes it. Each is judged as the directory or the roster of
+/// people seen has them: `chief_guard` sees only the account's own name and groups.
+pub(crate) fn chief_guard_people(
+    effective: &ai6::EffectiveAccess,
+    editor: &Editor,
+    people: &[Person],
+) -> Result<(), AdminError> {
+    if !editor.chief && people.iter().any(|person| effective.is_chief(person)) {
+        return Err(AdminError::Refused(
+            "only a chief changes a person who is chief".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// `PUT /v1/user/accounts/{name}`: makes the account or changes it. A `groups` change also
 /// needs `access.manage` at `config:access`, since groups confer roles. A new account gets a
 /// password, shown once.
@@ -387,4 +403,49 @@ pub(crate) fn checked_name(gateway: &Gateway, name: &str) -> Result<(), AdminErr
     } else {
         Ok(())
     }
+}
+
+/// Person `id` as a change is judged: as the directory has them now (when it answers) and as the
+/// roster of people seen last had them (ID, name, groups), or just the ID when neither knows them.
+pub(crate) async fn people_by_id(gateway: &Gateway, id: &str) -> Result<Vec<Person>, AdminError> {
+    let registry = gateway
+        .registry
+        .clone()
+        .ok_or_else(|| AdminError::Api(ApiError::unavailable()))?;
+    let directory = gateway
+        .access
+        .as_ref()
+        .ok_or_else(|| AdminError::Api(ApiError::unavailable()))?
+        .directory
+        .clone();
+    let (looked, seen) = (id.to_owned(), id.to_owned());
+    let live = tokio::task::spawn_blocking(move || {
+        directory.lookup(ai6::Lookup {
+            by: "id".to_owned(),
+            value: looked,
+            ..ai6::Lookup::default()
+        })
+    })
+    .await
+    .map_err(|_| AdminError::Api(ApiError::internal()))?
+    .ok()
+    .flatten();
+    let known = tokio::task::spawn_blocking(move || registry.principal(&seen))
+        .await
+        .map_err(|_| AdminError::Api(ApiError::internal()))?
+        .map_err(|_| AdminError::Api(ApiError::unavailable()))?;
+    let mut people: Vec<Person> = live.into_iter().collect();
+    people.extend(known.map(|record| Person {
+        id: record.id,
+        name: record.name,
+        groups: record.groups,
+        ..Person::default()
+    }));
+    if people.is_empty() {
+        people.push(Person {
+            id: id.to_owned(),
+            ..Person::default()
+        });
+    }
+    Ok(people)
 }
