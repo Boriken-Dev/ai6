@@ -243,6 +243,27 @@ fn short(commit: &str) -> &str {
     commit.get(..12).unwrap_or(commit)
 }
 
+/// The commit `branch` points at in the repository at `repository`, which is the Operation's own
+/// checkout. A Mission's copy is a worktree of it on its own branch, so its work is read there and
+/// not from the copy, whose `HEAD` a Run can write. `None` when the branch is not there.
+pub(crate) fn local_branch_tip(
+    repository: &Path,
+    branch: &str,
+    timeout: Duration,
+) -> Option<String> {
+    if !is_ref_name(branch) {
+        return None;
+    }
+    let spec = format!("refs/heads/{branch}^{{commit}}");
+    let run = git(
+        repository,
+        &["rev-parse", "--verify", "--quiet", &spec],
+        timeout,
+    )
+    .ok()?;
+    (run.code == Some(0)).then(|| first_line(&run.out).to_owned())
+}
+
 /// A commit on a branch of the remote: `commit` itself, or when none is named the one the
 /// working directory `work` is at. The branch's history is fetched to read it, outside any checkout.
 pub(crate) fn commit_on(

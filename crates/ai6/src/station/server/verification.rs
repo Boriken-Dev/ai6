@@ -456,6 +456,19 @@ fn declared_by(state: &DaemonState, mission_id: &str) -> Result<Vec<Deliverable>
     deliverables::declared(&role, &data).map_err(|error| error.to_string())
 }
 
+/// The Operation's own checkout on this Station, which the Mission's copy is a worktree of.
+fn operation_checkout(state: &DaemonState, mission: &Mission) -> Option<PathBuf> {
+    let operation = state
+        .roster
+        .operation(mission.operation_id.as_deref()?)
+        .ok()?;
+    operation
+        .workspace
+        .source
+        .clone()
+        .or_else(|| operation.path.clone())
+}
+
 /// Whether the Mission's working directory is on this Station's own disk.
 fn works_here(state: &DaemonState, mission_id: &str) -> Option<PathBuf> {
     let manifest = state.missions.lock().ok()?.operation(mission_id)?;
@@ -569,7 +582,13 @@ fn probe_one(
                 .map_or((target.unwrap_or_default(), None), |(branch, commit)| {
                     (branch, Some(commit))
                 });
-            probes::commit_on(address, work, (branch, commit), git_wait)
+            // The work's own commit is its branch's tip in the Operation's checkout, never read
+            // from the copy, which a Run can write.
+            let tip = (commit.is_none())
+                .then(|| own_branch.zip(operation_checkout(state, mission)))
+                .flatten()
+                .and_then(|(own, checkout)| probes::local_branch_tip(&checkout, own, git_wait));
+            probes::commit_on(address, work, (branch, commit.or(tip.as_deref())), git_wait)
         }
         DeliverableKind::File => {
             let Some(work) = work else {

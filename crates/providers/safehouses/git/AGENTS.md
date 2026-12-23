@@ -61,7 +61,7 @@ them in `[providers.git]`.
   exist either, and the `.git` pointer file is removed, so the working tree holds no `.git`)
   and `git checkout -B <base> --track origin/<base>`. Every command of a clone, the clone
   itself included, names `--git-dir` and `--work-tree` outright and runs with
-  `core.hooksPath` set to a directory that does not exist, `core.fsmonitor=false`,
+  `core.hooksPath` set to a file (`HEAD`, beneath which no hook can be found or made), `core.fsmonitor=false`,
   `commit.gpgsign=false`, `core.symlinks=false` (a committed link is checked out as a
   plain file holding its target), `core.autocrlf=false`, every filter driver blanked (`filter.<d>.clean`, `smudge`
   and `process` empty, `required=false`, for `lfs` and each driver the global or system
@@ -81,7 +81,7 @@ A new worktree's base is compared with the target branch at `spec.repository`, t
 keeps, fetched in a clean bare repository of the provider's own; with none, nothing is asked. No remote
 `source` names is ever asked, since a Run can write its configuration. Git commands that ask no remote
 (`worktree add`, `add`, `status`, `log`) run in `source` and in the copy with their configuration and
-filters, but with no hook (`core.hooksPath=/dev/null`) and no filesystem monitor.
+filters, but with no hook (`core.hooksPath` names a file of the system: `/dev/null`, on Windows `kernel32.dll`) and no filesystem monitor.
 
 ## Run behaviour
 
@@ -129,17 +129,40 @@ filters, but with no hook (`core.hooksPath=/dev/null`) and no filesystem monitor
   (or it exists and `base` is empty) the save is refused and nothing committed; a path that is not a `repository_path` is refused. Only before a replay does Git
   write those files into the working tree (`checkout HEAD --`, `clean -f -x --`, each path
   `:(literal)`), since a rebase needs it to match `HEAD`.
-- `exports()`: first `git fetch --prune --no-tags <remote>` for every configured remote (a
-  remote that cannot be reached fails the call), then `unexported` lists `"<short id>
-  <subject>"` for each commit in `<base>..HEAD` that none of those remotes' branches holds
-  (`--not --remotes=<remote>/*`), so a stale or locally written remote-tracking ref never
+- **Every command on a worktree copy** (`finish`, `diff`, `changes`, `exports`, `checkpoint`'s
+  commit, a re-attach) names the git directory the Station's own `git worktree add` made for it
+  (found from the Operation's checkout by the `gitdir` file there that names the copy, never from
+  the copy's `.git`) and the copy as the working tree, as a clone's do, with no hook, no
+  filesystem monitor, no signing and `safe.directory=*`; `core.autocrlf`, `eol` attributes and
+  links follow the Station user's configuration as the copy was made. A copy whose `.git` is not
+  a file holding `gitdir: <that directory>` is still read the same way, and is never removed by
+  `finish`, refuses a checkpoint, and is named in `finish`'s changes and `exports`' unexported
+  lines with what a person does (put the one `gitdir:` line back, or move the files to a new
+  Mission). A safe house in place has no git directory of its own: only the hook, filesystem
+  monitor and filter settings are overridden there. The Station's own `GIT_DIR`, `GIT_WORK_TREE`,
+  `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and the like are dropped from every command.
+- **Filters**: a driver (`filter.<name>.clean`, `smudge`, `process`) that the checkout's own
+  configuration defines or changes (scope `local` or `worktree` of `git config --show-scope`, what
+  it includes with it) is blanked, and not required, when a copy is made (`git worktree add`),
+  whenever it or the checkout in place is read, and in a checkpoint, since a Run can write that
+  configuration. So the files of such a driver are in the copy as they are committed (a
+  `git-crypt` file stays encrypted). A driver the Station user's global or system configuration
+  defines runs, and so does Git LFS as `git lfs install --local` writes it. A driver name holding
+  `=` in the checkout's configuration, which `-c` cannot spell, is refused by name.
+- `exports()`: for a clone, `git fetch --prune --no-tags <remote>` for every configured remote (a
+  remote that cannot be reached fails the call). For a worktree it fetches the Station's address
+  (`SafeHouseSpec::repository`) into a clean bare repository that borrows the copy's objects,
+  never a remote the copy lists; with no address nothing is asked and every commit since the
+  base is unexported. `unexported` lists `"<short id>
+  <subject>"` for each commit in `<base>..HEAD` that none of the remote's branches holds
+  (`--not --remotes=origin/*`), so a stale or locally written remote-tracking ref never
   makes work read as exported; a commit reachable only from a tag counts as unexported.
   `.gitmodules` adds a line saying submodules are not checked, and `filter=lfs` in
   `.gitattributes` a line saying LFS objects are not checked: either makes the work read as
   unexported. `dirty` is a non-empty `git status --porcelain --untracked-files=all
   --ignore-submodules=none`, whatever `status.showUntrackedFiles` says. `ignored` lists the
   paths `git status --ignored` reports, a directory ignored whole as one entry (`target`), for
-  the caller to judge. Each call reaches the network once per remote. A path that has
+  the caller to judge. Each call reaches the network once (a clone: once per remote). A path that has
   disappeared exports nothing.
 - `discard()`: `git worktree remove --force --force` and `git branch -D` of the Mission's
   branch, whatever they hold; what is already gone is skipped. A clone's directory is

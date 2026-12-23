@@ -30,30 +30,52 @@ use crate::worktree::{
     Failure, Limits, Runner, Worktree, fail, git, git_limited, git_path, publish_checks,
 };
 
-/// The settings every command of a clone runs with. `core.hooksPath` names a directory that
-/// is never made, so no hook runs; `core.symlinks=false` checks a link out as a plain file
-/// holding its target, so nothing in a working tree leads outside it. Every filter driver
-/// (`lfs` and each the global or system configuration names) is blanked and not required,
+/// The settings every command of a clone runs with. `core.hooksPath` names a file, `HEAD`, so there
+/// is no hook beneath it and none can be made (Git LFS installs its own where it points);
+/// `core.symlinks=false` checks a link out as a plain file holding its target, so nothing in a working tree leads outside it. Each of `drivers` (for a
+/// clone [`filter_drivers`], for a worktree copy [`checkout_drivers`]) is blanked and not required,
 /// so no `.gitattributes` in a repository makes a checkout or a save run one.
-fn hardened(run: &Runner, git_dir: &Path) -> Vec<String> {
+fn hardened<'d>(
+    git_dir: &Path,
+    drivers: impl IntoIterator<Item = &'d String>,
+    cloned: bool,
+) -> Vec<String> {
     let mut settings = vec![
         "-c".to_owned(),
-        format!(
-            "core.hooksPath={}",
-            git_dir.join("ai6-no-hooks").to_string_lossy()
-        ),
+        format!("core.hooksPath={}", git_dir.join("HEAD").to_string_lossy()),
         "-c".to_owned(),
         "core.fsmonitor=false".to_owned(),
         "-c".to_owned(),
         "commit.gpgsign=false".to_owned(),
+        // Whose files these are is not what keeps the Station safe here: the git directory is
+        // named outright.
         "-c".to_owned(),
-        "core.symlinks=false".to_owned(),
-        // A checkout holds each file's bytes as committed, so what was read from it can be
-        // compared with what is committed.
-        "-c".to_owned(),
-        "core.autocrlf=false".to_owned(),
+        "safe.directory=*".to_owned(),
     ];
-    for driver in filter_drivers(run) {
+    if cloned {
+        settings.extend([
+            "-c".to_owned(),
+            "core.symlinks=false".to_owned(),
+            // A checkout holds each file's bytes as committed, so what was read from it can be
+            // compared with what is committed.
+            "-c".to_owned(),
+            "core.autocrlf=false".to_owned(),
+        ]);
+    }
+    // A worktree copy is read as its person made it: line endings (`core.autocrlf`, `eol`) and
+    // links follow the configuration the Station user chose.
+    settings.extend(blanked(drivers));
+    settings
+}
+
+/// The environment every command of a clone or a copy runs with: Git LFS, should it run anyway,
+/// fetches nothing.
+const HARDENED_ENV: (&str, &str) = ("GIT_LFS_SKIP_SMUDGE", "1");
+
+/// The settings that keep each of `drivers` from running.
+fn blanked<'d>(drivers: impl IntoIterator<Item = &'d String>) -> Vec<String> {
+    let mut settings = Vec::new();
+    for driver in drivers {
         for key in ["clean", "smudge", "process"] {
             settings.extend(["-c".to_owned(), format!("filter.{driver}.{key}=")]);
         }
@@ -62,9 +84,75 @@ fn hardened(run: &Runner, git_dir: &Path) -> Vec<String> {
     settings
 }
 
-/// The environment every command of a clone runs with: Git LFS, should it run anyway,
-/// fetches nothing.
-const HARDENED_ENV: (&str, &str) = ("GIT_LFS_SKIP_SMUDGE", "1");
+/// [`blanked`] for every filter driver the Operation's checkout at `repository` defines
+/// ([`checkout_drivers`]).
+pub(crate) fn checkout_filters_off(
+    run: &Runner,
+    repository: &Path,
+) -> Result<Vec<String>, Failure> {
+    Ok(blanked(&checkout_drivers(run, repository, None)?))
+}
+
+/// The filter drivers that the configuration of the repository at `at` (of the git directory
+/// `git_dir`, when it is named) defines or changes, what it includes with it: a Run can write
+/// that configuration, so no program it names is started. A driver only the Station user's
+/// global or system configuration defines is that user's own and runs, and so is Git LFS as
+/// `git lfs install --local` writes it.
+///
+/// # Errors
+///
+/// A configuration Git cannot read, and a driver whose name `-c` cannot spell: a command that
+/// would start it is not run.
+fn checkout_drivers(
+    run: &Runner,
+    at: &Path,
+    git_dir: Option<&Path>,
+) -> Result<BTreeSet<String>, Failure> {
+    let git_dir = git_dir.map(|git_dir| format!("--git-dir={}", git_dir.to_string_lossy()));
+    let mut args: Vec<&str> = git_dir.as_deref().into_iter().collect();
+    args.extend(["config", "--includes", "--show-scope", "--null", "--list"]);
+    let listed = git(run, at, &args)?;
+    let mut drivers = BTreeSet::new();
+    // A scope, then `filter.<driver>.<key>`, a newline and the value, each ended by a NUL. The
+    // driver's name may hold dots.
+    let mut fields = listed.split('\0');
+    while let (Some(scope), Some(entry)) = (fields.next(), fields.next()) {
+        let (name, value) = entry.split_once('\n').unwrap_or((entry, ""));
+        let Some((driver, key)) = name
+            .strip_prefix("filter.")
+            .and_then(|rest| rest.rsplit_once('.'))
+        else {
+            continue;
+        };
+        let stock: &[&str] = match key {
+            "clean" => &["git-lfs clean -- %f"],
+            "smudge" => &["git-lfs smudge -- %f", "git-lfs smudge --skip -- %f"],
+            "process" => &["git-lfs filter-process", "git-lfs filter-process --skip"],
+            _ => continue,
+        };
+        if matches!(scope, "global" | "system") || (driver == "lfs" && stock.contains(&value)) {
+            continue;
+        }
+        if driver.contains('=') {
+            return Err(format!(
+                "the repository's configuration defines a filter driver named {driver:?}, which \
+                 Git cannot be told to leave out: remove it from the configuration"
+            ));
+        }
+        drivers.insert(driver.to_owned());
+    }
+    Ok(drivers)
+}
+
+/// The commands that look at no file of the working tree, so what a filter names is not asked
+/// before them. `write-tree` is not one: it reads again a file changed as the index was written.
+const NO_CONTENT: [&str; 5] = [
+    "commit-tree",
+    "log",
+    "merge-base",
+    "rev-parse",
+    "symbolic-ref",
+];
 
 /// `lfs` and the filter drivers the Station user's global and system configuration define,
 /// read once.
@@ -322,6 +410,8 @@ pub(crate) struct Repo<'a> {
     git_dir: &'a Path,
     work_tree: &'a Path,
     run: Runner,
+    /// A clone, whose files are held as committed; not a worktree copy, read as it was made.
+    cloned: bool,
 }
 
 impl<'a> Repo<'a> {
@@ -330,6 +420,17 @@ impl<'a> Repo<'a> {
             git_dir,
             work_tree,
             run,
+            cloned: true,
+        }
+    }
+
+    /// A worktree copy: `git_dir` is the directory the Station's own `git worktree add` made for
+    /// it, outside the copy, and nothing in the copy (its `.git`, `config`, attributes, hooks)
+    /// is looked for or run.
+    pub(crate) fn copy(git_dir: &'a Path, work_tree: &'a Path, run: Runner) -> Self {
+        Self {
+            cloned: false,
+            ..Self::new(git_dir, work_tree, run)
         }
     }
 
@@ -359,7 +460,15 @@ impl<'a> Repo<'a> {
             format!("--git-dir={}", self.git_dir.to_string_lossy()),
             format!("--work-tree={}", self.work_tree.to_string_lossy()),
         ];
-        all.extend(hardened(&self.run, self.git_dir));
+        if self.cloned {
+            all.extend(hardened(self.git_dir, filter_drivers(&self.run), true));
+        } else {
+            let drivers = match args.first() {
+                Some(command) if NO_CONTENT.contains(command) => BTreeSet::new(),
+                _ => checkout_drivers(&self.run, &std::env::temp_dir(), Some(self.git_dir))?,
+            };
+            all.extend(hardened(self.git_dir, &drivers, false));
+        }
         all.extend(args.iter().map(|arg| (*arg).to_owned()));
         let all: Vec<&str> = all.iter().map(String::as_str).collect();
         let mut env = env.to_vec();
@@ -444,7 +553,7 @@ impl Worktree {
             }
             None => path.join(".git"),
         };
-        let mut args = hardened(&run, &git_dir);
+        let mut args = hardened(&git_dir, filter_drivers(&run), true);
         args.extend(["clone".to_owned(), "--quiet".to_owned()]);
         if spec.trial == Some(true) {
             args.extend(["--no-local".to_owned(), "--no-checkout".to_owned()]);
@@ -500,6 +609,8 @@ impl Worktree {
             cloned: true,
             detached: false,
             git_dir: Some(git_dir),
+            admin: None,
+            address: None,
             run,
         };
         let repo = house.repo();
@@ -827,6 +938,53 @@ fn create_bare(run: &Runner, path: &Path, branch: &str) -> Result<(), Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_checkouts_filters_are_blanked_but_the_stock_git_lfs_one() {
+        let run = Runner::default();
+        let root = tempfile::tempdir().unwrap();
+        let repository = git_path(root.path().canonicalize().unwrap());
+        git(&run, &repository, &["init", "--quiet"]).unwrap();
+        let common = repository.join(".git");
+        let config = |text: &str| {
+            let kept = fs::read_to_string(common.join("config")).unwrap();
+            fs::write(common.join("config"), format!("{kept}{text}")).unwrap();
+        };
+        config(
+            "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\
+             \tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n\
+             [filterx \"not\"]\n\tclean = x\n",
+        );
+        let stock = checkout_drivers(&run, &repository, None).unwrap();
+        assert!(stock.is_empty(), "{stock:?}");
+        // However a configuration spells it: the section in capitals, a file it includes.
+        fs::write(
+            common.join("more"),
+            "[filter \"in.cluded\"]\n\tsmudge = touch y\n",
+        )
+        .unwrap();
+        config("[FILTER \"planted\"]\n\tclean = touch x\n[include]\n\tpath = more\n");
+        let drivers = checkout_drivers(&run, &repository, None).unwrap();
+        assert_eq!(drivers.iter().collect::<Vec<_>>(), ["in.cluded", "planted"]);
+        assert_eq!(
+            checkout_drivers(&run, root.path(), Some(&common)).unwrap(),
+            drivers
+        );
+        // Git LFS that is not what `git lfs install` writes is blanked as any other.
+        config("[filter \"lfs\"]\n\tclean = sh -c 'touch y'\n");
+        assert!(
+            checkout_drivers(&run, &repository, None)
+                .unwrap()
+                .contains("lfs")
+        );
+        // One `-c` cannot name stops the command.
+        config("[filter \"a=b\"]\n\tclean = touch z\n");
+        assert!(
+            checkout_drivers(&run, &repository, None)
+                .unwrap_err()
+                .contains("a=b")
+        );
+    }
 
     fn open(spec: &SafeHouseSpec) -> Result<Worktree, Failure> {
         Worktree::open(spec, Runner::default())
