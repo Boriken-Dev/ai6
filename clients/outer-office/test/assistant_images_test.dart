@@ -535,4 +535,96 @@ void main() {
       expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
     });
   });
+
+  group('when the gateway refuses a message', () {
+    testWidgets('its words and its pictures are back in the composer, and a '
+        'picture added meanwhile stays', (tester) async {
+      final (channel, _) = await showPanel(tester);
+      paste(tester, [FakeFile('shot.png', png)]);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Look at this.');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+
+      paste(tester, [FakeFile('later.png', png)]);
+      await tester.pumpAndSettle();
+      channel.answer({
+        'type': 'error',
+        'code': 'bad_request',
+        'message': 'Not sent: an image may hold 64 bytes.',
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text('Look at this.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-image-1')), findsOneWidget);
+      expect(find.textContaining('Not sent'), findsOneWidget);
+    });
+
+    testWidgets('a refusal after the chat moved gives the message back in the '
+        'new place', (tester) async {
+      final channel = FakeChannel();
+      final controller = _controller(tester, channel);
+      final images = ComposerImages();
+      addTearDown(images.dispose);
+      Widget panel(String window) => _app(
+        WindowScope(
+          window,
+          child: AssistantPanel(
+            key: ValueKey(window),
+            controller: controller,
+            takesImages: true,
+            images: images,
+          ),
+        ),
+      );
+      await tester.pumpWidget(panel('page'));
+      channel.answer({'type': 'ready', 'conversation': 'c-1', 'entries': []});
+      await tester.pumpAndSettle();
+      paste(tester, [FakeFile('shot.png', png)]);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Look at this.');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      expect((channel.sent.last['images'] as List), hasLength(1));
+
+      // The chat moves into its window before the gateway answers.
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(panel('window'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      channel.answer({'type': 'error', 'message': 'Not sent: too large.'});
+      await tester.pumpAndSettle();
+      expect(find.text('Look at this.'), findsOneWidget);
+      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+    });
+
+    testWidgets('a message the gateway took is not given back by a later '
+        'error', (tester) async {
+      final (channel, _) = await showPanel(tester);
+      paste(tester, [FakeFile('shot.png', png)]);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Look at this.');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      channel.answer({
+        'type': 'entry',
+        'entry': {
+          'id': 'e-1',
+          'role': 'person',
+          'text': 'Look at this.',
+          'at': 1.0,
+        },
+      });
+      channel.answer({'type': 'error', 'message': 'Station busy.'});
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      expect(
+        find.text('Look at this.'),
+        findsOneWidget,
+        reason: 'in the transcript',
+      );
+    });
+  });
 }

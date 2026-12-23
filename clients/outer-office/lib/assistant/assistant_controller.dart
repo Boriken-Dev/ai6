@@ -371,6 +371,23 @@ class AssistantController extends ChangeNotifier {
   Map<String, Object?>? _unanswered;
   int _saidBefore = 0;
 
+  /// The pictures of [_unanswered], handed back with its words when Universal Exports refuses
+  /// the message before it is in the conversation.
+  List<OutgoingImage> _unansweredImages = const [];
+
+  /// A message Universal Exports refused (too many or too large pictures, say) before it was in
+  /// the conversation, until a composer has taken it back.
+  ({String text, List<OutgoingImage> images})? _returned;
+
+  /// Takes the refused message back, once, so the person can change it and send it again.
+  ({String text, List<OutgoingImage> images})? takeReturned() {
+    final returned = _returned;
+    _returned = null;
+    return returned;
+  }
+
+  bool get hasReturned => _returned != null;
+
   int _said(Object? text) => entries
       .where((entry) => entry.role == 'person' && entry.text == text)
       .length;
@@ -598,6 +615,16 @@ class AssistantController extends ChangeNotifier {
         stopping = busy && message['stopping'] == true;
       case 'error':
         problem = message['message'] as String? ?? 'Moneypenny refused that.';
+        // A message not yet in the conversation was not taken: its words and pictures go back to
+        // the composer instead of being lost.
+        if (_unanswered case final frame?) {
+          _returned = (
+            text: frame['text'] as String,
+            images: _unansweredImages,
+          );
+          _unanswered = null;
+          _unansweredImages = const [];
+        }
         _refused = _refused || message['code'] == 'unauthorized';
       default:
         return;
@@ -643,6 +670,7 @@ class AssistantController extends ChangeNotifier {
     };
     if (connected) {
       _unanswered = frame;
+      _unansweredImages = images;
       _saidBefore = _said(text);
     }
     _send(frame);

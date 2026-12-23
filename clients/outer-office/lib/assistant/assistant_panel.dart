@@ -244,6 +244,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
   void initState() {
     super.initState();
     widget.controller.addListener(_showReveal);
+    widget.controller.addListener(_takeRefusedBack);
     widget.controller.open();
     unawaited(widget.ownAgents?.refresh());
     _message.addListener(_edited);
@@ -306,6 +307,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     if (_composer.onKeyEvent == _composerKey) _composer.onKeyEvent = null;
     _ownComposer?.dispose();
     widget.controller.removeListener(_showReveal);
+    widget.controller.removeListener(_takeRefusedBack);
     _lostPoll?.cancel();
     _ownMessage?.dispose();
     _ownImages?.dispose();
@@ -356,6 +358,17 @@ class _AssistantPanelState extends State<AssistantPanel> {
     } on Object catch (error) {
       notices.error('The conversation was not exported: $error');
     }
+  }
+
+  /// Puts a message Universal Exports refused back where it was written: its words, before what
+  /// was typed since, and its pictures.
+  void _takeRefusedBack() {
+    if (!widget.controller.hasReturned) return;
+    final back = widget.controller.takeReturned();
+    if (back == null) return;
+    final typed = _message.text;
+    _message.text = typed.trim().isEmpty ? back.text : '${back.text}\n$typed';
+    _pictures.addAll(back.images);
   }
 
   /// Shows a password the person just confirmed resetting, once, outside the conversation.
