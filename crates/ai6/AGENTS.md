@@ -3325,12 +3325,15 @@ impl RunLaunch { pub fn new(handler, terminal, working_directory) -> Self;
     // Run's coverage_start() (its window's start, else when it was recorded).
 #[non_exhaustive] pub struct EvidenceFlag { pub deliverable: Deliverable, pub freshness: Freshness, pub run: Option<String>, pub at: f64 }
     // RunRecord::evidence_flags(): the findings that are not Fresh; RunRecord::coverage_start() -> Option<f64>
-#[non_exhaustive] pub struct RunResult { pub state: String /* the Mission state: working, blocked,
-    stalled, done, failed, blown, abandoned, parked, quarantined, held, verifying */, pub reason: Option<String>
+#[non_exhaustive] pub enum ResultState { Known(MissionState), Other(String) /* a word another build wrote, kept as written */ }
+    // ResultState::{parse(&str), known() -> Option<MissionState>, as_str(), ends()}; From<MissionState|&str|String>,
+    // PartialEq<MissionState>, Display; read and written as the state's word (queued, working, blocked, stalled, done,
+    // failed, blown, abandoned, parked, quarantined, held, verifying; MissionState::word() spells each)
+#[non_exhaustive] pub struct RunResult { pub state: ResultState, pub reason: Option<String>
     /* a blocked Mission's reason (green-ink, issue, budget, interrupted, clearance-lowered), or
        RunResult::HANDED_OFF */, pub denied_tools: u32, pub changes: Option<u32>,
     pub since: Option<u64> /* Unix seconds the Registry first saw the Run report this state */ }
-impl RunResult { pub const HANDED_OFF: &'static str; pub fn new(state) -> Self;
+impl RunResult { pub const HANDED_OFF: &'static str; pub fn new(state: impl Into<ResultState>) -> Self;
     pub fn reason(self, Option<String>) -> Self; pub fn denied_tools(self, usize) -> Self }
 impl RunRecord { pub fn leased_at(&self, now: f64) -> bool;   // false once closed
     pub fn takes_verdict(&self) -> Result<(), RunError> }   // Unsettled unless it ended done or held, or is verifying
