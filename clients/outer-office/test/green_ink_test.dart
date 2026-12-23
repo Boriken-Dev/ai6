@@ -5,11 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
-    show Dialog, Key, MaterialApp, Scaffold, Tab, TextField;
+    show Dialog, Key, MaterialApp, Scaffold, SizedBox, Tab, TextField, ValueKey;
 import 'package:outer_office/green_ink/green_ink_page.dart';
 import 'package:outer_office/green_ink/note_limit.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
+import 'package:outer_office/shell/oo_link.dart' show OoLink;
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 
 import 'shell_navigation.dart';
@@ -53,6 +54,9 @@ class FakeGreenInk {
   bool decided = false;
   bool revoked = false;
   bool rearmed = false;
+
+  /// Fields the expired row carries beside the request, such as `notified_at`.
+  Map<String, Object?> expiredRow = const {};
 
   /// Whether the Operation holds a rejected request and no expired one.
   bool rejection = false;
@@ -109,6 +113,7 @@ class FakeGreenInk {
                     'decision': 'expired',
                     'signer': 'expiry',
                     'at': 1_798_086_400.0,
+                    ...expiredRow,
                   },
                 ],
         ),
@@ -394,6 +399,58 @@ void main() {
       gateway.requests.where((request) => request.url.path.endsWith('/rearm')),
       isEmpty,
     );
+  });
+
+  Future<void> expiredTab(WidgetTester tester, FakeGreenInk gateway) async {
+    final board = await signedIn(gateway);
+    addTearDown(board.dispose);
+    await openAdministration(tester, board);
+    await tester.tap(find.widgetWithText(Tab, 'Expired'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExpiredGreenInkPage), findsOneWidget);
+  }
+
+  const waits = ValueKey('expired-waits-for-mission');
+
+  testWidgets('an expired request with a mode and not yet carried out says it '
+      'waits for its Mission, and links to it', (tester) async {
+    final gateway = FakeGreenInk()
+      ..customRequest = {...pendingRequest(), 'on_expiry': 're_ask'};
+    await expiredTab(tester, gateway);
+    expect(find.byKey(waits), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(waits),
+        matching: find.textContaining('waits for its Mission'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(waits),
+        matching: find.textContaining('asked again'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: find.byKey(waits), matching: find.byType(OoLink)),
+      findsOneWidget,
+      reason: 'a link to the Mission',
+    );
+  });
+
+  testWidgets('a parked request, or one already carried out, does not say it '
+      'waits', (tester) async {
+    await expiredTab(tester, FakeGreenInk());
+    expect(find.byKey(waits), findsNothing, reason: 'parked');
+    await tester.pumpWidget(const SizedBox());
+    await expiredTab(
+      tester,
+      FakeGreenInk()
+        ..customRequest = {...pendingRequest(), 'on_expiry': 're_ask'}
+        ..expiredRow = {'notified_at': 1_798_086_500.0},
+    );
+    expect(find.byKey(waits), findsNothing, reason: 'told');
   });
 
   testWidgets('the Expired tab lists what lapsed and re-arms it', (

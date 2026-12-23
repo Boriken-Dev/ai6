@@ -234,10 +234,23 @@ class ExpiredGreenInkSummary {
   const ExpiredGreenInkSummary({
     required this.request,
     required this.expiredAt,
+    this.decision = 'expired',
+    this.notifiedAt,
   });
 
   final GreenInkRequestSummary request;
   final double expiredAt;
+
+  /// `expired` or `rejected`.
+  final String decision;
+
+  /// When the Station told the Agent, as Unix seconds; `null` while it has not.
+  final double? notifiedAt;
+
+  /// Whether the request expired with a mode to carry out and the Station has not yet: it waits
+  /// for its Mission to go on, and is then judged under the policy of that moment.
+  bool get waitsForMission =>
+      decision == 'expired' && request.onExpiry != 'park' && notifiedAt == null;
 
   factory ExpiredGreenInkSummary.fromJson(Map<String, dynamic> json) =>
       ExpiredGreenInkSummary(
@@ -245,6 +258,8 @@ class ExpiredGreenInkSummary {
           json['request'] as Map<String, dynamic>,
         ),
         expiredAt: (json['at'] as num).toDouble(),
+        decision: json['decision'] as String? ?? 'expired',
+        notifiedAt: (json['notified_at'] as num?)?.toDouble(),
       );
 }
 
@@ -916,6 +931,25 @@ class _ExpiredCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 8),
+            if (record.waitsForMission) ...[
+              Wrap(
+                key: const ValueKey('expired-waits-for-mission'),
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text('It waits for its Mission to go on: '),
+                  OoLinkLine([
+                    (
+                      'Mission ${board.handleOf(request.operationId, request.missionId)}',
+                      OoLinkTo.mission(request.operationId, request.missionId),
+                    ),
+                  ], style: DefaultTextStyle.of(context).style),
+                  Text(
+                    ', then it is ${request.onExpiryText}, under the policy of that moment.',
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+            ],
             GreenInkReason(
               reason: request.reason,
               links: request.links,
