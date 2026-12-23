@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Outer Office: a password a Confirm on the Tasks page set is shown once, in a dialog as in Moneypenny's chat, and forgotten when the dialog closes, the page is left, the address changes or somebody signs out (it was never shown). A sign-out now closes every open dialog with what it showed.
+- Outer Office: a screen reader hears the Operation menu of New Mission, and the one of the empty Missions page, in the browser (it had no name there); a test walks the rail pages and New Mission for a control that can be pressed and has no name (`test/semantics_names_test.dart`, also run with `--platform chrome`).
+- Outer Office: the expired green ink list says that a request with a mode that is not carried out yet waits for its stalled Mission, links to the Mission and names what is then done.
+- Outer Office: a message Universal Exports refuses (too many or too large pictures) comes back to the composer with its words and pictures, in whichever window the chat is.
+- Outer Office: a gateway that is busy checking passwords (`503`, reason `unavailable`, `Retry-After`) is shown on the sign-in page as "The gateway is busy checking passwords. Try again in N seconds." with the countdown, never as a wrong password.
+
 - Outer Office in a browser: the address follows the page again, and a link, a reload, back and forward open what they name. Since the chat's window became a view of the running app (Chrome, Edge, Firefox), Flutter's engine neither read nor wrote the address, so every link opened Overview and back and forward did nothing; the app now does it. Back, forward and a typed address also close a dialog of the page left.
 - `[login] pending_seconds`, `pending_tries`, `enrol_fresh_seconds` and `max_pins` are followed by a running gateway, as the rest of the table is; a change of them waited for a restart.
 - Two right steps of one waiting sign-in at two gateways at the same moment no longer leave a sign-in nobody can finish: the first to settle completes it, and the other decides again from both steps or is told it ended. A try that no provider could judge is given back to the sign-in as well as to the person.

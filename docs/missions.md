@@ -933,7 +933,7 @@ green_ink_expired_window` (30 days), the newest first and at most `[registry.lim
 expired_listed` (200). A request a person approved is not on it. The same tab lists the requests a
 person **rejected** (`GET .../green-ink/rejected?since=UNIX`, same window and bound) with a Reopen
 action: it calls the re-arm route, gated on `approval.decide` like the rest of the page, and the
-request waits for a decision again as the same request.
+request waits for a decision again as the same request. An expired request with a mode (not `park`) that the Station has not carried out yet (no `notified_at`) says on its card that it waits for its Mission to go on, links to the Mission, and names what is then done, under the policy of that moment.
 
 A person with `approval.decide` can re-arm one: `POST .../green-ink/{request_id}/rearm` with
 `{"note"?, "expires_in_secs"?}`, `ai6ctl green-ink rearm REQUEST_ID --operation G [--note TEXT]

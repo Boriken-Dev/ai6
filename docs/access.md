@@ -603,7 +603,7 @@ offers it: `password` (a name and a secret) or `proxy` (an identity the reverse 
 sign-in page shows the form, the proxy's button (a tab beside it) or both; when the route does not answer `200` it shows the
 form, and when the gateway cannot be reached it says so with **Try again**. A method it does not know is left out, and when
 no method is left it says this app cannot use what the gateway asks for. A wrong password and an unknown
-account read the same, a `429` counts its `Retry-After` down and holds **Continue** until then,
+account read the same, a `429` counts its `Retry-After` down and holds **Continue** until then, a `503` with reason `unavailable` and a `Retry-After` (the gateway is busy checking passwords) says so and counts down the same way, never that the password was wrong,
 and a `403` asks an administrator to check `public_origin` and the proxy. A refusal that carries a `reason` (a word of
 `Refusal`: `failed`, `ended`, ...) is worded by it; a `401` at a later step with none still reads "that code did not work, or the
 sign-in ran out", since the gateway does not say yet which it was. A sign-in that ended, or whose `expires_in` ran out while

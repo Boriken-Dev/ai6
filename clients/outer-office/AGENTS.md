@@ -140,6 +140,7 @@ whose origin is not `https://` and the relying party ID is refused before the pr
 ## Verification
 
 From this directory, run `dart format --output=none --set-exit-if-changed lib test`, `flutter analyze`, `flutter test`, and build the Windows and Web targets with the documented main SDK.
+A control a screen reader can press needs a name, and some names are lost only in the browser: also run `flutter test --platform chrome test/semantics_names_test.dart`. A `DropdownMenu` that opens on a tap goes through `OoMenuName` (`lib/widgets/oo_menu_name.dart`).
 
 `lib/issues/linked_issues.dart` holds a Mission's Linked issues section and the issue proposals panel.
 Issue text is other people's: show it through `revealInvisible`. An action a person lacks is shown
