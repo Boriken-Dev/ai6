@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A Run's final report is filed with the Station that files it and its fence, and refused (`RunError::Stale`) when another Station took the Run since: `RunStore::file_final_report(&report, station, fence)`. A Station cut off for a while could replace the report of the one that went on.
+- A SQL Registry that was moved back refuses every write of a process of the newer build that still runs; audit entries, Station reports, green ink, final reports and charges were still written, to tables nobody read.
+- Naming a passkey or taking one away needs a sign-in the policy still accepts (`resume`), not a rule for `enrol`, so a lost device can always be taken off; a refusal to add one says that a rule for `enrol` is missing.
+- `ai6 config check` notes an Operation with no charge of its own and what that leaves undone, and a `sign_in_policy` with passkeys or codes and no rule for `enrol`, which the gateway's start says too.
 - Outer Office: a password a Confirm on the Tasks page set is shown once, in a dialog as in Moneypenny's chat, and forgotten when the dialog closes, the page is left, the address changes or somebody signs out (it was never shown). A sign-out now closes every open dialog with what it showed.
 - Outer Office: a screen reader hears the Operation menu of New Mission, and the one of the empty Missions page, in the browser (it had no name there); a test walks the rail pages and New Mission for a control that can be pressed and has no name (`test/semantics_names_test.dart`, also run with `--platform chrome`).
 - Outer Office: the expired green ink list says that a request with a mode that is not carried out yet waits for its stalled Mission, links to the Mission and names what is then done.

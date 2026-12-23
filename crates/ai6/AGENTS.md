@@ -1554,9 +1554,9 @@ pub struct StationRuntime { max_concurrent_missions, stall_timeout, loop_timeout
 impl StationRuntime { pub fn validate(&self) -> Result<(), String>;   // includes StationLimits::validate
     pub fn limits(&self) -> StationLimits;                             // the tables and providers
     pub fn duration(seconds: Option<f64>) -> Option<Duration>; }
-pub struct SignInProvider { provider: String, config: Option<ProviderConfig> }   // new(), config()
+pub struct SignInProvider { provider: String, config: Option<ProviderConfig> }   // new(), config(); PASSKEY, TOTP: the ids of the gateway's own two
 pub type ProviderConfig = ChosenSettings;   // a provider's configuration as guatiao's object
-pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rules" = RULES */, config: Option<ProviderConfig> }   // new(), rules(config), config()
+pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rules" = RULES */, config: Option<ProviderConfig> }   // new(), rules(config), config(); names_purpose(&str) -> Option<bool>: a rule lists it (None: not the rules provider)
 /// Links to a person's own agent. The Registry holds the relay's public key id and whose it is,
 /// never a code or a secret (`AgentLinkRecord`: link_id, person_id, label, peer_id `sha256:HEX`,
 /// created_at, last_seen, revoked_at; `revoked()`; `validate(&AgentLinkLimits)`). `AgentLinkStore`:
@@ -1583,6 +1583,7 @@ pub struct SignInPolicyProvider { provider: String /* default "coqui_signin_rule
 /// stamps `KEY_SCOPES_ATTRIBUTE`/`KEY_ID_ATTRIBUTE` on a `Person`, `key_permits` judges a request,
 /// `KeyNarrowed` wraps an `Authorizer` with it, `EffectiveAccess` applies it and is never chief for
 /// a narrowed person, `clear_key` removes it.
+// UnexRecord::enrols_nobody() -> Option<&'static str>: what to tell a person when passkeys or codes are configured and no sign-in rule is for `enrol`
 pub struct UnexRecord { authenticators: Vec<SignInProvider> /* ordered; each answers the credentials it claims */,
     sign_in_policy: Option<SignInPolicyProvider> /* None: each configured method alone is enough; bearer keys are outside it */, key_ttl /* None: 90 days; 0 never */, directory, directory_config,
     authorizer, authorizer_config, proxy_user_header, proxy_lookup_by /* "name" */,
@@ -3409,7 +3410,9 @@ pub fn judged_run(records, operation: &str, named: Option<&str>, Judging, lease:
     // the Run a person's word is on: the named one (it must belong to `operation` and take `Judging`), else the highest
     // run, except that a lost one gives way to the Run that holds verification; then the brief must still be claimed by the
     // Run's Station at its generation (`BriefMoved`); `WrongRun { named, verifying }` for a Run that is not to be judged
-    fn file_final_report(&self, &FinalReport) -> io::Result<()>   // replaces the Run's; SQL: ai6_rec_final_reports
+    fn file_final_report(&self, &FinalReport, station: &str, fence: u64) -> Result<(), RunError>
+        // replaces the Run's; NotFound for no such Run, Stale unless `station` was the last to take it, with `fence` (a
+        // lapsed lease nobody took is no bar); SQL: ai6_rec_final_reports
     fn final_report(&self, run_id) -> io::Result<Option<FinalReport>>
 }
 ```

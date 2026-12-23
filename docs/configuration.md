@@ -2472,7 +2472,9 @@ access policy, the provider pins, the Station's runtime settings, the Registry's
 settings, and an `unex` record that sets an `authorizer`, a `sign_in_policy` or a
 `proxy_user_header`. The whole configuration is refused instead, and the answer says which record
 and why. The command exits non-zero when it names anything or refuses, so a deployment can run
-it before it activates a build.
+it before it activates a build. It notes, and does not fail for, an Operation with no
+[charge](charges.md) of its own, and a `sign_in_policy` that has no rule for `enrol` where passkeys or
+one-time codes are configured, since nobody then adds one.
 
 The command also judges that M and every Station have a charge ([Charges](charges.md#configuration)):
 it is an error when there is no `m` record, and when the Station checked (`--station`, or the

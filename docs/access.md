@@ -577,8 +577,8 @@ With no `sign_in_policy` a passkey alone is enough from anywhere, as a password 
 | `GET /v1/user/passkeys` | a sign-in; `{ configured, may_register, passkeys: [{ id, label, made_unix, used_unix, disabled, synced }] }` |
 | `POST /v1/user/passkeys/begin` | a sign-in the policy decides for `enrol` from here when a `sign_in_policy` is configured (a rule for `enrol` must be written out: a passkey signs in alone, so it is judged as a second factor is), and for `resume` (as a renewal asks) when none is; answers `{ "options" }` for `navigator.credentials.create` |
 | `POST /v1/user/passkeys/finish` | the same, and `{ "answer", "label" }`; audited `passkey.registered` before it is kept, and answers the list |
-| `PATCH /v1/user/passkeys/{id}` | the same, `{ "label" }`; one of the person's own, else `404` |
-| `DELETE /v1/user/passkeys/{id}` | the same; audited `passkey.removed` before it goes, and answers the list |
+| `PATCH /v1/user/passkeys/{id}` | a sign-in the policy decides for `resume` from here (no rule for `enrol` is needed to keep or lose one), `{ "label" }`; one of the person's own, else `404` |
+| `DELETE /v1/user/passkeys/{id}` | as `PATCH`; audited `passkey.removed` before it goes, and answers the list |
 
 A person registers several, each named, and a passkey a person removes signs nobody in from then on;
 a person who removes their last one signs in by another method the policy offers. Every challenge
