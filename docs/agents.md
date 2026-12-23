@@ -1611,6 +1611,8 @@ network = []                                 # the hosts it may reach; none is n
 | `acp` | `session/new` `mcpServers` stdio entries | declared unsupported: ACP cannot deny a tool | declared unsupported: the agent applies its own sandbox | declared unsupported |
 | `antigravity` | stdio entries in the Run's `mcp_config.json` | `mcp(<server>/<tool>)` permission rules | declared unsupported | declared unsupported |
 
+- **`deny` holds the model's tool list, not the server.** A Run that can run commands (a field Run's shell) can start the same server's command itself and call the denied tool, so `deny` is no boundary against it. What holds it is the sandbox profile, or a server that checks a credential of its own.
+
 - **Codex and escalation.** Codex runs a command or file change a person approves outside its
   sandbox, so the Codex handler's `escalation_under_sandbox` decides what an approval request of a
   Run whose loadout sets a sandbox gets: `refuse` (the default) declines it before green ink is asked
