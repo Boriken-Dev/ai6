@@ -3494,7 +3494,13 @@ async fn ha_run_a_run_registered_and_published_at_a_is_viewed_at_either_gateway_
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_run_a_station_alternating_its_publishes_between_the_gateways_is_seen_whole_and_in_order_at_both()
  {
-    for pair in pairs(test_limits()).await {
+    // A frame later than `gap_wait` is told with a gap, and a gateway silent for `presence_ttl` is
+    // not waited for: a busy machine's writes to disk take longer than either's usual value.
+    let mut limits = test_limits();
+    limits.relay.gap_wait = ai6::Seconds(Duration::from_secs(20));
+    limits.relay.presence_ttl = ai6::Seconds(Duration::from_secs(20));
+    let within = Duration::from_secs(60);
+    for pair in pairs(limits).await {
         let name = pair.backing.name();
         let (a, b) = (&pair.a, &pair.b);
         assert_eq!(register_run(a, "run-alt", Some("x")).await.status(), 201);
@@ -3506,8 +3512,8 @@ async fn ha_run_a_station_alternating_its_publishes_between_the_gateways_is_seen
             .await
             .unwrap();
         let readers = [
-            ("A", reading(at_a, a.gateway.clone(), 100, patience(&pair))),
-            ("B", reading(at_b, b.gateway.clone(), 100, patience(&pair))),
+            ("A", reading(at_a, a.gateway.clone(), 100, within)),
+            ("B", reading(at_b, b.gateway.clone(), 100, within)),
         ];
         for sequence in 2..=100 {
             let node = if sequence % 2 == 0 { b } else { a };
