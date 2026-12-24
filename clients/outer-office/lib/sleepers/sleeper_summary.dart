@@ -80,6 +80,7 @@ class SleeperSummary {
     this.pinProblem,
     this.loadouts = const [],
     this.loadoutProblem,
+    this.sweep,
     this.runNowWaiting = false,
   });
 
@@ -125,6 +126,9 @@ class SleeperSummary {
   /// when they are; the gateway refuses to authorize or run it meanwhile.
   final String? loadoutProblem;
 
+  /// The Source whose changed items each of its briefs lists, when it sweeps one.
+  final String? sweep;
+
   /// Whether a run now waits for the Run in flight to be superseded.
   final bool runNowWaiting;
 
@@ -151,6 +155,7 @@ class SleeperSummary {
     pinProblem: json['pin_problem'] as String?,
     loadouts: [...?(json['loadouts'] as List<dynamic>?)?.cast<String>()],
     loadoutProblem: json['loadout_problem'] as String?,
+    sweep: json['sweep'] as String?,
     runNowWaiting: json['run_now_waiting'] as bool? ?? false,
   );
 

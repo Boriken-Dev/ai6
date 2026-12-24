@@ -454,6 +454,12 @@ class _SleepersPageState extends State<SleepersPage> {
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: tokens.muted),
           ),
+        if (sleeper.sweep case final source?)
+          Text(
+            'Sweeps $source: its briefs list what changed there since the last window that settled',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: tokens.muted),
+          ),
         if (sleeper.loadoutProblem case final problem?)
           Text(
             'Its loadouts cannot be given: $problem',

@@ -539,6 +539,12 @@ fn sleeper(view: &SleeperView, now: f64, lines: &mut Vec<Line>) {
             "a run now waits for the Run in flight".to_owned(),
         ));
     }
+    if let Some(source) = &view.sweep {
+        lines.push((
+            "SWEEPS",
+            format!("the items of Source {source} that changed since the last window that settled"),
+        ));
+    }
     if let Some(last) = &view.last {
         lines.push((
             "START",

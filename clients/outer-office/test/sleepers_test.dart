@@ -20,6 +20,7 @@ Map<String, Object?> sleeper(
   String? pinProblem,
   List<String> loadouts = const [],
   String? loadoutProblem,
+  String? sweep,
 }) => {
   'name': name,
   'title': 'Title of $name',
@@ -40,6 +41,7 @@ Map<String, Object?> sleeper(
   'pin_problem': pinProblem,
   'loadouts': loadouts,
   'loadout_problem': loadoutProblem,
+  'sweep': sweep,
   'run_now_waiting': false,
 };
 
@@ -307,6 +309,26 @@ void main() {
     expect(read.loadoutProblem, problem);
     expect(SleeperSummary.fromJson({'name': 'x'}).loadouts, isEmpty);
     expect(SleeperSummary.fromJson({'name': 'x'}).loadoutProblem, isNull);
+  });
+
+  testWidgets('a Sleeper that sweeps a Source says which', (tester) async {
+    final board = await signedIn(
+      <Uri>[],
+      sleepers: [
+        sleeper('sweeping', sweep: 'tracker'),
+        sleeper('plain'),
+      ],
+    );
+    addTearDown(board.dispose);
+    await open(tester, board);
+
+    expect(find.textContaining('Sweeps tracker:'), findsOneWidget);
+    expect(find.textContaining('Sweeps '), findsOneWidget);
+    expect(
+      SleeperSummary.fromJson({'name': 'x', 'sweep': 'tracker'}).sweep,
+      'tracker',
+    );
+    expect(SleeperSummary.fromJson({'name': 'x'}).sweep, isNull);
   });
 
   testWidgets('Authorize shows the 422 reason the gateway refused with', (

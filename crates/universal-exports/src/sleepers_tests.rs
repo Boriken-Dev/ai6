@@ -537,3 +537,16 @@ async fn a_person_who_may_not_read_the_loadouts_cannot_authorize_a_sleeper_that_
     assert_eq!(status, 422, "{body}");
     assert_eq!(approval().unwrap().at, 1, "the approval was not renewed");
 }
+
+#[tokio::test]
+async fn the_list_says_which_source_a_sleeper_sweeps() {
+    let sweeping = Sleeper {
+        sweep: Some("tracker".to_owned()),
+        ..nightly()
+    };
+    let fixture = fixture(&[("deps", sweeping)]).await;
+    assert_eq!(fixture.list().await["sweep"], "tracker");
+
+    fixture.source.replace(roster(&[("deps", nightly())]));
+    assert!(fixture.list().await["sweep"].is_null());
+}

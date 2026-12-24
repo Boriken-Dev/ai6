@@ -204,6 +204,7 @@ pub(crate) async fn list_sleepers(
                         .and_then(|m| m.why.clone()),
                     pin_problem: pin_problem(&snapshot.roster, &key, sleeper, now),
                     loadouts: sleeper.loadouts.clone(),
+                    sweep: sleeper.sweep.clone(),
                     loadout_problem: loadout_problem(
                         source.as_ref(),
                         registry.as_ref(),

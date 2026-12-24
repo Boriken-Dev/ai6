@@ -546,7 +546,7 @@ const SLEEPERS: &str = r#"{"operation_id":"G","sleepers":[
    "authorization":"authorized","authorized_by":"operator-007","next_window":1800000000,
    "last":{"window":"20261025T0300Z","fired_at":1700000000,"mission_id":"uid-1","handle":"G-4",
            "state":"done","reason":null},
-   "not_fired":null,"run_now_waiting":false},
+   "not_fired":null,"sweep":"gh","run_now_waiting":false},
   {"name":"tidy\u0007","title":"Tidy","trigger":"event","schedule":"","on":"source:gh:push",
    "agent":null,"role":"writer","stations":["hq"],"standing":true,"resume":true,"enabled":false,
    "authorization":"waiting","authorized_by":null,"next_window":null,"last":null,

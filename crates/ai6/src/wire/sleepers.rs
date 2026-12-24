@@ -89,6 +89,9 @@ pub struct SleeperView {
     /// meanwhile, and a window that comes is skipped with this reason.
     #[serde(default)]
     pub loadout_problem: Option<String>,
+    /// The Source whose changed items each brief lists, when it sweeps one.
+    #[serde(default)]
+    pub sweep: Option<String>,
     /// Whether a run now is waiting for the Run in flight to be superseded.
     pub run_now_waiting: bool,
 }
