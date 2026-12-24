@@ -19,10 +19,6 @@ column ai6_agent_roles id text NO
 column ai6_agent_roles operation text NO 
 column ai6_agent_roles revision bigint NO 
 column ai6_agent_roles role text NO 
-column ai6_api_keys id text NO 
-column ai6_api_keys owner text NO 
-column ai6_api_keys record text NO 
-column ai6_api_keys revision bigint NO 
 column ai6_brief_leases expires double precision NO 
 column ai6_brief_leases key text NO 
 column ai6_brief_leases meta text NO 
@@ -253,6 +249,19 @@ column ai6_rec_access_tokens session_cookie boolean NO
 column ai6_rec_access_tokens sign_in text YES 
 column ai6_rec_access_tokens station_run text YES 
 column ai6_rec_access_tokens token_id text NO 
+column ai6_rec_api_keys account text NO 
+column ai6_rec_api_keys coqui_db_revision bigint NO 0
+column ai6_rec_api_keys created_at bigint NO 
+column ai6_rec_api_keys created_at_nsec integer NO 
+column ai6_rec_api_keys expires_at bigint YES 
+column ai6_rec_api_keys expires_at_nsec integer YES 
+column ai6_rec_api_keys id text NO 
+column ai6_rec_api_keys last_used_at bigint YES 
+column ai6_rec_api_keys last_used_at_nsec integer YES 
+column ai6_rec_api_keys name text NO 
+column ai6_rec_api_keys owner text NO 
+column ai6_rec_api_keys owner_name text NO 
+column ai6_rec_api_keys scopes bytea NO 
 column ai6_rec_approvals agent text NO 
 column ai6_rec_approvals awaiting text NO 
 column ai6_rec_approvals charge boolean NO 
@@ -661,6 +670,18 @@ column ai6_rec_reports updated bigint NO
 column ai6_rec_reports updated_by text YES 
 column ai6_rec_reports updated_nsec integer NO 
 column ai6_rec_reports words text NO 
+column ai6_rec_roster_holds agent text NO 
+column ai6_rec_roster_holds approval text YES 
+column ai6_rec_roster_holds at bigint NO 
+column ai6_rec_roster_holds at_nsec integer NO 
+column ai6_rec_roster_holds by text NO 
+column ai6_rec_roster_holds coqui_db_revision bigint NO 0
+column ai6_rec_roster_holds operation text NO 
+column ai6_rec_roster_holds reason text NO 
+column ai6_rec_roster_holds route_handler text YES 
+column ai6_rec_roster_holds route_key text NO 
+column ai6_rec_roster_holds route_model text YES 
+column ai6_rec_roster_holds route_pool text YES 
 column ai6_rec_run_contexts content text NO 
 column ai6_rec_run_contexts conversation text YES 
 column ai6_rec_run_contexts coqui_db_revision bigint NO 0
@@ -760,6 +781,21 @@ column ai6_rec_runs verdict_by text YES
 column ai6_rec_runs verdict_note text YES 
 column ai6_rec_runs verdict_verdict text YES 
 column ai6_rec_runs window text YES 
+column ai6_rec_sleeper_authorizations at timestamp with time zone NO 
+column ai6_rec_sleeper_authorizations authorized_by text NO 
+column ai6_rec_sleeper_authorizations coqui_db_revision bigint NO 0
+column ai6_rec_sleeper_authorizations disabled boolean NO 
+column ai6_rec_sleeper_authorizations fingerprint text NO 
+column ai6_rec_sleeper_authorizations fire_request_at timestamp with time zone YES 
+column ai6_rec_sleeper_authorizations fire_request_by text YES 
+column ai6_rec_sleeper_authorizations fire_request_label text YES 
+column ai6_rec_sleeper_authorizations fire_request_supersede boolean YES 
+column ai6_rec_sleeper_authorizations mark_settled boolean YES 
+column ai6_rec_sleeper_authorizations mark_since timestamp with time zone YES 
+column ai6_rec_sleeper_authorizations mark_why text YES 
+column ai6_rec_sleeper_authorizations mark_window timestamp with time zone YES 
+column ai6_rec_sleeper_authorizations name text NO 
+column ai6_rec_sleeper_authorizations operation text NO 
 column ai6_rec_station_stops by text NO 
 column ai6_rec_station_stops coqui_db_revision bigint NO 0
 column ai6_rec_station_stops reason text NO 
@@ -791,11 +827,6 @@ column ai6_rec_usage name text NO
 column ai6_rec_usage operation text NO 
 column ai6_rec_usage output bigint NO 
 column ai6_rec_usage part text NO 
-column ai6_roster_holds agent text NO 
-column ai6_roster_holds operation text NO 
-column ai6_roster_holds record text NO 
-column ai6_roster_holds revision bigint NO 
-column ai6_roster_holds route text NO 
 column ai6_schema version bigint NO 
 column ai6_sealed_values name text NO 
 column ai6_sealed_values record text NO 
@@ -803,10 +834,6 @@ column ai6_sealed_values revision bigint NO
 column ai6_sealing_keys record text NO 
 column ai6_sealing_keys revision bigint NO 
 column ai6_sealing_keys station text NO 
-column ai6_sleeper_authorizations name text NO 
-column ai6_sleeper_authorizations operation text NO 
-column ai6_sleeper_authorizations record text NO 
-column ai6_sleeper_authorizations revision bigint NO 
 column ai6_source_cursors cursor text NO 
 column ai6_source_cursors operation text NO 
 column ai6_source_cursors provider text NO 
@@ -837,8 +864,6 @@ index ai6_agent_links_person ai6_agent_links CREATE INDEX ai6_agent_links_person
 index ai6_agent_links_pkey ai6_agent_links CREATE UNIQUE INDEX ai6_agent_links_pkey ON ai6_agent_links USING btree (link_id)
 index ai6_agent_records_pkey ai6_agent_records CREATE UNIQUE INDEX ai6_agent_records_pkey ON ai6_agent_records USING btree (agent)
 index ai6_agent_roles_pkey ai6_agent_roles CREATE UNIQUE INDEX ai6_agent_roles_pkey ON ai6_agent_roles USING btree (operation, id)
-index ai6_api_keys_owner ai6_api_keys CREATE INDEX ai6_api_keys_owner ON ai6_api_keys USING btree (owner)
-index ai6_api_keys_pkey ai6_api_keys CREATE UNIQUE INDEX ai6_api_keys_pkey ON ai6_api_keys USING btree (id)
 index ai6_brief_leases_pkey ai6_brief_leases CREATE UNIQUE INDEX ai6_brief_leases_pkey ON ai6_brief_leases USING btree (key)
 index ai6_briefs_pkey ai6_briefs CREATE UNIQUE INDEX ai6_briefs_pkey ON ai6_briefs USING btree (key)
 index ai6_briefs_state ai6_briefs CREATE INDEX ai6_briefs_state ON ai6_briefs USING btree (state)
@@ -902,6 +927,7 @@ index ai6_oo_preferences_pkey ai6_oo_preferences CREATE UNIQUE INDEX ai6_oo_pref
 index ai6_principals_pkey ai6_principals CREATE UNIQUE INDEX ai6_principals_pkey ON ai6_principals USING btree (id)
 index ai6_rec_access_tokens_digest ai6_rec_access_tokens CREATE UNIQUE INDEX ai6_rec_access_tokens_digest ON ai6_rec_access_tokens USING btree (digest)
 index ai6_rec_access_tokens_pkey ai6_rec_access_tokens CREATE UNIQUE INDEX ai6_rec_access_tokens_pkey ON ai6_rec_access_tokens USING btree (token_id)
+index ai6_rec_api_keys_pkey ai6_rec_api_keys CREATE UNIQUE INDEX ai6_rec_api_keys_pkey ON ai6_rec_api_keys USING btree (id)
 index ai6_rec_approvals_pkey ai6_rec_approvals CREATE UNIQUE INDEX ai6_rec_approvals_pkey ON ai6_rec_approvals USING btree (operation, id)
 index ai6_rec_assistant_log_pkey ai6_rec_assistant_log CREATE UNIQUE INDEX ai6_rec_assistant_log_pkey ON ai6_rec_assistant_log USING btree (id)
 index ai6_rec_audit_pkey ai6_rec_audit CREATE UNIQUE INDEX ai6_rec_audit_pkey ON ai6_rec_audit USING btree (id)
@@ -921,17 +947,17 @@ index ai6_rec_report_links_pkey ai6_rec_report_links CREATE UNIQUE INDEX ai6_rec
 index ai6_rec_report_sources_pkey ai6_rec_report_sources CREATE UNIQUE INDEX ai6_rec_report_sources_pkey ON ai6_rec_report_sources USING btree (key)
 index ai6_rec_report_versions_pkey ai6_rec_report_versions CREATE UNIQUE INDEX ai6_rec_report_versions_pkey ON ai6_rec_report_versions USING btree (id, revision)
 index ai6_rec_reports_pkey ai6_rec_reports CREATE UNIQUE INDEX ai6_rec_reports_pkey ON ai6_rec_reports USING btree (id)
+index ai6_rec_roster_holds_pkey ai6_rec_roster_holds CREATE UNIQUE INDEX ai6_rec_roster_holds_pkey ON ai6_rec_roster_holds USING btree (operation, agent, route_key)
 index ai6_rec_run_contexts_pkey ai6_rec_run_contexts CREATE UNIQUE INDEX ai6_rec_run_contexts_pkey ON ai6_rec_run_contexts USING btree (run)
 index ai6_rec_run_ledger_lines_pkey ai6_rec_run_ledger_lines CREATE UNIQUE INDEX ai6_rec_run_ledger_lines_pkey ON ai6_rec_run_ledger_lines USING btree (mission, seq)
 index ai6_rec_run_ledgers_pkey ai6_rec_run_ledgers CREATE UNIQUE INDEX ai6_rec_run_ledgers_pkey ON ai6_rec_run_ledgers USING btree (mission)
 index ai6_rec_runs_pkey ai6_rec_runs CREATE UNIQUE INDEX ai6_rec_runs_pkey ON ai6_rec_runs USING btree (id)
+index ai6_rec_sleeper_authorizations_pkey ai6_rec_sleeper_authorizations CREATE UNIQUE INDEX ai6_rec_sleeper_authorizations_pkey ON ai6_rec_sleeper_authorizations USING btree (operation, name)
 index ai6_rec_station_stops_pkey ai6_rec_station_stops CREATE UNIQUE INDEX ai6_rec_station_stops_pkey ON ai6_rec_station_stops USING btree (station)
 index ai6_rec_timeline_pkey ai6_rec_timeline CREATE UNIQUE INDEX ai6_rec_timeline_pkey ON ai6_rec_timeline USING btree (id)
 index ai6_rec_usage_pkey ai6_rec_usage CREATE UNIQUE INDEX ai6_rec_usage_pkey ON ai6_rec_usage USING btree (operation, mission, part, name)
-index ai6_roster_holds_pkey ai6_roster_holds CREATE UNIQUE INDEX ai6_roster_holds_pkey ON ai6_roster_holds USING btree (operation, agent, route)
 index ai6_sealed_values_pkey ai6_sealed_values CREATE UNIQUE INDEX ai6_sealed_values_pkey ON ai6_sealed_values USING btree (name)
 index ai6_sealing_keys_pkey ai6_sealing_keys CREATE UNIQUE INDEX ai6_sealing_keys_pkey ON ai6_sealing_keys USING btree (station)
-index ai6_sleeper_authorizations_pkey ai6_sleeper_authorizations CREATE UNIQUE INDEX ai6_sleeper_authorizations_pkey ON ai6_sleeper_authorizations USING btree (operation, name)
 index ai6_source_cursors_pkey ai6_source_cursors CREATE UNIQUE INDEX ai6_source_cursors_pkey ON ai6_source_cursors USING btree (operation, provider)
 index ai6_station_settings_pkey ai6_station_settings CREATE UNIQUE INDEX ai6_station_settings_pkey ON ai6_station_settings USING btree (station)
 index ai6_stations_pkey ai6_stations CREATE UNIQUE INDEX ai6_stations_pkey ON ai6_stations USING btree (station)
@@ -967,6 +993,7 @@ index coqui_ix_a84d5857fc656042 ai6_rec_timeline CREATE INDEX coqui_ix_a84d5857f
 index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX coqui_ix_af220057a7a7498b ON ai6_rec_approvals USING btree (mission, operation, seq)
 index coqui_ix_b18e59353ddbcbe6 ai6_rec_clearance_grants CREATE INDEX coqui_ix_b18e59353ddbcbe6 ON ai6_rec_clearance_grants USING btree (agent)
 index coqui_ix_b50552a0d8cd1963 ai6_rec_assistant_log CREATE INDEX coqui_ix_b50552a0d8cd1963 ON ai6_rec_assistant_log USING btree (conversation, at, id)
+index coqui_ix_b9300430ae5e2739 ai6_rec_api_keys CREATE INDEX coqui_ix_b9300430ae5e2739 ON ai6_rec_api_keys USING btree (owner, created_at, created_at_nsec)
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX coqui_ix_c18c5fc1c2dcd321 ON ai6_rec_logbook USING btree (station, id)
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX coqui_ix_c25cbae5b146d2ce ON ai6_rec_runs USING btree (provider_id)
 index coqui_ix_cffbc28069044ce2 ai6_rec_reports CREATE INDEX coqui_ix_cffbc28069044ce2 ON ai6_rec_reports USING gin (string_to_array(words, ' '::text))

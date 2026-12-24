@@ -84,8 +84,11 @@ mod runs;
 #[cfg(test)]
 mod runs_tests;
 mod sealed;
+mod sleepers;
 #[cfg(all(test, feature = "postgres"))]
 mod slow_link;
+#[cfg(test)]
+mod small_tests;
 mod stations;
 mod stops;
 mod timeline;
@@ -418,6 +421,9 @@ fn records_3() -> io::Result<RecordSchema> {
         .table(&quarantines::TABLE)
         .table(&quarantines::INCIDENT_TABLE)
         .table(&agents::TABLE)
+        .table(&holds::TABLE)
+        .table(&api_keys::TABLE)
+        .table(&sleepers::TABLE)
         .require_hold()
         .build()?)
 }

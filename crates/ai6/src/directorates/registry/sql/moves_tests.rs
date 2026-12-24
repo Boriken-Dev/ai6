@@ -91,6 +91,13 @@ const OLD_TABLES_5: &[&str] = &[
      revision BIGINT NOT NULL)",
     "CREATE TABLE ai6_clearance_grants (operation TEXT NOT NULL, agent TEXT NOT NULL, \
      record TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (operation, agent))",
+    "CREATE TABLE ai6_roster_holds (operation TEXT NOT NULL, agent TEXT NOT NULL, \
+     route TEXT NOT NULL, record TEXT NOT NULL, revision BIGINT NOT NULL, \
+     PRIMARY KEY (operation, agent, route))",
+    "CREATE TABLE ai6_api_keys (id TEXT PRIMARY KEY, owner TEXT NOT NULL, record TEXT NOT NULL, \
+     revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_sleeper_authorizations (operation TEXT NOT NULL, name TEXT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (operation, name))",
 ];
 
 /// The tables of records schema 3 brought.
@@ -124,6 +131,9 @@ const NEW_TABLES_5: &[&str] = &[
     "ai6_rec_quarantines",
     "ai6_rec_incidents",
     "ai6_rec_clearance_grants",
+    "ai6_rec_roster_holds",
+    "ai6_rec_api_keys",
+    "ai6_rec_sleeper_authorizations",
 ];
 
 /// What schema 3 kept of schema 2, and its names there.

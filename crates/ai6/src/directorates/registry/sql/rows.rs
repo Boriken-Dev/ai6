@@ -76,6 +76,12 @@ pub(super) fn moment(at: f64) -> io::Result<Timestamp> {
         .map_err(|_| invalid_data("a time is outside the years 0000 to 9999"))
 }
 
+/// A time in whole Unix seconds as an instant.
+pub(super) fn unix(at: i64) -> io::Result<Timestamp> {
+    Timestamp::from_unix(at, 0)
+        .map_err(|_| invalid_data("a time is outside the years 0000 to 9999"))
+}
+
 /// The place of `at` among instants kept as [`exact`]: one outside the years kept stands at the end
 /// of them it is past.
 pub(super) fn place(at: f64) -> Timestamp {
