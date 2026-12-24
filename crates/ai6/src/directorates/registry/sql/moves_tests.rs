@@ -857,6 +857,70 @@ pub(super) fn text(location: &str, sql: &str) -> String {
         .unwrap()
 }
 
+/// The Stations stopped on purpose are kept in a table no family moves: a database of schema 4 may
+/// hold it already, and the move and the way back leave it and its rows as they are.
+#[test]
+fn a_station_stopped_on_purpose_stays_so_over_the_move_and_the_way_back() {
+    on_each_database(|location| {
+        let length = Duration::from_secs(600);
+        let registry = SqlRegistry::open(location).unwrap();
+        let first = registry
+            .stop_station("station-a", length, "a deploy", "m")
+            .unwrap();
+        drop(registry);
+        make_version_4(location);
+        let registry = SqlRegistry::open(location).unwrap();
+        assert_eq!(
+            registry.station_stops().unwrap(),
+            std::slice::from_ref(&first)
+        );
+        let second = registry
+            .stop_station("station-b", length, "a new disk", "m")
+            .unwrap();
+        drop(registry);
+        SqlOptions::default().move_back(location).unwrap();
+        // What the build of schema 4 finds: its version, the rows, and the table's own version.
+        let database = raw(location);
+        assert_eq!(int(&database, "SELECT max(version) FROM ai6_schema"), 4);
+        let rows = "SELECT count(*) FROM ai6_rec_station_stops";
+        assert_eq!(int(&database, rows), 2);
+        let own = "SELECT version FROM coqui_db_schema WHERE name = 'ai6_records_stops'";
+        assert_eq!(int(&database, own), 1);
+        drop(database);
+        let registry = SqlRegistry::open(location).unwrap();
+        assert_eq!(
+            registry.station_stops().unwrap(),
+            [first.clone(), second.clone()]
+        );
+        assert_eq!(registry.resume_station("station-a").unwrap(), Some(first));
+        assert_eq!(registry.station_stops().unwrap(), [second]);
+    });
+}
+
+/// A database of schema 4 from before that table gets it, empty, with the move.
+#[test]
+fn a_database_of_schema_4_without_the_stops_gets_their_table_with_the_move() {
+    on_each_database(|location| {
+        make_version_4(location);
+        raw(location)
+            .write(|tx| {
+                tx.batch("DROP TABLE ai6_rec_station_stops")?;
+                forget(tx, "ai6_records_stops")
+            })
+            .unwrap();
+        let registry = SqlRegistry::open(location).unwrap();
+        assert!(registry.station_stops().unwrap().is_empty());
+        registry
+            .stop_station("station-a", Duration::from_secs(600), "a deploy", "m")
+            .unwrap();
+        assert!(registry.station_stop("station-a").unwrap().is_some());
+        drop(registry);
+        SqlOptions::default().move_back(location).unwrap();
+        let registry = SqlRegistry::open(location).unwrap();
+        assert!(registry.station_stop("station-a").unwrap().is_some());
+    });
+}
+
 #[test]
 fn a_database_moved_back_holds_what_was_written_since_and_moves_again() {
     on_each_database(|location| {
