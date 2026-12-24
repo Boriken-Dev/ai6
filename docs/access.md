@@ -67,7 +67,9 @@ field still works and is reported as a weakening that names the reference as the
 
 Wherever the `unex` record is shown (`GET /v1/user/roster/unex`, so `ai6ctl` and Outer Office) a credential
 literal in `secret_fields` reads `<redacted>` and a reference is shown as it is. A record read and written
-back keeps the stored literal where it sends `<redacted>`.
+back keeps the stored literal where it sends `<redacted>`. The same holds for every record that holds a
+provider's settings (a secret provider, a Source, a Theater's transport, an Agent's handler, a pool's
+account): what the provider's schema marks `x-sensitive` is never read back.
 
 ## Several sign-in providers
 

@@ -740,13 +740,13 @@ pub(crate) async fn records(
     require(&gateway, &person, &family, family.read).await?;
     let source = source(&gateway)?;
     let record = family.record;
-    // What a pool account's kind marks as a credential is what the hosts report; with none reporting, a text is taken for one.
-    let reports = if record == ConfigRecord::Pool {
+    // What a provider's settings mark as a credential is what the hosts report; with none reporting, a text is taken for one.
+    let reports = if record == ConfigRecord::Unex {
+        Vec::new()
+    } else {
         crate::providers::every_host(&gateway)
             .await
             .unwrap_or_default()
-    } else {
-        Vec::new()
     };
     // The policy in force, to say which settings of the assistant record differ from it.
     let policy = if record == ConfigRecord::Assistant {
@@ -790,11 +790,16 @@ pub(crate) async fn records(
                 },
                 key,
                 definition: {
-                    if record == ConfigRecord::Unex {
-                        crate::config_secrets::redact_unex(&mut definition);
-                    }
-                    if record == ConfigRecord::Pool {
-                        crate::config_secrets::redact_pool(&mut definition, &reports);
+                    match record {
+                        ConfigRecord::Unex => {
+                            crate::config_secrets::redact_unex(&mut definition);
+                        }
+                        ConfigRecord::Pool => {
+                            crate::config_secrets::redact_pool(&mut definition, &reports);
+                        }
+                        other => {
+                            crate::config_secrets::redact_settings(other, &mut definition, &reports)
+                        }
                     }
                     definition
                 },
@@ -900,25 +905,31 @@ pub(crate) fn store_moved(
 }
 
 /// `definition` with the credentials a read showed as `<redacted>` put back from the stored record of the same key,
-/// for the families whose records hold one (`unex` and pools): a record read and written back must not store the
-/// placeholder in place of a credential.
+/// whatever the family: a record read and written back must not store the placeholder in place of a credential.
 async fn restore_redacted(
+    gateway: &Gateway,
     source: &std::sync::Arc<dyn ai6::ConfigProvider>,
     record: ConfigRecord,
     scope: &ai6::ConfigScope,
     key: &str,
     mut definition: StoredRecord,
 ) -> Result<StoredRecord, ApiError> {
-    if !matches!(record, ConfigRecord::Unex | ConfigRecord::Pool) {
+    if crate::config_secrets::placeholder_at(&definition).is_none() {
         return Ok(definition);
     }
+    let reports = if matches!(record, ConfigRecord::Unex | ConfigRecord::Pool) {
+        Vec::new()
+    } else {
+        crate::providers::every_host(gateway).await?
+    };
     let (source, scope, key) = (source.clone(), scope.clone(), key.to_owned());
     tokio::task::spawn_blocking(move || {
         if let Some(stored) = stored_record(source.as_ref(), record, &scope, &key)? {
-            if record == ConfigRecord::Unex {
-                crate::config_secrets::keep_redacted_unex(&mut definition, &stored);
-            } else {
-                crate::config_secrets::keep_redacted_pool(&mut definition, &stored);
+            use crate::config_secrets as held;
+            match record {
+                ConfigRecord::Unex => held::keep_redacted_unex(&mut definition, &stored),
+                ConfigRecord::Pool => held::keep_redacted_pool(&mut definition, &stored),
+                other => held::keep_redacted_settings(other, &mut definition, &stored, &reports),
             }
         }
         Ok::<StoredRecord, ai6::RosterError>(definition)
@@ -992,6 +1003,9 @@ pub(crate) async fn effective(
         checked_key(station, gateway.config.unex().text.roster_key_bytes)?;
     }
     let source = source(&gateway)?;
+    let reports = crate::providers::every_host(&gateway)
+        .await
+        .unwrap_or_default();
     let scope = station.clone().unwrap_or_default();
     let snapshot = tokio::task::spawn_blocking(move || source.load(&scope))
         .await
@@ -1001,6 +1015,10 @@ pub(crate) async fn effective(
         .roster
         .operation(&id)
         .map_err(|_| ApiError::not_found())?;
+    let mut definition =
+        StoredRecord::from_value(&guatiao::Value::from(operation.definition().clone()))
+            .unwrap_or_default();
+    crate::config_secrets::redact_settings(ConfigRecord::Operation, &mut definition, &reports);
     Ok(Json(EffectiveOperation {
         checkout: station
             .as_ref()
@@ -1015,8 +1033,7 @@ pub(crate) async fn effective(
             .map(str::to_owned)
             .collect(),
         inherit: operation.inherit,
-        definition: StoredRecord::from_value(&guatiao::Value::from(operation.definition().clone()))
-            .unwrap_or_default(),
+        definition,
         origins: operation.origins().clone(),
         locks_below: ai6::directorates::m::locks::ceilings_below(&snapshot.roster, &operation.id)
             .into_iter()
@@ -1370,7 +1387,8 @@ pub(crate) async fn put_record(
     require(&gateway, &person, &family, family.manage).await?;
     let source = source(&gateway)?;
     let target = target_of(record, &scope, &key);
-    let mut definition = restore_redacted(&source, record, &scope, &key, definition).await?;
+    let mut definition =
+        restore_redacted(&gateway, &source, record, &scope, &key, definition).await?;
     // A new Operation that names no charge is given one, kept by an Agent that holds 00 on it; that
     // needs the Operation's clearance ceiling to allow 00, which a root Operation that says nothing
     // of it is given. A child that says nothing takes its parent's ceiling, which may be locked, so
@@ -2180,8 +2198,15 @@ pub(crate) async fn apply(
     }
     // A record read and written back sends `<redacted>` where a credential was: that leaves the stored one as it was.
     for (family, key, definition) in &mut records {
-        *definition =
-            restore_redacted(&source, family.record, &scope, key, definition.clone()).await?;
+        *definition = restore_redacted(
+            &gateway,
+            &source,
+            family.record,
+            &scope,
+            key,
+            definition.clone(),
+        )
+        .await?;
     }
     for (family, key, definition) in &records {
         if let Some(refused) = placeholder_refusal(definition) {
@@ -3151,6 +3176,22 @@ mod tests {
         .unwrap();
         let source = Arc::new(ai6::FileProvider::new(directory.path()));
         let served = served_with_roster(SETTINGS_ROLES, Some(source)).await;
+        // Reported, with a schema that marks no credential: of one no host reports a text is held back.
+        let entry = |id: &str, kind: &str| {
+            provider(id, kind, Some(json!({"type": "object", "properties": {}})))
+        };
+        served
+            .registry
+            .check_in(
+                "worker",
+                serde_json::from_value(json!({"providers": [
+                    entry("mock-box", "host_exec"),
+                    entry("container", "ai6_theater_provider"),
+                    entry("github", "ai6_source"),
+                ]}))
+                .unwrap(),
+            )
+            .unwrap();
         let get = |path: &'static str| {
             let served = &served;
             async move {
@@ -5299,6 +5340,70 @@ mod tests {
             answer.contains("policy") && answer.contains("<redacted>"),
             "{answer}"
         );
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_secret_providers_own_credential_is_never_read_back_and_a_save_keeps_it() {
+        use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+        let directory = crate::controls::tests::CaseDir::new();
+        let (source, location) = sql_source(&directory);
+        let store = SqlProvider::open(&location).unwrap();
+        let roles = CONFIG_ROLES.replace("config:charge", "config:secret_provider");
+        let served = served_with_roster(&format!("{ROLES}{roles}"), Some(source)).await;
+        let planted = "hunter2-planted";
+        let put = async |path: &str, definition: serde_json::Value| {
+            let answer = call(
+                &served,
+                &served.operator,
+                reqwest::Method::PUT,
+                path,
+                Some(definition),
+            )
+            .await;
+            (answer.status(), answer.text().await.unwrap())
+        };
+        let path = "roster/secret_providers/vault";
+        let (status, answer) = put(
+            path,
+            json!({"provider": "bitwarden", "session": planted, "server": "https://a.example"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(!answer.contains(planted), "{answer}");
+
+        let mut read = Vec::new();
+        for path in [
+            "roster/secret_providers",
+            "resources/secret_providers/vault/history",
+        ] {
+            let answer = call(&served, &served.operator, reqwest::Method::GET, path, None).await;
+            assert_eq!(answer.status(), StatusCode::OK, "{path}");
+            read.push(answer.text().await.unwrap());
+            assert!(!read.last().unwrap().contains(planted), "{path}: {read:?}");
+        }
+        let shown: serde_json::Value = serde_json::from_str(&read[0]).unwrap();
+        let mut shown = shown["records"][0]["definition"].clone();
+        assert_eq!(shown["session"], "<redacted>");
+        shown["server"] = json!("https://b.example");
+        let (status, answer) = put(path, shown.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let stored = store
+            .definitions(ConfigRecord::SecretProvider, &ConfigScope::Global)
+            .unwrap();
+        let stored = serde_json::to_value(&stored.records[0].1).unwrap();
+        assert_eq!(stored["session"], planted);
+        assert_eq!(stored["server"], "https://b.example");
+
+        // Neither another provider nor another record is given it.
+        let mut switched = shown.clone();
+        switched["provider"] = json!("other");
+        for (path, sent) in [(path, switched), ("roster/secret_providers/second", shown)] {
+            let (status, answer) = put(path, sent).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {answer}");
+            assert!(answer.contains("<redacted>"), "{answer}");
+        }
     }
 
     #[cfg(feature = "cli")]

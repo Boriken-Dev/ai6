@@ -95,6 +95,7 @@
       "pin_problem": null,
       "loadouts": [],
       "loadout_problem": null,
+      "sweep": null,
       "run_now_waiting": false,
       "route": {
         "page": "sleepers",
@@ -123,6 +124,7 @@
       "pin_problem": null,
       "loadouts": [],
       "loadout_problem": null,
+      "sweep": null,
       "run_now_waiting": true,
       "route": {
         "page": "sleepers",

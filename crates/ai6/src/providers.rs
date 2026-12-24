@@ -2,7 +2,7 @@
 
 use guatiao::schema::validate::validate_value;
 use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef};
-use guatiao::{Alloc, Map, TryAsRef, Value};
+use guatiao::{Alloc, List, Map, TryAsMut, TryAsRef, Value};
 use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
@@ -240,6 +240,96 @@ pub fn check_provider_settings<D: Serialize + ?Sized>(
         return Ok(());
     };
     walk(field.kind(), &held, reports, "", false)
+}
+
+/// The settings of one provider a record chose; [`each_settings`] gives them.
+#[non_exhaustive]
+#[derive(Debug)]
+pub struct HeldSettings<'a> {
+    /// The keys that lead to them; `None` inside a list, whose entries have no names.
+    pub place: Option<String>,
+    /// The Guatiao kind of the provider.
+    pub kind: &'a str,
+    /// The provider's ID.
+    pub provider: &'a str,
+    /// The keys of `settings` that are the record's own, where it holds the settings beside them.
+    pub own: Vec<&'a str>,
+    /// The settings.
+    pub settings: &'a mut Map,
+}
+
+/// Calls `visit` with the settings of each provider `record`, a record of `schema`, chose, found as
+/// [`check_provider_settings`] finds them. An account's settings are its kind's
+/// ([`account_kind_schema`]) and are left out.
+pub fn each_settings(schema: &Value, record: &mut Value, visit: &mut dyn FnMut(HeldSettings<'_>)) {
+    if let Some(field) = FieldRef::new("", schema) {
+        settings_below(field.kind(), record, Some(""), visit);
+    }
+}
+
+fn settings_below(
+    kind: KindRef<'_>,
+    value: &mut Value,
+    place: Option<&str>,
+    visit: &mut dyn FnMut(HeldSettings<'_>),
+) {
+    if TryAsRef::<List>::try_as_ref(value).is_some() {
+        for item in TryAsMut::<List>::try_as_mut(value)
+            .into_iter()
+            .flat_map(|items| items.iter_mut())
+        {
+            settings_below(kind.items(), item, None, visit);
+        }
+        return;
+    }
+    let Some(map) = TryAsMut::<Map>::try_as_mut(value) else {
+        return;
+    };
+    let fields: Vec<FieldRef<'_>> = object_of(kind)
+        .map(|object| object.fields().collect())
+        .unwrap_or_default();
+    let mut chosen = std::collections::BTreeMap::new();
+    for field in &fields {
+        let format = format_of(field).unwrap_or_default();
+        let flat = format.strip_prefix(FLAT_SETTINGS_FORMAT);
+        if let Some(sibling) = flat.or_else(|| Some(settings_of(&format)?.0))
+            && let Some(kind) = provider_kind(&fields, sibling)
+            && let Some(provider) = text_of(map, sibling).map(str::to_owned)
+        {
+            if flat.is_some() {
+                visit(HeldSettings {
+                    place: place.map(str::to_owned),
+                    kind: &kind,
+                    provider: &provider,
+                    own: fields.iter().map(FieldRef::key).collect(),
+                    settings: map,
+                });
+            } else {
+                chosen.insert(field.key(), (kind, provider));
+            }
+        }
+    }
+    let open = values_of(kind);
+    for (key, value) in map.iter_mut() {
+        let key: &str = key;
+        let place = place.map(|place| joined(place, key));
+        if let Some((kind, provider)) = chosen.get(key) {
+            if let Some(settings) = TryAsMut::<Map>::try_as_mut(value) {
+                let own = Vec::new();
+                visit(HeldSettings {
+                    place,
+                    kind,
+                    provider,
+                    own,
+                    settings,
+                });
+            }
+        } else if let Some(field) = fields.iter().find(|field| field.key() == key) {
+            settings_below(field.kind(), value, place.as_deref(), visit);
+        } else if let Some(values) = open {
+            settings_below(values, value, place.as_deref(), visit);
+        }
+    }
 }
 
 /// The object a kind describes: itself, or the first object among a choice's arms.

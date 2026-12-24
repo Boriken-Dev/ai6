@@ -8175,6 +8175,10 @@ Plugins::catalog() -> Vec<ProviderEntry>   // every loaded provider of every kin
 pub const PROVIDER_FORMAT, SETTINGS_FORMAT, FLAT_SETTINGS_FORMAT: &str;
 pub fn settings_of(format: &str) -> Option<(&str, Option<&str>)>;
 pub fn check_provider_settings(schema: &Value, definition: &Value, reports: &[(String, Vec<ProviderEntry>)]) -> Result<(), String>;
+// The settings of each provider a record chose, found the same way (not an account's: `account_kind_schema`).
+pub fn each_settings(schema: &Value, record: &mut Value, visit: &mut dyn FnMut(HeldSettings<'_>));
+#[non_exhaustive] pub struct HeldSettings<'a> { pub place: Option<String> /* None inside a list */, pub kind, provider: &'a str,
+    pub own: Vec<&'a str> /* the record's own keys, when the settings are beside them */, pub settings: &'a mut Map }
 ```
 
 A Station also answers `GET /internal/providers` with its catalog.

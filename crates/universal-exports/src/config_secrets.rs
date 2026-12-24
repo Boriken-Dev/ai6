@@ -1,6 +1,6 @@
-//! The credentials in a `unex` record's provider configurations, as the record is shown and
-//! written back. Which fields hold one is the record's `secret_fields`; a reference shows as it is,
-//! a literal as `<redacted>`, and `<redacted>` sent back keeps the stored literal
+//! The credentials in a record's provider configurations, as the record is shown and written back:
+//! those of the providers any record chose, a pool's accounts' and the `unex` record's, where the
+//! record's `secret_fields` says which fields hold one. A reference shows as it is, a literal as `<redacted>`, and `<redacted>` sent back keeps the stored literal
 //! ([`ai6::directorates::m::provider_secrets`]).
 
 use std::collections::BTreeMap;
@@ -40,13 +40,20 @@ fn pool_settings(definition: &mut StoredRecord) -> Vec<(Option<String>, String, 
     found
 }
 
-/// The names of the settings that hold a text: all a kind no host reports could mean as a credential.
+/// The names of the settings that hold a text, at any depth: all a kind no host reports could mean as a
+/// credential. What a reference names is none.
 fn text_keys(settings: &Map) -> Vec<String> {
-    settings
-        .iter()
-        .filter(|entry| TryAsRef::<str>::try_as_ref(entry.value()).is_some())
-        .map(|entry| entry.key().to_owned())
-        .collect()
+    let mut found = Vec::new();
+    for entry in settings.iter() {
+        if TryAsRef::<str>::try_as_ref(entry.value()).is_some() {
+            found.push(entry.key().to_owned());
+        } else if let Some(inner) = TryAsRef::<Map>::try_as_ref(entry.value())
+            && ai6::bootstrap::SecretRef::from_value(entry.value()).is_err()
+        {
+            found.extend(text_keys(inner));
+        }
+    }
+    found
 }
 
 /// `definition`, a pool record, as it is shown: every credential an account's settings hold as a value is
@@ -115,6 +122,87 @@ pub(crate) fn keep_redacted_pool(definition: &mut StoredRecord, stored: &StoredR
             }
         }
     }
+}
+
+/// Calls `visit` with the settings of each provider `definition` chose and which of them hold a credential:
+/// those a host's schema of the provider marks, and every text of a provider no host reports.
+fn each_bearing(
+    record: ai6::ConfigRecord,
+    definition: &mut StoredRecord,
+    reports: &ai6::providers::Reports,
+    visit: &mut dyn FnMut(&mut ai6::providers::HeldSettings<'_>, SecretBearing<'_>),
+) {
+    let schema = family_schema(record);
+    let Some(schema) = Option::as_ref(&schema) else {
+        return;
+    };
+    ai6::providers::each_settings(schema, definition.value_mut(), &mut |mut held| {
+        let schemas: Vec<&Value> = reports
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .filter(|entry| entry.id == held.provider && entry.serves(held.kind))
+            .filter_map(|entry| entry.schema.as_deref())
+            .collect();
+        let mut listed = Vec::new();
+        if schemas.is_empty() {
+            listed = text_keys(held.settings);
+            listed.retain(|key| !held.own.contains(&key.as_str()));
+            visit(
+                &mut held,
+                SecretBearing {
+                    schema: None,
+                    listed: &listed,
+                },
+            );
+        }
+        for schema in schemas {
+            visit(
+                &mut held,
+                SecretBearing {
+                    schema: Some(schema),
+                    listed: &listed,
+                },
+            );
+        }
+    });
+}
+
+/// `definition`, a record of a family other than `unex` and pools, as it is shown: every credential its
+/// providers' settings hold as a text is `<redacted>`.
+pub(crate) fn redact_settings(
+    record: ai6::ConfigRecord,
+    definition: &mut StoredRecord,
+    reports: &ai6::providers::Reports,
+) {
+    each_bearing(record, definition, reports, &mut |held, bearing| {
+        bearing.redact(held.settings)
+    });
+}
+
+/// Puts the text `stored` holds back wherever `definition` sends `<redacted>` in the settings of the same
+/// provider at the same place. An entry of a list has no name to find it by, so there `<redacted>` stays, and
+/// is refused: never another entry's credential.
+pub(crate) fn keep_redacted_settings(
+    record: ai6::ConfigRecord,
+    definition: &mut StoredRecord,
+    stored: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) {
+    let mut kept: BTreeMap<(String, String), Map> = BTreeMap::new();
+    each_bearing(record, &mut stored.clone(), reports, &mut |held, _| {
+        if let Some(place) = held.place.clone() {
+            kept.insert((place, held.provider.to_owned()), held.settings.clone());
+        }
+    });
+    each_bearing(record, definition, reports, &mut |held, bearing| {
+        let place = held
+            .place
+            .clone()
+            .map(|place| (place, held.provider.to_owned()));
+        if let Some(stored) = place.and_then(|place| kept.get(&place)) {
+            bearing.keep_redacted(held.settings, stored);
+        }
+    });
 }
 
 /// The provider configurations of a `unex` definition: the four `*_config` objects, each
@@ -254,9 +342,10 @@ fn credential_name(name: &str) -> bool {
         "privatekey",
         "secretkey",
     ]) || (last == "key"
-        && before
-            .last()
-            .is_some_and(|word| ["api", "private", "secret", "access"].contains(&word.as_str())))
+        && before.last().is_some_and(|word| {
+            ["api", "private", "secret", "access", "session"].contains(&word.as_str())
+        }))
+        || (last == "session" && before.is_empty())
 }
 
 /// The field `kind` declares under `key`; of a value that may have several shapes, one that says it is a
@@ -429,6 +518,8 @@ mod tests {
             "apiKey",
             "AWS_SECRET_ACCESS_KEY",
             "PGPASSWORD",
+            "session",
+            "session_key",
             "Authorization",
         ] {
             assert!(credential_name(name), "{name}");
@@ -441,6 +532,7 @@ mod tests {
             "password_file",
             "secret_fields",
             "AWS_ACCESS_KEY_ID",
+            "resume_session",
             "key",
             "",
         ] {
@@ -548,6 +640,131 @@ mod tests {
             as_json(&unlisted)["directory_config"]["bind_password"],
             PLANTED
         );
+    }
+
+    /// A provider as a host reports it, with one credential and one plain setting.
+    fn reported(id: &str, kind: &str) -> ai6::providers::ProviderEntry {
+        serde_json::from_value(json!({
+            "id": id, "name": id, "version": "0", "kinds": [kind], "digest": "",
+            "schema": {"type": "object", "properties": {
+                "unlock": {"type": "string", "x-sensitive": true, "x-section": "agent"},
+                "server": {"type": "string", "x-section": "agent"},
+            }},
+        }))
+        .unwrap()
+    }
+
+    /// Each family that holds a provider's settings: beside its name, in a map's entry, in a member.
+    #[test]
+    fn a_providers_credential_is_held_back_in_every_family_and_kept_by_a_write_back() {
+        use ai6::ConfigRecord as Family;
+        let settings = json!({"unlock": PLANTED, "server": "https://a.example"});
+        let beside = |id: &str| {
+            let mut held = settings.clone();
+            held["provider"] = json!(id);
+            held
+        };
+        let reports = vec![(
+            "station-1".to_owned(),
+            vec![
+                reported("vault", "ai6_secret"),
+                reported("tracker", "ai6_source"),
+                reported("link", "host_exec"),
+                reported("cli", "ai6_agent_handler"),
+            ],
+        )];
+        for (family, record, place) in [
+            (Family::SecretProvider, beside("vault"), ""),
+            (
+                Family::Operation,
+                json!({"sources": {"my repo": beside("tracker")}}),
+                "/sources/my repo",
+            ),
+            (
+                Family::Theater,
+                json!({"access": {"transport": {"provider": "link", "config": settings}}}),
+                "/access/transport/config",
+            ),
+            (
+                Family::Agent,
+                json!({"handler": "cli", "handler_settings": settings}),
+                "/handler_settings",
+            ),
+        ] {
+            let stored = crate::rec(record);
+            let mut shown = stored.clone();
+            redact_settings(family, &mut shown, &reports);
+            let read = as_json(&shown);
+            let read = read.pointer(place).unwrap();
+            assert_eq!(read["unlock"], REDACTED, "{family}");
+            assert_eq!(read["server"], "https://a.example", "{family}");
+
+            let mut edited = as_json(&shown);
+            edited.pointer_mut(place).unwrap()["server"] = json!("https://b.example");
+            let mut sent = crate::rec(edited);
+            keep_redacted_settings(family, &mut sent, &stored, &reports);
+            let sent = as_json(&sent);
+            let sent = sent.pointer(place).unwrap();
+            assert_eq!(sent["unlock"], PLANTED, "{family}");
+            assert_eq!(sent["server"], "https://b.example", "{family}");
+        }
+    }
+
+    #[test]
+    fn a_held_credential_reaches_no_other_provider_place_or_entry() {
+        use ai6::ConfigRecord as Family;
+        let reports = vec![(
+            "station-1".to_owned(),
+            vec![
+                reported("vault", "ai6_secret"),
+                reported("other", "ai6_secret"),
+                reported("tracker", "ai6_source"),
+                reported("cli", "ai6_agent_handler"),
+            ],
+        )];
+        let route = |held: &str| json!({"handler": "cli", "handler_settings": {"unlock": held}});
+        let source = |held: &str| json!({"provider": "tracker", "unlock": held});
+        for (family, stored, sent) in [
+            (
+                Family::SecretProvider,
+                json!({"provider": "vault", "unlock": PLANTED}),
+                json!({"provider": "other", "unlock": REDACTED}),
+            ),
+            (
+                Family::Operation,
+                json!({"sources": {"a": source(PLANTED)}}),
+                json!({"sources": {"b": source(REDACTED)}}),
+            ),
+            (
+                Family::Agent,
+                json!({"route": [route(PLANTED), route("another")]}),
+                json!({"route": [route(REDACTED), route(REDACTED)]}),
+            ),
+        ] {
+            let mut sent = crate::rec(sent);
+            keep_redacted_settings(family, &mut sent, &crate::rec(stored), &reports);
+            assert!(!sent.text().contains(PLANTED), "{family}: {}", sent.text());
+            assert!(placeholder_at(&sent).is_some(), "{family}: it is refused");
+        }
+    }
+
+    #[test]
+    fn of_a_provider_no_host_reports_every_text_is_held_back_and_a_reference_shows() {
+        let stored = crate::rec(json!({
+            "provider": "vault", "unlock": PLANTED, "server": "https://a.example", "tries": 3,
+            "password": {"provider": "file", "key": "vault"}, "proxy": {"login": PLANTED},
+        }));
+        let mut shown = stored.clone();
+        redact_settings(ai6::ConfigRecord::SecretProvider, &mut shown, &[]);
+        assert_eq!(
+            as_json(&shown),
+            json!({
+                "provider": "vault", "unlock": REDACTED, "server": REDACTED, "tries": 3,
+                "password": {"provider": "file", "key": "vault"}, "proxy": {"login": REDACTED},
+            })
+        );
+        keep_redacted_settings(ai6::ConfigRecord::SecretProvider, &mut shown, &stored, &[]);
+        assert_eq!(as_json(&shown), as_json(&stored));
     }
 
     fn pool_record() -> StoredRecord {
