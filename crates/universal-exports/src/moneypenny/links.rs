@@ -385,7 +385,8 @@ impl Links {
     }
 
     /// Makes `conn` the live connection of `link`, ending the one it replaces, unless the
-    /// person already holds `cap` live connections on their other links.
+    /// person already holds `cap` live connections on their other links. The connection accepted
+    /// last stays: one that was still binding while a newer one was admitted ends itself.
     fn register(&self, link: &AgentLinkRecord, conn: &Arc<Conn>, cap: Limit) -> bool {
         let mut live = self.live();
         let others = live
@@ -402,6 +403,13 @@ impl Links {
             return false;
         }
         *conn.link.lock().unwrap_or_else(PoisonError::into_inner) = Some(link.clone());
+        if live
+            .get(&link.link_id)
+            .is_some_and(|held| !held.closed() && held.started > conn.started)
+        {
+            conn.close();
+            return true;
+        }
         if let Some(old) = live.insert(link.link_id.clone(), conn.clone()) {
             old.close();
         }
@@ -1825,6 +1833,28 @@ mod limits_tests {
             Conn::new(Instant::now(), &settings).stream_queue,
             UNBOUNDED_QUEUE
         );
+    }
+
+    #[test]
+    fn a_connection_that_is_late_to_register_does_not_end_the_newer_one() {
+        let directory = crate::controls::tests::CaseDir::new();
+        let links = Links::open(&directory.path().join("identity")).unwrap();
+        let settings = AssistantOwnAgentLimits::default();
+        let link = AgentLinkRecord::new("l1", "p1", "relay", "sha256:ab", 1.0);
+        let accepted = Instant::now();
+        let at = |after| {
+            Arc::new(Conn::new(
+                accepted + Duration::from_millis(after),
+                &settings,
+            ))
+        };
+        let (older, newer, newest) = (at(0), at(5), at(9));
+        assert!(links.register(&link, &newer, Limit::UNBOUNDED));
+        assert!(links.register(&link, &older, Limit::UNBOUNDED));
+        assert!(older.closed() && !newer.closed());
+        assert!(!links.unregister("l1", &older), "it was never the live one");
+        assert!(links.register(&link, &newest, Limit::UNBOUNDED));
+        assert!(newer.closed() && !newest.closed());
     }
 
     #[test]
