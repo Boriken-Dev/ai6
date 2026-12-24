@@ -286,14 +286,26 @@ impl Mcp {
     }
 
     fn post(&mut self, body: &Value) -> Option<String> {
-        let mut request = ureq::post(&self.url)
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .build()
+            .into();
+        let mut request = agent
+            .post(&self.url)
             .header("Authorization", format!("Bearer {}", self.token))
             .header("Accept", "application/json, text/event-stream")
             .header("Content-Type", "application/json");
         if let Some(session) = &self.session {
             request = request.header("Mcp-Session-Id", session);
         }
-        let mut response = request.send(body.to_string()).ok()?;
+        let mut response = match request.send(body.to_string()) {
+            Ok(response) => response,
+            Err(error) => {
+                log(&format!("mcp {body} not sent: {error}"));
+                return None;
+            }
+        };
+        log(&format!("mcp {body} answered {}", response.status()));
         if let Some(session) = response
             .headers()
             .get("mcp-session-id")
@@ -302,7 +314,6 @@ impl Mcp {
             self.session = Some(session.to_owned());
         }
         let text = response.body_mut().read_to_string().ok()?;
-        log(&format!("mcp {body} => {text}"));
         Some(text)
     }
 
@@ -313,7 +324,8 @@ impl Mcp {
             "params": params}))?;
         let data = text
             .lines()
-            .find_map(|line| line.strip_prefix("data:").map(str::trim))
+            .filter_map(|line| line.strip_prefix("data:").map(str::trim))
+            .find(|data| !data.is_empty())
             .unwrap_or(text.trim());
         serde_json::from_str::<Value>(data)
             .ok()
