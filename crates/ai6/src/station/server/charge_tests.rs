@@ -24,6 +24,8 @@ mod sources;
 #[cfg(feature = "cables-mcp")]
 mod station;
 #[cfg(feature = "cables-mcp")]
+mod stopped;
+#[cfg(feature = "cables-mcp")]
 mod triage;
 
 use crate::directorates::m::mission::MissionState;

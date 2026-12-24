@@ -1187,9 +1187,13 @@ pub(super) fn report_gone_verifying(state: &DaemonState) {
         return;
     };
     let now = unix_now();
+    // A Station stopped on purpose is not gone until its mark ends; then the silence counts as it
+    // always did, from its last check-in.
+    let stopped = super::stopped::marks(state);
     let gone: BTreeMap<&str, f64> = stations
         .iter()
         .filter(|record| record.station() != state.station_id)
+        .filter(|record| !stopped.contains_key(record.station()))
         .filter(|record| {
             let away = now - record.seen();
             away > dark.as_secs_f64() && !after.allows_secs(away)

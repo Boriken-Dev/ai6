@@ -87,6 +87,7 @@ mod standing;
 #[cfg(test)]
 mod start_held_tests;
 mod stewardship;
+mod stopped;
 #[cfg(test)]
 mod stream_tests;
 mod subtree_caps;
@@ -2573,7 +2574,14 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
             .unwrap_or_default();
     let orphans = health::orphaned(state);
     if is_headquarters && let Ok(expired) = state.intake.expired() {
-        for lease in expired {
+        // A Mission whose Station is stopped on purpose is not recovered or declared lost for the
+        // silence while the mark lasts: its lease stays as it is (lapsed, still that Station's)
+        // and is judged as always once the mark ends or the Station is back.
+        let stopped = stopped::marks(state);
+        for lease in expired
+            .into_iter()
+            .filter(|lease| !stopped.contains_key(lease.station()))
+        {
             // A Run the Registry already holds ended the Mission is filed as it ended, not run
             // again.
             if lease.station() != station && recovery::settle_ended_run(state, &lease) {

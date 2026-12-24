@@ -1800,6 +1800,8 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         found.extend(frozen_polls(state, live));
         found.extend(unsettled_sleepers(state, live));
         let window = state.station.limits().head_of_station.dark_window.0;
+        // A Station a person or a deploy stopped on purpose is not reported dark until its time.
+        let stopped = super::stopped::marks(state);
         if let (Ok(known), Ok(alive)) = (
             state.intake.stations(window),
             state
@@ -1807,9 +1809,10 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                 .stations(state.intake.limits().stations.gone_dark_after.0),
         ) {
             for dark in known.iter().filter(|station| {
-                !alive
-                    .iter()
-                    .any(|alive| alive.station() == station.station())
+                !stopped.contains_key(station.station())
+                    && !alive
+                        .iter()
+                        .any(|alive| alive.station() == station.station())
             }) {
                 found.push(
                     ChargeEvent::new(

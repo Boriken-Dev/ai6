@@ -258,8 +258,6 @@ mod tests {
     use std::thread::sleep;
 
     use super::*;
-    use crate::directorates::registry::backend::Limited;
-    use crate::directorates::registry::store::DEFAULT_LEASE;
     use crate::directorates::registry::suite::{Store, backend_tests};
     use crate::wire::CheckIn;
 
@@ -377,6 +375,5 @@ mod tests {
             .unwrap();
         registry.check_in("station-c", check_in()).unwrap();
         assert_eq!(registry.station_stop("station-c").unwrap(), None);
-        let _ = DEFAULT_LEASE;
     }
 }

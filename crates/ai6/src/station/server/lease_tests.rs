@@ -701,3 +701,96 @@ async fn a_verifying_runs_claim_is_renewed_not_settled() {
         .stopping
         .store(true, std::sync::atomic::Ordering::Release);
 }
+
+#[tokio::test]
+async fn a_verifying_mission_on_a_station_stopped_on_purpose_is_not_reported_until_the_mark_ends() {
+    use crate::directorates::registry::reports::ReportFilter;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut state = empty_book(root.path(), AGENTS);
+    let mut limits = RegistryLimits::default();
+    limits.stations.gone_dark_after = Seconds(Duration::from_millis(10));
+    limits.stations.verifying_gone_after = TimeLimit::secs(0);
+    state.intake = Arc::new(
+        FileRegistry::builder(root.path().join("registry"))
+            .limits(limits)
+            .build(),
+    );
+    left_behind(
+        &state,
+        "stopped",
+        RunResult::new(MissionState::Verifying),
+        false,
+    );
+    state.intake.check_in("away", Default::default()).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let reports = |state: &DaemonState| {
+        state
+            .intake
+            .reports(&ReportFilter::default())
+            .unwrap()
+            .into_iter()
+            .filter(|report| report.kind == "verifying_gone")
+            .count()
+    };
+    state
+        .intake
+        .stop_station("away", Duration::from_secs(600), "deploy", "alice")
+        .unwrap();
+    schedule_intake_once(&state);
+    assert_eq!(
+        reports(&state),
+        0,
+        "a stop on purpose is not a Station gone"
+    );
+    // The mark ends and the Station is still silent: reported as always, from its last check-in.
+    state.intake.resume_station("away").unwrap();
+    schedule_intake_once(&state);
+    assert_eq!(reports(&state), 1);
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[tokio::test]
+async fn a_lapsed_lease_of_a_station_stopped_on_purpose_is_not_recovered_until_the_mark_ends() {
+    let root = tempfile::tempdir().unwrap();
+    let state = empty_book(root.path(), AGENTS);
+    let key = left_behind(&state, "lost", RunResult::new(MissionState::Working), false);
+    // Its Run's own lease has lapsed too, as the Station's stop left it: with no mark the
+    // Headquarters recovers the Mission.
+    let run = state.intake.latest_run(&key).unwrap().unwrap();
+    state
+        .intake
+        .renew_run(&run.id, "away", run.fence, Duration::from_nanos(1))
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    state
+        .intake
+        .stop_station("away", Duration::from_secs(600), "deploy", "alice")
+        .unwrap();
+    schedule_intake_once(&state);
+    let held = state.intake.filed_brief(&key).unwrap().unwrap();
+    assert_eq!(held.state, "claimed", "not given to another Station");
+    let run = state.intake.latest_run(&key).unwrap().unwrap();
+    assert!(
+        !run.status.is_closed(),
+        "its Run is not declared lost: {run:?}"
+    );
+    assert_eq!(
+        state.intake.lease(&key).unwrap().unwrap().station(),
+        "away",
+        "the lease stays its own, lapsed"
+    );
+    // The mark ends: the lapsed lease is recovered as it always was.
+    state.intake.resume_station("away").unwrap();
+    schedule_intake_once(&state);
+    assert_ne!(
+        state.intake.filed_brief(&key).unwrap().unwrap().state,
+        "claimed",
+        "recovered once the mark ended"
+    );
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}

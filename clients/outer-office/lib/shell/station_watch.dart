@@ -185,21 +185,32 @@ class StationCard extends StatelessWidget {
                 const SizedBox(width: 6),
                 Text(
                   !station.healthy
-                      ? 'Dark'
+                      ? (station.stopped != null
+                            ? 'Stopped on purpose'
+                            : 'Dark')
                       : station.degraded.isEmpty
                       ? 'Online'
                       : 'Degraded',
                   style: text.labelLarge,
                 ),
-                if (_silent case final seconds?) ...[
-                  const SizedBox(width: 10),
-                  Text(
-                    'No check-in for $seconds s',
-                    style: text.labelMedium?.copyWith(color: tokens.warning),
-                  ),
-                ],
+                if (station.stopped == null)
+                  if (_silent case final seconds?) ...[
+                    const SizedBox(width: 10),
+                    Text(
+                      'No check-in for $seconds s',
+                      style: text.labelMedium?.copyWith(color: tokens.warning),
+                    ),
+                  ],
               ],
             ),
+            if (station.stopped case final stopped?)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text(
+                  stopped.description,
+                  style: text.bodySmall?.copyWith(color: tokens.warning),
+                ),
+              ),
             for (final degradation in station.degraded)
               Padding(
                 padding: const EdgeInsets.only(top: 2),

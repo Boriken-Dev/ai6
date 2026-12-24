@@ -6326,7 +6326,12 @@ class StationSummary {
     this.settings,
     this.degraded = const [],
     this.repositoryNotes = const {},
+    this.stopped,
   });
+
+  /// Set while a person or a deploy has said the Station is stopped on purpose; nobody is woken for
+  /// its silence until then.
+  final StationStopped? stopped;
 
   /// For each Operation it hosts whose repository address nobody gave: what it cannot check or
   /// save without one, and the address to confirm.
@@ -6398,7 +6403,33 @@ class StationSummary {
             .map(StationDegradation.fromWire)
             .toList(growable: false),
         repositoryNotes: wire.repositoryNotes,
+        stopped: switch (wire.stopped) {
+          final stopped? => StationStopped.fromWire(stopped),
+          _ => null,
+        },
       );
+}
+
+/// A Station a person or a deploy said is stopped on purpose, until a time, by whom and why.
+class StationStopped {
+  const StationStopped({
+    required this.until,
+    required this.reason,
+    required this.by,
+  });
+
+  /// Unix seconds the mark ends by itself.
+  final double until;
+  final String reason;
+  final String by;
+
+  factory StationStopped.fromWire(WireStationBoardStationsStopped wire) =>
+      StationStopped(until: wire.until, reason: wire.reason, by: wire.by);
+
+  /// The one sentence every place says: `stopped on purpose until 2026-12-24 10:00:00 (UTC-04:00),
+  /// by alice: deploy`.
+  String get description =>
+      'stopped on purpose until ${ooExactTime(until)}, by $by: $reason';
 }
 
 class StationPairingOptions {

@@ -856,6 +856,8 @@ class _StationsPanel extends StatelessWidget {
                         if (station.headquarters) 'HQS',
                         station.healthy
                             ? '${station.running} of ${station.capacity} running'
+                            : station.stopped != null
+                            ? 'stopped on purpose'
                             : 'dark',
                       ].join(' · '),
                       maxLines: 1,

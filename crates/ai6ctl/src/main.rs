@@ -6543,6 +6543,9 @@ fn print_stations(board: &StationBoard) {
             "{}",
             station_row(station, board.headquarters_station.as_deref())
         );
+        if let Some(stopped) = &station.stopped {
+            println!("  {}", plain(&stopped.line()));
+        }
         for degraded in &station.degraded {
             println!(
                 "  degraded: {} {}: {}{}",

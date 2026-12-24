@@ -164,6 +164,13 @@ impl AreaDesk {
         if station.is_empty() || station.chars().any(char::is_control) {
             return Err("a Station ID is not empty and has no control characters".to_owned());
         }
+        if let Some(stop) = crate::station::server::stopped::marks(&self.state).get(station) {
+            return Err(format!(
+                "Station {station} is {}: it is not healed until then, and nobody is woken for \
+                 its silence",
+                crate::station::server::stopped::said(stop)
+            ));
+        }
         let Some(before) = self.last_seen(station)? else {
             return Err(format!(
                 "unknown Station {station:?}: board lists the Stations this Registry knows"

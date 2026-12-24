@@ -70,6 +70,9 @@ class Gateway {
   /// Seconds since the epoch the Station last checked in.
   double stationSeen = 1_900_000_000;
 
+  /// Set, the Station is stopped on purpose: the board says until when, by whom and why.
+  Map<String, Object>? stationStopped;
+
   int posts() =>
       requests.where((request) => request.method == 'POST').length -
       requests.where((request) => request.url.path == '/v1/auth/login').length;
@@ -105,6 +108,7 @@ class Gateway {
             'running': 1,
             'capacity': 4,
             'operations': ['operation-alpha'],
+            'stopped': ?stationStopped,
           },
         ],
       });
@@ -586,6 +590,37 @@ void main() {
     await refresh(tester, board);
     expect(find.textContaining('No check-in for'), findsNothing);
     expect(find.text('Last check-in 5 s ago'), findsOneWidget);
+  });
+
+  testWidgets('a Station stopped on purpose says until when, by whom and why', (
+    tester,
+  ) async {
+    final clock = ooClock;
+    addTearDown(() => ooClock = clock);
+    ooClock = () => DateTime.fromMillisecondsSinceEpoch(1_900_000_050 * 1000);
+    final gateway = Gateway()
+      ..stationSeen = 1_900_000_000
+      ..stationStopped = {
+        'until': 1_900_000_900.0,
+        'reason': 'deploy 20261224a',
+        'by': 'alice',
+        'at': 1_900_000_000.0,
+      };
+    final board = MissionBoard(
+      apiOrigin: Uri.parse('https://oo.example'),
+      client: MockClient(gateway.handle),
+    );
+    addTearDown(board.dispose);
+    await board.login('operator', 'secret');
+    await openAt(tester, board, '/stations?station_id=hq');
+    expect(find.textContaining('stopped on purpose until '), findsOneWidget);
+    expect(find.textContaining('by alice: deploy 20261224a'), findsOneWidget);
+    expect(find.textContaining('No check-in for'), findsNothing);
+
+    gateway.stationStopped = null;
+    await refresh(tester, board);
+    expect(find.textContaining('stopped on purpose'), findsNothing);
+    expect(find.text('No check-in for 50 s'), findsOneWidget);
   });
 
   testWidgets('no visible Operation is said without saying whether any exist', (
