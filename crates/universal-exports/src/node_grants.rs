@@ -645,8 +645,15 @@ pub(crate) async fn refresh_answers(gateway: &Gateway) -> Result<(), ApiError> {
         }
     }
     let now = unix_timestamp()?;
-    let sealer = sealer_of(gateway)?;
+    // With no one to answer for there is nothing to sign: a gateway that holds no signing key is
+    // quiet until a grant needs one, and says why only then.
+    let sealer = if pairs.is_empty() {
+        None
+    } else {
+        Some(sealer_of(gateway)?)
+    };
     for (person_id, station) in pairs {
+        let sealer = sealer.as_ref().ok_or_else(ApiError::internal)?;
         let allowed = match crate::person_by_id(gateway, person_id.clone()).await {
             Ok(person) => {
                 crate::resource_action_allowed(
@@ -666,7 +673,7 @@ pub(crate) async fn refresh_answers(gateway: &Gateway) -> Result<(), ApiError> {
             now,
             now + limits.host_answer_life.0.as_secs_f64(),
         );
-        let answer = seal(answer, &sealer, now).map_err(|why| signing_failed(&why))?;
+        let answer = seal(answer, sealer, now).map_err(|why| signing_failed(&why))?;
         let registry = registry.clone();
         blocking(move || registry.put_host_answer(&answer)).await?;
     }

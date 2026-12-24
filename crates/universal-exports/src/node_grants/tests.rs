@@ -64,6 +64,23 @@ async fn a_gateway_with_no_key_to_sign_host_documents_makes_none() {
     assert!(audits(&served, "station.host.grant").is_empty());
 }
 
+/// A first-start gateway holds no signing key and nobody holds a grant to a Station's host: the
+/// loop that answers who may reach a host has nothing to sign, so it does not say it cannot.
+#[tokio::test]
+async fn a_gateway_with_no_key_and_no_grant_to_answer_for_checks_without_complaint() {
+    let held = std::sync::Mutex::new(None);
+    let served = served_configured(ROLES, None, None, |gateway| {
+        *held.lock().unwrap() = Some(gateway.clone());
+        gateway
+    })
+    .await;
+    let gateway = held.lock().unwrap().take().unwrap();
+    assert!(served.registry.node_grants().unwrap().is_empty());
+    super::refresh_answers(&gateway)
+        .await
+        .unwrap_or_else(|error| panic!("{}: {}", error.status, "the check was refused"));
+}
+
 #[tokio::test]
 async fn what_the_gateway_writes_is_signed_by_a_key_certified_for_host_grants() {
     use ai6::directorates::registry::node_grants::Sealed as _;
