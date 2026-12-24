@@ -48,30 +48,52 @@ const recordTables = {
   'unex': 'unex',
 };
 
-/// `value` without the keys that hold nothing: a null is a key a document leaves out.
-Object? _withoutNulls(Object? value) => switch (value) {
+/// `value` without the keys that hold nothing (a null is a key a document leaves out) and without
+/// the secrets, at any depth.
+Object? _shown(
+  Object? value,
+  List<String> steps,
+  bool Function(List<String> steps) secret,
+) => switch (value) {
   Map() => {
     for (final MapEntry(:key, value: held) in value.entries)
-      if (held != null) key as String: _withoutNulls(held),
+      if (held != null && !secret([...steps, key as String]))
+        key: _shown(held, [...steps, key], secret),
   },
-  List() => [for (final item in value) _withoutNulls(item)],
+  List() => [
+    for (final (at, item) in value.indexed)
+      if (!secret([...steps, '$at'])) _shown(item, [...steps, '$at'], secret),
+  ],
   _ => value,
 };
 
+/// Whether the keys `steps` lead to a field `schema` marks as a secret.
+bool _marked(FieldSchema schema, List<String> steps) {
+  FieldSchema? at = schema;
+  for (final step in steps) {
+    at = at?.member(step) ?? at?.values ?? at?.items;
+  }
+  return at?.sensitive ?? false;
+}
+
 /// The document the configuration files hold for the record: the table of its family, a
-/// singleton's whole table, a provider library as a `[[library]]` entry. A secret the schema marks
-/// is left out, and so is a key with no value.
+/// singleton's whole table, a provider library as a `[[library]]` entry. A secret is left out, one
+/// the schema marks or one `secret` knows by the keys down to it, and so is a key with no value.
 Map<String, Object?> recordDocument({
   required String kind,
   required String recordKey,
   required Map<String, Object?> definition,
   required FieldSchema schema,
+  bool Function(List<String> steps)? secret,
   bool singleton = false,
 }) {
-  final shown = _withoutNulls({
-    for (final MapEntry(:key, :value) in definition.entries)
-      if (value != null && schema.member(key)?.sensitive != true) key: value,
-  }) as Map<String, Object?>;
+  final shown =
+      _shown(
+            definition,
+            const [],
+            (steps) => _marked(schema, steps) || (secret?.call(steps) ?? false),
+          )!
+          as Map<String, Object?>;
   final table = recordTables[kind];
   if (kind == 'plugins') {
     return {
@@ -94,6 +116,7 @@ String recordConfigurationText({
   required String recordKey,
   required Map<String, Object?> definition,
   required FieldSchema schema,
+  bool Function(List<String> steps)? secret,
   bool singleton = false,
   RecordTextFormat format = RecordTextFormat.cfg,
 }) {
@@ -102,6 +125,7 @@ String recordConfigurationText({
     recordKey: recordKey,
     definition: definition,
     schema: schema,
+    secret: secret,
     singleton: singleton,
   );
   try {

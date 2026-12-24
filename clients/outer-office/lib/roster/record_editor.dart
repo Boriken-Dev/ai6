@@ -347,6 +347,7 @@ class _RecordEditorState extends State<_RecordEditor> {
       final parts = ProviderParts(
         providers: providers,
         discovered: discoveredModels,
+        stored: definition,
       );
       final shown =
           shaped(spec.schema, _deepCopy(definition)) as Map<String, Object?>? ??
@@ -576,6 +577,7 @@ class _RecordEditorState extends State<_RecordEditor> {
         recordKey: key.isEmpty ? 'new' : key,
         definition: model.value(),
         schema: model.schema,
+        secret: _isSecret,
         singleton: _spec?.fixedKey != null,
       ),
     );
@@ -642,6 +644,7 @@ class _RecordEditorState extends State<_RecordEditor> {
       recordKey: key.isEmpty ? 'new' : key,
       definition: _pending() ?? const {},
       schema: _model!.schema,
+      secret: _isSecret,
       singleton: _spec?.fixedKey != null,
       format: format,
     );
@@ -978,13 +981,15 @@ mixin RecordActions<T extends StatefulWidget> on State<T> {
 }
 
 /// The record as the configuration files would hold it, for reading and copying. A secret the
-/// schema marks is not shown.
+/// schema marks is not shown, nor one that `secret` knows by the keys down to it (a provider's
+/// settings are not in the record's own schema).
 Future<void> showRecordConfiguration(
   BuildContext context, {
   required String kind,
   required String recordKey,
   required Map<String, Object?> definition,
   required FieldSchema schema,
+  bool Function(List<String> steps)? secret,
   bool singleton = false,
 }) {
   String text(RecordTextFormat format) => recordConfigurationText(
@@ -992,6 +997,7 @@ Future<void> showRecordConfiguration(
     recordKey: recordKey,
     definition: definition,
     schema: schema,
+    secret: secret,
     singleton: singleton,
     format: format,
   );
