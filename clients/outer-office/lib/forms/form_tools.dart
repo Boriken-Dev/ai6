@@ -6,6 +6,18 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:guatiao/guatiao.dart' as guatiao;
 import 'package:guatiao_flutter/guatiao_flutter.dart';
 
+/// The words of the app's forms: the unit of a number the gateway's schema gives by its `format`.
+class OoFormWords extends FormWords {
+  const OoFormWords();
+
+  @override
+  FieldText? textOf(String path, FieldSchema field) => switch (field.format) {
+    'seconds' => const FieldText(unit: 'seconds'),
+    'bytes' => const FieldText(unit: 'bytes'),
+    _ => null,
+  };
+}
+
 /// A [FormModel] that can be narrowed: to the settings whose name or help holds a text, to those
 /// that differ from their defaults, and without the sections folded away.
 ///
@@ -20,7 +32,20 @@ class OoFormModel extends FormModel {
     required Map<String, Object?> schema,
     Map<String, Object?>? form,
     Object? value,
-  }) : super(schema: schema, form: form, value: value);
+    Iterable<String> held = const [],
+    PartFor? partFor,
+  }) : super(
+         schema: schema,
+         form: form,
+         value: value,
+         words: const OoFormWords(),
+         held: held,
+         partFor: partFor,
+       );
+
+  /// What the gateway shows for a credential it keeps: sent back, it leaves the stored one as it
+  /// is (`ai6::directorates::m::provider_secrets::REDACTED`).
+  static const redacted = '<redacted>';
 
   String _query = '';
   bool _modifiedOnly = false;
@@ -58,10 +83,22 @@ class OoFormModel extends FormModel {
     notifyListeners();
   }
 
-  /// What the form holds, a choice of one drawn as a list written as its bare name again.
+  /// What the form holds, a choice of one drawn as a list written as its bare name again, and
+  /// what the gateway keeps back as [redacted] (or as `placeholder`), which it takes as the stored
+  /// value.
   @override
-  Map<String, Object?> value({Map<String, String>? issues}) =>
-      _asWritten(schema, super.value(issues: issues))! as Map<String, Object?>;
+  Map<String, Object?> value({
+    Map<String, String>? issues,
+    String? placeholder = redacted,
+  }) =>
+      _asWritten(schema, super.value(issues: issues, placeholder: placeholder))!
+          as Map<String, Object?>;
+
+  @override
+  Map<String, Object?> shownValue({
+    Map<String, String>? issues,
+    String? placeholder = redacted,
+  }) => super.shownValue(issues: issues, placeholder: placeholder);
 
   @override
   void notifyListeners() {
@@ -132,7 +169,7 @@ class OoFormModel extends FormModel {
     final known = _modified;
     if (known != null) return known;
     final found = <ModifiedField>[];
-    _collect(super.value(), schema, '', '', found);
+    _collect(super.value(placeholder: redacted), schema, '', '', found);
     return _modified = found;
   }
 

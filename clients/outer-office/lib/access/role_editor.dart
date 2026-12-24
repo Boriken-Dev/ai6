@@ -87,8 +87,8 @@ class _RoleEditorState extends State<RoleEditor> {
             child: SingleChildScrollView(
               child: OoFormView(
                 model: _model,
-                choicesFor: (format) =>
-                    format == 'access:actions' ? _choices : null,
+                choicesFor: (slot) =>
+                    slot.format == 'access:actions' ? _choices : null,
                 unavailable: {
                   if (existing)
                     'name': 'The name of an existing role cannot be changed.',

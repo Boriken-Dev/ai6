@@ -494,14 +494,45 @@ void main() {
       },
     );
 
-    test('a bound stored as null keeps meaning no bound', () {
-      final model = _model('assistant', {
-        'desk': {'live': null},
-      });
-      addTearDown(model.dispose);
-      expect(model.value(), {
-        'desk': {'live': 'none'},
-      });
+    test(
+      'a null that is a key not given stays null, shown with the default',
+      () {
+        final model = _model('assistant', {
+          'desk': {'live': null},
+        });
+        addTearDown(model.dispose);
+        expect(model.value(), {
+          'desk': {'live': null},
+        }, reason: 'nothing is written that was not touched');
+      },
+    );
+
+    test('a null the record reads as no bound is the word it reads as', () {
+      Map<String, Object?> bound(Map<String, Object?> extra) => {
+        'type': 'object',
+        'properties': {
+          'live': {
+            'anyOf': [
+              {'type': 'integer', 'minimum': 0},
+              {
+                'type': 'string',
+                'enum': ['none'],
+              },
+            ],
+            'default': 4,
+            ...extra,
+          },
+        },
+      };
+      final reads = ooFormModel(
+        schema: bound({'x-null-reads-as': 'none'}),
+        value: const {'live': null},
+      );
+      addTearDown(reads.dispose);
+      expect(reads.value(), {'live': 'none'});
+      final other = ooFormModel(schema: bound({}), value: const {'live': null});
+      addTearDown(other.dispose);
+      expect(other.value(), {'live': null});
     });
 
     test('what will not read as its kind is named, by its path', () {

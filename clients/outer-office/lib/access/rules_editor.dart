@@ -261,8 +261,9 @@ class _RuleDialogState extends State<_RuleDialog> {
           children: [
             OoFormView(
               model: _model,
-              choicesFor: (format) =>
-                  format == 'access:roles' ? FieldChoices(widget.roles) : null,
+              choicesFor: (slot) => slot.format == 'access:roles'
+                  ? FieldChoices(widget.roles)
+                  : null,
             ),
             OoPrincipalSuggestions(
               listenable: _model,

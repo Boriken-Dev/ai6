@@ -61,7 +61,6 @@ Future<ChoicesFor> _choicesFor(
   RecordFormSpec spec,
   ProvidersReport providers,
   List<DiscoveredModels> discoveredModels,
-  Map<String, Object?> Function() currentValue,
 ) async {
   final kinds = <String>{};
   void walk(FieldSchema at) {
@@ -92,7 +91,9 @@ Future<ChoicesFor> _choicesFor(
     }),
   );
   final stations = board.stationBoard.stations;
-  return (format) {
+  return (slot) {
+    final format = slot.format;
+    if (format == null) return null;
     if (format.startsWith(_recordFormat)) {
       final named = format.substring(_recordFormat.length);
       final keys = [
@@ -133,38 +134,32 @@ Future<ChoicesFor> _choicesFor(
         field,
         records[kind] ?? const <RosterRecord>[],
         discoveredModels,
-        currentValue(),
+        _handlerNear(slot),
       );
     }
     return null;
   };
 }
 
+/// The handler the neighbours of the field `slot` name: the one in the object that holds it (an
+/// Agent's own, or a route's), when one is chosen.
+String? _handlerNear(FormFieldSlot slot) {
+  final owner = parentOf(slot.path);
+  final handler = slot.model.read(memberPath(owner, 'handler'));
+  return handler is String && handler.isNotEmpty ? handler : null;
+}
+
 FieldChoices _usedOrDiscoveredChoices(
   String field,
   List<RosterRecord> records,
   List<DiscoveredModels> discoveredModels,
-  Map<String, Object?> value,
+  String? handler,
 ) {
-  final handlers = <String>{};
-  if (value['handler'] case final String handler when handler.isNotEmpty) {
-    handlers.add(handler);
-  }
-  if (value['route'] case final List<dynamic> routes) {
-    for (final route in routes) {
-      if (route is Map) {
-        if (route['handler'] case final String handler
-            when handler.isNotEmpty) {
-          handlers.add(handler);
-        }
-      }
-    }
-  }
-  final matching = handlers.isEmpty
+  final matching = handler == null
       ? discoveredModels
       : [
           for (final entry in discoveredModels)
-            if (handlers.contains(entry.handler)) entry,
+            if (entry.handler == handler) entry,
         ];
   final found = <String>{};
   final labels = <String, String>{};
@@ -375,7 +370,6 @@ class _RecordEditorState extends State<_RecordEditor> {
         spec,
         providers,
         discoveredModels,
-        () => _model?.value() ?? const {},
       );
       if (!mounted) return;
       final previous = _model;

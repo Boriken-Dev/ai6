@@ -3,10 +3,22 @@ import 'package:material_ui/material_ui.dart';
 
 import 'form_tools.dart';
 
-export 'form_tools.dart' show OoFormModel;
+export 'form_tools.dart' show OoFormModel, parentOf;
 
 export 'package:guatiao_flutter/guatiao_flutter.dart'
-    show ChoicesFor, FieldChoices, FieldSchema, FormModel;
+    show
+        ChoicesFor,
+        FieldChoices,
+        FieldSchema,
+        FormFieldSlot,
+        FormModel,
+        FormPart,
+        FormPartPending,
+        FormPartReady,
+        FormPartUnknown,
+        PartFor,
+        entryPath,
+        memberPath;
 
 /// [IntakeFormView] in the app's own theme, on a transparent Material for the fields to draw on.
 class OoFormView extends StatelessWidget {
@@ -47,36 +59,80 @@ class OoFormView extends StatelessWidget {
 
 /// A [FormModel] over what the gateway sent.
 ///
-/// A lifted bound ("No limit") may be stored as `null`; the form shows the one word its schema
-/// offers, so a save writes that word. A number whose schema `format` is `seconds` or `bytes`
-/// shows that unit: the gateway's schemas say it by format, and the shared form reads a unit
-/// only from the form. A choice that takes one name or a list applied in order is drawn as the
-/// list ([oneOrInOrderAsList]).
+/// A number whose schema `format` is `seconds` or `bytes` shows that unit ([OoFormWords]): the
+/// gateway's schemas say it by format. A choice that takes one name or a list applied in order is
+/// drawn as the list ([oneOrInOrderAsList]). A value the gateway keeps back (`<redacted>`) is
+/// held, never shown, and written back as it came ([OoFormModel.placeholder]). `partFor` answers
+/// for the fields that hold another field's choice's own settings.
 OoFormModel ooFormModel({
   required Map<String, Object?> schema,
   Map<String, Object?>? form,
   Map<String, Object?> value = const {},
+  PartFor? partFor,
 }) {
   final drawn = oneOrInOrderAsList(schema)! as Map<String, Object?>;
   final at = FieldSchema(drawn);
+  final shown = _asList(at, value) as Map<String, Object?>;
   return OoFormModel(
     schema: drawn,
-    form: form == null ? null : _withUnits(at, form),
-    value: _liftedBounds(at, value) as Map<String, Object?>,
+    form: form,
+    value: shown,
+    partFor: partFor,
+    held: heldPaths(at, shown),
   );
 }
 
-Object? _liftedBounds(FieldSchema at, Object? value) {
+/// The paths of `value` the gateway keeps back: a field the schema marks secret that holds the
+/// word the gateway shows for what it keeps ([OoFormModel.redacted]).
+List<String> heldPaths(FieldSchema at, Object? value, [String path = '']) {
+  final found = <String>[];
+  if (value is Map) {
+    for (final MapEntry(:key, value: inner) in value.entries) {
+      final member = at.member(key as String) ?? at.values;
+      if (member == null) continue;
+      final here = memberPath(path, key);
+      if (member.sensitive && inner == OoFormModel.redacted) {
+        found.add(here);
+      } else {
+        found.addAll(heldPaths(member, inner, here));
+      }
+    }
+  } else if (value is List) {
+    final items = at.items;
+    if (items == null) return found;
+    for (var i = 0; i < value.length; i++) {
+      final here = entryPath(path, i);
+      if (items.sensitive && value[i] == OoFormModel.redacted) {
+        found.add(here);
+      } else {
+        found.addAll(heldPaths(items, value[i], here));
+      }
+    }
+  }
+  return found;
+}
+
+/// The schema keyword the gateway writes at a field that offers one word beside another choice,
+/// naming the word a `null` stored there reads as. Any other `null` is a key not given: the form
+/// shows it as not set, with the default, and a save leaves it as it was.
+const nullReadsAs = 'x-null-reads-as';
+
+/// `value` with each name a field takes as one or a list drawn as the list, and a `null` that
+/// reads as the field's one word, the word.
+Object? _asList(FieldSchema at, Object? value) {
   if (value is String && isOneOrInOrder(at)) return [value];
   if (value == null) {
     final words = at.wordArm?.choices;
-    return words != null && words.length == 1 ? words.single : null;
+    final reads = at.node[nullReadsAs];
+    return words != null && words.length == 1 && reads == words.single
+        ? reads
+        : null;
   }
   if (value is Map) {
     final entries = <String, Object?>{};
     for (final MapEntry(:key, value: held) in value.entries) {
       final field = at.member(key as String) ?? at.values;
-      entries[key] = field == null ? held : _liftedBounds(field, held);
+      entries[key] = field == null ? held : _asList(field, held);
     }
     return entries;
   }
@@ -84,39 +140,9 @@ Object? _liftedBounds(FieldSchema at, Object? value) {
     final items = at.items;
     return items == null
         ? value
-        : [for (final item in value) _liftedBounds(items, item)];
+        : [for (final item in value) _asList(items, item)];
   }
   return value;
-}
-
-/// A copy of `form` with a `unit` hint on each field the schema gives a unit by its format,
-/// at any depth of groups, lists and maps of groups.
-Map<String, Object?> _withUnits(FieldSchema at, Map<String, Object?> form) {
-  final fields = <String, Object?>{
-    for (final MapEntry(:key, :value)
-        in ((form['fields'] as Map?) ?? const {}).entries)
-      key as String: value is Map ? {...value.cast<String, Object?>()} : value,
-  };
-  for (final key in at.memberKeys) {
-    final member = at.member(key);
-    if (member == null) continue;
-    final hint = (fields[key] ??= <String, Object?>{}) as Map<String, Object?>;
-    final unit = switch (member.format) {
-      'seconds' => 'seconds',
-      'bytes' => 'bytes',
-      _ => null,
-    };
-    if (unit != null && hint['unit'] == null) hint['unit'] = unit;
-    final inner = member.hasMembers ? member : (member.items ?? member.values);
-    if (inner != null && inner.hasMembers) {
-      final nested = hint['form'];
-      hint['form'] = _withUnits(
-        inner,
-        nested is Map ? nested.cast<String, Object?>() : <String, Object?>{},
-      );
-    }
-  }
-  return {...form, 'fields': fields};
 }
 
 /// What the gateway says about one kind of record, for a form and a summary.
