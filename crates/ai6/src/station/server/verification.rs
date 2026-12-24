@@ -846,6 +846,11 @@ fn report_readback(state: &DaemonState, mission: &Mission, attempt: &str, eviden
     let Some(operation) = mission.operation_id.as_deref() else {
         return;
     };
+    // A Mission that owes no deliverable has nothing to read back, and "0 of 0 not found" is a
+    // Report nobody can act on: every Mission of a first start would open one.
+    if evidence.is_empty() {
+        return;
+    }
     let missing = evidence
         .iter()
         .filter(|found| found.result != ProbeResult::Found)
@@ -1230,6 +1235,28 @@ mod tests {
                 ProbeResult::Found
             ],
             "the evidence grows, oldest first"
+        );
+        stop(&state);
+    }
+
+    #[tokio::test]
+    async fn a_mission_that_owes_no_deliverable_opens_no_report_of_none_found() {
+        use crate::directorates::registry::reports::ReportFilter;
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(root.path(), "", AGENTS);
+        let mission_id = mission_for(&state, "owes-nothing", "shipper");
+        let mission = state
+            .missions
+            .lock()
+            .unwrap()
+            .get(&mission_id)
+            .cloned()
+            .unwrap();
+        report_readback(&state, &mission, "a-run", &[]);
+        let reports = state.intake.reports(&ReportFilter::all()).unwrap();
+        assert!(
+            reports.is_empty(),
+            "a Report nobody can act on was opened: {reports:?}"
         );
         stop(&state);
     }
