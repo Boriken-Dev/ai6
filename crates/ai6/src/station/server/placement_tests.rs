@@ -637,6 +637,200 @@ key = \"{key}\""
     assert_eq!(filed.state, "claimed", "its brief is not failed");
 }
 
+/// A Mission whose start fails for the same reason `[scheduler] start_report_after` times in a row
+/// is put in front of the Operation's charge and a person in one Report, which names the reason and
+/// what to do; the tries go on, no second Report is filed, and it closes when the Mission starts.
+#[tokio::test]
+async fn a_mission_that_cannot_start_for_a_lasting_reason_is_reported_once_and_the_report_closes() {
+    use crate::directorates::registry::reports::{ReportFilter, ReportState};
+    let root = tempfile::tempdir().unwrap();
+    let key = "never-starts";
+    let mut state = empty_book(
+        root.path(),
+        &program_agent(&format!(
+            "program = \"ai6-test-harness-nowhere\"
+key = \"{key}\""
+        )),
+    );
+    let mut limits = StationLimits::default();
+    limits.scheduler.start_report_after = 3;
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    let brief = named_brief("never-starts", "007");
+    state.intake.submit_brief(&brief).unwrap();
+    schedule_intake_once(&state);
+    let reports = |state: &DaemonState| {
+        state
+            .intake
+            .reports(&ReportFilter::all().of_kind("start_blocked"))
+            .unwrap()
+    };
+    for round in 1..=4 {
+        schedule_queued_once(&state).await;
+        // The wait between tries is not what is tried here.
+        state.retry_after.lock().unwrap().clear();
+        match round {
+            1 | 2 => assert!(reports(&state).is_empty(), "round {round}"),
+            _ => {
+                let filed = reports(&state);
+                assert_eq!(filed.len(), 1, "round {round}: {filed:?}");
+                assert_eq!(filed[0].state, ReportState::Open);
+                assert!(
+                    filed[0].text.contains("is not on its PATH"),
+                    "the reason: {}",
+                    filed[0].text
+                );
+                assert!(filed[0].text.contains("cancel the Mission"), "what to do");
+            }
+        }
+    }
+    assert_eq!(counts(key, |counts| counts.starts), 0, "no harness started");
+    let mission = super::tests::mission_state(&state, &brief.key());
+    assert_eq!(mission.state, MissionState::Queued, "the tries go on");
+
+    // The Mission leaves the queue (it started, or was cancelled): its Report ends with it.
+    forget_start_failures(&state, |id| id == brief.key());
+    let ended = reports(&state);
+    assert_eq!(ended[0].state, ReportState::Closed, "{ended:?}");
+    state.stopping.store(true, Ordering::Release);
+}
+
+/// The Report outlives the Station that filed it: started again, the Station closes it when the
+/// Mission starts at once, and one a person closed is not opened again by the next failure.
+#[tokio::test]
+async fn a_start_report_is_closed_after_a_restart_and_a_person_s_closing_stands() {
+    use crate::directorates::registry::reports::{ReportFilter, ReportResolution, ReportState};
+    let root = tempfile::tempdir().unwrap();
+    let mut state = empty_book(
+        root.path(),
+        &program_agent("program = \"ai6-test-harness-nowhere\"\nkey = \"restarts\""),
+    );
+    let mut limits = StationLimits::default();
+    limits.scheduler.start_report_after = 1;
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    let brief = named_brief("restarts", "007");
+    state.intake.submit_brief(&brief).unwrap();
+    schedule_intake_once(&state);
+    let report = |state: &DaemonState| {
+        state
+            .intake
+            .reports(&ReportFilter::all().of_kind("start_blocked"))
+            .unwrap()
+            .remove(0)
+    };
+    schedule_queued_once(&state).await;
+    assert_eq!(report(&state).state, ReportState::Open);
+    // What the Station knew of its tries is gone with the process.
+    let restarted = || {
+        START_SAME
+            .lock()
+            .unwrap()
+            .retain(|(daemon, _), _| *daemon != daemon_key(&state));
+    };
+    restarted();
+    let mission = super::tests::mission_state(&state, &brief.key());
+    start_worked(&state, &mission);
+    assert_eq!(report(&state).state, ReportState::Closed);
+
+    // It fails again: the Station opens what the Station closed.
+    state.retry_after.lock().unwrap().clear();
+    schedule_queued_once(&state).await;
+    assert_eq!(report(&state).state, ReportState::Open);
+    let id = report(&state).id;
+    state
+        .intake
+        .change_report(&id, &mut |report| {
+            report.state = ReportState::Closed;
+            report.resolution = Some(ReportResolution::new("alice", report.updated));
+            Ok(())
+        })
+        .unwrap();
+    state.retry_after.lock().unwrap().clear();
+    schedule_queued_once(&state).await;
+    assert_eq!(
+        report(&state).state,
+        ReportState::Closed,
+        "a person has seen it"
+    );
+    state.stopping.store(true, Ordering::Release);
+}
+
+/// A Mission that waits for a place in its Operation, or for an account at its limit, is not one that
+/// cannot start: nobody is told.
+#[tokio::test]
+async fn a_mission_that_waits_its_turn_is_not_reported() {
+    use crate::directorates::registry::reports::ReportFilter;
+    let root = tempfile::tempdir().unwrap();
+    // Missions 1 and 2 are queued, and the Operation runs one at a time.
+    let mut state = test_state(
+        root.path(),
+        "max_concurrent = 1\n",
+        "[agent.007]\nhandler = \"mock-agent\"\n",
+    );
+    let mut limits = StationLimits::default();
+    limits.scheduler.start_report_after = 1;
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    for _ in 0..3 {
+        schedule_queued_once(&state).await;
+        state.retry_after.lock().unwrap().clear();
+    }
+    state.stopping.store(true, Ordering::Release);
+    let waiting = super::tests::mission_state(&state, "mission-2");
+    assert_eq!(waiting.state, MissionState::Queued);
+    assert!(waits_its_turn(&state, &waiting));
+    assert!(
+        state
+            .intake
+            .reports(&ReportFilter::all())
+            .unwrap()
+            .is_empty()
+    );
+
+    // An account at its limit, too, comes back by itself.
+    let agent = state.roster.agent(Some("G"), "007").unwrap();
+    assert!(!routes::waits_for_an_account(&state, Some("G"), &agent));
+    let pool = routes::implicit_pool(&agent.id, &agent.route_list()[0]);
+    let account = crate::directorates::registry::accounts::AccountRef::new(pool.id(), "login");
+    state
+        .intake
+        .limit_account(&account, state.clock.now() as f64 + 600.0)
+        .unwrap();
+    assert!(routes::waits_for_an_account(&state, Some("G"), &agent));
+}
+
+/// With `[scheduler] start_report_after` at `0` nothing is filed, however often a start fails.
+#[tokio::test]
+async fn no_report_is_filed_for_a_mission_that_cannot_start_when_the_setting_is_zero() {
+    use crate::directorates::registry::reports::ReportFilter;
+    let root = tempfile::tempdir().unwrap();
+    let mut state = empty_book(
+        root.path(),
+        &program_agent(
+            "program = \"ai6-test-harness-nowhere\"
+key = \"quiet\"",
+        ),
+    );
+    let mut limits = StationLimits::default();
+    limits.scheduler.start_report_after = 0;
+    state.station = state.station.clone().into_builder().limits(limits).build();
+    state
+        .intake
+        .submit_brief(&named_brief("quiet", "007"))
+        .unwrap();
+    schedule_intake_once(&state);
+    for _ in 0..6 {
+        schedule_queued_once(&state).await;
+        state.retry_after.lock().unwrap().clear();
+    }
+    assert!(
+        state
+            .intake
+            .reports(&ReportFilter::all().of_kind("start_blocked"))
+            .unwrap()
+            .is_empty()
+    );
+    state.stopping.store(true, Ordering::Release);
+}
+
 /// An MCP server of the Agent's loadout whose command its PATH does not reach is found at
 /// placement: the brief waits, once, with the reason, and is placed when the command is there.
 #[tokio::test]
@@ -715,6 +909,21 @@ async fn a_harness_on_the_agents_own_path_starts() {
     state.stopping.store(true, Ordering::Release);
 }
 
+/// Whether `path` is a file a process can run: an executable bit, or `.exe`.
+fn is_a_program(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        path.metadata()
+            .is_ok_and(|meta| meta.permissions().mode() & 0o111 != 0)
+    }
+    #[cfg(not(unix))]
+    {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    }
+}
+
 /// A program on the Station's own PATH, in a directory a process given no PATH would not look in:
 /// what a first start's seeding finds (the Agent it writes sets no `env`).
 fn program_only_the_stations_path_reaches() -> Option<String> {
@@ -725,7 +934,7 @@ fn program_only_the_stations_path_reaches() -> Option<String> {
         .filter(|dir| !default_dirs.contains(dir))
         .flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten())
         .map(|entry| entry.path())
-        .filter(|path| path.is_file())
+        .filter(|path| path.is_file() && is_a_program(path))
         .filter_map(|path| path.file_stem()?.to_str().map(str::to_owned))
         .find(|name| {
             crate::directorates::section_00::programs::find_program(

@@ -401,6 +401,39 @@ pub(super) fn choose(
     pick(state, agent, &found).ok_or_else(|| none_open(agent, &found))
 }
 
+/// Whether a route of `agent` is closed for now by its account alone: at a limit that resets, or
+/// with no place free.
+pub(super) fn waits_for_an_account(
+    state: &DaemonState,
+    operation: Option<&str>,
+    agent: &Agent,
+) -> bool {
+    let states = state.intake.accounts().unwrap_or_default();
+    let now = state.clock.now() as f64;
+    let unknown_use = state.station.limits().accounts.unknown_use_permille;
+    agent.route_list().iter().any(|route| {
+        match accounts::source_of(state, operation, &agent.on_route(route)) {
+            accounts::Source::Refused(_) => false,
+            accounts::Source::Pools(ids) => {
+                let Some(catalog) = state.station.credentials.catalog() else {
+                    return false;
+                };
+                let pools: Vec<&AccountPool> =
+                    ids.iter().filter_map(|id| catalog.pool(id)).collect();
+                !pools.is_empty()
+                    && accounts::best_account(&pools, &states, now, unknown_use, &state.station_id)
+                        .is_none()
+            }
+            accounts::Source::Unpooled => {
+                let pool = implicit_pool(&agent.id, route);
+                states
+                    .iter()
+                    .any(|row| row.account.pool == pool.id() && row.is_limited(now))
+            }
+        }
+    })
+}
+
 /// The routes whose start failed for a queued Mission, so its next try takes another. A failure
 /// is not a quota: nothing expires, and once every route that has room has failed the memory is
 /// dropped and the routes are tried again.

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use super::DaemonState;
 use crate::directorates::registry::logbook::Severity;
 use crate::directorates::registry::reports::{
-    Report, ReportFiler, ReportLink, ReportLinkKind, ReportScope,
+    Report, ReportFiler, ReportLink, ReportLinkKind, ReportResolution, ReportScope, ReportState,
 };
 
 /// One thing observed.
@@ -142,4 +142,82 @@ pub(super) fn observed(
 /// A link to a decision (a green ink request).
 pub(super) fn decision(id: &str) -> ReportLink {
     ReportLink::new(ReportLinkKind::Decision, id)
+}
+
+/// Who closes a Report here when what it names is over.
+const STATION: &str = "station";
+
+/// Whether the Report about `about` in `operation` of `kind`, filed by `filer`, is open.
+pub(super) fn is_open(
+    state: &DaemonState,
+    operation: &str,
+    filer: &ReportFiler,
+    kind: &str,
+    about: &str,
+) -> bool {
+    state
+        .intake
+        .report(&id_of(operation, filer, kind, about))
+        .is_ok_and(|found| found.is_some_and(|report| report.state != ReportState::Closed))
+}
+
+/// Closes the Report about `about` in `operation` of `kind`, filed by `filer`, when it is open,
+/// with `note` as what ended it. Nothing is done when there is none or it has closed already.
+pub(super) fn close(
+    state: &DaemonState,
+    operation: &str,
+    filer: &ReportFiler,
+    kind: &str,
+    about: &str,
+    note: &str,
+) {
+    if !is_open(state, operation, filer, kind, about) {
+        return;
+    }
+    let id = id_of(operation, filer, kind, about);
+    let now = state.clock.now().max(1) as f64;
+    let result = state.intake.change_report(&id, &mut |report| {
+        report.state = ReportState::Closed;
+        let mut resolution = ReportResolution::new(STATION, now);
+        resolution.note = Some(note.to_owned());
+        report.resolution = Some(resolution);
+        report.updated = now.max(report.created);
+        Ok(())
+    });
+    if let Err(error) = result {
+        tracing::warn!("the {kind} report about {about:?} was not closed: {error}");
+    }
+}
+
+/// Opens the Report about `about` again when the Station had closed it: the thing it names came
+/// back. One a person or a charge closed stays closed.
+pub(super) fn reopen(
+    state: &DaemonState,
+    operation: &str,
+    filer: &ReportFiler,
+    kind: &str,
+    about: &str,
+) {
+    let id = id_of(operation, filer, kind, about);
+    if !state.intake.report(&id).is_ok_and(|found| {
+        found.is_some_and(|report| {
+            report.state == ReportState::Closed
+                && report
+                    .resolution
+                    .as_ref()
+                    .is_some_and(|resolution| resolution.by == STATION)
+        })
+    }) {
+        return;
+    }
+    let now = state.clock.now().max(1) as f64;
+    let result = state.intake.change_report(&id, &mut |report| {
+        report.state = ReportState::Open;
+        report.resolution = None;
+        report.updated = now.max(report.created);
+        Ok(())
+    });
+    if let Err(error) = result {
+        tracing::warn!("the {kind} report about {about:?} was not reopened: {error}");
+    }
 }

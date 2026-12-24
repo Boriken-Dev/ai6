@@ -488,7 +488,14 @@ brief with it: an Agent not posted to the Operation, a safe
 house provider that is not there, or a safe house that cannot be opened. A start that fails any other
 way is tried again after `[scheduler] retry_backoff` (5 seconds), each further failure in a row
 doubling the wait up to `[scheduler] retry_backoff_max` (600 seconds); neither has a floor. A failed
-start leaves no Run record.
+start leaves no Run record. A start that fails `[scheduler] start_report_after` times in a row (8,
+which takes about ten minutes at the default waits), each time for the same reason (no harness on the
+`PATH`, a loadout that cannot be applied), is put in front of the Operation's charge and a person in one
+Report of kind `start_blocked`, whichever Stations tried it. It names the Mission, the reason and what to
+do; the tries go on, and the Report closes by itself when the Mission starts or leaves the queue. One a
+person closed stays closed. A Mission that only waits its turn (its Operation or Agent runs as many as it
+may, every account it could use is at a limit or in use, its Agent is quarantined) is not reported. `0`
+files none.
 
 If a claimed Mission's Station no longer answers, `ai6ctl mission settle HANDLE --reason TEXT` files
 its brief as failed with that reason (needs `mission.control`, audited). A Station that answers is

@@ -2384,34 +2384,8 @@ fn reserve_mission_start(
         .into_iter()
         .filter(|active| active_ids.contains(active.mission_id.as_str()))
         .collect::<Vec<_>>();
-    if let Some(operation_id) = mission.operation_id.as_deref() {
-        let operation = state
-            .roster
-            .operation(operation_id)
-            .map_err(configuration_error)?;
-        if operation.max_concurrent.is_some_and(|limit| {
-            active_missions
-                .iter()
-                .filter(|active| active.operation_id.as_deref() == Some(operation_id))
-                .count()
-                >= limit
-        }) {
-            return Err(conflict(&format!(
-                "Operation {operation_id:?} Mission capacity is full"
-            )));
-        }
-    }
-    if agent.max_concurrent.is_some_and(|limit| {
-        active_missions
-            .iter()
-            .filter(|active| active.agent_id.as_deref() == Some(agent.id.as_str()))
-            .count()
-            >= limit
-    }) {
-        return Err(conflict(&format!(
-            "Agent {:?} Mission capacity is full",
-            agent.id
-        )));
+    if let Some(full) = no_place_among(state, mission, agent, &active_missions)? {
+        return Err(conflict(&full));
     }
 
     starting.insert(mission_id.clone());
@@ -2419,6 +2393,72 @@ fn reserve_mission_start(
         starting: state.starting.clone(),
         mission_id,
     })
+}
+
+/// Why the Missions running here, `active`, leave no place for `mission` in its Operation or with
+/// its Agent.
+fn no_place_among(
+    state: &DaemonState,
+    mission: &Mission,
+    agent: &roster::Agent,
+    active: &[Mission],
+) -> Result<Option<String>, ApiErrorResponse> {
+    if let Some(operation_id) = mission.operation_id.as_deref() {
+        let operation = state
+            .roster
+            .operation(operation_id)
+            .map_err(configuration_error)?;
+        if operation.max_concurrent.is_some_and(|limit| {
+            active
+                .iter()
+                .filter(|active| active.operation_id.as_deref() == Some(operation_id))
+                .count()
+                >= limit
+        }) {
+            return Ok(Some(format!(
+                "Operation {operation_id:?} Mission capacity is full"
+            )));
+        }
+    }
+    Ok(agent
+        .max_concurrent
+        .is_some_and(|limit| {
+            active
+                .iter()
+                .filter(|active| active.agent_id.as_deref() == Some(agent.id.as_str()))
+                .count()
+                >= limit
+        })
+        .then(|| format!("Agent {:?} Mission capacity is full", agent.id)))
+}
+
+/// Whether `mission` waits for something that comes by itself: a place in its Operation or with its
+/// Agent, an account that is at its limit or in use, or the end of its Agent's quarantine.
+fn waits_its_turn(state: &DaemonState, mission: &Mission) -> bool {
+    let operation = mission.operation_id.as_deref();
+    let Some(agent) = mission
+        .agent_id
+        .as_deref()
+        .and_then(|id| state.roster.agent(operation, id).ok())
+    else {
+        return false;
+    };
+    let running: BTreeSet<String> = state
+        .runs
+        .lock()
+        .map(|runs| runs.keys().cloned().collect())
+        .unwrap_or_default();
+    let active: Vec<Mission> = state
+        .missions
+        .lock()
+        .map(|missions| missions.list())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|active| running.contains(active.mission_id.as_str()))
+        .collect();
+    matches!(no_place_among(state, mission, &agent, &active), Ok(Some(_)))
+        || routes::waits_for_an_account(state, operation, &agent)
+        || medical::is_quarantined(state, &agent.id, operation)
 }
 
 fn reserve_existing_run_resume(
@@ -5359,7 +5399,7 @@ async fn schedule_queued_once(state: &DaemonState) {
                 if let Ok(mut retries) = state.retry_after.lock() {
                     retries.remove(&mission_id);
                 }
-                forget_start_failures(state, |id| id == mission_id);
+                start_worked(state, &mission);
                 if mission.waiting.is_some() {
                     agents::note_waiting(state, &mission, None);
                 }
@@ -5391,6 +5431,7 @@ async fn schedule_queued_once(state: &DaemonState) {
                     wait.as_secs(),
                     error.error
                 );
+                report_unstartable(state, &mission, &error.error);
                 START_REASONS
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -5409,6 +5450,129 @@ static START_FAILURES: Mutex<BTreeMap<(usize, String), u32>> = Mutex::new(BTreeM
 /// What the last failed start of each Mission said, by daemon and Mission, until it starts or
 /// leaves the queue; the check-in lists it as the entry's reason for waiting.
 static START_REASONS: Mutex<BTreeMap<(usize, String), String>> = Mutex::new(BTreeMap::new());
+
+/// What a Mission's failed starts in a row said, by daemon and Mission, while the same reason
+/// keeps coming: how often, and the Operation whose Report names it once one was filed.
+static START_SAME: Mutex<BTreeMap<(usize, String), SameStart>> = Mutex::new(BTreeMap::new());
+
+struct SameStart {
+    reason: String,
+    count: u32,
+    reported: Option<String>,
+}
+
+/// The kind of Report that names a Mission whose start keeps failing for the same reason.
+const START_BLOCKED: &str = "start_blocked";
+
+/// The Report of a Mission that cannot start, as the Station files it.
+fn start_blocked_filer() -> crate::directorates::registry::reports::ReportFiler {
+    crate::directorates::registry::reports::ReportFiler::Watchdog
+}
+
+/// Counts a failed start that said `reason`. After `[scheduler] start_report_after` of them in a
+/// row that said the same, the Operation's charge and a person are told in one Report that names
+/// the Mission, the reason and what to do. The tries go on, and the Report closes when the
+/// Mission starts or leaves the queue ([`forget_start_failures`]). A Mission that
+/// [waits its turn](waits_its_turn) is not counted.
+fn report_unstartable(state: &DaemonState, mission: &Mission, reason: &str) {
+    let after = state.station.limits().scheduler.start_report_after;
+    let Some(operation) = mission.operation_id.as_deref() else {
+        return;
+    };
+    let key = (daemon_key(state), mission.mission_id.to_string());
+    let about = mission.mission_id.to_string();
+    if waits_its_turn(state, mission) {
+        if let Some(entry) = START_SAME
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_mut(&key)
+        {
+            entry.count = 0;
+        }
+        return;
+    }
+    // A Report the Station filed before it was started again is this Mission's still.
+    let filed_before = !START_SAME
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_key(&key)
+        && observations::is_open(
+            state,
+            operation,
+            &start_blocked_filer(),
+            START_BLOCKED,
+            &about,
+        );
+    let count = {
+        let mut same = START_SAME.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = same.entry(key).or_insert_with(|| SameStart {
+            reason: reason.to_owned(),
+            count: 0,
+            reported: filed_before.then(|| operation.to_owned()),
+        });
+        if entry.reason != reason {
+            // Another reason is a new problem: counted again, and the Report says the new one.
+            entry.reason = reason.to_owned();
+            entry.count = 0;
+        }
+        entry.count = entry.count.saturating_add(1);
+        if after != 0 && entry.count >= after {
+            entry.reported = Some(operation.to_owned());
+        }
+        entry.count
+    };
+    if after == 0 || count < after {
+        return;
+    }
+    let filer = start_blocked_filer();
+    observations::reopen(state, operation, &filer, START_BLOCKED, &about);
+    let who = mission
+        .handle
+        .clone()
+        .unwrap_or_else(|| mission.mission_id.to_string());
+    let agent = mission.agent_id.as_deref().unwrap_or("its Agent");
+    observations::observe(
+        state,
+        observations::Observed {
+            operation,
+            filer,
+            kind: START_BLOCKED,
+            severity: crate::directorates::registry::logbook::Severity::Warning,
+            about: &about,
+            title: format!("Mission {who} cannot start: {reason}"),
+            text: format!(
+                "Mission {who} of Operation {operation} has failed to start {count} times in a row, \
+                 each for the same reason: {reason}. The Station goes on trying, with a longer wait \
+                 each time. Put right what the reason names \
+                 (the harness and the PATH of {agent}, the loadout, the Operation's workspace), or \
+                 cancel the Mission. This Report closes by itself when the Mission starts."
+            ),
+            mission: Some(&about),
+            links: Vec::new(),
+        },
+    );
+}
+
+/// `mission` started: what its failed starts left is forgotten and their Report closed, one this
+/// Station filed before it was started again included.
+fn start_worked(state: &DaemonState, mission: &Mission) {
+    let about = mission.mission_id.to_string();
+    forget_start_failures(state, |id| id == about);
+    if let Some(operation) = mission.operation_id.as_deref() {
+        close_start_report(state, operation, &about);
+    }
+}
+
+fn close_start_report(state: &DaemonState, operation: &str, mission: &str) {
+    observations::close(
+        state,
+        operation,
+        &start_blocked_filer(),
+        START_BLOCKED,
+        mission,
+        "the Mission started, or left the queue",
+    );
+}
 
 /// What names this daemon's entries in [`START_FAILURES`].
 fn daemon_key(state: &DaemonState) -> usize {
@@ -5515,6 +5679,20 @@ fn forget_start_failures(state: &DaemonState, gone: impl Fn(&str) -> bool) {
     }
     if let Ok(mut reasons) = START_REASONS.lock() {
         reasons.retain(|(daemon, mission), _| *daemon != daemon_key(state) || !gone(mission));
+    }
+    // A Report that told a person the Mission cannot start ends with it.
+    let ended: Vec<(String, String)> = {
+        let mut same = START_SAME.lock().unwrap_or_else(|e| e.into_inner());
+        let ended = same
+            .iter()
+            .filter(|((daemon, mission), _)| *daemon == daemon_key(state) && gone(mission))
+            .filter_map(|((_, mission), entry)| Some((entry.reported.clone()?, mission.clone())))
+            .collect();
+        same.retain(|(daemon, mission), _| *daemon != daemon_key(state) || !gone(mission));
+        ended
+    };
+    for (operation, mission) in ended {
+        close_start_report(state, &operation, &mission);
     }
     state.failed_routes.retain(|mission| !gone(mission));
 }

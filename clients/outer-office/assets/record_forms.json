@@ -11612,6 +11612,14 @@
               "description": "Seconds the wait between tries of a Mission start grows to, at most.",
               "default": 600.0
             },
+            "start_report_after": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Failed starts before a Report",
+              "description": "Failed starts of one Mission in a row, each for the same reason, after which the Operation's charge and a person are told in a Report that names the reason and what to do. The tries go on, and the Report closes when the Mission starts. `0` files none.",
+              "default": 5
+            },
             "check_in": {
               "type": "number",
               "minimum": 0,
@@ -11805,6 +11813,7 @@
             "interval": 0.5,
             "retry_backoff": 5.0,
             "retry_backoff_max": 600.0,
+            "start_report_after": 5,
             "check_in": 15.0,
             "lease": 180.0,
             "intake_runs": 3,

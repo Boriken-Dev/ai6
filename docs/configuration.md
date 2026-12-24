@@ -1703,6 +1703,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `interval` | 0.5 | **Between scheduler rounds.** Seconds between scheduler rounds. |
 | `retry_backoff` | 5 | **Retry a failed Mission start after.** Seconds before a Mission whose start failed is tried again; each further failure in a row doubles the wait, up to `retry_backoff_max`. `0` retries on the next round. |
 | `retry_backoff_max` | 600 | **Longest wait between start retries.** Seconds the wait between tries of a Mission start grows to, at most. |
+| `start_report_after` | 8 | **Failed starts before a Report.** Failed starts of one Mission in a row, each for the same reason, after which the Operation's charge and a person are told in a Report that names the reason and what to do: eight take about ten minutes at the default waits. The tries go on, and the Report closes when the Mission starts. A Mission that waits for a place or an account is not counted. `0` files none. |
 | `check_in` | 15 | **Between check-ins with the Registry.** Seconds between the Station's check-ins with the Registry. |
 | `lease` | 180 | **A Mission lease lasts.** Seconds a lease on a Mission's brief or Run lasts unless the Station renews it at a check-in. A Station whose check-ins can take longer than this loses its Missions to recovery. |
 | `intake_runs` | 3 | **Tries to place a brief.** Times a brief is placed before it is filed as failed. |

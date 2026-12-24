@@ -277,6 +277,13 @@ pub struct SchedulerLimits {
     #[schema(title = "Longest wait between start retries")]
     #[map(default = SchedulerLimits::default().retry_backoff_max)]
     pub retry_backoff_max: Seconds,
+    /// Failed starts of one Mission in a row, each for the same reason, after which the Operation's
+    /// charge and a person are told in a Report that names the reason and what to do: eight take
+    /// about ten minutes at the default waits. The tries go on, and the Report closes when the
+    /// Mission starts. A Mission that waits for a place or an account is not counted. `0` files none.
+    #[schema(title = "Failed starts before a Report")]
+    #[map(default = SchedulerLimits::default().start_report_after)]
+    pub start_report_after: u32,
     /// Seconds between the Station's check-ins with the Registry.
     #[schema(title = "Between check-ins with the Registry")]
     #[map(default = SchedulerLimits::default().check_in)]
@@ -355,6 +362,7 @@ impl Default for SchedulerLimits {
             interval: Seconds(std::time::Duration::from_millis(500)),
             retry_backoff: Seconds::new(5),
             retry_backoff_max: Seconds::new(600),
+            start_report_after: 8,
             check_in: Seconds::new(15),
             lease: Seconds::new(180),
             intake_runs: 3,
