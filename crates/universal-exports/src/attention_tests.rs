@@ -41,6 +41,11 @@ const ROLES: &str = r#"
     role = "watcher"
 
     [[rule]]
+    subject = "person:operator-007"
+    scope = "operation:gone"
+    role = "watcher"
+
+    [[rule]]
     subject = "person:viewer-007"
     scope = "operation:G"
     role = "viewer"
@@ -1355,4 +1360,90 @@ async fn a_missing_charge_is_on_the_attention_list() {
         .is_empty(),
         "a person who may not read the Station is not told"
     );
+}
+
+/// A Mission still names an Operation no Station lists any more (it was removed from every
+/// roster): its scope is not read, so the coverage names no source that "could not be read" for
+/// ever, and the refusal that was there says what it refused.
+#[tokio::test]
+async fn an_operation_no_station_lists_is_not_read_and_leaves_no_gap() {
+    let fixture = fixture().await;
+    // The Station listed it once, and a Mission was filed there; then it checks in without it.
+    fixture
+        .served
+        .registry
+        .check_in(
+            "worker",
+            serde_json::from_value(json!({"operations": ["G", "L", "gone"]})).unwrap(),
+        )
+        .unwrap();
+    let registered = reqwest::Client::new()
+        .post(format!("{}/v1/station/runs", fixture.served.base))
+        .bearer_auth(STATION_TOKEN)
+        .json(
+            &json!({"operation_id": "gone", "mission_id": "mission-gone",
+                      "run_id": "run-gone", "station": "worker"}),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(registered.status(), 201);
+    fixture
+        .lifecycle("gone", "mission-gone", "run-gone", "budget")
+        .await;
+    fixture.report(json!({"revision": "79"}));
+    fixture.lifecycle("G", "mission-g", "run-g", "budget").await;
+    let summary = fixture.summary(&fixture.served.operator).await;
+    for source in ["green_ink", "held_briefs", "mission_proposals"] {
+        let read = coverage(&summary, source);
+        let unavailable = read["unavailable"].as_array().unwrap();
+        assert!(unavailable.is_empty(), "{source}: {read}");
+        let checked = read["checked"].to_string();
+        assert!(!checked.contains("gone"), "{source}: {read}");
+        assert!(checked.contains("operation:G"), "{source}: {read}");
+    }
+    assert_eq!(summary["complete"], true, "{summary}");
+}
+
+/// An Operation whose only Station has been silent for days, and is stopped on purpose, is still
+/// looked at: what waits there for a person's decision stays on the list.
+#[tokio::test]
+async fn what_waits_in_an_operation_whose_station_is_silent_stays_on_the_list() {
+    let fixture = fixture().await;
+    fixture.report(json!({"revision": "79"}));
+    let request = ApprovalRequest::try_new(
+        "G",
+        ai6::MissionId::try_new("mission-g").unwrap(),
+        ai6::RunId::try_new("run-g").unwrap(),
+        "007",
+        ActionScope::try_new("push", "origin main").unwrap(),
+        "release",
+        "push-1",
+        &ApprovalLimits::default(),
+    )
+    .unwrap()
+    .expiring(now(), std::time::Duration::from_secs(3600));
+    fixture.served.registry.request_approval(&request).unwrap();
+    fixture.go_dark(3.0 * 86_400.0);
+    for marked in [false, true] {
+        if marked {
+            let hour = std::time::Duration::from_secs(3600);
+            fixture
+                .served
+                .registry
+                .stop_station("worker", hour, "disk swap", "alice")
+                .unwrap();
+        }
+        let summary = fixture.summary(&fixture.served.operator).await;
+        assert_eq!(items(&summary, "green_ink").len(), 1, "{marked}: {summary}");
+    }
+}
+
+#[test]
+fn a_refusal_for_an_unknown_operation_says_what_was_refused() {
+    let refused = crate::ApiError::from(crate::GatewayError::NotFound);
+    assert!(refused.message.contains("no Station lists the Operation"));
+    let refused = crate::ApiError::from(crate::GatewayError::StationAway);
+    assert!(refused.message.contains("away"), "{}", refused.message);
+    assert!(!refused.message.contains("gateway request was refused"));
 }

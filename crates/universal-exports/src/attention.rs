@@ -453,6 +453,13 @@ pub(crate) async fn read(
     // The Operations to look in: those the person may read, or the one asked for.
     let mut operations = operations_of(&board, None);
     operations.extend(missions.iter().map(|mission| mission.operation_id.clone()));
+    // A Mission or the tree's lineage may still name an Operation no Station lists any more;
+    // reading it is refused as unknown every time, and the coverage would call that a gap that
+    // never closes.
+    if let Some(registry) = &gateway.registry {
+        let listed = crate::registered_operations(registry).await?;
+        operations.retain(|operation| listed.contains(operation));
+    }
     if let Some(operation) = &wanted {
         operations.retain(|candidate| candidate == operation);
         if board.operations.is_empty() {

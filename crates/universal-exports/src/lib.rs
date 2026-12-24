@@ -7242,27 +7242,44 @@ async fn ensure_operation_registered(
     registry: &Arc<dyn RegistryBackend>,
     operation_id: &OperationId,
 ) -> Result<(), ApiError> {
-    let registry = registry.clone();
-    let operation_id = operation_id.to_string();
-    let registered = tokio::task::spawn_blocking(move || {
-        registry
-            .stations(Duration::MAX)
-            .map(|stations| {
-                stations.iter().any(|station| {
-                    let common = &station.check_in().common;
-                    common.operations.contains(&operation_id)
-                        || common.runnable_operations.contains(&operation_id)
-                })
-            })
-            .map_err(|_| ApiError::internal())
-    })
-    .await
-    .map_err(|_| ApiError::internal())??;
-    if registered {
+    if registered_operations(registry)
+        .await?
+        .contains(operation_id.as_str())
+    {
         Ok(())
     } else {
         Err(ApiError::from(GatewayError::NotFound))
     }
+}
+
+/// The Operations some Station lists, as a checkout or as one it may place Missions of: the
+/// ones a read of an Operation is answered for. A Mission or a grant may still name one a
+/// Station no longer lists.
+pub(crate) async fn registered_operations(
+    registry: &Arc<dyn RegistryBackend>,
+) -> Result<BTreeSet<String>, ApiError> {
+    let registry = registry.clone();
+    tokio::task::spawn_blocking(move || {
+        registry
+            .stations(Duration::MAX)
+            .map(|stations| {
+                stations
+                    .iter()
+                    .flat_map(|station| {
+                        let common = &station.check_in().common;
+                        common
+                            .operations
+                            .iter()
+                            .chain(&common.runnable_operations)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    })
+                    .collect()
+            })
+            .map_err(|_| ApiError::internal())
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
 }
 
 async fn list_user_agent_roles(
@@ -8683,9 +8700,16 @@ impl From<GatewayError> for ApiError {
                 StatusCode::BAD_REQUEST
             }
         };
+        // What was refused, in the words the error has: a person reads it in the bell.
+        let message = match error {
+            GatewayError::NotFound => std::borrow::Cow::Borrowed(
+                "not found: no Station lists the Operation, or the Mission, Run or Station is not registered",
+            ),
+            other => std::borrow::Cow::Owned(other.to_string()),
+        };
         Self {
             status,
-            message: std::borrow::Cow::Borrowed("gateway request was refused"),
+            message,
             retry_after_seconds: None,
             reason: None,
         }
