@@ -1204,6 +1204,10 @@ fn a_start_waits_for_a_process_that_is_opening_the_database() {
     };
     let location = store.location();
     SqlRegistry::open(&location).unwrap();
+    // A start that finds the digests of the last whole check has nothing to wait for.
+    raw(&location)
+        .write(|tx| tx.batch("UPDATE coqui_db_schema SET digest = NULL"))
+        .unwrap();
     // Half a second for a statement.
     let options = SqlOptions::for_lease(Duration::from_secs(2));
     std::thread::scope(|scope| {

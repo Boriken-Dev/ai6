@@ -854,6 +854,7 @@ column coqui_db_revisions owner text NO
 column coqui_db_revisions revision bigint NO 
 column coqui_db_revisions tbl text NO 
 column coqui_db_revisions version bigint YES 
+column coqui_db_schema digest text YES 
 column coqui_db_schema name text NO 
 column coqui_db_schema version bigint NO 
 # indexes

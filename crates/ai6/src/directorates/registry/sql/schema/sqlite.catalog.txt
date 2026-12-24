@@ -854,6 +854,7 @@ column coqui_db_revisions owner TEXT 1 0
 column coqui_db_revisions revision INTEGER 1 0 
 column coqui_db_revisions tbl TEXT 0 1 
 column coqui_db_revisions version INTEGER 0 0 
+column coqui_db_schema digest TEXT 0 0 
 column coqui_db_schema name TEXT 0 1 
 column coqui_db_schema version INTEGER 1 0 
 column coqui_db_text_cffbc28069044ce2 w  0 0 
