@@ -1,65 +1,44 @@
-//! Knowledge in SQL: the revisions of a Report beside its row, and search through the backend's
-//! own text index.
+//! Knowledge in SQL: the revisions of a Report beside its row, and search through the text index of
+//! the Reports' words.
 //!
-//! SQLite keeps a Report's words in the FTS5 table `ai6_reports_search`, PostgreSQL in a
-//! generated `tsvector`. Either only narrows what a search looks at: nothing here ranks or
-//! counts, since a database's statistics would rest on Reports the asker may not read. A Report
-//! with no words indexed (one stored before the index existed) is always a candidate.
+//! The index only narrows what a search looks at: nothing here ranks or counts, since a database's
+//! statistics would rest on Reports the asker may not read. A Report with no words indexed (one
+//! stored before the index existed) is always a candidate.
 
 use std::io;
 
-use super::db::{Dialect, Value};
-use super::reports::{known_held, put};
-use super::{SqlRegistry, from_json, to_json};
+use coqui_db::records::{Filter, Order, Query, Words};
+
+use super::SqlRegistry;
+use super::report_rows::{LINK_TABLE, TABLE, VERSION_TABLE};
+use super::reports::{checked, known_held, put, put_version, report_in};
 use crate::directorates::registry::knowledge::{
     KnowledgeStore, ReportQuery, ReportWriteError, check_room, replacing, unforgettable,
 };
-use crate::directorates::registry::reports::{Report, ReportScope, parse_report, report_bytes};
+use crate::directorates::registry::reports::{Report, ReportScope};
 use crate::directorates::registry::store::validate_registry_key;
 
 impl KnowledgeStore for SqlRegistry {
     fn write_report(&self, next: &Report, base: u64) -> Result<Report, ReportWriteError> {
-        let limits = self.current_limits().reports.clone();
-        next.validate(&limits)?;
-        self.write(|tx, revision| {
-            let current = tx
-                .query_opt(
-                    "SELECT record FROM ai6_reports WHERE id = $1",
-                    &[next.id.as_str().into()],
-                )?
-                .ok_or(ReportWriteError::Missing)?;
-            let current = parse_report(current.text(0)?.as_bytes(), &limits)?;
-            let stored = replacing(&limits, next, &current, base)?;
+        let limits = self.current_limits();
+        let limits = &limits.reports;
+        next.validate(limits)?;
+        self.db.write_records(|tx| {
+            tx.records()?
+                .hold(&[&*TABLE, &*VERSION_TABLE, &*LINK_TABLE])
+                .map_err(io::Error::from)?;
+            let current = report_in(tx, &next.id)?.ok_or(ReportWriteError::Missing)?;
+            let current = checked(current, limits)?;
+            let stored = replacing(limits, next, &current, base)?;
             let held = known_held(tx, &stored.scope.to_string())?;
-            check_room(&limits, &stored, held, Some(current.size()))?;
+            check_room(limits, &stored, held, Some(current.size()))?;
             if limits.versions.allows(1u64) {
-                tx.execute(
-                    "INSERT INTO ai6_report_versions (id, report_revision, record, revision) \
-                     VALUES ($1, $2, $3, $4)",
-                    &[
-                        current.id.as_str().into(),
-                        Value::Int(i64::try_from(current.revision).map_err(io::Error::other)?),
-                        to_json(&current)?.into(),
-                        revision.into(),
-                    ],
-                )?;
+                put_version(tx, &current)?;
             }
-            let kept = tx.query(
-                "SELECT report_revision FROM ai6_report_versions WHERE id = $1 \
-                 ORDER BY report_revision DESC",
-                &[current.id.as_str().into()],
-            )?;
-            for (index, row) in kept.iter().enumerate() {
-                if !limits.versions.allows(index + 1) {
-                    tx.execute(
-                        "DELETE FROM ai6_report_versions WHERE id = $1 AND report_revision = $2",
-                        &[current.id.as_str().into(), Value::Int(row.int(0)?)],
-                    )?;
-                }
+            if let Some(most) = limits.versions.get() {
+                self.remove_versions_past(tx, &current.id, most)?;
             }
-            let text =
-                String::from_utf8(report_bytes(&stored, &limits)?).map_err(io::Error::other)?;
-            put(self, tx, &stored, text, revision)?;
+            put(tx, &stored, Some(&current), limits)?;
             Ok(stored)
         })
     }
@@ -68,16 +47,16 @@ impl KnowledgeStore for SqlRegistry {
         if validate_registry_key(id).is_err() {
             return Ok(Vec::new());
         }
-        let rows = self.read_lone(|tx| {
-            tx.query(
-                "SELECT record FROM ai6_report_versions WHERE id = $1 \
-                 ORDER BY report_revision DESC",
-                &[id.into()],
-            )
+        let newest = Order::desc("revision");
+        let rows = self.read_lone(|tx| -> io::Result<_> {
+            let of_report = Filter::eq("id", id);
+            Ok(tx
+                .records()?
+                .find(&VERSION_TABLE, &of_report, &newest, usize::MAX)?)
         })?;
         Ok(rows
-            .iter()
-            .filter_map(|row| from_json::<Report>(&row.text(0).ok()?, "report").ok())
+            .into_iter()
+            .filter_map(|stored| Report::try_from(stored.row).ok())
             .collect())
     }
 
@@ -85,12 +64,13 @@ impl KnowledgeStore for SqlRegistry {
         if validate_registry_key(id).is_err() {
             return Err(ReportWriteError::Missing);
         }
-        let limits = self.current_limits().reports.clone();
-        self.write(|tx, _| {
-            let found = tx
-                .query_opt("SELECT record FROM ai6_reports WHERE id = $1", &[id.into()])?
-                .ok_or(ReportWriteError::Missing)?;
-            let report = parse_report(found.text(0)?.as_bytes(), &limits)?;
+        let limits = self.current_limits();
+        self.db.write_records(|tx| {
+            tx.records()?
+                .hold(&[&*TABLE, &*VERSION_TABLE, &*LINK_TABLE])
+                .map_err(io::Error::from)?;
+            let found = report_in(tx, id)?.ok_or(ReportWriteError::Missing)?;
+            let report = checked(found, &limits.reports)?;
             if let Some(refusal) = unforgettable(&report) {
                 return Err(refusal);
             }
@@ -99,28 +79,18 @@ impl KnowledgeStore for SqlRegistry {
                     revision: report.revision,
                 });
             }
-            tx.execute(
-                "DELETE FROM ai6_report_versions WHERE id = $1",
-                &[id.into()],
-            )?;
-            tx.execute(
-                "DELETE FROM ai6_report_links WHERE report_id = $1",
-                &[id.into()],
-            )?;
-            tx.execute("DELETE FROM ai6_reports WHERE id = $1", &[id.into()])?;
-            #[cfg(feature = "sqlite")]
-            if self.db.dialect() == Dialect::Sqlite {
-                tx.execute("DELETE FROM ai6_reports_search WHERE id = $1", &[id.into()])?;
-            }
+            self.remove_report(tx, id)?;
             Ok(report)
         })
     }
 
     fn report_scopes(&self) -> io::Result<Vec<ReportScope>> {
-        let rows = self.read_lone(|tx| tx.query("SELECT DISTINCT scope FROM ai6_reports", &[]))?;
-        Ok(rows
-            .iter()
-            .filter_map(|row| row.text(0).ok()?.parse().ok())
+        let scopes = Query::table(&TABLE).columns(&["scope"]).distinct();
+        let found: Vec<(String,)> =
+            self.read_lone(|tx| -> io::Result<_> { Ok(tx.records()?.select(&scopes)?) })?;
+        Ok(found
+            .into_iter()
+            .filter_map(|(scope,)| scope.parse().ok())
             .collect())
     }
 
@@ -132,61 +102,23 @@ impl KnowledgeStore for SqlRegistry {
         if scopes.is_empty() {
             return Ok(Vec::new());
         }
-        let limits = self.current_limits().reports.clone();
-        let mut params: Vec<Value> = scopes
-            .iter()
-            .map(|scope| scope.to_string().into())
-            .collect();
-        let places: Vec<String> = (1..=scopes.len())
-            .map(|index| format!("${index}"))
-            .collect();
-        let mut narrowed = String::new();
+        let limits = self.current_limits();
+        let mut candidates = Filter::in_list("scope", scopes.iter().map(ToString::to_string));
         if let Some(kind) = &query.kind {
-            params.push(kind.as_str().into());
-            narrowed.push_str(&format!(" AND kind = ${}", params.len()));
+            candidates = candidates.and(Filter::eq("kind", kind.as_str()));
         }
         if !query.terms.is_empty() {
-            // Each term is letters and digits alone, so it cannot be read as query syntax.
-            match self.db.dialect() {
-                #[cfg(feature = "sqlite")]
-                Dialect::Sqlite => {
-                    let any: Vec<String> = query
-                        .terms
-                        .iter()
-                        .map(|term| format!("\"{term}\""))
-                        .collect();
-                    params.push(any.join(" OR ").into());
-                    narrowed.push_str(&format!(
-                        " AND (id IN (SELECT id FROM ai6_reports_search \
-                         WHERE ai6_reports_search MATCH ${}) \
-                         OR id NOT IN (SELECT id FROM ai6_reports_search))",
-                        params.len()
-                    ));
-                }
-                #[cfg(feature = "postgres")]
-                Dialect::Postgres => {
-                    let any: Vec<String> =
-                        query.terms.iter().map(|term| format!("'{term}'")).collect();
-                    params.push(any.join(" | ").into());
-                    narrowed.push_str(&format!(
-                        " AND (search @@ to_tsquery('simple', ${}) OR words = '')",
-                        params.len()
-                    ));
-                }
-            }
+            let any = Words::any(&query.terms).map_err(io::Error::from)?;
+            candidates = candidates.and(Filter::matches("words", any).or(Filter::eq("words", "")));
         }
-        let rows = self.read_lone(|tx| {
-            tx.query(
-                &format!(
-                    "SELECT record FROM ai6_reports WHERE scope IN ({}){narrowed}",
-                    places.join(", ")
-                ),
-                &params,
-            )
+        let rows = self.read_lone(|tx| -> io::Result<_> {
+            Ok(tx
+                .records()?
+                .find(&TABLE, &candidates, &Order::by_key(), usize::MAX)?)
         })?;
         Ok(rows
-            .iter()
-            .filter_map(|row| parse_report(row.text(0).ok()?.as_bytes(), &limits).ok())
+            .into_iter()
+            .filter_map(|stored| checked(stored, &limits.reports).ok())
             .collect())
     }
 }

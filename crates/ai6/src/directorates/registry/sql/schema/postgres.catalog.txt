@@ -457,6 +457,193 @@ column ai6_rec_logbook id bigint NO
 column ai6_rec_logbook mission text YES 
 column ai6_rec_logbook station text NO 
 column ai6_rec_logbook summary text NO 
+column ai6_rec_report_clearances at bigint NO 
+column ai6_rec_report_clearances at_nsec integer NO 
+column ai6_rec_report_clearances by text NO 
+column ai6_rec_report_clearances classification text NO 
+column ai6_rec_report_clearances coqui_db_revision bigint NO 0
+column ai6_rec_report_clearances subject text NO 
+column ai6_rec_report_links coqui_db_revision bigint NO 0
+column ai6_rec_report_links kind text NO 
+column ai6_rec_report_links report_id text NO 
+column ai6_rec_report_links target text NO 
+column ai6_rec_report_sources confirmed bigint NO 
+column ai6_rec_report_sources coqui_db_revision bigint NO 0
+column ai6_rec_report_sources counted bigint NO 
+column ai6_rec_report_sources key text NO 
+column ai6_rec_report_sources rated bigint NO 
+column ai6_rec_report_sources rated_nsec integer NO 
+column ai6_rec_report_sources reliability text NO 
+column ai6_rec_report_versions also bytea NO 
+column ai6_rec_report_versions assessment_agent text YES 
+column ai6_rec_report_versions assessment_at bigint YES 
+column ai6_rec_report_versions assessment_at_nsec integer YES 
+column ai6_rec_report_versions assessment_by text YES 
+column ai6_rec_report_versions assessment_comment text YES 
+column ai6_rec_report_versions assessment_judgement_confidence text YES 
+column ai6_rec_report_versions assessment_judgement_likelihood text YES 
+column ai6_rec_report_versions assessment_loadouts bytea YES 
+column ai6_rec_report_versions assessment_role text YES 
+column ai6_rec_report_versions assessment_until bigint YES 
+column ai6_rec_report_versions assessment_until_nsec integer YES 
+column ai6_rec_report_versions assessment_verdict text YES 
+column ai6_rec_report_versions assessment_waits_for text YES 
+column ai6_rec_report_versions classification text YES 
+column ai6_rec_report_versions cleared bytea NO 
+column ai6_rec_report_versions compartments bytea NO 
+column ai6_rec_report_versions condition text YES 
+column ai6_rec_report_versions coqui_db_revision bigint NO 0
+column ai6_rec_report_versions created bigint NO 
+column ai6_rec_report_versions created_nsec integer NO 
+column ai6_rec_report_versions credibility bigint YES 
+column ai6_rec_report_versions deadline bigint YES 
+column ai6_rec_report_versions deadline_nsec integer YES 
+column ai6_rec_report_versions exposures bytea NO 
+column ai6_rec_report_versions filer_agent text YES 
+column ai6_rec_report_versions filer_item text YES 
+column ai6_rec_report_versions filer_kind text NO 
+column ai6_rec_report_versions filer_mission text YES 
+column ai6_rec_report_versions filer_origin text YES 
+column ai6_rec_report_versions filer_person text YES 
+column ai6_rec_report_versions filer_probe text YES 
+column ai6_rec_report_versions filer_run text YES 
+column ai6_rec_report_versions filer_scope text YES 
+column ai6_rec_report_versions filer_source text YES 
+column ai6_rec_report_versions from bigint YES 
+column ai6_rec_report_versions from_nsec integer YES 
+column ai6_rec_report_versions handling text YES 
+column ai6_rec_report_versions id text NO 
+column ai6_rec_report_versions item_author text YES 
+column ai6_rec_report_versions item_body text YES 
+column ai6_rec_report_versions item_code text YES 
+column ai6_rec_report_versions item_code_tag text YES 
+column ai6_rec_report_versions item_event text YES 
+column ai6_rec_report_versions item_id text YES 
+column ai6_rec_report_versions item_labels bytea YES 
+column ai6_rec_report_versions item_title text YES 
+column ai6_rec_report_versions item_updated text YES 
+column ai6_rec_report_versions item_url text YES 
+column ai6_rec_report_versions kind text NO 
+column ai6_rec_report_versions last_reported bigint YES 
+column ai6_rec_report_versions last_reported_nsec integer YES 
+column ai6_rec_report_versions links bytea NO 
+column ai6_rec_report_versions occurrences bigint NO 
+column ai6_rec_report_versions priority text YES 
+column ai6_rec_report_versions proposes_forget boolean YES 
+column ai6_rec_report_versions proposes_revision bigint YES 
+column ai6_rec_report_versions proposes_target text YES 
+column ai6_rec_report_versions resolution_at bigint YES 
+column ai6_rec_report_versions resolution_at_nsec integer YES 
+column ai6_rec_report_versions resolution_by text YES 
+column ai6_rec_report_versions resolution_note text YES 
+column ai6_rec_report_versions resolution_outcome text YES 
+column ai6_rec_report_versions revision bigint NO 
+column ai6_rec_report_versions scope text NO 
+column ai6_rec_report_versions severity text NO 
+column ai6_rec_report_versions size bigint NO 
+column ai6_rec_report_versions source_key text NO 
+column ai6_rec_report_versions state text NO 
+column ai6_rec_report_versions sub_source text YES 
+column ai6_rec_report_versions subject text YES 
+column ai6_rec_report_versions summary text YES 
+column ai6_rec_report_versions tearline_classification text YES 
+column ai6_rec_report_versions tearline_compartments bytea YES 
+column ai6_rec_report_versions tearline_text text YES 
+column ai6_rec_report_versions text text NO 
+column ai6_rec_report_versions title text NO 
+column ai6_rec_report_versions topics bytea NO 
+column ai6_rec_report_versions untold bigint YES 
+column ai6_rec_report_versions untold_nsec integer YES 
+column ai6_rec_report_versions untold_reason text YES 
+column ai6_rec_report_versions updated bigint NO 
+column ai6_rec_report_versions updated_by text YES 
+column ai6_rec_report_versions updated_nsec integer NO 
+column ai6_rec_report_versions words text NO 
+column ai6_rec_reports also bytea NO 
+column ai6_rec_reports assessment_agent text YES 
+column ai6_rec_reports assessment_at bigint YES 
+column ai6_rec_reports assessment_at_nsec integer YES 
+column ai6_rec_reports assessment_by text YES 
+column ai6_rec_reports assessment_comment text YES 
+column ai6_rec_reports assessment_judgement_confidence text YES 
+column ai6_rec_reports assessment_judgement_likelihood text YES 
+column ai6_rec_reports assessment_loadouts bytea YES 
+column ai6_rec_reports assessment_role text YES 
+column ai6_rec_reports assessment_until bigint YES 
+column ai6_rec_reports assessment_until_nsec integer YES 
+column ai6_rec_reports assessment_verdict text YES 
+column ai6_rec_reports assessment_waits_for text YES 
+column ai6_rec_reports classification text YES 
+column ai6_rec_reports cleared bytea NO 
+column ai6_rec_reports compartments bytea NO 
+column ai6_rec_reports condition text YES 
+column ai6_rec_reports coqui_db_revision bigint NO 0
+column ai6_rec_reports created bigint NO 
+column ai6_rec_reports created_nsec integer NO 
+column ai6_rec_reports credibility bigint YES 
+column ai6_rec_reports deadline bigint YES 
+column ai6_rec_reports deadline_nsec integer YES 
+column ai6_rec_reports exposures bytea NO 
+column ai6_rec_reports filer_agent text YES 
+column ai6_rec_reports filer_item text YES 
+column ai6_rec_reports filer_kind text NO 
+column ai6_rec_reports filer_mission text YES 
+column ai6_rec_reports filer_origin text YES 
+column ai6_rec_reports filer_person text YES 
+column ai6_rec_reports filer_probe text YES 
+column ai6_rec_reports filer_run text YES 
+column ai6_rec_reports filer_scope text YES 
+column ai6_rec_reports filer_source text YES 
+column ai6_rec_reports from bigint YES 
+column ai6_rec_reports from_nsec integer YES 
+column ai6_rec_reports handling text YES 
+column ai6_rec_reports id text NO 
+column ai6_rec_reports item_author text YES 
+column ai6_rec_reports item_body text YES 
+column ai6_rec_reports item_code text YES 
+column ai6_rec_reports item_code_tag text YES 
+column ai6_rec_reports item_event text YES 
+column ai6_rec_reports item_id text YES 
+column ai6_rec_reports item_labels bytea YES 
+column ai6_rec_reports item_title text YES 
+column ai6_rec_reports item_updated text YES 
+column ai6_rec_reports item_url text YES 
+column ai6_rec_reports kind text NO 
+column ai6_rec_reports last_reported bigint YES 
+column ai6_rec_reports last_reported_nsec integer YES 
+column ai6_rec_reports links bytea NO 
+column ai6_rec_reports occurrences bigint NO 
+column ai6_rec_reports priority text YES 
+column ai6_rec_reports proposes_forget boolean YES 
+column ai6_rec_reports proposes_revision bigint YES 
+column ai6_rec_reports proposes_target text YES 
+column ai6_rec_reports resolution_at bigint YES 
+column ai6_rec_reports resolution_at_nsec integer YES 
+column ai6_rec_reports resolution_by text YES 
+column ai6_rec_reports resolution_note text YES 
+column ai6_rec_reports resolution_outcome text YES 
+column ai6_rec_reports revision bigint NO 
+column ai6_rec_reports scope text NO 
+column ai6_rec_reports severity text NO 
+column ai6_rec_reports size bigint NO 
+column ai6_rec_reports source_key text NO 
+column ai6_rec_reports state text NO 
+column ai6_rec_reports sub_source text YES 
+column ai6_rec_reports subject text YES 
+column ai6_rec_reports summary text YES 
+column ai6_rec_reports tearline_classification text YES 
+column ai6_rec_reports tearline_compartments bytea YES 
+column ai6_rec_reports tearline_text text YES 
+column ai6_rec_reports text text NO 
+column ai6_rec_reports title text NO 
+column ai6_rec_reports topics bytea NO 
+column ai6_rec_reports untold bigint YES 
+column ai6_rec_reports untold_nsec integer YES 
+column ai6_rec_reports untold_reason text YES 
+column ai6_rec_reports updated bigint NO 
+column ai6_rec_reports updated_by text YES 
+column ai6_rec_reports updated_nsec integer NO 
+column ai6_rec_reports words text NO 
 column ai6_rec_run_contexts content text NO 
 column ai6_rec_run_contexts conversation text YES 
 column ai6_rec_run_contexts coqui_db_revision bigint NO 0
@@ -587,35 +774,6 @@ column ai6_rec_usage name text NO
 column ai6_rec_usage operation text NO 
 column ai6_rec_usage output bigint NO 
 column ai6_rec_usage part text NO 
-column ai6_report_clearances record text NO 
-column ai6_report_clearances revision bigint NO 
-column ai6_report_clearances subject text NO 
-column ai6_report_links kind text NO 
-column ai6_report_links report_id text NO 
-column ai6_report_links target text NO 
-column ai6_report_sources record text NO 
-column ai6_report_sources reliability text NO 
-column ai6_report_sources revision bigint NO 
-column ai6_report_sources source_key text NO 
-column ai6_report_versions id text NO 
-column ai6_report_versions record text NO 
-column ai6_report_versions report_revision bigint NO 
-column ai6_report_versions revision bigint NO 
-column ai6_reports created double precision NO 
-column ai6_reports credibility bigint YES 
-column ai6_reports deadline double precision YES 
-column ai6_reports id text NO 
-column ai6_reports kind text NO 
-column ai6_reports priority text NO 
-column ai6_reports record text NO 
-column ai6_reports revision bigint NO 
-column ai6_reports run_id text NO 
-column ai6_reports scope text NO 
-column ai6_reports search tsvector YES 
-column ai6_reports source_key text NO 
-column ai6_reports state text NO 
-column ai6_reports updated double precision NO 
-column ai6_reports words text NO ''::text
 column ai6_roster_holds agent text NO 
 column ai6_roster_holds operation text NO 
 column ai6_roster_holds record text NO 
@@ -741,6 +899,11 @@ index ai6_rec_charges_pkey ai6_rec_charges CREATE UNIQUE INDEX ai6_rec_charges_p
 index ai6_rec_class_authorizations_pkey ai6_rec_class_authorizations CREATE UNIQUE INDEX ai6_rec_class_authorizations_pkey ON ai6_rec_class_authorizations USING btree (operation, id)
 index ai6_rec_final_reports_pkey ai6_rec_final_reports CREATE UNIQUE INDEX ai6_rec_final_reports_pkey ON ai6_rec_final_reports USING btree (run_id)
 index ai6_rec_logbook_pkey ai6_rec_logbook CREATE UNIQUE INDEX ai6_rec_logbook_pkey ON ai6_rec_logbook USING btree (id)
+index ai6_rec_report_clearances_pkey ai6_rec_report_clearances CREATE UNIQUE INDEX ai6_rec_report_clearances_pkey ON ai6_rec_report_clearances USING btree (subject)
+index ai6_rec_report_links_pkey ai6_rec_report_links CREATE UNIQUE INDEX ai6_rec_report_links_pkey ON ai6_rec_report_links USING btree (report_id, kind, target)
+index ai6_rec_report_sources_pkey ai6_rec_report_sources CREATE UNIQUE INDEX ai6_rec_report_sources_pkey ON ai6_rec_report_sources USING btree (key)
+index ai6_rec_report_versions_pkey ai6_rec_report_versions CREATE UNIQUE INDEX ai6_rec_report_versions_pkey ON ai6_rec_report_versions USING btree (id, revision)
+index ai6_rec_reports_pkey ai6_rec_reports CREATE UNIQUE INDEX ai6_rec_reports_pkey ON ai6_rec_reports USING btree (id)
 index ai6_rec_run_contexts_pkey ai6_rec_run_contexts CREATE UNIQUE INDEX ai6_rec_run_contexts_pkey ON ai6_rec_run_contexts USING btree (run)
 index ai6_rec_run_ledger_lines_pkey ai6_rec_run_ledger_lines CREATE UNIQUE INDEX ai6_rec_run_ledger_lines_pkey ON ai6_rec_run_ledger_lines USING btree (mission, seq)
 index ai6_rec_run_ledgers_pkey ai6_rec_run_ledgers CREATE UNIQUE INDEX ai6_rec_run_ledgers_pkey ON ai6_rec_run_ledgers USING btree (mission)
@@ -748,14 +911,6 @@ index ai6_rec_runs_pkey ai6_rec_runs CREATE UNIQUE INDEX ai6_rec_runs_pkey ON ai
 index ai6_rec_station_stops_pkey ai6_rec_station_stops CREATE UNIQUE INDEX ai6_rec_station_stops_pkey ON ai6_rec_station_stops USING btree (station)
 index ai6_rec_timeline_pkey ai6_rec_timeline CREATE UNIQUE INDEX ai6_rec_timeline_pkey ON ai6_rec_timeline USING btree (id)
 index ai6_rec_usage_pkey ai6_rec_usage CREATE UNIQUE INDEX ai6_rec_usage_pkey ON ai6_rec_usage USING btree (operation, mission, part, name)
-index ai6_report_clearances_pkey ai6_report_clearances CREATE UNIQUE INDEX ai6_report_clearances_pkey ON ai6_report_clearances USING btree (subject)
-index ai6_report_links_pkey ai6_report_links CREATE UNIQUE INDEX ai6_report_links_pkey ON ai6_report_links USING btree (report_id, kind, target)
-index ai6_report_links_target ai6_report_links CREATE INDEX ai6_report_links_target ON ai6_report_links USING btree (kind, target)
-index ai6_report_sources_pkey ai6_report_sources CREATE UNIQUE INDEX ai6_report_sources_pkey ON ai6_report_sources USING btree (source_key)
-index ai6_report_versions_pkey ai6_report_versions CREATE UNIQUE INDEX ai6_report_versions_pkey ON ai6_report_versions USING btree (id, report_revision)
-index ai6_reports_pkey ai6_reports CREATE UNIQUE INDEX ai6_reports_pkey ON ai6_reports USING btree (id)
-index ai6_reports_scope ai6_reports CREATE INDEX ai6_reports_scope ON ai6_reports USING btree (scope, created)
-index ai6_reports_search ai6_reports CREATE INDEX ai6_reports_search ON ai6_reports USING gin (search)
 index ai6_roster_holds_pkey ai6_roster_holds CREATE UNIQUE INDEX ai6_roster_holds_pkey ON ai6_roster_holds USING btree (operation, agent, route)
 index ai6_sealed_values_pkey ai6_sealed_values CREATE UNIQUE INDEX ai6_sealed_values_pkey ON ai6_sealed_values USING btree (name)
 index ai6_sealing_keys_pkey ai6_sealing_keys CREATE UNIQUE INDEX ai6_sealing_keys_pkey ON ai6_sealing_keys USING btree (station)
@@ -772,6 +927,7 @@ index coqui_ix_0a2cc88ea1457ba5 ai6_rec_cables CREATE INDEX coqui_ix_0a2cc88ea14
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX coqui_ix_0c393f79d053ef80 ON ai6_rec_audit USING btree (at, id)
 index coqui_ix_12dc80af612e71b8 ai6_rec_usage CREATE INDEX coqui_ix_12dc80af612e71b8 ON ai6_rec_usage USING btree (part, name, operation, cost_micro_usd)
 index coqui_ix_2eb66f6cb35b03e2 ai6_rec_assistant_log CREATE INDEX coqui_ix_2eb66f6cb35b03e2 ON ai6_rec_assistant_log USING btree (person, conversation, at, bytes)
+index coqui_ix_374de51cd0c7baee ai6_rec_report_links CREATE INDEX coqui_ix_374de51cd0c7baee ON ai6_rec_report_links USING btree (kind, target, report_id)
 index coqui_ix_426ce80040882589 ai6_rec_run_contexts CREATE INDEX coqui_ix_426ce80040882589 ON ai6_rec_run_contexts USING btree (conversation, filed_at, run)
 index coqui_ix_4520b23140dd3c29 ai6_rec_approvals CREATE INDEX coqui_ix_4520b23140dd3c29 ON ai6_rec_approvals USING btree (operation, decided_expires_at, decided_expires_at_nsec) WHERE ((decided_decision = 'approved'::text) AND (question = false) AND (decided_revoked_by IS NULL) AND (decided_spent_at IS NULL) AND (decided_used_at IS NULL) AND (decided_superseded_by IS NULL))
 index coqui_ix_534a0035dc888419 ai6_rec_approvals CREATE INDEX coqui_ix_534a0035dc888419 ON ai6_rec_approvals USING btree (operation, scope_kind)
@@ -781,7 +937,10 @@ index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX coqui_ix_5ca999f2
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX coqui_ix_6d053dfada95654c ON ai6_rec_audit USING btree (resource, at, id)
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX coqui_ix_730bdab6b07cd70e ON ai6_rec_runs USING btree (mission_id) WHERE ((result_state = ANY (ARRAY['done'::text, 'failed'::text, 'abandoned'::text, 'blown'::text])) IS NOT TRUE)
 index coqui_ix_7a21a3563c0a3ac9 ai6_rec_run_ledger_lines CREATE INDEX coqui_ix_7a21a3563c0a3ac9 ON ai6_rec_run_ledger_lines USING btree (mission, opens_turn, start)
+index coqui_ix_7a6bb70b0f9e56f0 ai6_rec_reports CREATE INDEX coqui_ix_7a6bb70b0f9e56f0 ON ai6_rec_reports USING btree (state, updated, updated_nsec)
+index coqui_ix_7c4689024b03b1b6 ai6_rec_reports CREATE INDEX coqui_ix_7c4689024b03b1b6 ON ai6_rec_reports USING btree (scope, kind, state, size)
 index coqui_ix_7e600c974122854b ai6_rec_cables CREATE INDEX coqui_ix_7e600c974122854b ON ai6_rec_cables USING btree (sender_agent, created_at, created_at_nsec, id)
+index coqui_ix_85b2b277c24630c2 ai6_rec_reports CREATE INDEX coqui_ix_85b2b277c24630c2 ON ai6_rec_reports USING btree (scope, created, created_nsec)
 index coqui_ix_8b7a69c13db0f8c4 ai6_rec_run_ledgers CREATE INDEX coqui_ix_8b7a69c13db0f8c4 ON ai6_rec_run_ledgers USING btree (updated_at, mission)
 index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX coqui_ix_8d79089e8df6729e ON ai6_rec_runs USING btree (mission_id, number)
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX coqui_ix_9221997959dd3d0f ON ai6_rec_audit USING btree (operation, at, id)
@@ -792,6 +951,7 @@ index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX coqui_ix_af220057
 index coqui_ix_b50552a0d8cd1963 ai6_rec_assistant_log CREATE INDEX coqui_ix_b50552a0d8cd1963 ON ai6_rec_assistant_log USING btree (conversation, at, id)
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX coqui_ix_c18c5fc1c2dcd321 ON ai6_rec_logbook USING btree (station, id)
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX coqui_ix_c25cbae5b146d2ce ON ai6_rec_runs USING btree (provider_id)
+index coqui_ix_cffbc28069044ce2 ai6_rec_reports CREATE INDEX coqui_ix_cffbc28069044ce2 ON ai6_rec_reports USING gin (string_to_array(words, ' '::text))
 index coqui_ix_d45a16e16b56f970 ai6_rec_run_contexts CREATE INDEX coqui_ix_d45a16e16b56f970 ON ai6_rec_run_contexts USING btree (filed_at, run)
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX coqui_ix_e63c2aa65597b31c ON ai6_rec_runs USING btree (id) WHERE (status = ANY (ARRAY['active'::text, 'parked'::text]))
 index coqui_ix_efadf02750eef929 ai6_rec_timeline CREATE INDEX coqui_ix_efadf02750eef929 ON ai6_rec_timeline USING btree (operation, at, at_nsec, id)

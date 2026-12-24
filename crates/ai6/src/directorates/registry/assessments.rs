@@ -63,6 +63,8 @@ pub const OUTCOMES: [&str; 9] = [
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(guatiao::ToValue, guatiao::FromValue, guatiao::Schema)]
+#[map(rename_all = "snake_case")]
 pub enum Likelihood {
     /// Under 5%.
     RemoteChance,

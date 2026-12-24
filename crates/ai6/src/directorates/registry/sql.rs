@@ -71,7 +71,10 @@ mod postgres_tests;
 mod principals;
 mod purge;
 mod records;
+mod report_rows;
 mod reports;
+#[cfg(test)]
+mod reports_tests;
 mod reviews;
 mod rows;
 mod runs;
@@ -404,6 +407,11 @@ fn records_3() -> io::Result<RecordSchema> {
         .table(&cables::TABLE)
         .table(&cables::RECIPIENTS)
         .table(&cables::QUOTA_TABLE)
+        .table(&report_rows::TABLE)
+        .table(&report_rows::VERSION_TABLE)
+        .table(&report_rows::LINK_TABLE)
+        .table(&report_rows::SOURCE_TABLE)
+        .table(&report_rows::CLEARANCE_TABLE)
         .require_hold()
         .build()?)
 }
@@ -1369,7 +1377,6 @@ mod tests {
         // (table, column, SQLite type, PostgreSQL type, NOT NULL, has a default)
         const COLUMNS: &[(&str, &str, &str, &str, bool, bool)] = &[
             ("ai6_mission_ids", "handle", "TEXT", "text", true, false),
-            ("ai6_reports", "words", "TEXT", "text", true, true),
             (
                 "ai6_briefs",
                 "cancel_requested_at",
@@ -1470,20 +1477,6 @@ mod tests {
             for &(table, count) in WHOLE {
                 assert_eq!(column_facts(&registry, table).len(), count, "{table}");
             }
-            let words = column_facts(&registry, "ai6_reports");
-            let words = words.iter().find(|fact| fact.0 == "words").unwrap();
-            assert!(
-                words
-                    .3
-                    .as_deref()
-                    .is_some_and(|text| text.starts_with("''")),
-                "{words:?}"
-            );
-            if postgres {
-                let reports = column_facts(&registry, "ai6_reports");
-                let search = reports.iter().find(|fact| fact.0 == "search").unwrap();
-                assert_eq!(search.1, "tsvector");
-            }
             let objects = registry.db.read(|tx| registry.db.objects(tx)).unwrap();
             for index in [
                 "ai6_agent_links_person",
@@ -1491,9 +1484,6 @@ mod tests {
                 "ai6_briefs_state",
             ] {
                 assert!(objects.contains(index), "{index}: {objects:?}");
-            }
-            if postgres {
-                assert!(objects.contains("ai6_reports_search"), "{objects:?}");
             }
         });
     }

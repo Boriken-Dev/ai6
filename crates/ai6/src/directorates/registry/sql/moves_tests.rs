@@ -71,6 +71,20 @@ const OLD_TABLES_5: &[&str] = &[
      UNIQUE (sender_agent, idempotency_key))",
     "CREATE TABLE ai6_cable_quotas (key TEXT PRIMARY KEY, tokens DOUBLE PRECISION NOT NULL, \
      updated DOUBLE PRECISION NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_reports (id TEXT PRIMARY KEY, scope TEXT NOT NULL, state TEXT NOT NULL, \
+     kind TEXT NOT NULL, run_id TEXT NOT NULL, source_key TEXT NOT NULL, priority TEXT NOT NULL, \
+     deadline DOUBLE PRECISION, credibility BIGINT, created DOUBLE PRECISION NOT NULL, \
+     updated DOUBLE PRECISION NOT NULL, record TEXT NOT NULL, words TEXT NOT NULL DEFAULT '', \
+     revision BIGINT NOT NULL)",
+    "CREATE INDEX ai6_reports_scope ON ai6_reports (scope, created)",
+    "CREATE TABLE ai6_report_versions (id TEXT NOT NULL, report_revision BIGINT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (id, report_revision))",
+    "CREATE TABLE ai6_report_links (report_id TEXT NOT NULL, kind TEXT NOT NULL, \
+     target TEXT NOT NULL, PRIMARY KEY (report_id, kind, target))",
+    "CREATE TABLE ai6_report_sources (source_key TEXT PRIMARY KEY, reliability TEXT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_report_clearances (subject TEXT PRIMARY KEY, record TEXT NOT NULL, \
+     revision BIGINT NOT NULL)",
 ];
 
 /// The tables of records schema 3 brought.
@@ -96,6 +110,11 @@ const NEW_TABLES_5: &[&str] = &[
     "ai6_rec_cables",
     "ai6_rec_cable_recipients",
     "ai6_rec_cable_quotas",
+    "ai6_rec_reports",
+    "ai6_rec_report_versions",
+    "ai6_rec_report_links",
+    "ai6_rec_report_sources",
+    "ai6_rec_report_clearances",
 ];
 
 /// What schema 3 kept of schema 2, and its names there.

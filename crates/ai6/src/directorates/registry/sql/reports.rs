@@ -1,190 +1,309 @@
-//! Reports in SQL: one row per Report holding its record as JSON beside what a list filters and
-//! orders by, one row per link, and one row per rated source.
+//! Reports in SQL, over the tables of records of [`report_rows`](super::report_rows). What a list
+//! filters and orders by, what a scope holds and which closed Reports go are asked of the database.
 
+use std::collections::BTreeSet;
 use std::io;
 
-use super::db::{Dialect, Tx, Value};
-use super::{SqlRegistry, from_json, to_json};
+use coqui_db::records::{Expr, Filter, Order, Query, Stored};
+
+use super::SqlRegistry;
+use super::db::{Tx, Value};
+use super::report_rows::{
+    CLEARANCE_TABLE, ClearanceRow, FAMILY, LINK_TABLE, LINKS, LinkRow, ReportRow, SOURCE_TABLE,
+    SourceRow, TABLE, VERSION_TABLE, VERSIONS,
+};
+use super::rows::{bounded, count, kept, place};
+use super::runs::AT_ONCE;
 use crate::directorates::registry::knowledge::{Held, check_room, index_words};
+use crate::directorates::registry::limits::ReportLimits;
 use crate::directorates::registry::reports::{
     KNOWN_KINDS, Report, ReportChange, ReportClearance, ReportFilter, ReportSource, ReportState,
-    ReportStore, SourceRating, apply_change, check_rate, closed_before, parse_report, report_bytes,
-    window_start,
+    ReportStore, SourceRating, apply_change, check_rate, closed_before, window_start,
 };
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
 
-/// Writes `report`'s row, its links and its words, replacing what it had.
+/// The Report `stored` holds, checked against the size limit and its bounds.
+pub(super) fn checked(stored: Stored<ReportRow>, limits: &ReportLimits) -> io::Result<Report> {
+    let report = Report::try_from(stored.row)?;
+    within(&report, limits)?;
+    report
+        .validate(limits)
+        .map_err(|error| invalid_data(error.to_string()))?;
+    Ok(report)
+}
+
+fn within(report: &Report, limits: &ReportLimits) -> io::Result<()> {
+    if !bounded(report, limits.record_bytes)? {
+        return Err(invalid_data("the report exceeds the size limit"));
+    }
+    Ok(())
+}
+
+/// The Report `id` as it is stored.
+pub(super) fn report_in(tx: &mut Tx<'_>, id: &str) -> io::Result<Option<Stored<ReportRow>>> {
+    Ok(tx.records()?.get(&TABLE, &[id.into()])?)
+}
+
+fn links_of(report: &Report) -> BTreeSet<(String, &str)> {
+    report
+        .links
+        .iter()
+        .map(|link| (ai6_diptel::word_of(&link.kind), link.id.as_str()))
+        .collect()
+}
+
+/// Writes `report` in place of `before`, with its links and its words. The caller holds the tables.
 pub(super) fn put(
-    registry: &SqlRegistry,
     tx: &mut Tx<'_>,
     report: &Report,
-    text: String,
-    revision: i64,
+    before: Option<&Report>,
+    limits: &ReportLimits,
 ) -> io::Result<()> {
-    tx.execute(
-        "DELETE FROM ai6_report_links WHERE report_id = $1",
-        &[report.id.as_str().into()],
-    )?;
-    tx.execute(
-        "DELETE FROM ai6_reports WHERE id = $1",
-        &[report.id.as_str().into()],
-    )?;
-    let words = index_words(report, registry.current_limits().reports.index_bytes);
-    tx.execute(
-        "INSERT INTO ai6_reports \
-         (id, scope, state, kind, run_id, source_key, priority, deadline, credibility, \
-          created, updated, record, revision, words) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
-        &[
-            report.id.as_str().into(),
-            report.scope.to_string().into(),
-            ai6_diptel::word_of(&report.state).into(),
-            report.kind.as_str().into(),
-            report.filer.run().unwrap_or_default().into(),
-            report.filer.source_key().into(),
-            report.priority.as_deref().unwrap_or_default().into(),
-            report.deadline.map_or(Value::Null, Value::from),
-            report
-                .credibility
-                .map_or(Value::Null, |credibility| i64::from(credibility).into()),
-            report.created.into(),
-            report.updated.into(),
-            text.into(),
-            revision.into(),
-            words.as_str().into(),
-        ],
-    )?;
-    set_search_words(registry, tx, &report.id, &words)?;
+    within(report, limits)?;
+    let row = ReportRow::of(report, index_words(report, limits.index_bytes))?;
+    let records = tx.records()?;
+    records.put(&TABLE, &row)?;
+    if before.is_some_and(|before| links_of(before) == links_of(report)) {
+        return Ok(());
+    }
+    if before.is_some() {
+        records.delete_where(&LINK_TABLE, &Filter::eq("report_id", report.id.as_str()))?;
+    }
     for link in &report.links {
-        tx.execute(
-            "INSERT INTO ai6_report_links (report_id, kind, target) VALUES ($1, $2, $3) \
-             ON CONFLICT (report_id, kind, target) DO NOTHING",
-            &[
-                report.id.as_str().into(),
-                ai6_diptel::word_of(&link.kind).into(),
-                link.id.as_str().into(),
-            ],
-        )?;
+        let row = LinkRow {
+            report_id: report.id.clone(),
+            kind: link.kind,
+            target: link.id.clone(),
+        };
+        // A Report may name one thing twice.
+        records.put(&LINK_TABLE, &row)?;
     }
     Ok(())
 }
 
-/// Keeps a Report's words where its backend looks for them, in the transaction writing it.
-fn set_search_words(
-    registry: &SqlRegistry,
-    tx: &mut Tx<'_>,
-    id: &str,
-    words: &str,
-) -> io::Result<()> {
-    match registry.db.dialect() {
-        #[cfg(feature = "sqlite")]
-        Dialect::Sqlite => {
-            tx.execute("DELETE FROM ai6_reports_search WHERE id = $1", &[id.into()])?;
-            tx.execute(
-                "INSERT INTO ai6_reports_search (id, words) VALUES ($1, $2)",
-                &[id.into(), words.into()],
-            )?;
-        }
-        // The generated column indexes the words written with the row.
-        #[cfg(feature = "postgres")]
-        Dialect::Postgres => {
-            let _ = (tx, id, words);
-        }
-    }
+/// Keeps `report` as the revision before the one that replaces it.
+pub(super) fn put_version(tx: &mut Tx<'_>, report: &Report) -> io::Result<()> {
+    let row = ReportRow::of(report, String::new())?;
+    tx.records()?.insert(&VERSION_TABLE, &row)?;
     Ok(())
 }
 
-/// Removes the search rows of the closed Reports that `stale` (`updated`, `state`) selects,
-/// before those Reports go.
-fn drop_search_words(registry: &SqlRegistry, tx: &mut Tx<'_>, stale: &[Value]) -> io::Result<()> {
-    match registry.db.dialect() {
-        #[cfg(feature = "sqlite")]
-        Dialect::Sqlite => {
-            tx.execute(
-                "DELETE FROM ai6_reports_search WHERE id IN \
-                 (SELECT id FROM ai6_reports WHERE updated < $1 AND state = $2)",
-                stale,
-            )?;
-        }
-        #[cfg(feature = "postgres")]
-        Dialect::Postgres => {
-            let _ = (tx, stale);
+fn source_in(tx: &mut Tx<'_>, key: &str) -> io::Result<ReportSource> {
+    let found = tx.records()?.get(&SOURCE_TABLE, &[key.into()])?;
+    Ok(found.map_or_else(|| ReportSource::new(key), |stored| stored.row.into()))
+}
+
+/// What `scope` holds of the known kinds now, as this transaction sees it.
+pub(super) fn known_held(tx: &mut Tx<'_>, scope: &str) -> io::Result<Held> {
+    let standing = ai6_diptel::word_of(&ReportState::Standing);
+    let states = [standing.clone(), ai6_diptel::word_of(&ReportState::Open)];
+    let asked = Query::table(&TABLE)
+        .select([
+            Expr::column("state"),
+            Expr::count().named("reports"),
+            Expr::sum(Expr::column("size")).named("bytes"),
+        ])
+        .filter(
+            Filter::eq("scope", scope)
+                .and(Filter::in_list("kind", KNOWN_KINDS.iter().copied()))
+                .and(Filter::in_list("state", states)),
+        )
+        .group_by(&["state"]);
+    let found: Vec<(String, i64, i64)> = tx.records()?.select(&asked)?;
+    let mut held = Held::default();
+    for (state, reports, bytes) in found {
+        if state == standing {
+            (held.standing, held.bytes) = (count(reports)?, count(bytes)?);
+        } else {
+            held.waiting = count(reports)?;
         }
     }
-    Ok(())
+    Ok(held)
 }
+
+/// The tables a move kept that hold a Report, its revisions and its links, with the column of each
+/// that names the Report.
+const KEPT: [(&str, &str); 3] = [
+    (FAMILY.kept, "id"),
+    (VERSIONS.kept, "id"),
+    (LINKS.kept, "report_id"),
+];
 
 impl SqlRegistry {
+    /// Removes the closed Reports last changed before `before`, with their revisions, their links
+    /// and their copies in the tables the move kept.
+    fn remove_closed_reports(&self, tx: &mut Tx<'_>, before: f64) -> io::Result<()> {
+        let closed = Filter::eq("state", ai6_diptel::word_of(&ReportState::Closed))
+            .and(Filter::lt("updated", place(before)));
+        let of_closed = || Query::table(&TABLE).filter(closed.clone());
+        let records = tx.records()?;
+        records.delete_where(&VERSION_TABLE, &Filter::in_query("id", of_closed()))?;
+        records.delete_where(&LINK_TABLE, &Filter::in_query("report_id", of_closed()))?;
+        let removed = records.delete_where(&TABLE, &closed)?;
+        if removed > 0 && self.db.keeps(FAMILY.kept) {
+            for (table, id) in KEPT {
+                tx.execute(
+                    &format!(
+                        "DELETE FROM {table} WHERE NOT EXISTS (SELECT 1 FROM ai6_rec_reports r \
+                         WHERE r.id = {table}.{id})"
+                    ),
+                    &[],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes the Report `id`, with its revisions, its links and its copies in the tables the move
+    /// kept.
+    pub(super) fn remove_report(&self, tx: &mut Tx<'_>, id: &str) -> io::Result<()> {
+        let records = tx.records()?;
+        records.delete_where(&VERSION_TABLE, &Filter::eq("id", id))?;
+        records.delete_where(&LINK_TABLE, &Filter::eq("report_id", id))?;
+        records.delete(&TABLE, &[id.into()])?;
+        if self.db.keeps(FAMILY.kept) {
+            for (table, column) in KEPT {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE {column} = $1"),
+                    &[id.into()],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Removes the revisions of the Report `id` but its newest `most`, with their copies in the
+    /// table the move kept.
+    pub(super) fn remove_versions_past(
+        &self,
+        tx: &mut Tx<'_>,
+        id: &str,
+        most: u64,
+    ) -> io::Result<()> {
+        let past = Query::table(&VERSION_TABLE)
+            .columns(&["revision"])
+            .filter(Filter::eq("id", id))
+            .order(Order::desc("revision"))
+            .offset(most)
+            .limit(1);
+        let past: Vec<(i64,)> = tx.records()?.select(&past)?;
+        let Some((newest,)) = past.first() else {
+            return Ok(());
+        };
+        let gone = Filter::eq("id", id).and(Filter::le("revision", *newest));
+        tx.records()?.delete_where(&VERSION_TABLE, &gone)?;
+        if self.db.keeps(VERSIONS.kept) {
+            tx.execute(
+                "DELETE FROM ai6_kept_report_versions WHERE id = $1 AND report_revision <= $2",
+                &[id.into(), (*newest).into()],
+            )?;
+        }
+        Ok(())
+    }
+
     /// Files `report`. A historical filing is a recovery of past work, not an Agent filing now:
     /// it skips the rate window and prunes nothing, and the count and size bounds still apply.
     fn insert_report(&self, report: &Report, historical: bool) -> io::Result<()> {
-        let limits = &self.current_limits().reports;
+        let limits = self.current_limits();
+        let limits = &limits.reports;
         report.validate(limits)?;
-        let text = String::from_utf8(report_bytes(report, limits)?).map_err(io::Error::other)?;
+        within(report, limits)?;
         let scope = report.scope.to_string();
-        self.write(|tx, revision| {
-            if tx
-                .query_opt(
-                    "SELECT id FROM ai6_reports WHERE id = $1",
-                    &[report.id.as_str().into()],
-                )?
-                .is_some()
-            {
+        self.db.write_records(|tx| {
+            let records = tx.records()?;
+            records.hold(&[&*TABLE, &*VERSION_TABLE, &*LINK_TABLE])?;
+            if records.get(&TABLE, &[report.id.as_str().into()])?.is_some() {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "a report with this ID exists",
                 ));
             }
             if !historical {
-                let recent = tx
-                    .query(
-                        "SELECT run_id FROM ai6_reports \
-                         WHERE scope = $1 AND created >= $2 AND run_id <> ''",
-                        &[
-                            scope.as_str().into(),
-                            window_start(limits, report.created).into(),
-                        ],
-                    )?
-                    .iter()
-                    .map(|row| row.text(0))
-                    .collect::<io::Result<Vec<_>>>()?;
+                let since = place(window_start(limits, report.created));
+                let filed = Query::table(&TABLE).columns(&["filer_run"]).filter(
+                    Filter::eq("scope", scope.as_str())
+                        .and(Filter::ge("created", since))
+                        .and(Filter::not_null("filer_run")),
+                );
+                let recent: Vec<(Option<String>,)> = records.select(&filed)?;
+                let recent: Vec<String> = recent.into_iter().filter_map(|(run,)| run).collect();
                 check_rate(limits, report, &recent)?;
+                if let Some(before) = closed_before(limits, report.created) {
+                    self.remove_closed_reports(tx, before)?;
+                }
             }
-            if let Some(before) = (!historical)
-                .then(|| closed_before(limits, report.created))
-                .flatten()
-            {
-                let stale = [
-                    before.into(),
-                    ai6_diptel::word_of(&ReportState::Closed).into(),
-                ];
-                drop_search_words(self, tx, &stale)?;
-                tx.execute(
-                    "DELETE FROM ai6_report_versions WHERE id IN \
-                     (SELECT id FROM ai6_reports WHERE updated < $1 AND state = $2)",
-                    &stale,
-                )?;
-                tx.execute(
-                    "DELETE FROM ai6_report_links WHERE report_id IN \
-                     (SELECT id FROM ai6_reports WHERE updated < $1 AND state = $2)",
-                    &stale,
-                )?;
-                tx.execute(
-                    "DELETE FROM ai6_reports WHERE updated < $1 AND state = $2",
-                    &stale,
-                )?;
-            }
-            let count = tx
-                .query_opt("SELECT count(*) FROM ai6_reports", &[])?
-                .map_or(Ok(0), |row| row.int(0))?;
-            if !limits.reports.allows(count + 1) {
+            let held = tx.records()?.count(&TABLE, &Filter::all())?;
+            if !limits.reports.allows(held + 1) {
                 return Err(invalid_data("too many reports"));
             }
             let held = known_held(tx, &scope)?;
             check_room(limits, report, held, None)?;
-            put(self, tx, report, text, revision)
+            put(tx, report, None, limits)
         })
     }
+}
+
+/// The SQL that answers the ids of the Reports `filter` names, in the order a charge reads them,
+/// with its parameters. The order is by the deployment's own list of priorities and by the rating in
+/// another table, which a query of records has no words for; this reads and writes nothing.
+fn ordered(filter: &ReportFilter, limits: &ReportLimits) -> (String, Vec<Value>) {
+    let mut clauses: Vec<String> = Vec::new();
+    let mut params: Vec<Value> = Vec::new();
+    let mut bind = |clause: &str, value: Value| {
+        params.push(value);
+        clauses.push(clause.replace('?', &format!("${}", params.len())));
+    };
+    if let Some(scope) = &filter.scope {
+        bind("r.scope = ?", scope.to_string().into());
+    }
+    if let Some(state) = filter.state {
+        bind("r.state = ?", ai6_diptel::word_of(&state).into());
+    }
+    if let Some(kind) = &filter.kind {
+        bind("r.kind = ?", kind.as_str().into());
+    }
+    if let Some(source) = &filter.source {
+        bind("r.source_key = ?", source.as_str().into());
+    }
+    if let Some(mission) = &filter.mission {
+        bind(
+            "r.id IN (SELECT report_id FROM ai6_rec_report_links \
+             WHERE kind = 'mission' AND target = ?)",
+            mission.as_str().into(),
+        );
+    }
+    let filtered = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!("WHERE {} ", clauses.join(" AND "))
+    };
+    // The deployment's priorities, most urgent first; one not in the list, or none, last.
+    let mut arms = String::new();
+    for (rank, priority) in filter.priorities.iter().enumerate() {
+        params.push(priority.as_str().into());
+        arms.push_str(&format!("WHEN ${} THEN {rank} ", params.len()));
+    }
+    let priority = if arms.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "CASE r.priority {arms}ELSE {} END, ",
+            filter.priorities.len()
+        )
+    };
+    params.push(kept(filter.page(limits) as u64).into());
+    params.push(kept(filter.skip as u64).into());
+    let sql = format!(
+        "SELECT r.id FROM ai6_rec_reports r \
+         LEFT JOIN ai6_rec_report_sources s ON s.key = r.source_key \
+         {filtered}ORDER BY {priority}COALESCE(r.deadline, {none}), \
+         COALESCE(r.deadline_nsec, 0), COALESCE(r.credibility, 7), \
+         COALESCE(s.reliability, 'F'), r.created, r.created_nsec, r.id LIMIT ${} OFFSET ${}",
+        params.len() - 1,
+        params.len(),
+        none = i64::MAX,
+    );
+    (sql, params)
 }
 
 impl ReportStore for SqlRegistry {
@@ -198,78 +317,38 @@ impl ReportStore for SqlRegistry {
 
     fn report(&self, id: &str) -> io::Result<Option<Report>> {
         validate_registry_key(id)?;
-        self.read_lone(|tx| {
-            tx.query_opt("SELECT record FROM ai6_reports WHERE id = $1", &[id.into()])?
-                .map(|row| from_json(&row.text(0)?, "report"))
-                .transpose()
-        })
+        self.read_lone(|tx| report_in(tx, id))?
+            .map(|stored| stored.row.try_into())
+            .transpose()
     }
 
     fn reports(&self, filter: &ReportFilter) -> io::Result<Vec<Report>> {
-        let limits = &self.current_limits().reports;
-        let mut clauses: Vec<String> = Vec::new();
-        let mut params: Vec<Value> = Vec::new();
-        let mut bind = |clause: &str, value: Value| {
-            params.push(value);
-            clauses.push(clause.replace('?', &format!("${}", params.len())));
-        };
-        if let Some(scope) = &filter.scope {
-            bind("r.scope = ?", scope.to_string().into());
-        }
-        if let Some(state) = filter.state {
-            bind("r.state = ?", ai6_diptel::word_of(&state).into());
-        }
-        if let Some(kind) = &filter.kind {
-            bind("r.kind = ?", kind.as_str().into());
-        }
-        if let Some(source) = &filter.source {
-            bind("r.source_key = ?", source.as_str().into());
-        }
-        if let Some(mission) = &filter.mission {
-            bind(
-                "r.id IN (SELECT report_id FROM ai6_report_links WHERE kind = 'mission' AND target = ?)",
-                mission.as_str().into(),
-            );
-        }
-        let filtered = if clauses.is_empty() {
-            String::new()
-        } else {
-            format!("WHERE {} ", clauses.join(" AND "))
-        };
-        // The deployment's priorities, most urgent first; one not in the list, or none, last.
-        let mut arms = String::new();
-        for (rank, priority) in filter.priorities.iter().enumerate() {
-            params.push(priority.as_str().into());
-            arms.push_str(&format!("WHEN ${} THEN {rank} ", params.len()));
-        }
-        let priority = if arms.is_empty() {
-            "0".to_owned()
-        } else {
-            format!("CASE r.priority {arms}ELSE {} END", filter.priorities.len())
-        };
-        params.push(
-            i64::try_from(filter.page(limits))
-                .unwrap_or(i64::MAX)
-                .into(),
-        );
-        params.push(i64::try_from(filter.skip).unwrap_or(i64::MAX).into());
-        let sql = format!(
-            "SELECT r.record FROM ai6_reports r \
-             LEFT JOIN ai6_report_sources s ON s.source_key = r.source_key \
-             {filtered}ORDER BY {priority}, COALESCE(r.deadline, 1e300), \
-             COALESCE(r.credibility, 7), COALESCE(s.reliability, 'F'), r.created, r.id \
-             LIMIT ${} OFFSET ${}",
-            params.len() - 1,
-            params.len()
-        );
-        let rows = self.read_lone(|tx| tx.query(&sql, &params))?;
-        let mut reports = Vec::with_capacity(rows.len());
-        for row in rows {
-            if let Ok(report) = parse_report(row.text(0)?.as_bytes(), limits) {
-                reports.push(report);
+        let limits = self.current_limits();
+        let limits = &limits.reports;
+        let (sql, params) = ordered(filter, limits);
+        let mut found = self.read(|tx| -> io::Result<_> {
+            let ids = tx
+                .query(&sql, &params)?
+                .iter()
+                .map(|row| row.text(0))
+                .collect::<io::Result<Vec<String>>>()?;
+            let mut found = Vec::with_capacity(ids.len());
+            for some in ids.chunks(AT_ONCE) {
+                let of = Filter::in_list("id", some.iter().map(String::as_str));
+                let rows = tx
+                    .records()?
+                    .find(&TABLE, &of, &Order::by_key(), usize::MAX)?;
+                for stored in rows {
+                    found.push((ids.iter().position(|id| *id == stored.row.id), stored));
+                }
             }
-        }
-        Ok(reports)
+            Ok(found)
+        })?;
+        found.sort_by_key(|(place, _)| *place);
+        Ok(found
+            .into_iter()
+            .filter_map(|(_, stored)| checked(stored, limits).ok())
+            .collect())
     }
 
     fn change_report(&self, id: &str, change: ReportChange<'_>) -> io::Result<Report> {
@@ -283,49 +362,28 @@ impl ReportStore for SqlRegistry {
         rating: SourceRating<'_>,
     ) -> io::Result<Report> {
         validate_registry_key(id)?;
-        let limits = &self.current_limits().reports;
-        self.write(|tx, revision| {
-            let stored = tx
-                .query_opt("SELECT record FROM ai6_reports WHERE id = $1", &[id.into()])?
+        let limits = self.current_limits();
+        let limits = &limits.reports;
+        self.db.write_records(|tx| {
+            tx.records()?
+                .hold(&[&*TABLE, &*LINK_TABLE, &*SOURCE_TABLE])?;
+            let stored = report_in(tx, id)?
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no such report"))?;
-            let stored = parse_report(stored.text(0)?.as_bytes(), limits)?;
+            let stored = checked(stored, limits)?;
             let changed = apply_change(limits, &stored, change)?;
             if stored.state != ReportState::Standing && changed.state == ReportState::Standing {
                 let held = known_held(tx, &stored.scope.to_string())?;
                 check_room(limits, &changed, held, None)?;
             }
-            let key = changed.filer.source_key();
-            let mut source = tx
-                .query_opt(
-                    "SELECT record FROM ai6_report_sources WHERE source_key = $1",
-                    &[key.as_str().into()],
-                )?
-                .map(|row| from_json::<ReportSource>(&row.text(0)?, "report source"))
-                .transpose()?
-                .filter(|source| source.key == key)
-                .unwrap_or_else(|| ReportSource::new(&key));
+            let mut source = source_in(tx, &changed.filer.source_key())?;
             let rated = rating(&changed, &mut source);
             if rated {
                 source.validate(limits)?;
             }
-            let text =
-                String::from_utf8(report_bytes(&changed, limits)?).map_err(io::Error::other)?;
-            put(self, tx, &changed, text, revision)?;
+            put(tx, &changed, Some(&stored), limits)?;
             if rated {
-                tx.execute(
-                    "DELETE FROM ai6_report_sources WHERE source_key = $1",
-                    &[source.key.as_str().into()],
-                )?;
-                tx.execute(
-                    "INSERT INTO ai6_report_sources (source_key, reliability, record, revision) \
-                     VALUES ($1, $2, $3, $4)",
-                    &[
-                        source.key.as_str().into(),
-                        ai6_diptel::word_of(&source.reliability).into(),
-                        to_json(&source)?.into(),
-                        revision.into(),
-                    ],
-                )?;
+                let row = SourceRow::of(&source)?;
+                tx.records()?.put(&SOURCE_TABLE, &row)?;
             }
             Ok(changed)
         })
@@ -333,129 +391,76 @@ impl ReportStore for SqlRegistry {
 
     fn report_source(&self, key: &str) -> io::Result<ReportSource> {
         ReportSource::new(key).validate(&self.current_limits().reports)?;
-        let found = self.read_lone(|tx| {
-            tx.query_opt(
-                "SELECT record FROM ai6_report_sources WHERE source_key = $1",
-                &[key.into()],
-            )?
-            .map(|row| from_json::<ReportSource>(&row.text(0)?, "report source"))
-            .transpose()
-        })?;
-        Ok(found
-            .filter(|source| source.key == key)
-            .unwrap_or_else(|| ReportSource::new(key)))
+        self.read_lone(|tx| source_in(tx, key))
     }
 
     fn put_report_source(&self, source: &ReportSource) -> io::Result<()> {
         source.validate(&self.current_limits().reports)?;
-        let text = to_json(source)?;
-        self.write(|tx, revision| {
-            tx.execute(
-                "DELETE FROM ai6_report_sources WHERE source_key = $1",
-                &[source.key.as_str().into()],
-            )?;
-            tx.execute(
-                "INSERT INTO ai6_report_sources (source_key, reliability, record, revision) \
-                 VALUES ($1, $2, $3, $4)",
-                &[
-                    source.key.as_str().into(),
-                    ai6_diptel::word_of(&source.reliability).into(),
-                    text.into(),
-                    revision.into(),
-                ],
-            )?;
+        let row = SourceRow::of(source)?;
+        self.db.write_records(|tx| {
+            let records = tx.records()?;
+            records.hold(&[&*SOURCE_TABLE])?;
+            records.put(&SOURCE_TABLE, &row)?;
             Ok(())
         })
     }
 
     fn report_clearances(&self) -> io::Result<Vec<ReportClearance>> {
-        let limits = &self.current_limits().reports;
-        let rows = self.read_lone(|tx| {
-            tx.query(
-                "SELECT record FROM ai6_report_clearances ORDER BY subject",
-                &[],
-            )
+        let limits = self.current_limits();
+        let rows = self.read_lone(|tx| -> io::Result<_> {
+            let every = Query::table(&CLEARANCE_TABLE);
+            Ok(tx.records()?.rows(&CLEARANCE_TABLE, &every)?)
         })?;
-        let mut clearances = Vec::with_capacity(rows.len());
-        for row in rows {
-            if let Ok(clearance) = from_json::<ReportClearance>(&row.text(0)?, "report clearance")
-                && clearance.validate(limits).is_ok()
-            {
-                clearances.push(clearance);
-            }
-        }
-        Ok(clearances)
+        Ok(rows
+            .into_iter()
+            .map(|stored| ReportClearance::from(stored.row))
+            .filter(|clearance| clearance.validate(&limits.reports).is_ok())
+            .collect())
     }
 
     fn put_report_clearance(&self, clearance: &ReportClearance) -> io::Result<()> {
         clearance.validate(&self.current_limits().reports)?;
-        let text = to_json(clearance)?;
-        self.write(|tx, revision| {
-            tx.execute(
-                "DELETE FROM ai6_report_clearances WHERE subject = $1",
-                &[clearance.subject.as_str().into()],
-            )?;
-            tx.execute(
-                "INSERT INTO ai6_report_clearances (subject, record, revision) VALUES ($1, $2, $3)",
-                &[
-                    clearance.subject.as_str().into(),
-                    text.into(),
-                    revision.into(),
-                ],
-            )?;
+        let row = ClearanceRow::of(clearance)?;
+        self.db.write_records(|tx| {
+            let records = tx.records()?;
+            records.hold(&[&*CLEARANCE_TABLE])?;
+            records.put(&CLEARANCE_TABLE, &row)?;
             Ok(())
         })
     }
 
     fn revoke_report_clearance(&self, subject: &str) -> io::Result<bool> {
-        self.write(|tx, _| {
-            let removed = tx.execute(
-                "DELETE FROM ai6_report_clearances WHERE subject = $1",
-                &[subject.into()],
-            )?;
-            Ok(removed > 0)
+        self.db.write_records(|tx| {
+            let records = tx.records()?;
+            records.hold(&[&*CLEARANCE_TABLE])?;
+            Ok(records.delete(&CLEARANCE_TABLE, &[subject.into()])?)
         })
     }
 }
 
-/// What `scope` holds of the known kinds now, as this transaction sees it.
-pub(super) fn known_held(tx: &mut Tx<'_>, scope: &str) -> io::Result<Held> {
-    let kinds = KNOWN_KINDS
-        .iter()
-        .map(|kind| format!("'{kind}'"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let rows = tx.query(
-        &format!(
-            "SELECT record FROM ai6_reports \
-             WHERE scope = $1 AND kind IN ({kinds}) AND state IN ('standing', 'open')"
-        ),
-        &[scope.into()],
-    )?;
-    let mut reports = Vec::with_capacity(rows.len());
-    for row in rows {
-        reports.push(from_json::<Report>(&row.text(0)?, "report")?);
-    }
-    Ok(Held::of(reports.iter()))
-}
-
 #[cfg(test)]
 impl SqlRegistry {
-    pub(crate) fn drop_report(&self, report: &Report, raw_json: &str) {
-        self.write(|tx, revision| put(self, tx, report, raw_json.to_owned(), revision))
-            .expect("write raw report row");
+    /// Stores `report` as if it had long been there; `_raw_json` is how a store of files keeps it.
+    pub(crate) fn drop_report(&self, report: &Report, _raw_json: &str) {
+        let limits = self.current_limits();
+        self.db
+            .write_records(|tx| {
+                tx.records()?.hold(&[&*TABLE, &*LINK_TABLE])?;
+                put(tx, report, None, &limits.reports)
+            })
+            .expect("write a report row");
     }
 
+    /// The Report `id` in the form a store of files keeps it.
     pub(crate) fn raw_report(
         &self,
         id: &str,
         _scope: &crate::directorates::registry::reports::ReportScope,
     ) -> Option<String> {
-        self.read_lone(|tx| {
-            tx.query_opt("SELECT record FROM ai6_reports WHERE id = $1", &[id.into()])?
-                .map(|row| row.text(0))
-                .transpose()
-        })
-        .expect("read raw report row")
+        let found = self
+            .read_lone(|tx| report_in(tx, id))
+            .expect("read a report row")?;
+        let report = Report::try_from(found.row).expect("a report");
+        Some(super::to_json(&report).expect("its text"))
     }
 }

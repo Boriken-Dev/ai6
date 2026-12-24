@@ -32,7 +32,7 @@ use crate::directorates::registry::ready::{NotReady, NotReadyKind, SchemaMove};
 /// Headquarters lease into the shared lease table; version 3 moved the audit log, the Station
 /// logbooks and the Runs into tables of records, version 4 green ink, the final reports and the
 /// charges, and version 5 the usage ledgers, the timeline, Moneypenny's log, the Runs' contexts,
-/// the Run ledgers, the access tokens and the Cables ([`moves`]).
+/// the Run ledgers, the access tokens, the Cables and the Reports ([`moves`]).
 pub(super) const SCHEMA_VERSION: i64 = 5;
 
 /// The statements of version 2: what the old Headquarters lease table held moves into
@@ -152,6 +152,7 @@ impl Row {
 /// What a transaction of the layer does, as one object whatever its lifetime, so that [`Tx`]
 /// has the one lifetime the store modules name.
 trait Ops {
+    fn dialect(&self) -> coqui_db::Dialect;
     fn now(&mut self) -> coqui_db::Result<f64>;
     fn execute(&mut self, sql: &str, params: &[Value]) -> coqui_db::Result<u64>;
     fn query(&mut self, sql: &str, params: &[Value]) -> coqui_db::Result<Vec<coqui_db::Row>>;
@@ -172,6 +173,10 @@ fn leases() -> coqui_db::Leases {
 }
 
 impl Ops for coqui_db::Transaction<'_> {
+    fn dialect(&self) -> coqui_db::Dialect {
+        coqui_db::Transaction::dialect(self)
+    }
+
     fn now(&mut self) -> coqui_db::Result<f64> {
         coqui_db::Transaction::now(self)
     }
@@ -246,6 +251,11 @@ impl<'a> Tx<'a> {
     /// their own clocks say.
     pub(crate) fn now(&mut self) -> io::Result<f64> {
         self.sql(|tx| tx.now())
+    }
+
+    /// Whether the database is PostgreSQL.
+    pub(super) fn is_postgres(&mut self) -> io::Result<bool> {
+        self.sql(|tx| Ok(tx.dialect() == coqui_db::Dialect::Postgres))
     }
 
     /// Runs one statement and returns how many rows it changed.

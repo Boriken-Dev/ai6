@@ -27,7 +27,8 @@ use guatiao::value::visit::FromWalk;
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
 use super::{
     access_tokens, approvals, assistant_log, audit, cables, charges, contexts, final_reports,
-    ledgers, logbook, records_1, records_2, records_3, records_stops, runs, timeline, usage,
+    ledgers, logbook, records_1, records_2, records_3, records_stops, report_rows, runs, timeline,
+    usage,
 };
 
 /// The last schema version whose families were all text.
@@ -115,6 +116,11 @@ const MOVES: &[(i64, &[Family])] = &[
             access_tokens::FAMILY,
             cables::FAMILY,
             cables::QUOTAS,
+            report_rows::FAMILY,
+            report_rows::VERSIONS,
+            report_rows::LINKS,
+            report_rows::SOURCES,
+            report_rows::CLEARANCES,
         ],
     ),
 ];
@@ -165,6 +171,11 @@ fn empty(tx: &mut Tx<'_>, version: i64) -> io::Result<()> {
         records.delete_all(&cables::TABLE)?;
         records.delete_all(&cables::RECIPIENTS)?;
         records.delete_all(&cables::QUOTA_TABLE)?;
+        records.delete_all(&report_rows::TABLE)?;
+        records.delete_all(&report_rows::VERSION_TABLE)?;
+        records.delete_all(&report_rows::LINK_TABLE)?;
+        records.delete_all(&report_rows::SOURCE_TABLE)?;
+        records.delete_all(&report_rows::CLEARANCE_TABLE)?;
     }
     Ok(())
 }
@@ -633,6 +644,9 @@ fn move_in(database: &Database) -> io::Result<()> {
         // transaction ends, a running `pg_dump` among them.
         for rename in renames {
             tx.execute(&rename, &[])?;
+        }
+        if !postgres {
+            report_rows::drop_old_search(tx)?;
         }
         for dropped in dropped_from(tx, postgres, from)? {
             tx.execute(&format!("DROP TABLE {}", dropped.table), &[])?;
