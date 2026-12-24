@@ -1897,7 +1897,7 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   that fired with its Mission and how that ended, why the latest window has not fired when it has
   not (a Run whose outcome is being verified is named as such, with when), and why the Agent it is pinned to
   cannot take its briefs when that is so, with its `loadouts` and why they are refused when they are
-  (`loadout_problem`). `ai6 sleeper list` and `ai6ctl sleeper list` print them. Outer Office shows it as the Sleepers page, with a Mission's Sleeper origin linking there.
+  (`loadout_problem`), and the Source it sweeps (`sweep`, `-` in the `SWEEP` column of `ai6ctl sleeper list` when none). `ai6 sleeper list` and `ai6ctl sleeper list` print them. Outer Office shows it as the Sleepers page, with a Mission's Sleeper origin linking there.
 - **Run it now.** `ai6 sleeper fire`, `ai6ctl sleeper fire` and the page's **Run now** (`POST
   .../sleepers/{name}/fire`, `mission.control`, audited as `sleeper.fire`) run the Sleeper outside its
   schedule, as its current definition only and only while it is authorized: an edited or revoked one is
