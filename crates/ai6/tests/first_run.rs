@@ -249,6 +249,20 @@ impl Host {
             .collect()
     }
 
+    /// The processes the stand-in was started as for a Mission's Run: not a charge's, which the
+    /// Station keeps for as long as it runs to wake it again.
+    fn run_harness_pids(&self) -> Vec<u32> {
+        let log = self.standin_log();
+        self.harness_pids()
+            .into_iter()
+            .filter(|pid| {
+                !log.lines().any(|line| {
+                    line.starts_with(&format!("[{pid}] <-")) && line.contains(" wakes for ")
+                })
+            })
+            .collect()
+    }
+
     /// What a failed wait shows: the logs of both programs and what the harness was asked.
     fn context(&self) -> String {
         let (token, missions) = self.seen.borrow().clone();
@@ -522,7 +536,7 @@ fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_kille
         &["held-briefs", "summary", "--operation", "demo"],
     );
     assert_eq!(held.lines().count(), 1, "a brief is held: {held}");
-    for pid in host.harness_pids() {
+    for pid in host.run_harness_pids() {
         until(&host, &format!("the stand-in {pid} to be gone"), || {
             (!alive(pid)).then_some(())
         });
