@@ -26,8 +26,10 @@ pub(super) struct StopRow {
     set_at: Timestamp,
 }
 
+pub(super) const TABLE_NAME: &str = "ai6_rec_station_stops";
+
 pub(super) static TABLE: LazyLock<Table<StopRow>> = LazyLock::new(|| {
-    Table::new::<StopRow>("ai6_rec_station_stops")
+    Table::new::<StopRow>(TABLE_NAME)
         .key(&["station"])
         .native_timestamp("set_at")
 });
@@ -58,13 +60,21 @@ impl From<StopRow> for StationStop {
 
 impl SqlRegistry {
     /// Ends the mark of `station` when a check-in now ends it: called in the check-in's write,
-    /// before it replaces the Station's record. The table is held only when there is a mark.
+    /// before it replaces the Station's record. A Station that checked in through this handle
+    /// lately was not silent, and nothing is read for it. The table is held only when there is a
+    /// mark.
     pub(super) fn end_stop_on_check_in(
         &self,
         tx: &mut Tx<'_>,
         station: &str,
         now: f64,
     ) -> io::Result<()> {
+        let dark_after = self.current_limits().stations.gone_dark_after.0;
+        if let Some(seen) = self.db.checked_in(station)
+            && !ends_with(Some(seen), now, dark_after)
+        {
+            return Ok(());
+        }
         if tx.records()?.get(&TABLE, &[station.into()])?.is_none() {
             return Ok(());
         }
@@ -80,13 +90,16 @@ impl SqlRegistry {
             .and_then(|row| row.text(0).ok())
             .and_then(|text| serde_json::from_str::<StationRecord>(&text).ok())
             .map(|record| record.seen());
-        if ends_with(
-            previous,
-            now,
-            self.current_limits().stations.gone_dark_after.0,
-        ) {
+        if ends_with(previous, now, dark_after) {
             tx.records()?.delete(&TABLE, &[station.into()])?;
         }
+        Ok(())
+    }
+
+    /// Removes the mark of a Station that is forgotten, in force or not.
+    pub(super) fn forget_stop(&self, tx: &mut Tx<'_>, station: &str) -> io::Result<()> {
+        tx.records()?.hold(&[&*TABLE])?;
+        tx.records()?.delete(&TABLE, &[station.into()])?;
         Ok(())
     }
 }
@@ -132,6 +145,9 @@ impl StationStopStore for SqlRegistry {
 
     fn station_stop(&self, station: &str) -> io::Result<Option<StationStop>> {
         validate_station_id(station)?;
+        if !self.db.has_stops() {
+            return Ok(None);
+        }
         self.read(|tx| -> io::Result<_> {
             let now = tx.now()?;
             let found = tx.records()?.get(&TABLE, &[station.into()])?;
@@ -142,6 +158,9 @@ impl StationStopStore for SqlRegistry {
     }
 
     fn station_stops(&self) -> io::Result<Vec<StationStop>> {
+        if !self.db.has_stops() {
+            return Ok(Vec::new());
+        }
         self.read(|tx| -> io::Result<_> {
             let now = tx.now()?;
             let rows = tx
@@ -163,9 +182,9 @@ mod tests {
     use super::super::moves_tests::{columns, has_table, int, make_earlier, make_version_3, raw};
     use super::super::tests::on_each_database;
     use super::super::{SqlOptions, SqlRegistry};
+    use super::TABLE_NAME as TABLE;
     use crate::directorates::registry::stops::StationStopStore;
 
-    const TABLE: &str = "ai6_rec_station_stops";
     const MINUTE: Duration = Duration::from_secs(60);
 
     /// A database of this schema before the table was added: the table and the record schema's
@@ -175,8 +194,8 @@ mod tests {
         raw(location)
             .write(|tx| {
                 tx.batch(&format!("DROP TABLE {TABLE}"))?;
-                tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_3'")?;
-                tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_3'")
+                tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_stops'")?;
+                tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_stops'")
             })
             .unwrap();
     }
@@ -243,16 +262,23 @@ mod tests {
     }
 
     #[test]
-    fn a_handle_that_only_reads_names_a_missing_table_until_a_start_has_made_it() {
+    fn a_handle_that_only_reads_opens_a_database_no_start_has_given_the_table_yet() {
         on_each_database(|location| {
             make_without_table(location);
-            let reading = SqlOptions::default().into_builder().migrate(false).build();
-            let refused = reading.open_sql_registry(location).unwrap_err();
-            assert!(refused.to_string().contains("ai6_records_3"), "{refused}");
-            assert!(!has_table(&raw(location), TABLE), "a reader makes nothing");
-            SqlRegistry::open(location).unwrap();
-            let registry = reading.open_sql_registry(location).unwrap();
+            // Options share the database they opened: another process has its own.
+            let reading = || SqlOptions::default().into_builder().migrate(false).build();
+            let first = reading();
+            assert_eq!(first.schema_move(location).unwrap(), None);
+            let registry = first.open_sql_registry(location).unwrap();
             assert!(registry.station_stops().unwrap().is_empty());
+            assert_eq!(registry.station_stop("station-a").unwrap(), None);
+            assert!(!has_table(&raw(location), TABLE), "a reader makes nothing");
+            SqlRegistry::open(location)
+                .unwrap()
+                .stop_station("station-a", MINUTE, "why", "alice")
+                .unwrap();
+            let registry = reading().open_sql_registry(location).unwrap();
+            assert_eq!(registry.station_stops().unwrap().len(), 1);
         });
     }
 }

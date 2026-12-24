@@ -129,8 +129,8 @@ pub(super) fn make_version_3(location: &str) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
             tx.batch("DROP TABLE ai6_rec_station_stops")?;
-            tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_3'")?;
-            tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_3'")?;
+            tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_stops'")?;
+            tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_stops'")?;
             tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_2'")?;
             tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_2'")?;
             for statement in OLD_TABLES.iter().chain(OLD_TABLES_4) {
@@ -922,6 +922,36 @@ fn a_move_is_given_time_a_station_s_statements_are_not() {
     assert!(moving.statement_timeout > Settings::default().statement_timeout);
     assert!(moving.lock_timeout > station.lock_timeout);
     assert!(moving.idle_in_transaction_timeout > station.idle_in_transaction_timeout);
+}
+
+#[cfg(feature = "postgres")]
+#[test]
+fn a_start_waits_for_a_process_that_is_opening_the_database() {
+    let Some(store) = crate::directorates::registry::suite::PostgresStore::new() else {
+        eprintln!("skipped a PostgreSQL test");
+        return;
+    };
+    let location = store.location();
+    SqlRegistry::open(&location).unwrap();
+    // Half a second for a statement.
+    let options = SqlOptions::for_lease(Duration::from_secs(2));
+    std::thread::scope(|scope| {
+        let starting = raw(&location)
+            .write(|tx| {
+                // What coqui-db holds while it looks at the tables of a schema.
+                tx.execute(
+                    "SELECT pg_advisory_xact_lock(hashtext('coqui_db_schema'), \
+                     hashtext(current_schema()))",
+                    &[],
+                )?;
+                let starting = scope.spawn(|| options.open_sql_registry(&location).map(drop));
+                std::thread::sleep(Duration::from_secs(3));
+                assert!(!starting.is_finished(), "it waits");
+                Ok::<_, coqui_db::Error>(starting)
+            })
+            .unwrap();
+        starting.join().unwrap().expect("it starts then");
+    });
 }
 
 /// A way to the PostgreSQL server at `location` over a link that holds each packet up for `delay`,

@@ -470,6 +470,12 @@ pub(crate) struct Database {
     /// The tables the move to this build's kept, of those it can keep: what is removed for good
     /// goes from them too. Read once: only a move, before any handle, makes or renames one.
     keeps: Vec<&'static str>,
+    /// Whether the table of the Stations stopped on purpose is there: only a handle that reads can
+    /// find a database of this schema without it.
+    stops: bool,
+    /// When each Station last checked in through this handle, by the database's clock: one that did
+    /// lately was not silent, so nothing need be read to know it.
+    checked_in: std::sync::Mutex<std::collections::BTreeMap<String, f64>>,
     /// The last answer of [`ready`](Self::ready) and when it was given.
     answered: std::sync::Mutex<Option<(std::time::Instant, Result<(), NotReady>)>>,
 }
@@ -520,48 +526,45 @@ impl Database {
         let builder = builder_of(&location, options);
         let schema = schema_at(dialect, SCHEMA_VERSION)?;
         let mut database = Self {
-            kept: Kept::Plain(if reading {
-                builder(options.settings()).open()?
+            kept: if reading {
+                Kept::Plain(builder(options.settings()).open()?)
             } else {
                 moves::run(dialect, options.settings(), &builder, options.anywhere)?;
-                builder(options.settings()).schema(schema.clone()).open()?
-            }),
+                let open = || builder(options.settings()).schema(schema.clone()).open();
+                Kept::Records(match dialect {
+                    coqui_db::Dialect::Postgres => moves::store_after_others(open)?,
+                    _ => moves::store_over(open()?)?,
+                })
+            },
             schema,
             reading,
             stored: SCHEMA_VERSION,
             keeps: Vec::new(),
+            stops: true,
+            checked_in: std::sync::Mutex::default(),
             answered: std::sync::Mutex::new(None),
         };
         if reading {
             database.stored = database.stored_version()?;
+            let postgres = database.is_postgres();
+            database.stops =
+                database.read(|tx| moves::holds(tx, postgres, super::stops::TABLE_NAME))?;
         }
         if database.stored == SCHEMA_VERSION {
-            database = database.with_records(|| {
+            if reading {
                 // A store over a handle that writes nothing only checks what is there.
                 let mut settings = options.settings();
                 settings.read_only = true;
-                builder(settings).open()
-            })?;
+                let inner = builder(settings).open()?;
+                database.kept = Kept::Records(if database.stops {
+                    moves::store_over(inner)?
+                } else {
+                    moves::store_without_stops(inner)?
+                });
+            }
             database.keeps = moves::kept(&database)?;
         }
         Ok(database)
-    }
-
-    /// This handle with the record tables over it, made where they are missing. A reading handle
-    /// is replaced by what `read_only` opens, over which they are only checked.
-    fn with_records(
-        self,
-        read_only: impl FnOnce() -> coqui_db::Result<coqui_db::Database>,
-    ) -> io::Result<Self> {
-        let inner = match self.kept {
-            Kept::Plain(_) if self.reading => read_only()?,
-            Kept::Plain(inner) => inner,
-            Kept::Records(_) => return Ok(self),
-        };
-        Ok(Self {
-            kept: Kept::Records(moves::store_over(inner)?),
-            ..self
-        })
     }
 
     /// The database at `location_text`, of the schema of this build, for the move back of its
@@ -596,8 +599,32 @@ impl Database {
             reading: false,
             stored: SCHEMA_VERSION,
             keeps: Vec::new(),
+            stops: true,
+            checked_in: std::sync::Mutex::default(),
             answered: std::sync::Mutex::new(None),
         })
+    }
+
+    /// When `station` last checked in through this handle, on the database's clock.
+    pub(super) fn checked_in(&self, station: &str) -> Option<f64> {
+        self.checked_in
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(station)
+            .copied()
+    }
+
+    /// Notes that `station` checked in through this handle at `now`.
+    pub(super) fn note_check_in(&self, station: &str, now: f64) {
+        self.checked_in
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(station.to_owned(), now);
+    }
+
+    /// Whether the table of the Stations stopped on purpose is there to be read.
+    pub(super) fn has_stops(&self) -> bool {
+        self.stops
     }
 
     pub(super) fn inner(&self) -> &coqui_db::Database {

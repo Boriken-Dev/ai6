@@ -3102,6 +3102,7 @@ impl StationStore for FileRegistry {
             .root
             .join("stations")
             .join(format!("{}.json", registry_station_component(station)));
+        self.remove_stop(station)?;
         match fs::remove_file(path) {
             Ok(()) => Ok(true),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),

@@ -180,13 +180,17 @@ impl FileRegistry {
             now,
             self.current_limits().stations.gone_dark_after.0,
         ) {
-            match fs::remove_file(self.stop_path(station)) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
+            self.remove_stop(station)?;
         }
         Ok(())
+    }
+
+    /// Removes the mark of `station`, in force or not. The caller holds the lock.
+    pub(super) fn remove_stop(&self, station: &str) -> io::Result<()> {
+        match fs::remove_file(self.stop_path(station)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
     }
 }
 
@@ -299,13 +303,21 @@ mod tests {
         assert_eq!(registry.resume_station("station-a").unwrap(), None);
         assert_eq!(registry.station_stop("station-a").unwrap(), None);
         assert!(registry.station_stop("station-b").unwrap().is_some());
+        // A Station that is forgotten takes its mark along.
+        registry.forget_station("station-b").unwrap();
+        assert_eq!(registry.station_stop("station-b").unwrap(), None);
     }
 
     fn a_stop_is_bounded_and_needs_a_reason_and_a_name(store: &dyn Store) {
         let registry = store.handle();
         let longest = registry.limits().stations.stop_longest.0;
         let past = registry
-            .stop_station("station-a", longest + Duration::from_secs(1), "why", "alice")
+            .stop_station(
+                "station-a",
+                longest + Duration::from_secs(1),
+                "why",
+                "alice",
+            )
             .unwrap_err();
         assert_eq!(past.kind(), io::ErrorKind::InvalidInput);
         assert!(past.to_string().contains("stop_longest"), "{past}");

@@ -26,7 +26,7 @@ use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
 use super::{
-    approvals, audit, charges, final_reports, logbook, records_1, records_2, records_3, runs,
+    approvals, audit, charges, final_reports, logbook, records_1, records_2, records_stops, runs,
 };
 
 /// The last schema version whose families were all text.
@@ -55,6 +55,9 @@ const LOOK: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5_000 
 /// How often a move says how far it is. Each row is a round trip or two, so a process far from
 /// the database moves few.
 const PROGRESS: Duration = Duration::from_secs(20);
+
+/// How long a start waits for other processes that open the database.
+const OTHERS: Duration = Duration::from_secs(600);
 
 /// One family that moved.
 pub(super) struct Family {
@@ -282,14 +285,62 @@ pub(super) fn run(
 
 /// The tables of records of every version over `database`, made where they are missing.
 pub(super) fn store_over(database: coqui_db::Database) -> io::Result<Store> {
-    let mut store = Store::with_database(database, &records_1()?)?;
-    store.attach(&records_2()?)?;
-    store.attach(&records_3()?)?;
+    let mut store = store_without_stops(database)?;
+    store.attach(&records_stops()?)?;
     Ok(store)
 }
 
+/// [`store_over`] for a handle that only reads a database no start of this build has opened yet:
+/// the table of the Stations stopped on purpose came without a schema version of its own.
+pub(super) fn store_without_stops(database: coqui_db::Database) -> io::Result<Store> {
+    let mut store = Store::with_database(database, &records_1()?)?;
+    store.attach(&records_2()?)?;
+    Ok(store)
+}
+
+/// As [`store_over`] over what `open` opens, waiting for other processes that open the database.
+pub(super) fn store_after_others(
+    open: impl Fn() -> coqui_db::Result<coqui_db::Database>,
+) -> io::Result<Store> {
+    let first = records_1()?;
+    let mut store = after_others(OTHERS, || Store::with_database(open()?, &first))?;
+    for schema in [records_2()?, records_stops()?] {
+        after_others(OTHERS, || store.attach(&schema))?;
+    }
+    Ok(store)
+}
+
+/// Runs `step` of an open, again while a wait in it runs out, for as long as `patience`. A process
+/// that opens a PostgreSQL database holds a lock while it looks at the tables of one version,
+/// which is minutes for one far from it, and a statement's own limit is seconds.
+fn after_others<T>(
+    patience: Duration,
+    mut step: impl FnMut() -> coqui_db::Result<T>,
+) -> io::Result<T> {
+    let started = Instant::now();
+    let mut said = false;
+    loop {
+        match step() {
+            Err(error)
+                if error.kind() == coqui_db::ErrorKind::TimedOut
+                    && started.elapsed() < patience =>
+            {
+                if !said {
+                    tracing::warn!(
+                        "the database did not answer in time, as while another process opens it: \
+                         trying again for up to {} minutes",
+                        patience.as_secs() / 60
+                    );
+                }
+                said = true;
+            }
+            done => return Ok(done?),
+        }
+    }
+}
+
 /// Whether the database holds a table of this name.
-fn holds(tx: &mut Tx<'_>, postgres: bool, table: &str) -> io::Result<bool> {
+pub(super) fn holds(tx: &mut Tx<'_>, postgres: bool, table: &str) -> io::Result<bool> {
     let sql = if postgres {
         "SELECT 1 FROM pg_catalog.pg_tables \
          WHERE schemaname = current_schema() AND tablename::text = $1"

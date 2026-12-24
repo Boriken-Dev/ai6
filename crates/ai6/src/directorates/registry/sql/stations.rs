@@ -56,7 +56,7 @@ impl SqlRegistry {
 impl StationStore for SqlRegistry {
     fn check_in(&self, station: &str, check_in: crate::wire::CheckIn) -> io::Result<()> {
         validate_station_id(station)?;
-        self.write(|tx, revision| {
+        let now = self.write(|tx, revision| -> io::Result<f64> {
             let now = tx.now()?;
             self.end_stop_on_check_in(tx, station, now)?;
             let record = String::from_utf8(check_in_record(
@@ -72,8 +72,10 @@ impl StationStore for SqlRegistry {
                  revision = excluded.revision",
                 &[station.into(), record.into(), revision.into()],
             )?;
-            Ok(())
-        })
+            Ok(now)
+        })?;
+        self.db.note_check_in(station, now);
+        Ok(())
     }
 
     fn stations(&self, within: Duration) -> io::Result<Vec<StationRecord>> {
@@ -118,6 +120,7 @@ impl StationStore for SqlRegistry {
     fn forget_station(&self, station: &str) -> io::Result<bool> {
         validate_station_id(station)?;
         self.write(|tx, _| {
+            self.forget_stop(tx, station)?;
             Ok(tx.execute(
                 "DELETE FROM ai6_stations WHERE station = $1",
                 &[station.into()],
