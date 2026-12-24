@@ -776,6 +776,23 @@ fn coverage_now(state: &DaemonState, headquarters: bool) -> Vec<ChargeCoverage> 
     found
 }
 
+/// The charges of `found` that nobody keeps and that did not stand so in `before`: the state is reported at
+/// every check-in, and the log is told of a change only.
+pub(super) fn new_gaps<'a>(
+    before: &[ChargeCoverage],
+    found: &'a [ChargeCoverage],
+) -> Vec<&'a ChargeCoverage> {
+    found
+        .iter()
+        .filter(|cover| {
+            matches!(
+                cover.state,
+                CoverageState::Missing | CoverageState::Unstartable
+            ) && !before.contains(cover)
+        })
+        .collect()
+}
+
 /// The charges of the roster this Station may be asked to keep: every record but the `station:*`
 /// template, and for its own scope the template when it has no record of its own.
 fn charges_here(state: &DaemonState) -> Vec<Charge> {
@@ -812,17 +829,12 @@ pub(super) async fn tend(state: &DaemonState, headquarters: bool, check_in: bool
             post(state, charge).await;
         }
         let found = coverage_now(state, headquarters);
-        for cover in &found {
-            if matches!(
-                cover.state,
-                CoverageState::Missing | CoverageState::Unstartable
-            ) {
-                tracing::warn!(
-                    "charge {:?} is not kept on this Station: {}",
-                    cover.scope,
-                    cover.why
-                );
-            }
+        for cover in new_gaps(&state.charges.coverage(), &found) {
+            tracing::warn!(
+                "charge {:?} is not kept on this Station: {} (said again only if this changes)",
+                cover.scope,
+                cover.why
+            );
         }
         if let Ok(mut held) = state.charges.coverage.lock() {
             *held = found;

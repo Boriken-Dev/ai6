@@ -131,6 +131,8 @@ struct LazySource {
     sealing_dir: Option<PathBuf>,
     skew: f64,
     held: Mutex<Option<RegistrySource>>,
+    /// Why the trust roots could not be opened, as last said: every read opens them again.
+    unopened: Mutex<Option<String>>,
 }
 
 /// The vault a node signs and checks with: this Station's sealing key and trust roots in `dir`,
@@ -176,9 +178,20 @@ impl LazySource {
             let wanted = self.sealing_dir.is_some();
             let trust = match &self.sealing_dir {
                 Some(dir) => match open_node_vault(dir, &registry, &station) {
-                    Ok(vault) => Some(NodeTrust::of_vault(vault)),
+                    Ok(vault) => {
+                        self.unopened
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .take();
+                        Some(NodeTrust::of_vault(vault))
+                    }
                     Err(error) => {
-                        tracing::warn!(%error, "the node has no trust roots to check the Registry's documents against, so it believes none");
+                        let why = Some(error.to_string());
+                        let mut said = self.unopened.lock().unwrap_or_else(PoisonError::into_inner);
+                        if *said != why {
+                            tracing::warn!(%error, "the node has no trust roots to check the Registry's documents against, so it believes none; this is said again only if the reason changes");
+                            *said = why;
+                        }
                         None
                     }
                 },
@@ -315,6 +328,7 @@ pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError> {
             sealing_dir: config.sealing_dir.clone(),
             skew: config.limits.clock_skew.0.as_secs_f64(),
             held: Mutex::new(None),
+            unopened: Mutex::new(None),
         }),
         _ => Arc::new(NoRegistry),
     };

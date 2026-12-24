@@ -1272,10 +1272,10 @@ pub(super) fn review_ended(state: &DaemonState, lease: &Lease, mission: &Mission
         .ok()
         .and_then(|missions| missions.operation(mission.mission_id.as_str()))
         .map(|manifest| manifest.working_directory);
-    if let Some(directory) = directory {
-        if let Ok(state_dir) = state.station.state_dir() {
-            remove_review_area(&state_dir, Path::new(&directory));
-        }
+    if let Some(directory) = directory
+        && let Ok(state_dir) = state.station.state_dir()
+    {
+        remove_review_area(&state_dir, Path::new(&directory));
     }
     let Some(review) = genuine_review(state, mission, lease.key()) else {
         return;

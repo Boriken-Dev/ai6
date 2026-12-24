@@ -1225,6 +1225,13 @@ async fn a_station_without_a_charge_reports_charge_missing_and_claims_no_new_mis
     let cover = state.charges.coverage().remove(0);
     assert_eq!(cover.state, crate::wire::CoverageState::Missing);
     assert!(cover.why.contains("station:*"), "{}", cover.why);
+    // The log is told when a charge comes to stand so, and when that changes; not at each check-in.
+    let stood = state.charges.coverage();
+    assert_eq!(charges::new_gaps(&[], &stood).len(), 1);
+    assert!(charges::new_gaps(&stood, &stood).is_empty());
+    let mut other = cover.clone();
+    other.why = "another reason".to_owned();
+    assert_eq!(charges::new_gaps(&stood, &[other]).len(), 1);
 
     // The queued Mission waits, and the Headquarters places nothing more on this Station.
     crate::station::server::schedule_queued_once(&state).await;
