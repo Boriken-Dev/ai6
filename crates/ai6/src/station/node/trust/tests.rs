@@ -1375,3 +1375,34 @@ fn the_nodes_real_trust_setup_believes_its_pinned_root_and_a_revocation() {
         snapshot.refused
     );
 }
+
+#[test]
+fn a_reason_the_node_s_record_is_not_published_is_said_once_not_every_refresh() {
+    use super::Publication;
+    let world = World::new();
+    let state = tempfile::tempdir().unwrap();
+    let trust = world.trust_of(state.path(), world.source());
+    let fails = |why: &str| Err(io::Error::other(why.to_owned()));
+    assert!(matches!(
+        trust.publication(fails("no certificate")),
+        Publication::Said(_)
+    ));
+    // The same reason every 30 seconds is the state of the Station, not news.
+    for _ in 0..3 {
+        assert!(matches!(
+            trust.publication(fails("no certificate")),
+            Publication::Quiet
+        ));
+    }
+    // Another reason is said, and a publication after a failure that was said is said too.
+    assert!(matches!(
+        trust.publication(fails("the Registry is dark")),
+        Publication::Said(_)
+    ));
+    assert!(matches!(trust.publication(Ok(())), Publication::Back));
+    assert!(matches!(trust.publication(Ok(())), Publication::Quiet));
+    assert!(matches!(
+        trust.publication(fails("no certificate")),
+        Publication::Said(_)
+    ));
+}
