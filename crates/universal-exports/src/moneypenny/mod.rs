@@ -883,6 +883,10 @@ impl Assistant {
                 .owned(id, &person.id)
                 .map(|conversation| conversation.runner.clone())
         });
+        let hidden = match requested.and_then(|id| self.snapshot_entries(id, &person.id)) {
+            Some(entries) => unreadable_sources(gateway, person, &entries).await,
+            None => Default::default(),
+        };
         let held_link = match &held {
             Some(held) => own_agent::link_status(gateway, held, &person.id).await,
             None => None,
@@ -900,6 +904,7 @@ impl Assistant {
                             held_link,
                             &self.config().views,
                             &self.config().gateway,
+                            &hidden,
                         ),
                         conversation.events.subscribe(),
                         is_own,
@@ -1003,7 +1008,7 @@ impl Assistant {
             conversation.record_meta();
         }
         let is_own = matches!(conversation.runner, store::Runner::OwnAgent { .. });
-        let shown = ready(&conversation, link, &cfg.views, limits);
+        let shown = ready(&conversation, link, &cfg.views, limits, &Default::default());
         let events = conversation.events.subscribe();
         desk.store.conversations.insert(id.clone(), conversation);
         drop(desk);
@@ -2821,6 +2826,52 @@ fn expire_proposals(conversation: &mut Conversation, limits: &AssistantGatewayLi
     }
 }
 
+/// What a read of a source the person may no longer read is shown as: neither its name nor its
+/// scope, only that it was read.
+pub(crate) const SOURCE_HIDDEN: &str = "a source you may no longer read";
+
+/// The Operations that the sources of `entries` name and `person` may not read now.
+pub(crate) async fn unreadable_sources(
+    gateway: &Gateway,
+    person: &crate::Person,
+    entries: &[Entry],
+) -> std::collections::BTreeSet<String> {
+    let named: std::collections::BTreeSet<&str> = entries
+        .iter()
+        .filter_map(|entry| match &entry.data {
+            Some(EntryData::Source(source)) => source.scope.get("operation_id").map(String::as_str),
+            _ => None,
+        })
+        .collect();
+    let mut hidden = std::collections::BTreeSet::new();
+    for operation in named {
+        if !pages::reads_operation(gateway, person, operation).await {
+            hidden.insert(operation.to_owned());
+        }
+    }
+    hidden
+}
+
+/// Takes the name, scope and reason out of each source read that named an Operation in `hidden`.
+pub(crate) fn hide_sources(entries: &mut [Entry], hidden: &std::collections::BTreeSet<String>) {
+    if hidden.is_empty() {
+        return;
+    }
+    for entry in entries {
+        if let Some(EntryData::Source(source)) = &mut entry.data
+            && source
+                .scope
+                .get("operation_id")
+                .is_some_and(|operation| hidden.contains(operation))
+        {
+            SOURCE_HIDDEN.clone_into(&mut source.source);
+            source.scope.clear();
+            source.reason = None;
+            SOURCE_HIDDEN.clone_into(&mut entry.text);
+        }
+    }
+}
+
 /// What the app is shown when it opens a conversation.
 ///
 /// Only the newest entries that fit `[assistant.gateway] ready_entries` and `ready_bytes` are
@@ -2831,6 +2882,7 @@ fn ready(
     link: Option<store::LinkStatus>,
     limits: &views::ViewLimits,
     gateway: &AssistantGatewayLimits,
+    hidden: &std::collections::BTreeSet<String>,
 ) -> Event {
     let mut shown = Vec::new();
     let mut bytes = 0;
@@ -2847,6 +2899,7 @@ fn ready(
         shown.push(entry.clone());
     }
     shown.reverse();
+    hide_sources(&mut shown, hidden);
     Event::Ready {
         conversation: conversation.id.clone(),
         earlier: conversation.entries.len() - shown.len(),

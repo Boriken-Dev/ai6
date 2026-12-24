@@ -7352,3 +7352,107 @@ async fn each_read_is_an_entry_that_says_whether_it_answered() {
     assert!(reads[1]["data"].get("reason").is_none());
     assert!(reads[1]["at"].as_f64().unwrap() > 0.0);
 }
+
+/// What a `ready` frame says were read: the source, whether it answered and its scope.
+fn ready_sources(ready: &Value) -> Vec<(String, bool, Value)> {
+    ready["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|entry| entry["role"] == "tools" && entry["data"]["source"].is_string())
+        .map(|entry| {
+            (
+                entry["data"]["source"].as_str().unwrap().to_owned(),
+                entry["data"]["ok"].as_bool().unwrap(),
+                entry["data"]["scope"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_sources_of_an_answer_are_the_same_after_a_restart_and_on_another_device() {
+    let mut served = served(AssistantConfig::default()).await;
+    let (mut app, ready) = open(&served, &served.viewer).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    say(&mut app, "Who changed the roster?", None).await;
+    let job = take(&served, "hq").await;
+    call_tool(
+        &served,
+        &job.mcp_token,
+        "audit",
+        json!({"operation_id": "G"}),
+    )
+    .await;
+    call_tool(
+        &served,
+        &job.mcp_token,
+        "missions",
+        json!({"operation_id": "G"}),
+    )
+    .await;
+    receive_until(&mut app, |frame| {
+        frame["type"] == "entry" && frame["entry"]["data"]["source"] == "missions"
+    })
+    .await;
+    served.assistant.flush_log().await;
+    let expected = vec![
+        ("audit".to_owned(), false, json!({"operation_id": "G"})),
+        ("missions".to_owned(), true, json!({"operation_id": "G"})),
+    ];
+
+    let (_other_device, other) = reopen(&served, &served.viewer, &conversation).await;
+    assert_eq!(ready_sources(&other), expected, "{other}");
+
+    drop(app);
+    served.restart().await;
+    let (_after, restarted) = reopen(&served, &served.viewer, &conversation).await;
+    assert_eq!(ready_sources(&restarted), expected, "{restarted}");
+    assert!(
+        !ready_entries(&restarted)
+            .iter()
+            .any(|(_, text)| text == log::SOURCES_NOT_KEPT),
+        "{restarted}"
+    );
+}
+
+#[tokio::test]
+async fn a_source_of_an_operation_the_person_can_no_longer_read_loses_its_name() {
+    let mut served = served(AssistantConfig::default()).await;
+    let (mut app, ready) = open(&served, &served.viewer).await;
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+    say(&mut app, "What is running?", None).await;
+    let job = take(&served, "hq").await;
+    call_tool(
+        &served,
+        &job.mcp_token,
+        "missions",
+        json!({"operation_id": "G"}),
+    )
+    .await;
+    receive_until(&mut app, |frame| {
+        frame["type"] == "entry" && frame["entry"]["data"]["source"] == "missions"
+    })
+    .await;
+    served.assistant.flush_log().await;
+    served
+        .denied
+        .lock()
+        .unwrap()
+        .push("mission.read".to_owned());
+
+    // Held in memory, and rebuilt after a restart: neither names what is no longer readable.
+    let (_held, held) = reopen(&served, &served.viewer, &conversation).await;
+    drop(app);
+    served.restart().await;
+    let (_rebuilt, rebuilt) = reopen(&served, &served.viewer, &conversation).await;
+    for frame in [held, rebuilt] {
+        assert_eq!(
+            ready_sources(&frame),
+            vec![(SOURCE_HIDDEN.to_owned(), true, json!(null))],
+            "{frame}"
+        );
+        let text = frame.to_string();
+        assert!(!text.contains("\"missions\""), "{text}");
+    }
+}

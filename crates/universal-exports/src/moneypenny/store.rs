@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt;
 use std::time::{Duration, Instant};
 
+pub(crate) use ai6::wire::assistant_events::SourceEntry;
 use ai6::wire::assistant_events::{
     ConversationMeta, NavigationEntry, NoticeEntry, PageEntry, PermissionCard, PersonEntry,
     ProposalCard, ViewEntry,
@@ -101,23 +102,6 @@ pub(crate) struct Entry {
     pub(crate) data: Option<EntryData>,
 }
 
-/// One read of a source by one of her read tools, which the app counts as "Sources checked"
-/// when it succeeded and lists as a gap when it did not. The entry's `at` is when it was read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SourceEntry {
-    /// The read tool: what was read.
-    pub(crate) source: String,
-    /// The identifiers the call named (`operation_id`, `station_id`, ...); none reads every
-    /// Operation the person may read.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub(crate) scope: BTreeMap<String, String>,
-    /// Whether the read answered. A refused or failed one reached nothing.
-    pub(crate) ok: bool,
-    /// Why a read did not answer, cut short.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) reason: Option<String>,
-}
-
 /// The data of a visible entry. The enclosing role is its wire tag.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -148,7 +132,7 @@ impl EntryData {
 impl Role {
     fn log_event(self, data: Option<&EntryData>) -> AssistantLogEvent {
         match data {
-            Some(EntryData::Source(_)) => AssistantLogEvent::Tools,
+            Some(EntryData::Source(data)) => AssistantLogEvent::Source(Some(data.clone())),
             Some(EntryData::Person(data)) => AssistantLogEvent::Person(Some(data.clone())),
             Some(EntryData::Notice(data)) => AssistantLogEvent::Notice(Some(data.clone())),
             Some(EntryData::Proposal(card)) => AssistantLogEvent::Proposal(Some(card.clone())),
@@ -589,8 +573,7 @@ impl Conversation {
     /// Adds an entry, keeping the newest that fit `bounds`, and tells the app.
     pub(crate) fn push(&mut self, entry: Entry, bounds: Bounds) {
         self.updated_at = entry.at;
-        // A read of a source is the tool call and result already logged.
-        if self.log.is_some() && !matches!(entry.data, Some(EntryData::Source(_))) {
+        if self.log.is_some() {
             // The person's own words, and what the gateway says of itself, ran on no turn.
             let harness = self.reporting.is_some()
                 || !matches!(entry.role, Role::Person | Role::Error | Role::Notice);

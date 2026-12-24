@@ -434,6 +434,9 @@ pub(crate) async fn conversation_transcript(
         rebuilt.entries.into_iter().collect()
     };
 
+    let mut entries = entries;
+    let hidden = crate::moneypenny::unreadable_sources(&gateway, &person, &entries).await;
+    crate::moneypenny::hide_sources(&mut entries, &hidden);
     let markdown = format_transcript_markdown(&id, &entries);
     let safe_id: String = id
         .chars()

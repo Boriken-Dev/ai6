@@ -77,6 +77,23 @@ pub struct ToolResult {
     pub ms: u64,
 }
 
+/// One read of a source by one of her read tools, which the app counts as "Sources checked"
+/// when it succeeded and lists as a gap when it did not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
+pub struct SourceEntry {
+    /// The read tool: what was read.
+    pub source: String,
+    /// The identifiers the call named (`operation_id`, `station_id`, ...); none reads every
+    /// Operation the person may read.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scope: BTreeMap<String, String>,
+    /// Whether the read answered. A refused or failed one reached nothing.
+    pub ok: bool,
+    /// Why a read did not answer, cut short.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
 /// The recorded reference to an image a person sent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
 pub struct KeptImage {

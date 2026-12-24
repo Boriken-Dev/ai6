@@ -144,7 +144,19 @@ pub(crate) fn rebuild(
         first.at,
         buffer,
     );
-    for row in rows {
+    let unkept = first_unkept_read(rows);
+    for (index, row) in rows.iter().enumerate() {
+        if unkept == Some(index) {
+            conversation.push(
+                Entry {
+                    role: Role::Notice,
+                    text: SOURCES_NOT_KEPT.to_owned(),
+                    at: row.at,
+                    data: None,
+                },
+                bounds,
+            );
+        }
         if let Some(turn) = &row.turn {
             if turn.station.is_some() {
                 conversation.station.clone_from(&turn.station);
@@ -201,6 +213,7 @@ pub(crate) fn rebuild(
                 (Role::Navigation, card.clone().map(EntryData::Navigation))
             }
             LogData::Page(card) => (Role::Page, card.clone().map(EntryData::Page)),
+            LogData::Source(data) => (Role::Tools, data.clone().map(EntryData::Source)),
             _ => continue,
         };
         // The log keeps each piece of an answer as it arrived; the app shows one entry, as it
@@ -246,6 +259,34 @@ pub(crate) fn rebuild(
         }
     }
     Some(conversation)
+}
+
+/// What a conversation says where a read of hers left no source in the log.
+pub(crate) const SOURCES_NOT_KEPT: &str =
+    "The sources of the answers before this were not kept, so none is listed for them.";
+
+/// The row of the first read tool call that no source row answers: a conversation from before
+/// sources were kept, or the call a gateway lost.
+fn first_unkept_read(rows: &[AssistantLogEntry]) -> Option<usize> {
+    let mut asked: Option<usize> = None;
+    for (index, row) in rows.iter().enumerate() {
+        match &row.event {
+            LogData::ToolCall(_)
+                if !super::NOT_A_SOURCE.contains(&row.text.as_str())
+                    && super::tools::read_tools()
+                        .iter()
+                        .any(|tool| tool.name == row.text) =>
+            {
+                if asked.is_some() {
+                    return asked;
+                }
+                asked = Some(index);
+            }
+            LogData::Source(_) => asked = None,
+            _ => {}
+        }
+    }
+    asked
 }
 
 fn apply_status(conversation: &mut Conversation, role: Role, shown: EntryData) {
@@ -517,5 +558,65 @@ mod tests {
             .map(crate::moneypenny::store::entry_bytes)
             .sum();
         assert_eq!(conversation.bytes, bytes);
+    }
+
+    #[test]
+    fn a_read_is_a_source_when_the_log_is_read_back_and_an_older_one_says_it_was_not_kept() {
+        let source = |name: &str, at| {
+            row(
+                LogData::Source(Some(ai6::wire::assistant_events::SourceEntry {
+                    source: name.to_owned(),
+                    scope: [("operation_id".to_owned(), "G".to_owned())].into(),
+                    ok: true,
+                    reason: None,
+                })),
+                name,
+                at,
+            )
+        };
+        let bounds = Bounds {
+            entries: usize::MAX,
+            bytes: usize::MAX,
+        };
+        let shown = |rows: &[AssistantLogEntry]| {
+            rebuild(rows, "token", bounds, 8)
+                .unwrap()
+                .entries
+                .iter()
+                .map(|entry| (entry.role, entry.data.clone(), entry.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        // From before sources were kept: the call is logged and nothing answers it.
+        let old = vec![
+            row(LogData::Person(None), "Hello", 1.0),
+            row(LogData::ToolCall(None), "missions", 2.0),
+            row(LogData::Moneypenny, "Done.", 3.0),
+            row(LogData::ToolCall(None), "field_guide", 3.5),
+            row(LogData::ToolCall(None), "board", 4.0),
+        ];
+        let notices: Vec<_> = shown(&old)
+            .into_iter()
+            .filter(|(role, ..)| *role == Role::Notice)
+            .collect();
+        assert_eq!(notices.len(), 1, "once, however many reads");
+        assert_eq!(notices[0].2, SOURCES_NOT_KEPT);
+        // Kept: each call has its source, and no notice.
+        let kept = vec![
+            row(LogData::Person(None), "Hello", 1.0),
+            row(LogData::ToolCall(None), "missions", 2.0),
+            source("missions", 2.1),
+            row(LogData::ToolCall(None), "field_guide", 2.2),
+            row(LogData::Moneypenny, "Done.", 3.0),
+        ];
+        let rebuilt = shown(&kept);
+        assert!(rebuilt.iter().all(|(role, ..)| *role != Role::Notice));
+        let sources: Vec<_> = rebuilt
+            .iter()
+            .filter_map(|(_, data, _)| match data {
+                Some(EntryData::Source(source)) => Some(source.source.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sources, ["missions"]);
     }
 }

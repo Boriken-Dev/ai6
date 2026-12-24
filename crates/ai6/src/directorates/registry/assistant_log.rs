@@ -24,7 +24,7 @@ use crate::wire::{
     OpaqueJson,
     assistant_events::{
         ConversationMeta, NavigationEntry, NoticeEntry, PageEntry, PermissionCard, PersonEntry,
-        ProposalCard, ToolCall, ToolResult, ViewEntry,
+        ProposalCard, SourceEntry, ToolCall, ToolResult, ViewEntry,
     },
 };
 
@@ -131,6 +131,7 @@ assistant_events! {
     View(ViewEntry) = "view",
     Navigation(NavigationEntry) = "navigation",
     Page(PageEntry) = "page",
+    Source(SourceEntry) = "source",
     ProposalStatus(Box<ProposalCard>) = "proposal_status",
     PermissionStatus(PermissionCard) = "permission_status",
     Meta(ConversationMeta) = "meta",
