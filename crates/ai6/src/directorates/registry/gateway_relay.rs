@@ -1197,11 +1197,11 @@ mod tests {
         });
         let mut seen: Vec<u64> = Vec::new();
         let mut cursor = 0;
-        let mut idle = 0;
-        while (seen.len() as u64) < BATCHES * PER && idle < 20_000 {
+        // A count of empty looks would run out before a writer slowed by a busy disk.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while (seen.len() as u64) < BATCHES * PER && std::time::Instant::now() < until {
             let rows = reader.frames_since(&["s"], cursor, 7).unwrap();
             if rows.is_empty() {
-                idle += 1;
                 std::thread::yield_now();
                 continue;
             }
