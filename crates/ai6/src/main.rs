@@ -3073,8 +3073,16 @@ fn host_node_in_process(
         }
     };
     let registry = Arc::clone(&opened.registry);
+    // The Station's own identity, made here when this is its first start: the node has no Registry
+    // to read its grants from without one, and the Station takes the same one as it starts.
+    let station = located
+        .value
+        .station
+        .id
+        .clone()
+        .unwrap_or_else(|| ai6::station::server::daemon_station_id(&opened.state_dir));
     let config = node_run_config(
-        &station_in(located, &opened.state_dir),
+        &station,
         &opened.state_dir,
         Some(opened.identity_dir.clone()),
         located.path.clone(),
