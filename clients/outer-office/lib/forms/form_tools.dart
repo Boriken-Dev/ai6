@@ -430,16 +430,22 @@ String showValue(Object? value) => switch (value) {
 ///
 /// A setting held as nothing (no value, empty text, an empty list or table) is the same as a
 /// setting not held, so a form that writes a group out empty is not a change.
+///
+/// `secret` is asked by the steps down to a setting (the keys, not a spelling of them), because a
+/// dotted path cannot tell a map's entry from a member, nor a key that holds a dot: the form does,
+/// and the caller reads the field from it.
 List<RecordChange> diffRecords(
   Map<String, Object?> before,
   Map<String, Object?> after, {
   String path = '',
-  bool Function(String path)? secret,
+  List<String> steps = const [],
+  bool Function(List<String> steps)? secret,
 }) {
   final changes = <RecordChange>[];
   final keys = <String>{...before.keys, ...after.keys}.toList()..sort();
   for (final key in keys) {
     final at = path.isEmpty ? key : '$path.$key';
+    final down = [...steps, key];
     final old = before[key];
     final next = after[key];
     if (old is Map && next is Map) {
@@ -448,13 +454,14 @@ List<RecordChange> diffRecords(
           old.cast<String, Object?>(),
           next.cast<String, Object?>(),
           path: at,
+          steps: down,
           secret: secret,
         ),
       );
     } else if (isBlank(old) && isBlank(next)) {
       continue;
     } else {
-      final hidden = secret?.call(at) ?? false;
+      final hidden = secret?.call(down) ?? false;
       Object? shown(Object? value) => hidden ? hiddenValue : value;
       if (isBlank(old)) {
         changes.add(RecordChange(at, ChangeKind.added, null, shown(next)));

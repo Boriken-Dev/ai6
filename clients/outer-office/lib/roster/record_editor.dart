@@ -597,18 +597,36 @@ class _RecordEditorState extends State<_RecordEditor> {
     return issues.isEmpty ? definition : null;
   }
 
-  /// Whether the setting a change names (dotted down through groups, a position after a dot) is a
-  /// secret by the form, a provider's settings included.
-  bool _isSecret(String path) {
+  /// Whether the setting the keys `steps` lead to is a secret by the form, a provider's settings
+  /// included. Each step is written as the form writes it: a member of a group `a.b`, a position
+  /// in a list `a[0]`, an entry of a map `a[b]`; the schema says which one a step is, and the
+  /// form does where the schema does not (a provider's settings are parts of the form).
+  bool _isSecret(List<String> steps) {
     final model = _model;
     if (model == null) return false;
-    var at = '';
-    for (final step in path.split('.')) {
-      at = RegExp(r'^\d+$').hasMatch(step)
-          ? entryPath(at, int.parse(step))
-          : memberPath(at, step);
+    var path = '';
+    FieldSchema? at = model.schema;
+    for (final step in steps) {
+      final String next;
+      if (at?.member(step) != null) {
+        next = memberPath(path, step);
+      } else if (at?.items != null &&
+          RegExp(r'^(0|[1-9]\d*)$').hasMatch(step)) {
+        next = entryPath(path, int.parse(step));
+      } else if (at?.values != null) {
+        next = keyedPath(path, step);
+      } else {
+        final known = [
+          memberPath(path, step),
+          keyedPath(path, step),
+        ].where((candidate) => model.field(candidate) != null);
+        if (known.isEmpty) return false;
+        next = known.first;
+      }
+      path = next;
+      at = model.field(path);
     }
-    return model.field(at)?.sensitive ?? false;
+    return at?.sensitive ?? false;
   }
 
   List<RecordChange> _changes() {

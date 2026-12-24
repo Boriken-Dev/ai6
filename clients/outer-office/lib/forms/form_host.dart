@@ -19,6 +19,7 @@ export 'package:guatiao_flutter/guatiao_flutter.dart'
         FormPartUnknown,
         PartFor,
         entryPath,
+        keyedPath,
         memberPath;
 
 /// [IntakeFormView] in the app's own theme, on a transparent Material for the fields to draw on.
@@ -92,9 +93,11 @@ List<String> heldPaths(FieldSchema at, Object? value, [String path = '']) {
   final found = <String>[];
   if (value is Map) {
     for (final MapEntry(:key, value: inner) in value.entries) {
-      final member = at.member(key as String) ?? at.values;
+      final named = at.member(key as String);
+      final member = named ?? at.values;
       if (member == null) continue;
-      final here = memberPath(path, key);
+      // As the form writes it: a member of a group `a.b`, an entry of a map `a[b]`.
+      final here = named != null ? memberPath(path, key) : keyedPath(path, key);
       if (member.sensitive && inner == OoFormModel.redacted) {
         found.add(here);
       } else {
