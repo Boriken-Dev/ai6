@@ -1,15 +1,13 @@
-// ignore_for_file: implementation_imports
-import 'package:caney/shell.dart' show SectionRail;
-import 'package:caney/src/shell/frame_phone_bar.dart' show PhoneBar;
+import 'package:caney/shell.dart' show SectionRail, ShellFrame;
 import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
-    show EditableText, Navigator, RichText, SelectableText, Tooltip;
+    show EditableText, Navigator, RichText, SelectableText, Semantics, Tooltip;
 import 'package:outer_office/shell/oo_link.dart' show OoLink;
 import 'package:outer_office/theme/oo_backdrop.dart';
 
 final _menu = find.byTooltip('Open navigation menu');
-final _bar = find.byType(PhoneBar);
+final _bar = find.byKey(ShellFrame.phoneBarKey);
 
 /// The narrow window's way to the rail: the menu button, or a phone's **More**.
 Finder get _opener => _bar.evaluate().isEmpty
@@ -124,4 +122,27 @@ void expectForgotten(WidgetTester tester, String secret) {
 
   final root = tester.binding.renderViews.first.owner!.semanticsOwner!;
   expect(told(root.rootSemanticsNode!), isFalse, reason: 'a screen reader');
+}
+
+/// Asserts that the phone's bar entry [label] is selected, or not, as a screen reader hears it.
+/// The test holds a semantics handle.
+void expectBarEntry(
+  WidgetTester tester,
+  String label, {
+  required bool selected,
+}) {
+  final entry = find.descendant(
+    of: _bar,
+    matching: find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          (widget.properties.label?.startsWith(label) ?? false),
+    ),
+  );
+  expect(entry, findsOneWidget, reason: label);
+  expect(
+    tester.getSemantics(entry),
+    isSemantics(isSelected: selected),
+    reason: label,
+  );
 }

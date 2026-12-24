@@ -1,6 +1,4 @@
-// ignore_for_file: implementation_imports
-import 'package:caney/shell.dart' show SectionRail;
-import 'package:caney/src/shell/frame_phone_bar.dart' show PhoneBar;
+import 'package:caney/shell.dart' show SectionRail, ShellFrame;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -10,6 +8,7 @@ import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/shell/top_bar.dart';
 
+import 'shell_navigation.dart' show expectBarEntry;
 import 'shell_test.dart' show demoAt;
 
 const wide = Size(1400, 900);
@@ -171,8 +170,9 @@ void main() {
     testWidgets('a phone has a bottom bar and More opens the rest', (
       tester,
     ) async {
+      final semantics = tester.ensureSemantics();
       await demoAt(tester, phone);
-      final bar = find.byType(PhoneBar);
+      final bar = find.byKey(ShellFrame.phoneBarKey);
       for (final label in ['Overview', 'Missions', 'Runs', 'Charges', 'More']) {
         expect(
           find.descendant(of: bar, matching: find.text(label)),
@@ -204,17 +204,14 @@ void main() {
       await tester.tap(audit);
       await tester.pumpAndSettle();
       expect(find.byType(SectionRail), findsNothing);
-      expect(
-        tester.widget<PhoneBar>(bar).moreSelected,
-        isTrue,
-        reason: 'a page behind More selects More',
-      );
+      expectBarEntry(tester, 'More', selected: true);
       await tester.tap(
         find.descendant(of: bar, matching: find.text('Missions')),
       );
       await tester.pumpAndSettle();
-      expect(tester.widget<PhoneBar>(bar).selected, 'missions');
-      expect(tester.widget<PhoneBar>(bar).moreSelected, isFalse);
+      expectBarEntry(tester, 'Missions', selected: true);
+      expectBarEntry(tester, 'More', selected: false);
+      semantics.dispose();
     });
   });
 
@@ -230,11 +227,10 @@ void main() {
     }
 
     testWidgets('on a phone in the bar', (tester) async {
+      final semantics = tester.ensureSemantics();
       await demoOpenAt(tester, phone, '/runs');
-      expect(
-        tester.widget<PhoneBar>(find.byType(PhoneBar)).selected,
-        OoPage.runs.id,
-      );
+      expectBarEntry(tester, 'Runs', selected: true);
+      semantics.dispose();
     });
 
     testWidgets('in the drawer at a tablet width', (tester) async {

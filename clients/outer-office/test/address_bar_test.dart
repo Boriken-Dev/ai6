@@ -1,4 +1,4 @@
-import 'package:caney/src/windows/page_address.dart'
+import 'package:caney/testing.dart'
     show PageAddress, addressRouteInformationProvider;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

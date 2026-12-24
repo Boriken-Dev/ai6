@@ -1,6 +1,4 @@
-// ignore_for_file: implementation_imports
-import 'package:caney/shell.dart' show SectionRail;
-import 'package:caney/src/shell/frame_phone_bar.dart' show PhoneBar;
+import 'package:caney/shell.dart' show SectionRail, ShellFrame;
 
 import 'dart:async';
 import 'dart:convert';
@@ -117,7 +115,10 @@ void main() {
     expect(lefts, hasLength(1));
 
     await tester.tap(
-      find.descendant(of: find.byType(PhoneBar), matching: find.text('More')),
+      find.descendant(
+        of: find.byKey(ShellFrame.phoneBarKey),
+        matching: find.text('More'),
+      ),
     );
     await tester.pumpAndSettle();
     // The sheet holds what the bar does not: 22 pages less its 4.
@@ -128,7 +129,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SectionRail), findsNothing);
     await tester.tap(
-      find.descendant(of: find.byType(PhoneBar), matching: find.text('Runs')),
+      find.descendant(
+        of: find.byKey(ShellFrame.phoneBarKey),
+        matching: find.text('Runs'),
+      ),
     );
     await tester.pumpAndSettle();
     expect(find.byType(DataTable), findsNothing);
