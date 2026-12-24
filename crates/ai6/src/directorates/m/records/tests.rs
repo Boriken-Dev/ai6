@@ -1195,3 +1195,48 @@ fn a_write_of_frames_rows_outside_its_bounds_is_refused_and_a_stored_one_still_r
         assert_eq!(stored.relay.frames_rows, rows);
     }
 }
+
+/// Every field that offers one word beside another choice, in the forms the gateway serves.
+fn lifted_bounds(schema: &Value) -> Vec<(String, Value)> {
+    let mut found = Vec::new();
+    writable(String::new(), schema, &mut found);
+    found
+        .into_iter()
+        .filter(|(_, field)| null_reads::lifted_word(&from_serde(*field).unwrap()).is_some())
+        .map(|(path, field)| (path, field.clone()))
+        .collect()
+}
+
+#[test]
+fn every_lifted_bound_of_every_form_says_what_a_null_there_reads_as() {
+    let forms = ConfigRecord::ALL
+        .into_iter()
+        .filter_map(|record| record.form().unwrap())
+        .chain(
+            [
+                EditorForm::AgentRole,
+                EditorForm::AccessRole,
+                EditorForm::AccessRule,
+                EditorForm::Account,
+                EditorForm::AccountGroups,
+            ]
+            .into_iter()
+            .map(|editor| editor.form().unwrap()),
+        );
+    let (mut total, mut lifting, mut unanswered) = (0, 0, Vec::new());
+    for form in forms {
+        for (path, field) in lifted_bounds(&schema_json(&form)) {
+            total += 1;
+            let read = from_serde(&field).unwrap();
+            let word = null_reads::lifted_word(&read).unwrap();
+            match field.get(null_reads::NULL_READS).and_then(Value::as_str) {
+                Some(answer) if answer == word => lifting += 1,
+                Some(answer) if answer == null_reads::AS_DEFAULT => {}
+                _ => unanswered.push(path),
+            }
+        }
+    }
+    println!("lifted bounds: {total}, null reads as the word at {lifting}");
+    assert!(total > 100, "{total}");
+    assert_eq!(unanswered, Vec::<String>::new());
+}

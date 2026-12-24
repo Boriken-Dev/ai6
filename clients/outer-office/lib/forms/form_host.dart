@@ -120,8 +120,9 @@ List<String> heldPaths(FieldSchema at, Object? value, [String path = '']) {
 }
 
 /// The schema keyword the gateway writes at a field that offers one word beside another choice,
-/// naming the word a `null` stored there reads as. Any other `null` is a key not given: the form
-/// shows it as not set, with the default, and a save leaves it as it was.
+/// naming the word a `null` stored there reads as, or saying `default` when it is a key not given.
+/// The form shows a `null` that is not the word as not set, with the default, and a save leaves it
+/// as it was.
 const nullReadsAs = 'x-null-reads-as';
 
 /// `value` with each name a field takes as one or a list drawn as the list, and a `null` that

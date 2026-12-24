@@ -901,7 +901,8 @@
               "format": "bytes",
               "title": "Size of a post",
               "description": "Bytes of one posted comment.",
-              "default": 8192
+              "default": 8192,
+              "x-null-reads-as": "none"
             },
             "posts_per_hour": {
               "anyOf": [
@@ -921,7 +922,8 @@
               ],
               "title": "Posts an hour, per Mission",
               "description": "Agent and person posts per hour per Mission (the bucket's refill).",
-              "default": 6
+              "default": 6,
+              "x-null-reads-as": "none"
             },
             "post_burst": {
               "anyOf": [
@@ -941,7 +943,8 @@
               ],
               "title": "Burst of posts",
               "description": "Posts a Mission may make in a burst.",
-              "default": 3
+              "default": 3,
+              "x-null-reads-as": "none"
             },
             "posts_per_mission": {
               "anyOf": [
@@ -961,7 +964,8 @@
               ],
               "title": "Posts per Mission",
               "description": "Posts one Mission may make in all.",
-              "default": 40
+              "default": 40,
+              "x-null-reads-as": "none"
             },
             "operation_posts_per_hour": {
               "anyOf": [
@@ -981,7 +985,8 @@
               ],
               "title": "Posts an hour, per Operation",
               "description": "Agent and person posts per hour for the whole Operation.",
-              "default": 60
+              "default": 60,
+              "x-null-reads-as": "none"
             },
             "tracker_posts_per_hour": {
               "anyOf": [
@@ -1001,7 +1006,8 @@
               ],
               "title": "Writes an hour, per tracker",
               "description": "Writes per hour to one tracker instance, every kind counted.",
-              "default": 300
+              "default": 300,
+              "x-null-reads-as": "none"
             },
             "status_interval_secs": {
               "type": "integer",
@@ -1099,7 +1105,8 @@
               ],
               "title": "Issues per Mission",
               "description": "Issues one Mission may create, those waiting for a person included.",
-              "default": 10
+              "default": 10,
+              "x-null-reads-as": "none"
             },
             "max_created_per_day": {
               "anyOf": [
@@ -1119,7 +1126,8 @@
               ],
               "title": "Issues a day, per Operation",
               "description": "Issues an Operation's Agents may create per day.",
-              "default": 50
+              "default": 50,
+              "x-null-reads-as": "none"
             },
             "max_split_depth": {
               "anyOf": [
@@ -1139,7 +1147,8 @@
               ],
               "title": "Depth of a split",
               "description": "How deep a split may go (a child of a child is depth 2).",
-              "default": 2
+              "default": 2,
+              "x-null-reads-as": "none"
             },
             "max_split_children": {
               "anyOf": [
@@ -1159,7 +1168,8 @@
               ],
               "title": "Children of a split",
               "description": "Children one split may ask for.",
-              "default": 10
+              "default": 10,
+              "x-null-reads-as": "none"
             },
             "duplicate_window_secs": {
               "type": "integer",
@@ -1772,7 +1782,8 @@
               ],
               "title": "Most Missions one pass removes",
               "description": "Missions one pass removes from this Operation, oldest first; `none` removes every one that is due.",
-              "default": 100
+              "default": 100,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -3870,7 +3881,8 @@
               ],
               "title": "Operations with Cables in one job",
               "description": "Operations one job grants Cable actions in.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "message_bytes": {
               "anyOf": [
@@ -3891,7 +3903,8 @@
               "format": "bytes",
               "title": "Longest message",
               "description": "Bytes of one job's message; Universal Exports refuses a person's longer message.",
-              "default": 32768
+              "default": 32768,
+              "x-null-reads-as": "none"
             },
             "context_bytes": {
               "anyOf": [
@@ -3912,7 +3925,8 @@
               "format": "bytes",
               "title": "Standing context and recap",
               "description": "Bytes of a job's standing context and recap together; a recap stays under half.",
-              "default": 32768
+              "default": 32768,
+              "x-null-reads-as": "none"
             },
             "event_bytes": {
               "anyOf": [
@@ -3933,7 +3947,8 @@
               "format": "bytes",
               "title": "Longest reported event",
               "description": "Bytes of one reported event's text; longer text is cut.",
-              "default": 65536
+              "default": 65536,
+              "x-null-reads-as": "none"
             },
             "events": {
               "anyOf": [
@@ -3953,7 +3968,8 @@
               ],
               "title": "Events in one report",
               "description": "Events in one report.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "change_bytes": {
               "anyOf": [
@@ -3974,7 +3990,8 @@
               "format": "bytes",
               "title": "File content in one commit",
               "description": "Bytes of file content in one commit.",
-              "default": 65536
+              "default": 65536,
+              "x-null-reads-as": "none"
             },
             "change_files": {
               "anyOf": [
@@ -3994,7 +4011,8 @@
               ],
               "title": "Files in one commit",
               "description": "Files in one commit.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "commit_message_bytes": {
               "anyOf": [
@@ -4015,7 +4033,8 @@
               "format": "bytes",
               "title": "Longest commit message",
               "description": "Bytes of one commit's message.",
-              "default": 4096
+              "default": 4096,
+              "x-null-reads-as": "none"
             },
             "shared_bases": {
               "anyOf": [
@@ -4035,7 +4054,8 @@
               ],
               "title": "Shared change bases",
               "description": "Shared-change bases one event carries, and Universal Exports keeps for one conversation until their calls arrive.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "skills": {
               "anyOf": [
@@ -4055,7 +4075,8 @@
               ],
               "title": "Skills in one job",
               "description": "Skills one job gives her.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "personal_walk": {
               "anyOf": [
@@ -4075,7 +4096,8 @@
               ],
               "title": "Files looked at per turn",
               "description": "Files of her personal folder looked at to name what a turn changed.",
-              "default": 10000
+              "default": 10000,
+              "x-null-reads-as": "none"
             },
             "page_file_bytes": {
               "anyOf": [
@@ -4096,7 +4118,8 @@
               "format": "bytes",
               "title": "Largest file read for a page",
               "description": "Bytes of one file the Station reads to publish a page.",
-              "default": 8388608
+              "default": 8388608,
+              "x-null-reads-as": "none"
             },
             "page_files": {
               "anyOf": [
@@ -4116,7 +4139,8 @@
               ],
               "title": "Files read for a page",
               "description": "Files the Station reads to publish one page.",
-              "default": 200
+              "default": 200,
+              "x-null-reads-as": "none"
             },
             "page_bytes": {
               "anyOf": [
@@ -4137,7 +4161,8 @@
               "format": "bytes",
               "title": "All the files read for a page",
               "description": "Bytes over all the files of one page the Station reads.",
-              "default": 16777216
+              "default": 16777216,
+              "x-null-reads-as": "none"
             },
             "images": {
               "anyOf": [
@@ -4157,7 +4182,8 @@
               ],
               "title": "Images in one message",
               "description": "Images one message carries.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "image_bytes": {
               "anyOf": [
@@ -4178,7 +4204,8 @@
               "format": "bytes",
               "title": "Largest image in a message",
               "description": "Bytes of one image a message carries.",
-              "default": 5242880
+              "default": 5242880,
+              "x-null-reads-as": "none"
             },
             "turn_cost_micro_usd": {
               "anyOf": [
@@ -4198,7 +4225,8 @@
               ],
               "title": "Spend in one turn (millionths of a dollar)",
               "description": "Millionths of a dollar one turn of hers may spend, retries included; past it the turn is stopped and she says so. Default: no bound.",
-              "default": "none"
+              "default": "none",
+              "x-null-reads-as": "default"
             },
             "conversation_cost_micro_usd": {
               "anyOf": [
@@ -4218,7 +4246,8 @@
               ],
               "title": "Spend in one conversation (millionths of a dollar)",
               "description": "Millionths of a dollar one conversation may spend in all; past it a message is refused with the reason. Default: no bound.",
-              "default": "none"
+              "default": "none",
+              "x-null-reads-as": "default"
             }
           },
           "additionalProperties": false,
@@ -4270,7 +4299,8 @@
               "format": "seconds",
               "title": "Close an idle harness after",
               "description": "Seconds a harness waits for the next message, or writes nothing while answering, before it is closed; `\"none\"` keeps it.",
-              "default": 600.0
+              "default": 600.0,
+              "x-null-reads-as": "none"
             },
             "live": {
               "anyOf": [
@@ -4290,7 +4320,8 @@
               ],
               "title": "Harnesses on one Station",
               "description": "Harnesses a Station runs or starts at once; past it a message is refused and another Station is asked.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "token_margin": {
               "type": "number",
@@ -4327,7 +4358,8 @@
               "format": "bytes",
               "title": "Largest job",
               "description": "Bytes of one job as Universal Exports sends it.",
-              "default": 262144
+              "default": 262144,
+              "x-null-reads-as": "none"
             },
             "call_margin": {
               "type": "number",
@@ -4363,7 +4395,8 @@
               ],
               "title": "Reports waiting to be sent",
               "description": "Ordinary reports (her text, her tool calls) waiting to be sent; past it the newest are dropped.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "report_attempts": {
               "type": "integer",
@@ -4399,7 +4432,8 @@
               ],
               "title": "Conversations remembered for a resume",
               "description": "Conversations whose Run the desk remembers for a resume.",
-              "default": 1024
+              "default": 1024,
+              "x-null-reads-as": "none"
             },
             "close_wait": {
               "type": "number",
@@ -4460,7 +4494,8 @@
               "format": "bytes",
               "title": "Largest clone",
               "description": "Bytes a clone of one of her repositories may hold on disk, then it is given up and removed.",
-              "default": 536870912
+              "default": 536870912,
+              "x-null-reads-as": "none"
             },
             "save_bytes": {
               "anyOf": [
@@ -4481,7 +4516,8 @@
               "format": "bytes",
               "title": "Largest save of her work",
               "description": "Bytes one save of her work in her personal folder may commit; past it nothing is saved and she is told.",
-              "default": 16777216
+              "default": 16777216,
+              "x-null-reads-as": "none"
             },
             "held_cables": {
               "anyOf": [
@@ -4501,7 +4537,8 @@
               ],
               "title": "Cables held per conversation",
               "description": "Cables one conversation holds for the person's confirmation; past it a send is refused, and nothing the person has not seen to is dropped to make room.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "held_cable_ttl": {
               "anyOf": [
@@ -4523,7 +4560,8 @@
               "format": "seconds",
               "title": "A held Cable waits",
               "description": "Seconds a Cable held for the person's confirmation waits before it is dropped.",
-              "default": 3600.0
+              "default": 3600.0,
+              "x-null-reads-as": "none"
             },
             "page_upload_timeout": {
               "type": "number",
@@ -4584,7 +4622,8 @@
               ],
               "title": "Conversations per person",
               "description": "Conversations kept for one person; the oldest goes first.",
-              "default": 20
+              "default": 20,
+              "x-null-reads-as": "none"
             },
             "conversations": {
               "anyOf": [
@@ -4604,7 +4643,8 @@
               ],
               "title": "Conversations in all",
               "description": "Conversations kept in all.",
-              "default": 2000
+              "default": 2000,
+              "x-null-reads-as": "none"
             },
             "conversation_age": {
               "anyOf": [
@@ -4626,7 +4666,8 @@
               "format": "seconds",
               "title": "Keep an untouched conversation for",
               "description": "Seconds a conversation is kept untouched.",
-              "default": 604800.0
+              "default": 604800.0,
+              "x-null-reads-as": "none"
             },
             "conversation_entries": {
               "anyOf": [
@@ -4646,7 +4687,8 @@
               ],
               "title": "Entries per conversation",
               "description": "Entries kept per conversation.",
-              "default": 500
+              "default": 500,
+              "x-null-reads-as": "none"
             },
             "conversation_bytes": {
               "anyOf": [
@@ -4667,7 +4709,8 @@
               "format": "bytes",
               "title": "Entries kept per conversation, in size",
               "description": "Bytes of entries kept per conversation; the oldest go first.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "person_bytes": {
               "anyOf": [
@@ -4688,7 +4731,8 @@
               "format": "bytes",
               "title": "Entries kept per person, in size",
               "description": "Bytes of entries kept per person; a person's views go first.",
-              "default": 4194304
+              "default": 4194304,
+              "x-null-reads-as": "none"
             },
             "live_per_person": {
               "anyOf": [
@@ -4708,7 +4752,8 @@
               ],
               "title": "Live conversations per person",
               "description": "One person's conversations with a harness running or an answer pending; the least recently used idle harness is closed to make room.",
-              "default": 2
+              "default": 2,
+              "x-null-reads-as": "none"
             },
             "tool_calls_per_minute": {
               "anyOf": [
@@ -4728,7 +4773,8 @@
               ],
               "title": "Tool calls a minute",
               "description": "Tool calls one conversation makes in a minute.",
-              "default": 120
+              "default": 120,
+              "x-null-reads-as": "none"
             },
             "token_ttl": {
               "type": "number",
@@ -4788,7 +4834,8 @@
               ],
               "title": "Proposals waiting per conversation",
               "description": "Proposals waiting for the person in one conversation.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "apply_records": {
               "anyOf": [
@@ -4808,7 +4855,8 @@
               ],
               "title": "Records in one proposed apply",
               "description": "Records one proposal to apply several roster records at once may hold.",
-              "default": 20
+              "default": 20,
+              "x-null-reads-as": "none"
             },
             "message_bytes": {
               "anyOf": [
@@ -4829,7 +4877,8 @@
               "format": "bytes",
               "title": "Longest message a person writes",
               "description": "Bytes of one message the person writes.",
-              "default": 16384
+              "default": 16384,
+              "x-null-reads-as": "none"
             },
             "memory_context_bytes": {
               "anyOf": [
@@ -4850,7 +4899,8 @@
               "format": "bytes",
               "title": "Memory summaries in her context",
               "description": "Bytes of her memory's summaries in a new harness's context; the job's context bound applies as well, and she can search for what does not fit.",
-              "default": 8192
+              "default": 8192,
+              "x-null-reads-as": "none"
             },
             "change_message_chars": {
               "anyOf": [
@@ -4870,7 +4920,8 @@
               ],
               "title": "Longest shared change message",
               "description": "Characters of the one-line message of a shared change she proposes.",
-              "default": 200
+              "default": 200,
+              "x-null-reads-as": "none"
             },
             "recap_bytes": {
               "anyOf": [
@@ -4891,7 +4942,8 @@
               "format": "bytes",
               "title": "Longest recap",
               "description": "Bytes of the recap a conversation's new harness starts with.",
-              "default": 8192
+              "default": 8192,
+              "x-null-reads-as": "none"
             },
             "ready_entries": {
               "anyOf": [
@@ -4911,7 +4963,8 @@
               ],
               "title": "Entries sent when a conversation opens",
               "description": "Entries the app is sent when it opens a conversation.",
-              "default": 100
+              "default": 100,
+              "x-null-reads-as": "none"
             },
             "ready_bytes": {
               "anyOf": [
@@ -4932,7 +4985,8 @@
               "format": "bytes",
               "title": "Size of the entries sent then",
               "description": "Bytes of entries the app is sent when it opens a conversation.",
-              "default": 524288
+              "default": 524288,
+              "x-null-reads-as": "none"
             },
             "socket_message_bytes": {
               "anyOf": [
@@ -4953,7 +5007,8 @@
               "format": "bytes",
               "title": "Longest message on the app's socket",
               "description": "Bytes of one message on the app's socket.",
-              "default": 65536
+              "default": 65536,
+              "x-null-reads-as": "none"
             },
             "hello_timeout": {
               "type": "number",
@@ -5014,7 +5069,8 @@
               "format": "bytes",
               "title": "Largest route answer to her tools",
               "description": "Bytes of an AI6 route's answer to one of her tools.",
-              "default": 4194304
+              "default": 4194304,
+              "x-null-reads-as": "none"
             },
             "result_chars": {
               "anyOf": [
@@ -5034,7 +5090,8 @@
               ],
               "title": "Longest tool answer she is given",
               "description": "Characters of one tool's answer she is given; longer is cut.",
-              "default": 200000
+              "default": 200000,
+              "x-null-reads-as": "none"
             },
             "author_chars": {
               "anyOf": [
@@ -5054,7 +5111,8 @@
               ],
               "title": "Longest name and email on her commits",
               "description": "Characters of a person's name and email on her commits.",
-              "default": 200
+              "default": 200,
+              "x-null-reads-as": "none"
             },
             "audit_target_bytes": {
               "anyOf": [
@@ -5075,7 +5133,8 @@
               "format": "bytes",
               "title": "Longest audit record target",
               "description": "Bytes of an audit record's target.",
-              "default": 512
+              "default": 512,
+              "x-null-reads-as": "none"
             },
             "proposal_reads": {
               "anyOf": [
@@ -5095,7 +5154,8 @@
               ],
               "title": "Reads a proposal lists",
               "description": "Read tool calls of one turn a proposal lists as what she had read.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "log_age": {
               "anyOf": [
@@ -5117,7 +5177,8 @@
               "format": "seconds",
               "title": "Keep her conversation log for",
               "description": "Seconds an entry of her conversation log is kept; `none` keeps every entry.",
-              "default": 7776000.0
+              "default": 7776000.0,
+              "x-null-reads-as": "none"
             },
             "log_bytes": {
               "anyOf": [
@@ -5138,7 +5199,8 @@
               "format": "bytes",
               "title": "Her conversation log, in size",
               "description": "Bytes of her conversation log kept, every conversation's together; the oldest entries go first, and `none` keeps every entry.",
-              "default": 1073741824
+              "default": 1073741824,
+              "x-null-reads-as": "none"
             },
             "log_prune_every": {
               "type": "number",
@@ -5168,7 +5230,8 @@
               "format": "seconds",
               "title": "Wait for her conversation log at a stop for",
               "description": "Seconds a stopping gateway waits for her conversation log to keep what is still queued; `none` waits for all of it.",
-              "default": 10.0
+              "default": 10.0,
+              "x-null-reads-as": "none"
             },
             "source_comments": {
               "anyOf": [
@@ -5188,7 +5251,8 @@
               ],
               "title": "Comments read of a tracker item",
               "description": "Comments of a tracker item `source_item` reads, the latest.",
-              "default": 10
+              "default": 10,
+              "x-null-reads-as": "none"
             },
             "source_items": {
               "anyOf": [
@@ -5208,7 +5272,8 @@
               ],
               "title": "Tracker items listed",
               "description": "Items `source_items` lists.",
-              "default": 50
+              "default": 50,
+              "x-null-reads-as": "none"
             },
             "source_wait": {
               "type": "number",
@@ -5236,7 +5301,8 @@
               ],
               "title": "Live tracker reads waiting",
               "description": "Live tracker reads waiting for the Headquarters Station at once.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "source_answer_bytes": {
               "anyOf": [
@@ -5257,7 +5323,8 @@
               "format": "bytes",
               "title": "Longest live tracker read answer",
               "description": "Bytes of the Headquarters Station's answer to one live tracker read.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -5331,7 +5398,8 @@
               "format": "bytes",
               "title": "Largest file of a page",
               "description": "Bytes of one file of a page.",
-              "default": 8388608
+              "default": 8388608,
+              "x-null-reads-as": "none"
             },
             "max_page_bytes": {
               "anyOf": [
@@ -5352,7 +5420,8 @@
               "format": "bytes",
               "title": "Largest page",
               "description": "Bytes of one page.",
-              "default": 16777216
+              "default": 16777216,
+              "x-null-reads-as": "none"
             },
             "max_page_files": {
               "anyOf": [
@@ -5372,7 +5441,8 @@
               ],
               "title": "Files in a page",
               "description": "Files of one page.",
-              "default": 200
+              "default": 200,
+              "x-null-reads-as": "none"
             },
             "max_pages": {
               "anyOf": [
@@ -5392,7 +5462,8 @@
               ],
               "title": "Pages per person",
               "description": "Pages one person keeps.",
-              "default": 50
+              "default": 50,
+              "x-null-reads-as": "none"
             },
             "max_person_bytes": {
               "anyOf": [
@@ -5413,7 +5484,8 @@
               "format": "bytes",
               "title": "All of one person's pages",
               "description": "Bytes of all one person's pages.",
-              "default": 67108864
+              "default": 67108864,
+              "x-null-reads-as": "none"
             },
             "max_total_bytes": {
               "anyOf": [
@@ -5434,7 +5506,8 @@
               "format": "bytes",
               "title": "All pages on this gateway",
               "description": "Bytes of all pages on one gateway.",
-              "default": 2147483648
+              "default": 2147483648,
+              "x-null-reads-as": "none"
             },
             "inline_bytes": {
               "anyOf": [
@@ -5455,7 +5528,8 @@
               "format": "bytes",
               "title": "Largest inline page",
               "description": "Bytes of an inline page's content.",
-              "default": 196608
+              "default": 196608,
+              "x-null-reads-as": "none"
             },
             "title_chars": {
               "anyOf": [
@@ -5475,7 +5549,8 @@
               ],
               "title": "Longest page title",
               "description": "Characters of a page's title.",
-              "default": 120
+              "default": 120,
+              "x-null-reads-as": "none"
             },
             "max_feeds": {
               "anyOf": [
@@ -5495,7 +5570,8 @@
               ],
               "title": "Feeds in a dashboard",
               "description": "Feeds one dashboard declares.",
-              "default": 8
+              "default": 8,
+              "x-null-reads-as": "none"
             },
             "feed_reads_per_minute": {
               "anyOf": [
@@ -5515,7 +5591,8 @@
               ],
               "title": "Feed reads a minute, per link",
               "description": "Feed reads one link makes in a minute.",
-              "default": 60
+              "default": 60,
+              "x-null-reads-as": "none"
             },
             "live_refresh": {
               "type": "number",
@@ -5543,7 +5620,8 @@
               ],
               "title": "Uploads held from Stations",
               "description": "Pages Universal Exports keeps staged from Stations at once.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "default_ttl": {
               "type": "number",
@@ -5587,7 +5665,8 @@
               ],
               "title": "Unused hand-offs per person",
               "description": "Hand-offs one person holds unused at once; past it, their oldest ends.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "upload_wait": {
               "type": "number",
@@ -5671,7 +5750,8 @@
               ],
               "title": "Subjects a page is shared with",
               "description": "Subjects one page is shared with.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "public": {
               "type": "boolean",
@@ -5743,7 +5823,8 @@
               ],
               "title": "Links per person",
               "description": "Links to their own agents one person may hold at once; a revoked link frees its place.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "frame_bytes": {
               "anyOf": [
@@ -5764,7 +5845,8 @@
               "format": "bytes",
               "title": "Longest message on a link",
               "description": "Bytes of one message on a link.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "hello_timeout": {
               "type": "number",
@@ -5816,7 +5898,8 @@
               ],
               "title": "Connections not yet linked",
               "description": "Connections held at once, from all addresses, that are not yet a person's link: proving, or presenting a code. It is well above the per-address bound, so one address cannot fill it.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "pending_permissions": {
               "anyOf": [
@@ -5836,7 +5919,8 @@
               ],
               "title": "Permission requests waiting",
               "description": "Permission requests of one conversation's agent that wait for the person at once; the next is refused.",
-              "default": 2
+              "default": 2,
+              "x-null-reads-as": "none"
             },
             "log_rows_per_minute": {
               "anyOf": [
@@ -5856,7 +5940,8 @@
               ],
               "title": "Log rows a minute",
               "description": "Log rows one own-agent conversation writes in a minute; what comes after is shown and not logged until the minute is over.",
-              "default": 120
+              "default": 120,
+              "x-null-reads-as": "none"
             },
             "token_ttl": {
               "type": "number",
@@ -5892,7 +5977,8 @@
               ],
               "title": "Page tokens per conversation",
               "description": "Page tokens one conversation holds at once; the oldest is withdrawn to make room.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "card_input_bytes": {
               "anyOf": [
@@ -5913,7 +5999,8 @@
               "format": "bytes",
               "title": "Longest title and input on a permission request",
               "description": "Bytes of a tool's title and of its input a permission request shows the person; longer text is cut.",
-              "default": 2048
+              "default": 2048,
+              "x-null-reads-as": "none"
             },
             "unlinked_per_address": {
               "anyOf": [
@@ -5933,7 +6020,8 @@
               ],
               "title": "Connections not yet linked, per address",
               "description": "Connections from one address that are not yet a person's link and whose key is unknown: presenting a code. A linked key does not use one.",
-              "default": 2
+              "default": 2,
+              "x-null-reads-as": "none"
             },
             "sockets_per_address": {
               "anyOf": [
@@ -5953,7 +6041,8 @@
               ],
               "title": "Sockets proving a key, per address",
               "description": "Sockets from one address that have not finished proving a key; waiting for the first message costs no thread.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "sockets": {
               "anyOf": [
@@ -5973,7 +6062,8 @@
               ],
               "title": "Sockets proving a key, in all",
               "description": "Sockets from all addresses together that have not finished proving a key; one more is turned away with 429. Each holds a thread once it has sent its first message.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "proof_timeout": {
               "type": "number",
@@ -6009,7 +6099,8 @@
               ],
               "title": "Live links per person",
               "description": "Live connections one person's links may hold in all; a link holds one, and a new one replaces its old.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "refusal_window": {
               "type": "number",
@@ -6037,7 +6128,8 @@
               ],
               "title": "Quiet checks before a link is closed",
               "description": "Quiet intervals (of `idle_ping` seconds each) after which a link that stays silent is closed.",
-              "default": 3
+              "default": 3,
+              "x-null-reads-as": "none"
             },
             "recheck": {
               "type": "number",
@@ -6065,7 +6157,8 @@
               ],
               "title": "Messages queued each way on a link",
               "description": "Messages each way an attached conversation queues; an agent that fills its queue is cut off, a conversation that fills its own waits `send_wait`.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "send_wait": {
               "type": "number",
@@ -6093,7 +6186,8 @@
               ],
               "title": "Tool cards per turn",
               "description": "Tool calls of one turn that get a card; a later call gets none, and the turn says how many were left out.",
-              "default": 1024
+              "default": 1024,
+              "x-null-reads-as": "none"
             },
             "commands": {
               "anyOf": [
@@ -6113,7 +6207,8 @@
               ],
               "title": "Commands kept of an announcement",
               "description": "Slash commands of an agent's announcement that are kept; the event says how many were left out.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -6180,7 +6275,8 @@
               ],
               "title": "Session tokens per person",
               "description": "Session tokens one person holds at once; the oldest is withdrawn to make room.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "tool_calls_per_minute": {
               "anyOf": [
@@ -6200,7 +6296,8 @@
               ],
               "title": "Outside assistant requests a minute per person",
               "description": "Requests one person may make at `/v1/mcp` in a minute when the gateway record omits `[gateway] mcp_requests_per_minute`.",
-              "default": 120
+              "default": 120,
+              "x-null-reads-as": "none"
             },
             "proposals": {
               "anyOf": [
@@ -6220,7 +6317,8 @@
               ],
               "title": "Proposals waiting per person",
               "description": "Proposals from assistants outside AI6 that wait for one person's confirmation at once; past it a proposal tool answers the limit.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "proposal_ttl": {
               "type": "number",
@@ -6352,7 +6450,8 @@
           ],
           "title": "Deepest Operation tree",
           "description": "How many levels the tree of Operations may have, a root being the first. A missing parent or a cycle is refused whatever this says.",
-          "default": 64
+          "default": 64,
+          "x-null-reads-as": "none"
         },
         "max_compartment_rules": {
           "anyOf": [
@@ -6372,7 +6471,8 @@
           ],
           "title": "Largest compartment",
           "description": "How many read-in and cover pairs one compartment may have.",
-          "default": 10000
+          "default": 10000,
+          "x-null-reads-as": "none"
         },
         "reports": {
           "type": "object",
@@ -6640,7 +6740,8 @@
               ],
               "title": "Recipients of one Cable",
               "description": "The most recipients one Cable to the compartment may reach.",
-              "default": 100
+              "default": 100,
+              "x-null-reads-as": "none"
             },
             "rate": {
               "anyOf": [
@@ -6660,7 +6761,8 @@
               ],
               "title": "Cables a second",
               "description": "Cables a second to the compartment, from everyone, across Stations.",
-              "default": 10.0
+              "default": 10.0,
+              "x-null-reads-as": "none"
             },
             "burst": {
               "anyOf": [
@@ -6680,7 +6782,8 @@
               ],
               "title": "Burst of Cables",
               "description": "Cables to the compartment in a burst.",
-              "default": 50
+              "default": 50,
+              "x-null-reads-as": "none"
             },
             "sender_rate": {
               "anyOf": [
@@ -6700,7 +6803,8 @@
               ],
               "title": "Cables a second, per sender",
               "description": "Cables a second from one sender; `none` keeps no per-sender count.",
-              "default": "none"
+              "default": "none",
+              "x-null-reads-as": "default"
             },
             "sender_burst": {
               "anyOf": [
@@ -6720,7 +6824,8 @@
               ],
               "title": "Burst per sender",
               "description": "Cables from one sender in a burst; applies with `sender_rate`.",
-              "default": "none"
+              "default": "none",
+              "x-null-reads-as": "default"
             },
             "max_product_bytes": {
               "anyOf": [
@@ -6741,7 +6846,8 @@
               "format": "bytes",
               "title": "Size of a product text",
               "description": "Bytes of one text an Agent reads from a product; the rest is cut with a marker.",
-              "default": 65536
+              "default": 65536,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -6983,7 +7089,8 @@
           ],
           "title": "Longest standing orders",
           "description": "Characters the standing orders may run to; `none` lifts the bound.",
-          "default": 8000
+          "default": 8000,
+          "x-null-reads-as": "none"
         },
         "triage": {
           "type": [
@@ -7033,7 +7140,8 @@
           "format": "seconds",
           "title": "Woken at least every",
           "description": "Seconds after its last wake that the charge is woken with nothing else to tell it, while its area has open work (a Mission that is not over, a Report not yet assessed, a request waiting); `none` wakes it only on events.",
-          "default": 3600.0
+          "default": 3600.0,
+          "x-null-reads-as": "none"
         },
         "wake_every_idle": {
           "anyOf": [
@@ -7055,7 +7163,8 @@
           "format": "seconds",
           "title": "Woken at least every, when idle",
           "description": "As `wake_every`, while its area has no open work; `none` takes no timer turn then. Events still wake the charge.",
-          "default": "none"
+          "default": "none",
+          "x-null-reads-as": "default"
         },
         "wake_backoff_max": {
           "anyOf": [
@@ -7077,7 +7186,8 @@
           "format": "seconds",
           "title": "Longest wait when nothing changed",
           "description": "Longest seconds between timer wakes while the only open work is the charge's own notices and nothing they are about changed since its last timer turn: each such turn doubles the wait, from `wake_every` up to this. A change in what a notice is about, or any other work, starts again from `wake_every`. `none` keeps the wait at `wake_every`.",
-          "default": 21600.0
+          "default": 21600.0,
+          "x-null-reads-as": "none"
         },
         "wake_restarts_timer": {
           "type": "boolean",
@@ -7105,7 +7215,8 @@
           "format": "seconds",
           "title": "Wake missed after",
           "description": "Seconds past the due time of its next timer wake that a charge may hold its lease with no turn started before its Station reports itself degraded naming it, and M's charge is told (condition `charge-wake-missed`). `none` never flags one. Evidence only: the schedule is not changed.",
-          "default": 600.0
+          "default": 600.0,
+          "x-null-reads-as": "none"
         },
         "max_turns_per_hour": {
           "anyOf": [
@@ -7125,7 +7236,8 @@
           ],
           "title": "Turns an hour",
           "description": "Turns the charge takes in any hour, each wake one turn; past it, events wait for the hour to make room.",
-          "default": 30
+          "default": 30,
+          "x-null-reads-as": "none"
         },
         "triage_turns_per_hour": {
           "anyOf": [
@@ -7145,7 +7257,8 @@
           ],
           "title": "Triage turns an hour",
           "description": "Turns the triage Agent takes in any hour, each wake one turn; past it, events wait for the hour to make room. Counted apart from `max_turns_per_hour`, which only the charge's own Agent's turns count against.",
-          "default": 30
+          "default": 30,
+          "x-null-reads-as": "none"
         },
         "triage_turn_timeout": {
           "anyOf": [
@@ -7167,7 +7280,8 @@
           "format": "seconds",
           "title": "Longest triage turn",
           "description": "Seconds one triage turn may run before the Station interrupts it.",
-          "default": 300.0
+          "default": 300.0,
+          "x-null-reads-as": "none"
         },
         "triage_settles_events": {
           "type": "boolean",
@@ -7193,7 +7307,8 @@
           ],
           "title": "Events one turn is given",
           "description": "Events one turn is given; the rest wait for the next turn.",
-          "default": 50
+          "default": 50,
+          "x-null-reads-as": "none"
         },
         "max_waiting_events": {
           "anyOf": [
@@ -7213,7 +7328,8 @@
           ],
           "title": "Events waiting",
           "description": "Events waiting for a turn; past it the oldest are dropped, and the charge's logbook says how many.",
-          "default": 500
+          "default": 500,
+          "x-null-reads-as": "none"
         },
         "turn_timeout": {
           "anyOf": [
@@ -7235,7 +7351,8 @@
           "format": "seconds",
           "title": "Longest turn",
           "description": "Seconds one turn may run before the Station interrupts it.",
-          "default": 1800.0
+          "default": 1800.0,
+          "x-null-reads-as": "none"
         },
         "lease": {
           "type": "number",
@@ -7266,7 +7383,8 @@
           "format": "seconds",
           "title": "Run stalled after",
           "description": "For a Station's charge: seconds a Run of that Station may make no progress before the charge is told it is stalled and may surrender its claim; `none` leaves it to the Run's own stall judgement.",
-          "default": 600.0
+          "default": 600.0,
+          "x-null-reads-as": "none"
         },
         "poll_frozen_after": {
           "anyOf": [
@@ -7288,7 +7406,8 @@
           "format": "seconds",
           "title": "Source poll frozen after",
           "description": "For M's charge: seconds a Source poll may run, or a Source stay unpolled past its interval, before the charge is told the poll is frozen; `none` never flags one.",
-          "default": 600.0
+          "default": 600.0,
+          "x-null-reads-as": "none"
         },
         "sleeper_unsettled_after": {
           "anyOf": [
@@ -7310,7 +7429,8 @@
           "format": "seconds",
           "title": "Sleeper unsettled after",
           "description": "For M's charge: seconds a Sleeper's approved order may stand with a window that has not fired (its last run still in flight, or the scheduler down), counted from when the Station first saw it so, before the charge is told the standing order stopped firing; `none` never flags one.",
-          "default": 3600.0
+          "default": 3600.0,
+          "x-null-reads-as": "none"
         },
         "stuck_run_lost_after": {
           "anyOf": [
@@ -7332,7 +7452,8 @@
           "format": "seconds",
           "title": "Run lost after",
           "description": "Seconds a Mission may stand `working` (or be claimed) with no Run holding it, because its Run's lease lapsed or ended without settling it, before the charge is told it is stuck; `none` never flags one.",
-          "default": 600.0
+          "default": 600.0,
+          "x-null-reads-as": "none"
         },
         "stuck_verifying_after": {
           "anyOf": [
@@ -7354,7 +7475,8 @@
           "format": "seconds",
           "title": "Verifying stuck after",
           "description": "Seconds a Mission may stand `verifying`, counted from when the Station first saw it so, before the charge is told it is stuck; `none` never flags one.",
-          "default": 600.0
+          "default": 600.0,
+          "x-null-reads-as": "none"
         },
         "stuck_queued_after": {
           "anyOf": [
@@ -7376,7 +7498,8 @@
           "format": "seconds",
           "title": "Queued stuck after",
           "description": "Seconds a Mission may wait in the queue before the charge is told it is stuck; `none` never flags one.",
-          "default": 900.0
+          "default": 900.0,
+          "x-null-reads-as": "none"
         },
         "stuck_blocked_after": {
           "anyOf": [
@@ -7398,7 +7521,8 @@
           "format": "seconds",
           "title": "Blocked or held stuck after",
           "description": "Seconds a Mission may stand `blocked` or `held`, counted from when the Station first saw it (a held Mission, from when its Run ended), before the charge is told it is stuck; `none` never flags one.",
-          "default": 600.0
+          "default": 600.0,
+          "x-null-reads-as": "none"
         },
         "stuck_charge_after": {
           "anyOf": [
@@ -7420,7 +7544,8 @@
           "format": "seconds",
           "title": "Charge stuck after",
           "description": "For M's charge: seconds another charge may stand with its lease lapsed, or its last turn failed, before M is told it is stuck; `none` never flags one.",
-          "default": 600.0
+          "default": 600.0,
+          "x-null-reads-as": "none"
         },
         "approval_unconsumed_wakes": {
           "anyOf": [
@@ -7440,7 +7565,8 @@
           ],
           "title": "Approval unconsumed after wakes",
           "description": "For an Operation's charge: wakes a decided, unused approval of its Missions may stand through, after the wake that offered it, before the charge is told it is unconsumed (condition `approval-unconsumed`); `none` never flags one.",
-          "default": 2
+          "default": 2,
+          "x-null-reads-as": "none"
         },
         "default_on_expiry": {
           "type": "string",
@@ -7476,7 +7602,8 @@
           ],
           "title": "Reports assessed a turn",
           "description": "Open Reports a charge is given to assess in one turn, oldest first; it decides each with `assess_report`, and `no_action` closes a routine one. `none` gives it every open Report.",
-          "default": 10
+          "default": 10,
+          "x-null-reads-as": "none"
         },
         "max_named_per_report": {
           "anyOf": [
@@ -7496,7 +7623,8 @@
           ],
           "title": "Named per Report",
           "description": "Stations, and Missions, of those a Report names, that an event tells the present state of for each Report it lists (a timer's notices to settle, the Reports to assess); the rest are left out. `none` lifts the bound.",
-          "default": 10
+          "default": 10,
+          "x-null-reads-as": "none"
         },
         "failing_after": {
           "anyOf": [
@@ -7516,7 +7644,8 @@
           ],
           "title": "Failed turns before degraded",
           "description": "Turns in a row that end failed, or take no harness, before the Station reports itself degraded naming the charge; an operator's acknowledgement or a turn that ends well starts the count again. `0` flags the first, `none` never flags one.",
-          "default": 3
+          "default": 3,
+          "x-null-reads-as": "none"
         },
         "max_redispatches": {
           "anyOf": [
@@ -7536,7 +7665,8 @@
           ],
           "title": "Redispatches of one Mission",
           "description": "Times the charge may redispatch one Mission for another run, as its own decisions: past it the Mission goes to M's charge, and when M's own count is reached, to a person. A Mission sent back for a claim its report made and the evidence does not bear out does not go round for ever. `none` lifts the bound.",
-          "default": 3
+          "default": 3,
+          "x-null-reads-as": "none"
         },
         "max_text_chars": {
           "anyOf": [
@@ -7556,7 +7686,8 @@
           ],
           "title": "Text one act records",
           "description": "Characters of text one of the charge's acts records in the audit log and on the timeline (a target, a reason); the rest is cut. `none` records it whole.",
-          "default": 500
+          "default": 500,
+          "x-null-reads-as": "none"
         }
       },
       "additionalProperties": false,
@@ -8950,7 +9081,8 @@
           ],
           "title": "Deepest provider configuration",
           "description": "How deeply nested a provider configuration may be.",
-          "default": 64
+          "default": 64,
+          "x-null-reads-as": "none"
         },
         "gateway": {
           "type": "object",
@@ -8973,7 +9105,8 @@
               ],
               "title": "Live Runs",
               "description": "Live Runs.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "board_runs": {
               "anyOf": [
@@ -8993,7 +9126,8 @@
               ],
               "title": "Runs on the Mission board",
               "description": "Runs the Mission board lists from the Registry's records, the most recently updated ones; a Run still live is always listed.",
-              "default": 2000
+              "default": 2000,
+              "x-null-reads-as": "none"
             },
             "clients_per_run": {
               "anyOf": [
@@ -9013,7 +9147,8 @@
               ],
               "title": "Browser connections per Run",
               "description": "Simultaneous browser connections to one Run.",
-              "default": 12
+              "default": 12,
+              "x-null-reads-as": "none"
             },
             "scrollback_events": {
               "anyOf": [
@@ -9033,7 +9168,8 @@
               ],
               "title": "Frames kept for a late client",
               "description": "Value frames kept per Run for a client that joins late.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "frame_bytes": {
               "anyOf": [
@@ -9054,7 +9190,8 @@
               "format": "bytes",
               "title": "Largest frame",
               "description": "Bytes of one WebSocket or ingress frame. A Station is told at registration how much terminal output that leaves room for, and splits longer output to fit.",
-              "default": 262144
+              "default": 262144,
+              "x-null-reads-as": "none"
             },
             "input_frames_per_second": {
               "anyOf": [
@@ -9074,7 +9211,8 @@
               ],
               "title": "Browser input frames a second",
               "description": "Browser input frames accepted per connection per second.",
-              "default": 40
+              "default": 40,
+              "x-null-reads-as": "none"
             },
             "input_queue": {
               "type": "integer",
@@ -9111,7 +9249,8 @@
               "format": "bytes",
               "title": "All the gateway's buffers",
               "description": "Bytes the gateway may hold in buffers across every Run and connection; the configuration is refused when its limits could exceed it.",
-              "default": 536870912
+              "default": 536870912,
+              "x-null-reads-as": "none"
             },
             "client_slots": {
               "anyOf": [
@@ -9131,7 +9270,8 @@
               ],
               "title": "Browser connection slots",
               "description": "Browser connections the gateway keeps slots for; the configuration is refused when its Runs times connections per Run could exceed it.",
-              "default": 100000
+              "default": 100000,
+              "x-null-reads-as": "none"
             },
             "attach_token_ttl": {
               "type": "number",
@@ -9177,7 +9317,8 @@
               "format": "bytes",
               "title": "Longest public origin",
               "description": "Bytes of the public origin.",
-              "default": 2048
+              "default": 2048,
+              "x-null-reads-as": "none"
             },
             "access_token_ttl": {
               "type": "number",
@@ -9207,7 +9348,8 @@
               "format": "seconds",
               "title": "Longest token a request may ask for",
               "description": "The longest lifetime a request for a token may name, in seconds.",
-              "default": 86400.0
+              "default": 86400.0,
+              "x-null-reads-as": "none"
             },
             "session_idle": {
               "anyOf": [
@@ -9229,7 +9371,8 @@
               "format": "seconds",
               "title": "Idle sign-in ends after",
               "description": "Seconds a sign-in may go without a renewal before it ends; each renewal, which an open app makes while its person works, moves the deadline on. A token lasts the shorter of this and `access_token_ttl`. `\"none\"` turns the idle limit off.",
-              "default": 1800.0
+              "default": 1800.0,
+              "x-null-reads-as": "none"
             },
             "session_max": {
               "anyOf": [
@@ -9251,7 +9394,8 @@
               "format": "seconds",
               "title": "Longest renewed sign-in",
               "description": "How long renewing keeps a sign-in going, in seconds from when it was made; the password is not asked again until then. `0` turns renewal off, `\"none\"` (the default) lets it run on while the person keeps working.",
-              "default": "none"
+              "default": "none",
+              "x-null-reads-as": "default"
             },
             "session_cookie": {
               "type": "boolean",
@@ -9294,7 +9438,8 @@
               "format": "bytes",
               "title": "Smallest socket write buffer",
               "description": "Bytes the write buffer of a browser's socket holds at least, whatever `frame_bytes` (it holds twice that when that is more).",
-              "default": 262144
+              "default": 262144,
+              "x-null-reads-as": "none"
             },
             "browser_keys_per_sign_in": {
               "anyOf": [
@@ -9314,7 +9459,8 @@
               ],
               "title": "Browser keys per sign-in",
               "description": "Browser Noise keys one sign-in may pair.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "browser_links": {
               "anyOf": [
@@ -9334,7 +9480,8 @@
               ],
               "title": "Proven browser links at once",
               "description": "Browser links served at once that have proven a paired key.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "browser_unproven_links": {
               "anyOf": [
@@ -9354,7 +9501,8 @@
               ],
               "title": "Unproven browser links at once",
               "description": "Browser links held at once that have not yet proven a paired key. They never take a place from a proven link, so strangers cannot starve a signed-in browser.",
-              "default": 8
+              "default": 8,
+              "x-null-reads-as": "none"
             },
             "browser_unproven_per_address": {
               "anyOf": [
@@ -9374,7 +9522,8 @@
               ],
               "title": "Unproven browser links per address",
               "description": "Unproven browser links one client address may hold at once. Behind a front proxy the address is the one `client_address_header` names.",
-              "default": 2
+              "default": 2,
+              "x-null-reads-as": "none"
             },
             "browser_links_per_sign_in": {
               "anyOf": [
@@ -9394,7 +9543,8 @@
               ],
               "title": "Browser links per sign-in",
               "description": "Proven browser links one sign-in may hold at once.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "browser_proof_wait": {
               "type": "number",
@@ -9422,7 +9572,8 @@
               ],
               "title": "Streams per browser link",
               "description": "Streams one browser link can open at once.",
-              "default": 8
+              "default": 8,
+              "x-null-reads-as": "none"
             },
             "station_links": {
               "anyOf": [
@@ -9442,7 +9593,8 @@
               ],
               "title": "Proven Station links at once",
               "description": "Station links served at once that have proved the key their Station enrolled. A Station holds one: a new link of the same Station takes the place of its old one.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "station_unproven_links": {
               "anyOf": [
@@ -9462,7 +9614,8 @@
               ],
               "title": "Unproven Station links at once",
               "description": "Station links held at once that have not yet proved a key. They never take a place from a proven link.",
-              "default": 8
+              "default": 8,
+              "x-null-reads-as": "none"
             },
             "station_proof_wait": {
               "type": "number",
@@ -9562,7 +9715,8 @@
               ],
               "title": "Repairs of Station hosts waiting at once",
               "description": "Requests for a Station's host that wait for an answer at once through one gateway; a request past it is refused with a wait.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "theater_grant": {
               "type": "array",
@@ -9689,7 +9843,8 @@
               ],
               "title": "Controls held",
               "description": "Controls held for status reads and replays; past it the oldest closed one goes, or the control is refused.",
-              "default": 1024
+              "default": 1024,
+              "x-null-reads-as": "none"
             },
             "pending_per_station": {
               "anyOf": [
@@ -9709,7 +9864,8 @@
               ],
               "title": "Open controls per Station",
               "description": "Controls one Station may have open.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "ttl": {
               "type": "number",
@@ -9747,7 +9903,8 @@
               "format": "seconds",
               "title": "Longest poll a Station may ask for",
               "description": "The longest wait a Station's poll may ask for, in seconds.",
-              "default": 25.0
+              "default": 25.0,
+              "x-null-reads-as": "none"
             },
             "idempotency_key_bytes": {
               "anyOf": [
@@ -9768,7 +9925,8 @@
               "format": "bytes",
               "title": "Longest idempotency key",
               "description": "Bytes of an idempotency key.",
-              "default": 128
+              "default": 128,
+              "x-null-reads-as": "none"
             },
             "reason_chars": {
               "anyOf": [
@@ -9788,7 +9946,8 @@
               ],
               "title": "Longest operator reason",
               "description": "Characters of an operator's reason; longer text is cut.",
-              "default": 512
+              "default": 512,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -9833,7 +9992,8 @@
               ],
               "title": "Most items a page may ask for",
               "description": "The most items a page may ask for.",
-              "default": 200
+              "default": 200,
+              "x-null-reads-as": "none"
             },
             "text_chars": {
               "anyOf": [
@@ -9853,7 +10013,8 @@
               ],
               "title": "Longest item text",
               "description": "Characters of one item's text; longer text is cut.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "audit_page": {
               "type": "integer",
@@ -9881,7 +10042,8 @@
               ],
               "title": "Most audit records a page may ask for",
               "description": "The most records a page of the audit log may ask for.",
-              "default": 500
+              "default": 500,
+              "x-null-reads-as": "none"
             },
             "audit_scan": {
               "anyOf": [
@@ -9901,7 +10063,8 @@
               ],
               "title": "Audit records read for a page",
               "description": "Audit records one request reads to fill a page: past it the answer stops and gives the cursor to go on from.",
-              "default": 10000
+              "default": 10000,
+              "x-null-reads-as": "none"
             },
             "attention_items": {
               "anyOf": [
@@ -9921,7 +10084,8 @@
               ],
               "title": "Attention items listed",
               "description": "Items the attention summary lists; past it the oldest go, and the summary says so.",
-              "default": 100
+              "default": 100,
+              "x-null-reads-as": "none"
             },
             "attention_history": {
               "anyOf": [
@@ -9943,7 +10107,8 @@
               "format": "seconds",
               "title": "Past conditions the attention summary shows",
               "description": "How far back, in seconds, the attention summary looks for a condition that has since passed, such as a refused configuration a later revision replaced. `\"none\"` looks as far as the audit log goes.",
-              "default": 604800.0
+              "default": 604800.0,
+              "x-null-reads-as": "none"
             },
             "attention_reads": {
               "anyOf": [
@@ -9963,7 +10128,8 @@
               ],
               "title": "Mission briefs read for a brief",
               "description": "Missions whose briefs one brief or tasks read looks at, the ones that changed last first; the rest are counted and the answer says it is incomplete.",
-              "default": 500
+              "default": 500,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -10010,7 +10176,8 @@
               ],
               "title": "Most Missions a page may ask for",
               "description": "The most Missions a page may ask for.",
-              "default": 200
+              "default": 200,
+              "x-null-reads-as": "none"
             },
             "scan": {
               "anyOf": [
@@ -10030,7 +10197,8 @@
               ],
               "title": "Briefs one search reads",
               "description": "The most briefs one search reads from the Registry; a Mission beyond them is not found.",
-              "default": 20000
+              "default": 20000,
+              "x-null-reads-as": "none"
             },
             "filter_bytes": {
               "anyOf": [
@@ -10051,7 +10219,8 @@
               "format": "bytes",
               "title": "Longest search filter",
               "description": "The most bytes any one search filter may carry.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -10085,7 +10254,8 @@
               ],
               "title": "People attached to a Run",
               "description": "People attached to one Run at once, per gateway.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "queue": {
               "anyOf": [
@@ -10105,7 +10275,8 @@
               ],
               "title": "Requests waiting for a Station",
               "description": "Requests of attached people waiting for their Station to take them, for each Station. With a shared Registry, `[unex.relay] mail_per_addressee` also bounds the Station's mail, and commands expire unread after `[unex.relay] mail_ttl`.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "backlog": {
               "anyOf": [
@@ -10125,7 +10296,8 @@
               ],
               "title": "Frames queued for one person",
               "description": "Frames queued for one attached person's socket; one who falls further behind is let go and may attach again.",
-              "default": 1024
+              "default": 1024,
+              "x-null-reads-as": "none"
             },
             "prompt_bytes": {
               "anyOf": [
@@ -10146,7 +10318,8 @@
               "format": "bytes",
               "title": "Longest prompt",
               "description": "Bytes of one prompt.",
-              "default": 16384
+              "default": 16384,
+              "x-null-reads-as": "none"
             },
             "frame_slack": {
               "anyOf": [
@@ -10167,7 +10340,8 @@
               "format": "bytes",
               "title": "Slack of a frame",
               "description": "Bytes a frame may hold beyond the largest prompt written out in JSON (six bytes for each byte of the prompt, at worst): what a hello, an answer or any other frame needs.",
-              "default": 4096
+              "default": 4096,
+              "x-null-reads-as": "none"
             },
             "socket_bytes": {
               "anyOf": [
@@ -10188,7 +10362,8 @@
               "format": "bytes",
               "title": "Largest frame the socket takes",
               "description": "Bytes the socket takes of one frame before it is closed. A frame past what a prompt within `prompt_bytes` takes, and within this, is answered with an error and the socket stays open.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "hello_timeout": {
               "type": "number",
@@ -10242,7 +10417,8 @@
               "format": "seconds",
               "title": "Detach waits for the Station",
               "description": "Seconds a detach waits for the Station to answer the prompts the person made just before it, so a prompt followed at once by a detach is not lost; one still unanswered when it ends is told as an error. `none` waits until the Station answers.",
-              "default": 30.0
+              "default": 30.0,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -10284,7 +10460,8 @@
               "format": "bytes",
               "title": "Longest account name counted",
               "description": "Bytes of an account name the tries are counted under; longer names are cut.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "forget_every": {
               "type": "integer",
@@ -10549,7 +10726,8 @@
               ],
               "title": "Longest reason for lowering a clearance",
               "description": "Characters of the reason that lowers an Agent's clearance.",
-              "default": 512
+              "default": 512,
+              "x-null-reads-as": "none"
             },
             "green_ink_max_grant": {
               "anyOf": [
@@ -10571,7 +10749,8 @@
               "format": "seconds",
               "title": "Longest green ink grant or clearance",
               "description": "The longest a green ink grant or a clearance may last, in seconds.",
-              "default": 31536000.0
+              "default": 31536000.0,
+              "x-null-reads-as": "none"
             },
             "green_ink_note_bytes": {
               "anyOf": [
@@ -10591,7 +10770,8 @@
               ],
               "title": "Longest green ink note",
               "description": "Bytes of a green ink note, counted as the Registry counts it.",
-              "default": 1024
+              "default": 1024,
+              "x-null-reads-as": "none"
             },
             "green_ink_expired_window": {
               "anyOf": [
@@ -10613,7 +10793,8 @@
               "format": "seconds",
               "title": "Expired green ink listed by default",
               "description": "How far back the list of expired green ink requests reaches when it is not told.",
-              "default": 2592000.0
+              "default": 2592000.0,
+              "x-null-reads-as": "none"
             },
             "held_reason_chars": {
               "anyOf": [
@@ -10633,7 +10814,8 @@
               ],
               "title": "Longest reason for a held brief's decision",
               "description": "Characters of the reason for a held brief's decision.",
-              "default": 1024
+              "default": 1024,
+              "x-null-reads-as": "none"
             },
             "roster_target_bytes": {
               "anyOf": [
@@ -10654,7 +10836,8 @@
               "format": "bytes",
               "title": "Longest roster target line",
               "description": "Bytes of a roster record's target line; longer text is cut.",
-              "default": 512
+              "default": 512,
+              "x-null-reads-as": "none"
             },
             "attention_cause_bytes": {
               "anyOf": [
@@ -10675,7 +10858,8 @@
               "format": "bytes",
               "title": "Longest cause of an unread attention source",
               "description": "Bytes of the cause the attention summary names for a source it could not read; longer text is cut.",
-              "default": 160
+              "default": 160,
+              "x-null-reads-as": "none"
             },
             "roster_key_bytes": {
               "anyOf": [
@@ -10696,7 +10880,8 @@
               "format": "bytes",
               "title": "Longest roster key",
               "description": "Bytes of a roster record's key.",
-              "default": 128
+              "default": 128,
+              "x-null-reads-as": "none"
             },
             "roster_history": {
               "anyOf": [
@@ -10716,7 +10901,8 @@
               ],
               "title": "Definitions kept of a roster record",
               "description": "How many definitions of a roster record the store keeps for `ai6ctl history` and `restore`: the last ones, each with its revision, time and person; `0` keeps none.",
-              "default": 10
+              "default": 10,
+              "x-null-reads-as": "none"
             },
             "access_name_bytes": {
               "anyOf": [
@@ -10737,7 +10923,8 @@
               "format": "bytes",
               "title": "Longest role, Operation or account name",
               "description": "Bytes of a role name, an Operation ID or an account name in the access and account routes.",
-              "default": 128
+              "default": 128,
+              "x-null-reads-as": "none"
             },
             "mission_title_chars": {
               "anyOf": [
@@ -10757,7 +10944,8 @@
               ],
               "title": "Longest Mission title",
               "description": "Characters of the title of a Mission a person starts.",
-              "default": 512
+              "default": 512,
+              "x-null-reads-as": "none"
             },
             "mission_prompt_bytes": {
               "anyOf": [
@@ -10778,7 +10966,8 @@
               "format": "bytes",
               "title": "Longest Mission instructions",
               "description": "Bytes of the instructions of a Mission a person starts.",
-              "default": 65536
+              "default": 65536,
+              "x-null-reads-as": "none"
             },
             "document_bytes": {
               "anyOf": [
@@ -10799,7 +10988,8 @@
               "format": "bytes",
               "title": "Longest document",
               "description": "Bytes of one document's Markdown (a brief, a green ink request, a held brief, a review, a charge's report or a Report); the author's body is cut to fit after the frontmatter.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "document_references": {
               "anyOf": [
@@ -10819,7 +11009,8 @@
               ],
               "title": "References resolved in a document",
               "description": "References resolved in one document; those past it stay plain text.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "document_board_wait": {
               "type": "number",
@@ -10872,7 +11063,8 @@
               ],
               "title": "Pairing requests per Station",
               "description": "Operator pairing requests waiting for one Station at once.",
-              "default": 8
+              "default": 8,
+              "x-null-reads-as": "none"
             },
             "pending_per_person": {
               "anyOf": [
@@ -10892,7 +11084,8 @@
               ],
               "title": "Pairing requests per person",
               "description": "Operator pairing requests one person may have waiting at once.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "wait": {
               "type": "number",
@@ -10949,7 +11142,8 @@
               ],
               "title": "Rows in a page",
               "description": "Rows of a page of what a link lists when the request names no size.",
-              "default": 50
+              "default": 50,
+              "x-null-reads-as": "none"
             },
             "max_page": {
               "anyOf": [
@@ -10969,7 +11163,8 @@
               ],
               "title": "Rows in the longest page",
               "description": "Rows of the longest page a request may ask of a link; a request for more is answered with this many.",
-              "default": 100
+              "default": 100,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -11019,7 +11214,8 @@
               ],
               "title": "Device nonces per person",
               "description": "Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser.",
-              "default": 8
+              "default": 8,
+              "x-null-reads-as": "none"
             },
             "message_bytes": {
               "anyOf": [
@@ -11040,7 +11236,8 @@
               "format": "bytes",
               "title": "Largest prompt answer",
               "description": "Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.",
-              "default": 81920
+              "default": 81920,
+              "x-null-reads-as": "none"
             },
             "seen_every": {
               "type": "number",
@@ -11237,7 +11434,8 @@
               ],
               "title": "Removals asked before giving up",
               "description": "Times the removal of one retired value is asked before the sweep stops asking and reports it, at least 1. More is looser: a value that cannot be removed is asked about for longer; `none` never stops.",
-              "default": 5
+              "default": 5,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -11586,7 +11784,8 @@
               ],
               "title": "Events queued per Run",
               "description": "Events of one Run queued for its event pump; past it the oldest is dropped.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "interval": {
               "type": "number",
@@ -11663,7 +11862,8 @@
               "format": "bytes",
               "title": "Largest role catalog and placement policies",
               "description": "Bytes of the Agent role catalog and of the placement policies a check-in carries; past it, each is left out.",
-              "default": 524288
+              "default": 524288,
+              "x-null-reads-as": "none"
             },
             "provider_catalog_bytes": {
               "anyOf": [
@@ -11684,7 +11884,8 @@
               "format": "bytes",
               "title": "Largest provider catalog",
               "description": "Bytes of the provider catalog (each loaded provider with its configuration's schema and form) a check-in carries; past it, the schemas and forms are left out.",
-              "default": 524288
+              "default": 524288,
+              "x-null-reads-as": "none"
             },
             "found_libraries": {
               "anyOf": [
@@ -11704,7 +11905,8 @@
               ],
               "title": "Most unloaded libraries listed",
               "description": "Libraries found on the plugin paths but not loaded that a check-in lists for a person to approve; past it, the rest are left out.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "claim_progress": {
               "anyOf": [
@@ -11726,7 +11928,8 @@
               "format": "seconds",
               "title": "A claim may make no progress for",
               "description": "Seconds a Run this Station holds may make no progress (no output, no event with content) before the Station gives its brief back to be placed again; `none` never does.",
-              "default": 1800.0
+              "default": 1800.0,
+              "x-null-reads-as": "none"
             },
             "claim_exclusion": {
               "type": "number",
@@ -11772,7 +11975,8 @@
               "format": "seconds",
               "title": "A started Run may stay silent for",
               "description": "Seconds a Run this Station started may send no first event from its harness before it counts as a failed start: the Station gives its brief back to be placed again, this Station included. `none` never does.",
-              "default": 600.0
+              "default": 600.0,
+              "x-null-reads-as": "none"
             },
             "control_timeout": {
               "anyOf": [
@@ -11794,7 +11998,8 @@
               "format": "seconds",
               "title": "A control may take",
               "description": "Seconds an operator control may take to apply, and the longest the control loop may go without coming round, before the control is rejected back to the operator and the Station reports itself degraded; `none` never does.",
-              "default": 120.0
+              "default": 120.0,
+              "x-null-reads-as": "none"
             },
             "shutdown_wait": {
               "type": "number",
@@ -11867,7 +12072,8 @@
               "format": "bytes",
               "title": "Terminal output in one frame",
               "description": "Bytes of terminal output in one published frame. Longer output goes as several, and what Universal Exports states at registration lowers it. With room for its header, the default is the gateway's default `frame_bytes`.",
-              "default": 196608
+              "default": 196608,
+              "x-null-reads-as": "none"
             },
             "pre_bind_terminal_bytes": {
               "anyOf": [
@@ -11888,7 +12094,8 @@
               "format": "bytes",
               "title": "Terminal output kept before a Mission binds",
               "description": "Bytes of terminal output kept for a Run not yet bound to its Mission; past it the oldest goes.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "replay_events": {
               "anyOf": [
@@ -11908,7 +12115,8 @@
               ],
               "title": "Published events kept for replay",
               "description": "Recently published events kept across all live Runs for a gateway restart.",
-              "default": 128
+              "default": 128,
+              "x-null-reads-as": "none"
             },
             "replay_bytes": {
               "anyOf": [
@@ -11929,7 +12137,8 @@
               "format": "bytes",
               "title": "Published output kept for replay",
               "description": "Bytes of published terminal output kept across all live Runs for a gateway restart.",
-              "default": 8388608
+              "default": 8388608,
+              "x-null-reads-as": "none"
             },
             "replay_events_per_run": {
               "anyOf": [
@@ -11949,7 +12158,8 @@
               ],
               "title": "Published events kept for replay per Run",
               "description": "Recently published events kept for one Run, so a busy Run cannot push another's history out of the replay.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "replay_bytes_per_run": {
               "anyOf": [
@@ -11970,7 +12180,8 @@
               "format": "bytes",
               "title": "Published output kept for replay per Run",
               "description": "Bytes of published terminal output kept for one Run.",
-              "default": 2097152
+              "default": 2097152,
+              "x-null-reads-as": "none"
             },
             "publish_retry_delay": {
               "type": "number",
@@ -12172,7 +12383,8 @@
               ],
               "title": "Outbox entries sent per round",
               "description": "Outbox entries sent in one round.",
-              "default": 20
+              "default": 20,
+              "x-null-reads-as": "none"
             },
             "send_attempts": {
               "anyOf": [
@@ -12192,7 +12404,8 @@
               ],
               "title": "Tries to send an outbox entry",
               "description": "Sends tried before an outbox entry fails.",
-              "default": 5
+              "default": 5,
+              "x-null-reads-as": "none"
             },
             "retry_backoff": {
               "type": "number",
@@ -12220,7 +12433,8 @@
               ],
               "title": "Replies shown of a linked issue",
               "description": "Stored replies `issue_read` shows of a linked issue, newest first.",
-              "default": 10
+              "default": 10,
+              "x-null-reads-as": "none"
             },
             "reopen_watch_every": {
               "type": "number",
@@ -12248,7 +12462,8 @@
               ],
               "title": "Settled items read per round",
               "description": "Settled items read in each of those rounds, per tracker instance, newest first; each is one request to the tracker.",
-              "default": 20
+              "default": 20,
+              "x-null-reads-as": "none"
             },
             "read_wait": {
               "type": "number",
@@ -12277,7 +12492,8 @@
               "format": "bytes",
               "title": "Longest live tracker read asked for",
               "description": "The most bytes of one live tracker read Universal Exports asks for.",
-              "default": 16384
+              "default": 16384,
+              "x-null-reads-as": "none"
             },
             "missed_polls": {
               "anyOf": [
@@ -12297,7 +12513,8 @@
               ],
               "title": "Polls a Source may miss",
               "description": "Poll intervals a Source may go without a finished poll before the Station is degraded and names it; `none` never flags one.",
-              "default": 3
+              "default": 3,
+              "x-null-reads-as": "none"
             },
             "canary_every": {
               "anyOf": [
@@ -12319,7 +12536,8 @@
               "format": "seconds",
               "title": "Check a tracker's write path every",
               "description": "Seconds between checks that each tracker instance still takes writes; `none` never checks.",
-              "default": 900.0
+              "default": 900.0,
+              "x-null-reads-as": "none"
             },
             "retry_untold_every": {
               "anyOf": [
@@ -12341,7 +12559,8 @@
               "format": "seconds",
               "title": "Tell a missed item again after",
               "description": "Seconds before an item whose charge could not be told of it is told again, each pass of the Headquarters poll tick; `none` tells it again only when the item changes.",
-              "default": 60.0
+              "default": 60.0,
+              "x-null-reads-as": "none"
             },
             "poll_deadline": {
               "anyOf": [
@@ -12363,7 +12582,8 @@
               "format": "seconds",
               "title": "Longest poll of a Source",
               "description": "Seconds one poll of a Source may run, fetching included, before it is abandoned: the poll is marked failed, the desk goes on to the other Sources, and what the abandoned poll returns later is dropped. `none` waits without end, so one wedged poll stalls every Source.",
-              "default": 120.0
+              "default": 120.0,
+              "x-null-reads-as": "none"
             },
             "retry_after_max": {
               "type": "number",
@@ -12539,7 +12759,8 @@
               ],
               "title": "Findings kept per verdict",
               "description": "Findings kept per verdict.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "review_work": {
               "anyOf": [
@@ -12559,7 +12780,8 @@
               ],
               "title": "Other work a review brief lists",
               "description": "Other work a review brief lists for the reviewer.",
-              "default": 50
+              "default": 50,
+              "x-null-reads-as": "none"
             },
             "detail_bytes": {
               "anyOf": [
@@ -12580,7 +12802,8 @@
               "format": "bytes",
               "title": "Longest finding detail",
               "description": "Bytes of a finding's detail, of the lines a review brief quotes, and of a vetting timeline detail.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "phrases": {
               "anyOf": [
@@ -12600,7 +12823,8 @@
               ],
               "title": "Manipulation phrases per Operation",
               "description": "Manipulation phrases an Operation may screen for; past it, or past `phrase_bytes`, screened briefs are held.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "phrase_bytes": {
               "anyOf": [
@@ -12621,7 +12845,8 @@
               "format": "bytes",
               "title": "Longest manipulation phrase",
               "description": "Bytes of one such phrase.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "rate_window": {
               "type": "number",
@@ -12649,7 +12874,8 @@
               ],
               "title": "Proposals looked at per round",
               "description": "Pending Mission proposals looked at per Operation each round, within `[registry.limits.proposals] results`.",
-              "default": 500
+              "default": 500,
+              "x-null-reads-as": "none"
             },
             "proposal_request_ttl": {
               "type": "number",
@@ -12694,7 +12920,8 @@
               "format": "bytes",
               "title": "Review answer searched",
               "description": "Bytes at the end of a review's answer searched for its verdict; the answer ends the message.",
-              "default": 16384
+              "default": 16384,
+              "x-null-reads-as": "none"
             },
             "template_age": {
               "type": "number",
@@ -12745,7 +12972,8 @@
               "format": "bytes",
               "title": "Goals a reviewer reads",
               "description": "Bytes of a Mission's brief a reviewer is given.",
-              "default": 32768
+              "default": 32768,
+              "x-null-reads-as": "none"
             },
             "submitted_bytes": {
               "anyOf": [
@@ -12766,7 +12994,8 @@
               "format": "bytes",
               "title": "Report a reviewer reads",
               "description": "Bytes of an Agent's plan or final message a reviewer is given.",
-              "default": 32768
+              "default": 32768,
+              "x-null-reads-as": "none"
             },
             "diff_bytes": {
               "anyOf": [
@@ -12787,7 +13016,8 @@
               "format": "bytes",
               "title": "Change a reviewer reads",
               "description": "Bytes of a Mission's change a reviewer is given; a change cut here says so.",
-              "default": 65536
+              "default": 65536,
+              "x-null-reads-as": "none"
             },
             "commits": {
               "anyOf": [
@@ -12807,7 +13037,8 @@
               ],
               "title": "Commits a reviewer is shown",
               "description": "Commits listed for a reviewer.",
-              "default": 100
+              "default": 100,
+              "x-null-reads-as": "none"
             },
             "reasons": {
               "anyOf": [
@@ -12827,7 +13058,8 @@
               ],
               "title": "Reasons kept per vote",
               "description": "Reasons kept from one vote, and told to an author sent back.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "reason_bytes": {
               "anyOf": [
@@ -12848,7 +13080,8 @@
               "format": "bytes",
               "title": "Longest reason",
               "description": "Bytes of one reason, and of a line a review records.",
-              "default": 1024
+              "default": 1024,
+              "x-null-reads-as": "none"
             },
             "answer_tail_bytes": {
               "anyOf": [
@@ -12869,7 +13102,8 @@
               "format": "bytes",
               "title": "Reviewer's answer searched",
               "description": "Bytes at the end of a reviewer's answer searched for its vote; the vote ends the message.",
-              "default": 16384
+              "default": 16384,
+              "x-null-reads-as": "none"
             },
             "write_tries": {
               "anyOf": [
@@ -12889,7 +13123,8 @@
               ],
               "title": "Tries of a contested write",
               "description": "Times a Station tries a write to a review another Station keeps writing first, before it logs that and leaves it for the next round.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "station_window": {
               "type": "number",
@@ -12984,7 +13219,8 @@
               ],
               "title": "Model listings at once",
               "description": "Accounts and routes a look at the models asks at once; `null` asks every one at once, and 0 asks none, so a look changes nothing.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "model_probe_timeout": {
               "anyOf": [
@@ -13006,7 +13242,8 @@
               "format": "seconds",
               "title": "Longest model listing",
               "description": "Seconds a look waits for one account's or route's model listing; one that takes longer keeps the list it had before, or is unknown.",
-              "default": 20.0
+              "default": 20.0,
+              "x-null-reads-as": "none"
             },
             "renew_every": {
               "type": "number",
@@ -13082,7 +13319,8 @@
               ],
               "title": "Failed renewals before a person is needed",
               "description": "Failed renewals in a row before an account is marked as needing a person; `null` never marks one.",
-              "default": 5
+              "default": 5,
+              "x-null-reads-as": "none"
             },
             "host_fetch_bytes": {
               "anyOf": [
@@ -13103,7 +13341,8 @@
               "format": "bytes",
               "title": "Longest request and answer of a provider's fetch",
               "description": "Bytes an account provider written in a script may send in one request through the egress the Station lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither. A weakening past 1 MiB.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "host_fetch_timeout": {
               "anyOf": [
@@ -13125,7 +13364,8 @@
               "format": "seconds",
               "title": "Longest fetch of a provider",
               "description": "Seconds one request an account provider written in a script makes through the egress the Station lends it may take, connecting and reading the answer included. `null` waits without end. A weakening past 30 seconds.",
-              "default": 30.0
+              "default": 30.0,
+              "x-null-reads-as": "none"
             },
             "host_fetch_origins": {
               "type": "string",
@@ -13159,7 +13399,8 @@
               ],
               "title": "Secret lookups of one provider call",
               "description": "Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers busy. `null` bounds it. A weakening past 8. 0 gives a provider no secret.",
-              "default": 8
+              "default": 8,
+              "x-null-reads-as": "none"
             },
             "host_fetches": {
               "anyOf": [
@@ -13179,7 +13420,8 @@
               ],
               "title": "Fetches of one provider call",
               "description": "Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null` bounds it. A weakening past 16. 0 turns fetches off.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "host_refusals_audited": {
               "anyOf": [
@@ -13199,7 +13441,8 @@
               ],
               "title": "Refusals of one provider call audited one by one",
               "description": "Refused lookups of one call that are audited one by one; the rest are counted in one `account.host.refused.capped` record. `null` audits them all. A weakening past 4.",
-              "default": 4
+              "default": 4,
+              "x-null-reads-as": "none"
             },
             "script_operations": {
               "type": "integer",
@@ -13236,7 +13479,8 @@
               "format": "bytes",
               "title": "Longest provider error kept",
               "description": "Bytes of a provider's error that are kept and shown; a longer one is cut and ends in `...`. `none` keeps it whole.",
-              "default": 512
+              "default": 512,
+              "x-null-reads-as": "none"
             },
             "usage_result_chars": {
               "anyOf": [
@@ -13256,7 +13500,8 @@
               ],
               "title": "Longest usage request result kept",
               "description": "Characters of the result of a person's request to read an account's usage that are kept; the request says how many were cut. `none` keeps it whole.",
-              "default": 300
+              "default": 300,
+              "x-null-reads-as": "none"
             },
             "login_read_retry": {
               "type": "number",
@@ -13331,7 +13576,8 @@
               "format": "bytes",
               "title": "Longest green ink step kind",
               "description": "Bytes of the kind of a step an Agent asks about.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "target_bytes": {
               "anyOf": [
@@ -13352,7 +13598,8 @@
               "format": "bytes",
               "title": "Longest green ink step target",
               "description": "Bytes of the target of a step an Agent asks about.",
-              "default": 256
+              "default": 256,
+              "x-null-reads-as": "none"
             },
             "classify_nesting": {
               "type": "integer",
@@ -13380,7 +13627,8 @@
               ],
               "title": "Steps checked at once",
               "description": "Steps one `check_approval` call may ask about.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "validate_targets": {
               "type": "boolean",
@@ -13412,7 +13660,8 @@
               ],
               "title": "Times an expired request is asked again before it parks",
               "description": "How many times a request with `on_expiry` of `re_ask` is asked again by its expiry before it parks for a person to re-arm. The shipped `default` profile accepts up to 3; `open` accepts any value.",
-              "default": 3
+              "default": 3,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -13450,7 +13699,8 @@
               "format": "bytes",
               "title": "Largest harness configuration file",
               "description": "Bytes of one file of a project's harness configuration.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "manifest_bytes": {
               "anyOf": [
@@ -13471,7 +13721,8 @@
               "format": "bytes",
               "title": "Largest harness configuration",
               "description": "Bytes of the whole configuration.",
-              "default": 16777216
+              "default": 16777216,
+              "x-null-reads-as": "none"
             },
             "manifest_files": {
               "anyOf": [
@@ -13491,7 +13742,8 @@
               ],
               "title": "Files in a harness configuration",
               "description": "Files in the configuration.",
-              "default": 4096
+              "default": 4096,
+              "x-null-reads-as": "none"
             },
             "compact_at_tokens": {
               "anyOf": [
@@ -13511,7 +13763,8 @@
               ],
               "title": "Compact a conversation at (tokens)",
               "description": "Tokens a long-lived conversation (a charge's, or a standing Mission's resumed Runs) may reach before its next turn starts a fresh session carrying a summary. `none` sets no size bound.",
-              "default": "none"
+              "default": "none",
+              "x-null-reads-as": "default"
             },
             "compact_at_cap_percent": {
               "anyOf": [
@@ -13531,7 +13784,8 @@
               ],
               "title": "Compact a conversation at (percent of the route's token cap)",
               "description": "The same, as a percent of the smallest `token_cap` among its Agent's routes; a route with no cap gives no bound. `none` ignores caps.",
-              "default": 75
+              "default": 75,
+              "x-null-reads-as": "none"
             },
             "compact_wait": {
               "anyOf": [
@@ -13553,7 +13807,8 @@
               "format": "seconds",
               "title": "Wait for a compaction report",
               "description": "How long a compaction or clear of a running session may go without its report before it counts as failed and the next step is taken. `none` waits for as long as the harness runs.",
-              "default": 600.0
+              "default": 600.0,
+              "x-null-reads-as": "none"
             },
             "compaction": {
               "type": "string",
@@ -13605,7 +13860,8 @@
               "format": "seconds",
               "title": "Longest MCP tool listing",
               "description": "Seconds a request to list an MCP server's tools may take, from starting the server to its last page; one that takes longer stops the server and answers with the reason. `none` waits for as long as the server runs.",
-              "default": 20.0
+              "default": 20.0,
+              "x-null-reads-as": "none"
             },
             "mcp_tools_bytes": {
               "anyOf": [
@@ -13626,7 +13882,8 @@
               "format": "bytes",
               "title": "Largest MCP tool listing",
               "description": "Bytes of one line an MCP server sends while its tools are listed, and of the listing the Station answers with; a longer one is refused with this setting's name.",
-              "default": 4194304
+              "default": 4194304,
+              "x-null-reads-as": "none"
             },
             "interrupt_grace": {
               "type": "number",
@@ -13681,7 +13938,8 @@
               "format": "bytes",
               "title": "Largest overlay manifest",
               "description": "Bytes of an overlay's `overlay.cfg`, or of one of its `aos` env files.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "manifest_depth": {
               "anyOf": [
@@ -13701,7 +13959,8 @@
               ],
               "title": "Deepest overlay manifest",
               "description": "Nesting of a manifest's arrays and tables, its top table being the first level.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "files": {
               "anyOf": [
@@ -13721,7 +13980,8 @@
               ],
               "title": "Files in an overlay",
               "description": "Files and directories in one overlay, the excluded names (`.git`, `node_modules`, ...) not counted.",
-              "default": 4096
+              "default": 4096,
+              "x-null-reads-as": "none"
             },
             "bytes": {
               "anyOf": [
@@ -13742,7 +14002,8 @@
               "format": "bytes",
               "title": "Largest overlay",
               "description": "Bytes of one overlay's files together.",
-              "default": 67108864
+              "default": 67108864,
+              "x-null-reads-as": "none"
             },
             "file_bytes": {
               "anyOf": [
@@ -13763,7 +14024,8 @@
               "format": "bytes",
               "title": "Largest overlay file",
               "description": "Bytes of one file of an overlay.",
-              "default": 16777216
+              "default": 16777216,
+              "x-null-reads-as": "none"
             },
             "unpinned": {
               "type": "boolean",
@@ -13790,7 +14052,8 @@
               "format": "bytes",
               "title": "Largest overlay context",
               "description": "Bytes of the rules, routing and context a Run's overlays add to its initial context together. Past it the Run is refused, naming this setting, rather than its text cut.",
-              "default": 24576
+              "default": 24576,
+              "x-null-reads-as": "none"
             },
             "fetch_timeout": {
               "type": "number",
@@ -13827,7 +14090,8 @@
               "format": "bytes",
               "title": "Largest output of an overlay's step",
               "description": "Bytes of each output stream kept from an overlay's setup, env script or package manager.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "knowledge_file_bytes": {
               "anyOf": [
@@ -13848,7 +14112,8 @@
               "format": "bytes",
               "title": "Largest knowledge file",
               "description": "Bytes of one knowledge file an overlay serves to a Run; a larger one is skipped.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "knowledge_read_bytes": {
               "anyOf": [
@@ -13869,7 +14134,8 @@
               "format": "bytes",
               "title": "Largest knowledge read",
               "description": "Bytes of one `kb_read` answer; a longer file is read in lines.",
-              "default": 65536
+              "default": 65536,
+              "x-null-reads-as": "none"
             },
             "knowledge_rendered_bytes": {
               "anyOf": [
@@ -13890,7 +14156,8 @@
               "format": "bytes",
               "title": "Largest rendered knowledge file",
               "description": "Bytes of a knowledge file after its templates are rendered.",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "knowledge_query_characters": {
               "anyOf": [
@@ -13910,7 +14177,8 @@
               ],
               "title": "Longest knowledge search",
               "description": "Characters of a `kb_search` query.",
-              "default": 1000
+              "default": 1000,
+              "x-null-reads-as": "none"
             },
             "knowledge_top": {
               "anyOf": [
@@ -13930,7 +14198,8 @@
               ],
               "title": "Most knowledge passages",
               "description": "Passages one `kb_search` may ask for.",
-              "default": 100
+              "default": 100,
+              "x-null-reads-as": "none"
             },
             "knowledge_context_bytes": {
               "anyOf": [
@@ -13951,7 +14220,8 @@
               "format": "bytes",
               "title": "Largest knowledge call context",
               "description": "Bytes of the context a `kb_read` call gives a template.",
-              "default": 16384
+              "default": 16384,
+              "x-null-reads-as": "none"
             },
             "knowledge_context_depth": {
               "anyOf": [
@@ -13971,7 +14241,8 @@
               ],
               "title": "Deepest knowledge call context",
               "description": "Nesting of the context a `kb_read` call gives a template.",
-              "default": 8
+              "default": 8,
+              "x-null-reads-as": "none"
             },
             "knowledge_include_depth": {
               "anyOf": [
@@ -13991,7 +14262,8 @@
               ],
               "title": "Deepest knowledge include",
               "description": "Nesting of `@path` includes and partials in a knowledge file.",
-              "default": 5
+              "default": 5,
+              "x-null-reads-as": "none"
             },
             "dotagents_pyz": {
               "type": [
@@ -14072,7 +14344,8 @@
               "format": "bytes",
               "title": "Longest required program name",
               "description": "Bytes of a required program's name; a longer one fails the probe.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "version_chars": {
               "anyOf": [
@@ -14092,7 +14365,8 @@
               ],
               "title": "Longest program version kept",
               "description": "Characters of a program's version kept from the probe.",
-              "default": 200
+              "default": 200,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -14136,7 +14410,8 @@
               "format": "seconds",
               "title": "Longest secret lease",
               "description": "The longest lease, in seconds; a green ink secret's lease lasts as long as its approval, up to it.",
-              "default": 3600.0
+              "default": 3600.0,
+              "x-null-reads-as": "none"
             },
             "min_matched_bytes": {
               "type": "integer",
@@ -14210,7 +14485,8 @@
               "format": "bytes",
               "title": "Largest prompt message",
               "description": "Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.",
-              "default": 81920
+              "default": 81920,
+              "x-null-reads-as": "none"
             },
             "pending_per_run": {
               "anyOf": [
@@ -14230,7 +14506,8 @@
               ],
               "title": "Prompts waiting per Run",
               "description": "Prompts of one Run waiting at once, at least 1. More or `none` is looser.",
-              "default": 8
+              "default": 8,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -14266,7 +14543,8 @@
               "format": "bytes",
               "title": "Longest line of JSON output",
               "description": "Bytes of one line of a JSON harness's output held while the rest arrives.",
-              "default": 67108864
+              "default": 67108864,
+              "x-null-reads-as": "none"
             },
             "csi_bytes": {
               "anyOf": [
@@ -14287,7 +14565,8 @@
               "format": "bytes",
               "title": "Longest terminal control sequence",
               "description": "Bytes of one terminal control sequence before it is read as text.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -14354,7 +14633,8 @@
               ],
               "title": "Run name in the wrapper's files",
               "description": "Characters of the Run's name in the wrapper's file names.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -14398,7 +14678,8 @@
               ],
               "title": "Largest request head",
               "description": "Bytes a request's head (its request line and headers) may take.",
-              "default": 16384
+              "default": 16384,
+              "x-null-reads-as": "none"
             },
             "head_timeout": {
               "type": "number",
@@ -14434,7 +14715,8 @@
               ],
               "title": "Connections per Run",
               "description": "Connections one Run's proxy serves at once; a request past it is answered busy.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "harness_hosts": {
               "type": "array",
@@ -14496,7 +14778,8 @@
               ],
               "title": "Connections on the Station",
               "description": "Connections every Run's proxy may hold at once on this Station; one past it is answered busy.",
-              "default": 512
+              "default": 512,
+              "x-null-reads-as": "none"
             },
             "accept_backoff": {
               "type": "number",
@@ -14540,7 +14823,8 @@
               ],
               "title": "Lookups at once",
               "description": "Name lookups the Station's proxies make at once.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "refusal_report_every": {
               "type": "number",
@@ -14634,7 +14918,8 @@
               "format": "bytes",
               "title": "Largest request through the Cable relay",
               "description": "Bytes of one request through a runner's Cable relay.",
-              "default": 4194304
+              "default": 4194304,
+              "x-null-reads-as": "none"
             },
             "cable_connect_timeout": {
               "type": "number",
@@ -14662,7 +14947,8 @@
               ],
               "title": "Cable relay requests open at once",
               "description": "Requests through a runner's Cable relay the Station answers at once for one Run; past it a request is refused until one ends.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "read_wait": {
               "type": "number",
@@ -14781,7 +15067,8 @@
               "format": "bytes",
               "title": "Refused request body read",
               "description": "Bytes of a refused request's body the Station's own API reads before it answers.",
-              "default": 65536
+              "default": 65536,
+              "x-null-reads-as": "none"
             },
             "audit_reads": {
               "type": "boolean",
@@ -14828,7 +15115,8 @@
               ],
               "title": "Secret names a credential event lists",
               "description": "Characters of the secret names a credential timeline event lists.",
-              "default": 240
+              "default": 240,
+              "x-null-reads-as": "none"
             },
             "target_bytes": {
               "anyOf": [
@@ -14849,7 +15137,8 @@
               "format": "bytes",
               "title": "Longest refused configuration target",
               "description": "Bytes of a refused configuration's audit target.",
-              "default": 512
+              "default": 512,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -14882,7 +15171,8 @@
               "format": "bytes",
               "title": "Longest ephemeral Theater name",
               "description": "Bytes of an ephemeral Theater's name; a longer one is cut and given a digest.",
-              "default": 100
+              "default": 100,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -14914,7 +15204,8 @@
               "format": "bytes",
               "title": "Output `exec` returns",
               "description": "Bytes of each stream of a command's output the Theater tool `exec` returns.",
-              "default": 262144
+              "default": 262144,
+              "x-null-reads-as": "none"
             },
             "read_bytes": {
               "anyOf": [
@@ -14935,7 +15226,8 @@
               "format": "bytes",
               "title": "What `fs_read` returns",
               "description": "Bytes `fs_read` returns.",
-              "default": 262144
+              "default": 262144,
+              "x-null-reads-as": "none"
             },
             "timeout": {
               "type": "number",
@@ -14965,7 +15257,8 @@
               "format": "seconds",
               "title": "Longest a command may ask for",
               "description": "The longest a command may ask for, in seconds.",
-              "default": 3600.0
+              "default": 3600.0,
+              "x-null-reads-as": "none"
             },
             "git_timeout": {
               "type": "number",
@@ -14995,7 +15288,8 @@
               "format": "seconds",
               "title": "A take-over hook may take to start",
               "description": "Seconds a Run whose harness's own tools are taken over waits, before its first message, for the harness's hook to report that it is in force; past it the Run does not start. None waits as long as it takes. A Run never goes on without the take-over.",
-              "default": 30.0
+              "default": 30.0,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -15031,7 +15325,8 @@
               ],
               "title": "Safe house changes in one report",
               "description": "Changes of a kept safe house listed in one report.",
-              "default": 20
+              "default": 20,
+              "x-null-reads-as": "none"
             },
             "survey_entries": {
               "anyOf": [
@@ -15051,7 +15346,8 @@
               ],
               "title": "Directory entries one survey walks",
               "description": "Directory entries one survey of a safe house walks before it reports a partial size.",
-              "default": 500000
+              "default": 500000,
+              "x-null-reads-as": "none"
             },
             "reason_bytes": {
               "anyOf": [
@@ -15072,7 +15368,8 @@
               "format": "bytes",
               "title": "Longest reason for a safe house deletion",
               "description": "Bytes of the reason the charge gives when it asks to delete a safe house; longer is cut.",
-              "default": 2000
+              "default": 2000,
+              "x-null-reads-as": "none"
             },
             "audit_target_bytes": {
               "anyOf": [
@@ -15093,7 +15390,8 @@
               "format": "bytes",
               "title": "Longest provisioning audit target",
               "description": "Bytes of what a provisioning audit record names; longer is cut.",
-              "default": 500
+              "default": 500,
+              "x-null-reads-as": "none"
             },
             "dark_window": {
               "type": "number",
@@ -15137,7 +15435,8 @@
               "format": "bytes",
               "title": "Longest answer kept of a turn",
               "description": "Bytes of what a charge said that its logbook keeps of one turn; a longer answer is cut and the entry says how many bytes were left out. `none` keeps it whole.",
-              "default": 1024
+              "default": 1024,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -15168,7 +15467,8 @@
               ],
               "title": "Longest refusal kept in a rollover record",
               "description": "Characters of a provider's refusal that a rollover record keeps; the record says how many were cut. `none` keeps it whole.",
-              "default": 240
+              "default": 240,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -15207,7 +15507,8 @@
               ],
               "title": "Most items a page may ask for",
               "description": "The most items a page may ask for.",
-              "default": 200
+              "default": 200,
+              "x-null-reads-as": "none"
             },
             "scan": {
               "anyOf": [
@@ -15227,7 +15528,8 @@
               ],
               "title": "Briefs one search reads",
               "description": "The most briefs one search reads from the Registry; a Mission beyond them is not found.",
-              "default": 20000
+              "default": 20000,
+              "x-null-reads-as": "none"
             },
             "text_bytes": {
               "anyOf": [
@@ -15248,7 +15550,8 @@
               "format": "bytes",
               "title": "Longest text read or searched",
               "description": "Bytes of a brief, an outcome or a search text; a longer brief or outcome is cut and says so.",
-              "default": 16384
+              "default": 16384,
+              "x-null-reads-as": "none"
             },
             "missions_page": {
               "type": "integer",
@@ -15323,7 +15626,8 @@
               ],
               "title": "Comments a probe reads",
               "description": "Comments of a tracker item a probe reads, the latest.",
-              "default": 100
+              "default": 100,
+              "x-null-reads-as": "none"
             },
             "retry_after": {
               "type": "number",
@@ -15367,7 +15671,8 @@
               ],
               "title": "Frames kept for a client that attaches",
               "description": "Frames of a Run's history kept to replay to a client that attaches; the oldest go first.",
-              "default": 1000
+              "default": 1000,
+              "x-null-reads-as": "none"
             },
             "clients": {
               "anyOf": [
@@ -15387,7 +15692,8 @@
               ],
               "title": "Clients attached to a Run",
               "description": "Clients attached to one Run at once.",
-              "default": 16
+              "default": 16,
+              "x-null-reads-as": "none"
             },
             "client_backlog": {
               "anyOf": [
@@ -15407,7 +15713,8 @@
               ],
               "title": "Frames queued for a client",
               "description": "Frames queued for one attached client; one that falls further behind is let go and attaches again.",
-              "default": 1024
+              "default": 1024,
+              "x-null-reads-as": "none"
             },
             "waiting_prompts": {
               "anyOf": [
@@ -15427,7 +15734,8 @@
               ],
               "title": "Prompts waiting for a turn",
               "description": "Prompts of people waiting for a Run's turn to end; past it a prompt is refused.",
-              "default": 32
+              "default": 32,
+              "x-null-reads-as": "none"
             },
             "permission_wait": {
               "anyOf": [
@@ -15449,7 +15757,8 @@
               "format": "seconds",
               "title": "A permission request waits",
               "description": "Seconds a permission request waits for an attached person before it is decided as it would be with nobody attached.",
-              "default": 600.0
+              "default": 600.0,
+              "x-null-reads-as": "none"
             },
             "delivery_frames": {
               "anyOf": [
@@ -15469,7 +15778,8 @@
               ],
               "title": "Frames in one delivery",
               "description": "Frames of one Run a delivery to Universal Exports carries at most.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "delivery_attempts": {
               "anyOf": [
@@ -15489,7 +15799,8 @@
               ],
               "title": "Tries to deliver frames",
               "description": "Tries to deliver a batch of frames before the client is let go.",
-              "default": 5
+              "default": 5,
+              "x-null-reads-as": "none"
             },
             "command_wait": {
               "type": "number",
@@ -15571,7 +15882,8 @@
               ],
               "title": "Refused calls kept",
               "description": "Refused calls a Mission keeps of its last turn; past it the rest are counted and left out.",
-              "default": 20
+              "default": 20,
+              "x-null-reads-as": "none"
             },
             "target_bytes": {
               "anyOf": [
@@ -15592,7 +15904,8 @@
               "format": "bytes",
               "title": "Longest target of a refused call",
               "description": "Bytes of what a refused call reached (a path, a command, an address) that are kept; the rest is cut, and a credential in it is replaced first.",
-              "default": 200
+              "default": 200,
+              "x-null-reads-as": "none"
             },
             "core_tools": {
               "type": "array",
@@ -15692,7 +16005,8 @@
               "format": "bytes",
               "title": "Ledger given to a new Run",
               "description": "Bytes of a Mission's ledger a new Run is given, its newest whole turns after the latest compaction summary; the rest is left out, said so in the loss report, and the Run is asked to compact first. `none` gives it the whole current context.",
-              "default": 393216
+              "default": 393216,
+              "x-null-reads-as": "none"
             },
             "seed_new_runs": {
               "type": "boolean",
@@ -15732,7 +16046,8 @@
               ],
               "title": "Subagents kept per turn",
               "description": "Subagents of one turn the ledger keeps of what the harness reports; the rest are left out and counted in the turn's `truncated`. `none` keeps every one.",
-              "default": 64
+              "default": 64,
+              "x-null-reads-as": "none"
             },
             "subagent_text_bytes": {
               "anyOf": [
@@ -15753,7 +16068,8 @@
               "format": "bytes",
               "title": "Longest subagent answer kept",
               "description": "Bytes of what one subagent answered that the ledger keeps; a longer answer is cut and counted in the turn's `truncated`. `none` keeps it whole.",
-              "default": 2048
+              "default": 2048,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,
@@ -15813,7 +16129,8 @@
               "format": "seconds",
               "title": "A PIN lasts",
               "description": "Seconds a shown PIN lasts; `none` lasts until replaced, a weakening.",
-              "default": 600.0
+              "default": 600.0,
+              "x-null-reads-as": "none"
             },
             "device_ttl": {
               "anyOf": [
@@ -15835,7 +16152,8 @@
               "format": "seconds",
               "title": "A device code waits",
               "description": "Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening.",
-              "default": 600.0
+              "default": 600.0,
+              "x-null-reads-as": "none"
             },
             "pin_attempts": {
               "type": "integer",
@@ -15863,7 +16181,8 @@
               ],
               "title": "Uses an invitation allows",
               "description": "Maximum uses one invitation may allow; `none` sets no upper bound, a weakening.",
-              "default": 1
+              "default": 1,
+              "x-null-reads-as": "none"
             },
             "invitation_ttl": {
               "anyOf": [
@@ -15885,7 +16204,8 @@
               "format": "seconds",
               "title": "Longest invitation lifetime",
               "description": "Seconds an invitation may remain valid at most; `none` sets no upper bound, a weakening.",
-              "default": 86400.0
+              "default": 86400.0,
+              "x-null-reads-as": "none"
             },
             "max_connections": {
               "type": "integer",
@@ -16068,7 +16388,8 @@
               "format": "bytes",
               "title": "Audit spool",
               "description": "Bytes of audit records the node keeps on disk while the Registry is dark; past it the oldest go and the count is recorded. `none` keeps them all.",
-              "default": 10485760
+              "default": 10485760,
+              "x-null-reads-as": "none"
             },
             "headquarters_grant": {
               "type": "boolean",
@@ -16169,7 +16490,8 @@
               "format": "bytes",
               "title": "Host command output",
               "description": "Bytes of each output stream a command asked of a host keeps.",
-              "default": 262144
+              "default": 262144,
+              "x-null-reads-as": "none"
             },
             "answer_grace": {
               "type": "number",
@@ -16829,7 +17151,8 @@
                   "format": "bytes",
                   "title": "Largest account record",
                   "description": "Bytes of one account's record.",
-                  "default": 262144
+                  "default": 262144,
+                  "x-null-reads-as": "none"
                 },
                 "claims": {
                   "anyOf": [
@@ -16849,7 +17172,8 @@
                   ],
                   "title": "Live claims per account",
                   "description": "Live claims on one account; past it the oldest is dropped.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "windows": {
                   "anyOf": [
@@ -16869,7 +17193,8 @@
                   ],
                   "title": "Quota windows per account",
                   "description": "Quota windows kept per account.",
-                  "default": 8
+                  "default": 8,
+                  "x-null-reads-as": "none"
                 },
                 "kept_days": {
                   "type": "integer",
@@ -16898,7 +17223,8 @@
                   "format": "bytes",
                   "title": "Largest sealed value",
                   "description": "Bytes of one sealed value's record, every Station's copy together.",
-                  "default": 4194304
+                  "default": 4194304,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -16934,7 +17260,8 @@
                   "format": "bytes",
                   "title": "Largest Agent record",
                   "description": "Bytes of one Agent record.",
-                  "default": 1048576
+                  "default": 1048576,
+                  "x-null-reads-as": "none"
                 },
                 "operations": {
                   "anyOf": [
@@ -16954,7 +17281,8 @@
                   ],
                   "title": "Operations per Agent record",
                   "description": "Operations one Agent record tallies.",
-                  "default": 128
+                  "default": 128,
+                  "x-null-reads-as": "none"
                 },
                 "clearances": {
                   "anyOf": [
@@ -16974,7 +17302,8 @@
                   ],
                   "title": "Clearances per Operation of an Agent record",
                   "description": "Clearances one Operation of an Agent record tallies.",
-                  "default": 8
+                  "default": 8,
+                  "x-null-reads-as": "none"
                 },
                 "counted": {
                   "anyOf": [
@@ -16994,7 +17323,8 @@
                   ],
                   "title": "Mission outcomes remembered per Agent",
                   "description": "Mission outcomes remembered per Agent, so a repeated report is counted once.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 },
                 "model_history": {
                   "anyOf": [
@@ -17014,7 +17344,8 @@
                   ],
                   "title": "Model changes kept per Agent",
                   "description": "Model changes kept per Agent.",
-                  "default": 16
+                  "default": 16,
+                  "x-null-reads-as": "none"
                 },
                 "key_bytes": {
                   "anyOf": [
@@ -17035,7 +17366,8 @@
                   "format": "bytes",
                   "title": "Longest outcome report key",
                   "description": "Bytes of an outcome report's key.",
-                  "default": 512
+                  "default": 512,
+                  "x-null-reads-as": "none"
                 },
                 "agent_bytes": {
                   "anyOf": [
@@ -17056,7 +17388,8 @@
                   "format": "bytes",
                   "title": "Longest Agent, Operation or model in a report",
                   "description": "Bytes of an outcome report's Agent, Operation and model.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -17094,7 +17427,8 @@
                   "format": "bytes",
                   "title": "Largest link record",
                   "description": "Bytes of one link's record.",
-                  "default": 4096
+                  "default": 4096,
+                  "x-null-reads-as": "none"
                 },
                 "links": {
                   "anyOf": [
@@ -17114,7 +17448,8 @@
                   ],
                   "title": "Links kept",
                   "description": "Links to a person's own agents that stand; a revoked one is no longer counted.",
-                  "default": 100000
+                  "default": 100000,
+                  "x-null-reads-as": "none"
                 },
                 "revoked_keep": {
                   "anyOf": [
@@ -17136,7 +17471,8 @@
                   "format": "seconds",
                   "title": "Keep a revoked link for",
                   "description": "Seconds a revoked link is kept for the person to see; past it the next bind removes it.",
-                  "default": 7776000.0
+                  "default": 7776000.0,
+                  "x-null-reads-as": "none"
                 },
                 "pending_ttl": {
                   "anyOf": [
@@ -17158,7 +17494,8 @@
                   "format": "seconds",
                   "title": "A link waits to be confirmed for",
                   "description": "Seconds a link may wait for its person to confirm it; past it the link no longer counts and the next bind removes it.",
-                  "default": 86400.0
+                  "default": 86400.0,
+                  "x-null-reads-as": "none"
                 },
                 "text_bytes": {
                   "anyOf": [
@@ -17179,7 +17516,8 @@
                   "format": "bytes",
                   "title": "Longest link label",
                   "description": "Bytes of a link's label, person and peer ID.",
-                  "default": 512
+                  "default": 512,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -17215,7 +17553,8 @@
                   "format": "bytes",
                   "title": "Largest Agent role record",
                   "description": "Bytes of one Agent role record.",
-                  "default": 32768
+                  "default": 32768,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -17235,7 +17574,8 @@
                   ],
                   "title": "Agent roles per Operation",
                   "description": "Agent roles per Operation.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -17268,7 +17608,8 @@
                   "format": "bytes",
                   "title": "Largest key record",
                   "description": "Bytes of one key's record.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "keys": {
                   "anyOf": [
@@ -17288,7 +17629,8 @@
                   ],
                   "title": "Keys kept",
                   "description": "Personal API keys kept.",
-                  "default": 100000
+                  "default": 100000,
+                  "x-null-reads-as": "none"
                 },
                 "scopes": {
                   "anyOf": [
@@ -17308,7 +17650,8 @@
                   ],
                   "title": "Scopes on a key",
                   "description": "Scopes on one key.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 },
                 "text_bytes": {
                   "anyOf": [
@@ -17329,7 +17672,8 @@
                   "format": "bytes",
                   "title": "Longest key name or scope",
                   "description": "Bytes of a key's name, owner and each scope.",
-                  "default": 512
+                  "default": 512,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -17364,7 +17708,8 @@
                   "format": "bytes",
                   "title": "Largest approval record",
                   "description": "Bytes of one approval record.",
-                  "default": 131072
+                  "default": 131072,
+                  "x-null-reads-as": "none"
                 },
                 "pending": {
                   "anyOf": [
@@ -17384,7 +17729,8 @@
                   ],
                   "title": "Pending approval requests",
                   "description": "Pending approval requests.",
-                  "default": 1000
+                  "default": 1000,
+                  "x-null-reads-as": "none"
                 },
                 "class_authorizations": {
                   "anyOf": [
@@ -17404,7 +17750,8 @@
                   ],
                   "title": "Class authorizations",
                   "description": "Class authorizations.",
-                  "default": 1000
+                  "default": 1000,
+                  "x-null-reads-as": "none"
                 },
                 "mission_requests": {
                   "anyOf": [
@@ -17424,7 +17771,8 @@
                   ],
                   "title": "Requests per Mission",
                   "description": "Requests one Mission may have.",
-                  "default": 64
+                  "default": 64,
+                  "x-null-reads-as": "none"
                 },
                 "reason_bytes": {
                   "anyOf": [
@@ -17445,7 +17793,8 @@
                   "format": "bytes",
                   "title": "Longest request reason",
                   "description": "Bytes of a request's reason.",
-                  "default": 2048
+                  "default": 2048,
+                  "x-null-reads-as": "none"
                 },
                 "note_bytes": {
                   "anyOf": [
@@ -17466,7 +17815,8 @@
                   "format": "bytes",
                   "title": "Longest decision note",
                   "description": "Bytes of a decision's note.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "signer_bytes": {
                   "anyOf": [
@@ -17487,7 +17837,8 @@
                   "format": "bytes",
                   "title": "Longest signer name",
                   "description": "Bytes of a signer's name.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 },
                 "idempotency_key_bytes": {
                   "anyOf": [
@@ -17508,7 +17859,8 @@
                   "format": "bytes",
                   "title": "Longest idempotency key",
                   "description": "Bytes of a request's idempotency key.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 },
                 "class_entries": {
                   "anyOf": [
@@ -17528,7 +17880,8 @@
                   ],
                   "title": "Entries per class authorization",
                   "description": "Step kinds, Agents, roles and proposed roles each class authorization may name.",
-                  "default": 64
+                  "default": 64,
+                  "x-null-reads-as": "none"
                 },
                 "pattern_bytes": {
                   "anyOf": [
@@ -17549,7 +17902,8 @@
                   "format": "bytes",
                   "title": "Longest target pattern",
                   "description": "Bytes of a class authorization's target pattern.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 },
                 "name_bytes": {
                   "anyOf": [
@@ -17570,7 +17924,8 @@
                   "format": "bytes",
                   "title": "Longest name in a class authorization",
                   "description": "Bytes of each Agent or role a class authorization names.",
-                  "default": 128
+                  "default": 128,
+                  "x-null-reads-as": "none"
                 },
                 "expired_listed": {
                   "anyOf": [
@@ -17590,7 +17945,8 @@
                   ],
                   "title": "Expired requests listed",
                   "description": "Expired requests one list shows, the newest first.",
-                  "default": 200
+                  "default": 200,
+                  "x-null-reads-as": "none"
                 },
                 "links": {
                   "anyOf": [
@@ -17610,7 +17966,8 @@
                   ],
                   "title": "Links per request",
                   "description": "Links one request may carry.",
-                  "default": 8
+                  "default": 8,
+                  "x-null-reads-as": "none"
                 },
                 "link_label_bytes": {
                   "anyOf": [
@@ -17631,7 +17988,8 @@
                   "format": "bytes",
                   "title": "Longest link label",
                   "description": "Bytes of a link's label.",
-                  "default": 128
+                  "default": 128,
+                  "x-null-reads-as": "none"
                 },
                 "link_url_bytes": {
                   "anyOf": [
@@ -17652,7 +18010,8 @@
                   "format": "bytes",
                   "title": "Longest link address",
                   "description": "Bytes of a link's address.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "thread_bytes": {
                   "anyOf": [
@@ -17673,7 +18032,8 @@
                   "format": "bytes",
                   "title": "Longest thread on a request",
                   "description": "Bytes of what a person and the Agent say on one request, all its messages together.",
-                  "default": 65536
+                  "default": 65536,
+                  "x-null-reads-as": "none"
                 },
                 "options": {
                   "anyOf": [
@@ -17693,7 +18053,8 @@
                   ],
                   "title": "Options per request",
                   "description": "Options one request may offer.",
-                  "default": 5
+                  "default": 5,
+                  "x-null-reads-as": "none"
                 },
                 "form_fields": {
                   "anyOf": [
@@ -17713,7 +18074,8 @@
                   ],
                   "title": "Form fields per request",
                   "description": "Fields one request's form may ask.",
-                  "default": 32
+                  "default": 32,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -17762,7 +18124,8 @@
                   "format": "bytes",
                   "title": "Largest log entry",
                   "description": "Bytes of one entry of the log; a longer one is kept without its data and with its text cut, and says how large it was.",
-                  "default": 1048576
+                  "default": 1048576,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -17794,7 +18157,8 @@
                   "format": "bytes",
                   "title": "Largest audit record",
                   "description": "Bytes of one audit record.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -17814,7 +18178,8 @@
                   ],
                   "title": "Audit records kept",
                   "description": "Audit records kept.",
-                  "default": 10000
+                  "default": 10000,
+                  "x-null-reads-as": "none"
                 },
                 "results": {
                   "anyOf": [
@@ -17834,7 +18199,8 @@
                   ],
                   "title": "Most records in one listing",
                   "description": "Records one listing may ask for.",
-                  "default": 500
+                  "default": 500,
+                  "x-null-reads-as": "none"
                 },
                 "retention": {
                   "anyOf": [
@@ -17856,7 +18222,8 @@
                   "format": "seconds",
                   "title": "Keep audit records for",
                   "description": "Seconds an audit record is kept: writing a record removes those older than this before it. Null keeps every record, and a log past `records` is then read as its newest ones.",
-                  "default": 7776000.0
+                  "default": 7776000.0,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -17891,7 +18258,8 @@
                   "format": "bytes",
                   "title": "Largest brief",
                   "description": "Bytes of one brief.",
-                  "default": 1048576
+                  "default": 1048576,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -17911,7 +18279,8 @@
                   ],
                   "title": "Queued briefs",
                   "description": "Queued briefs.",
-                  "default": 1000
+                  "default": 1000,
+                  "x-null-reads-as": "none"
                 },
                 "provenance_bytes": {
                   "anyOf": [
@@ -17932,7 +18301,8 @@
                   "format": "bytes",
                   "title": "Longest brief provenance",
                   "description": "Bytes of a brief's provenance.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "handle_bytes": {
                   "anyOf": [
@@ -17953,7 +18323,8 @@
                   "format": "bytes",
                   "title": "Longest Mission handle",
                   "description": "Bytes of a Mission's handle: a longer one AI6 gives keeps its start and adds a short hash, and a rename to a longer one is refused. It names a Git branch, so it stays under 240 bytes whatever this says.",
-                  "default": 120
+                  "default": 120,
+                  "x-null-reads-as": "none"
                 },
                 "cancel_settle_after": {
                   "type": "number",
@@ -17997,7 +18368,8 @@
                   "format": "bytes",
                   "title": "Largest Cable record",
                   "description": "Bytes of one Cable record.",
-                  "default": 2097152
+                  "default": 2097152,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -18017,7 +18389,8 @@
                   ],
                   "title": "Cable records kept",
                   "description": "Cable records the Registry holds.",
-                  "default": 10000
+                  "default": 10000,
+                  "x-null-reads-as": "none"
                 },
                 "body_bytes": {
                   "anyOf": [
@@ -18038,7 +18411,8 @@
                   "format": "bytes",
                   "title": "Longest Cable body",
                   "description": "UTF-8 bytes of a Cable's body the Registry stores.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "max_ttl": {
                   "anyOf": [
@@ -18060,7 +18434,8 @@
                   "format": "seconds",
                   "title": "Longest a Cable lives",
                   "description": "Seconds a Cable the Registry stores may live.",
-                  "default": 86400.0
+                  "default": 86400.0,
+                  "x-null-reads-as": "none"
                 },
                 "page": {
                   "anyOf": [
@@ -18080,7 +18455,8 @@
                   ],
                   "title": "Cables in one read",
                   "description": "Cables one read of an inbox or of the held Cables takes.",
-                  "default": 1000
+                  "default": 1000,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18116,7 +18492,8 @@
                   "format": "bytes",
                   "title": "Largest clearance grant",
                   "description": "Bytes of one clearance grant.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "grants": {
                   "anyOf": [
@@ -18136,7 +18513,8 @@
                   ],
                   "title": "Clearance grants",
                   "description": "Clearance grants.",
-                  "default": 10000
+                  "default": 10000,
+                  "x-null-reads-as": "none"
                 },
                 "text_bytes": {
                   "anyOf": [
@@ -18157,7 +18535,8 @@
                   "format": "bytes",
                   "title": "Longest signer, approval, model or reason",
                   "description": "Bytes of a grant's signer, approval, model and reason.",
-                  "default": 512
+                  "default": 512,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18191,7 +18570,8 @@
                   "format": "bytes",
                   "title": "Largest Run context",
                   "description": "Bytes of one Run's context kept; a longer one keeps its newest part and says how large it was.",
-                  "default": 8388608
+                  "default": 8388608,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -18211,7 +18591,8 @@
                   ],
                   "title": "Run contexts kept",
                   "description": "Run contexts kept; the oldest filed go first.",
-                  "default": 2000
+                  "default": 2000,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18244,7 +18625,8 @@
                   "format": "bytes",
                   "title": "Largest Run ledger",
                   "description": "Bytes of one Mission's ledger kept; past it the oldest turns go, from a turn's start, so what stays is still a history a reader accepts.",
-                  "default": 67108864
+                  "default": 67108864,
+                  "x-null-reads-as": "none"
                 },
                 "ledgers": {
                   "anyOf": [
@@ -18264,7 +18646,8 @@
                   ],
                   "title": "Run ledgers kept",
                   "description": "Ledgers kept; the one written to longest ago goes first.",
-                  "default": 2000
+                  "default": 2000,
+                  "x-null-reads-as": "none"
                 },
                 "line_bytes": {
                   "anyOf": [
@@ -18285,7 +18668,8 @@
                   "format": "bytes",
                   "title": "Largest ledger line",
                   "description": "Bytes of one ledger line; a longer one is cut to a note saying how long it was.",
-                  "default": 1048576
+                  "default": 1048576,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18320,7 +18704,8 @@
                   "format": "seconds",
                   "title": "Retry replacing a held file for",
                   "description": "Seconds a record write retries replacing a file another process holds open.",
-                  "default": 2.0
+                  "default": 2.0,
+                  "x-null-reads-as": "none"
                 },
                 "lock_wait": {
                   "anyOf": [
@@ -18342,7 +18727,8 @@
                   "format": "seconds",
                   "title": "Wait for the directory lock",
                   "description": "Seconds a write waits for the Registry's directory lock.",
-                  "default": 30.0
+                  "default": 30.0,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18374,7 +18760,8 @@
                   ],
                   "title": "Held briefs per Operation",
                   "description": "Briefs one Operation may hold.",
-                  "default": 1000
+                  "default": 1000,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -18394,7 +18781,8 @@
                   ],
                   "title": "Held briefs in all",
                   "description": "Briefs held across the Registry.",
-                  "default": 10000
+                  "default": 10000,
+                  "x-null-reads-as": "none"
                 },
                 "results": {
                   "anyOf": [
@@ -18414,7 +18802,8 @@
                   ],
                   "title": "Most held briefs in one listing",
                   "description": "Held briefs one listing may ask for.",
-                  "default": 500
+                  "default": 500,
+                  "x-null-reads-as": "none"
                 },
                 "clearance_bytes": {
                   "anyOf": [
@@ -18435,7 +18824,8 @@
                   "format": "bytes",
                   "title": "Largest stored clearance",
                   "description": "Bytes of a stored clearance, the finding kinds a brief was released from.",
-                  "default": 4096
+                  "default": 4096,
+                  "x-null-reads-as": "none"
                 },
                 "reason_bytes": {
                   "anyOf": [
@@ -18456,7 +18846,8 @@
                   "format": "bytes",
                   "title": "Longest refusal reason",
                   "description": "Bytes of the reason a held brief is refused for.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "actor_bytes": {
                   "anyOf": [
@@ -18477,7 +18868,8 @@
                   "format": "bytes",
                   "title": "Longest name of who decided",
                   "description": "Bytes of who released or refused a held brief.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18514,7 +18906,8 @@
                   "format": "bytes",
                   "title": "Largest hold",
                   "description": "Bytes of one hold.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "holds": {
                   "anyOf": [
@@ -18534,7 +18927,8 @@
                   ],
                   "title": "Holds",
                   "description": "Holds.",
-                  "default": 10000
+                  "default": 10000,
+                  "x-null-reads-as": "none"
                 },
                 "text_bytes": {
                   "anyOf": [
@@ -18555,7 +18949,8 @@
                   "format": "bytes",
                   "title": "Longest reason, holder or route name",
                   "description": "Bytes of a hold's reason, holder and route names.",
-                  "default": 2048
+                  "default": 2048,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18588,7 +18983,8 @@
                   ],
                   "title": "Linked issues per Mission",
                   "description": "Linked issues one Mission holds at once; unlinked ones do not count.",
-                  "default": 32
+                  "default": 32,
+                  "x-null-reads-as": "none"
                 },
                 "outbox_records": {
                   "anyOf": [
@@ -18608,7 +19004,8 @@
                   ],
                   "title": "Outbox entries kept",
                   "description": "Outbox entries kept; settled ones are dropped oldest first.",
-                  "default": 1000
+                  "default": 1000,
+                  "x-null-reads-as": "none"
                 },
                 "entry_bytes": {
                   "anyOf": [
@@ -18629,7 +19026,8 @@
                   "format": "bytes",
                   "title": "Largest outbox entry",
                   "description": "Bytes of one outbox entry's text and payload.",
-                  "default": 131072
+                  "default": 131072,
+                  "x-null-reads-as": "none"
                 },
                 "replies_per_mission": {
                   "anyOf": [
@@ -18649,7 +19047,8 @@
                   ],
                   "title": "Stored replies per Mission",
                   "description": "Replies from a linked issue one Mission stores; delivered ones make room first.",
-                  "default": 200
+                  "default": 200,
+                  "x-null-reads-as": "none"
                 },
                 "reply_bytes": {
                   "anyOf": [
@@ -18670,7 +19069,8 @@
                   "format": "bytes",
                   "title": "Longest stored reply",
                   "description": "Bytes of one stored reply, cut past it.",
-                  "default": 65536
+                  "default": 65536,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18705,7 +19105,8 @@
                   ],
                   "title": "Reports per logbook",
                   "description": "Reports kept per logbook, and handed to the next round.",
-                  "default": 20
+                  "default": 20,
+                  "x-null-reads-as": "none"
                 },
                 "summary_bytes": {
                   "anyOf": [
@@ -18726,7 +19127,8 @@
                   "format": "bytes",
                   "title": "Longest report summary",
                   "description": "Bytes of a report's summary.",
-                  "default": 4096
+                  "default": 4096,
+                  "x-null-reads-as": "none"
                 },
                 "findings": {
                   "anyOf": [
@@ -18746,7 +19148,8 @@
                   ],
                   "title": "Findings per report",
                   "description": "Findings per report.",
-                  "default": 32
+                  "default": 32,
+                  "x-null-reads-as": "none"
                 },
                 "finding_bytes": {
                   "anyOf": [
@@ -18767,7 +19170,8 @@
                   "format": "bytes",
                   "title": "Longest finding",
                   "description": "Bytes of one finding.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18802,7 +19206,8 @@
                   "format": "bytes",
                   "title": "Largest piece of mail",
                   "description": "Bytes of one piece of mail as the Registry holds it (sealed, so about a third more than what it says). The default carries the largest answer a Station gives a gateway (`[assistant.gateway] source_answer_bytes` at its default); a smaller bound refuses the answers past it.",
-                  "default": 2097152
+                  "default": 2097152,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18834,7 +19239,8 @@
                   "format": "bytes",
                   "title": "Largest person record",
                   "description": "Bytes of one person's record.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "principals": {
                   "anyOf": [
@@ -18854,7 +19260,8 @@
                   ],
                   "title": "People kept",
                   "description": "People kept.",
-                  "default": 1000000
+                  "default": 1000000,
+                  "x-null-reads-as": "none"
                 },
                 "groups": {
                   "anyOf": [
@@ -18874,7 +19281,8 @@
                   ],
                   "title": "Groups on a person",
                   "description": "Groups kept on one person.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "text_bytes": {
                   "anyOf": [
@@ -18895,7 +19303,8 @@
                   "format": "bytes",
                   "title": "Longest ID, name or group",
                   "description": "Bytes of a person's ID, names and each group.",
-                  "default": 512
+                  "default": 512,
+                  "x-null-reads-as": "none"
                 },
                 "refresh": {
                   "anyOf": [
@@ -18917,7 +19326,8 @@
                   "format": "seconds",
                   "title": "Sighting refresh",
                   "description": "How old a person's last sighting may be before another sign-in writes it again; a changed name or group is written at once.",
-                  "default": 300.0
+                  "default": 300.0,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -18953,7 +19363,8 @@
                   "format": "bytes",
                   "title": "Largest Mission proposal",
                   "description": "Bytes of one Mission proposal.",
-                  "default": 1048576
+                  "default": 1048576,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -18973,7 +19384,8 @@
                   ],
                   "title": "Pending proposals per Operation",
                   "description": "Pending Mission proposals per Operation.",
-                  "default": 1000
+                  "default": 1000,
+                  "x-null-reads-as": "none"
                 },
                 "results": {
                   "anyOf": [
@@ -18993,7 +19405,8 @@
                   ],
                   "title": "Most proposals in one listing",
                   "description": "Proposals one listing may ask for.",
-                  "default": 500
+                  "default": 500,
+                  "x-null-reads-as": "none"
                 },
                 "idempotency_key_bytes": {
                   "anyOf": [
@@ -19014,7 +19427,8 @@
                   "format": "bytes",
                   "title": "Longest idempotency key",
                   "description": "Bytes of a proposal's idempotency key.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -19049,7 +19463,8 @@
                   "format": "bytes",
                   "title": "Largest quarantine record",
                   "description": "Bytes of one quarantine record.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -19069,7 +19484,8 @@
                   ],
                   "title": "Quarantine records",
                   "description": "Quarantine records.",
-                  "default": 10000
+                  "default": 10000,
+                  "x-null-reads-as": "none"
                 },
                 "incidents": {
                   "anyOf": [
@@ -19089,7 +19505,8 @@
                   ],
                   "title": "Incidents per Agent",
                   "description": "Incidents kept per Agent.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 },
                 "keep_incidents": {
                   "anyOf": [
@@ -19111,7 +19528,8 @@
                   "format": "seconds",
                   "title": "Keep an incident for",
                   "description": "Seconds an incident is kept.",
-                  "default": 604800.0
+                  "default": 604800.0,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -19146,7 +19564,8 @@
                   "format": "bytes",
                   "title": "Largest Report",
                   "description": "Bytes of one Report record.",
-                  "default": 2097152
+                  "default": 2097152,
+                  "x-null-reads-as": "none"
                 },
                 "reports": {
                   "anyOf": [
@@ -19166,7 +19585,8 @@
                   ],
                   "title": "Reports kept",
                   "description": "Reports kept.",
-                  "default": 100000
+                  "default": 100000,
+                  "x-null-reads-as": "none"
                 },
                 "text_bytes": {
                   "anyOf": [
@@ -19187,7 +19607,8 @@
                   "format": "bytes",
                   "title": "Longest Report text",
                   "description": "Bytes of a Report's text.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "knowledge_text_bytes": {
                   "anyOf": [
@@ -19208,7 +19629,8 @@
                   "format": "bytes",
                   "title": "Longest knowledge text",
                   "description": "Bytes of the text of a memory, tradecraft, a rule or a contact.",
-                  "default": 262144
+                  "default": 262144,
+                  "x-null-reads-as": "none"
                 },
                 "name_bytes": {
                   "anyOf": [
@@ -19229,7 +19651,8 @@
                   "format": "bytes",
                   "title": "Longest title or name",
                   "description": "Bytes of a Report's kind and title, and of each name on it: filer, links, compartments.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 },
                 "links": {
                   "anyOf": [
@@ -19249,7 +19672,8 @@
                   ],
                   "title": "Links on a Report",
                   "description": "Links on one Report.",
-                  "default": 64
+                  "default": 64,
+                  "x-null-reads-as": "none"
                 },
                 "page": {
                   "anyOf": [
@@ -19269,7 +19693,8 @@
                   ],
                   "title": "Reports in one list",
                   "description": "Reports one list returns.",
-                  "default": 1000
+                  "default": 1000,
+                  "x-null-reads-as": "none"
                 },
                 "per_run": {
                   "anyOf": [
@@ -19289,7 +19714,8 @@
                   ],
                   "title": "Reports per Run in the window",
                   "description": "Reports one Agent Run may file in the window.",
-                  "default": 20
+                  "default": 20,
+                  "x-null-reads-as": "none"
                 },
                 "per_operation": {
                   "anyOf": [
@@ -19309,7 +19735,8 @@
                   ],
                   "title": "Agent Reports per scope in the window",
                   "description": "Reports Agents together may file against one scope in the window.",
-                  "default": 200
+                  "default": 200,
+                  "x-null-reads-as": "none"
                 },
                 "window": {
                   "type": "number",
@@ -19339,7 +19766,8 @@
                   "format": "seconds",
                   "title": "Keep a closed Report for",
                   "description": "Seconds a closed Report is kept; `null` keeps it for good.",
-                  "default": "none"
+                  "default": "none",
+                  "x-null-reads-as": "default"
                 },
                 "versions": {
                   "anyOf": [
@@ -19359,7 +19787,8 @@
                   ],
                   "title": "Prior revisions of a Report",
                   "description": "Prior revisions kept of one Report; forgetting a memory removes them. `0` keeps none.",
-                  "default": 8
+                  "default": 8,
+                  "x-null-reads-as": "none"
                 },
                 "summary_bytes": {
                   "anyOf": [
@@ -19380,7 +19809,8 @@
                   "format": "bytes",
                   "title": "Longest Report summary",
                   "description": "Bytes of a Report's one-line summary.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "topics": {
                   "anyOf": [
@@ -19400,7 +19830,8 @@
                   ],
                   "title": "Topics on a Report",
                   "description": "Topics on one Report, each at most `name_bytes`.",
-                  "default": 16
+                  "default": 16,
+                  "x-null-reads-as": "none"
                 },
                 "scope_entries": {
                   "anyOf": [
@@ -19420,7 +19851,8 @@
                   ],
                   "title": "Standing Reports in a scope",
                   "description": "Standing Reports of the known kinds (memory, tradecraft, rule, contact) in one scope.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "scope_bytes": {
                   "anyOf": [
@@ -19441,7 +19873,8 @@
                   "format": "bytes",
                   "title": "All the standing Reports of a scope",
                   "description": "Bytes of every standing known-kind Report's title, summary and text in one scope.",
-                  "default": 8388608
+                  "default": 8388608,
+                  "x-null-reads-as": "none"
                 },
                 "proposals": {
                   "anyOf": [
@@ -19461,7 +19894,8 @@
                   ],
                   "title": "Proposals waiting in a scope",
                   "description": "Proposals (open Reports of a known kind) waiting in one scope.",
-                  "default": 64
+                  "default": 64,
+                  "x-null-reads-as": "none"
                 },
                 "index_bytes": {
                   "anyOf": [
@@ -19482,7 +19916,8 @@
                   "format": "bytes",
                   "title": "Words of a Report in the text index",
                   "description": "Bytes of a Report's distinct words a database's text index holds. A word past it is found only by a search that matched another word of the Report, and PostgreSQL refuses an index of 1 MiB or more for one Report.",
-                  "default": 524288
+                  "default": 524288,
+                  "x-null-reads-as": "none"
                 },
                 "search_results": {
                   "anyOf": [
@@ -19502,7 +19937,8 @@
                   ],
                   "title": "Reports a search answers",
                   "description": "Reports one search answers.",
-                  "default": 50
+                  "default": 50,
+                  "x-null-reads-as": "none"
                 },
                 "query_bytes": {
                   "anyOf": [
@@ -19523,7 +19959,8 @@
                   "format": "bytes",
                   "title": "Longest search",
                   "description": "Bytes of what one search asks for.",
-                  "default": 4096
+                  "default": 4096,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -19574,7 +20011,8 @@
                   "format": "bytes",
                   "title": "Largest Run record",
                   "description": "Bytes of one Run record.",
-                  "default": 65536
+                  "default": 65536,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -19594,7 +20032,8 @@
                   ],
                   "title": "Run records",
                   "description": "Run records.",
-                  "default": 100000
+                  "default": 100000,
+                  "x-null-reads-as": "none"
                 },
                 "id_bytes": {
                   "anyOf": [
@@ -19615,7 +20054,8 @@
                   "format": "bytes",
                   "title": "Longest Run ID",
                   "description": "Bytes of a Run ID.",
-                  "default": 128
+                  "default": 128,
+                  "x-null-reads-as": "none"
                 },
                 "exposures": {
                   "anyOf": [
@@ -19635,7 +20075,8 @@
                   ],
                   "title": "Exposures per Run",
                   "description": "Exposures recorded per Run.",
-                  "default": 32
+                  "default": 32,
+                  "x-null-reads-as": "none"
                 },
                 "exposure_source_bytes": {
                   "anyOf": [
@@ -19656,7 +20097,8 @@
                   "format": "bytes",
                   "title": "Longest exposure source",
                   "description": "Bytes of an exposure's source.",
-                  "default": 128
+                  "default": 128,
+                  "x-null-reads-as": "none"
                 },
                 "recent_events": {
                   "anyOf": [
@@ -19676,7 +20118,8 @@
                   ],
                   "title": "Recent event lines per Run",
                   "description": "Recent event lines kept per Run.",
-                  "default": 20
+                  "default": 20,
+                  "x-null-reads-as": "none"
                 },
                 "recent_event_chars": {
                   "anyOf": [
@@ -19696,7 +20139,8 @@
                   ],
                   "title": "Longest recent event line",
                   "description": "Characters kept of each recent event line and of a lost Run's reason.",
-                  "default": 300
+                  "default": 300,
+                  "x-null-reads-as": "none"
                 },
                 "exposure_sources": {
                   "anyOf": [
@@ -19716,7 +20160,8 @@
                   ],
                   "title": "Sources of exposure per brief",
                   "description": "Sources of exposure one Run's brief records; the rest are not kept.",
-                  "default": 32
+                  "default": 32,
+                  "x-null-reads-as": "none"
                 },
                 "final_report_bytes": {
                   "anyOf": [
@@ -19737,7 +20182,8 @@
                   "format": "bytes",
                   "title": "Longest final report",
                   "description": "Bytes kept of an Agent's final message for its Mission's outcome; a longer one is cut and says so.",
-                  "default": 65536
+                  "default": 65536,
+                  "x-null-reads-as": "none"
                 },
                 "verdict_note_bytes": {
                   "anyOf": [
@@ -19758,7 +20204,8 @@
                   "format": "bytes",
                   "title": "Longest verdict note",
                   "description": "Bytes of the note a person gives with a verdict on a Mission's outcome.",
-                  "default": 4096
+                  "default": 4096,
+                  "x-null-reads-as": "none"
                 },
                 "amendment_bytes": {
                   "anyOf": [
@@ -19779,7 +20226,8 @@
                   "format": "bytes",
                   "title": "Longest redispatch amendment",
                   "description": "Bytes of what a redispatch adds to the next run's task.",
-                  "default": 8192
+                  "default": 8192,
+                  "x-null-reads-as": "none"
                 },
                 "deliverables": {
                   "anyOf": [
@@ -19799,7 +20247,8 @@
                   ],
                   "title": "Deliverables per attempt",
                   "description": "Deliverables kept on one run.",
-                  "default": 32
+                  "default": 32,
+                  "x-null-reads-as": "none"
                 },
                 "evidence_entries": {
                   "anyOf": [
@@ -19819,7 +20268,8 @@
                   ],
                   "title": "Probe findings per attempt",
                   "description": "Probe findings kept on one run; the oldest go first.",
-                  "default": 64
+                  "default": 64,
+                  "x-null-reads-as": "none"
                 },
                 "evidence_detail_chars": {
                   "anyOf": [
@@ -19839,7 +20289,8 @@
                   ],
                   "title": "Longest probe finding",
                   "description": "Characters kept of a probe finding's detail.",
-                  "default": 300
+                  "default": 300,
+                  "x-null-reads-as": "none"
                 },
                 "start_entries": {
                   "anyOf": [
@@ -19859,7 +20310,8 @@
                   ],
                   "title": "Starts per Run",
                   "description": "Starts kept on one Run; the oldest go first.",
-                  "default": 32
+                  "default": 32,
+                  "x-null-reads-as": "none"
                 },
                 "prompt_excerpt_chars": {
                   "anyOf": [
@@ -19879,7 +20331,8 @@
                   ],
                   "title": "Longest prompt excerpt",
                   "description": "Characters kept of the prompt a start gave; its whole length and digest are kept too.",
-                  "default": 200
+                  "default": 200,
+                  "x-null-reads-as": "none"
                 },
                 "refused_audit_window": {
                   "type": "number",
@@ -19963,7 +20416,8 @@
                   "format": "bytes",
                   "title": "Longest Sleeper prompt",
                   "description": "Bytes of a Sleeper's prompt.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 },
                 "lookback_days": {
                   "type": "integer",
@@ -19991,7 +20445,8 @@
                   ],
                   "title": "Skipped windows named one by one",
                   "description": "Skipped windows the timeline names one by one when a later window comes; any older ones are one event.",
-                  "default": 64
+                  "default": 64,
+                  "x-null-reads-as": "none"
                 },
                 "sweep_items": {
                   "anyOf": [
@@ -20011,7 +20466,8 @@
                   ],
                   "title": "Source items a sweep brief lists",
                   "description": "Source items a sweep brief lists, oldest change first. The brief says how many it left out, and the next sweep lists them once this one has settled.",
-                  "default": 50
+                  "default": 50,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -20046,7 +20502,8 @@
                   "format": "bytes",
                   "title": "Longest Source item text",
                   "description": "Bytes of a Source item's text.",
-                  "default": 65536
+                  "default": 65536,
+                  "x-null-reads-as": "none"
                 },
                 "report_attempts": {
                   "anyOf": [
@@ -20066,7 +20523,8 @@
                   ],
                   "title": "Tries to report a finished brief",
                   "description": "Times reporting a finished brief to its Source is tried before it is dropped.",
-                  "default": 5
+                  "default": 5,
+                  "x-null-reads-as": "none"
                 },
                 "name_bytes": {
                   "anyOf": [
@@ -20087,7 +20545,8 @@
                   "format": "bytes",
                   "title": "Longest name beside a Mission ID",
                   "description": "Bytes of the name a brief shows beside its Mission ID.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -20121,7 +20580,8 @@
                   "format": "bytes",
                   "title": "Largest Station record",
                   "description": "Bytes of one Station record.",
-                  "default": 1048576
+                  "default": 1048576,
+                  "x-null-reads-as": "none"
                 },
                 "records": {
                   "anyOf": [
@@ -20141,7 +20601,8 @@
                   ],
                   "title": "Station records",
                   "description": "Station records.",
-                  "default": 1000
+                  "default": 1000,
+                  "x-null-reads-as": "none"
                 },
                 "settings_bytes": {
                   "anyOf": [
@@ -20162,7 +20623,8 @@
                   "format": "bytes",
                   "title": "Largest Station settings record",
                   "description": "Bytes of a Station's settings record.",
-                  "default": 4096
+                  "default": 4096,
+                  "x-null-reads-as": "none"
                 },
                 "mission_capacity": {
                   "anyOf": [
@@ -20182,7 +20644,8 @@
                   ],
                   "title": "Most Missions a Station may run at once",
                   "description": "Missions a Station's settings may let it run at once.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "gone_dark_after": {
                   "type": "number",
@@ -20228,7 +20691,8 @@
                   "format": "seconds",
                   "title": "A stopped Station keeps its Missions for",
                   "description": "Seconds after its lease lapsed that a Mission stays with a Station stopped on purpose. Past them another Station that could do the work takes it over, as when a Station is lost; a Mission no other Station could take stays until the mark ends. `none` keeps every Mission for as long as the mark lasts.",
-                  "default": 900.0
+                  "default": 900.0,
+                  "x-null-reads-as": "none"
                 },
                 "stop_text_bytes": {
                   "anyOf": [
@@ -20249,7 +20713,8 @@
                   "format": "bytes",
                   "title": "Longest reason for a Station's stop",
                   "description": "Bytes of the reason, and of the name of who set it, in a Station's stop mark.",
-                  "default": 512
+                  "default": 512,
+                  "x-null-reads-as": "none"
                 },
                 "verifying_gone_after": {
                   "anyOf": [
@@ -20271,7 +20736,8 @@
                   "format": "seconds",
                   "title": "A verifying Mission's Station is gone after",
                   "description": "Seconds after its last check-in that a Station which holds a verifying Mission counts as gone for it: the Headquarters Station then files a Report for a person. The Mission is never failed by it; `none` never reports one, and a Station counts only once it is dark as well.",
-                  "default": 21600.0
+                  "default": 21600.0,
+                  "x-null-reads-as": "none"
                 },
                 "verifying_report_after": {
                   "anyOf": [
@@ -20293,7 +20759,8 @@
                   "format": "seconds",
                   "title": "A Mission verifying too long is reported after",
                   "description": "Seconds a Mission may stay verifying, on any Station, before the Headquarters Station files a Report for a person naming it, since when, its Operation's charge's last turn and that charge's Agent. The Mission is never failed by it; `none` never reports one.",
-                  "default": 86400.0
+                  "default": 86400.0,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -20334,7 +20801,8 @@
                   ],
                   "title": "Events kept",
                   "description": "Events kept; the oldest are dropped past it.",
-                  "default": 10000
+                  "default": 10000,
+                  "x-null-reads-as": "none"
                 },
                 "record_bytes": {
                   "anyOf": [
@@ -20355,7 +20823,8 @@
                   "format": "bytes",
                   "title": "Largest event",
                   "description": "Bytes of one event.",
-                  "default": 8192
+                  "default": 8192,
+                  "x-null-reads-as": "none"
                 },
                 "id_bytes": {
                   "anyOf": [
@@ -20376,7 +20845,8 @@
                   "format": "bytes",
                   "title": "Longest event ID",
                   "description": "Bytes of an event's ID.",
-                  "default": 128
+                  "default": 128,
+                  "x-null-reads-as": "none"
                 },
                 "name_bytes": {
                   "anyOf": [
@@ -20397,7 +20867,8 @@
                   "format": "bytes",
                   "title": "Longest kind, action or detail key",
                   "description": "Bytes of an event's kind, action and detail keys.",
-                  "default": 64
+                  "default": 64,
+                  "x-null-reads-as": "none"
                 },
                 "text_bytes": {
                   "anyOf": [
@@ -20418,7 +20889,8 @@
                   "format": "bytes",
                   "title": "Longest event text",
                   "description": "Bytes of an event's Operation, Station, Mission, Run, actor and detail values.",
-                  "default": 256
+                  "default": 256,
+                  "x-null-reads-as": "none"
                 },
                 "detail_entries": {
                   "anyOf": [
@@ -20438,7 +20910,8 @@
                   ],
                   "title": "Details per event",
                   "description": "Detail entries per event.",
-                  "default": 8
+                  "default": 8,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -20475,7 +20948,8 @@
                   "format": "bytes",
                   "title": "Largest access token record",
                   "description": "Bytes of one access token record.",
-                  "default": 16384
+                  "default": 16384,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -20507,7 +20981,8 @@
                   "format": "bytes",
                   "title": "Largest usage ledger",
                   "description": "Bytes of one Mission's usage ledger.",
-                  "default": 1048576
+                  "default": 1048576,
+                  "x-null-reads-as": "none"
                 },
                 "kept_days": {
                   "type": "integer",
@@ -20547,7 +21022,8 @@
                   ],
                   "title": "Charge records",
                   "description": "Charge records the Registry keeps.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "record_bytes": {
                   "anyOf": [
@@ -20568,7 +21044,8 @@
                   "format": "bytes",
                   "title": "Largest charge record",
                   "description": "Bytes of one charge's record.",
-                  "default": 1048576
+                  "default": 1048576,
+                  "x-null-reads-as": "none"
                 },
                 "logbook": {
                   "anyOf": [
@@ -20588,7 +21065,8 @@
                   ],
                   "title": "Logbook entries per charge",
                   "description": "Logbook entries kept per charge, and handed to a fresh Run; past it the oldest go.",
-                  "default": 100
+                  "default": 100,
+                  "x-null-reads-as": "none"
                 },
                 "entry_bytes": {
                   "anyOf": [
@@ -20609,7 +21087,8 @@
                   "format": "bytes",
                   "title": "Longest logbook entry",
                   "description": "Bytes of one logbook entry's text, or of a control's note; a longer entry is cut.",
-                  "default": 2048
+                  "default": 2048,
+                  "x-null-reads-as": "none"
                 },
                 "seen": {
                   "anyOf": [
@@ -20629,7 +21108,8 @@
                   ],
                   "title": "Events remembered per charge",
                   "description": "Events a charge remembers being told of, so it is not told twice; past it the oldest go.",
-                  "default": 1024
+                  "default": 1024,
+                  "x-null-reads-as": "none"
                 },
                 "controls": {
                   "anyOf": [
@@ -20649,7 +21129,8 @@
                   ],
                   "title": "Controls waiting per charge",
                   "description": "Controls waiting for a charge's Station; past it a control is refused.",
-                  "default": 32
+                  "default": 32,
+                  "x-null-reads-as": "none"
                 }
               },
               "additionalProperties": false,
@@ -20923,7 +21404,8 @@
               "format": "bytes",
               "title": "Loadout document",
               "description": "Bytes of the compact JSON loadout document (`loadout`, `sandbox`, `mcp`, `overlay`, `secret`, `secret_provider` and `pool` records together).",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "loadout_value_chars": {
               "anyOf": [
@@ -20943,7 +21425,8 @@
               ],
               "title": "One loadout value, in characters",
               "description": "Characters of one text value in a loadout document.",
-              "default": 4096
+              "default": 4096,
+              "x-null-reads-as": "none"
             },
             "access_policy_bytes": {
               "anyOf": [
@@ -20964,7 +21447,8 @@
               "format": "bytes",
               "title": "Access policy",
               "description": "Bytes of the compact JSON access policy (the `access` record).",
-              "default": 1048576
+              "default": 1048576,
+              "x-null-reads-as": "none"
             },
             "replace_retry": {
               "anyOf": [
@@ -20986,7 +21470,8 @@
               "format": "seconds",
               "title": "Wait for a reader of a family file",
               "description": "Seconds a directory provider's replacement of a family file waits for a reader that has the file open.",
-              "default": 2.0
+              "default": 2.0,
+              "x-null-reads-as": "none"
             }
           },
           "additionalProperties": false,

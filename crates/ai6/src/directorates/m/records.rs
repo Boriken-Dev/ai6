@@ -4,7 +4,6 @@
 //! the type comes from that value, so every format, the forms and the wire read one shape. A
 //! refusal names the key, never the value.
 
-#[cfg(feature = "daemon")]
 use guatiao::ToValue;
 use guatiao::schema::SchemaDoc;
 use guatiao::{FromValue, Map, TryAsMut};
@@ -32,6 +31,8 @@ use crate::directorates::m::roster::{
     RosterSettings,
 };
 use crate::wire::OpaqueJson;
+
+mod null_reads;
 
 /// `T` from a value.
 pub(crate) fn from_value<T: FromValue>(value: &guatiao::Value) -> Result<T, String> {
@@ -138,9 +139,35 @@ impl std::fmt::Display for RecordFormError {
 
 impl std::error::Error for RecordFormError {}
 
-fn built<T: guatiao::Schema + Screen>(key: RecordKey) -> Result<RecordForm, RecordFormError> {
+/// The form of a type that reads and writes through guatiao's value.
+fn built<T: guatiao::Schema + Screen + FromValue + ToValue>(
+    key: RecordKey,
+) -> Result<RecordForm, RecordFormError> {
+    built_by::<T>(key, &|written| {
+        let record: T = from_value(written)?;
+        record.to_value().map_err(|error| error.to_string())
+    })
+}
+
+/// The form of a type that reads and writes through serde.
+fn built_serde<T: guatiao::Schema + Screen + Serialize + serde::de::DeserializeOwned>(
+    key: RecordKey,
+) -> Result<RecordForm, RecordFormError> {
+    built_by::<T>(key, &|written| {
+        let record: T =
+            guatiao_serde::adapt::from_value(written).map_err(|error| error.to_string())?;
+        guatiao_serde::adapt::to_value_in(&record, guatiao::Alloc::rust())
+            .map_err(|error| error.to_string())
+    })
+}
+
+/// A form, with what a null reads as at each lifted bound found through `read`.
+fn built_by<T: guatiao::Schema + Screen>(
+    key: RecordKey,
+    read: null_reads::Reader<'_>,
+) -> Result<RecordForm, RecordFormError> {
     let failed = |error: &dyn std::fmt::Display| RecordFormError(error.to_string());
-    let schema = T::schema().map_err(|error| failed(&error))?;
+    let mut schema = T::schema().map_err(|error| failed(&error))?;
     let form = T::form(guatiao::Alloc::rust()).map_err(|error| failed(&error))?;
     let (Some(schema_ref), Some(form_ref)) = (
         guatiao::schema::read::SchemaRef::new(&schema),
@@ -151,6 +178,7 @@ fn built<T: guatiao::Schema + Screen>(key: RecordKey) -> Result<RecordForm, Reco
         ));
     };
     check(schema_ref, form_ref).map_err(|error| failed(&error))?;
+    null_reads::annotate(&mut schema, read);
     Ok(RecordForm {
         schema: SchemaDoc::from_value(&schema).map_err(|error| failed(&error))?,
         form: SerdeValue::from(form),
@@ -206,7 +234,7 @@ impl EditorForm {
     /// When the declaration fails to build a matching schema and form.
     pub fn form(self) -> Result<RecordForm, RecordFormError> {
         match self {
-            Self::AgentRole => built::<AgentRole>(named("Role ID", "")).map(|form| {
+            Self::AgentRole => built_serde::<AgentRole>(named("Role ID", "")).map(|form| {
                 omit(
                     form,
                     &["review", "require_approval_before_done", "deliverables"],

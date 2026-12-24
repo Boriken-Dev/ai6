@@ -474,6 +474,25 @@ void main() {
       expect(settings.value(), assistant);
     });
 
+    test(
+      'a Sleeper that sweeps a Source keeps it when the record is saved',
+      () {
+        const operation = <String, Object?>{
+          'sleepers': {
+            'round': {
+              'schedule': '0 6 * * 1',
+              'title': 'Weekly',
+              'sweep': 'tracker',
+            },
+          },
+        };
+        final model = _model('operations', operation);
+        addTearDown(model.dispose);
+        expect(model.value(), operation);
+        expect(model.text('sleepers["round"].sweep'), 'tracker');
+      },
+    );
+
     test('an entry of a map of groups lays out by its own form', () {
       final model = _model('operations', {
         'sleepers': {
@@ -545,6 +564,38 @@ void main() {
       final other = ooFormModel(schema: bound({}), value: const {'live': null});
       addTearDown(other.dispose);
       expect(other.value(), {'live': null});
+    });
+
+    test('a null is No limit only where the record reads it so', () {
+      Map<String, Object?> bound(String? reads) => {
+        'anyOf': [
+          {'type': 'integer', 'minimum': 0},
+          {
+            'type': 'string',
+            'enum': ['none'],
+            'x-enum-labels': {'none': 'No limit'},
+          },
+        ],
+        'title': 'A bound',
+        'default': 5,
+        'x-null-reads-as': ?reads,
+      };
+      final schema = {
+        'type': 'object',
+        'properties': {
+          'lifted': bound('none'),
+          'given': bound('default'),
+          'unsaid': bound(null),
+        },
+      };
+      final model = ooFormModel(
+        schema: schema,
+        value: const {'lifted': null, 'given': null, 'unsaid': null},
+      );
+      addTearDown(model.dispose);
+      // What was a null is still one on a save, and shows as not set with its default.
+      expect(model.value(), {'lifted': 'none', 'given': null, 'unsaid': null});
+      expect(model.modified.map((field) => field.path), ['lifted']);
     });
 
     test('what will not read as its kind is named, by its path', () {
