@@ -1195,6 +1195,20 @@ impl RosterError {
     }
 }
 
+/// Whether `message` (a [`RosterError`]'s) says the roster lacks a name it was asked for: an
+/// Operation, an Agent or a role, or an Agent not posted to the Operation. A roster that is behind
+/// its source lacks names the source has, so a refusal that says so is checked again on what the
+/// source holds now before anything is ended for good.
+#[cfg_attr(
+    not(feature = "daemon"),
+    allow(dead_code, reason = "used only by the daemon")
+)]
+pub(crate) fn lacks_a_name(message: &str) -> bool {
+    message.starts_with("no registered Operation")
+        || message.starts_with("no configured Agent")
+        || message.contains(" is not posted to Operation ")
+}
+
 impl std::fmt::Display for RosterError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.message)

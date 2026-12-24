@@ -2658,9 +2658,21 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
         if recovery::settle_ended_own_claim(state, lease) {
             continue;
         }
-        if let Err(error) = ensure_leased_mission(state, lease) {
-            let _ = finish_intake_claim(state, lease, &MissionOutcome::failed(error), false);
-            continue;
+        match ensure_leased_mission(state, lease) {
+            Ok(()) => {}
+            // The roster may be behind the Registry and cannot be read: the claim is kept, and the
+            // Mission made when it can.
+            Err(Undecided::Behind(why)) => {
+                tracing::info!("Mission of claim {:?} waits: {why}", lease.key());
+                let _ = state
+                    .intake
+                    .renew(lease.key(), station, state.mission_lease());
+                continue;
+            }
+            Err(Undecided::Refused(error)) => {
+                let _ = finish_intake_claim(state, lease, &MissionOutcome::failed(error), false);
+                continue;
+            }
         }
         let held = lease.meta().mission_id.as_deref().unwrap_or(lease.key());
         if orphans.contains(held) {
@@ -2719,9 +2731,24 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
         ) {
             continue;
         }
-        let (operation_id, named_agent, role_id) = match resolve_brief_assignment(state, &brief) {
+        // The roster may be a poll behind the Registry: a brief for an Operation set a second ago
+        // is decided on what the source holds now, and waits, with the reason, when that cannot be
+        // read.
+        let (assigned, fresh) =
+            decide_after_reading(state, |on| resolve_brief_assignment(on, &brief));
+        let state = fresh.as_ref().unwrap_or(state);
+        let (operation_id, named_agent, role_id) = match assigned {
             Ok(assignment) => assignment,
-            Err(error) => {
+            Err(Undecided::Behind(why)) => {
+                accounts::note_unplaced(
+                    state,
+                    &brief.key(),
+                    brief.operation.as_deref().unwrap_or_default(),
+                    &why,
+                );
+                continue;
+            }
+            Err(Undecided::Refused(error)) => {
                 let meta = LeaseMeta::mission(mission_id.as_str());
                 let claimed = state.intake.claim_with_lease(
                     Some(&brief.key()),
@@ -4783,6 +4810,51 @@ fn resolve_brief_assignment(
     ))
 }
 
+/// What a decision that would end a brief or a Mission for a name its roster lacks came to.
+enum Undecided {
+    /// Refused on the configuration read now: the Registry does not know it either.
+    Refused(String),
+    /// The roster may be behind its source, which cannot be read or whose newest revision is
+    /// refused: absence proves nothing, so the caller waits and says why.
+    Behind(String),
+}
+
+impl From<String> for Undecided {
+    fn from(refusal: String) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl std::fmt::Display for Undecided {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(reason) | Self::Behind(reason) => formatter.write_str(reason),
+        }
+    }
+}
+
+/// `decide` on `state`. A roster is read from the configuration at a poll, so a name the Registry
+/// took a second ago (an Operation `set` just now) may not be in it yet: when `decide` says the
+/// roster lacks a name, the configuration is read again and `decide` is made once more on it. The
+/// state it was then made on comes back beside the answer, for what follows in the same step. Blocks
+/// on the source.
+fn decide_after_reading<T>(
+    state: &DaemonState,
+    decide: impl Fn(&DaemonState) -> Result<T, String>,
+) -> (Result<T, Undecided>, Option<DaemonState>) {
+    let first = match decide(state) {
+        Ok(decided) => return (Ok(decided), None),
+        Err(first) => first,
+    };
+    if !roster::lacks_a_name(&first) {
+        return (Err(Undecided::Refused(first)), None);
+    }
+    match state.read_again() {
+        Ok(fresh) => (decide(&fresh).map_err(Undecided::Refused), Some(fresh)),
+        Err(why) => (Err(Undecided::Behind(format!("{first} ({why})"))), None),
+    }
+}
+
 /// The posted, unquarantined Agent that best fits the brief's role and tags among those whose
 /// handler is one of `handlers`, or any handler when `None`.
 fn brief_agent(
@@ -5034,7 +5106,7 @@ fn create_intake_mission(
     created
 }
 
-fn ensure_leased_mission(state: &DaemonState, lease: &Lease) -> Result<(), String> {
+fn ensure_leased_mission(state: &DaemonState, lease: &Lease) -> Result<(), Undecided> {
     let mission_id = lease
         .meta()
         .mission_id
@@ -5058,7 +5130,7 @@ fn ensure_leased_mission(state: &DaemonState, lease: &Lease) -> Result<(), Strin
         let operation = existing.operation_id.as_deref().unwrap_or_default();
         if !is_next_run(&existing, operation, &brief) {
             if existing.prompt != brief.prompt() {
-                return Err(format!("Mission ID {mission_id} is already in use"));
+                return Err(format!("Mission ID {mission_id} is already in use").into());
             }
             if !is_terminal_state(existing.state)
                 || !recovery::retries_lost_run(state, mission_id.as_str())
@@ -5067,41 +5139,42 @@ fn ensure_leased_mission(state: &DaemonState, lease: &Lease) -> Result<(), Strin
             }
         }
     }
-    let assignment = match (
-        lease.meta().operation.as_deref(),
-        lease.meta().agent.as_deref(),
-        lease.meta().role(),
-    ) {
-        (Some(operation), Some(agent), role) => {
-            let operation = state
-                .roster
-                .operation(operation)
-                .map_err(|error| error.to_string())?;
-            let agent = state
-                .roster
-                .agent(Some(&operation.id), agent)
-                .map_err(|error| error.to_string())?;
-            let role_id = role
-                .map(|key| state.roster.role(key).map(|role| role.id.clone()))
-                .transpose()
-                .map_err(|error| error.to_string())?;
-            Ok((operation.id.clone(), agent.id, role_id))
+    // The Station that placed the brief may have read an Operation this one has not: decided again
+    // on what the source holds now before the claim is given up, and waited on when that cannot be
+    // read.
+    let (assigned, fresh) = decide_after_reading(state, |on| {
+        match (
+            lease.meta().operation.as_deref(),
+            lease.meta().agent.as_deref(),
+            lease.meta().role(),
+        ) {
+            (Some(operation), Some(agent), role) => {
+                let operation = on
+                    .roster
+                    .operation(operation)
+                    .map_err(|error| error.to_string())?;
+                let agent = on
+                    .roster
+                    .agent(Some(&operation.id), agent)
+                    .map_err(|error| error.to_string())?;
+                let role_id = role
+                    .map(|key| on.roster.role(key).map(|role| role.id.clone()))
+                    .transpose()
+                    .map_err(|error| error.to_string())?;
+                Ok((operation.id.clone(), agent.id, role_id))
+            }
+            // A lease without an assignment: this Station runs it, so its own handlers decide.
+            _ => resolve_brief_assignment(on, &brief).and_then(|(operation_id, agent, role_id)| {
+                let agent = match agent {
+                    Some(agent) => agent,
+                    None => brief_agent(on, &brief, &operation_id, Some(&available_handlers(on)))?,
+                };
+                Ok((operation_id, agent, role_id))
+            }),
         }
-        // A lease without an assignment: this Station runs it, so its own handlers decide.
-        _ => resolve_brief_assignment(state, &brief).and_then(|(operation_id, agent, role_id)| {
-            let agent = match agent {
-                Some(agent) => agent,
-                None => brief_agent(
-                    state,
-                    &brief,
-                    &operation_id,
-                    Some(&available_handlers(state)),
-                )?,
-            };
-            Ok((operation_id, agent, role_id))
-        }),
-    }?;
-    create_intake_mission(state, &brief, &mission_id, assignment)
+    });
+    let state = fresh.as_ref().unwrap_or(state);
+    create_intake_mission(state, &brief, &mission_id, assigned?).map_err(Undecided::Refused)
 }
 
 fn finish_terminal_intake_claim(state: &DaemonState, lease: &Lease) -> Option<()> {
@@ -6070,9 +6143,21 @@ async fn get_mission(
 }
 
 async fn create_mission(
-    State(state): State<DaemonState>,
+    State(mut state): State<DaemonState>,
     Json(request): Json<CreateMission>,
 ) -> Result<(StatusCode, Json<Mission>), ApiErrorResponse> {
+    // An Operation set a second ago may not be in this roster yet: it is read again before the
+    // person is told there is none.
+    if request
+        .operation_id
+        .as_deref()
+        .is_some_and(|key| state.roster.operation(key).is_err())
+    {
+        let reading = state.clone();
+        if let Ok(Ok(fresh)) = tokio::task::spawn_blocking(move || reading.read_again()).await {
+            state = fresh;
+        }
+    }
     let operation_id = request
         .operation_id
         .as_deref()
@@ -6505,8 +6590,43 @@ fn check_decision_pause(state: &DaemonState, mission: &Mission) -> Result<(), Ap
     }
 }
 
+/// The Agent as it works in the Mission's Operation now. A roster is read at a poll: an Operation
+/// the Registry took a second ago may not be in this one, so when it lacks a name the
+/// configuration is read again (`state` becomes the one read), and the Mission is refused only for
+/// what the source holds now; when that cannot be read, it waits with the reason (a conflict).
+async fn agent_after_reading(
+    state: &mut DaemonState,
+    mission: &Mission,
+    agent_id: &str,
+    refuse: fn(String) -> ApiErrorResponse,
+) -> Result<roster::Agent, ApiErrorResponse> {
+    let error = match agents::effective(state, mission.operation_id.as_deref(), agent_id) {
+        Ok(agent) => return Ok(agent),
+        Err(error) => error.to_string(),
+    };
+    if !roster::lacks_a_name(&error) {
+        return Err(refuse(error));
+    }
+    let reading = state.clone();
+    let again = tokio::task::spawn_blocking(move || reading.read_again())
+        .await
+        .map_err(|error| runtime_error(format!("configuration read failed: {error}")))?;
+    match again {
+        Ok(fresh) => {
+            *state = fresh;
+            agents::effective(state, mission.operation_id.as_deref(), agent_id)
+                .map_err(|error| refuse(error.to_string()))
+        }
+        Err(why) => {
+            let reason = format!("{error} ({why})");
+            agents::note_waiting(state, mission, Some(reason.clone()));
+            Err(conflict(&reason))
+        }
+    }
+}
+
 async fn start_mission(
-    State(state): State<DaemonState>,
+    State(mut state): State<DaemonState>,
     axum::extract::Path(mission_id): axum::extract::Path<String>,
     Json(request): Json<StartMission>,
 ) -> Result<(StatusCode, Json<StartedMission>), ApiErrorResponse> {
@@ -6535,15 +6655,11 @@ async fn start_mission(
         .as_deref()
         .ok_or_else(|| configuration_error("Mission has no assigned Agent"))?;
     // An Agent the Operation does not have, as one not posted to it: no start would find one.
+    // A roster is read at a poll: an Operation the Registry took a second ago may not be in this
+    // one. The Mission fails only for what the source holds now, and waits, with the reason, when
+    // that cannot be read.
     let agent =
-        agents::effective(&state, mission.operation_id.as_deref(), agent_id).map_err(|error| {
-            ApiErrorResponse(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(ApiError {
-                    error: error.to_string(),
-                }),
-            )
-        })?;
+        agent_after_reading(&mut state, &mission, agent_id, |error| unstartable(error)).await?;
     if medical::is_quarantined(&state, &agent.id, mission.operation_id.as_deref()) {
         return Err(conflict(&format!("Agent {:?} is quarantined", agent.id)));
     }
@@ -8162,7 +8278,7 @@ fn resume_route(
 }
 
 async fn resume_mission(
-    State(state): State<DaemonState>,
+    State(mut state): State<DaemonState>,
     axum::extract::Path(mission_id): axum::extract::Path<String>,
     Json(request): Json<ResumeMission>,
 ) -> Result<(StatusCode, Json<StartedMission>), ApiErrorResponse> {
@@ -8191,8 +8307,10 @@ async fn resume_mission(
         .agent_id
         .as_deref()
         .ok_or_else(|| configuration_error("Mission has no assigned Agent"))?;
-    let unrouted_agent = agents::effective(&state, mission.operation_id.as_deref(), agent_id)
-        .map_err(configuration_error)?;
+    let unrouted_agent = agent_after_reading(&mut state, &mission, agent_id, |error| {
+        configuration_error(error)
+    })
+    .await?;
     let resume_on = resume_route(&state, &mission, &unrouted_agent)?;
     let resume_agent = match &resume_on {
         Some(on) => unrouted_agent.on_route(&on.route),

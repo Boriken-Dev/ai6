@@ -72,6 +72,9 @@ pub(super) struct LiveConfig {
     /// provider libraries), made the one in force at each revision applied.
     handle: crate::directorates::m::policies::PolicyHandle,
     live: Mutex<Live>,
+    /// Held while the source is read and a revision applied, so a read a decision asks for and the
+    /// poll never apply the same revision twice.
+    reading: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -207,6 +210,7 @@ impl LiveConfig {
             bootstrap_keys: None,
             started: Some(started),
             handle: crate::directorates::m::policies::PolicyHandle::default(),
+            reading: Mutex::new(()),
             live: Mutex::new(Live {
                 roster: Some(roster),
                 catalog,
@@ -467,6 +471,35 @@ impl LiveConfigBuilder {
 }
 
 impl DaemonState {
+    /// This state after the configuration source was read just now, for a decision that would end a
+    /// Mission or a brief because the roster lacks a name (an Operation, an Agent, a role): the
+    /// Registry may know a name this Station has not read yet, so such a decision is made again on
+    /// what is read now. Blocks on the source.
+    ///
+    /// # Errors
+    ///
+    /// Why the roster may still be behind the source: it cannot be read, or its newest revision is
+    /// refused and this Station runs an older one. A name missing from a roster that is behind
+    /// proves nothing, so the caller waits with the reason and does not fail.
+    pub(super) fn read_again(&self) -> Result<Self, String> {
+        if self.config.source.is_some() {
+            poll(self);
+            let live = self.config.lock();
+            if let Some(reason) = &live.unavailable {
+                return Err(format!(
+                    "the configuration cannot be read just now: {reason}"
+                ));
+            }
+            if let Some((revision, reason)) = &live.refused {
+                return Err(format!(
+                    "configuration revision {} is refused and this Station still runs an older one: {reason}",
+                    revision.get()
+                ));
+            }
+        }
+        Ok(self.current())
+    }
+
     /// This state with the configuration the Station runs now.
     pub(super) fn current(&self) -> Self {
         let mut state = self.clone();
@@ -540,6 +573,11 @@ pub(super) fn declare(state: &DaemonState) {
 /// Reads the configuration again and applies what changed; whether anything did. Blocks on
 /// the source and the Registry.
 pub(super) fn poll(state: &DaemonState) -> bool {
+    let _reading = state
+        .config
+        .reading
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let (roster, loadouts) = poll_provider(state);
     if !(roster || loadouts) {
         return false;
@@ -1204,6 +1242,206 @@ mod tests {
         assert!(poll(&state));
         assert_eq!(priority(&state.current()), 8);
         assert!(state.config.status().refused.is_empty());
+    }
+
+    /// A Mission for Operation `H`, which the source takes only after the Station's last poll.
+    fn mission_for_h(state: &DaemonState) -> crate::directorates::m::mission::Mission {
+        state
+            .missions
+            .lock()
+            .unwrap()
+            .create(
+                crate::MissionId::try_new("late-1").unwrap(),
+                Some("H".to_owned()),
+                "work".to_owned(),
+                Some("007".to_owned()),
+                None,
+            )
+            .unwrap()
+    }
+
+    /// What a Station does with a Mission whose Operation its source took after the last poll:
+    /// the start reads again and goes on (never "no registered Operation"), a name the source
+    /// does not hold is refused for good, and a source that cannot be trusted to be current makes
+    /// the Mission wait with the reason.
+    fn an_operation_taken_after_the_last_poll_is_read_before_a_mission_ends(
+        state: &mut DaemonState,
+        take_operation: &dyn Fn(),
+    ) {
+        use crate::station::server::{Undecided, agent_after_reading, decide_after_reading};
+        let mission = mission_for_h(state);
+        assert!(state.roster.operation("H").is_err(), "not read yet");
+
+        // The source does not hold it yet: refused, and nothing is waited for.
+        let mut asked = state.clone();
+        let refused = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(agent_after_reading(&mut asked, &mission, "007", |error| {
+                super::super::unstartable(error)
+            }));
+        assert_eq!(
+            refused.unwrap_err().0,
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY,
+            "a name the source does not hold either fails the Mission"
+        );
+
+        take_operation();
+        // The intake's decision reads again too.
+        let (decided, fresh) = decide_after_reading(state, |on| {
+            on.roster
+                .operation("H")
+                .map(|operation| operation.id.clone())
+                .map_err(|error| error.to_string())
+        });
+        assert_eq!(decided.ok().as_deref(), Some("H"));
+        assert!(fresh.is_some_and(|fresh| fresh.roster.operation("H").is_ok()));
+
+        // The start's: the Mission's Agent is found in the Operation read just now.
+        let mut asked = state.clone();
+        let agent = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(agent_after_reading(&mut asked, &mission, "007", |error| {
+                super::super::unstartable(error)
+            }));
+        let agent = agent.unwrap_or_else(|refused| panic!("{}: {}", refused.0, refused.1.0.error));
+        assert_eq!(agent.id, "007");
+        assert!(asked.roster.operation("H").is_ok());
+        assert!(matches!(
+            decide_after_reading::<()>(state, |_| Err("Agent is quarantined".to_owned())).0,
+            Err(Undecided::Refused(_))
+        ));
+    }
+
+    #[test]
+    fn a_file_source_s_new_operation_is_read_before_a_mission_for_it_fails() {
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(root.path(), "", AGENTS);
+        live(
+            &mut state,
+            root.path(),
+            Arc::new(FileProvider::new(root.path())),
+            false,
+        );
+        let operations = root.path().join("operations.toml");
+        let take = || {
+            let mut text = fs::read_to_string(&operations).unwrap();
+            text.push_str("\n[operation.H]\n");
+            fs::write(&operations, text).unwrap();
+        };
+        an_operation_taken_after_the_last_poll_is_read_before_a_mission_ends(&mut state, &take);
+    }
+
+    #[test]
+    fn a_mission_waits_with_the_reason_when_the_newest_revision_is_refused() {
+        use crate::station::server::agent_after_reading;
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(root.path(), "", AGENTS);
+        live(
+            &mut state,
+            root.path(),
+            Arc::new(FileProvider::new(root.path())),
+            false,
+        );
+        let mission = mission_for_h(&state);
+        // Operation `H` is in the source, in a revision that is refused: this Station still runs the
+        // old one, so its not knowing `H` proves nothing.
+        let operations = root.path().join("operations.toml");
+        let mut text = fs::read_to_string(&operations).unwrap();
+        text.push_str("\n[operation.H]\n");
+        fs::write(&operations, text).unwrap();
+        fs::write(
+            root.path().join("agents.toml"),
+            format!("{AGENTS}clearance = \"root\"\n"),
+        )
+        .unwrap();
+        let mut asked = state.clone();
+        let waiting = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(agent_after_reading(&mut asked, &mission, "007", |error| {
+                super::super::unstartable(error)
+            }))
+            .unwrap_err();
+        assert_eq!(waiting.0, axum::http::StatusCode::CONFLICT);
+        assert!(
+            waiting.1.0.error.contains("refused"),
+            "{}",
+            waiting.1.0.error
+        );
+        assert!(
+            waiting.1.0.error.contains("no registered Operation"),
+            "{}",
+            waiting.1.0.error
+        );
+    }
+
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    fn a_sql_source_s_new_operation_is_read_before_a_mission_for_it_fails(location: &str) {
+        use crate::directorates::m::config::stored::json;
+        use crate::directorates::m::config::{ConfigRecord, ConfigScope, SqlProvider};
+
+        let admin = SqlProvider::open(location).unwrap();
+        let global = ConfigScope::Global;
+        admin
+            .put(
+                ConfigRecord::Operation,
+                &global,
+                "G",
+                &json!({"roster": ["007"]}),
+            )
+            .unwrap();
+        admin
+            .put(
+                ConfigRecord::Agent,
+                &global,
+                "007",
+                &json!({"handler": "mock-agent", "clearance": "00"}),
+            )
+            .unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(root.path(), "", "");
+        live(
+            &mut state,
+            root.path(),
+            Arc::new(SqlProvider::open(location).unwrap()),
+            false,
+        );
+        let take = || {
+            admin
+                .put(
+                    ConfigRecord::Operation,
+                    &global,
+                    "H",
+                    &json!({"roster": ["007"], "clearance": "00"}),
+                )
+                .unwrap();
+        };
+        an_operation_taken_after_the_last_poll_is_read_before_a_mission_ends(&mut state, &take);
+    }
+
+    #[test]
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    fn a_shared_database_s_new_operation_is_read_before_a_mission_for_it_fails() {
+        #[cfg(feature = "sqlite")]
+        {
+            let store = crate::directorates::registry::suite::SqliteStore::new();
+            a_sql_source_s_new_operation_is_read_before_a_mission_for_it_fails(&store.location());
+        }
+        #[cfg(feature = "postgres")]
+        match crate::directorates::registry::suite::PostgresStore::new() {
+            Some(store) => a_sql_source_s_new_operation_is_read_before_a_mission_for_it_fails(
+                &store.location(),
+            ),
+            None => eprintln!(
+                "skipped the PostgreSQL run: {} is not set",
+                crate::directorates::registry::suite::POSTGRES_URL_ENV
+            ),
+        }
     }
 
     const PIN_LIMIT: &str =
