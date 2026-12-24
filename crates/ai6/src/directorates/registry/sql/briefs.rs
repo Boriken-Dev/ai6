@@ -1,17 +1,34 @@
-//! The brief queue, held briefs, Mission proposals and Source briefs in `ai6_briefs`,
-//! `ai6_brief_leases` and `ai6_mission_proposals`.
+//! The brief queue, held briefs, Mission proposals and Source briefs, in tables of records
+//! ([`brief_rows`](super::brief_rows), [`proposals`](super::proposals),
+//! [`mission_book`](super::mission_book)).
+//!
+//! Every write of a brief takes the Registry's clock first, as does a write on a Run, which decides
+//! on the brief's lease; then it holds the tables of records it writes, and reads. So one claimer at
+//! a time counts what runs and takes a brief, and a holder whose lease went to another writes nothing.
 
 use std::collections::BTreeMap;
 use std::io;
 use std::time::Duration;
 
-use super::db::{Row, Tx};
-use super::{SqlRegistry, bounded_json, from_json, row_limit, to_json};
+use coqui_db::records::{Expr, Filter, Order, Query};
+use guatiao_serde::Serde;
+
+use super::brief_rows::{
+    self, BriefRow, BriefState, ClearanceRow, HeldRow, LeaseRow, TranscriptRow, brief_in, found,
+    is, is_leased, is_unread, no_lease, one_by_one, set_lease,
+};
+use super::db::Tx;
+use super::mission_book::{
+    self, allot_in, entered_in, issued_in, rename_in, retirement, tombstoned,
+};
+use super::proposals::{self, ProposalState, proposal_in};
+use super::rows::{bounded, end, seconds};
+use super::{SqlRegistry, row_limit};
 use crate::directorates::m::vetting::{FindingKind, Vetting, content_digest};
-use crate::directorates::registry::bona_fides::{self, Provenance, proposal_provenance};
+use crate::directorates::registry::bona_fides::{self, proposal_provenance};
 use crate::directorates::registry::brief_data::LeaseMeta;
-use crate::directorates::registry::limits::BriefLimits;
-use crate::directorates::registry::mission_ids::{self, MissionBook, MissionEntry, MissionHandle};
+use crate::directorates::registry::limits::{BriefLimits, RegistryLimits};
+use crate::directorates::registry::mission_ids::{MissionEntry, MissionHandle};
 use crate::directorates::registry::outcome::MissionOutcome;
 use crate::directorates::registry::sources::{
     FinishedSourceBrief, Ingest, IntakeRoles, SOURCE_BRIEF_PREFIX, SourceItem, SourceStore,
@@ -19,7 +36,8 @@ use crate::directorates::registry::sources::{
 };
 use crate::directorates::registry::store::{
     Brief, BriefSearch, BriefStore, FiledBrief, Lease, LeaseRecovery, MissionProposal, Reentry,
-    current_handle, invalid_data, lost_outcome, newest_first, unix_time, validate_registry_key,
+    asks_differently, current_handle, invalid_data, lost_outcome, newest_first, unix_time,
+    validate_registry_key,
 };
 use crate::directorates::registry::subtree::{LeaseClaim, SubtreeGuard};
 use crate::directorates::registry::vetting::{
@@ -27,260 +45,205 @@ use crate::directorates::registry::vetting::{
     merge_clearance, not_queued, refused_outcome, too_many_held, withdrawn_outcome,
 };
 
-/// The brief record, without its provenance.
-fn brief_json(brief: &Brief, limits: &BriefLimits) -> io::Result<String> {
-    let (record, _) = bona_fides::seal(brief)?;
-    bounded_json(&record, limits.record_bytes, "brief")
+/// Holds the briefs, before anything a write decides on is read.
+fn hold_briefs(tx: &mut Tx<'_>) -> io::Result<()> {
+    Ok(tx.records()?.hold(&[&*brief_rows::TABLE])?)
 }
 
-/// The `provenance` column for `brief`.
-fn provenance_json(brief: &Brief) -> io::Result<Option<String>> {
-    bona_fides::seal(brief)?
-        .1
-        .map(|provenance| to_json(&provenance))
-        .transpose()
+/// As [`hold_briefs`], for a write that ends a Mission or starts it over: the transcripts too.
+fn hold_filed(tx: &mut Tx<'_>) -> io::Result<()> {
+    Ok(tx
+        .records()?
+        .hold(&[&*brief_rows::TABLE, &*brief_rows::TRANSCRIPTS])?)
 }
 
-/// A stored brief and its `provenance` column; a record's own `provenance` is never read.
-fn stored_brief(record: &str, provenance: Option<String>) -> io::Result<Brief> {
-    let mut brief: Brief = from_json(record, "brief")?;
-    let kept = provenance.and_then(|text| serde_json::from_str::<Provenance>(&text).ok());
-    bona_fides::unseal(&mut brief, kept);
-    Ok(brief)
+/// As [`hold_briefs`], for a write that gives a Mission its handle: the book too.
+fn hold_entered(tx: &mut Tx<'_>) -> io::Result<()> {
+    Ok(tx.records()?.hold(&[
+        &*brief_rows::TABLE,
+        &*mission_book::IDS,
+        &*mission_book::COUNTERS,
+    ])?)
 }
 
-/// The brief record stored under `key`, without its provenance.
-fn stored_record(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<Brief>> {
-    tx.query_opt("SELECT brief FROM ai6_briefs WHERE key = $1", &[key.into()])?
-        .map(|row| from_json::<Brief>(&row.text(0)?, "brief"))
-        .transpose()
+/// As [`hold_entered`], for a write that decides on a proposal.
+fn hold_promoted(tx: &mut Tx<'_>) -> io::Result<()> {
+    Ok(tx.records()?.hold(&[
+        &*brief_rows::TABLE,
+        &*mission_book::IDS,
+        &*mission_book::COUNTERS,
+        &*proposals::TABLE,
+    ])?)
 }
 
-/// One row of `SELECT brief, provenance, state, claims, outcome`.
-pub(super) fn filed_row(row: &Row) -> io::Result<FiledBrief> {
-    let brief = stored_brief(&row.text(0)?, row.opt_text(1)?)?;
-    brief.validate()?;
-    Ok(FiledBrief {
-        brief,
-        state: row.text(2)?,
-        runs: u32::try_from(row.int(3)?).unwrap_or(u32::MAX),
-        outcome: row
-            .opt_text(4)?
-            .map(|text| from_json(&text, "filed outcome"))
-            .transpose()?,
-    })
+fn by_key(key: &str) -> Filter {
+    Filter::eq("key", key)
 }
 
-/// The queued briefs in Registry order: priority, creation time, key.
-fn queued(tx: &mut Tx<'_>, limits: &BriefLimits) -> io::Result<Vec<Brief>> {
-    let rows = tx.query(
-        "SELECT brief, provenance FROM ai6_briefs WHERE state = 'new' LIMIT $1",
-        &[row_limit(limits.records).saturating_add(1).into()],
-    )?;
-    if !limits.records.allows(rows.len()) {
-        return Err(invalid_data(format!(
-            "Registry has more than {} queued briefs",
-            limits.records
-        )));
-    }
-    let mut briefs = Vec::with_capacity(rows.len());
-    for row in rows {
-        if let Ok(brief) = stored_brief(&row.text(0)?, row.opt_text(1)?)
-            && brief.validate().is_ok()
-        {
-            briefs.push(brief);
-        }
-    }
-    briefs.sort_by(|left, right| {
-        right
-            .priority
-            .cmp(&left.priority)
-            .then_with(|| left.created.cmp(&right.created))
-            .then_with(|| left.key().cmp(&right.key()))
-    });
-    Ok(briefs)
-}
-
-/// The SQL Registry's handle book, inside the caller's write transaction:
-/// `ai6_mission_counters` per Operation, and `ai6_mission_ids` for every handle given, current
-/// or former, by its lower-case form, with its Mission's UID and the entry that names it.
-struct SqlBook<'a, 'b> {
-    tx: &'a mut Tx<'b>,
-    revision: i64,
-}
-
-fn entered_in(tx: &mut Tx<'_>, name: &str) -> io::Result<Option<MissionHandle>> {
-    tx.query_opt(
-        "SELECT mission_id, handle FROM ai6_mission_ids WHERE entry = $1",
-        &[name.into()],
-    )?
-    .map(|row| Ok(MissionHandle::new(row.text(0)?, row.text(1)?)))
-    .transpose()
-}
-
-/// What `handle` was given to, compared without case, and the entry it was given for.
-fn issued_in(tx: &mut Tx<'_>, handle: &str) -> io::Result<Option<(MissionHandle, Option<String>)>> {
-    if !mission_ids::valid_handle(handle) {
-        return Ok(None);
-    }
-    tx.query_opt(
-        "SELECT mission_id, handle, entry FROM ai6_mission_ids WHERE folded = $1",
-        &[mission_ids::folded(handle).into()],
-    )?
-    .map(|row| {
-        Ok((
-            MissionHandle::new(row.text(0)?, row.text(1)?),
-            row.opt_text(2)?,
-        ))
-    })
-    .transpose()
-}
-
-impl MissionBook for SqlBook<'_, '_> {
-    fn entered(&mut self, name: &str) -> io::Result<Option<MissionHandle>> {
-        entered_in(self.tx, name)
-    }
-
-    fn holder(&mut self, handle: &str) -> io::Result<Option<String>> {
-        Ok(issued_in(self.tx, handle)?.map(|(issued, _)| issued.mission_id))
-    }
-
-    fn entry_of(&mut self, handle: &str) -> io::Result<Option<String>> {
-        Ok(issued_in(self.tx, handle)?.and_then(|(_, entry)| entry))
-    }
-
-    fn next_number(&mut self, name: &str) -> io::Result<u64> {
-        let row = self
-            .tx
-            .query_opt(
-                "INSERT INTO ai6_mission_counters (name, last, revision) VALUES ($1, 1, $2) \
-                 ON CONFLICT (name) DO UPDATE SET last = ai6_mission_counters.last + 1, \
-                 revision = excluded.revision RETURNING last",
-                &[name.into(), self.revision.into()],
-            )?
-            .ok_or_else(|| invalid_data("Mission counter did not answer"))?;
-        u64::try_from(row.int(0)?).map_err(|_| invalid_data("invalid Mission counter"))
-    }
-
-    fn issue(&mut self, mission: &MissionHandle, name: Option<&str>) -> io::Result<()> {
-        let folded = mission_ids::folded(&mission.handle);
-        if let Some(name) = name {
-            self.tx.execute(
-                "UPDATE ai6_mission_ids SET entry = NULL, revision = $3 \
-                 WHERE entry = $1 AND folded <> $2",
-                &[name.into(), folded.as_str().into(), self.revision.into()],
-            )?;
-        }
-        self.tx.execute(
-            "INSERT INTO ai6_mission_ids (folded, handle, mission_id, entry, revision) \
-             VALUES ($1, $2, $3, $4, $5) ON CONFLICT (folded) DO UPDATE SET \
-             handle = excluded.handle, entry = excluded.entry, revision = excluded.revision",
-            &[
-                folded.into(),
-                mission.handle.as_str().into(),
-                mission.mission_id.as_str().into(),
-                name.into(),
-                self.revision.into(),
-            ],
-        )?;
-        Ok(())
-    }
-}
-
-fn allot_in(
-    tx: &mut Tx<'_>,
-    revision: i64,
-    entry: &MissionEntry,
+/// `brief` as it is stored and the provenance kept beside it; refused past its limit, counted as
+/// the JSON the file Registry writes.
+fn sealed(
+    brief: &Brief,
     limits: &BriefLimits,
-) -> io::Result<MissionHandle> {
-    mission_ids::allot(&mut SqlBook { tx, revision }, entry, limits)
+) -> io::Result<(Brief, Option<bona_fides::Provenance>)> {
+    let (record, provenance) = bona_fides::seal(brief)?;
+    check_size(&record, limits)?;
+    Ok((record, provenance))
+}
+
+fn check_size(record: &Brief, limits: &BriefLimits) -> io::Result<()> {
+    if bounded(record, limits.record_bytes)? {
+        Ok(())
+    } else {
+        Err(invalid_data("brief exceeds the size limit"))
+    }
+}
+
+fn check_held_size(held: &HeldBrief, limits: &RegistryLimits) -> io::Result<()> {
+    if bounded(held, limits.held_record_bytes())? {
+        Ok(())
+    } else {
+        Err(invalid_data("held brief exceeds the size limit"))
+    }
+}
+
+/// Keeps `row`, changed by the write `changed`.
+fn put(tx: &mut Tx<'_>, mut row: BriefRow, changed: i64) -> io::Result<()> {
+    row.changed = changed;
+    tx.records()?.put(&brief_rows::TABLE, &row)?;
+    Ok(())
+}
+
+/// Puts `brief` in the queue under a key no brief has.
+fn enqueue(tx: &mut Tx<'_>, brief: &Brief, changed: i64, limits: &BriefLimits) -> io::Result<()> {
+    let (record, provenance) = sealed(brief, limits)?;
+    let row = BriefRow::queued(&record, provenance, changed);
+    tx.records()?.insert(&brief_rows::TABLE, &row)?;
+    Ok(())
+}
+
+/// Puts `brief` in place of the one `row` keeps, with the provenance it came with.
+fn rewrite(row: &mut BriefRow, brief: &Brief, limits: &BriefLimits) -> io::Result<()> {
+    let (record, provenance) = sealed(brief, limits)?;
+    row.brief = brief_rows::AskRow::of(&record);
+    row.provenance = provenance;
+    row.provenance_spent = false;
+    Ok(())
+}
+
+/// Queues `brief` again in place of the ended one `row` keeps: nothing of how that ended stays. The
+/// caller holds the transcripts.
+fn start_over(
+    tx: &mut Tx<'_>,
+    mut row: BriefRow,
+    brief: &Brief,
+    changed: i64,
+    limits: &BriefLimits,
+) -> io::Result<()> {
+    rewrite(&mut row, brief, limits)?;
+    row.state = BriefState::New;
+    row.outcome = None;
+    row.claims = 0;
+    row.report_attempts = 0;
+    row.reported = false;
+    row.cancel_requested_at = None;
+    tx.records()?
+        .delete(&brief_rows::TRANSCRIPTS, &[row.key.as_str().into()])?;
+    put(tx, row, changed)
 }
 
 fn brief_state(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<String>> {
-    tx.query_opt("SELECT state FROM ai6_briefs WHERE key = $1", &[key.into()])?
-        .map(|row| row.text(0))
-        .transpose()
+    let query = Query::table(&brief_rows::TABLE)
+        .columns(&["state"])
+        .filter(by_key(key));
+    let found: Vec<(String,)> = tx.records()?.select(&query)?;
+    Ok(found.into_iter().next().map(|(state,)| state))
 }
 
-fn insert_brief(
-    tx: &mut Tx<'_>,
-    brief: &Brief,
-    revision: i64,
-    limits: &BriefLimits,
-) -> io::Result<()> {
-    tx.execute(
-        "INSERT INTO ai6_briefs (key, state, brief, provenance, revision) \
-         VALUES ($1, 'new', $2, $3, $4)",
-        &[
-            brief.key().into(),
-            brief_json(brief, limits)?.into(),
-            provenance_json(brief)?.into(),
-            revision.into(),
-        ],
-    )?;
-    Ok(())
+/// What the brief `key` shows as its handle: the one it has now, else its key.
+fn shown_in(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<MissionHandle>> {
+    let query = Query::table(&brief_rows::TABLE)
+        .columns(&["brief_handle"])
+        .filter(by_key(key));
+    let found: Vec<(Option<String>,)> = tx.records()?.select(&query)?;
+    Ok(found
+        .into_iter()
+        .next()
+        .map(|(handle,)| MissionHandle::new(key, handle.unwrap_or_else(|| key.to_owned()))))
 }
 
-pub(super) fn lease_in(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<Lease>> {
-    tx.query_opt(
-        "SELECT key, station, expires, number, meta FROM ai6_brief_leases WHERE key = $1",
-        &[key.into()],
-    )?
-    .map(|row| lease_row(&row))
-    .transpose()
+/// The queue in the Registry's order: priority, creation time, key.
+fn queue() -> Query {
+    Query::table(&brief_rows::TABLE)
+        .filter(is(BriefState::New))
+        .order(Order::desc("brief_priority").then_asc("brief_created"))
 }
 
-/// A lease from the columns `key, station, expires, number, meta` of `ai6_brief_leases`.
-fn lease_row(row: &Row) -> io::Result<Lease> {
-    let station = row.text(1)?;
-    let expires = row.real(2)?;
-    if station.trim().is_empty() || !expires.is_finite() {
-        return Err(invalid_data("invalid Registry lease"));
-    }
-    Ok(Lease {
-        key: row.text(0)?,
-        station,
-        expires,
-        number: u32::try_from(row.int(3)?)
-            .map_err(|_| invalid_data("invalid Registry attempt count"))?,
-        meta: from_json(&row.text(4)?, "Registry lease")?,
-    })
+fn too_many_queued(limits: &BriefLimits) -> io::Error {
+    invalid_data(format!(
+        "Registry has more than {} queued briefs",
+        limits.records
+    ))
 }
 
-fn put_lease(tx: &mut Tx<'_>, lease: &Lease, revision: i64) -> io::Result<()> {
-    tx.execute(
-        "INSERT INTO ai6_brief_leases (key, station, expires, number, meta, revision) \
-         VALUES ($1, $2, $3, $4, $5, $6) \
-         ON CONFLICT (key) DO UPDATE SET station = excluded.station, expires = excluded.expires, \
-         number = excluded.number, meta = excluded.meta, revision = excluded.revision",
-        &[
-            lease.key.as_str().into(),
-            lease.station.as_str().into(),
-            lease.expires.into(),
-            lease.number.into(),
-            to_json(&lease.meta)?.into(),
-            revision.into(),
-        ],
-    )?;
-    Ok(())
-}
-
-/// What selects the leases of claimed briefs, in key order, with the columns [`lease_row`]
-/// reads; a statement of its own, since a query for each lease is a round trip each, held
-/// inside the transaction.
-const CLAIMED_LEASES: &str = "SELECT l.key, l.station, l.expires, l.number, l.meta \
-     FROM ai6_brief_leases l JOIN ai6_briefs b ON b.key = l.key WHERE b.state = 'claimed'";
-
-/// The leases of claimed briefs, in key order.
-fn leases_in(tx: &mut Tx<'_>) -> io::Result<Vec<Lease>> {
-    tx.query(&format!("{CLAIMED_LEASES} ORDER BY l.key"), &[])?
-        .iter()
-        .map(lease_row)
+/// The briefs `rows` keep that a Station can take, in their order.
+fn takeable(rows: &[BriefRow]) -> Vec<Brief> {
+    rows.iter()
+        .map(BriefRow::brief)
+        .filter(|brief| brief.validate().is_ok())
         .collect()
 }
 
-fn is_claimed(tx: &mut Tx<'_>, key: &str) -> io::Result<bool> {
-    Ok(brief_state(tx, key)?.as_deref() == Some("claimed"))
+/// The queued briefs in the Registry's order.
+fn queued(tx: &mut Tx<'_>, limits: &BriefLimits) -> io::Result<Vec<Brief>> {
+    let query = queue().limit(past(limits));
+    let rows = match found(tx, &query)? {
+        Some(rows) => rows,
+        None => one_by_one(tx, &query)?,
+    };
+    if !limits.records.allows(rows.len()) {
+        return Err(too_many_queued(limits));
+    }
+    Ok(takeable(&rows))
+}
+
+/// One more than the queue may hold.
+fn past(limits: &BriefLimits) -> u64 {
+    row_limit(limits.records).saturating_add(1).unsigned_abs()
+}
+
+/// The queued brief a claim takes: the one of this key, else the first of the queue.
+fn next_queued(
+    tx: &mut Tx<'_>,
+    key: Option<&str>,
+    limits: &BriefLimits,
+) -> io::Result<Option<BriefRow>> {
+    let key = match key {
+        Some(key) => key.to_owned(),
+        None => match queued(tx, limits)?.first() {
+            Some(brief) => brief.key(),
+            None => return Ok(None),
+        },
+    };
+    if limits.records.get().is_some()
+        && !limits.records.allows(
+            tx.records()?
+                .count(&brief_rows::TABLE, &is(BriefState::New))?,
+        )
+    {
+        return Err(too_many_queued(limits));
+    }
+    let row = match tx.records()?.get(&brief_rows::TABLE, &[key.into()]) {
+        Ok(found) => found.map(|stored| stored.row),
+        // One that does not read is passed over, as a listing of the queue does.
+        Err(error) if is_unread(&error) => None,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(row.filter(|row| row.state == BriefState::New && row.record().validate().is_ok()))
+}
+
+pub(super) fn lease_in(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<Lease>> {
+    Ok(brief_rows::leases(tx, by_key(key))?.into_iter().next())
 }
 
 fn check_lease_request(station: &str, duration: Duration) -> io::Result<()> {
@@ -293,128 +256,118 @@ fn check_lease_request(station: &str, duration: Duration) -> io::Result<()> {
     Ok(())
 }
 
-/// Files `brief` as done or failed with its outcome, keeping the claimed copy when there is
-/// one, and drops its lease.
-fn finish_in(
-    tx: &mut Tx<'_>,
-    brief: &Brief,
-    outcome: &MissionOutcome,
+/// Refuses for the first cap that the Missions running now reach. The operation and the Mission of
+/// each lease are all it reads, from an index.
+fn capped(tx: &mut Tx<'_>, guard: &SubtreeGuard) -> io::Result<Option<LeaseClaim>> {
+    if guard.is_empty() {
+        return Ok(None);
+    }
+    let query = Query::table(&brief_rows::TABLE)
+        .columns(&["lease_operation", "lease_mission_id"])
+        .filter(is_leased().and(Filter::not_null("lease_operation")));
+    let running: Vec<(Option<String>, Option<String>)> = tx.records()?.select(&query)?;
+    let running: Vec<(Option<&str>, Option<&str>)> = running
+        .iter()
+        .map(|(operation, mission)| (operation.as_deref(), mission.as_deref()))
+        .collect();
+    Ok(guard.refusal_of(&running).map(LeaseClaim::Capped))
+}
+
+/// Whether `lease` is still the one on its brief, which is claimed, and has lapsed at `now`.
+fn lapsed(tx: &mut Tx<'_>, lease: &Lease, now: f64) -> io::Result<bool> {
+    let claimed = by_key(lease.key()).and(is(BriefState::Claimed));
+    Ok(lease.expires < now && brief_rows::leases(tx, claimed)?.first() == Some(lease))
+}
+
+/// How a brief ended: what [`finish_row`] files with it.
+struct Ending<'a> {
+    outcome: &'a MissionOutcome,
     ok: bool,
-    transcript: Option<&[u8]>,
-    revision: i64,
+    transcript: Option<&'a [u8]>,
+}
+
+impl<'a> Ending<'a> {
+    fn without_transcript(outcome: &'a MissionOutcome, ok: bool) -> Self {
+        Self {
+            outcome,
+            ok,
+            transcript: None,
+        }
+    }
+}
+
+/// Files `brief` as done or failed over the `row` its key has, keeping the claimed copy when there
+/// is one, and ends its lease. The caller holds the briefs and the transcripts.
+fn finish_row(
+    tx: &mut Tx<'_>,
+    row: Option<BriefRow>,
+    brief: &Brief,
+    ending: &Ending<'_>,
+    changed: i64,
     limits: &BriefLimits,
 ) -> io::Result<()> {
-    let state = if ok { "done" } else { "failed" };
-    let key = brief.key();
-    let outcome = to_json(outcome)?;
-    // Only a Source's brief owes a report; a key does not say which it is.
-    let reported = !brief.source.starts_with(SOURCE_BRIEF_PREFIX);
-    if is_claimed(tx, &key)? {
-        // The provenance is spent: a row queued again under this key finds none.
-        tx.execute(
-            "UPDATE ai6_briefs SET state = $2, outcome = $3, \
-             transcript = coalesce($4, transcript), revision = $5, \
-             finished_provenance = provenance, provenance = NULL, reported = $6, \
-             cancel_requested_at = NULL WHERE key = $1",
-            &[
-                key.as_str().into(),
-                state.into(),
-                outcome.into(),
-                transcript.into(),
-                revision.into(),
-                reported.into(),
-            ],
-        )?;
-    } else {
-        tx.execute(
-            "INSERT INTO ai6_briefs \
-             (key, state, brief, outcome, transcript, revision, finished_provenance, reported) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) \
-             ON CONFLICT (key) DO UPDATE SET state = excluded.state, brief = excluded.brief, \
-             outcome = excluded.outcome, \
-             transcript = coalesce(excluded.transcript, ai6_briefs.transcript), \
-             revision = excluded.revision, \
-             finished_provenance = coalesce(ai6_briefs.provenance, excluded.finished_provenance), \
-             provenance = NULL, reported = excluded.reported, cancel_requested_at = NULL",
-            &[
-                key.as_str().into(),
-                state.into(),
-                brief_json(brief, limits)?.into(),
-                outcome.into(),
-                transcript.into(),
-                revision.into(),
-                provenance_json(brief)?.into(),
-                reported.into(),
-            ],
-        )?;
-    }
-    tx.execute("DELETE FROM ai6_brief_leases WHERE key = $1", &[key.into()])?;
-    Ok(())
-}
-
-fn proposal(
-    tx: &mut Tx<'_>,
-    operation: &str,
-    id: &str,
-) -> io::Result<Option<(String, MissionProposal)>> {
-    let Some(row) = tx.query_opt(
-        "SELECT state, proposal FROM ai6_mission_proposals WHERE operation = $1 AND id = $2",
-        &[operation.into(), id.into()],
-    )?
-    else {
-        return Ok(None);
+    let mut row = match row {
+        Some(row) if row.state == BriefState::Claimed => row,
+        found => {
+            let (record, provenance) = sealed(brief, limits)?;
+            let mut row = found.unwrap_or_else(|| BriefRow::queued(&record, None, changed));
+            row.brief = brief_rows::AskRow::of(&record);
+            if row.provenance.is_none() || row.provenance_spent {
+                row.provenance = provenance;
+            }
+            row
+        }
     };
-    let proposal: MissionProposal = from_json(&row.text(1)?, "Mission proposal")?;
-    proposal
-        .validate()
-        .map_err(|error| invalid_data(error.to_string()))?;
-    if proposal.operation_id != operation || proposal.id != id {
-        return Err(invalid_data(
-            "Mission proposal record does not match its identity",
-        ));
+    // The provenance is spent: a brief queued again under this key by hand finds none.
+    row.provenance_spent = true;
+    row.state = if ending.ok {
+        BriefState::Done
+    } else {
+        BriefState::Failed
+    };
+    row.outcome = Some(Serde::new(ending.outcome.clone()));
+    // Only a Source's brief owes a report; a key does not say which it is.
+    row.reported = !brief.source.starts_with(SOURCE_BRIEF_PREFIX);
+    row.cancel_requested_at = None;
+    row.held = None;
+    row.lease = None;
+    if let Some(transcript) = ending.transcript {
+        let filed = TranscriptRow {
+            key: row.key.clone(),
+            transcript: guatiao::Bytes(transcript.to_vec()),
+        };
+        tx.records()?.put(&brief_rows::TRANSCRIPTS, &filed)?;
     }
-    Ok(Some((row.text(0)?, proposal)))
-}
-
-fn set_proposal_state(
-    tx: &mut Tx<'_>,
-    operation: &str,
-    id: &str,
-    state: &str,
-    revision: i64,
-) -> io::Result<()> {
-    tx.execute(
-        "UPDATE ai6_mission_proposals SET state = $3, revision = $4 WHERE operation = $1 AND id = $2",
-        &[operation.into(), id.into(), state.into(), revision.into()],
-    )?;
-    Ok(())
+    put(tx, row, changed)
 }
 
 impl SqlRegistry {
+    /// The briefs `query` answers that read, in its order.
+    fn briefs(&self, query: &Query) -> io::Result<Vec<BriefRow>> {
+        match self.read_lone(|tx| found(tx, query))? {
+            Some(rows) => Ok(rows),
+            None => self.read(|tx| one_by_one(tx, query)),
+        }
+    }
+
     /// [`BriefStore::finish`], and with `run` also [`BriefStore::finish_run`]: the Run and the
     /// brief's window are read in the transaction that files the outcome.
     fn finish_checked(
         &self,
         brief: &Brief,
-        outcome: &MissionOutcome,
-        ok: bool,
-        transcript: Option<&[u8]>,
+        ending: &Ending<'_>,
         station: Option<&str>,
         run: Option<&str>,
     ) -> io::Result<bool> {
         if let Some(run) = run {
             crate::directorates::registry::runs::validate_run_id(run, &self.current_limits().runs)?;
         }
-        self.write(|tx, revision| {
+        self.write(|tx, changed| {
+            hold_filed(tx)?;
             let key = brief.key();
+            let row = brief_in(tx, &key)?;
             if let Some(run) = run {
-                let queued_for = match tx.query_opt(
-                    "SELECT brief, provenance FROM ai6_briefs WHERE key = $1",
-                    &[key.as_str().into()],
-                )? {
-                    Some(row) => stored_brief(&row.text(0)?, row.opt_text(1)?)?,
-                    None => brief.clone(),
-                };
+                let queued_for = row.as_ref().map_or_else(|| brief.clone(), BriefRow::record);
                 let record = super::runs::run_in(tx, run)?;
                 if !crate::directorates::registry::store::run_answers_window(
                     record.as_ref(),
@@ -424,21 +377,15 @@ impl SqlRegistry {
                     return Ok(false);
                 }
             }
-            if let Some(station) = station {
-                let held = lease_in(tx, &key)?.is_some_and(|lease| lease.station() == station);
-                if !held || !is_claimed(tx, &key)? {
-                    return Ok(false);
-                }
+            if let Some(station) = station
+                && !row
+                    .as_ref()
+                    .is_some_and(|row| row.state == BriefState::Claimed && row.is_held_by(station))
+            {
+                return Ok(false);
             }
-            finish_in(
-                tx,
-                brief,
-                outcome,
-                ok,
-                transcript,
-                revision,
-                &self.current_limits().briefs,
-            )?;
+            let limits = &self.current_limits().briefs;
+            finish_row(tx, row, brief, ending, changed, limits)?;
             Ok(true)
         })
     }
@@ -446,89 +393,107 @@ impl SqlRegistry {
 
 #[cfg(test)]
 impl SqlRegistry {
+    /// Puts the row an integration would write for `record`, whatever its state; a record that is
+    /// no brief leaves a row that does not read.
+    fn drop_row(&self, key: &str, record: &str, change: impl Fn(&mut BriefRow)) {
+        let read = serde_json::from_str::<Brief>(record);
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let mut brief: Brief = read.as_ref().cloned().unwrap_or_else(|_| {
+                serde_json::from_str(r#"{"title":"Unreadable"}"#).expect("a brief")
+            });
+            brief.provenance = None;
+            let mut row =
+                brief_in(tx, key)?.unwrap_or_else(|| BriefRow::queued(&brief, None, changed));
+            key.clone_into(&mut row.key);
+            row.brief = brief_rows::AskRow::of(&brief);
+            change(&mut row);
+            put(tx, row, changed)?;
+            if read.is_err() {
+                spoil(tx, key, "brief_tags")?;
+            }
+            Ok::<_, io::Error>(())
+        })
+        .unwrap();
+    }
+
     pub(crate) fn drop_brief(&self, key: &str, record: &str) {
-        self.write(|tx, revision| {
-            tx.execute(
-                "INSERT INTO ai6_briefs (key, state, brief, revision) VALUES ($1, 'new', $2, $3) \
-                 ON CONFLICT (key) DO UPDATE SET state = 'new', brief = excluded.brief",
-                &[key.into(), record.into(), revision.into()],
-            )
-            .map(drop)
-        })
-        .unwrap();
+        self.drop_row(key, record, |row| {
+            row.state = BriefState::New;
+            row.lease = None;
+        });
     }
 
-    /// Files `brief` and `outcome` as stored texts in `state` (`done` or `failed`), as an older
-    /// Station left them.
+    /// Files `brief` and `outcome` in `state` (`done` or `failed`), as an older Station left them; a
+    /// text that is not what it should be leaves a column that does not read.
     pub(crate) fn drop_filed(&self, key: &str, state: &str, brief: &str, outcome: &str) {
-        self.write(|tx, revision| {
+        let read = serde_json::from_str::<MissionOutcome>(outcome).ok();
+        // What an earlier call spoiled is written anew.
+        self.write(|tx, _| {
             tx.execute(
-                "INSERT INTO ai6_briefs (key, state, brief, outcome, revision) \
-                 VALUES ($1, $2, $3, $4, $5) \
-                 ON CONFLICT (key) DO UPDATE SET state = excluded.state, \
-                 brief = excluded.brief, outcome = excluded.outcome",
-                &[
-                    key.into(),
-                    state.into(),
-                    brief.into(),
-                    outcome.into(),
-                    revision.into(),
-                ],
+                "DELETE FROM ai6_rec_briefs WHERE key = $1 AND state IN ('done', 'failed')",
+                &[key.into()],
             )
-            .map(drop)
         })
         .unwrap();
+        self.drop_row(key, brief, |row| {
+            row.state = if state == "done" {
+                BriefState::Done
+            } else {
+                BriefState::Failed
+            };
+            row.outcome = read.clone().map(Serde::new);
+        });
+        if read.is_none() {
+            self.write(|tx, _| spoil(tx, key, "outcome")).unwrap();
+        }
     }
 
-    /// The stored text of the outcome filed under `key`.
+    /// The outcome filed under `key` in the form a store of files keeps it.
     pub(crate) fn stored_outcome(&self, key: &str) -> Option<String> {
-        self.stored_text("SELECT outcome FROM ai6_briefs WHERE key = $1", key)
+        let row = self.read_lone(|tx| brief_in(tx, key)).unwrap()?;
+        row.outcome
+            .map(|outcome| super::to_json(&outcome.0).unwrap())
     }
 
-    /// The stored text of the brief under `key`, in whatever state it is.
+    /// The brief under `key` in the form a store of files keeps it, in whatever state it is.
     pub(crate) fn stored_brief(&self, key: &str) -> Option<String> {
-        self.stored_text("SELECT brief FROM ai6_briefs WHERE key = $1", key)
+        let row = self.read_lone(|tx| brief_in(tx, key)).unwrap()?;
+        Some(super::to_json(&row.record()).unwrap())
     }
 
-    /// The stored text of the lease metadata of `key`.
+    /// The metadata of the lease of `key` in the form a store of files keeps it.
     pub(crate) fn stored_lease_meta(&self, key: &str) -> Option<String> {
-        self.stored_text("SELECT meta FROM ai6_brief_leases WHERE key = $1", key)
+        let lease = self.lease(key).unwrap()?;
+        Some(super::to_json(lease.meta()).unwrap())
     }
+}
 
-    fn stored_text(&self, query: &str, key: &str) -> Option<String> {
-        self.read_lone(|tx| {
-            tx.query_opt(query, &[key.into()])?
-                .map(|row| row.opt_text(0))
-                .transpose()
-                .map(Option::flatten)
-        })
-        .unwrap()
-    }
+/// Leaves `column` of the brief `key` with bytes that are no value.
+#[cfg(test)]
+pub(super) fn spoil(tx: &mut Tx<'_>, key: &str, column: &str) -> io::Result<()> {
+    tx.execute(
+        &format!("UPDATE ai6_rec_briefs SET {column} = $2 WHERE key = $1"),
+        &[key.into(), super::db::Value::Bytes(b"\xff".to_vec())],
+    )
+    .map(drop)
 }
 
 /// Promotes a pending proposal inside the caller's write transaction, recording
 /// `received_by` in the promoted brief's provenance.
 fn promote_in(
     tx: &mut Tx<'_>,
-    revision: i64,
+    changed: i64,
     operation: &str,
     proposal_id: &str,
     received_by: &str,
     limits: &BriefLimits,
 ) -> io::Result<Brief> {
-    let (state, proposal) = proposal(tx, operation, proposal_id)?.ok_or_else(|| {
+    let (state, proposal) = proposal_in(tx, operation, proposal_id)?.ok_or_else(|| {
         io::Error::new(io::ErrorKind::NotFound, "Mission proposal does not exist")
     })?;
-    let stored = |tx: &mut Tx<'_>, key: String| -> io::Result<Option<Brief>> {
-        tx.query_opt(
-            "SELECT brief, provenance FROM ai6_briefs WHERE key = $1",
-            &[key.into()],
-        )?
-        .map(|row| stored_brief(&row.text(0)?, row.opt_text(1)?))
-        .transpose()
-    };
-    match state.as_str() {
-        "approved" => {
+    match state {
+        ProposalState::Approved => {
             let mut brief = proposal.brief;
             let entry = MissionEntry::proposal(operation, proposal_id);
             if let Some(name) = entry.book_name()
@@ -536,40 +501,33 @@ fn promote_in(
             {
                 brief.enter_as(entered);
             }
-            let key = brief.key();
-            return Ok(stored(tx, key)?.unwrap_or(brief));
+            return Ok(brief_in(tx, &brief.key())?.map_or(brief, |row| row.brief()));
         }
-        "rejected" => {
+        ProposalState::Rejected => {
             return Err(io::Error::new(
                 io::ErrorKind::AlreadyExists,
                 "Mission proposal has already been rejected",
             ));
         }
-        _ => {}
+        ProposalState::Pending => {}
     }
     let mut brief = proposal.brief.clone();
     brief.enter_as(allot_in(
         tx,
-        revision,
         &MissionEntry::proposal(operation, proposal_id),
         limits,
     )?);
-    let key = brief.key();
-    match brief_state(tx, &key)?.as_deref() {
-        Some("new") => {
-            let queued = stored(tx, key)?.ok_or_else(|| invalid_data("queued brief vanished"))?;
-            let record = Brief {
-                provenance: None,
-                ..queued.clone()
-            };
-            brief.handle.clone_from(&queued.handle);
+    match brief_in(tx, &brief.key())? {
+        Some(row) if row.state == BriefState::New => {
+            let record = row.record();
+            brief.handle.clone_from(&record.handle);
             if record != brief {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "Mission proposal brief conflicts with queued intake",
                 ));
             }
-            brief = queued;
+            brief = row.brief();
         }
         Some(_) => {
             return Err(io::Error::new(
@@ -579,20 +537,21 @@ fn promote_in(
         }
         None => {
             brief.provenance = Some(proposal_provenance(&proposal, &brief, received_by));
-            insert_brief(tx, &brief, revision, limits)?;
+            enqueue(tx, &brief, changed, limits)?;
         }
     }
-    set_proposal_state(tx, operation, proposal_id, "approved", revision)?;
+    proposals::decide(tx, operation, proposal_id, ProposalState::Approved)?;
     Ok(brief)
 }
 
 impl BriefStore for SqlRegistry {
     fn submit_mission_proposal(&self, proposal: &MissionProposal) -> io::Result<()> {
         proposal.validate()?;
-        self.write(|tx, revision| {
+        self.db.write_records(|tx| {
+            tx.records()?.hold(&[&*proposals::TABLE])?;
             let mut stored = proposal.clone();
             stored.vetting = None;
-            if let Some((_, existing)) = self::proposal(tx, &proposal.operation_id, &proposal.id)? {
+            if let Some((_, existing)) = proposal_in(tx, &proposal.operation_id, &proposal.id)? {
                 stored.created_at = existing.created_at;
                 stored.vetting.clone_from(&existing.vetting);
                 if existing == stored {
@@ -603,32 +562,14 @@ impl BriefStore for SqlRegistry {
                     "Mission proposal identity already has different content",
                 ));
             }
-            let pending = tx
-                .query_opt(
-                    "SELECT count(*) FROM ai6_mission_proposals WHERE operation = $1 AND state = 'pending'",
-                    &[proposal.operation_id.as_str().into()],
-                )?
-                .map_or(Ok(0), |row| row.int(0))?;
             let most = self.current_limits().proposals.records;
-            if !most.allows(pending + 1) {
+            if !most.allows(proposals::count_pending(tx, &proposal.operation_id)? + 1) {
                 return Err(invalid_data(format!(
                     "Operation has reached the {most} pending Mission proposal limit"
                 )));
             }
             stored.created_at = unix_time()?;
-            let text = bounded_json(&stored, self.current_limits().proposals.record_bytes, "Mission proposal")?;
-            tx.execute(
-                "INSERT INTO ai6_mission_proposals (operation, id, state, proposal, created_at, revision) \
-                 VALUES ($1, $2, 'pending', $3, $4, $5)",
-                &[
-                    stored.operation_id.as_str().into(),
-                    stored.id.as_str().into(),
-                    text.into(),
-                    stored.created_at.into(),
-                    revision.into(),
-                ],
-            )?;
-            Ok(())
+            proposals::put_pending(tx, &stored, &self.current_limits().proposals)
         })
     }
 
@@ -645,23 +586,10 @@ impl BriefStore for SqlRegistry {
                 format!("Mission proposal result limit must be between 1 and {most}"),
             ));
         }
-        self.read_lone(|tx| {
-            let rows = tx.query(
-                "SELECT proposal FROM ai6_mission_proposals \
-                 WHERE operation = $1 AND state = 'pending' ORDER BY created_at, id LIMIT $2",
-                &[operation.into(), limit.into()],
-            )?;
-            let mut proposals = Vec::with_capacity(rows.len());
-            for row in rows {
-                if let Ok(proposal) = serde_json::from_str::<MissionProposal>(&row.text(0)?)
-                    && proposal.validate().is_ok()
-                    && proposal.operation_id == operation
-                {
-                    proposals.push(proposal);
-                }
-            }
-            Ok(proposals)
-        })
+        match self.read_lone(|tx| proposals::oldest_pending(tx, operation, limit))? {
+            Some(proposals) => Ok(proposals),
+            None => self.read(|tx| proposals::pending_one_by_one(tx, operation, limit)),
+        }
     }
 
     fn promote_mission_proposal(
@@ -672,15 +600,10 @@ impl BriefStore for SqlRegistry {
     ) -> io::Result<Brief> {
         validate_registry_key(operation)?;
         validate_registry_key(proposal_id)?;
-        self.write(|tx, revision| {
-            promote_in(
-                tx,
-                revision,
-                operation,
-                proposal_id,
-                received_by,
-                &self.current_limits().briefs,
-            )
+        self.write(|tx, changed| {
+            hold_promoted(tx)?;
+            let limits = &self.current_limits().briefs;
+            promote_in(tx, changed, operation, proposal_id, received_by, limits)
         })
     }
 
@@ -691,18 +614,19 @@ impl BriefStore for SqlRegistry {
     ) -> io::Result<MissionProposal> {
         validate_registry_key(operation)?;
         validate_registry_key(proposal_id)?;
-        self.write(|tx, revision| {
-            let (state, proposal) = proposal(tx, operation, proposal_id)?.ok_or_else(|| {
+        self.db.write_records(|tx| {
+            tx.records()?.hold(&[&*proposals::TABLE])?;
+            let (state, proposal) = proposal_in(tx, operation, proposal_id)?.ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotFound, "Mission proposal does not exist")
             })?;
-            match state.as_str() {
-                "rejected" => Ok(proposal),
-                "approved" => Err(io::Error::new(
+            match state {
+                ProposalState::Rejected => Ok(proposal),
+                ProposalState::Approved => Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     "Mission proposal has already been approved",
                 )),
-                _ => {
-                    set_proposal_state(tx, operation, proposal_id, "rejected", revision)?;
+                ProposalState::Pending => {
+                    proposals::decide(tx, operation, proposal_id, ProposalState::Rejected)?;
                     Ok(proposal)
                 }
             }
@@ -717,9 +641,10 @@ impl BriefStore for SqlRegistry {
     ) -> io::Result<MissionProposal> {
         validate_registry_key(operation)?;
         validate_registry_key(proposal_id)?;
-        self.write(|tx, revision| {
-            let mut proposal = match proposal(tx, operation, proposal_id)? {
-                Some((state, proposal)) if state == "pending" => proposal,
+        self.db.write_records(|tx| {
+            tx.records()?.hold(&[&*proposals::TABLE])?;
+            let mut proposal = match proposal_in(tx, operation, proposal_id)? {
+                Some((ProposalState::Pending, proposal)) => proposal,
                 _ => {
                     return Err(io::Error::new(
                         io::ErrorKind::NotFound,
@@ -728,52 +653,48 @@ impl BriefStore for SqlRegistry {
                 }
             };
             proposal.vetting = Some(vetting.clone());
-            let text = bounded_json(
-                &proposal,
-                self.current_limits().proposals.record_bytes,
-                "Mission proposal",
-            )?;
-            tx.execute(
-                "UPDATE ai6_mission_proposals SET proposal = $3, revision = $4 \
-                 WHERE operation = $1 AND id = $2",
-                &[
-                    operation.into(),
-                    proposal_id.into(),
-                    text.into(),
-                    revision.into(),
-                ],
-            )?;
+            proposals::put_pending(tx, &proposal, &self.current_limits().proposals)?;
             Ok(proposal)
         })
     }
 
     fn list_new(&self) -> io::Result<Vec<Brief>> {
-        self.read_lone(|tx| queued(tx, &self.current_limits().briefs))
+        let limits = &self.current_limits().briefs;
+        let rows = self.briefs(&queue().limit(past(limits)))?;
+        if !limits.records.allows(rows.len()) {
+            return Err(too_many_queued(limits));
+        }
+        Ok(takeable(&rows))
     }
 
     fn submit_brief(&self, brief: &Brief) -> io::Result<()> {
         brief.validate()?;
         let key = brief.key();
-        self.write(|tx, revision| {
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
             if let Some(state) = brief_state(tx, &key)? {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!("brief {key} already exists in {state}"),
                 ));
             }
-            insert_brief(tx, brief, revision, &self.current_limits().briefs)
+            enqueue(tx, brief, changed, &self.current_limits().briefs)
         })
     }
 
     fn allot_mission_id(&self, entry: &MissionEntry) -> io::Result<MissionHandle> {
-        self.write(|tx, revision| allot_in(tx, revision, entry, &self.current_limits().briefs))
+        self.write(|tx, _| {
+            tx.records()?
+                .hold(&[&*mission_book::IDS, &*mission_book::COUNTERS])?;
+            allot_in(tx, entry, &self.current_limits().briefs)
+        })
     }
 
     fn entered_mission_id(&self, entry: &MissionEntry) -> io::Result<Option<String>> {
         let Some(name) = entry.book_name() else {
             return Ok(None);
         };
-        self.read(|tx| Ok(entered_in(tx, &name)?.map(|entered| entered.mission_id)))
+        self.read_lone(|tx| Ok(entered_in(tx, &name)?.map(|entered| entered.mission_id)))
     }
 
     fn resolve_mission(&self, id: &str) -> io::Result<Option<MissionHandle>> {
@@ -782,72 +703,43 @@ impl BriefStore for SqlRegistry {
         }
         self.read(|tx| {
             // A handle first: a brief dropped by hand may go by a key that reads as one.
-            if let Some((issued, _)) = issued_in(tx, id)? {
-                return Ok(Some(match stored_record(tx, &issued.mission_id)? {
-                    Some(brief) => brief.mission_handle(),
-                    None => issued,
-                }));
+            if let Some(issued) = issued_in(tx, id)? {
+                let current = shown_in(tx, &issued.mission_id)?;
+                return Ok(Some(current.unwrap_or(issued)));
             }
-            Ok(stored_record(tx, id)?.map(|brief| brief.mission_handle()))
+            shown_in(tx, id)
         })
     }
 
     fn rename_mission(&self, mission_id: &str, handle: &str) -> io::Result<MissionHandle> {
         validate_registry_key(mission_id)?;
-        self.write(|tx, revision| {
-            let row = tx
-                .query_opt(
-                    "SELECT brief, held FROM ai6_briefs WHERE key = $1",
-                    &[mission_id.into()],
-                )?
-                .ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotFound, "no Mission has this UID")
-                })?;
-            let mut brief: Brief = from_json(&row.text(0)?, "brief")?;
-            let held = row.opt_text(1)?;
-            let renamed = mission_ids::rename(
-                &mut SqlBook { tx, revision },
-                &current_handle(&brief)?,
-                handle,
-                &self.current_limits().briefs,
-            )?;
-            brief.handle = Some(renamed.handle.clone());
-            let held = held
-                .map(|text| {
-                    let mut held: HeldBrief = from_json(&text, "held brief")?;
-                    held.brief.handle = Some(renamed.handle.clone());
-                    bounded_json(
-                        &held,
-                        self.current_limits().held_record_bytes(),
-                        "held brief",
-                    )
-                })
-                .transpose()?;
-            tx.execute(
-                "UPDATE ai6_briefs SET brief = $2, held = $3, revision = $4 WHERE key = $1",
-                &[
-                    mission_id.into(),
-                    brief_json(&brief, &self.current_limits().briefs)?.into(),
-                    held.into(),
-                    revision.into(),
-                ],
-            )?;
+        self.write(|tx, changed| {
+            hold_entered(tx)?;
+            let mut row = brief_in(tx, mission_id)?.ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotFound, "no Mission has this UID")
+            })?;
+            let limits = self.current_limits();
+            let current = current_handle(&row.record())?;
+            let renamed = rename_in(tx, &current, handle, &limits.briefs)?;
+            row.brief.handle = Some(renamed.handle.clone());
+            check_size(&row.record(), &limits.briefs)?;
+            if let Some(held) = row.held_brief() {
+                check_held_size(&held, &limits)?;
+            }
+            put(tx, row, changed)?;
             Ok(renamed)
         })
     }
 
     fn enter_brief(&self, brief: &Brief, entry: &MissionEntry) -> io::Result<Brief> {
         brief.validate()?;
-        self.write(|tx, revision| {
+        self.write(|tx, changed| {
+            hold_entered(tx)?;
+            let limits = &self.current_limits().briefs;
             let mut entered = brief.clone();
-            entered.enter_as(allot_in(
-                tx,
-                revision,
-                entry,
-                &self.current_limits().briefs,
-            )?);
+            entered.enter_as(allot_in(tx, entry, limits)?);
             let key = entered.key();
-            if super::purge::tombstoned(tx, &key)? {
+            if tombstoned(tx, &key)? {
                 return Err(io::Error::new(
                     io::ErrorKind::AlreadyExists,
                     format!("Mission {key} was deleted"),
@@ -859,7 +751,7 @@ impl BriefStore for SqlRegistry {
                     format!("brief {key} already exists in {state}"),
                 ));
             }
-            insert_brief(tx, &entered, revision, &self.current_limits().briefs)?;
+            enqueue(tx, &entered, changed, limits)?;
             Ok(entered)
         })
     }
@@ -874,55 +766,34 @@ impl BriefStore for SqlRegistry {
         let Some(name) = entry.book_name() else {
             return Ok(Reentry::Unknown);
         };
-        self.write(|tx, revision| {
+        self.write(|tx, changed| {
+            hold_filed(tx)?;
             let Some(mission) = entered_in(tx, &name)? else {
                 return Ok(Reentry::Unknown);
             };
             let mut entered = brief.clone();
             entered.enter_as(mission);
-            let key = entered.key();
-            let Some(row) = tx.query_opt(
-                "SELECT brief, coalesce(provenance, finished_provenance), state, claims, \
-                 outcome FROM ai6_briefs WHERE key = $1",
-                &[key.as_str().into()],
-            )?
-            else {
+            let Some(row) = brief_in(tx, &entered.key())? else {
                 return Ok(Reentry::Unknown);
             };
-            let filed = filed_row(&row)?;
-            if !matches!(filed.state.as_str(), "done" | "failed") || !again(&filed.brief) {
+            let filed = row.filed(row.brief_as_it_came())?;
+            if !row.state.is_over() || !again(&filed.brief) {
                 return Ok(Reentry::Unchanged(Box::new(filed)));
             }
-            tx.execute(
-                "UPDATE ai6_briefs SET state = 'new', brief = $2, provenance = $3, outcome = NULL, \
-                 transcript = NULL, claims = 0, report_attempts = 0, reported = $4, \
-                 finished_provenance = NULL, cancel_requested_at = NULL, revision = $5 \
-                 WHERE key = $1",
-                &[
-                    key.as_str().into(),
-                    brief_json(&entered, &self.current_limits().briefs)?.into(),
-                    provenance_json(&entered)?.into(),
-                    false.into(),
-                    revision.into(),
-                ],
-            )?;
+            start_over(tx, row, &entered, changed, &self.current_limits().briefs)?;
             Ok(Reentry::Queued(Box::new(entered)))
         })
     }
 
     fn requeue_failed(&self, key: &str, queued: &dyn Fn(&Brief) -> Brief) -> io::Result<Reentry> {
         validate_registry_key(key)?;
-        self.write(|tx, revision| {
-            let Some(row) = tx.query_opt(
-                "SELECT brief, coalesce(provenance, finished_provenance), state, claims, \
-                 outcome FROM ai6_briefs WHERE key = $1",
-                &[key.into()],
-            )?
-            else {
+        self.write(|tx, changed| {
+            hold_filed(tx)?;
+            let Some(row) = brief_in(tx, key)? else {
                 return Ok(Reentry::Unknown);
             };
-            let filed = filed_row(&row)?;
-            if filed.state != "failed" {
+            let filed = row.filed(row.brief_as_it_came())?;
+            if row.state != BriefState::Failed {
                 return Ok(Reentry::Unchanged(Box::new(filed)));
             }
             let mut entered = queued(&filed.brief);
@@ -935,19 +806,7 @@ impl BriefStore for SqlRegistry {
                     "a requeued brief keeps its Mission's key",
                 ));
             }
-            tx.execute(
-                "UPDATE ai6_briefs SET state = 'new', brief = $2, provenance = $3, outcome = NULL, \
-                 transcript = NULL, claims = 0, report_attempts = 0, reported = $4, \
-                 finished_provenance = NULL, cancel_requested_at = NULL, revision = $5 \
-                 WHERE key = $1",
-                &[
-                    key.into(),
-                    brief_json(&entered, &self.current_limits().briefs)?.into(),
-                    provenance_json(&entered)?.into(),
-                    false.into(),
-                    revision.into(),
-                ],
-            )?;
+            start_over(tx, row, &entered, changed, &self.current_limits().briefs)?;
             Ok(Reentry::Queued(Box::new(entered)))
         })
     }
@@ -957,86 +816,73 @@ impl BriefStore for SqlRegistry {
         let Some(name) = entry.book_name() else {
             return Ok(false);
         };
-        self.write(|tx, revision| {
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
             let Some(mission) = entered_in(tx, &name)? else {
                 return Ok(false);
             };
             let mut entered = brief.clone();
             entered.enter_as(mission);
-            let key = entered.key();
-            let Some(row) = tx.query_opt(
-                "SELECT brief, coalesce(provenance, finished_provenance), state, claims, \
-                 outcome FROM ai6_briefs WHERE key = $1",
-                &[key.as_str().into()],
-            )?
-            else {
+            let Some(mut row) = brief_in(tx, &entered.key())? else {
                 return Ok(false);
             };
-            let filed = filed_row(&row)?;
-            if filed.state != "new"
-                || !super::super::store::asks_differently(&filed.brief, &entered)
-            {
+            let filed = row.filed(row.brief_as_it_came())?;
+            if row.state != BriefState::New || !asks_differently(&filed.brief, &entered) {
                 return Ok(false);
             }
-            tx.execute(
-                "UPDATE ai6_briefs SET brief = $2, provenance = $3, revision = $4 \
-                 WHERE key = $1 AND state = 'new'",
-                &[
-                    key.as_str().into(),
-                    brief_json(&entered, &self.current_limits().briefs)?.into(),
-                    provenance_json(&entered)?.into(),
-                    revision.into(),
-                ],
-            )?;
+            rewrite(&mut row, &entered, &self.current_limits().briefs)?;
+            put(tx, row, changed)?;
             Ok(true)
         })
     }
 
     fn append_agent_loadouts(&self, agents: &[String]) -> io::Result<u64> {
-        self.write(|tx, revision| {
-            let rows = tx.query(
-                "SELECT key, brief FROM ai6_briefs WHERE state IN ('new', 'claimed')",
-                &[],
-            )?;
-            let mut changed = 0;
-            for row in rows {
-                let key = row.text(0)?;
-                let Ok(mut brief) = from_json::<Brief>(&row.text(1)?, "brief") else {
-                    continue;
-                };
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let query = Query::table(&brief_rows::TABLE)
+                .filter(
+                    is(BriefState::New)
+                        .or(is(BriefState::Claimed))
+                        .and(Filter::not_null("brief_agent")),
+                )
+                .order(Order::by_key());
+            let rows = match found(tx, &query)? {
+                Some(rows) => rows,
+                None => one_by_one(tx, &query)?,
+            };
+            let mut appended = 0;
+            for mut row in rows {
+                let mut brief = row.record();
                 let Some(agent) = brief.agent.clone().filter(|agent| agents.contains(agent)) else {
                     continue;
                 };
                 if !brief.data.append_loadout(&agent) {
                     continue;
                 }
-                tx.execute(
-                    "UPDATE ai6_briefs SET brief = $2, revision = $3 WHERE key = $1",
-                    &[
-                        key.into(),
-                        brief_json(&brief, &self.current_limits().briefs)?.into(),
-                        revision.into(),
-                    ],
-                )?;
-                changed += 1;
+                check_size(&brief, &self.current_limits().briefs)?;
+                row.brief = brief_rows::AskRow::of(&brief);
+                put(tx, row, changed)?;
+                appended += 1;
             }
-            Ok(changed)
+            Ok(appended)
         })
     }
 
     fn claim_new(&self, key: Option<&str>) -> io::Result<Option<Brief>> {
-        self.write(|tx, revision| {
-            for brief in queued(tx, &self.current_limits().briefs)? {
-                if key.is_some_and(|key| brief.key() != key) {
-                    continue;
-                }
-                tx.execute(
-                    "UPDATE ai6_briefs SET state = 'claimed', revision = $2 WHERE key = $1",
-                    &[brief.key().into(), revision.into()],
-                )?;
-                return Ok(Some(brief));
-            }
-            Ok(None)
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let Some(row) = next_queued(tx, key, &self.current_limits().briefs)? else {
+                return Ok(None);
+            };
+            tx.records()?.update_where(
+                &brief_rows::TABLE,
+                &by_key(&row.key).and(is(BriefState::New)),
+                &[
+                    ("state", Expr::value(BriefState::Claimed.word())),
+                    ("changed", Expr::value(changed)),
+                ],
+            )?;
+            Ok(Some(row.brief()))
         })
     }
 
@@ -1049,40 +895,38 @@ impl BriefStore for SqlRegistry {
         guard: &SubtreeGuard,
     ) -> io::Result<LeaseClaim> {
         check_lease_request(station, duration)?;
-        self.write(|tx, revision| {
-            let Some(brief) = queued(tx, &self.current_limits().briefs)?
-                .into_iter()
-                .find(|brief| key.is_none_or(|key| brief.key() == key))
-            else {
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let Some(row) = next_queued(tx, key, &self.current_limits().briefs)? else {
                 return Ok(LeaseClaim::Empty);
             };
-            // Counted under the write lock every claim holds, so a racing Station sees this one.
-            if !guard.is_empty()
-                && let Some(refusal) = guard.refusal(&leases_in(tx)?)
-            {
-                return Ok(LeaseClaim::Capped(refusal));
+            // Counted under the locks every claim takes, so a racing Station sees this one.
+            if let Some(refusal) = capped(tx, guard)? {
+                return Ok(refusal);
             }
-            let key = brief.key();
-            let previous = tx
-                .query_opt("SELECT claims FROM ai6_briefs WHERE key = $1", &[key.as_str().into()])?
-                .map_or(Ok(0), |row| row.int(0))?;
-            let attempt = u32::try_from(previous)
+            let number = u32::try_from(row.claims)
                 .ok()
                 .and_then(|previous| previous.checked_add(1))
                 .ok_or_else(|| invalid_data("Registry attempt count is exhausted"))?;
-            tx.execute(
-                "UPDATE ai6_briefs SET state = 'claimed', claims = $2, revision = $3 WHERE key = $1",
-                &[key.as_str().into(), attempt.into(), revision.into()],
+            let expires = end(tx.now()? + duration.as_secs_f64())?;
+            let lease = LeaseRow::new(station.to_owned(), expires, number, meta);
+            let taken = set_lease(
+                tx,
+                &by_key(&row.key).and(is(BriefState::New)),
+                &lease,
+                &[
+                    ("state", Expr::value(BriefState::Claimed.word())),
+                    ("claims", Expr::value(number)),
+                    ("changed", Expr::value(changed)),
+                ],
             )?;
-            let lease = Lease {
-                key,
-                station: station.to_owned(),
-                expires: tx.now()? + duration.as_secs_f64(),
-                number: attempt,
-                meta,
-            };
-            put_lease(tx, &lease, revision)?;
-            Ok(LeaseClaim::Leased(lease))
+            // Nobody else writes a brief while this transaction holds them.
+            if taken != 1 {
+                return Err(io::Error::other(
+                    "a queued brief left the queue while it was being claimed",
+                ));
+            }
+            Ok(LeaseClaim::Leased(lease.lease(&row.key)?))
         })
     }
 
@@ -1093,59 +937,42 @@ impl BriefStore for SqlRegistry {
 
     fn filed_brief(&self, key: &str) -> io::Result<Option<FiledBrief>> {
         validate_registry_key(key)?;
-        self.read_lone(|tx| {
-            tx.query_opt(
-                "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs WHERE key = $1",
-                &[key.into()],
-            )?
-            .map(|row| filed_row(&row))
+        self.read_lone(|tx| brief_in(tx, key))?
+            .map(|row| row.filed(row.brief()))
             .transpose()
-        })
     }
 
     fn refile_lost(&self, key: &str, outcome: &MissionOutcome, ok: bool) -> io::Result<bool> {
         validate_registry_key(key)?;
-        self.write(|tx, revision| {
-            let Some(row) = tx.query_opt(
-                "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs WHERE key = $1",
-                &[key.into()],
-            )?
-            else {
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let Some(mut row) = brief_in(tx, key)? else {
                 return Ok(false);
             };
-            let filed = filed_row(&row)?;
-            if filed.state != "failed"
+            let filed = row.filed(row.brief())?;
+            if row.state != BriefState::Failed
                 || !filed.outcome.as_ref().is_some_and(MissionOutcome::is_lost)
             {
                 return Ok(false);
             }
-            tx.execute(
-                "UPDATE ai6_briefs SET state = $2, outcome = $3, revision = $4 WHERE key = $1",
-                &[
-                    key.into(),
-                    (if ok { "done" } else { "failed" }).into(),
-                    to_json(outcome)?.into(),
-                    revision.into(),
-                ],
-            )?;
+            if ok {
+                row.state = BriefState::Done;
+            }
+            row.outcome = Some(Serde::new(outcome.clone()));
+            put(tx, row, changed)?;
             Ok(true)
         })
     }
 
     fn filed_briefs(&self, operation: &str, limit: usize) -> io::Result<Vec<FiledBrief>> {
-        // The Operation is inside the record, so every state's newest rows are read to find it.
-        let scan = row_limit(self.current_limits().briefs.records).saturating_mul(5);
-        let rows = self.read_lone(|tx| {
-            tx.query(
-                "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs \
-                 ORDER BY revision DESC LIMIT $1",
-                &[scan.into()],
-            )
-        })?;
-        let found = rows
+        let query = Query::table(&brief_rows::TABLE)
+            .filter(Filter::eq("brief_operation", operation))
+            .order(Order::desc("brief_created").then_desc("key"))
+            .limit(limit as u64);
+        let found = self
+            .briefs(&query)?
             .iter()
-            .filter_map(|row| filed_row(row).ok())
-            .filter(|filed| filed.brief.operation.as_deref() == Some(operation))
+            .filter_map(|row| row.filed(row.brief()).ok())
             .collect();
         Ok(newest_first(found, limit))
     }
@@ -1155,21 +982,25 @@ impl BriefStore for SqlRegistry {
             Some(handle) => self.resolve_mission(handle)?.map(|found| found.mission_id),
             None => None,
         };
-        let scan = row_limit(search.scan);
-        // The state is a column, so it narrows the rows read; the rest is inside the record.
-        let rows = self.read(|tx| match &search.state {
-            Some(state) => tx.query(
-                "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs                  WHERE state = $1 ORDER BY revision DESC LIMIT $2",
-                &[state.as_str().into(), scan.into()],
-            ),
-            None => tx.query(
-                "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs                  ORDER BY revision DESC LIMIT $1",
-                &[scan.into()],
-            ),
-        })?;
-        let found = rows
+        // What a column answers narrows the briefs read; the rest is looked for in each.
+        let mut asked = Filter::all();
+        for (column, wanted) in [
+            ("state", &search.state),
+            ("brief_operation", &search.operation),
+            ("brief_agent", &search.agent),
+        ] {
+            if let Some(wanted) = wanted {
+                asked = asked.and(Filter::eq(column, wanted.as_str()));
+            }
+        }
+        let query = Query::table(&brief_rows::TABLE)
+            .filter(asked)
+            .order(Order::desc("changed").then_desc("key"))
+            .limit(row_limit(search.scan).unsigned_abs());
+        let found = self
+            .briefs(&query)?
             .iter()
-            .filter_map(|row| filed_row(row).ok())
+            .filter_map(|row| row.filed(row.brief()).ok())
             .filter(|filed| search.matches(filed, named.as_deref()))
             .collect();
         Ok(newest_first(found, limit))
@@ -1177,90 +1008,73 @@ impl BriefStore for SqlRegistry {
 
     fn read_claimed(&self, key: &str) -> io::Result<Option<Brief>> {
         validate_registry_key(key)?;
-        self.read_lone(|tx| {
-            let Some(row) = tx.query_opt(
-                "SELECT brief, provenance FROM ai6_briefs WHERE key = $1 AND state = 'claimed'",
-                &[key.into()],
-            )?
-            else {
-                return Ok(None);
-            };
-            let brief = stored_brief(&row.text(0)?, row.opt_text(1)?)?;
-            brief.validate()?;
-            Ok(Some(brief))
-        })
+        self.read_lone(|tx| brief_in(tx, key))?
+            .filter(|row| row.state == BriefState::Claimed)
+            .map(|row| {
+                let brief = row.brief();
+                brief.validate()?;
+                Ok(brief)
+            })
+            .transpose()
     }
 
     fn leases(&self) -> io::Result<Vec<Lease>> {
-        self.read_lone(leases_in)
+        self.read_lone(|tx| brief_rows::leases(tx, is(BriefState::Claimed)))
     }
 
     fn renew(&self, key: &str, station: &str, duration: Duration) -> io::Result<bool> {
         validate_registry_key(key)?;
         check_lease_request(station, duration)?;
-        self.write(|tx, revision| {
-            let Some(mut lease) = lease_in(tx, key)? else {
-                return Ok(false);
-            };
-            if lease.station != station || !is_claimed(tx, key)? {
-                return Ok(false);
-            }
-            lease.expires = tx.now()? + duration.as_secs_f64();
-            put_lease(tx, &lease, revision)?;
-            Ok(true)
+        self.write(|tx, _| {
+            hold_briefs(tx)?;
+            let expires = end(tx.now()? + duration.as_secs_f64())?;
+            let renewed = tx.records()?.update_where(
+                &brief_rows::TABLE,
+                &by_key(key)
+                    .and(is(BriefState::Claimed))
+                    .and(Filter::eq("lease_station", station)),
+                &[("lease_expires", Expr::value(expires))],
+            )?;
+            Ok(renewed == 1)
         })
     }
 
     fn expired(&self) -> io::Result<Vec<Lease>> {
         let now = self.db.dialect().now_expr();
-        self.read_one(
-            &format!("{CLAIMED_LEASES} AND l.expires < {now} ORDER BY l.key"),
-            &[],
-        )?
-        .iter()
-        .map(lease_row)
-        .collect()
+        self.read_lone(|tx| brief_rows::lapsed_leases(tx, now))
     }
 
     fn recover(&self, lease: &Lease, max_runs: u32, by: &str) -> io::Result<Option<LeaseRecovery>> {
         validate_registry_key(lease.key())?;
-        self.write(|tx, revision| {
-            if lease_in(tx, lease.key())?.as_ref() != Some(lease) || lease.expires >= tx.now()? {
-                return Ok(None);
-            }
-            if !is_claimed(tx, lease.key())? {
+        self.write(|tx, changed| {
+            hold_filed(tx)?;
+            let now = tx.now()?;
+            if !lapsed(tx, lease, now)? {
                 return Ok(None);
             }
             if lease.number() < max_runs {
-                tx.execute(
-                    "UPDATE ai6_briefs SET state = 'new', revision = $2 WHERE key = $1",
-                    &[lease.key().into(), revision.into()],
-                )?;
-                tx.execute(
-                    "DELETE FROM ai6_brief_leases WHERE key = $1",
-                    &[lease.key().into()],
-                )?;
+                let mut set = no_lease();
+                set.push(("state", Expr::value(BriefState::New.word())));
+                set.push(("changed", Expr::value(changed)));
+                tx.records()?
+                    .update_where(&brief_rows::TABLE, &by_key(lease.key()), &set)?;
                 return Ok(Some(LeaseRecovery::Requeued));
             }
-            let row = tx
-                .query_opt(
-                    "SELECT brief FROM ai6_briefs WHERE key = $1",
-                    &[lease.key().into()],
-                )?
-                .ok_or_else(|| invalid_data("claimed brief vanished"))?;
-            let brief = match serde_json::from_str::<Brief>(&row.text(0)?) {
-                Ok(brief) if brief.validate().is_ok() => brief,
-                _ => return Ok(None),
+            let key = [lease.key().into()];
+            let row = match tx.records()?.get(&brief_rows::TABLE, &key) {
+                Ok(Some(stored)) => stored.row,
+                Ok(None) => return Err(invalid_data("claimed brief vanished")),
+                Err(error) if is_unread(&error) => return Ok(None),
+                Err(error) => return Err(error.into()),
             };
-            finish_in(
-                tx,
-                &brief,
-                &lost_outcome(lease, by),
-                false,
-                None,
-                revision,
-                &self.current_limits().briefs,
-            )?;
+            let brief = row.record();
+            if brief.validate().is_err() {
+                return Ok(None);
+            }
+            let outcome = lost_outcome(lease, by);
+            let ending = Ending::without_transcript(&outcome, false);
+            let limits = &self.current_limits().briefs;
+            finish_row(tx, Some(row), &brief, &ending, changed, limits)?;
             Ok(Some(LeaseRecovery::Failed))
         })
     }
@@ -1274,20 +1088,20 @@ impl BriefStore for SqlRegistry {
     ) -> io::Result<Option<Lease>> {
         validate_registry_key(lease.key())?;
         check_lease_request(station, duration)?;
-        self.write(|tx, revision| {
+        self.write(|tx, _| {
+            hold_briefs(tx)?;
             let now = tx.now()?;
-            if lease_in(tx, lease.key())?.as_ref() != Some(lease)
-                || lease.expires >= now
-                || !is_claimed(tx, lease.key())?
-            {
+            if !lapsed(tx, lease, now)? {
                 return Ok(None);
             }
-            let mut handed = lease.clone();
-            handed.station = station.to_owned();
-            handed.expires = now + duration.as_secs_f64();
-            handed.meta = handed.meta.merged(meta);
-            put_lease(tx, &handed, revision)?;
-            Ok(Some(handed))
+            let handed = LeaseRow::new(
+                station.to_owned(),
+                end(now + duration.as_secs_f64())?,
+                lease.number,
+                lease.meta.clone().merged(meta),
+            );
+            set_lease(tx, &by_key(lease.key()), &handed, &[])?;
+            handed.lease(lease.key()).map(Some)
         })
     }
 
@@ -1299,7 +1113,12 @@ impl BriefStore for SqlRegistry {
         transcript: Option<&[u8]>,
         station: Option<&str>,
     ) -> io::Result<bool> {
-        self.finish_checked(brief, outcome, ok, transcript, station, None)
+        let ending = Ending {
+            outcome,
+            ok,
+            transcript,
+        };
+        self.finish_checked(brief, &ending, station, None)
     }
 
     fn finish_run(
@@ -1311,7 +1130,12 @@ impl BriefStore for SqlRegistry {
         station: Option<&str>,
         run: &str,
     ) -> io::Result<bool> {
-        self.finish_checked(brief, outcome, ok, transcript, station, Some(run))
+        let ending = Ending {
+            outcome,
+            ok,
+            transcript,
+        };
+        self.finish_checked(brief, &ending, station, Some(run))
     }
 
     fn request_cancel(&self, key: &str, at: f64) -> io::Result<bool> {
@@ -1322,73 +1146,45 @@ impl BriefStore for SqlRegistry {
                 "a cancel time must be Unix seconds",
             ));
         }
-        self.write(|tx, revision| {
-            let changed = tx.execute(
-                "UPDATE ai6_briefs SET cancel_requested_at = coalesce(cancel_requested_at, $2), \
-                 revision = $3 WHERE key = $1 AND state = 'claimed'",
-                &[key.into(), at.into(), revision.into()],
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let asked = Expr::column("cancel_requested_at").coalesce(Expr::value(end(at)?));
+            let cancelled = tx.records()?.update_where(
+                &brief_rows::TABLE,
+                &by_key(key).and(is(BriefState::Claimed)),
+                &[
+                    ("cancel_requested_at", asked),
+                    ("changed", Expr::value(changed)),
+                ],
             )?;
-            Ok(changed > 0)
+            Ok(cancelled > 0)
         })
     }
 
     fn cancel_requests(&self) -> io::Result<BTreeMap<String, f64>> {
-        self.read_lone(|tx| {
-            tx.query(
-                "SELECT key, cancel_requested_at FROM ai6_briefs \
-                 WHERE state = 'claimed' AND cancel_requested_at IS NOT NULL",
-                &[],
-            )?
+        let query = Query::table(&brief_rows::TABLE)
+            .columns(&["key", "cancel_requested_at"])
+            .filter(is(BriefState::Claimed).and(Filter::not_null("cancel_requested_at")));
+        let found: Vec<(String, guatiao::Timestamp)> =
+            self.read_lone(|tx| -> io::Result<_> { Ok(tx.records()?.select(&query)?) })?;
+        Ok(found
             .into_iter()
-            .map(|row| Ok((row.text(0)?, row.real(1)?)))
-            .collect()
-        })
+            .map(|(key, at)| (key, seconds(at)))
+            .collect())
     }
 }
 
 impl SourceStore for SqlRegistry {
     fn source_cursor(&self, operation: &str, provider: &str) -> io::Result<Option<String>> {
-        self.read_lone(|tx| {
-            tx.query_opt(
-                "SELECT cursor FROM ai6_source_cursors WHERE operation = $1 AND provider = $2",
-                &[operation.into(), provider.into()],
-            )?
-            .map(|row| row.text(0))
-            .transpose()
-        })
+        self.cursor_of(operation, provider)
     }
 
     fn source_cursor_updated(&self, operation: &str, provider: &str) -> io::Result<Option<f64>> {
-        self.read_lone(|tx| {
-            tx.query_opt(
-                "SELECT updated FROM ai6_source_cursors WHERE operation = $1 AND provider = $2",
-                &[operation.into(), provider.into()],
-            )?
-            .map(|row| row.real(0))
-            .transpose()
-            // `0` is a cursor stored before its time was kept.
-            .map(|updated| updated.filter(|updated| *updated > 0.0))
-        })
+        self.cursor_set_at(operation, provider)
     }
 
     fn set_source_cursor(&self, operation: &str, provider: &str, cursor: &str) -> io::Result<()> {
-        self.write(|tx, revision| {
-            let now = tx.now()?;
-            tx.execute(
-                "INSERT INTO ai6_source_cursors (operation, provider, cursor, revision, updated) \
-                 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (operation, provider) \
-                 DO UPDATE SET cursor = excluded.cursor, revision = excluded.revision, \
-                 updated = excluded.updated",
-                &[
-                    operation.into(),
-                    provider.into(),
-                    cursor.into(),
-                    revision.into(),
-                    now.into(),
-                ],
-            )?;
-            Ok(())
-        })
+        self.set_cursor(operation, provider, cursor)
     }
 
     fn ingest_source_item_as(
@@ -1403,80 +1199,58 @@ impl SourceStore for SqlRegistry {
         brief.role = roles.first();
         roles.assign(&mut brief);
         brief.validate()?;
-        self.write(|tx, revision| {
+        self.write(|tx, changed| {
+            hold_entered(tx)?;
+            let limits = &self.current_limits().briefs;
             let mut brief = brief.clone();
-            brief.enter_as(allot_in(
-                tx,
-                revision,
-                &source_entry(operation, provider, item),
-                &self.current_limits().briefs,
-            )?);
+            let entry = source_entry(operation, provider, item);
+            brief.enter_as(allot_in(tx, &entry, limits)?);
             brief.provenance = Some(source_provenance(provider, item, &brief, received_by));
             let key = brief.key();
-            if let Some(reason) = super::purge::retirement(tx, &key)? {
+            if let Some(reason) = retirement(tx, &key)? {
                 return Ok(Ingest::Retired(reason));
             }
-            let Some(row) = tx.query_opt(
-                "SELECT state, brief FROM ai6_briefs WHERE key = $1",
-                &[key.as_str().into()],
-            )?
-            else {
-                insert_brief(tx, &brief, revision, &self.current_limits().briefs)?;
+            let Some(mut row) = brief_in(tx, &key)? else {
+                enqueue(tx, &brief, changed, limits)?;
                 return Ok(Ingest::Queued);
             };
-            match row.text(0)?.as_str() {
-                "done" => return Ok(Ingest::Finished),
-                "failed" => return Ok(Ingest::Failed),
-                "claimed" | "held" => return Ok(Ingest::InFlight),
-                _ => {}
+            match row.state {
+                BriefState::Done => return Ok(Ingest::Finished),
+                BriefState::Failed => return Ok(Ingest::Failed),
+                BriefState::Claimed | BriefState::Held => return Ok(Ingest::InFlight),
+                BriefState::New => {}
             }
-            let outcome = refresh_queued(&mut brief, from_json(&row.text(1)?, "brief")?, roles);
+            let outcome = refresh_queued(&mut brief, row.record(), roles);
             if outcome == Ingest::Updated {
-                tx.execute(
-                    "UPDATE ai6_briefs SET brief = $2, provenance = $3, revision = $4 WHERE key = $1",
-                    &[
-                        key.as_str().into(),
-                        brief_json(&brief, &self.current_limits().briefs)?.into(),
-                        provenance_json(&brief)?.into(),
-                        revision.into(),
-                    ],
-                )?;
+                rewrite(&mut row, &brief, limits)?;
+                put(tx, row, changed)?;
             }
             Ok(outcome)
         })
     }
 
     fn unreported_source_briefs(&self) -> io::Result<Vec<FinishedSourceBrief>> {
-        self.read_lone(|tx| {
-            let rows = tx.query(
-                "SELECT key, state, brief, outcome, finished_provenance FROM ai6_briefs \
-                 WHERE state IN ('done', 'failed') AND reported = 0 AND report_attempts < $1 \
-                 ORDER BY key LIMIT $2",
-                &[
-                    row_limit(self.current_limits().sources.report_attempts).into(),
-                    row_limit(self.current_limits().briefs.records)
-                        .saturating_mul(8)
-                        .into(),
-                ],
-            )?;
-            let mut finished = Vec::new();
-            for row in rows {
-                let Ok(brief) = stored_brief(&row.text(2)?, row.opt_text(4)?) else {
-                    continue;
-                };
-                if !brief.source.starts_with(SOURCE_BRIEF_PREFIX) {
-                    continue;
-                }
-                let ok = row.text(1)? == "done";
-                let outcome = match row.opt_text(3)? {
-                    Some(text) => from_json(&text, "filed outcome")?,
-                    None => MissionOutcome::bare(ok),
-                };
-                finished.push(FinishedSourceBrief { brief, outcome, ok });
+        let limits = self.current_limits();
+        let attempts = row_limit(limits.sources.report_attempts);
+        let most = row_limit(limits.briefs.records).saturating_mul(8);
+        let query = Query::table(&brief_rows::TABLE)
+            .filter(brief_rows::owes_a_report().and(Filter::lt("report_attempts", attempts)))
+            .order(Order::asc("key"))
+            .limit(most.unsigned_abs());
+        let mut finished = Vec::new();
+        for row in self.briefs(&query)? {
+            let brief = row.brief_as_it_came();
+            if !brief.source.starts_with(SOURCE_BRIEF_PREFIX) {
+                continue;
             }
-            finished.sort_by_key(|entry| entry.brief.key());
-            Ok(finished)
-        })
+            let ok = row.state == BriefState::Done;
+            let outcome = row
+                .outcome
+                .map_or_else(|| MissionOutcome::bare(ok), Serde::into_inner);
+            finished.push(FinishedSourceBrief { brief, outcome, ok });
+        }
+        finished.sort_by_key(|entry| entry.brief.key());
+        Ok(finished)
     }
 
     fn mark_source_reported(
@@ -1484,14 +1258,16 @@ impl SourceStore for SqlRegistry {
         finished: &FinishedSourceBrief,
         reported: bool,
     ) -> io::Result<()> {
-        self.write(|tx, revision| {
-            tx.execute(
-                "UPDATE ai6_briefs SET report_attempts = report_attempts + 1, reported = $2, \
-                 revision = $3 WHERE key = $1",
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let attempts = Expr::column("report_attempts").add(Expr::value(1_i64));
+            tx.records()?.update_where(
+                &brief_rows::TABLE,
+                &by_key(&finished.brief.key()),
                 &[
-                    finished.brief.key().into(),
-                    reported.into(),
-                    revision.into(),
+                    ("report_attempts", attempts),
+                    ("reported", Expr::value(reported)),
+                    ("changed", Expr::value(changed)),
                 ],
             )?;
             Ok(())
@@ -1499,56 +1275,26 @@ impl SourceStore for SqlRegistry {
     }
 }
 
-/// A brief's state, stored record, held record and outcome, when the Registry has it.
-struct VettedRow {
-    state: String,
-    brief: Brief,
-    held: Option<HeldBrief>,
-    outcome: Option<MissionOutcome>,
-}
-
-fn vetted_row(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<VettedRow>> {
-    let Some(row) = tx.query_opt(
-        "SELECT state, brief, held, outcome FROM ai6_briefs WHERE key = $1",
-        &[key.into()],
-    )?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(VettedRow {
-        state: row.text(0)?,
-        brief: from_json(&row.text(1)?, "brief")?,
-        held: row
-            .opt_text(2)?
-            .map(|text| from_json::<HeldBrief>(&text, "held brief"))
-            .transpose()?,
-        outcome: row
-            .opt_text(3)?
-            .map(|text| from_json(&text, "filed outcome"))
-            .transpose()?,
-    }))
-}
-
-fn clearance_in(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<Clearance>> {
-    let text = match tx.query_opt(
-        "SELECT clearance FROM ai6_briefs WHERE key = $1",
-        &[key.into()],
-    )? {
-        Some(row) => row.opt_text(0)?,
-        None => None,
-    };
-    text.map(|text| from_json(&text, "clearance")).transpose()
-}
-
 fn not_held() -> io::Error {
     io::Error::new(io::ErrorKind::NotFound, "the Operation holds no such brief")
 }
 
-/// Whether `row` is held by `operation`.
-fn held_by<'a>(row: &'a VettedRow, operation: &str, key: &str) -> Option<&'a HeldBrief> {
-    row.held
-        .as_ref()
-        .filter(|held| held.operation == operation && held.brief.key() == key)
+/// The brief `row` holds for `operation`.
+fn held_by(row: &BriefRow, operation: &str) -> Option<HeldBrief> {
+    row.held_brief()
+        .filter(|held| held.operation == operation && held.brief.key() == row.key)
+}
+
+/// Clears the brief `row` keeps of `kinds`, for the content `digest`.
+fn clear(
+    row: &mut BriefRow,
+    digest: &str,
+    kinds: &[FindingKind],
+    (by, at): (&str, f64),
+) -> io::Result<Clearance> {
+    let clearance = merge_clearance(row.clearance(), digest, kinds, by, at);
+    row.clearance = Some(ClearanceRow::of(&clearance)?);
+    Ok(clearance)
 }
 
 impl VettingStore for SqlRegistry {
@@ -1561,51 +1307,32 @@ impl VettingStore for SqlRegistry {
     ) -> io::Result<Option<HeldBrief>> {
         validate_registry_key(operation)?;
         validate_registry_key(key)?;
-        self.write(|tx, revision| {
-            let Some(row) = tx.query_opt(
-                "SELECT brief FROM ai6_briefs WHERE key = $1 AND state = 'new'",
-                &[key.into()],
-            )?
-            else {
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let limits = self.current_limits();
+            let queued = brief_in(tx, key)?.filter(|row| row.state == BriefState::New);
+            let Some(mut row) = queued else {
                 return Ok(None);
             };
-            let held_here = tx
-                .query(
-                    "SELECT held FROM ai6_briefs WHERE state = 'held' LIMIT $1",
-                    &[row_limit(self.current_limits().held.records)
-                        .saturating_add(1)
-                        .into()],
-                )?
-                .iter()
-                .filter_map(|row| row.opt_text(0).ok().flatten())
-                .filter_map(|text| serde_json::from_str::<HeldBrief>(&text).ok())
-                .filter(|held| held.operation == operation)
-                .count();
-            if !self
-                .current_limits()
-                .held
-                .per_operation
-                .allows(held_here + 1)
-            {
-                return Err(too_many_held(operation, &self.current_limits().held));
+            let held_here = tx.records()?.count(
+                &brief_rows::TABLE,
+                &is(BriefState::Held).and(Filter::eq("held_operation", operation)),
+            )?;
+            if !limits.held.per_operation.allows(held_here + 1) {
+                return Err(too_many_held(operation, &limits.held));
             }
             let held = HeldBrief {
                 operation: operation.to_owned(),
-                brief: from_json(&row.text(0)?, "brief")?,
+                brief: row.record(),
                 vetting: vetting.clone(),
                 held_at: at,
                 eligible_at: None,
             };
             held.validate()?;
-            let text = bounded_json(
-                &held,
-                self.current_limits().held_record_bytes(),
-                "held brief",
-            )?;
-            tx.execute(
-                "UPDATE ai6_briefs SET state = 'held', held = $2, revision = $3 WHERE key = $1",
-                &[key.into(), text.into(), revision.into()],
-            )?;
+            check_held_size(&held, &limits)?;
+            row.state = BriefState::Held;
+            row.held = Some(HeldRow::of(&held)?);
+            put(tx, row, changed)?;
             Ok(Some(held))
         })
     }
@@ -1613,61 +1340,43 @@ impl VettingStore for SqlRegistry {
     fn held_briefs(&self, operation: &str, limit: usize) -> io::Result<Vec<HeldBrief>> {
         validate_registry_key(operation)?;
         check_limit(limit, &self.current_limits().held)?;
-        self.read_lone(|tx| {
-            let rows = tx.query(
-                "SELECT held FROM ai6_briefs WHERE state = 'held' ORDER BY key LIMIT $1",
-                &[row_limit(self.current_limits().held.records)
-                    .saturating_add(1)
-                    .into()],
-            )?;
-            let mut held = Vec::new();
-            for row in rows {
-                if let Some(text) = row.opt_text(0)?
-                    && let Ok(record) = serde_json::from_str::<HeldBrief>(&text)
-                    && record.validate().is_ok()
-                    && record.operation == operation
-                {
-                    held.push(record);
-                }
-            }
-            held.sort_by(|left, right| {
-                left.held_at
-                    .total_cmp(&right.held_at)
-                    .then_with(|| left.brief.key().cmp(&right.brief.key()))
-            });
-            held.truncate(limit);
-            Ok(held)
-        })
+        let query = Query::table(&brief_rows::TABLE)
+            .filter(is(BriefState::Held).and(Filter::eq("held_operation", operation)))
+            .order(Order::asc("held_at"))
+            .limit(limit as u64);
+        Ok(self
+            .briefs(&query)?
+            .iter()
+            .filter_map(BriefRow::held_brief)
+            .filter(|held| held.validate().is_ok())
+            .collect())
     }
 
     fn release_held(&self, operation: &str, key: &str, by: &str, at: f64) -> io::Result<Brief> {
         validate_registry_key(operation)?;
         validate_registry_key(key)?;
         check_actor(by, "", &self.current_limits().held)?;
-        self.write(|tx, revision| {
-            let row = vetted_row(tx, key)?.ok_or_else(not_held)?;
-            match row.state.as_str() {
-                "held" => {
-                    let held = held_by(&row, operation, key).ok_or_else(not_held)?;
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let mut row = brief_in(tx, key)?.ok_or_else(not_held)?;
+            match row.state {
+                BriefState::Held => {
+                    let held = held_by(&row, operation).ok_or_else(not_held)?;
                     let kinds = held.vetting.kinds().into_iter().collect::<Vec<_>>();
-                    let digest = content_digest(&held.brief);
-                    let clearance =
-                        merge_clearance(clearance_in(tx, key)?, &digest, &kinds, by, at);
-                    tx.execute(
-                        "UPDATE ai6_briefs SET state = 'new', held = NULL, clearance = $2, \
-                         revision = $3 WHERE key = $1",
-                        &[key.into(), to_json(&clearance)?.into(), revision.into()],
-                    )?;
-                    Ok(held.brief.clone())
+                    clear(&mut row, &content_digest(&held.brief), &kinds, (by, at))?;
+                    row.state = BriefState::New;
+                    row.held = None;
+                    put(tx, row, changed)?;
+                    Ok(held.brief)
                 }
-                // Released already.
-                "new"
-                    if clearance_in(tx, key)?
-                        .is_some_and(|clearance| !clearance.kinds_for(&row.brief).is_empty()) =>
-                {
-                    Ok(row.brief)
+                BriefState::New => {
+                    let brief = row.record();
+                    // Released already.
+                    let cleared = row
+                        .clearance()
+                        .is_some_and(|clearance| !clearance.kinds_for(&brief).is_empty());
+                    if cleared { Ok(brief) } else { Err(not_held()) }
                 }
-                "new" => Err(not_held()),
                 _ => Err(already_decided()),
             }
         })
@@ -1684,27 +1393,20 @@ impl VettingStore for SqlRegistry {
         validate_registry_key(operation)?;
         validate_registry_key(key)?;
         check_actor(by, reason, &self.current_limits().held)?;
-        self.write(|tx, revision| {
-            let row = vetted_row(tx, key)?.ok_or_else(not_held)?;
-            match row.state.as_str() {
-                "held" => {
-                    let held = held_by(&row, operation, key).ok_or_else(not_held)?;
-                    let outcome = refused_outcome(held, by, reason, at);
-                    finish_in(
-                        tx,
-                        &held.brief,
-                        &outcome,
-                        false,
-                        None,
-                        revision,
-                        &self.current_limits().briefs,
-                    )?;
-                    Ok(held.brief.clone())
+        self.write(|tx, changed| {
+            hold_filed(tx)?;
+            let row = brief_in(tx, key)?.ok_or_else(not_held)?;
+            match row.state {
+                BriefState::Held => {
+                    let held = held_by(&row, operation).ok_or_else(not_held)?;
+                    let outcome = refused_outcome(&held, by, reason, at);
+                    let ending = Ending::without_transcript(&outcome, false);
+                    let limits = &self.current_limits().briefs;
+                    finish_row(tx, Some(row), &held.brief, &ending, changed, limits)?;
+                    Ok(held.brief)
                 }
-                "failed" if row.outcome.as_ref().is_some_and(MissionOutcome::is_refused) => {
-                    Ok(row.brief)
-                }
-                "new" => Err(not_held()),
+                BriefState::Failed if row.ended_so(MissionOutcome::is_refused) => Ok(row.record()),
+                BriefState::New => Err(not_held()),
                 _ => Err(already_decided()),
             }
         })
@@ -1721,31 +1423,21 @@ impl VettingStore for SqlRegistry {
         validate_registry_key(key)?;
         check_actor(by, "", &self.current_limits().held)?;
         check_settled(outcome)?;
-        self.write(|tx, revision| {
-            let row = vetted_row(tx, key)?.ok_or_else(not_held)?;
-            match row.state.as_str() {
-                "held" => {
-                    let held = held_by(&row, operation, key).ok_or_else(not_held)?;
-                    finish_in(
-                        tx,
-                        &held.brief,
-                        outcome,
-                        true,
-                        None,
-                        revision,
-                        &self.current_limits().briefs,
-                    )?;
-                    Ok(held.brief.clone())
+        self.write(|tx, changed| {
+            hold_filed(tx)?;
+            let row = brief_in(tx, key)?.ok_or_else(not_held)?;
+            match row.state {
+                BriefState::Held => {
+                    let held = held_by(&row, operation).ok_or_else(not_held)?;
+                    let ending = Ending::without_transcript(outcome, true);
+                    let limits = &self.current_limits().briefs;
+                    finish_row(tx, Some(row), &held.brief, &ending, changed, limits)?;
+                    Ok(held.brief)
                 }
-                "done"
-                    if row
-                        .outcome
-                        .as_ref()
-                        .is_some_and(MissionOutcome::is_already_implemented) =>
-                {
-                    Ok(row.brief)
+                BriefState::Done if row.ended_so(MissionOutcome::is_already_implemented) => {
+                    Ok(row.record())
                 }
-                "new" => Err(not_held()),
+                BriefState::New => Err(not_held()),
                 _ => Err(already_decided()),
             }
         })
@@ -1762,36 +1454,24 @@ impl VettingStore for SqlRegistry {
         validate_registry_key(operation)?;
         validate_registry_key(key)?;
         check_actor(by, note, &self.current_limits().held)?;
-        self.write(|tx, revision| {
-            let row = vetted_row(tx, key)?.ok_or_else(not_queued)?;
-            let ours = row.brief.operation.as_deref() == Some(operation);
-            let brief = match row.state.as_str() {
-                "new" if ours => row.brief,
-                "held" => held_by(&row, operation, key)
-                    .ok_or_else(not_queued)?
-                    .brief
-                    .clone(),
-                "failed"
-                    if ours
-                        && row
-                            .outcome
-                            .as_ref()
-                            .is_some_and(MissionOutcome::is_withdrawn) =>
-                {
-                    return Ok(row.brief);
+        self.write(|tx, changed| {
+            hold_filed(tx)?;
+            let row = brief_in(tx, key)?.ok_or_else(not_queued)?;
+            let record = row.record();
+            let ours = record.operation.as_deref() == Some(operation);
+            let brief = match row.state {
+                BriefState::New if ours => record,
+                BriefState::Held => held_by(&row, operation).ok_or_else(not_queued)?.brief,
+                BriefState::Failed if ours && row.ended_so(MissionOutcome::is_withdrawn) => {
+                    return Ok(record);
                 }
-                "new" => return Err(not_queued()),
+                BriefState::New => return Err(not_queued()),
                 _ => return Err(already_decided()),
             };
-            finish_in(
-                tx,
-                &brief,
-                &withdrawn_outcome(&brief, by, note, at),
-                false,
-                None,
-                revision,
-                &self.current_limits().briefs,
-            )?;
+            let outcome = withdrawn_outcome(&brief, by, note, at);
+            let ending = Ending::without_transcript(&outcome, false);
+            let limits = &self.current_limits().briefs;
+            finish_row(tx, Some(row), &brief, &ending, changed, limits)?;
             Ok(brief)
         })
     }
@@ -1799,17 +1479,17 @@ impl VettingStore for SqlRegistry {
     fn requeue_held(&self, operation: &str, key: &str) -> io::Result<bool> {
         validate_registry_key(operation)?;
         validate_registry_key(key)?;
-        self.write(|tx, revision| {
-            let Some(row) = vetted_row(tx, key)? else {
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let Some(mut row) = brief_in(tx, key)? else {
                 return Ok(false);
             };
-            if row.state != "held" || held_by(&row, operation, key).is_none() {
+            if row.state != BriefState::Held || held_by(&row, operation).is_none() {
                 return Ok(false);
             }
-            tx.execute(
-                "UPDATE ai6_briefs SET state = 'new', held = NULL, revision = $2 WHERE key = $1",
-                &[key.into(), revision.into()],
-            )?;
+            row.state = BriefState::New;
+            row.held = None;
+            put(tx, row, changed)?;
             Ok(true)
         })
     }
@@ -1822,35 +1502,31 @@ impl VettingStore for SqlRegistry {
     ) -> io::Result<bool> {
         validate_registry_key(operation)?;
         validate_registry_key(key)?;
-        self.write(|tx, revision| {
-            let Some(row) = vetted_row(tx, key)? else {
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let Some(mut row) = brief_in(tx, key)?.filter(|row| row.state == BriefState::Held)
+            else {
                 return Ok(false);
             };
-            let Some(held) = held_by(&row, operation, key).filter(|_| row.state == "held") else {
+            let Some(mut held) = held_by(&row, operation) else {
                 return Ok(false);
             };
             if held.eligible_at == eligible_at {
                 return Ok(true);
             }
-            let mut held = held.clone();
             held.eligible_at = eligible_at;
             held.validate()?;
-            let text = bounded_json(
-                &held,
-                self.current_limits().held_record_bytes(),
-                "held brief",
-            )?;
-            tx.execute(
-                "UPDATE ai6_briefs SET held = $2, revision = $3 WHERE key = $1",
-                &[key.into(), text.into(), revision.into()],
-            )?;
+            check_held_size(&held, &self.current_limits())?;
+            row.held = Some(HeldRow::of(&held)?);
+            put(tx, row, changed)?;
             Ok(true)
         })
     }
 
     fn clearance(&self, key: &str) -> io::Result<Option<Clearance>> {
         validate_registry_key(key)?;
-        self.read_lone(|tx| clearance_in(tx, key))
+        let found = self.read_lone(|tx| brief_in(tx, key))?;
+        Ok(found.and_then(|row| row.clearance()))
     }
 
     fn clear_brief(
@@ -1863,20 +1539,18 @@ impl VettingStore for SqlRegistry {
     ) -> io::Result<Option<Clearance>> {
         validate_registry_key(key)?;
         check_actor(by, "", &self.current_limits().held)?;
-        self.write(|tx, revision| {
-            let row = vetted_row(tx, key)?
-                .filter(|row| row.state == "new")
+        self.write(|tx, changed| {
+            hold_briefs(tx)?;
+            let mut row = brief_in(tx, key)?
+                .filter(|row| row.state == BriefState::New)
                 .ok_or_else(|| {
                     io::Error::new(io::ErrorKind::NotFound, "no such brief is queued")
                 })?;
-            if content_digest(&row.brief) != digest {
+            if content_digest(&row.record()) != digest {
                 return Ok(None);
             }
-            let clearance = merge_clearance(clearance_in(tx, key)?, digest, kinds, by, at);
-            tx.execute(
-                "UPDATE ai6_briefs SET clearance = $2, revision = $3 WHERE key = $1",
-                &[key.into(), to_json(&clearance)?.into(), revision.into()],
-            )?;
+            let clearance = clear(&mut row, digest, kinds, (by, at))?;
+            put(tx, row, changed)?;
             Ok(Some(clearance))
         })
     }
@@ -1893,23 +1567,14 @@ impl VettingStore for SqlRegistry {
         validate_registry_key(operation)?;
         validate_registry_key(proposal_id)?;
         check_actor(by, "", &self.current_limits().held)?;
-        self.write(|tx, revision| {
-            let brief = promote_in(
-                tx,
-                revision,
-                operation,
-                proposal_id,
-                received_by,
-                &self.current_limits().briefs,
-            )?;
-            let key = brief.key();
-            if brief_state(tx, &key)?.as_deref() == Some("new") {
-                let digest = content_digest(&brief);
-                let clearance = merge_clearance(clearance_in(tx, &key)?, &digest, kinds, by, at);
-                tx.execute(
-                    "UPDATE ai6_briefs SET clearance = $2, revision = $3 WHERE key = $1",
-                    &[key.into(), to_json(&clearance)?.into(), revision.into()],
-                )?;
+        self.write(|tx, changed| {
+            hold_promoted(tx)?;
+            let limits = &self.current_limits().briefs;
+            let brief = promote_in(tx, changed, operation, proposal_id, received_by, limits)?;
+            let queued = brief_in(tx, &brief.key())?.filter(|row| row.state == BriefState::New);
+            if let Some(mut row) = queued {
+                clear(&mut row, &content_digest(&brief), kinds, (by, at))?;
+                put(tx, row, changed)?;
             }
             Ok(brief)
         })

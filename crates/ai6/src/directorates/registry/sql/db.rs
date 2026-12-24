@@ -33,8 +33,9 @@ use crate::directorates::registry::ready::{NotReady, NotReadyKind, SchemaMove};
 /// logbooks and the Runs into tables of records, version 4 green ink, the final reports and the
 /// charges, and version 5 the usage ledgers, the timeline, Moneypenny's log, the Runs' contexts,
 /// the Run ledgers, the access tokens, the Cables, the Reports, the quarantines, the clearance
-/// grants, the holds, the API keys and the Sleeper authorizations ([`moves`]).
-pub(super) const SCHEMA_VERSION: i64 = 5;
+/// grants, the holds, the API keys and the Sleeper authorizations, and version 6 the briefs with
+/// their leases, the Mission ids, the Mission proposals and the Source cursors ([`moves`]).
+pub(super) const SCHEMA_VERSION: i64 = 6;
 
 /// The statements of version 2: what the old Headquarters lease table held moves into
 /// [`LEASES`], the term with it, and the table goes.

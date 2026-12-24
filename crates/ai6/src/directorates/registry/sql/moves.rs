@@ -26,9 +26,10 @@ use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
 use super::{
-    access_tokens, agents, api_keys, approvals, assistant_log, audit, cables, charges, contexts,
-    final_reports, holds, ledgers, logbook, quarantines, records_1, records_2, records_3,
-    records_stops, report_rows, runs, sleepers, timeline, usage,
+    access_tokens, agents, api_keys, approvals, assistant_log, audit, brief_rows, cables, charges,
+    contexts, final_reports, holds, ledgers, logbook, mission_book, proposals, quarantines,
+    records_1, records_2, records_3, records_4, records_stops, report_rows, runs, sleepers,
+    source_cursors, timeline, usage,
 };
 
 /// The last schema version whose families were all text.
@@ -129,6 +130,18 @@ const MOVES: &[(i64, &[Family])] = &[
             sleepers::FAMILY,
         ],
     ),
+    (
+        6,
+        &[
+            brief_rows::FAMILY,
+            brief_rows::LEASES,
+            mission_book::FAMILY,
+            mission_book::COUNTER_FAMILY,
+            mission_book::TOMBSTONE_FAMILY,
+            proposals::FAMILY,
+            source_cursors::FAMILY,
+        ],
+    ),
 ];
 
 impl Family {
@@ -188,6 +201,15 @@ fn empty(tx: &mut Tx<'_>, version: i64) -> io::Result<()> {
         records.delete_all(&holds::TABLE)?;
         records.delete_all(&api_keys::TABLE)?;
         records.delete_all(&sleepers::TABLE)?;
+    }
+    if version < 6 {
+        records.delete_all(&brief_rows::TABLE)?;
+        records.delete_all(&brief_rows::TRANSCRIPTS)?;
+        records.delete_all(&mission_book::IDS)?;
+        records.delete_all(&mission_book::COUNTERS)?;
+        records.delete_all(&mission_book::TOMBSTONES)?;
+        records.delete_all(&proposals::TABLE)?;
+        records.delete_all(&source_cursors::TABLE)?;
     }
     Ok(())
 }
@@ -362,6 +384,7 @@ pub(super) fn store_without_stops(database: coqui_db::Database) -> io::Result<St
     let mut store = Store::with_database(database, &records_1()?)?;
     store.attach(&records_2()?)?;
     store.attach(&records_3()?)?;
+    store.attach(&records_4()?)?;
     Ok(store)
 }
 
@@ -371,7 +394,7 @@ pub(super) fn store_after_others(
 ) -> io::Result<Store> {
     let first = records_1()?;
     let mut store = after_others(OTHERS, || Store::with_database(open()?, &first))?;
-    for schema in [records_2()?, records_3()?, records_stops()?] {
+    for schema in [records_2()?, records_3()?, records_4()?, records_stops()?] {
         after_others(OTHERS, || store.attach(&schema))?;
     }
     Ok(store)

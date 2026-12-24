@@ -100,6 +100,31 @@ const OLD_TABLES_5: &[&str] = &[
      record TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (operation, name))",
 ];
 
+/// The tables schema 6 moved, as the schema files of the builds before it made them.
+const OLD_TABLES_6: &[&str] = &[
+    "CREATE TABLE ai6_briefs (key TEXT PRIMARY KEY, state TEXT NOT NULL, brief TEXT NOT NULL, \
+     claims BIGINT NOT NULL DEFAULT 0, outcome TEXT, transcript BLOB, \
+     report_attempts BIGINT NOT NULL DEFAULT 0, reported BIGINT NOT NULL DEFAULT 0, \
+     provenance TEXT, finished_provenance TEXT, held TEXT, clearance TEXT, \
+     cancel_requested_at DOUBLE PRECISION, revision BIGINT NOT NULL)",
+    "CREATE INDEX ai6_briefs_state ON ai6_briefs (state)",
+    "CREATE TABLE ai6_brief_leases (key TEXT PRIMARY KEY, station TEXT NOT NULL, \
+     expires DOUBLE PRECISION NOT NULL, number BIGINT NOT NULL, meta TEXT NOT NULL, \
+     revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_mission_counters (name TEXT PRIMARY KEY, last BIGINT NOT NULL, \
+     revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_mission_ids (folded TEXT PRIMARY KEY, handle TEXT NOT NULL, \
+     mission_id TEXT NOT NULL, entry TEXT UNIQUE, revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_mission_tombstones (mission_id TEXT PRIMARY KEY, operation TEXT NOT NULL, \
+     handle TEXT NOT NULL, revision INTEGER NOT NULL)",
+    "CREATE TABLE ai6_mission_proposals (operation TEXT NOT NULL, id TEXT NOT NULL, \
+     state TEXT NOT NULL, proposal TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, \
+     revision BIGINT NOT NULL, PRIMARY KEY (operation, id))",
+    "CREATE TABLE ai6_source_cursors (operation TEXT NOT NULL, provider TEXT NOT NULL, \
+     cursor TEXT NOT NULL, revision BIGINT NOT NULL, updated DOUBLE PRECISION NOT NULL, \
+     PRIMARY KEY (operation, provider))",
+];
+
 /// The tables of records schema 3 brought.
 const NEW_TABLES: &[&str] = &["ai6_rec_audit", "ai6_rec_logbook", "ai6_rec_runs"];
 
@@ -134,6 +159,17 @@ const NEW_TABLES_5: &[&str] = &[
     "ai6_rec_roster_holds",
     "ai6_rec_api_keys",
     "ai6_rec_sleeper_authorizations",
+];
+
+/// The tables of records schema 6 brought.
+const NEW_TABLES_6: &[&str] = &[
+    "ai6_rec_briefs",
+    "ai6_rec_brief_transcripts",
+    "ai6_rec_mission_ids",
+    "ai6_rec_mission_counters",
+    "ai6_rec_mission_tombstones",
+    "ai6_rec_mission_proposals",
+    "ai6_rec_source_cursors",
 ];
 
 /// What schema 3 kept of schema 2, and its names there.
@@ -196,13 +232,11 @@ pub(super) fn make_earlier(location: &str) {
             // Where coqui-db keeps the versions of its tables goes too.
             let versions = ["coqui_db_schema", "coqui_db_revisions"];
             let made = NEW_TABLES.iter().chain(NEW_TABLES_4).chain(NEW_TABLES_5);
-            for table in made.chain(&versions) {
+            for table in made.chain(NEW_TABLES_6).chain(&versions) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
             tx.batch("DROP TABLE ai6_rec_station_stops")?;
-            for statement in OLD_TABLES.iter().chain(OLD_TABLES_4).chain(OLD_TABLES_5) {
-                tx.batch(statement)?;
-            }
+            make_old(tx, &[OLD_TABLES, OLD_TABLES_4, OLD_TABLES_5, OLD_TABLES_6])?;
             tx.batch("UPDATE ai6_schema SET version = 2")
         })
         .unwrap();
@@ -214,16 +248,19 @@ pub(super) fn make_version_3(location: &str) {
     SqlRegistry::open(location).unwrap();
     raw(location)
         .write(|tx| {
-            for table in NEW_TABLES_4.iter().chain(NEW_TABLES_5) {
+            for table in NEW_TABLES_4.iter().chain(NEW_TABLES_5).chain(NEW_TABLES_6) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
             tx.batch("DROP TABLE ai6_rec_station_stops")?;
-            for made in ["ai6_records_stops", "ai6_records_2", "ai6_records_3"] {
+            for made in [
+                "ai6_records_stops",
+                "ai6_records_2",
+                "ai6_records_3",
+                "ai6_records_4",
+            ] {
                 forget(tx, made)?;
             }
-            for statement in OLD_TABLES.iter().chain(OLD_TABLES_4).chain(OLD_TABLES_5) {
-                tx.batch(statement)?;
-            }
+            make_old(tx, &[OLD_TABLES, OLD_TABLES_4, OLD_TABLES_5, OLD_TABLES_6])?;
             for (old, kept) in KEPT_TABLES {
                 tx.batch(&format!("ALTER TABLE {old} RENAME TO {kept}"))?;
             }
@@ -237,19 +274,53 @@ pub(super) fn make_version_4(location: &str) {
     SqlRegistry::open(location).unwrap();
     raw(location)
         .write(|tx| {
-            for table in NEW_TABLES_5 {
+            for table in NEW_TABLES_5.iter().chain(NEW_TABLES_6) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
-            forget(tx, "ai6_records_3")?;
-            for statement in OLD_TABLES_4.iter().chain(OLD_TABLES_5) {
-                tx.batch(statement)?;
+            for made in ["ai6_records_3", "ai6_records_4"] {
+                forget(tx, made)?;
             }
+            make_old(tx, &[OLD_TABLES_4, OLD_TABLES_5, OLD_TABLES_6])?;
             for (old, kept) in KEPT_TABLES_4 {
                 tx.batch(&format!("ALTER TABLE {old} RENAME TO {kept}"))?;
             }
             tx.batch("UPDATE ai6_schema SET version = 4")
         })
         .unwrap();
+}
+
+/// As [`make_version_4`], one of schema 5 with what it kept of schema 4.
+pub(super) fn make_version_5(location: &str) {
+    SqlRegistry::open(location).unwrap();
+    raw(location)
+        .write(|tx| {
+            for table in NEW_TABLES_6 {
+                tx.batch(&format!("DROP TABLE {table}"))?;
+            }
+            forget(tx, "ai6_records_4")?;
+            make_old(tx, &[OLD_TABLES_5, OLD_TABLES_6])?;
+            // The names the move to schema 5 gave what it kept.
+            for statement in OLD_TABLES_5 {
+                if let Some(rest) = statement.strip_prefix("CREATE TABLE ai6_") {
+                    let name = rest.split(' ').next().unwrap();
+                    tx.batch(&format!("ALTER TABLE ai6_{name} RENAME TO ai6_kept_{name}"))?;
+                }
+            }
+            tx.batch("UPDATE ai6_schema SET version = 5")
+        })
+        .unwrap();
+}
+
+/// Makes the tables the statements of each of `versions` name.
+fn make_old(tx: &mut coqui_db::Transaction<'_>, versions: &[&[&str]]) -> coqui_db::Result<()> {
+    for statement in versions.iter().copied().flatten() {
+        if tx.dialect() == coqui_db::Dialect::Postgres {
+            tx.batch(&statement.replace(" BLOB", " BYTEA"))?;
+        } else {
+            tx.batch(statement)?;
+        }
+    }
+    Ok(())
 }
 
 /// Takes what coqui-db keeps of the schema `name` away.
@@ -687,6 +758,30 @@ fn a_move_from_schema_4_that_is_killed_changes_nothing_and_processes_together_mo
         }
         assert_moved_from_4(location);
     });
+}
+
+/// Starts a process that moves the rows of `location` and kills it at the row `count` of a table.
+pub(super) fn killed_at(location: &str, count: u32) {
+    let mut killed = child(location)
+        .env(super::moves::PAUSE_AT, count.to_string())
+        .spawn()
+        .unwrap();
+    let mut said = io::BufReader::new(killed.stdout.take().unwrap()).lines();
+    let paused = format!("paused after {count} rows");
+    assert!(said.any(|line| line.unwrap().contains(&paused)));
+    killed.kill().unwrap();
+    killed.wait().unwrap();
+    wait_for_the_clock(location);
+}
+
+/// Starts three processes that open `location` at once, and waits for each to have opened it.
+pub(super) fn opened_together(location: &str) {
+    let starting: Vec<_> = (0..3).map(|_| child(location).spawn().unwrap()).collect();
+    for one in starting {
+        let ended = one.wait_with_output().unwrap();
+        let said = String::from_utf8_lossy(&ended.stdout);
+        assert!(ended.status.success() && said.contains("opened"), "{said}");
+    }
 }
 
 #[test]

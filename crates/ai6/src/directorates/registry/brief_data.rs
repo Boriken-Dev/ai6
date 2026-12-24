@@ -215,7 +215,17 @@ pub struct OperatorRetake {
 }
 
 /// The tracker item a brief follows up, as a person asked.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 pub struct FollowUp {
     /// The tracker's name.
     pub tracker: String,
@@ -224,7 +234,17 @@ pub struct FollowUp {
 }
 
 /// The tracker item a Source took a brief from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 pub struct SourceOrigin {
     /// The provider's name.
     pub provider: String,

@@ -13,7 +13,7 @@
 //! database's clock, read in the transaction that writes them, so the Stations' own clocks
 //! do not decide who holds a lease.
 //!
-//! The schema, version 5, is created on first use, and the rows of a database of version 2 to 4
+//! The schema, version 6, is created on first use, and the rows of a database of version 2 to 5
 //! move once, when this build first opens it (`moves`); a database whose schema version is newer
 //! is refused, when it is opened and on every write. Secrets are never stored: access
 //! tokens are kept by digest, and credentials stay in Q's secret backends.
@@ -37,7 +37,10 @@ mod approvals;
 mod approvals_tests;
 mod assistant_log;
 mod audit;
+mod brief_rows;
 mod briefs;
+#[cfg(test)]
+mod briefs_tests;
 mod cables;
 #[cfg(test)]
 mod cables_tests;
@@ -61,6 +64,7 @@ mod ledgers;
 mod logbook;
 #[cfg(test)]
 mod logbook_tests;
+mod mission_book;
 mod mission_issues;
 mod moves;
 #[cfg(test)]
@@ -69,6 +73,7 @@ mod oo_preferences;
 #[cfg(all(test, feature = "postgres"))]
 mod postgres_tests;
 mod principals;
+mod proposals;
 mod purge;
 mod quarantines;
 #[cfg(test)]
@@ -89,6 +94,7 @@ mod sleepers;
 mod slow_link;
 #[cfg(test)]
 mod small_tests;
+mod source_cursors;
 mod stations;
 mod stops;
 mod timeline;
@@ -424,6 +430,20 @@ fn records_3() -> io::Result<RecordSchema> {
         .table(&holds::TABLE)
         .table(&api_keys::TABLE)
         .table(&sleepers::TABLE)
+        .require_hold()
+        .build()?)
+}
+
+/// The tables of records schema version 6 added.
+fn records_4() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_4", 1)
+        .table(&brief_rows::TABLE)
+        .table(&brief_rows::TRANSCRIPTS)
+        .table(&mission_book::IDS)
+        .table(&mission_book::COUNTERS)
+        .table(&mission_book::TOMBSTONES)
+        .table(&proposals::TABLE)
+        .table(&source_cursors::TABLE)
         .require_hold()
         .build()?)
 }
@@ -815,7 +835,7 @@ mod tests {
             .db
             .write(Clock::Registry, |tx, _| {
                 tx.execute("DROP TABLE ai6_issue_proposals", &[])?;
-                tx.execute("DROP INDEX ai6_briefs_state", &[])
+                tx.execute("DROP INDEX ai6_controls_station", &[])
             })
             .unwrap();
     }
@@ -910,7 +930,7 @@ mod tests {
             let again = SqlRegistry::open(location).unwrap();
             assert!(table_answers(&again, "ai6_issue_proposals"));
             let objects = again.db.read(|tx| again.db.objects(tx)).unwrap();
-            assert!(objects.contains("ai6_briefs_state"), "{objects:?}");
+            assert!(objects.contains("ai6_controls_station"), "{objects:?}");
             assert_eq!(clock_revision(&again), revision, "the clock keeps counting");
             assert_eq!(again.stations(Duration::from_secs(60)).unwrap().len(), 1);
             let (rows, version) = again
@@ -1087,27 +1107,6 @@ mod tests {
             let (after, _) = registry.tally();
             assert_eq!(after, calls, "no transaction opened");
             assert_eq!(clock_revision(&registry), revision, "and no clock moved");
-        });
-    }
-
-    #[test]
-    fn a_database_from_before_tombstones_gains_the_table_when_opened() {
-        use crate::directorates::registry::purge::PurgeStore;
-        on_each_database(|location| {
-            let station = SqlRegistry::open(location).unwrap();
-            station.check_in("station-a", Default::default()).unwrap();
-            station
-                .db
-                .write(Clock::Registry, |tx, _| {
-                    tx.execute("DROP TABLE ai6_mission_tombstones", &[])
-                })
-                .unwrap();
-            assert!(!table_answers(&station, "ai6_mission_tombstones"));
-
-            let again = SqlRegistry::open(location).unwrap();
-            assert!(table_answers(&again, "ai6_mission_tombstones"));
-            assert!(!again.mission_deleted("no-such-mission").unwrap());
-            assert_eq!(again.stations(Duration::from_secs(60)).unwrap().len(), 1);
         });
     }
 
@@ -1344,17 +1343,6 @@ mod tests {
         });
     }
 
-    fn one_int(registry: &SqlRegistry, sql: &str) -> i64 {
-        registry
-            .db
-            .read(|tx| {
-                tx.query_opt(sql, &[])?
-                    .ok_or_else(|| io::Error::other("no row"))?
-                    .int(0)
-            })
-            .unwrap()
-    }
-
     /// A table's columns as the catalog has them: name, type, whether it is NOT NULL and its
     /// default's text, in the order the table has them.
     fn column_facts(
@@ -1401,23 +1389,6 @@ mod tests {
     fn a_fresh_database_holds_what_the_folded_steps_added() {
         // (table, column, SQLite type, PostgreSQL type, NOT NULL, has a default)
         const COLUMNS: &[(&str, &str, &str, &str, bool, bool)] = &[
-            ("ai6_mission_ids", "handle", "TEXT", "text", true, false),
-            (
-                "ai6_briefs",
-                "cancel_requested_at",
-                "REAL",
-                "double precision",
-                false,
-                false,
-            ),
-            (
-                "ai6_source_cursors",
-                "updated",
-                "REAL",
-                "double precision",
-                true,
-                false,
-            ),
             ("ai6_oo_preferences", "person", "TEXT", "text", true, false),
             ("ai6_oo_preferences", "record", "TEXT", "text", true, false),
             (
@@ -1506,7 +1477,7 @@ mod tests {
             for index in [
                 "ai6_agent_links_person",
                 "ai6_agent_links_peer",
-                "ai6_briefs_state",
+                "ai6_controls_station",
             ] {
                 assert!(objects.contains(index), "{index}: {objects:?}");
             }
@@ -1520,53 +1491,47 @@ mod tests {
             let old = SqlRegistry::open(location).unwrap();
             alter(
                 &old,
-                "ALTER TABLE ai6_briefs DROP COLUMN cancel_requested_at",
+                "ALTER TABLE ai6_station_settings DROP COLUMN max_cpu_percent",
             );
-            alter(&old, "ALTER TABLE ai6_source_cursors DROP COLUMN updated");
+            alter(&old, "ALTER TABLE ai6_oo_preferences DROP COLUMN record");
             let refused = SqlRegistry::open(location).unwrap_err();
             assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
             let said = refused.to_string();
             for lacking in [
-                "table ai6_briefs lacks column cancel_requested_at",
-                "table ai6_source_cursors lacks column updated",
+                "table ai6_station_settings lacks column max_cpu_percent",
+                "table ai6_oo_preferences lacks column record",
             ] {
                 assert!(said.contains(lacking), "{said}");
             }
             assert!(said.contains("nothing in this build adds it"), "{said}");
             assert!(
-                column_facts(&old, "ai6_briefs")
+                column_facts(&old, "ai6_station_settings")
                     .iter()
-                    .all(|fact| fact.0 != "cancel_requested_at"),
+                    .all(|fact| fact.0 != "max_cpu_percent"),
                 "nothing was added"
             );
         });
     }
 
-    /// A database made before the Session-to-Run rename holds the old columns and tables. Nothing
-    /// moves them: the table without `claims` is refused by name, and the rows stay where they are.
+    /// A database made before the Session-to-Run rename counts a brief's claims as `attempts`. Nothing
+    /// moves it: the start is refused by the column, and the rows stay where they are.
     #[test]
     fn a_table_in_the_old_run_shape_is_refused_by_name_and_its_rows_stay() {
         on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
+            moves_tests::make_earlier(location);
+            let old = moves_tests::raw(location);
             for sql in [
                 "INSERT INTO ai6_briefs (key, state, brief, revision) VALUES ('b', 'new', '{}', 1)",
                 "ALTER TABLE ai6_briefs DROP COLUMN claims",
                 "ALTER TABLE ai6_briefs ADD COLUMN attempts BIGINT NOT NULL DEFAULT 0",
                 "UPDATE ai6_briefs SET attempts = 4",
-                // As a database from before the rename holds no record of any step.
-                "DROP TABLE IF EXISTS ai6_schema_steps",
             ] {
-                alter(&old, sql);
+                moves_tests::insert(&old, sql, &[]);
             }
             let refused = SqlRegistry::open(location).unwrap_err();
-            assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
-            let said = refused.to_string();
-            assert!(
-                said.contains("table ai6_briefs lacks column claims"),
-                "{said}"
-            );
+            assert!(refused.to_string().contains("claims"), "{refused}");
             assert_eq!(
-                one_int(&old, "SELECT attempts FROM ai6_briefs WHERE key = 'b'"),
+                moves_tests::int(&old, "SELECT attempts FROM ai6_briefs WHERE key = 'b'"),
                 4
             );
         });
@@ -1598,13 +1563,16 @@ mod tests {
             let again = SqlRegistry::open(location).expect("an extra column opens");
             again.check_in("station-a", Default::default()).unwrap();
 
-            alter(&station, "ALTER TABLE ai6_mission_ids DROP COLUMN handle");
+            alter(
+                &station,
+                "ALTER TABLE ai6_oo_preferences DROP COLUMN record",
+            );
             let refused = SqlRegistry::open(location).unwrap_err();
             assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
             assert!(
                 refused
                     .to_string()
-                    .contains("table ai6_mission_ids lacks column handle"),
+                    .contains("table ai6_oo_preferences lacks column record"),
                 "{refused}"
             );
         });
@@ -1685,7 +1653,10 @@ mod tests {
             said.contains("ai6_issue_proposals"),
             "names the table: {said}"
         );
-        assert!(said.contains("ai6_briefs_state"), "names the index: {said}");
+        assert!(
+            said.contains("ai6_controls_station"),
+            "names the index: {said}"
+        );
         assert!(said.contains(store.schema()), "names the schema: {said}");
 
         // The owner makes them; the role then only needs its grants on what is new.
@@ -1755,7 +1726,7 @@ mod tests {
             sqlite.iter().collect::<std::collections::BTreeSet<_>>()
         );
         assert!(
-            postgres.contains(&"ai6_briefs_state".to_owned()),
+            postgres.contains(&"ai6_controls_station".to_owned()),
             "{postgres:?}"
         );
     }

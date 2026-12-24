@@ -21,6 +21,8 @@ pub mod brief_data;
 pub mod cables;
 pub(crate) mod canonical;
 pub mod charges;
+#[cfg(test)]
+mod claims_tests;
 pub mod clearance;
 pub mod contexts;
 pub mod controls;

@@ -1792,7 +1792,7 @@ mod tests {
         )
         .open()
         .unwrap()
-        .write(|tx| tx.execute("DELETE FROM ai6_briefs", &[]))
+        .write(|tx| tx.execute("DELETE FROM ai6_rec_briefs", &[]))
         .unwrap();
         assert!(registry.list_new().unwrap().is_empty());
         assert_eq!(person(&registry, Some("G")), "G-2");

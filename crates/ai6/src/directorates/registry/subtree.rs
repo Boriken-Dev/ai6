@@ -59,18 +59,27 @@ impl SubtreeGuard {
 
     /// The first cap, nearest first, that has no room for one more Mission among `leases`.
     pub fn refusal(&self, leases: &[Lease]) -> Option<CapRefusal> {
+        let running: Vec<_> = leases
+            .iter()
+            .map(|lease| {
+                let meta = lease.meta();
+                (meta.operation.as_deref(), meta.mission_id.as_deref())
+            })
+            .collect();
+        self.refusal_of(&running)
+    }
+
+    /// As [`refusal`](Self::refusal), over the Operation and the Mission of each lease.
+    pub(super) fn refusal_of(
+        &self,
+        running: &[(Option<&str>, Option<&str>)],
+    ) -> Option<CapRefusal> {
         self.caps.iter().find_map(|cap| {
-            let running = leases
+            let running = running
                 .iter()
-                .filter(|lease| {
-                    let meta = lease.meta();
-                    meta.operation
-                        .as_deref()
-                        .is_some_and(|operation| cap.operations.contains(operation))
-                        && !meta
-                            .mission_id
-                            .as_deref()
-                            .is_some_and(|mission| self.waiting.contains(mission))
+                .filter(|(operation, mission)| {
+                    operation.is_some_and(|operation| cap.operations.contains(operation))
+                        && !mission.is_some_and(|mission| self.waiting.contains(mission))
                 })
                 .count();
             (running >= cap.limit).then(|| CapRefusal {

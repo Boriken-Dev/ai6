@@ -15407,7 +15407,7 @@ queue = 1
         publish_station_check_in(&state);
         worker_check_in(&state, "worker-b", (0, 2), &["remote-harness"]);
         let key = queue_brief(&state, "doomed", None);
-        // A database whose leases table refuses every new row, as a leftover NOT NULL column does.
+        // A database whose briefs refuse every lease, as a leftover NOT NULL column makes them.
         let other = coqui_db::Database::builder(
             coqui_db::Location::parse(&format!("sqlite:{}", database.display())).unwrap(),
         )
@@ -15416,8 +15416,8 @@ queue = 1
         other
             .write(|tx| {
                 tx.batch(
-                    "CREATE TRIGGER refuse_leases BEFORE INSERT ON ai6_brief_leases \
-                     BEGIN SELECT RAISE(ABORT, 'NOT NULL constraint failed: ai6_brief_leases.attempt'); END",
+                    "CREATE TRIGGER refuse_leases BEFORE UPDATE OF lease_station ON ai6_rec_briefs \
+                     BEGIN SELECT RAISE(ABORT, 'NOT NULL constraint failed: ai6_rec_briefs.attempt'); END",
                 )
             })
             .unwrap();

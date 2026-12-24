@@ -19,26 +19,6 @@ column ai6_agent_roles id TEXT 1 2
 column ai6_agent_roles operation TEXT 1 1 
 column ai6_agent_roles revision INTEGER 1 0 
 column ai6_agent_roles role TEXT 1 0 
-column ai6_brief_leases expires REAL 1 0 
-column ai6_brief_leases key TEXT 0 1 
-column ai6_brief_leases meta TEXT 1 0 
-column ai6_brief_leases number INTEGER 1 0 
-column ai6_brief_leases revision INTEGER 1 0 
-column ai6_brief_leases station TEXT 1 0 
-column ai6_briefs brief TEXT 1 0 
-column ai6_briefs cancel_requested_at REAL 0 0 
-column ai6_briefs claims INTEGER 1 0 0
-column ai6_briefs clearance TEXT 0 0 
-column ai6_briefs finished_provenance TEXT 0 0 
-column ai6_briefs held TEXT 0 0 
-column ai6_briefs key TEXT 0 1 
-column ai6_briefs outcome TEXT 0 0 
-column ai6_briefs provenance TEXT 0 0 
-column ai6_briefs report_attempts INTEGER 1 0 0
-column ai6_briefs reported INTEGER 1 0 0
-column ai6_briefs revision INTEGER 1 0 
-column ai6_briefs state TEXT 1 0 
-column ai6_briefs transcript BLOB 0 0 
 column ai6_clock name TEXT 0 1 
 column ai6_clock revision INTEGER 1 0 
 column ai6_config_access definition TEXT 1 0 
@@ -203,31 +183,13 @@ column ai6_leases expires REAL 1 0
 column ai6_leases holder TEXT 1 0 
 column ai6_leases name TEXT 0 1 
 column ai6_leases term BIGINT 1 0 
-column ai6_mission_counters last INTEGER 1 0 
-column ai6_mission_counters name TEXT 0 1 
-column ai6_mission_counters revision INTEGER 1 0 
-column ai6_mission_ids entry TEXT 0 0 
-column ai6_mission_ids folded TEXT 0 1 
-column ai6_mission_ids handle TEXT 1 0 
-column ai6_mission_ids mission_id TEXT 1 0 
-column ai6_mission_ids revision INTEGER 1 0 
 column ai6_mission_issues links TEXT 1 0 
 column ai6_mission_issues mission_id TEXT 0 1 
 column ai6_mission_issues revision INTEGER 1 0 
-column ai6_mission_proposals created_at REAL 1 0 
-column ai6_mission_proposals id TEXT 1 2 
-column ai6_mission_proposals operation TEXT 1 1 
-column ai6_mission_proposals proposal TEXT 1 0 
-column ai6_mission_proposals revision INTEGER 1 0 
-column ai6_mission_proposals state TEXT 1 0 
 column ai6_mission_reviews gate TEXT 1 2 
 column ai6_mission_reviews mission_id TEXT 1 1 
 column ai6_mission_reviews record TEXT 1 0 
 column ai6_mission_reviews revision INTEGER 1 0 
-column ai6_mission_tombstones handle TEXT 1 0 
-column ai6_mission_tombstones mission_id TEXT 0 1 
-column ai6_mission_tombstones operation TEXT 1 0 
-column ai6_mission_tombstones revision INTEGER 1 0 
 column ai6_oo_preferences person TEXT 1 1 
 column ai6_oo_preferences record TEXT 1 0 
 column ai6_oo_preferences revision INTEGER 1 0 
@@ -349,6 +311,86 @@ column ai6_rec_audit id TEXT 1 1
 column ai6_rec_audit operation TEXT 1 0 
 column ai6_rec_audit resource TEXT 0 0 
 column ai6_rec_audit target TEXT 1 0 
+column ai6_rec_brief_transcripts coqui_db_revision INTEGER 1 0 0
+column ai6_rec_brief_transcripts key TEXT 1 1 
+column ai6_rec_brief_transcripts transcript BLOB 1 0 
+column ai6_rec_briefs brief_agent TEXT 0 0 
+column ai6_rec_briefs brief_body TEXT 1 0 
+column ai6_rec_briefs brief_created TEXT 1 0 
+column ai6_rec_briefs brief_data_asked_at INTEGER 0 0 
+column ai6_rec_briefs brief_data_assigned_loadouts BLOB 0 0 
+column ai6_rec_briefs brief_data_compartment TEXT 0 0 
+column ai6_rec_briefs brief_data_deliverables BLOB 0 0 
+column ai6_rec_briefs brief_data_exposure BLOB 0 0 
+column ai6_rec_briefs brief_data_extras BLOB 0 0 
+column ai6_rec_briefs brief_data_follow_up_item TEXT 0 0 
+column ai6_rec_briefs brief_data_follow_up_tracker TEXT 0 0 
+column ai6_rec_briefs brief_data_from_operation TEXT 0 0 
+column ai6_rec_briefs brief_data_loadouts BLOB 0 0 
+column ai6_rec_briefs brief_data_operator_retakes BLOB 0 0 
+column ai6_rec_briefs brief_data_panel BLOB 0 0 
+column ai6_rec_briefs brief_data_retakes INTEGER 0 0 
+column ai6_rec_briefs brief_data_review BLOB 0 0 
+column ai6_rec_briefs brief_data_sleeper BLOB 0 0 
+column ai6_rec_briefs brief_data_source_fingerprint TEXT 0 0 
+column ai6_rec_briefs brief_data_source_item TEXT 0 0 
+column ai6_rec_briefs brief_data_source_operation TEXT 0 0 
+column ai6_rec_briefs brief_data_source_provider TEXT 0 0 
+column ai6_rec_briefs brief_data_trial BLOB 0 0 
+column ai6_rec_briefs brief_data_vetting_review BLOB 0 0 
+column ai6_rec_briefs brief_handle TEXT 0 0 
+column ai6_rec_briefs brief_id TEXT 1 0 
+column ai6_rec_briefs brief_mission_id TEXT 0 0 
+column ai6_rec_briefs brief_name TEXT 0 0 
+column ai6_rec_briefs brief_operation TEXT 0 0 
+column ai6_rec_briefs brief_priority INTEGER 1 0 
+column ai6_rec_briefs brief_role TEXT 0 0 
+column ai6_rec_briefs brief_source TEXT 1 0 
+column ai6_rec_briefs brief_stations BLOB 1 0 
+column ai6_rec_briefs brief_tags BLOB 1 0 
+column ai6_rec_briefs brief_title TEXT 1 0 
+column ai6_rec_briefs brief_url TEXT 0 0 
+column ai6_rec_briefs brief_version INTEGER 1 0 
+column ai6_rec_briefs brief_web BLOB 0 0 
+column ai6_rec_briefs cancel_requested_at INTEGER 0 0 
+column ai6_rec_briefs cancel_requested_at_nsec INTEGER 0 0 
+column ai6_rec_briefs changed INTEGER 1 0 
+column ai6_rec_briefs claims INTEGER 1 0 
+column ai6_rec_briefs clearance_at INTEGER 0 0 
+column ai6_rec_briefs clearance_at_nsec INTEGER 0 0 
+column ai6_rec_briefs clearance_by TEXT 0 0 
+column ai6_rec_briefs clearance_digest TEXT 0 0 
+column ai6_rec_briefs clearance_kinds BLOB 0 0 
+column ai6_rec_briefs coqui_db_revision INTEGER 1 0 0
+column ai6_rec_briefs held_at INTEGER 0 0 
+column ai6_rec_briefs held_at_nsec INTEGER 0 0 
+column ai6_rec_briefs held_eligible_at INTEGER 0 0 
+column ai6_rec_briefs held_eligible_at_nsec INTEGER 0 0 
+column ai6_rec_briefs held_operation TEXT 0 0 
+column ai6_rec_briefs held_vetting BLOB 0 0 
+column ai6_rec_briefs key TEXT 1 1 
+column ai6_rec_briefs lease_adopt TEXT 0 0 
+column ai6_rec_briefs lease_agent TEXT 0 0 
+column ai6_rec_briefs lease_expires INTEGER 0 0 
+column ai6_rec_briefs lease_expires_nsec INTEGER 0 0 
+column ai6_rec_briefs lease_mission_id TEXT 0 0 
+column ai6_rec_briefs lease_number INTEGER 0 0 
+column ai6_rec_briefs lease_operation TEXT 0 0 
+column ai6_rec_briefs lease_role TEXT 0 0 
+column ai6_rec_briefs lease_role_said INTEGER 0 0 
+column ai6_rec_briefs lease_station TEXT 0 0 
+column ai6_rec_briefs outcome BLOB 0 0 
+column ai6_rec_briefs provenance_digest TEXT 0 0 
+column ai6_rec_briefs provenance_item_url TEXT 0 0 
+column ai6_rec_briefs provenance_origin TEXT 0 0 
+column ai6_rec_briefs provenance_principal TEXT 0 0 
+column ai6_rec_briefs provenance_received_at INTEGER 0 0 
+column ai6_rec_briefs provenance_received_by TEXT 0 0 
+column ai6_rec_briefs provenance_reference TEXT 0 0 
+column ai6_rec_briefs provenance_spent INTEGER 1 0 
+column ai6_rec_briefs report_attempts INTEGER 1 0 
+column ai6_rec_briefs reported INTEGER 1 0 
+column ai6_rec_briefs state TEXT 1 0 
 column ai6_rec_cable_quotas coqui_db_revision INTEGER 1 0 0
 column ai6_rec_cable_quotas key TEXT 1 1 
 column ai6_rec_cable_quotas tokens REAL 1 0 
@@ -476,6 +518,67 @@ column ai6_rec_logbook id INTEGER 0 1
 column ai6_rec_logbook mission TEXT 0 0 
 column ai6_rec_logbook station TEXT 1 0 
 column ai6_rec_logbook summary TEXT 1 0 
+column ai6_rec_mission_counters coqui_db_revision INTEGER 1 0 0
+column ai6_rec_mission_counters last INTEGER 1 0 
+column ai6_rec_mission_counters name TEXT 1 1 
+column ai6_rec_mission_ids coqui_db_revision INTEGER 1 0 0
+column ai6_rec_mission_ids entry TEXT 0 0 
+column ai6_rec_mission_ids folded TEXT 1 1 
+column ai6_rec_mission_ids handle TEXT 1 0 
+column ai6_rec_mission_ids mission_id TEXT 1 0 
+column ai6_rec_mission_proposals brief_agent TEXT 0 0 
+column ai6_rec_mission_proposals brief_body TEXT 1 0 
+column ai6_rec_mission_proposals brief_created TEXT 1 0 
+column ai6_rec_mission_proposals brief_data_asked_at INTEGER 0 0 
+column ai6_rec_mission_proposals brief_data_assigned_loadouts BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_compartment TEXT 0 0 
+column ai6_rec_mission_proposals brief_data_deliverables BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_exposure BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_extras BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_follow_up_item TEXT 0 0 
+column ai6_rec_mission_proposals brief_data_follow_up_tracker TEXT 0 0 
+column ai6_rec_mission_proposals brief_data_from_operation TEXT 0 0 
+column ai6_rec_mission_proposals brief_data_loadouts BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_operator_retakes BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_panel BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_retakes INTEGER 0 0 
+column ai6_rec_mission_proposals brief_data_review BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_sleeper BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_source_fingerprint TEXT 0 0 
+column ai6_rec_mission_proposals brief_data_source_item TEXT 0 0 
+column ai6_rec_mission_proposals brief_data_source_operation TEXT 0 0 
+column ai6_rec_mission_proposals brief_data_source_provider TEXT 0 0 
+column ai6_rec_mission_proposals brief_data_trial BLOB 0 0 
+column ai6_rec_mission_proposals brief_data_vetting_review BLOB 0 0 
+column ai6_rec_mission_proposals brief_handle TEXT 0 0 
+column ai6_rec_mission_proposals brief_id TEXT 1 0 
+column ai6_rec_mission_proposals brief_mission_id TEXT 0 0 
+column ai6_rec_mission_proposals brief_name TEXT 0 0 
+column ai6_rec_mission_proposals brief_operation TEXT 0 0 
+column ai6_rec_mission_proposals brief_priority INTEGER 1 0 
+column ai6_rec_mission_proposals brief_role TEXT 0 0 
+column ai6_rec_mission_proposals brief_source TEXT 1 0 
+column ai6_rec_mission_proposals brief_stations BLOB 1 0 
+column ai6_rec_mission_proposals brief_tags BLOB 1 0 
+column ai6_rec_mission_proposals brief_title TEXT 1 0 
+column ai6_rec_mission_proposals brief_url TEXT 0 0 
+column ai6_rec_mission_proposals brief_version INTEGER 1 0 
+column ai6_rec_mission_proposals brief_web BLOB 0 0 
+column ai6_rec_mission_proposals coqui_db_revision INTEGER 1 0 0
+column ai6_rec_mission_proposals created_at INTEGER 1 0 
+column ai6_rec_mission_proposals created_at_nsec INTEGER 1 0 
+column ai6_rec_mission_proposals id TEXT 1 2 
+column ai6_rec_mission_proposals operation TEXT 1 1 
+column ai6_rec_mission_proposals parent_mission_id TEXT 1 0 
+column ai6_rec_mission_proposals parent_role TEXT 0 0 
+column ai6_rec_mission_proposals proposer_agent_id TEXT 1 0 
+column ai6_rec_mission_proposals proposer_run_id TEXT 1 0 
+column ai6_rec_mission_proposals state TEXT 1 0 
+column ai6_rec_mission_proposals vetting BLOB 0 0 
+column ai6_rec_mission_tombstones coqui_db_revision INTEGER 1 0 0
+column ai6_rec_mission_tombstones handle TEXT 1 0 
+column ai6_rec_mission_tombstones mission_id TEXT 1 1 
+column ai6_rec_mission_tombstones operation TEXT 1 0 
 column ai6_rec_quarantines agent TEXT 1 1 
 column ai6_rec_quarantines at INTEGER 1 0 
 column ai6_rec_quarantines at_nsec INTEGER 1 0 
@@ -796,6 +899,12 @@ column ai6_rec_sleeper_authorizations mark_why TEXT 0 0
 column ai6_rec_sleeper_authorizations mark_window INTEGER 0 0 
 column ai6_rec_sleeper_authorizations name TEXT 1 2 
 column ai6_rec_sleeper_authorizations operation TEXT 1 1 
+column ai6_rec_source_cursors coqui_db_revision INTEGER 1 0 0
+column ai6_rec_source_cursors cursor TEXT 1 0 
+column ai6_rec_source_cursors operation TEXT 1 1 
+column ai6_rec_source_cursors provider TEXT 1 2 
+column ai6_rec_source_cursors updated INTEGER 0 0 
+column ai6_rec_source_cursors updated_nsec INTEGER 0 0 
 column ai6_rec_station_stops by TEXT 1 0 
 column ai6_rec_station_stops coqui_db_revision INTEGER 1 0 0
 column ai6_rec_station_stops reason TEXT 1 0 
@@ -834,11 +943,6 @@ column ai6_sealed_values revision INTEGER 1 0
 column ai6_sealing_keys record TEXT 1 0 
 column ai6_sealing_keys revision INTEGER 1 0 
 column ai6_sealing_keys station TEXT 0 1 
-column ai6_source_cursors cursor TEXT 1 0 
-column ai6_source_cursors operation TEXT 1 1 
-column ai6_source_cursors provider TEXT 1 2 
-column ai6_source_cursors revision INTEGER 1 0 
-column ai6_source_cursors updated REAL 1 0 
 column ai6_station_settings max_concurrent_missions INTEGER 1 0 
 column ai6_station_settings max_cpu_percent INTEGER 1 0 
 column ai6_station_settings min_free_memory_mb INTEGER 1 0 
@@ -875,7 +979,6 @@ column sqlite_sequence seq  0 0
 # indexes
 index ai6_agent_links_peer ai6_agent_links CREATE INDEX ai6_agent_links_peer ON ai6_agent_links (peer)
 index ai6_agent_links_person ai6_agent_links CREATE INDEX ai6_agent_links_person ON ai6_agent_links (person)
-index ai6_briefs_state ai6_briefs CREATE INDEX ai6_briefs_state ON ai6_briefs (state)
 index ai6_controls_revision ai6_controls CREATE INDEX ai6_controls_revision ON ai6_controls (revision)
 index ai6_controls_station ai6_controls CREATE INDEX ai6_controls_station ON ai6_controls (station, status)
 index ai6_factors_revision ai6_factors CREATE INDEX ai6_factors_revision ON ai6_factors (family, revision)
@@ -887,11 +990,15 @@ index ai6_gateway_mail_revision ai6_gateway_mail CREATE INDEX ai6_gateway_mail_r
 index ai6_issue_outbox_state ai6_issue_outbox CREATE INDEX ai6_issue_outbox_state ON ai6_issue_outbox (state)
 index ai6_rec_access_tokens_digest ai6_rec_access_tokens CREATE UNIQUE INDEX "ai6_rec_access_tokens_digest" ON "ai6_rec_access_tokens" ("digest")
 index ai6_rec_cables_request ai6_rec_cables CREATE UNIQUE INDEX "ai6_rec_cables_request" ON "ai6_rec_cables" ("sender_agent", "idempotency_key")
+index ai6_rec_mission_ids_entry ai6_rec_mission_ids CREATE UNIQUE INDEX "ai6_rec_mission_ids_entry" ON "ai6_rec_mission_ids" ("entry")
 index coqui_ix_005c51a43570af23 ai6_rec_approvals CREATE INDEX "coqui_ix_005c51a43570af23" ON "ai6_rec_approvals" ("operation", "decided_decision", "decided_at", "decided_at_nsec")
+index coqui_ix_02c5d573164143a0 ai6_rec_briefs CREATE INDEX "coqui_ix_02c5d573164143a0" ON "ai6_rec_briefs" ("lease_operation", "lease_mission_id", "lease_station") WHERE "lease_station" IS NOT NULL
 index coqui_ix_09000b2af5c9be39 ai6_rec_access_tokens CREATE INDEX "coqui_ix_09000b2af5c9be39" ON "ai6_rec_access_tokens" ("person_id")
 index coqui_ix_0a2cc88ea1457ba5 ai6_rec_cables CREATE INDEX "coqui_ix_0a2cc88ea1457ba5" ON "ai6_rec_cables" ("expires_at", "expires_at_nsec")
+index coqui_ix_0a424e86b5e9c633 ai6_rec_briefs CREATE INDEX "coqui_ix_0a424e86b5e9c633" ON "ai6_rec_briefs" ("changed", "key")
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX "coqui_ix_0c393f79d053ef80" ON "ai6_rec_audit" ("at", "id")
 index coqui_ix_12dc80af612e71b8 ai6_rec_usage CREATE INDEX "coqui_ix_12dc80af612e71b8" ON "ai6_rec_usage" ("part", "name", "operation", "cost_micro_usd")
+index coqui_ix_1fb049b23cd89a23 ai6_rec_mission_proposals CREATE INDEX "coqui_ix_1fb049b23cd89a23" ON "ai6_rec_mission_proposals" ("operation", "state", "created_at", "created_at_nsec")
 index coqui_ix_2eb66f6cb35b03e2 ai6_rec_assistant_log CREATE INDEX "coqui_ix_2eb66f6cb35b03e2" ON "ai6_rec_assistant_log" ("person", "conversation", "at", "bytes")
 index coqui_ix_374de51cd0c7baee ai6_rec_report_links CREATE INDEX "coqui_ix_374de51cd0c7baee" ON "ai6_rec_report_links" ("kind", "target", "report_id")
 index coqui_ix_426ce80040882589 ai6_rec_run_contexts CREATE INDEX "coqui_ix_426ce80040882589" ON "ai6_rec_run_contexts" ("conversation", "filed_at", "run")
@@ -902,6 +1009,7 @@ index coqui_ix_546a187b8135d53b ai6_rec_assistant_log CREATE INDEX "coqui_ix_546
 index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX "coqui_ix_5ca999f286b0db83" ON "ai6_rec_approvals" ("operation", "requested_at", "requested_at_nsec") WHERE "decided_decision" IS NULL
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX "coqui_ix_6d053dfada95654c" ON "ai6_rec_audit" ("resource", "at", "id")
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX "coqui_ix_730bdab6b07cd70e" ON "ai6_rec_runs" ("mission_id") WHERE ("result_state" IN ('done', 'failed', 'abandoned', 'blown')) IS NOT TRUE
+index coqui_ix_74648cf475828060 ai6_rec_briefs CREATE INDEX "coqui_ix_74648cf475828060" ON "ai6_rec_briefs" ("state", "changed", "key")
 index coqui_ix_7a21a3563c0a3ac9 ai6_rec_run_ledger_lines CREATE INDEX "coqui_ix_7a21a3563c0a3ac9" ON "ai6_rec_run_ledger_lines" ("mission", "opens_turn", "start")
 index coqui_ix_7a6bb70b0f9e56f0 ai6_rec_reports CREATE INDEX "coqui_ix_7a6bb70b0f9e56f0" ON "ai6_rec_reports" ("state", "updated", "updated_nsec")
 index coqui_ix_7c4689024b03b1b6 ai6_rec_reports CREATE INDEX "coqui_ix_7c4689024b03b1b6" ON "ai6_rec_reports" ("scope", "kind", "state", "size")
@@ -910,6 +1018,7 @@ index coqui_ix_85b2b277c24630c2 ai6_rec_reports CREATE INDEX "coqui_ix_85b2b277c
 index coqui_ix_8b7a69c13db0f8c4 ai6_rec_run_ledgers CREATE INDEX "coqui_ix_8b7a69c13db0f8c4" ON "ai6_rec_run_ledgers" ("updated_at", "mission")
 index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX "coqui_ix_8d79089e8df6729e" ON "ai6_rec_runs" ("mission_id", "number")
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX "coqui_ix_9221997959dd3d0f" ON "ai6_rec_audit" ("operation", "at", "id")
+index coqui_ix_9a1635d4b9efc5b2 ai6_rec_briefs CREATE INDEX "coqui_ix_9a1635d4b9efc5b2" ON "ai6_rec_briefs" ("held_operation", "held_at", "held_at_nsec") WHERE "held_operation" IS NOT NULL
 index coqui_ix_9ea2c59213543a58 ai6_rec_cable_recipients CREATE INDEX "coqui_ix_9ea2c59213543a58" ON "ai6_rec_cable_recipients" ("agent", "state", "cable")
 index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX "coqui_ix_a4d819b842a25910" ON "ai6_rec_runs" ("operation", "closed_at")
 index coqui_ix_a84d5857fc656042 ai6_rec_timeline CREATE INDEX "coqui_ix_a84d5857fc656042" ON "ai6_rec_timeline" ("at", "at_nsec", "id")
@@ -917,8 +1026,10 @@ index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX "coqui_ix_af22005
 index coqui_ix_b18e59353ddbcbe6 ai6_rec_clearance_grants CREATE INDEX "coqui_ix_b18e59353ddbcbe6" ON "ai6_rec_clearance_grants" ("agent")
 index coqui_ix_b50552a0d8cd1963 ai6_rec_assistant_log CREATE INDEX "coqui_ix_b50552a0d8cd1963" ON "ai6_rec_assistant_log" ("conversation", "at", "id")
 index coqui_ix_b9300430ae5e2739 ai6_rec_api_keys CREATE INDEX "coqui_ix_b9300430ae5e2739" ON "ai6_rec_api_keys" ("owner", "created_at", "created_at_nsec")
+index coqui_ix_bb0ebffa92d15e74 ai6_rec_briefs CREATE INDEX "coqui_ix_bb0ebffa92d15e74" ON "ai6_rec_briefs" ("brief_operation", "brief_created", "key")
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX "coqui_ix_c18c5fc1c2dcd321" ON "ai6_rec_logbook" ("station", "id")
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX "coqui_ix_c25cbae5b146d2ce" ON "ai6_rec_runs" ("provider_id")
+index coqui_ix_c4ce4f9a53c2d0ee ai6_rec_briefs CREATE INDEX "coqui_ix_c4ce4f9a53c2d0ee" ON "ai6_rec_briefs" ("reported", "key")
 index coqui_ix_d45a16e16b56f970 ai6_rec_run_contexts CREATE INDEX "coqui_ix_d45a16e16b56f970" ON "ai6_rec_run_contexts" ("filed_at", "run")
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX "coqui_ix_e63c2aa65597b31c" ON "ai6_rec_runs" ("id") WHERE "status" IN ('active', 'parked')
 index coqui_ix_efadf02750eef929 ai6_rec_timeline CREATE INDEX "coqui_ix_efadf02750eef929" ON "ai6_rec_timeline" ("operation", "at", "at_nsec", "id")
@@ -929,8 +1040,6 @@ index sqlite_autoindex_ai6_agent_link_codes_1 ai6_agent_link_codes
 index sqlite_autoindex_ai6_agent_links_1 ai6_agent_links 
 index sqlite_autoindex_ai6_agent_records_1 ai6_agent_records 
 index sqlite_autoindex_ai6_agent_roles_1 ai6_agent_roles 
-index sqlite_autoindex_ai6_brief_leases_1 ai6_brief_leases 
-index sqlite_autoindex_ai6_briefs_1 ai6_briefs 
 index sqlite_autoindex_ai6_clock_1 ai6_clock 
 index sqlite_autoindex_ai6_config_access_1 ai6_config_access 
 index sqlite_autoindex_ai6_config_agent_1 ai6_config_agent 
@@ -971,13 +1080,8 @@ index sqlite_autoindex_ai6_issue_proposals_1 ai6_issue_proposals
 index sqlite_autoindex_ai6_issue_questions_1 ai6_issue_questions 
 index sqlite_autoindex_ai6_issue_replies_1 ai6_issue_replies 
 index sqlite_autoindex_ai6_leases_1 ai6_leases 
-index sqlite_autoindex_ai6_mission_counters_1 ai6_mission_counters 
-index sqlite_autoindex_ai6_mission_ids_1 ai6_mission_ids 
-index sqlite_autoindex_ai6_mission_ids_2 ai6_mission_ids 
 index sqlite_autoindex_ai6_mission_issues_1 ai6_mission_issues 
-index sqlite_autoindex_ai6_mission_proposals_1 ai6_mission_proposals 
 index sqlite_autoindex_ai6_mission_reviews_1 ai6_mission_reviews 
-index sqlite_autoindex_ai6_mission_tombstones_1 ai6_mission_tombstones 
 index sqlite_autoindex_ai6_oo_preferences_1 ai6_oo_preferences 
 index sqlite_autoindex_ai6_principals_1 ai6_principals 
 index sqlite_autoindex_ai6_rec_access_tokens_1 ai6_rec_access_tokens 
@@ -985,6 +1089,8 @@ index sqlite_autoindex_ai6_rec_api_keys_1 ai6_rec_api_keys
 index sqlite_autoindex_ai6_rec_approvals_1 ai6_rec_approvals 
 index sqlite_autoindex_ai6_rec_assistant_log_1 ai6_rec_assistant_log 
 index sqlite_autoindex_ai6_rec_audit_1 ai6_rec_audit 
+index sqlite_autoindex_ai6_rec_brief_transcripts_1 ai6_rec_brief_transcripts 
+index sqlite_autoindex_ai6_rec_briefs_1 ai6_rec_briefs 
 index sqlite_autoindex_ai6_rec_cable_quotas_1 ai6_rec_cable_quotas 
 index sqlite_autoindex_ai6_rec_cable_recipients_1 ai6_rec_cable_recipients 
 index sqlite_autoindex_ai6_rec_cables_1 ai6_rec_cables 
@@ -993,6 +1099,10 @@ index sqlite_autoindex_ai6_rec_class_authorizations_1 ai6_rec_class_authorizatio
 index sqlite_autoindex_ai6_rec_clearance_grants_1 ai6_rec_clearance_grants 
 index sqlite_autoindex_ai6_rec_final_reports_1 ai6_rec_final_reports 
 index sqlite_autoindex_ai6_rec_incidents_1 ai6_rec_incidents 
+index sqlite_autoindex_ai6_rec_mission_counters_1 ai6_rec_mission_counters 
+index sqlite_autoindex_ai6_rec_mission_ids_1 ai6_rec_mission_ids 
+index sqlite_autoindex_ai6_rec_mission_proposals_1 ai6_rec_mission_proposals 
+index sqlite_autoindex_ai6_rec_mission_tombstones_1 ai6_rec_mission_tombstones 
 index sqlite_autoindex_ai6_rec_quarantines_1 ai6_rec_quarantines 
 index sqlite_autoindex_ai6_rec_report_clearances_1 ai6_rec_report_clearances 
 index sqlite_autoindex_ai6_rec_report_links_1 ai6_rec_report_links 
@@ -1005,12 +1115,12 @@ index sqlite_autoindex_ai6_rec_run_ledger_lines_1 ai6_rec_run_ledger_lines
 index sqlite_autoindex_ai6_rec_run_ledgers_1 ai6_rec_run_ledgers 
 index sqlite_autoindex_ai6_rec_runs_1 ai6_rec_runs 
 index sqlite_autoindex_ai6_rec_sleeper_authorizations_1 ai6_rec_sleeper_authorizations 
+index sqlite_autoindex_ai6_rec_source_cursors_1 ai6_rec_source_cursors 
 index sqlite_autoindex_ai6_rec_station_stops_1 ai6_rec_station_stops 
 index sqlite_autoindex_ai6_rec_timeline_1 ai6_rec_timeline 
 index sqlite_autoindex_ai6_rec_usage_1 ai6_rec_usage 
 index sqlite_autoindex_ai6_sealed_values_1 ai6_sealed_values 
 index sqlite_autoindex_ai6_sealing_keys_1 ai6_sealing_keys 
-index sqlite_autoindex_ai6_source_cursors_1 ai6_source_cursors 
 index sqlite_autoindex_ai6_station_settings_1 ai6_station_settings 
 index sqlite_autoindex_ai6_stations_1 ai6_stations 
 index sqlite_autoindex_ai6_trial_suites_1 ai6_trial_suites 

@@ -263,9 +263,18 @@ fn what_is_deleted_after_the_move_is_gone_from_the_kept_tables_and_stays_gone() 
         }
         let purged = texts[0].mission_id.clone();
         let stays = texts[2].mission_id.clone();
+        let briefs = [&purged, &stays].map(|key| registry.stored_brief(key).unwrap());
         drop(registry);
         make_earlier(location);
         let database = raw(location);
+        for (key, brief) in [&purged, &stays].into_iter().zip(briefs) {
+            super::moves_tests::insert(
+                &database,
+                "INSERT INTO ai6_briefs (key, state, brief, outcome, reported, revision) \
+                 VALUES ($1, 'done', $2, '{\"state\":\"done\"}', 1, 1)",
+                &[key.as_str().into(), brief.into()],
+            );
+        }
         for run in &texts {
             insert_run(&database, run);
         }
@@ -276,7 +285,7 @@ fn what_is_deleted_after_the_move_is_gone_from_the_kept_tables_and_stays_gone() 
         // The tombstone says the item was handled, so nothing files it again.
         assert_eq!(
             tables_naming(&database, &purged),
-            ["ai6_mission_tombstones"]
+            ["ai6_rec_mission_tombstones"]
         );
         // One Run alone goes the same way.
         registry.delete_run("stays-run-1", None).unwrap();

@@ -3793,7 +3793,7 @@ fn config_check_leaves_an_older_schema_as_it_is() {
             let refused = String::from_utf8_lossy(&output.stderr);
             if command[0] == "config" {
                 assert!(
-                    said.contains("would move the schema from 1 to 5; the check changes nothing"),
+                    said.contains("would move the schema from 1 to 6; the check changes nothing"),
                     "{backend}: {said}{refused}"
                 );
             }
@@ -3886,6 +3886,41 @@ const TEXTS_BEFORE_SCHEMA_5: &[&str] = &[
      record TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (operation, name))",
 ];
 
+/// The tables of records schema 6 brought.
+const TABLES_OF_SCHEMA_6: &[&str] = &[
+    "ai6_rec_briefs",
+    "ai6_rec_brief_transcripts",
+    "ai6_rec_mission_ids",
+    "ai6_rec_mission_counters",
+    "ai6_rec_mission_tombstones",
+    "ai6_rec_mission_proposals",
+    "ai6_rec_source_cursors",
+];
+
+/// What kept those records before; PostgreSQL's type for the transcript is `BYTEA`.
+const TEXTS_BEFORE_SCHEMA_6: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS ai6_briefs (key TEXT PRIMARY KEY, state TEXT NOT NULL, \
+     brief TEXT NOT NULL, claims BIGINT NOT NULL DEFAULT 0, outcome TEXT, transcript BLOB, \
+     report_attempts BIGINT NOT NULL DEFAULT 0, reported BIGINT NOT NULL DEFAULT 0, \
+     provenance TEXT, finished_provenance TEXT, held TEXT, clearance TEXT, \
+     cancel_requested_at DOUBLE PRECISION, revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_brief_leases (key TEXT PRIMARY KEY, station TEXT NOT NULL, \
+     expires DOUBLE PRECISION NOT NULL, number BIGINT NOT NULL, meta TEXT NOT NULL, \
+     revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_mission_counters (name TEXT PRIMARY KEY, last BIGINT NOT NULL, \
+     revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_mission_ids (folded TEXT PRIMARY KEY, handle TEXT NOT NULL, \
+     mission_id TEXT NOT NULL, entry TEXT UNIQUE, revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_mission_tombstones (mission_id TEXT PRIMARY KEY, \
+     operation TEXT NOT NULL, handle TEXT NOT NULL, revision INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_mission_proposals (operation TEXT NOT NULL, id TEXT NOT NULL, \
+     state TEXT NOT NULL, proposal TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, \
+     revision BIGINT NOT NULL, PRIMARY KEY (operation, id))",
+    "CREATE TABLE IF NOT EXISTS ai6_source_cursors (operation TEXT NOT NULL, \
+     provider TEXT NOT NULL, cursor TEXT NOT NULL, revision BIGINT NOT NULL, \
+     updated DOUBLE PRECISION NOT NULL, PRIMARY KEY (operation, provider))",
+];
+
 /// Leaves the database at `location` as a build of schema 2 did, with one audit entry and one Run.
 fn at_version_two(location: &str) {
     drop(ai6::SqlRegistry::open(location).unwrap());
@@ -3916,11 +3951,16 @@ fn at_version_two(location: &str) {
                  revision BIGINT NOT NULL); \
                  UPDATE ai6_schema SET version = 2",
             )?;
-            for table in TABLES_OF_SCHEMA_5 {
+            for table in TABLES_OF_SCHEMA_5.iter().chain(TABLES_OF_SCHEMA_6) {
                 tx.batch(&format!("DROP TABLE IF EXISTS {table}"))?;
             }
-            for statement in TEXTS_BEFORE_SCHEMA_5 {
-                tx.batch(statement)?;
+            for statement in TEXTS_BEFORE_SCHEMA_5.iter().chain(TEXTS_BEFORE_SCHEMA_6) {
+                let bytes = if location.starts_with("postgres") {
+                    "BYTEA"
+                } else {
+                    "BLOB"
+                };
+                tx.batch(&statement.replace("BLOB", bytes))?;
             }
             tx.execute(
                 "INSERT INTO ai6_audit VALUES ('e-1', 1766000000.5, $1, 1)",
@@ -3968,7 +4008,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         };
         let (passed, said) = run(["config", "check", "--config"]);
         assert!(
-            passed && said.contains("from 2 to 5") && said.contains("to this build's tables: 2"),
+            passed && said.contains("from 2 to 6") && said.contains("to this build's tables: 2"),
             "{backend}: {said}"
         );
         assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}: nothing moved");
@@ -4021,7 +4061,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         let (passed, said) = run(["config", "check", "--config"]);
         assert!(
             passed
-                && said.contains("from 3 to 5")
+                && said.contains("from 3 to 6")
                 && said.contains("its first start drops ai6_kept_audit (1 rows)"),
             "{backend}: {said}"
         );
@@ -4100,7 +4140,7 @@ fn config_check_refuses_a_newer_schema_naming_both() {
         );
         assert_eq!(output.status.code(), Some(1), "{backend}: {said}");
         assert!(
-            said.contains("version 9") && said.contains("up to 5"),
+            said.contains("version 9") && said.contains("up to 6"),
             "{backend}: {said}"
         );
         assert!(!said.contains("every record reads"), "{backend}: {said}");

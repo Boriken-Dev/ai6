@@ -2,8 +2,8 @@
 
 use std::io;
 
-use super::briefs::filed_row;
-use super::db::Tx;
+use super::brief_rows::{self, brief_in};
+use super::mission_book::{self, bury, tombstoned};
 use super::runs::{mission_records, run_in};
 use super::{SqlRegistry, approvals, contexts, final_reports, ledgers, runs, usage};
 use crate::directorates::registry::purge::{
@@ -23,7 +23,7 @@ impl PurgeStore for SqlRegistry {
         expected_revision: Option<u64>,
     ) -> Result<Removed, PurgeError> {
         validate_registry_key(mission_id)?;
-        self.write(|tx, clock| {
+        self.write(|tx, _| {
             tx.records()?
                 .hold(&[
                     &*runs::TABLE,
@@ -32,16 +32,13 @@ impl PurgeStore for SqlRegistry {
                     &*contexts::TABLE,
                     &*ledgers::TABLE,
                     &*ledgers::LINE_TABLE,
+                    &*brief_rows::TABLE,
+                    &*brief_rows::TRANSCRIPTS,
+                    &*mission_book::TOMBSTONES,
                 ])
                 .map_err(io::Error::from)?;
-            let row = tx
-                .query_opt(
-                    "SELECT brief, provenance, state, claims, outcome FROM ai6_briefs \
-                     WHERE key = $1",
-                    &[mission_id.into()],
-                )?
-                .ok_or(PurgeError::NotFound)?;
-            let filed = filed_row(&row)?;
+            let row = brief_in(tx, mission_id)?.ok_or(PurgeError::NotFound)?;
+            let filed = row.filed(row.brief())?;
             let runs = mission_records(tx, mission_id)?;
             let revision = brief_revision(&filed.state, filed.runs, filed.outcome.as_ref());
             check_mission(&filed.state, revision, expected_revision, &runs)?;
@@ -90,31 +87,12 @@ impl PurgeStore for SqlRegistry {
             ] {
                 removed.add(kind, tx.execute(sql, &[mission_id.into()])?);
             }
-            removed.add(
-                kinds::LEASES,
-                tx.execute(
-                    "DELETE FROM ai6_brief_leases WHERE key = $1",
-                    &[mission_id.into()],
-                )?,
-            );
-            removed.add(
-                kinds::BRIEFS,
-                tx.execute(
-                    "DELETE FROM ai6_briefs WHERE key = $1",
-                    &[mission_id.into()],
-                )?,
-            );
+            removed.add(kinds::LEASES, row.lease.is_some().into());
+            removed.add(kinds::BRIEFS, self.remove_brief(tx, mission_id)?);
+            let (operation, handle) = (&filed.brief.operation, &filed.brief.handle);
             removed.add(
                 kinds::TOMBSTONES,
-                tx.execute(
-                    "INSERT INTO ai6_mission_tombstones (mission_id, operation, handle, revision) \n                     VALUES ($1, $2, $3, $4) ON CONFLICT (mission_id) DO NOTHING",
-                    &[
-                        mission_id.into(),
-                        filed.brief.operation.as_deref().unwrap_or("").into(),
-                        filed.brief.handle.as_deref().unwrap_or("").into(),
-                        clock.into(),
-                    ],
-                )?,
+                bury(tx, mission_id, operation.as_deref(), handle.as_deref())?,
             );
             Ok(removed)
         })
@@ -148,31 +126,4 @@ impl PurgeStore for SqlRegistry {
             Ok(removed)
         })
     }
-}
-
-/// What the tombstone of the Mission `key` says, inside the caller's transaction; `None` when
-/// there is none.
-pub(super) fn retirement(tx: &mut Tx<'_>, key: &str) -> io::Result<Option<String>> {
-    let Some(row) = tx.query_opt(
-        "SELECT operation, handle FROM ai6_mission_tombstones WHERE mission_id = $1",
-        &[key.into()],
-    )?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(super::super::store::retirement(
-        key,
-        Some(row.text(0)?),
-        Some(row.text(1)?),
-    )))
-}
-
-/// Whether the Mission `key` was deleted, inside the caller's transaction.
-pub(super) fn tombstoned(tx: &mut Tx<'_>, key: &str) -> io::Result<bool> {
-    Ok(tx
-        .query_opt(
-            "SELECT 1 FROM ai6_mission_tombstones WHERE mission_id = $1",
-            &[key.into()],
-        )?
-        .is_some())
 }

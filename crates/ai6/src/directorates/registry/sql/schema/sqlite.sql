@@ -1,4 +1,4 @@
--- AI6 Registry and roster, SQLite schema version 5: the families whose
+-- AI6 Registry and roster, SQLite schema version 6: the families whose
 -- records are text. Those that moved to columns are declared beside their stores
 -- (`coqui_db::records::Table`, ai6_rec_*) and made after these.
 --
@@ -16,76 +16,6 @@ CREATE TABLE IF NOT EXISTS ai6_schema (version INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS ai6_clock (
     name TEXT PRIMARY KEY,
     revision INTEGER NOT NULL
-);
-
--- The brief queue: state is new, held, claimed, done or failed. held is the record of a
--- brief vetting held (its Operation, the vetting and when); clearance lists the finding kinds
--- the brief no longer stops for; cancel_requested_at is when a cancel of the claimed brief was
--- first asked for, as Unix seconds.
-CREATE TABLE IF NOT EXISTS ai6_briefs (
-    key TEXT PRIMARY KEY,
-    state TEXT NOT NULL,
-    brief TEXT NOT NULL,
-    claims INTEGER NOT NULL DEFAULT 0,
-    outcome TEXT,
-    transcript BLOB,
-    report_attempts INTEGER NOT NULL DEFAULT 0,
-    reported INTEGER NOT NULL DEFAULT 0,
-    provenance TEXT,
-    finished_provenance TEXT,
-    held TEXT,
-    clearance TEXT,
-    cancel_requested_at REAL,
-    revision INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ai6_briefs_state ON ai6_briefs (state);
-
-CREATE TABLE IF NOT EXISTS ai6_brief_leases (
-    key TEXT PRIMARY KEY,
-    station TEXT NOT NULL,
-    expires REAL NOT NULL,
-    number INTEGER NOT NULL,
-    meta TEXT NOT NULL,
-    revision INTEGER NOT NULL
-);
-
--- The last number given per Operation (its name folded to lower case); it only grows.
-CREATE TABLE IF NOT EXISTS ai6_mission_counters (
-    name TEXT PRIMARY KEY,
-    last INTEGER NOT NULL,
-    revision INTEGER NOT NULL
-);
-
--- Every Mission handle given, current or former, by its lower-case form, since two that
--- differ only by case are one branch elsewhere; handle is as given, mission_id the Mission's
--- UID. entry names what can enter again and must name the same Mission: it sits on the row of
--- the Mission's current handle.
-CREATE TABLE IF NOT EXISTS ai6_mission_ids (
-    folded TEXT PRIMARY KEY,
-    handle TEXT NOT NULL,
-    mission_id TEXT NOT NULL,
-    entry TEXT UNIQUE,
-    revision INTEGER NOT NULL
-);
-
--- A deleted Mission. Its handles and entries stay in ai6_mission_ids so intake finds the item,
--- window or review handled; this row says no brief may be filed under its UID again.
-CREATE TABLE IF NOT EXISTS ai6_mission_tombstones (
-    mission_id TEXT PRIMARY KEY,
-    operation TEXT NOT NULL,
-    handle TEXT NOT NULL,
-    revision INTEGER NOT NULL
-);
-
--- state is pending, approved or rejected.
-CREATE TABLE IF NOT EXISTS ai6_mission_proposals (
-    operation TEXT NOT NULL,
-    id TEXT NOT NULL,
-    state TEXT NOT NULL,
-    proposal TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    revision INTEGER NOT NULL,
-    PRIMARY KEY (operation, id)
 );
 
 CREATE TABLE IF NOT EXISTS ai6_stations (
@@ -114,15 +44,6 @@ CREATE TABLE IF NOT EXISTS ai6_agent_records (
     agent TEXT PRIMARY KEY,
     record TEXT NOT NULL,
     revision INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS ai6_source_cursors (
-    operation TEXT NOT NULL,
-    provider TEXT NOT NULL,
-    cursor TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    updated REAL NOT NULL,
-    PRIMARY KEY (operation, provider)
 );
 
 -- Pool accounts: claims, quota windows and daily tokens, one row per account.
