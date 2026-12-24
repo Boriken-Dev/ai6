@@ -119,9 +119,21 @@ impl CableTarget {
 }
 
 /// The delivery state of one resolved recipient.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 #[non_exhaustive]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum CableState {
     /// Accepted and waiting for the recipient's next read.
     Queued,
@@ -167,16 +179,20 @@ impl TryFrom<CableRecipientWire> for CableRecipient {
     type Error = CableError;
 
     fn try_from(wire: CableRecipientWire) -> Result<Self, Self::Error> {
-        let mut recipient = Self::try_new(wire.agent, wire.run_id, wire.state)?;
-        if let Some(run) = wire.taken_by {
-            validate_text("Cable recipient taken_by", Some(&run), 512, true)?;
-            recipient.taken_by = Some(run);
-        }
-        Ok(recipient)
+        Self::try_new(wire.agent, wire.run_id, wire.state)?.with_taken_by(wire.taken_by)
     }
 }
 
 impl CableRecipient {
+    /// This recipient as the Run `run` took its delivery.
+    pub(super) fn with_taken_by(mut self, run: Option<String>) -> Result<Self, CableError> {
+        if let Some(run) = run {
+            validate_text("Cable recipient taken_by", Some(&run), 512, true)?;
+            self.taken_by = Some(run);
+        }
+        Ok(self)
+    }
+
     /// Constructs a validated delivery recipient.
     pub fn try_new(
         agent: String,
@@ -490,7 +506,7 @@ impl TryFrom<CableWire> for Cable {
 /// What a Cable read back is checked within: its record's size bound
 /// (`[registry.limits.cables] record_bytes`) already holds the body, and the body and
 /// lifetime were checked against the limits in force when it was sent.
-fn stored_limits() -> CableLimits {
+pub(super) fn stored_limits() -> CableLimits {
     CableLimits {
         body_bytes: crate::bounds::Limit::UNBOUNDED,
         max_ttl: crate::bounds::TimeLimit::UNBOUNDED,

@@ -43,17 +43,6 @@ column ai6_briefs reported INTEGER 1 0 0
 column ai6_briefs revision INTEGER 1 0 
 column ai6_briefs state TEXT 1 0 
 column ai6_briefs transcript BLOB 0 0 
-column ai6_cable_quotas key TEXT 0 1 
-column ai6_cable_quotas revision INTEGER 1 0 
-column ai6_cable_quotas tokens REAL 1 0 
-column ai6_cable_quotas updated REAL 1 0 
-column ai6_cables cable TEXT 1 0 
-column ai6_cables created_at REAL 1 0 
-column ai6_cables expires_at REAL 1 0 
-column ai6_cables id TEXT 0 1 
-column ai6_cables idempotency_key TEXT 1 0 
-column ai6_cables revision INTEGER 1 0 
-column ai6_cables sender_agent TEXT 1 0 
 column ai6_clearance_grants agent TEXT 1 2 
 column ai6_clearance_grants operation TEXT 1 1 
 column ai6_clearance_grants record TEXT 1 0 
@@ -362,6 +351,39 @@ column ai6_rec_audit id TEXT 1 1
 column ai6_rec_audit operation TEXT 1 0 
 column ai6_rec_audit resource TEXT 0 0 
 column ai6_rec_audit target TEXT 1 0 
+column ai6_rec_cable_quotas coqui_db_revision INTEGER 1 0 0
+column ai6_rec_cable_quotas key TEXT 1 1 
+column ai6_rec_cable_quotas tokens REAL 1 0 
+column ai6_rec_cable_quotas updated INTEGER 1 0 
+column ai6_rec_cable_quotas updated_nsec INTEGER 1 0 
+column ai6_rec_cable_recipients agent TEXT 1 0 
+column ai6_rec_cable_recipients cable TEXT 1 1 
+column ai6_rec_cable_recipients coqui_db_revision INTEGER 1 0 0
+column ai6_rec_cable_recipients place INTEGER 1 2 
+column ai6_rec_cable_recipients run_id TEXT 0 0 
+column ai6_rec_cable_recipients state TEXT 1 0 
+column ai6_rec_cable_recipients taken_by TEXT 0 0 
+column ai6_rec_cables affinity TEXT 0 0 
+column ai6_rec_cables body TEXT 1 0 
+column ai6_rec_cables conversation_id TEXT 0 0 
+column ai6_rec_cables coqui_db_revision INTEGER 1 0 0
+column ai6_rec_cables created_at INTEGER 1 0 
+column ai6_rec_cables created_at_nsec INTEGER 1 0 
+column ai6_rec_cables expires_at INTEGER 1 0 
+column ai6_rec_cables expires_at_nsec INTEGER 1 0 
+column ai6_rec_cables id TEXT 1 1 
+column ai6_rec_cables idempotency_key TEXT 1 0 
+column ai6_rec_cables mission_id TEXT 0 0 
+column ai6_rec_cables on_behalf_of TEXT 0 0 
+column ai6_rec_cables peer TEXT 0 0 
+column ai6_rec_cables reply_to TEXT 0 0 
+column ai6_rec_cables run_id TEXT 0 0 
+column ai6_rec_cables sender_agent TEXT 1 0 
+column ai6_rec_cables sender_operation TEXT 1 0 
+column ai6_rec_cables sender_station TEXT 1 0 
+column ai6_rec_cables sender_theater TEXT 0 0 
+column ai6_rec_cables target_name TEXT 0 0 
+column ai6_rec_cables target_scope TEXT 1 0 
 column ai6_rec_charges agent TEXT 1 0 
 column ai6_rec_charges approvals BLOB 1 0 
 column ai6_rec_charges context_tokens INTEGER 0 0 
@@ -652,7 +674,6 @@ index ai6_agent_links_peer ai6_agent_links CREATE INDEX ai6_agent_links_peer ON 
 index ai6_agent_links_person ai6_agent_links CREATE INDEX ai6_agent_links_person ON ai6_agent_links (person)
 index ai6_api_keys_owner ai6_api_keys CREATE INDEX ai6_api_keys_owner ON ai6_api_keys (owner)
 index ai6_briefs_state ai6_briefs CREATE INDEX ai6_briefs_state ON ai6_briefs (state)
-index ai6_cables_expiry ai6_cables CREATE INDEX ai6_cables_expiry ON ai6_cables (expires_at)
 index ai6_controls_revision ai6_controls CREATE INDEX ai6_controls_revision ON ai6_controls (revision)
 index ai6_controls_station ai6_controls CREATE INDEX ai6_controls_station ON ai6_controls (station, status)
 index ai6_factors_revision ai6_factors CREATE INDEX ai6_factors_revision ON ai6_factors (family, revision)
@@ -663,10 +684,12 @@ index ai6_gateway_mail_expires ai6_gateway_mail CREATE INDEX ai6_gateway_mail_ex
 index ai6_gateway_mail_revision ai6_gateway_mail CREATE INDEX ai6_gateway_mail_revision ON ai6_gateway_mail (revision)
 index ai6_issue_outbox_state ai6_issue_outbox CREATE INDEX ai6_issue_outbox_state ON ai6_issue_outbox (state)
 index ai6_rec_access_tokens_digest ai6_rec_access_tokens CREATE UNIQUE INDEX "ai6_rec_access_tokens_digest" ON "ai6_rec_access_tokens" ("digest")
+index ai6_rec_cables_request ai6_rec_cables CREATE UNIQUE INDEX "ai6_rec_cables_request" ON "ai6_rec_cables" ("sender_agent", "idempotency_key")
 index ai6_report_links_target ai6_report_links CREATE INDEX ai6_report_links_target ON ai6_report_links (kind, target)
 index ai6_reports_scope ai6_reports CREATE INDEX ai6_reports_scope ON ai6_reports (scope, created)
 index coqui_ix_005c51a43570af23 ai6_rec_approvals CREATE INDEX "coqui_ix_005c51a43570af23" ON "ai6_rec_approvals" ("operation", "decided_decision", "decided_at", "decided_at_nsec")
 index coqui_ix_09000b2af5c9be39 ai6_rec_access_tokens CREATE INDEX "coqui_ix_09000b2af5c9be39" ON "ai6_rec_access_tokens" ("person_id")
+index coqui_ix_0a2cc88ea1457ba5 ai6_rec_cables CREATE INDEX "coqui_ix_0a2cc88ea1457ba5" ON "ai6_rec_cables" ("expires_at", "expires_at_nsec")
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX "coqui_ix_0c393f79d053ef80" ON "ai6_rec_audit" ("at", "id")
 index coqui_ix_12dc80af612e71b8 ai6_rec_usage CREATE INDEX "coqui_ix_12dc80af612e71b8" ON "ai6_rec_usage" ("part", "name", "operation", "cost_micro_usd")
 index coqui_ix_2eb66f6cb35b03e2 ai6_rec_assistant_log CREATE INDEX "coqui_ix_2eb66f6cb35b03e2" ON "ai6_rec_assistant_log" ("person", "conversation", "at", "bytes")
@@ -679,9 +702,11 @@ index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX "coqui_ix_5ca999f
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX "coqui_ix_6d053dfada95654c" ON "ai6_rec_audit" ("resource", "at", "id")
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX "coqui_ix_730bdab6b07cd70e" ON "ai6_rec_runs" ("mission_id") WHERE ("result_state" IN ('done', 'failed', 'abandoned', 'blown')) IS NOT TRUE
 index coqui_ix_7a21a3563c0a3ac9 ai6_rec_run_ledger_lines CREATE INDEX "coqui_ix_7a21a3563c0a3ac9" ON "ai6_rec_run_ledger_lines" ("mission", "opens_turn", "start")
+index coqui_ix_7e600c974122854b ai6_rec_cables CREATE INDEX "coqui_ix_7e600c974122854b" ON "ai6_rec_cables" ("sender_agent", "created_at", "created_at_nsec", "id")
 index coqui_ix_8b7a69c13db0f8c4 ai6_rec_run_ledgers CREATE INDEX "coqui_ix_8b7a69c13db0f8c4" ON "ai6_rec_run_ledgers" ("updated_at", "mission")
 index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX "coqui_ix_8d79089e8df6729e" ON "ai6_rec_runs" ("mission_id", "number")
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX "coqui_ix_9221997959dd3d0f" ON "ai6_rec_audit" ("operation", "at", "id")
+index coqui_ix_9ea2c59213543a58 ai6_rec_cable_recipients CREATE INDEX "coqui_ix_9ea2c59213543a58" ON "ai6_rec_cable_recipients" ("agent", "state", "cable")
 index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX "coqui_ix_a4d819b842a25910" ON "ai6_rec_runs" ("operation", "closed_at")
 index coqui_ix_a84d5857fc656042 ai6_rec_timeline CREATE INDEX "coqui_ix_a84d5857fc656042" ON "ai6_rec_timeline" ("at", "at_nsec", "id")
 index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX "coqui_ix_af220057a7a7498b" ON "ai6_rec_approvals" ("mission", "operation", "seq")
@@ -691,6 +716,7 @@ index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX "coqui_ix_c25cbae5b146
 index coqui_ix_d45a16e16b56f970 ai6_rec_run_contexts CREATE INDEX "coqui_ix_d45a16e16b56f970" ON "ai6_rec_run_contexts" ("filed_at", "run")
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX "coqui_ix_e63c2aa65597b31c" ON "ai6_rec_runs" ("id") WHERE "status" IN ('active', 'parked')
 index coqui_ix_efadf02750eef929 ai6_rec_timeline CREATE INDEX "coqui_ix_efadf02750eef929" ON "ai6_rec_timeline" ("operation", "at", "at_nsec", "id")
+index coqui_ix_f51a81042eedb7fb ai6_rec_cable_recipients CREATE INDEX "coqui_ix_f51a81042eedb7fb" ON "ai6_rec_cable_recipients" ("state", "cable")
 index coqui_ix_ff758772a9102f79 ai6_rec_class_authorizations CREATE INDEX "coqui_ix_ff758772a9102f79" ON "ai6_rec_class_authorizations" ("operation", "created_at", "created_at_nsec")
 index sqlite_autoindex_ai6_accounts_1 ai6_accounts 
 index sqlite_autoindex_ai6_agent_link_codes_1 ai6_agent_link_codes 
@@ -700,9 +726,6 @@ index sqlite_autoindex_ai6_agent_roles_1 ai6_agent_roles
 index sqlite_autoindex_ai6_api_keys_1 ai6_api_keys 
 index sqlite_autoindex_ai6_brief_leases_1 ai6_brief_leases 
 index sqlite_autoindex_ai6_briefs_1 ai6_briefs 
-index sqlite_autoindex_ai6_cable_quotas_1 ai6_cable_quotas 
-index sqlite_autoindex_ai6_cables_1 ai6_cables 
-index sqlite_autoindex_ai6_cables_2 ai6_cables 
 index sqlite_autoindex_ai6_clearance_grants_1 ai6_clearance_grants 
 index sqlite_autoindex_ai6_clock_1 ai6_clock 
 index sqlite_autoindex_ai6_config_access_1 ai6_config_access 
@@ -759,6 +782,9 @@ index sqlite_autoindex_ai6_rec_access_tokens_1 ai6_rec_access_tokens
 index sqlite_autoindex_ai6_rec_approvals_1 ai6_rec_approvals 
 index sqlite_autoindex_ai6_rec_assistant_log_1 ai6_rec_assistant_log 
 index sqlite_autoindex_ai6_rec_audit_1 ai6_rec_audit 
+index sqlite_autoindex_ai6_rec_cable_quotas_1 ai6_rec_cable_quotas 
+index sqlite_autoindex_ai6_rec_cable_recipients_1 ai6_rec_cable_recipients 
+index sqlite_autoindex_ai6_rec_cables_1 ai6_rec_cables 
 index sqlite_autoindex_ai6_rec_charges_1 ai6_rec_charges 
 index sqlite_autoindex_ai6_rec_class_authorizations_1 ai6_rec_class_authorizations 
 index sqlite_autoindex_ai6_rec_final_reports_1 ai6_rec_final_reports 

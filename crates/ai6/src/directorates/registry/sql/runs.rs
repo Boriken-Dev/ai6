@@ -482,7 +482,7 @@ fn count(tx: &mut Tx<'_>) -> io::Result<u64> {
 }
 
 /// How many ids one statement names; more are read in several.
-const AT_ONCE: usize = 500;
+pub(super) const AT_ONCE: usize = 500;
 
 /// The conditions on the ids `query` lists, each a part one statement can carry: no condition
 /// when it lists none.

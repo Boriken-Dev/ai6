@@ -102,26 +102,6 @@ CREATE TABLE IF NOT EXISTS ai6_station_settings (
     revision INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS ai6_cables (
-    id TEXT PRIMARY KEY,
-    sender_agent TEXT NOT NULL,
-    idempotency_key TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    expires_at REAL NOT NULL,
-    cable TEXT NOT NULL,
-    revision INTEGER NOT NULL,
-    UNIQUE (sender_agent, idempotency_key)
-);
-CREATE INDEX IF NOT EXISTS ai6_cables_expiry ON ai6_cables (expires_at);
-
--- Token buckets keyed by the SHA-256 of the quota key.
-CREATE TABLE IF NOT EXISTS ai6_cable_quotas (
-    key TEXT PRIMARY KEY,
-    tokens REAL NOT NULL,
-    updated REAL NOT NULL,
-    revision INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS ai6_agent_roles (
     operation TEXT NOT NULL,
     id TEXT NOT NULL,

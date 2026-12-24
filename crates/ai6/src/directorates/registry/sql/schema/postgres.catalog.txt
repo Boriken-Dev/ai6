@@ -43,17 +43,6 @@ column ai6_briefs reported bigint NO 0
 column ai6_briefs revision bigint NO 
 column ai6_briefs state text NO 
 column ai6_briefs transcript bytea YES 
-column ai6_cable_quotas key text NO 
-column ai6_cable_quotas revision bigint NO 
-column ai6_cable_quotas tokens double precision NO 
-column ai6_cable_quotas updated double precision NO 
-column ai6_cables cable text NO 
-column ai6_cables created_at double precision NO 
-column ai6_cables expires_at double precision NO 
-column ai6_cables id text NO 
-column ai6_cables idempotency_key text NO 
-column ai6_cables revision bigint NO 
-column ai6_cables sender_agent text NO 
 column ai6_clearance_grants agent text NO 
 column ai6_clearance_grants operation text NO 
 column ai6_clearance_grants record text NO 
@@ -362,6 +351,39 @@ column ai6_rec_audit id text NO
 column ai6_rec_audit operation text NO 
 column ai6_rec_audit resource text YES 
 column ai6_rec_audit target text NO 
+column ai6_rec_cable_quotas coqui_db_revision bigint NO 0
+column ai6_rec_cable_quotas key text NO 
+column ai6_rec_cable_quotas tokens double precision NO 
+column ai6_rec_cable_quotas updated bigint NO 
+column ai6_rec_cable_quotas updated_nsec integer NO 
+column ai6_rec_cable_recipients agent text NO 
+column ai6_rec_cable_recipients cable text NO 
+column ai6_rec_cable_recipients coqui_db_revision bigint NO 0
+column ai6_rec_cable_recipients place bigint NO 
+column ai6_rec_cable_recipients run_id text YES 
+column ai6_rec_cable_recipients state text NO 
+column ai6_rec_cable_recipients taken_by text YES 
+column ai6_rec_cables affinity text YES 
+column ai6_rec_cables body text NO 
+column ai6_rec_cables conversation_id text YES 
+column ai6_rec_cables coqui_db_revision bigint NO 0
+column ai6_rec_cables created_at bigint NO 
+column ai6_rec_cables created_at_nsec integer NO 
+column ai6_rec_cables expires_at bigint NO 
+column ai6_rec_cables expires_at_nsec integer NO 
+column ai6_rec_cables id text NO 
+column ai6_rec_cables idempotency_key text NO 
+column ai6_rec_cables mission_id text YES 
+column ai6_rec_cables on_behalf_of text YES 
+column ai6_rec_cables peer text YES 
+column ai6_rec_cables reply_to text YES 
+column ai6_rec_cables run_id text YES 
+column ai6_rec_cables sender_agent text NO 
+column ai6_rec_cables sender_operation text NO 
+column ai6_rec_cables sender_station text NO 
+column ai6_rec_cables sender_theater text YES 
+column ai6_rec_cables target_name text YES 
+column ai6_rec_cables target_scope text NO 
 column ai6_rec_charges agent text NO 
 column ai6_rec_charges approvals bytea NO 
 column ai6_rec_charges context_tokens bigint YES 
@@ -645,10 +667,6 @@ index ai6_api_keys_pkey ai6_api_keys CREATE UNIQUE INDEX ai6_api_keys_pkey ON ai
 index ai6_brief_leases_pkey ai6_brief_leases CREATE UNIQUE INDEX ai6_brief_leases_pkey ON ai6_brief_leases USING btree (key)
 index ai6_briefs_pkey ai6_briefs CREATE UNIQUE INDEX ai6_briefs_pkey ON ai6_briefs USING btree (key)
 index ai6_briefs_state ai6_briefs CREATE INDEX ai6_briefs_state ON ai6_briefs USING btree (state)
-index ai6_cable_quotas_pkey ai6_cable_quotas CREATE UNIQUE INDEX ai6_cable_quotas_pkey ON ai6_cable_quotas USING btree (key)
-index ai6_cables_expiry ai6_cables CREATE INDEX ai6_cables_expiry ON ai6_cables USING btree (expires_at)
-index ai6_cables_pkey ai6_cables CREATE UNIQUE INDEX ai6_cables_pkey ON ai6_cables USING btree (id)
-index ai6_cables_sender_agent_idempotency_key_key ai6_cables CREATE UNIQUE INDEX ai6_cables_sender_agent_idempotency_key_key ON ai6_cables USING btree (sender_agent, idempotency_key)
 index ai6_clearance_grants_pkey ai6_clearance_grants CREATE UNIQUE INDEX ai6_clearance_grants_pkey ON ai6_clearance_grants USING btree (operation, agent)
 index ai6_clock_pkey ai6_clock CREATE UNIQUE INDEX ai6_clock_pkey ON ai6_clock USING btree (name)
 index ai6_config_access_pkey ai6_config_access CREATE UNIQUE INDEX ai6_config_access_pkey ON ai6_config_access USING btree (scope, key)
@@ -715,6 +733,10 @@ index ai6_rec_access_tokens_pkey ai6_rec_access_tokens CREATE UNIQUE INDEX ai6_r
 index ai6_rec_approvals_pkey ai6_rec_approvals CREATE UNIQUE INDEX ai6_rec_approvals_pkey ON ai6_rec_approvals USING btree (operation, id)
 index ai6_rec_assistant_log_pkey ai6_rec_assistant_log CREATE UNIQUE INDEX ai6_rec_assistant_log_pkey ON ai6_rec_assistant_log USING btree (id)
 index ai6_rec_audit_pkey ai6_rec_audit CREATE UNIQUE INDEX ai6_rec_audit_pkey ON ai6_rec_audit USING btree (id)
+index ai6_rec_cable_quotas_pkey ai6_rec_cable_quotas CREATE UNIQUE INDEX ai6_rec_cable_quotas_pkey ON ai6_rec_cable_quotas USING btree (key)
+index ai6_rec_cable_recipients_pkey ai6_rec_cable_recipients CREATE UNIQUE INDEX ai6_rec_cable_recipients_pkey ON ai6_rec_cable_recipients USING btree (cable, place)
+index ai6_rec_cables_pkey ai6_rec_cables CREATE UNIQUE INDEX ai6_rec_cables_pkey ON ai6_rec_cables USING btree (id)
+index ai6_rec_cables_request ai6_rec_cables CREATE UNIQUE INDEX ai6_rec_cables_request ON ai6_rec_cables USING btree (sender_agent, idempotency_key)
 index ai6_rec_charges_pkey ai6_rec_charges CREATE UNIQUE INDEX ai6_rec_charges_pkey ON ai6_rec_charges USING btree (scope)
 index ai6_rec_class_authorizations_pkey ai6_rec_class_authorizations CREATE UNIQUE INDEX ai6_rec_class_authorizations_pkey ON ai6_rec_class_authorizations USING btree (operation, id)
 index ai6_rec_final_reports_pkey ai6_rec_final_reports CREATE UNIQUE INDEX ai6_rec_final_reports_pkey ON ai6_rec_final_reports USING btree (run_id)
@@ -746,6 +768,7 @@ index coqui_db_revisions_pkey coqui_db_revisions CREATE UNIQUE INDEX coqui_db_re
 index coqui_db_schema_pkey coqui_db_schema CREATE UNIQUE INDEX coqui_db_schema_pkey ON coqui_db_schema USING btree (name)
 index coqui_ix_005c51a43570af23 ai6_rec_approvals CREATE INDEX coqui_ix_005c51a43570af23 ON ai6_rec_approvals USING btree (operation, decided_decision, decided_at, decided_at_nsec)
 index coqui_ix_09000b2af5c9be39 ai6_rec_access_tokens CREATE INDEX coqui_ix_09000b2af5c9be39 ON ai6_rec_access_tokens USING btree (person_id)
+index coqui_ix_0a2cc88ea1457ba5 ai6_rec_cables CREATE INDEX coqui_ix_0a2cc88ea1457ba5 ON ai6_rec_cables USING btree (expires_at, expires_at_nsec)
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX coqui_ix_0c393f79d053ef80 ON ai6_rec_audit USING btree (at, id)
 index coqui_ix_12dc80af612e71b8 ai6_rec_usage CREATE INDEX coqui_ix_12dc80af612e71b8 ON ai6_rec_usage USING btree (part, name, operation, cost_micro_usd)
 index coqui_ix_2eb66f6cb35b03e2 ai6_rec_assistant_log CREATE INDEX coqui_ix_2eb66f6cb35b03e2 ON ai6_rec_assistant_log USING btree (person, conversation, at, bytes)
@@ -758,9 +781,11 @@ index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX coqui_ix_5ca999f2
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX coqui_ix_6d053dfada95654c ON ai6_rec_audit USING btree (resource, at, id)
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX coqui_ix_730bdab6b07cd70e ON ai6_rec_runs USING btree (mission_id) WHERE ((result_state = ANY (ARRAY['done'::text, 'failed'::text, 'abandoned'::text, 'blown'::text])) IS NOT TRUE)
 index coqui_ix_7a21a3563c0a3ac9 ai6_rec_run_ledger_lines CREATE INDEX coqui_ix_7a21a3563c0a3ac9 ON ai6_rec_run_ledger_lines USING btree (mission, opens_turn, start)
+index coqui_ix_7e600c974122854b ai6_rec_cables CREATE INDEX coqui_ix_7e600c974122854b ON ai6_rec_cables USING btree (sender_agent, created_at, created_at_nsec, id)
 index coqui_ix_8b7a69c13db0f8c4 ai6_rec_run_ledgers CREATE INDEX coqui_ix_8b7a69c13db0f8c4 ON ai6_rec_run_ledgers USING btree (updated_at, mission)
 index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX coqui_ix_8d79089e8df6729e ON ai6_rec_runs USING btree (mission_id, number)
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX coqui_ix_9221997959dd3d0f ON ai6_rec_audit USING btree (operation, at, id)
+index coqui_ix_9ea2c59213543a58 ai6_rec_cable_recipients CREATE INDEX coqui_ix_9ea2c59213543a58 ON ai6_rec_cable_recipients USING btree (agent, state, cable)
 index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX coqui_ix_a4d819b842a25910 ON ai6_rec_runs USING btree (operation, closed_at)
 index coqui_ix_a84d5857fc656042 ai6_rec_timeline CREATE INDEX coqui_ix_a84d5857fc656042 ON ai6_rec_timeline USING btree (at, at_nsec, id)
 index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX coqui_ix_af220057a7a7498b ON ai6_rec_approvals USING btree (mission, operation, seq)
@@ -770,5 +795,6 @@ index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX coqui_ix_c25cbae5b146d
 index coqui_ix_d45a16e16b56f970 ai6_rec_run_contexts CREATE INDEX coqui_ix_d45a16e16b56f970 ON ai6_rec_run_contexts USING btree (filed_at, run)
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX coqui_ix_e63c2aa65597b31c ON ai6_rec_runs USING btree (id) WHERE (status = ANY (ARRAY['active'::text, 'parked'::text]))
 index coqui_ix_efadf02750eef929 ai6_rec_timeline CREATE INDEX coqui_ix_efadf02750eef929 ON ai6_rec_timeline USING btree (operation, at, at_nsec, id)
+index coqui_ix_f51a81042eedb7fb ai6_rec_cable_recipients CREATE INDEX coqui_ix_f51a81042eedb7fb ON ai6_rec_cable_recipients USING btree (state, cable)
 index coqui_ix_ff758772a9102f79 ai6_rec_class_authorizations CREATE INDEX coqui_ix_ff758772a9102f79 ON ai6_rec_class_authorizations USING btree (operation, created_at, created_at_nsec)
 # views

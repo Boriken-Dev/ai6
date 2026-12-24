@@ -38,6 +38,9 @@ mod approvals_tests;
 mod assistant_log;
 mod audit;
 mod briefs;
+mod cables;
+#[cfg(test)]
+mod cables_tests;
 #[cfg(test)]
 mod catalog;
 mod charges;
@@ -398,6 +401,9 @@ fn records_3() -> io::Result<RecordSchema> {
         .table(&ledgers::TABLE)
         .table(&ledgers::LINE_TABLE)
         .table(&access_tokens::TABLE)
+        .table(&cables::TABLE)
+        .table(&cables::RECIPIENTS)
+        .table(&cables::QUOTA_TABLE)
         .require_hold()
         .build()?)
 }
