@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A file Registry whose directory is gone while a Station or a gateway runs (removed, or on a share that is no longer mounted) refuses its writes naming the directory. It made an empty one and went on in it.
+- On Windows a program that a detached field runner or a node's restart starts opens no terminal window: both have a console with no window, which what they start shares. They had no console, so Windows opened a window for each `git`, probe or overlay step.
 - A Run's final report is filed with the Station that files it and its fence, and refused (`RunError::Stale`) when another Station took the Run since: `RunStore::file_final_report(&report, station, fence)`. A Station cut off for a while could replace the report of the one that went on.
 - A SQL Registry that was moved back refuses every write of a process of the newer build that still runs; audit entries, Station reports, green ink, final reports and charges were still written, to tables nobody read.
 - Naming a passkey or taking one away needs a sign-in the policy still accepts (`resume`), not a rule for `enrol`, so a lost device can always be taken off; a refusal to add one says that a rule for `enrol` is missing.

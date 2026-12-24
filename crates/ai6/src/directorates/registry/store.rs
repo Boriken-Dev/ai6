@@ -8,6 +8,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -750,6 +751,8 @@ pub enum LeaseRecovery {
 pub struct FileRegistry {
     pub(super) root: PathBuf,
     pub(super) limits: LiveLimits,
+    /// Whether the root was there when this handle or a clone of it last held the lock.
+    made: Arc<AtomicBool>,
 }
 
 impl FileRegistry {
@@ -759,6 +762,7 @@ impl FileRegistry {
         Self {
             root: root.into(),
             limits: LiveLimits::default(),
+            made: Arc::default(),
         }
     }
 
@@ -774,9 +778,19 @@ impl FileRegistry {
     }
 
     /// Takes the Registry's directory lock, waiting up to `[registry.limits.files]
-    /// lock_wait`.
+    /// lock_wait`. The first call makes the directory. One that is gone afterwards (removed, or on
+    /// a share no longer mounted) is an error, never made anew: the process would go on with an
+    /// empty Registry beside the one the others use.
     pub(super) fn lock(&self) -> io::Result<File> {
-        registry_lock(&self.root, self.current_limits().files.lock_wait)
+        if self.made.load(Ordering::Acquire) && !self.root.exists() {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("the Registry's directory {} is gone", self.root.display()),
+            ));
+        }
+        let lock = registry_lock(&self.root, self.current_limits().files.lock_wait)?;
+        self.made.store(true, Ordering::Release);
+        Ok(lock)
     }
 
     /// Returns the configured Registry root.
@@ -7248,5 +7262,21 @@ mod tests {
         }
         drop(lock);
         crate::golden::check("registry_quota_and_tombstone.txt", &text);
+    }
+
+    #[test]
+    fn a_registry_whose_directory_is_gone_refuses_to_write_and_does_not_make_it_again() {
+        let above = tempfile::tempdir().unwrap();
+        let root = above.path().join("registry");
+        let registry = FileRegistry::open(&root);
+        // The first write makes it.
+        registry.check_in("worker", Default::default()).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        for handle in [registry.clone(), registry] {
+            let refused = handle.check_in("worker", Default::default()).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::NotFound);
+            assert!(refused.to_string().contains("is gone"), "{refused}");
+        }
+        assert!(!root.exists());
     }
 }
