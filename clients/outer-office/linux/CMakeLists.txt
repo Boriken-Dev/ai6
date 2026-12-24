@@ -7,7 +7,9 @@ project(runner LANGUAGES CXX)
 set(BINARY_NAME "outer_office")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
-set(APPLICATION_ID "com.example.outer_office")
+# The same name the app's notices carry (`ooAppId`), so a desktop that looks for the program's
+# `.desktop` file by it finds it.
+set(APPLICATION_ID "Dev.Boriken.OuterOffice")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.

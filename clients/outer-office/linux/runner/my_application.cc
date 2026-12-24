@@ -1,6 +1,9 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#ifdef GDK_WINDOWING_X11
+#include <gdk/gdkx.h>
+#endif
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -14,6 +17,24 @@ G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
+}
+
+// Chooses how the engine draws. On X11 the engine's OpenGL context was refused by every virtual
+// X server tried (GLX BadAccess: at the first window under Xvfb), and Moneypenny's own window is a
+// second one, so there the engine draws with its software renderer, in Skia (Impeller has none),
+// unless the person set FLUTTER_LINUX_RENDERER themselves (`opengl` keeps OpenGL). On Wayland the
+// engine keeps OpenGL. A release build reads no engine switch from the environment, so Impeller
+// is turned off here.
+static void choose_renderer(FlDartProject* project) {
+#ifdef GDK_WINDOWING_X11
+  if (g_getenv("FLUTTER_LINUX_RENDERER") == nullptr &&
+      GDK_IS_X11_DISPLAY(gdk_display_get_default())) {
+    g_setenv("FLUTTER_LINUX_RENDERER", "software", FALSE);
+  }
+#endif
+  if (g_strcmp0(g_getenv("FLUTTER_LINUX_RENDERER"), "software") == 0) {
+    fl_dart_project_set_enable_impeller(project, FALSE);
+  }
 }
 
 // Implements GApplication::activate.
@@ -38,6 +59,7 @@ static void my_application_activate(GApplication* application) {
   g_autoptr(FlDartProject) project = fl_dart_project_new();
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
+  choose_renderer(project);
 
   FlView* view = fl_view_new(project);
   GdkRGBA background_color;
