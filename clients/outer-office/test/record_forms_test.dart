@@ -528,13 +528,24 @@ void main() {
     test(
       'a null that is a key not given stays null, shown with the default',
       () {
-        final model = _model('assistant', {
-          'desk': {'live': null},
-        });
-        addTearDown(model.dispose);
-        expect(model.value(), {
-          'desk': {'live': null},
-        }, reason: 'nothing is written that was not touched');
+        // The second is an optional bound: the null is the option's, not the bound's.
+        for (final (kind, value) in [
+          (
+            'assistant',
+            {
+              'limits': {'turn_cost_micro_usd': null},
+            },
+          ),
+          ('station', {'partial_line_bytes': null}),
+        ]) {
+          final model = _model(kind, value);
+          addTearDown(model.dispose);
+          expect(
+            model.value(),
+            value,
+            reason: 'nothing is written that was not touched',
+          );
+        }
       },
     );
 
