@@ -11617,8 +11617,8 @@
               "minimum": 0,
               "maximum": 4294967295,
               "title": "Failed starts before a Report",
-              "description": "Failed starts of one Mission in a row, each for the same reason, after which the Operation's charge and a person are told in a Report that names the reason and what to do. The tries go on, and the Report closes when the Mission starts. `0` files none.",
-              "default": 5
+              "description": "Failed starts of one Mission in a row, each for the same reason, after which the Operation's charge and a person are told in a Report that names the reason and what to do: eight take about ten minutes at the default waits. The tries go on, and the Report closes when the Mission starts. A Mission that waits for a place or an account is not counted. `0` files none.",
+              "default": 8
             },
             "check_in": {
               "type": "number",
@@ -11813,7 +11813,7 @@
             "interval": 0.5,
             "retry_backoff": 5.0,
             "retry_backoff_max": 600.0,
-            "start_report_after": 5,
+            "start_report_after": 8,
             "check_in": 15.0,
             "lease": 180.0,
             "intake_runs": 3,
@@ -20208,6 +20208,28 @@
                   "description": "The longest a Station may be marked stopped on purpose. A call for more is refused naming this limit: the mark hides a Station's silence, so its length is bounded.",
                   "default": 7200.0
                 },
+                "stop_keeps_work": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "format": "seconds"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "seconds",
+                  "title": "A stopped Station keeps its Missions for",
+                  "description": "Seconds after its lease lapsed that a Mission stays with a Station stopped on purpose. Past them another Station that could do the work takes it over, as when a Station is lost; a Mission no other Station could take stays until the mark ends. `none` keeps every Mission for as long as the mark lasts.",
+                  "default": 900.0
+                },
                 "stop_text_bytes": {
                   "anyOf": [
                     {
@@ -20285,6 +20307,7 @@
                 "gone_dark_after": 180.0,
                 "stop_usual": 900.0,
                 "stop_longest": 7200.0,
+                "stop_keeps_work": 900.0,
                 "stop_text_bytes": 512,
                 "verifying_gone_after": 21600.0,
                 "verifying_report_after": 86400.0
@@ -20848,6 +20871,7 @@
               "gone_dark_after": 180.0,
               "stop_usual": 900.0,
               "stop_longest": 7200.0,
+              "stop_keeps_work": 900.0,
               "stop_text_bytes": 512,
               "verifying_gone_after": 21600.0,
               "verifying_report_after": 86400.0
