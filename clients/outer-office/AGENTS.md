@@ -46,6 +46,10 @@ native windows build their app with `boardThemedApp`.
   `test/record_forms_test.dart` checks; what is about the roster is in `lib/roster/`. No field,
   title, default, choice or bound is written in Dart: the app shows what the route sends. A record
   type's change regenerates `assets/record_forms.json` (see `README.md`).
+  A provider's settings are parts of the record's form: `lib/roster/provider_parts.dart` answers guatiao's `partFor` for
+  `settings-of:`, `flat-settings-of:` and `account-kind:` (`null` only when no provider is chosen; a chosen one not yet
+  reported is Pending or Unknown; flat parts are always `beside`; held paths only for the provider the record is stored
+  with), and `choicesFor(slot)` asks per field. Nothing of that is kept per kind of record outside these files.
 - `[oo]` is generated from its Rust declaration and the settings form uses the same schema.
   The deployment's public file supplies defaults. Both desktop and web read and save the
   person's record through `/v1/user/oo-preferences`. Conditional saves preserve choices
