@@ -1126,6 +1126,12 @@ and keeps each provider's digest.
   `config:unex`). `GET /v1/user/providers` answers every provider the person may read, once each,
   with the hosts that have it and the IDs whose schema is not the same on every host; `?kind=` limits
   it to one Guatiao kind (`ai6_agent_handler`, `host_exec`, `ai6_safehouse`, ...).
+- A field that offers one word (`none`, "No limit") beside another choice carries `x-null-reads-as`
+  in the schema: the word where a stored `null` is that word, or `default` where a `null` is the
+  same as leaving the key out, so the field shows it unset. `ai6::directorates::m::records`
+  writes it by reading each record type with a `null`, the word and no key, and a test over every
+  record type says each such field is answered. A form shows "No limit" for a `null` only where
+  the schema says so, and saves a `null` it did not change as it was.
 - Outer Office draws a field whose schema `format` is `provider:<kind>` as a choice of the providers
   reported for that kind (open to typing only while no host reports any). The field beside it whose
   format is `settings-of:<field>` is drawn from the chosen provider's own schema and form, and
