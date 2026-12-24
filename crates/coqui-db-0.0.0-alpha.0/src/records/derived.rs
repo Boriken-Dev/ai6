@@ -9,9 +9,8 @@
 //! table (FTS5, R*Tree) beside the table, its rows named by the key when that is one whole
 //! number and otherwise by a mapping table of the key, kept in step by three triggers.
 
-use alloc::collections::BTreeSet;
-
 use super::filter::named_columns;
+use super::held::{Names, Spelled};
 use super::render::{key_columns, quote, written};
 use super::sql::{Catalog, OBJECTS, columns, made_name, names, owner_of, part_type};
 use super::table::{Declared, Def, TextSearch, sql_columns};
@@ -20,7 +19,7 @@ use crate::error::{Error, ErrorKind, Result};
 #[cfg(feature = "testing")]
 use crate::lex::{Brackets, Skipped, skip};
 use crate::transaction::Transaction;
-use crate::value::Value;
+use crate::value::{Row, Value};
 
 /// The alias of a mapping table inside a statement: a table's name never starts so.
 const MAPPED: &str = "coqui_db_m";
@@ -235,6 +234,19 @@ fn shape(def: &Def, declared: &Declared, name: &str) -> Option<Shape> {
             })
         }
         Declared::Hash(_) => None,
+    }
+}
+
+/// The statements that make `declared` of `def`, on `dialect`.
+pub(super) fn statements(def: &Def, declared: &Declared, dialect: Dialect) -> Vec<String> {
+    match dialect {
+        Dialect::Postgres => vec![postgres_create(
+            def,
+            declared,
+            &index_name(def, declared),
+            &quote(&def.name),
+        )],
+        _ => sqlite_create(def, declared),
     }
 }
 
@@ -456,32 +468,21 @@ pub(crate) fn sqlite_indexed(trigger: &str, name: &str) -> Option<Vec<String>> {
 }
 
 /// The names of SQLite's triggers on `table`, as written.
-fn sqlite_triggers(tx: &mut Transaction<'_>, table: Option<&str>) -> Result<Vec<String>> {
-    let rows = match table {
-        Some(table) => tx.query(
-            "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = $1 \
-             COLLATE NOCASE",
-            &[Value::from(table)],
-        )?,
-        None => tx.query("SELECT name FROM sqlite_master WHERE type = 'trigger'", &[])?,
-    };
-    rows.iter().map(|row| row.text(0)).collect()
+fn sqlite_triggers(tx: &mut Transaction<'_>, table: &str) -> Result<Vec<String>> {
+    tx.query(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = $1 COLLATE NOCASE",
+        &[Value::from(table)],
+    )?
+    .iter()
+    .map(|row| row.text(0))
+    .collect()
 }
 
-/// What the database lacks of `declared` of `def`: nothing when it is all there.
-fn missing(
-    tx: &mut Transaction<'_>,
-    def: &Def,
-    declared: &Declared,
-    held: &Held,
-) -> Result<Vec<String>> {
-    let mut lacking = Vec::new();
-    let mut need = |name: String, set: &BTreeSet<String>| {
-        if !set.contains(&name.to_ascii_lowercase()) {
-            lacking.push(name);
-        }
-    };
-    match (tx.dialect(), virtual_name(def, declared)) {
+/// Whether the database lacks any part of `declared` of `def`.
+fn is_missing(def: &Def, declared: &Declared, dialect: Dialect, held: &Names) -> bool {
+    let mut lacking = false;
+    let mut need = |name: String, names: &Spelled| lacking |= !names.has(&name);
+    match (dialect, virtual_name(def, declared)) {
         (Dialect::Sqlite, Some(name)) => {
             for trigger in triggers_of(&name) {
                 need(trigger, &held.triggers);
@@ -493,68 +494,32 @@ fn missing(
         }
         _ => need(index_name(def, declared), &held.indexes),
     }
-    Ok(lacking)
+    lacking
 }
 
-/// The names a database holds, in lower case.
-struct Held {
-    tables: BTreeSet<String>,
-    indexes: BTreeSet<String>,
-    triggers: BTreeSet<String>,
-}
-
-impl Held {
-    fn read(tx: &mut Transaction<'_>) -> Result<Self> {
-        let triggers = if tx.dialect() == Dialect::Sqlite {
-            sqlite_triggers(tx, None)?
-                .iter()
-                .map(|name| name.to_ascii_lowercase())
-                .collect()
-        } else {
-            BTreeSet::new()
-        };
-        Ok(Self {
-            tables: names(tx, &Catalog::Tables)?,
-            indexes: names(tx, &Catalog::Indexes)?,
-            triggers,
-        })
-    }
-}
-
-/// Each declared index of `def` the database lacks, as an open names it.
-pub(crate) fn lacking(tx: &mut Transaction<'_>, def: &Def) -> Result<Vec<String>> {
-    let held = Held::read(tx)?;
-    let mut found = Vec::new();
-    for declared in &def.declared {
-        if !missing(tx, def, declared, &held)?.is_empty() {
-            found.push(format!("{} of table {}", declared.what(), def.name));
-        }
-    }
-    Ok(found)
+/// Each declared index of `def` that `held` lacks, as an open names it.
+pub(crate) fn lacking(def: &Def, dialect: Dialect, held: &Names) -> Vec<String> {
+    def.declared
+        .iter()
+        .filter(|declared| is_missing(def, declared, dialect, held))
+        .map(|declared| format!("{} of table {}", declared.what(), def.name))
+        .collect()
 }
 
 /// Makes `declared` of `def` from the rows there, unless the database holds it. Whatever of
 /// it is there but not whole (a virtual table whose triggers were dropped) is made again.
 fn make(tx: &mut Transaction<'_>, def: &Def, declared: &Declared) -> Result<()> {
-    let held = Held::read(tx)?;
-    if missing(tx, def, declared, &held)?.is_empty() {
+    let held = Names::read(tx)?;
+    if !is_missing(def, declared, tx.dialect(), &held) {
         return Ok(());
     }
-    match tx.dialect() {
-        Dialect::Postgres => tx.batch(&postgres_create(
-            def,
-            declared,
-            &index_name(def, declared),
-            &quote(&def.name),
-        )),
-        _ => {
-            drop_parts(tx, def, declared)?;
-            for statement in sqlite_create(def, declared) {
-                tx.batch(&statement)?;
-            }
-            Ok(())
-        }
+    if tx.dialect() == Dialect::Sqlite {
+        drop_parts(tx, def, declared)?;
     }
+    for statement in statements(def, declared, tx.dialect()) {
+        tx.batch(&statement)?;
+    }
+    Ok(())
 }
 
 /// Drops SQLite's virtual table, mapping table and triggers of `declared`, where present.
@@ -848,7 +813,7 @@ pub(crate) fn drop_of(tx: &mut Transaction<'_>, table: &str) -> Result<()> {
         return Ok(());
     }
     let mut found: Vec<String> = Vec::new();
-    for trigger in sqlite_triggers(tx, Some(table))? {
+    for trigger in sqlite_triggers(tx, table)? {
         let lower = trigger.to_ascii_lowercase();
         if (lower.starts_with("coqui_db_text_") || lower.starts_with("coqui_db_bounds_"))
             && lower.len() > 2
@@ -881,49 +846,67 @@ pub(crate) fn index_names(def: &Def) -> Vec<String> {
         .collect()
 }
 
-/// Refuses, before anything is made, a SQLite library that cannot keep what the tables
-/// declare: FTS5 and a delete from a contentless FTS5 table (3.43) for a text index, the R*Tree
-/// for a bounds index.
+/// What a query of SQLite selects to learn what [`Library`] holds.
+pub(super) const LIBRARY: &str = "sqlite_compileoption_used('ENABLE_FTS5'), \
+     sqlite_compileoption_used('ENABLE_RTREE'), sqlite_version()";
+
+/// What the SQLite library of this process can keep.
+pub(super) struct Library {
+    fts5: bool,
+    rtree: bool,
+    version: String,
+}
+
+impl Library {
+    /// What [`LIBRARY`] answered, from the column `at` of `row` on.
+    pub(super) fn read(row: &Row, at: usize) -> Result<Self> {
+        Ok(Self {
+            fts5: row.int(at)? != 0,
+            rtree: row.int(at + 1)? != 0,
+            version: row.text(at + 2)?,
+        })
+    }
+
+    /// What it lacks of what `defs` declare: FTS5 and a delete from a contentless FTS5 table
+    /// (3.43) for a text index, the R*Tree for a bounds index.
+    pub(super) fn lacks(&self, defs: &[Def]) -> Vec<String> {
+        let text = defs
+            .iter()
+            .flat_map(|def| &def.declared)
+            .any(|declared| matches!(declared, Declared::Text { .. }));
+        let bounds = defs.iter().any(|def| def.bounds().is_some());
+        let mut parts = self
+            .version
+            .split('.')
+            .map(|part| part.parse::<i64>().unwrap_or(0));
+        let held = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
+        let mut lacking = Vec::new();
+        if text && !self.fts5 {
+            lacking.push("FTS5, which a text index needs".to_owned());
+        }
+        if text && held < SQLITE_LEAST {
+            lacking.push(format!(
+                "version {}.{} or later, which a text index needs (this is {})",
+                SQLITE_LEAST.0, SQLITE_LEAST.1, self.version
+            ));
+        }
+        if bounds && !self.rtree {
+            lacking.push("the R*Tree, which a bounds index needs".to_owned());
+        }
+        lacking
+    }
+}
+
+/// Refuses, before anything is made, a SQLite library that cannot keep what the tables declare.
 pub(crate) fn refuse_unsupported(tx: &mut Transaction<'_>, defs: &[Def]) -> Result<()> {
     if tx.dialect() != Dialect::Sqlite {
         return Ok(());
     }
-    let text = defs
-        .iter()
-        .flat_map(|def| &def.declared)
-        .any(|declared| matches!(declared, Declared::Text { .. }));
-    let bounds = defs.iter().any(|def| def.bounds().is_some());
-    if !text && !bounds {
-        return Ok(());
-    }
-    let options: Vec<String> = tx
-        .query("SELECT compile_options FROM pragma_compile_options", &[])?
-        .iter()
-        .map(|row| row.text(0))
-        .collect::<Result<_>>()?;
-    let has = |option: &str| options.iter().any(|held| held == option);
-    let version = tx
-        .query_opt("SELECT sqlite_version()", &[])?
-        .map(|row| row.text(0))
-        .transpose()?
-        .unwrap_or_default();
-    let mut parts = version
-        .split('.')
-        .map(|part| part.parse::<i64>().unwrap_or(0));
-    let held = (parts.next().unwrap_or(0), parts.next().unwrap_or(0));
-    let mut lacking = Vec::new();
-    if text && !has("ENABLE_FTS5") {
-        lacking.push("FTS5, which a text index needs".to_owned());
-    }
-    if text && held < SQLITE_LEAST {
-        lacking.push(format!(
-            "version {}.{} or later, which a text index needs (this is {version})",
-            SQLITE_LEAST.0, SQLITE_LEAST.1
-        ));
-    }
-    if bounds && !has("ENABLE_RTREE") {
-        lacking.push("the R*Tree, which a bounds index needs".to_owned());
-    }
+    let rows = tx.query_once(&format!("SELECT {LIBRARY}"), &[])?;
+    let row = rows
+        .first()
+        .ok_or_else(|| Error::invalid_data("SQLite did not say what it is"))?;
+    let lacking = Library::read(row, 0)?.lacks(defs);
     if lacking.is_empty() {
         return Ok(());
     }

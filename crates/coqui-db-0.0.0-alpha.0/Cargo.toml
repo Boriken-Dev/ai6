@@ -1,4 +1,4 @@
-# coqui-db/. at 02411b6c9e1703e88754a167b837a1d1d86bd2b3, with what it inherits written out.
+# coqui-db/. at 34a15c94d5aff1b50e4bea4b355d7a7333da28fd, with what it inherits written out.
 [package]
 name = "coqui-db"
 version = "0.0.0-alpha.0"
@@ -88,3 +88,7 @@ rcgen = "0.14"
 version = "1"
 default-features = false
 features = ["macros", "rt", "rt-multi-thread", "time"]
+[dev-dependencies.tracing]
+version = "0.1"
+default-features = false
+features = ["std"]

@@ -28,8 +28,9 @@ cargo add coqui-db --features sqlite,postgres
   and `Database::read_lone` sends one statement with no transaction around it. A transaction is
   never retried for the caller.
 - **Schemas.** A `Schema` holds the tables, indexes and views for each dialect. Opening makes what is
-  missing under an advisory lock, so two openers at once make it once, and runs nothing when nothing
-  is missing, so a role without the right to create opens a finished database.
+  missing under an advisory lock, so two openers at once make it once. A database that has everything
+  is asked one question and no lock is taken, so a role without the right to create opens it, and an
+  open waits for nobody.
 - **Values.** `Value` is `Null`, `Int`, `Real`, `Text` or `Bytes`. PostgreSQL binds a parameter it
   infers as `BOOL`, `INT2`, `INT4`, `INT8`, `FLOAT8`, `TEXT`, `VARCHAR` or `BYTEA`; one it infers as
   `box`, `jsonb`, `timestamptz` or `float4` fails at bind time, so cast in the SQL (`$1::text::jsonb`,
@@ -68,6 +69,9 @@ cargo add coqui-db --features sqlite,postgres
   step that cannot convert a row refuses the upgrade, naming the table and the field, and keeps
   every row. Several named schemas share one database, each with its own version, and
   `existing` adopts the tables of a database made without the store, so its steps can convert them.
+  An open that made or checked a schema whole keeps a digest of it beside its version, and the next
+  open of the same declarations reads the two in one statement and ends there, with no lock; what was
+  changed by hand since is found by `Store::check`, which looks at every table and writes nothing.
   A store attaches further schemas
   and writes their tables and its own in one transaction, beside SQL of its own (`RecordTx::sql`);
   `retire` drops a schema's tables on purpose, refusing any that hold rows unless told.
