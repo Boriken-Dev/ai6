@@ -257,6 +257,13 @@ class _AssistantPanelState extends State<AssistantPanel> {
   late FocusNode _composer;
   FocusNode? _ownComposer;
 
+  /// What the panel is drawn in, right under its [FilePasteArea], whose own node is its parent.
+  final _chat = FocusNode(
+    debugLabel: 'chat',
+    canRequestFocus: false,
+    skipTraversal: true,
+  );
+
   /// Reads the links again while the agent is gone, so the composer comes back with it.
   Timer? _lostPoll;
 
@@ -306,6 +313,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     // The panel of another window that took the composer over has its own handler on it by now.
     if (_composer.onKeyEvent == _composerKey) _composer.onKeyEvent = null;
     _ownComposer?.dispose();
+    _chat.dispose();
     widget.controller.removeListener(_showReveal);
     widget.controller.removeListener(_takeRefusedBack);
     _lostPoll?.cancel();
@@ -447,6 +455,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     if (isBrowserPaste(event, web: widget.inBrowser)) {
       return KeyEventResult.skipRemainingHandlers;
     }
+    if (_takenAsPictures(event)) return KeyEventResult.handled;
     if (_menuOpen ||
         event is! KeyDownEvent ||
         (event.logicalKey != LogicalKeyboardKey.enter &&
@@ -456,6 +465,15 @@ class _AssistantPanelState extends State<AssistantPanel> {
     }
     _send();
     return KeyEventResult.handled;
+  }
+
+  /// Whether the [FilePasteArea] takes the key [event] for the pictures of the clipboard. It is
+  /// asked first: the [Composer] between it and the field takes Ctrl+V for its text alone.
+  bool _takenAsPictures(KeyEvent event) {
+    final area = _chat.parent;
+    return widget.takesImages &&
+        area != null &&
+        area.onKeyEvent?.call(area, event) == KeyEventResult.handled;
   }
 
   /// [child] kept to [AssistantPanel.textWidth], centred, where one is set.
@@ -1094,7 +1112,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
         enabled: widget.takesImages,
         alsoWithText: true,
         onFiles: (files) => unawaited(_add(files)),
-        child: panel,
+        child: Focus(focusNode: _chat, child: panel),
       );
     },
   );

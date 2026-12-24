@@ -208,6 +208,69 @@ void main() {
   }
 
   testWidgets(
+    'on a desktop Ctrl+V asks for the pictures of the clipboard first, and '
+    'the field pastes when there are none',
+    (tester) async {
+      await showPanel(tester);
+      final area = Focus.of(
+        tester.element(
+          find
+              .descendant(
+                of: find.byType(FilePasteArea),
+                matching: find.byType(Focus),
+              )
+              .at(1),
+        ),
+        createDependency: false,
+        scopeOk: true,
+      );
+      final asked = <KeyEvent>[];
+      var pictures = true;
+      area.onKeyEvent = (_, event) {
+        if (event is! KeyDownEvent ||
+            event.logicalKey != LogicalKeyboardKey.keyV) {
+          return KeyEventResult.ignored;
+        }
+        asked.add(event);
+        return pictures ? KeyEventResult.handled : KeyEventResult.ignored;
+      };
+      final reads = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method != 'Clipboard.getData') return null;
+          reads.add(call.method);
+          return {'text': 'pasted'};
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      Future<void> paste() async {
+        reads.clear();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+      }
+
+      await paste();
+      expect(asked, isNotEmpty, reason: 'the area was asked');
+      expect(reads, isEmpty, reason: 'its pictures are not text for the field');
+      pictures = false;
+      await paste();
+      expect(reads, isNotEmpty);
+      expect(find.text('pasted'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'a chat that moves to another window keeps hearing the composer\'s keys',
     (tester) async {
       final channel = FakeChannel();
