@@ -292,3 +292,38 @@ pub(crate) async fn filed_mission(
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::internal())
 }
+
+/// The Mission `id` names (its UID or a handle it had) when no Run and no Station's queue shows
+/// it: a Mission a Station has claimed and not yet started, or one whose brief ended before any
+/// Run, as its filed brief says where it stands. `None` when the Registry has no such brief or
+/// `person` may not read its Operation.
+pub(crate) async fn named_filed_mission(
+    gateway: &Gateway,
+    person: Person,
+    id: &str,
+) -> Result<Option<BoardMission>, ApiError> {
+    let Some(registry) = gateway.registry.clone() else {
+        return Ok(None);
+    };
+    let named = crate::named_mission(gateway, id).await?;
+    let key = named.mission_id.clone();
+    let operation = tokio::task::spawn_blocking(move || {
+        registry
+            .filed_brief(&key)
+            .map(|filed| filed.and_then(|filed| filed.brief.operation))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
+    let Some(operation) = operation else {
+        return Ok(None);
+    };
+    Ok(
+        filed_mission(gateway, person, &operation, &named.mission_id)
+            .await?
+            .map(|mut mission| {
+                mission.handle = named.handle;
+                mission
+            }),
+    )
+}

@@ -3966,6 +3966,12 @@ async fn listed_missions(
         let uid = mission_key(gateway, mission).await?;
         runs.retain(|run| run.mission_id == uid);
         unstarted.retain(|pending| pending.mission_id == uid);
+        // A Mission that a Station claimed and has not started, or whose brief ended before
+        // any Run, is on neither list: its filed brief says where it stands.
+        if runs.is_empty() && unstarted.is_empty() && query.compartment.is_none() {
+            let person = resolve_user(gateway, bearer(headers)?).await?;
+            unstarted.extend(unstarted::named_filed_mission(gateway, person, mission).await?);
+        }
     }
     if let Some(operation) = &query.operation {
         let tree = if query.subtree {

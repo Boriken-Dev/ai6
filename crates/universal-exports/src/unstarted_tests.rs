@@ -248,3 +248,81 @@ async fn a_brief_that_failed_placement_is_readable_by_handle_with_its_reason() {
     .await;
     assert_eq!(hidden.status(), 404);
 }
+
+/// What `ai6ctl describe mission` reads: the list asked for one Mission by name. A Mission that a
+/// Station claimed and has not started has no Run and is on no Station's queue yet, and one whose
+/// brief ended before any Run has neither: both are answered from the filed brief, not as a
+/// Mission nobody may read.
+#[tokio::test]
+async fn a_mission_claimed_and_not_started_is_listed_by_name_from_its_filed_brief() {
+    let served = served().await;
+    let brief: Brief = serde_json::from_value(
+        json!({"title": "Claimed", "id": "claimed", "operation": "G", "agent": "007"}),
+    )
+    .unwrap();
+    served.registry.submit_brief(&brief).unwrap();
+    let lease = served
+        .registry
+        .claim_with_lease(
+            Some(&brief.key()),
+            "worker",
+            std::time::Duration::from_secs(60),
+            ai6::LeaseMeta::default(),
+        )
+        .unwrap()
+        .unwrap();
+    let handle = brief.shown_handle();
+    for name in [handle.as_str(), brief.key().as_str()] {
+        let listed = get(
+            &served.base,
+            &served.viewer,
+            &format!("/v1/missions?mission={name}"),
+        )
+        .await;
+        assert_eq!(listed.status(), 200, "{name}");
+        let listed: Value = listed.json().await.unwrap();
+        assert_eq!(listed.as_array().unwrap().len(), 1, "{name}: {listed}");
+        assert_eq!(listed[0]["mission_id"], brief.key(), "{name}");
+        assert_eq!(listed[0]["handle"], handle, "{name}");
+        assert_eq!(listed[0]["pending"]["state"], "working", "{listed}");
+    }
+    // Another Operation's reader is told nothing of it, and the filters still apply.
+    let none: Value = get(
+        &served.base,
+        &served.viewer,
+        &format!("/v1/missions?mission={handle}&operation=L"),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert!(none.as_array().unwrap().is_empty(), "{none}");
+
+    // One whose brief ended before any Run is listed with its reason.
+    let claimed = served.registry.read_claimed(lease.key()).unwrap().unwrap();
+    served
+        .registry
+        .finish(
+            &claimed,
+            &ai6::MissionOutcome::Failed(ai6::Ended {
+                reason: Some("no place for it".to_owned()),
+                placement: Some(true),
+                ..ai6::Ended::default()
+            }),
+            false,
+            None,
+            Some("worker"),
+        )
+        .unwrap();
+    let listed: Value = get(
+        &served.base,
+        &served.viewer,
+        &format!("/v1/missions?mission={handle}"),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(listed[0]["pending"]["state"], "failed", "{listed}");
+    assert_eq!(listed[0]["pending"]["reason"], "no place for it");
+}

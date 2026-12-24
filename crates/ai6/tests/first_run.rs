@@ -368,9 +368,7 @@ fn file_mission(host: &Host, token: &str, title: &str, prompt: &str) -> String {
             prompt,
         ],
     );
-    // The handle (`demo-1`) is what a person types; the UID in brackets is read back too, but
-    // the gateway answers "not among the Missions you may read" for it once a Station has the
-    // Mission, so the walk asks by handle.
+    // The handle (`demo-1`) is what a person types; the UID in brackets names the Mission as well.
     let mission = filed
         .split_whitespace()
         .next()
