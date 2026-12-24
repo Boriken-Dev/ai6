@@ -47,6 +47,10 @@ use coqui_acp_provider::{AgentEvent, AgentSession};
 /// Registry treats the Run or brief like one whose Station stopped renewing it.
 const LAPSE: Duration = Duration::from_nanos(1);
 
+/// How far past now a lease this Station gave up may expire and still be the lapsed one it made;
+/// beyond it, another Station's or a concurrent renewal moved it on.
+const MOVED_ON: f64 = 1.0;
+
 /// What the Headquarters does with an expired brief lease of another Station.
 pub(super) enum Extraction {
     /// Nothing ran for the brief, or its last Run already ended: queue it again.
@@ -875,7 +879,13 @@ fn hand_back(state: &DaemonState, mission_id: &str) -> MissionState {
             // Another Headquarters recovered it once it lapsed.
             return handed;
         };
-        if let Err(error) = state.intake.renew(lease.key(), station, LAPSE) {
+        // The lease is made to lapse once. A Registry whose clock counts milliseconds (SQLite)
+        // has not yet moved past a lease that lapsed a microsecond ago, so renewing it again at
+        // every try would keep it from ever lapsing: only a renewal that moved it on (a concurrent
+        // one) is made to lapse again.
+        if lease.expires() > unix_now() + MOVED_ON
+            && let Err(error) = state.intake.renew(lease.key(), station, LAPSE)
+        {
             tracing::warn!(%error, "Mission {mission_id:?} brief not handed back yet");
         }
         // Read back: recovering compares the lease as stored.

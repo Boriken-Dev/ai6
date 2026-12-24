@@ -917,3 +917,54 @@ async fn a_station_back_from_a_stop_renews_its_leases_before_its_check_in_ends_t
     assert!(expires(&state) > unix_now() + 100.0);
     state.stopping.store(true, Ordering::Release);
 }
+
+/// A Mission whose harness is lost while its Station lives has its brief queued again on the
+/// Registry `location` names, whose clock counts milliseconds: the lease this Station lets lapse
+/// is one the Registry has moved past by the next try.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+async fn a_lost_run_is_queued_again_on(location: &str) {
+    use crate::directorates::registry::sql::SqlRegistry;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut state = empty_book(root.path(), AGENTS);
+    state.intake = Arc::new(SqlRegistry::open(location).unwrap());
+    // This Registry has not heard of the Station yet; a brief is placed on one it has.
+    super::publish_station_check_in(&state);
+    let mut brief = pinned_brief(&format!("lease-lost-{}", std::process::id()), &[]);
+    brief.role = Some("writer".to_owned());
+    state.intake.submit_brief(&brief).unwrap();
+    schedule_intake_once(&state);
+    schedule_queued_once(&state).await;
+    let mission_id = brief.key();
+    wait_for_verifying(&state, &mission_id).await;
+
+    recovery::give_up(&state, &mission_id, None, "its harness was killed");
+
+    let queued = state.intake.list_new().unwrap();
+    assert!(
+        queued.iter().any(|queued| queued.key() == mission_id),
+        "the brief was not queued again: {:?}",
+        state.intake.filed_brief(&mission_id)
+    );
+    state
+        .stopping
+        .store(true, std::sync::atomic::Ordering::Release);
+}
+
+#[tokio::test]
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+async fn a_lost_run_is_queued_again_on_a_sql_registry() {
+    #[cfg(feature = "sqlite")]
+    {
+        let store = crate::directorates::registry::suite::SqliteStore::new();
+        a_lost_run_is_queued_again_on(&store.location()).await;
+    }
+    #[cfg(feature = "postgres")]
+    match crate::directorates::registry::suite::PostgresStore::new() {
+        Some(store) => a_lost_run_is_queued_again_on(&store.location()).await,
+        None => eprintln!(
+            "skipped the PostgreSQL run: {} is not set",
+            crate::directorates::registry::suite::POSTGRES_URL_ENV
+        ),
+    }
+}
