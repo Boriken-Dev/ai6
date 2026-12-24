@@ -387,7 +387,6 @@ fn stopped_run(host: &Host, file: &str) -> u32 {
 }
 
 #[test]
-#[ignore = "step 3 fails here: a Mission filed the second after `set operation` is failed for good with no registered Operation, because the Station's roster has not read the new Operation yet (finding firstrun-mission-filed-just-after-set-operation-fails-for-good); steps 4-6 have not run; run with --ignored"]
 fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_killed_station() {
     let host = Host::new();
     // The only setting: where the gateway listens (a test cannot take the default port) and that
@@ -457,6 +456,18 @@ fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_kille
     until(&host, "the first Mission to be verified", || {
         settled(&host, &token, &first)
     });
+    // Its work is where the Operation says: a branch of the repository it was registered for.
+    let work = Command::new("git")
+        .arg("-C")
+        .arg(&host.repository)
+        .args(["log", "--all", "--name-only", "--format="])
+        .output()
+        .unwrap();
+    let work = String::from_utf8_lossy(&work.stdout).into_owned();
+    assert!(
+        work.lines().any(|file| file == "first.txt"),
+        "the repository holds no first.txt on any branch: {work:?}"
+    );
 
     // 4. A second Mission: its Run is killed in the middle and it recovers by itself.
     let second = file_mission(
@@ -492,7 +503,18 @@ fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_kille
         let operation = ctl_ok(&host, &token, &["describe", "mission", mission]);
         assert!(!operation.contains("BLOCKED"), "{mission}: {operation}");
     }
-    let reports = ctl_ok(&host, &token, &["reports", "list", "--operation", "demo"]);
+    let reports = ctl_ok(
+        &host,
+        &token,
+        &[
+            "reports",
+            "list",
+            "--scope",
+            "operation:demo",
+            "--state",
+            "open",
+        ],
+    );
     assert!(!reports.contains("open"), "a Report is open: {reports}");
     let held = ctl_ok(
         &host,
