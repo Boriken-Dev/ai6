@@ -845,11 +845,10 @@ fn a_station_picks_its_certificate_up_and_reports_when_it_has_none() {
     assert!(!vault.sealing_facts(NOW).station_not_certified);
 }
 
-/// A Station that pins no root has not set sealed secrets up: it is told so once, in words, and is
-/// not also judged for lacking a certificate that nothing could vouch for. One that pins a root is
-/// judged as before.
+/// A Station that pins no root has not set sealed secrets up: the log says so in words, and the
+/// facts still say it to the profile, which may ask for a pinned root.
 #[test]
-fn a_station_with_no_root_has_not_set_sealing_up_and_is_not_judged_for_it() {
+fn a_station_with_no_root_says_in_words_that_sealing_is_not_set_up_and_its_facts_stay() {
     let dir = tempfile::tempdir().unwrap();
     let registry = registry(dir.path());
     let key = Arc::new(SealingKey::generate());
@@ -861,7 +860,7 @@ fn a_station_with_no_root_has_not_set_sealing_up_and_is_not_judged_for_it() {
         .build();
     let facts = unset.sealing_facts(NOW);
     assert!(
-        !facts.pins_no_root && !facts.station_not_certified,
+        facts.pins_no_root && facts.station_not_certified,
         "{facts:?}"
     );
     let words = unset.unset_words().expect("it says so");

@@ -1312,7 +1312,11 @@ where
     for notice in &initial_dropped {
         tracing::info!("ai6: {}", notice.line());
     }
-    settings_report::log_finding_changes(&Default::default(), &initial_findings);
+    settings_report::log_finding_changes(
+        &Default::default(),
+        &initial_findings,
+        settings_report::sealing_is_unset(&config.station),
+    );
     for finding in initial_findings
         .found
         .iter()

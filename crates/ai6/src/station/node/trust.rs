@@ -925,7 +925,8 @@ impl Trust {
     ///
     /// The Registry cannot be read.
     pub fn refresh(&self) -> io::Result<()> {
-        if !self.source.holds_registry() {
+        // One that kept a snapshot had a Registry once: that it has none now is told each time.
+        if !self.source.holds_registry() && self.current().is_none() {
             return Ok(());
         }
         let now = (self.clock)();

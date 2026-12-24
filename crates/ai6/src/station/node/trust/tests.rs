@@ -207,6 +207,16 @@ fn a_node_with_no_registry_reads_again_without_an_error_for_the_log_to_repeat() 
     assert!(!trust.holds_registry());
     trust.refresh().expect("nothing to read is not a failure");
     assert!(trust.current().is_none());
+
+    // One that had a Registry and lost it goes on saying so.
+    let (world, state) = (World::new(), tempfile::tempdir().unwrap());
+    world
+        .trust_of(state.path(), world.source())
+        .refresh()
+        .unwrap();
+    let lost = Trust::new(TrustConfig::new(state.path(), "", Arc::new(Nothing)));
+    assert!(lost.current().is_some());
+    assert!(lost.refresh().is_err());
 }
 
 fn grant_to(id: &str, subject: NodeSubject) -> NodeGrant {

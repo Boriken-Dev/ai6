@@ -327,7 +327,7 @@ pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError> {
             .cache_life(Some(config.limits.cache_life.0.as_secs_f64()))
             .strangers_kept(config.limits.strangers_kept as usize),
     );
-    if !trust.holds_registry() {
+    if !trust.holds_registry() && trust.current().is_none() {
         tracing::info!(
             "this node has no Registry to read grants from, so it answers by the grants made on \
              this host alone (`ai6 theater grant`). Nothing is wrong; name the Station and give it \

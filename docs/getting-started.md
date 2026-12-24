@@ -215,13 +215,12 @@ no harness process of a Run that ended.
   that holds files of yours stays the provider. A provider that takes no changes (a directory of
   files) is left alone, and the Station says it seeded nothing: give `[provider] location` a
   `sqlite:` file, as above, to have the records written.
-- A start with no configuration says what it has not set up once, in plain words, and does not
-  repeat it as findings: the gateway says once that secrets are not set up (a request for a
-  secret value is refused until `AI6_EXPORTS_SECRET_TRUST` and `AI6_EXPORTS_SECRET_REQUESTER` name
-  who may ask), the Station says once that it pins no root certificate (`ai6 secret-trust pin`)
-  and then is not judged for lacking one or a certificate of its own, and a node with no Registry
-  says once that it answers by the grants made on its host (`ai6 theater grant`) and reads
-  nothing again. Pin a root, or name a Registry, and each line comes back where it applies.
+- A start with no configuration says what it has not set up once in the log, in plain words: the
+  gateway that secrets are not set up (a request for a secret value is refused until
+  `AI6_EXPORTS_SECRET_TRUST` and `AI6_EXPORTS_SECRET_REQUESTER` name who may ask), the Station that
+  it pins no root certificate (`ai6 secret-trust pin`; its policy findings and its status go on
+  showing it), and a node with no Registry that it answers by the grants made on its host
+  (`ai6 theater grant`). Pin a root, or name a Registry, and each line comes back where it applies.
 - Nothing here asks a person to approve, decide or release anything. The stricter choices, where a
   person is asked, are [profiles](profiles.md) you pick.
 - A Mission that cannot start, for the same reason several times in a row (no harness on the

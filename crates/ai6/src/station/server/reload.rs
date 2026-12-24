@@ -172,9 +172,10 @@ impl LiveConfig {
     pub(super) fn update_settings_status(
         &self,
         current: BTreeSet<crate::station::settings_status::SettingsNotice>,
+        sealing_unset: bool,
     ) {
         let mut live = self.lock();
-        super::settings_report::log_changes(&live.settings_status, &current);
+        super::settings_report::log_changes(&live.settings_status, &current, sealing_unset);
         live.settings_status = current;
     }
 
@@ -766,6 +767,7 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                     super::settings_report::log_finding_changes(
                         &live.policy_findings,
                         &evaluation.findings,
+                        super::settings_report::sealing_is_unset(&state.station),
                     );
                     live.system_policies = candidate_system;
                     live.refused_system = None;
@@ -817,6 +819,7 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             super::settings_report::log_finding_changes(
                 &live.policy_findings,
                 &evaluation.findings,
+                super::settings_report::sealing_is_unset(&state.station),
             );
             live.system_policies = candidate_system;
             live.refused_system = None;

@@ -25,6 +25,7 @@ mod stations;
 #[cfg(feature = "station-tls")]
 pub(crate) use ownership::match_dir_owner;
 use ownership::sealing_file_error;
+pub(crate) use stations::UNSET_FACTS;
 
 pub use envelope::{
     OpenedValue, Scope, ScopeKeyInfo, ValueDigest, ValueInfo, list_scopes, list_values,
