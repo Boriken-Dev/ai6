@@ -137,7 +137,7 @@ own accounts, and a password the host does not accept is refused as wrong (401).
 
 ## Not covered here
 
-These steps are not on this page because no passing test of AI6 runs them yet (`crates/ai6/tests/first_run.rs` walks them from an empty home with a stand-in harness and is ignored until it has been shown to pass to its end, see its `ignore` reason):
+These steps are not on this page because no passing test of AI6 runs them yet (`crates/ai6/tests/first_run.rs` walks them from an empty home with a stand-in harness and is ignored until it passes to its end, see its `ignore` reason; run by hand against a package, a first Mission written by the stand-in harness has been confirmed by its Operation's charge with no one asked, but a Mission filed straight after the Operation is registered can fail for good, and the killed Run and killed Station steps have not run):
 
 - Signing in to the gateway as the machine's own account, and so `ai6ctl login` against it.
 - Registering an Operation and filing a first Mission with `ai6ctl missions create`
