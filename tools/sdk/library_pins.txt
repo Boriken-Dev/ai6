@@ -9,3 +9,6 @@
 # the Dart package gained validate and a strict wire reader: additions, no byte of a value on the
 # wire is written differently.
 Boriken-Dev/guatiao a186ddb31c7eece662c076e12700b11ca738dd13 2e2de028905cf9d5d272761a632d1281363987d0
+# coqui-acp: the Registry counts the Runs on an account with coqui-acp-seats, which came between the
+# two. No file of the repository's other crates or of its Dart packages differs.
+Boriken-Dev/coqui-acp 0aff57a9ae2f3663fd0d830245632296e5bcedd5 01bd1218df06b480607951bd9bc43c7aaaa847f7

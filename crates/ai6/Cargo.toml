@@ -35,9 +35,9 @@ http = ["tls-roots", "dep:ureq", "ai6-api/source-http"]
 cables-mcp = ["daemon", "dep:rmcp", "dep:schemars", "dep:coqui-acp-secrets", "coqui-acp/secret"]
 station-tls = ["dep:coqui-peer-tls", "dep:rustls", "dep:base64"]
 # A Registry and roster kept in a SQLite database file.
-sqlite = ["coqui-db/sqlite"]
+sqlite = ["coqui-db/sqlite", "dep:coqui-acp-seats", "coqui-acp-seats/sqlite"]
 # A Registry and roster kept in PostgreSQL, shared by every Station of an HA deployment.
-postgres = ["coqui-db/postgres"]
+postgres = ["coqui-db/postgres", "dep:coqui-acp-seats", "coqui-acp-seats/postgres"]
 cli = ["daemon", "publisher", "cables-mcp", "station-tls", "sqlite", "postgres", "dep:clap", "tokio/signal", "dep:coqui-acp-bridge", "dep:cabuya", "dep:agentic-peer", "dep:coqui-transport", "dep:coqui-transport-web", "dep:coqui-peer-webcrypto", "dep:tracing-subscriber"]
 
 [[bin]]
@@ -172,6 +172,8 @@ coqui-peer-tls = { workspace = true, optional = true, features = ["pin"] }
 coqui-builder.workspace = true
 # The SQL Registry and roster's database layer; `sqlite` and `postgres` turn its drivers on.
 coqui-db = { workspace = true, features = ["records"] }
+# The Runs on each pool account, as seats in the SQL Registry.
+coqui-acp-seats = { workspace = true, optional = true }
 crypto_box = { workspace = true, optional = true }
 time = { workspace = true, features = ["formatting"] }
 rustls = { workspace = true, optional = true }
@@ -219,6 +221,8 @@ rustix = { version = "1.1.5", features = ["process", "termios"] }
 [dev-dependencies]
 agentic-host = { workspace = true, features = ["contract", "testing"] }
 coqui-acp-env = { workspace = true, features = ["testing"] }
+# Ages a seat in the database, so a test sees a claim lapse without waiting for it.
+coqui-acp-seats = { workspace = true, features = ["testing"] }
 # The loopback LiteLLM proxy and Open WebUI server the sign-in tests run against.
 coqui-acp-litellm = { workspace = true, features = ["standin"] }
 coqui-acp-openwebui = { workspace = true, features = ["standin"] }
