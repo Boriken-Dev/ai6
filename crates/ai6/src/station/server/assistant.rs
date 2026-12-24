@@ -1352,12 +1352,15 @@ impl Desk {
             return Err(reason);
         }
         // As a Chief of Staff review, the harness keeps only what reaches its model.
-        let mut environment = vetting::review_environment(&credentials::run_environment(
+        let mut configured = credentials::run_environment(
             &state,
             state.roster.assistant().loadouts(),
             None,
             &agent.env,
-        ));
+        );
+        // Her harness starts on the Station's own host.
+        credentials::with_own_path(&mut configured);
+        let mut environment = vetting::review_environment(&configured);
         // What a route sets is how it reaches its model, whatever its name.
         if let Some(on) = &on {
             environment.extend(on.route.env.values().clone());
@@ -5772,9 +5775,11 @@ auth_token = { secret = "gateway-key" }
             .await;
         until(|| kinds(&fixture, "c-1").contains(&AssistantEventKind::Completed)).await;
         let start = fixture.asked.lock().unwrap().starts[0].clone();
-        assert!(
-            !start.environment.contains_key("PATH"),
-            "the catalog entry named for her codename is not hers unless her settings name it"
+        assert_eq!(
+            start.environment.get("PATH").cloned(),
+            std::env::var("PATH").ok(),
+            "the Station's own: the catalog entry named for her codename is not hers unless her \
+             settings name it"
         );
     }
 

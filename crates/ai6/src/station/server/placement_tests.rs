@@ -617,10 +617,10 @@ key = \"{key}\""
     let mission = super::tests::mission_state(&state, &brief.key());
     assert_eq!(mission.state, MissionState::Queued, "{:?}", mission.failure);
     let reason = mission.waiting.clone().unwrap();
+    // Its PATH is the Station's own, which does not reach it either.
     assert_eq!(
         reason,
-        "Agent \"007\" has no PATH in its environment (no `[loadout.007] env`), so its harness \
-         \"ai6-test-harness-nowhere\" cannot be found"
+        "Agent \"007\"'s harness \"ai6-test-harness-nowhere\" is not on its PATH"
     );
     assert!(
         state.retry_after.lock().unwrap().contains_key(&brief.key()),
@@ -707,6 +707,52 @@ async fn a_harness_on_the_agents_own_path_starts() {
     );
     let state = empty_book(root.path(), &agents);
     let brief = named_brief("harness-found", "007");
+    state.intake.submit_brief(&brief).unwrap();
+    schedule_intake_once(&state);
+    schedule_queued_once(&state).await;
+    super::tests::wait_for_state(&state, &brief.key(), MissionState::Blocked).await;
+    assert_eq!(counts(key, |counts| counts.starts), 1);
+    state.stopping.store(true, Ordering::Release);
+}
+
+/// A program on the Station's own PATH, in a directory a process given no PATH would not look in:
+/// what a first start's seeding finds (the Agent it writes sets no `env`).
+fn program_only_the_stations_path_reaches() -> Option<String> {
+    let default_dirs: Vec<std::path::PathBuf> =
+        std::env::split_paths(crate::directorates::section_00::programs::NO_PATH_SEARCH).collect();
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .filter(|dir| !default_dirs.contains(dir))
+        .flat_map(|dir| fs::read_dir(dir).into_iter().flatten().flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_file())
+        .filter_map(|path| path.file_stem()?.to_str().map(str::to_owned))
+        .find(|name| {
+            crate::directorates::section_00::programs::find_program(
+                name,
+                &std::collections::BTreeMap::from([(
+                    "PATH".to_owned(),
+                    crate::directorates::section_00::programs::NO_PATH_SEARCH.to_owned(),
+                )]),
+            )
+            .is_none()
+        })
+}
+
+/// An Agent that sets no PATH (as the Agent a first start seeds) starts a harness the Station
+/// found on its own PATH: it is looked for, and started, with that PATH.
+#[tokio::test]
+async fn an_agent_with_no_path_starts_a_harness_on_the_stations_own_path() {
+    let Some(program) = program_only_the_stations_path_reaches() else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let key = "stations-path";
+    let state = empty_book(
+        root.path(),
+        &program_agent(&format!("program = {program:?}\nkey = \"{key}\"")),
+    );
+    let brief = named_brief("stations-path", "007");
     state.intake.submit_brief(&brief).unwrap();
     schedule_intake_once(&state);
     schedule_queued_once(&state).await;

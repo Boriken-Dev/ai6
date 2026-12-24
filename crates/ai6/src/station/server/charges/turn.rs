@@ -479,6 +479,8 @@ fn open(
     let resume = previous.filter(|(ran_on, _)| *ran_on == handler);
     let mut environment =
         credentials::run_environment(state, &charge.settings.loadouts, operation, &agent.env);
+    // A charge's turn runs on the Station's own host.
+    credentials::with_own_path(&mut environment);
     if let Some(on) = &on {
         environment.extend(on.route.env.values().clone());
     }

@@ -580,6 +580,24 @@ pub(super) fn tracker_secrets(
     SecretSet::new(tracker_values(state, read), 1)
 }
 
+/// The `PATH` of a harness that starts on this machine and whose Agent (or loadout) sets none: the
+/// Station's own, found by `lookup`, and nothing else of the Station's environment. A `PATH` an
+/// Agent's `env` or a loadout sets stays as it is. It is given when the Run starts, never written
+/// into a record, so a Station started with another `PATH` finds the harness where that one
+/// finds it. A Run on another host is not given it: that host's own PATH is what finds the
+/// harness there.
+pub(super) fn with_station_path(
+    environment: &mut BTreeMap<String, String>,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) {
+    with_os_variables(environment, &["PATH".to_owned()], lookup);
+}
+
+/// [`with_station_path`] with the Station process's own `PATH`.
+pub(super) fn with_own_path(environment: &mut BTreeMap<String, String>) {
+    with_station_path(environment, &|name| std::env::var(name).ok());
+}
+
 /// Adds each of `names` that `lookup` finds to `environment`, unless it already sets the name
 /// (compared without case on Windows, where variable names have none). A Run's own `env` wins.
 fn with_os_variables(
@@ -757,7 +775,13 @@ pub(super) fn intake_gap(
             loadout.id()
         ));
     }
-    let environment = run_environment(state, loadouts, Some(operation_id), &agent.env);
+    let mut environment = run_environment(state, loadouts, Some(operation_id), &agent.env);
+    // As the Run is started: on this machine with the Station's PATH where it sets none.
+    if state.roster.operation(operation_id).is_ok_and(|operation| {
+        super::local_theater_of(&state.station.theaters, operation).is_some()
+    }) {
+        with_own_path(&mut environment);
+    }
     let run = catalog.run_loadout(&loadout).ok()?;
     run.mcp_servers.iter().find_map(|server| {
         let program = server.command.first()?;

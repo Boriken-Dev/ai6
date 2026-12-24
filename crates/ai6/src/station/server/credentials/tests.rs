@@ -336,6 +336,36 @@ fn a_harness_gets_the_platform_variables_a_process_needs_unless_its_loadout_sets
     }
 }
 
+/// An Agent that sets no PATH gets the Station's own, and nothing else of the Station's
+/// environment; one a loadout or the Agent sets is left exactly as it is.
+#[test]
+fn an_agent_with_no_path_is_given_the_stations_and_one_with_a_path_keeps_its_own() {
+    let station = |name: &str| match name {
+        "PATH" => Some("/station/bin:/usr/bin".to_owned()),
+        "HOME" | "ANTHROPIC_API_KEY" => Some("must not be copied".to_owned()),
+        _ => None,
+    };
+    let mut bare = std::collections::BTreeMap::from([("KEEP".to_owned(), "1".to_owned())]);
+    super::with_station_path(&mut bare, &station);
+    assert_eq!(bare["PATH"], "/station/bin:/usr/bin");
+    assert_eq!(bare["KEEP"], "1");
+    assert_eq!(bare.len(), 2, "only the PATH: {bare:?}");
+
+    let mut own =
+        std::collections::BTreeMap::from([("PATH".to_owned(), "/loadout/bin".to_owned())]);
+    super::with_station_path(&mut own, &station);
+    assert_eq!(own["PATH"], "/loadout/bin");
+    assert_eq!(own.len(), 1);
+
+    let mut empty = std::collections::BTreeMap::from([("PATH".to_owned(), String::new())]);
+    super::with_station_path(&mut empty, &station);
+    assert_eq!(empty["PATH"], "", "an empty PATH a loadout sets is its own");
+
+    let mut nothing = std::collections::BTreeMap::new();
+    super::with_station_path(&mut nothing, &|_| None);
+    assert!(nothing.is_empty(), "a Station with no PATH invents none");
+}
+
 #[test]
 fn a_platform_variable_may_not_name_a_credential_or_an_ai6_variable() {
     let mut limits = crate::station::limits::StationLimits::default();

@@ -3413,8 +3413,9 @@ fn renew_run_leases(state: &DaemonState) {
 
 /// The default Station identity, stable across restarts: read from `station-id` in the
 /// AI6 state directory, or created there as `<host>-<random>` on first start. A restarted
-/// daemon must keep its identity to renew its own Run leases and Registry records.
-fn daemon_station_id(dir: &Path) -> String {
+/// daemon must keep its identity to renew its own Run leases and Registry records. The Station
+/// asks for it as it starts, and so does the node it hosts in its own process, which starts first.
+pub fn daemon_station_id(dir: &Path) -> String {
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| "localhost".to_owned());
@@ -6471,12 +6472,15 @@ async fn start_mission(
             loadouts.clone(),
             mission.operation_id.clone(),
         );
-        let worker_environment = credentials::run_environment(
+        let mut worker_environment = credentials::run_environment(
             &state,
             &loadouts,
             mission.operation_id.as_deref(),
             &agent.env,
         );
+        if plan.mode != ExecutionMode::Field || plan.own_host {
+            credentials::with_own_path(&mut worker_environment);
+        }
         let (worker_theater, here, harness_here) = (
             plan.theater_id.clone(),
             plan.mode == ExecutionMode::Field && plan.own_host,
@@ -6821,12 +6825,16 @@ async fn start_mission(
         initial_context.push(recovery::hand_off(lost, work));
     }
     initial_context.extend(request.initial_context);
-    let configured = credentials::run_environment(
+    let mut configured = credentials::run_environment(
         &state,
         &loadouts,
         mission.operation_id.as_deref(),
         &agent.env,
     );
+    // An Agent that sets no PATH finds, on this machine, what the Station found when it seeded it.
+    if !remote_field {
+        credentials::with_own_path(&mut configured);
+    }
     let mut environment = if trial.is_some() {
         trials::environment(configured)
     } else if review {
@@ -8139,6 +8147,9 @@ async fn resume_mission(
         .transports
         .theater(&resume_theater)
         .is_none_or(|theater| theater.access == TheaterAccess::Local);
+    if resume_mode != ExecutionMode::Field || resume_own_host {
+        credentials::with_own_path(&mut environment);
+    }
     if review && !(resume_mode == ExecutionMode::Field && resume_own_host) {
         return Err(configuration_error(
             "a review runs only on this Station's own host",

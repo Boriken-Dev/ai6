@@ -222,9 +222,10 @@ async fn a_desk_run_gets_the_text_and_the_root_and_nothing_to_run() {
     start(&state, &mission).await.unwrap();
     let request = recorded_start(&mission);
     assert!(request.environment.contains_key("TOOLS_OVERLAY_ROOT"));
-    assert!(
-        !request.environment.contains_key("PATH"),
-        "no bin/ on a PATH"
+    assert_eq!(
+        request.environment.get("PATH").cloned(),
+        std::env::var("PATH").ok(),
+        "the Station's own, with no bin/ of the overlay on it"
     );
     assert!(
         request
