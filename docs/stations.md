@@ -186,9 +186,9 @@ and what is missing: start that build once as a role that may, or create them fr
 `crates/ai6/src/directorates/registry/sql/schema/postgres.sql`, and grant them to it. A database whose schema version is newer than the Station knows is refused,
 when it is opened and on every write.
 
-**Moving to schema 4.** These records are kept in tables with a column for each field; an earlier build kept each as
-text. Schema 3 moved the first three rows of the table and schema 4 the others; a database of schema 2 moves all of them
-at once.
+**Moving to schema 5.** These records are kept in tables with a column for each field; an earlier build kept each as
+text. Schema 3 moved the first three rows of the table, schema 4 the next four and schema 5 the others; a database of an
+earlier schema moves all it has left at once.
 
 | Records | Table | Before | Its key |
 | --- | --- | --- | --- |
@@ -199,6 +199,26 @@ at once.
 | Class authorisations | `ai6_rec_class_authorizations` | `ai6_class_authorizations` | `operation`, `id` |
 | Final reports of Runs | `ai6_rec_final_reports` | `ai6_final_reports` | `run_id` |
 | Charges | `ai6_rec_charges` | `ai6_charges` | `scope` |
+| Usage ledgers: a Mission's, each Run's, each day's | `ai6_rec_usage` | `ai6_usage` (`ledger`) | `operation`, `mission` |
+| The timeline | `ai6_rec_timeline` | `ai6_timeline` (`event`) | `id` |
+| Moneypenny's conversations | `ai6_rec_assistant_log` | `ai6_assistant_log` (`entry`) | `id` |
+| Runs' contexts | `ai6_rec_run_contexts` | `ai6_run_contexts` | `run` |
+| Run ledgers | `ai6_rec_run_ledgers` | `ai6_run_ledgers` (`header`) | `mission` |
+| Their lines | `ai6_rec_run_ledger_lines` | `ai6_run_ledger_lines` (`line`) | `mission`, `seq` |
+| Access tokens | `ai6_rec_access_tokens` | `ai6_access_tokens` | `token_id` |
+| Cables, and their recipients | `ai6_rec_cables`, `ai6_rec_cable_recipients` | `ai6_cables` (`cable`) | `id` |
+| Cable quotas | `ai6_rec_cable_quotas` | `ai6_cable_quotas` | `key` |
+| Reports | `ai6_rec_reports` | `ai6_reports` | `id` |
+| Their earlier revisions | `ai6_rec_report_versions` | `ai6_report_versions` | `id`, `report_revision` |
+| Their links | `ai6_rec_report_links` | `ai6_report_links` | `report_id`, `kind`, `target` |
+| Rated sources | `ai6_rec_report_sources` | `ai6_report_sources` | `source_key` |
+| Report clearances | `ai6_rec_report_clearances` | `ai6_report_clearances` | `subject` |
+| Quarantines | `ai6_rec_quarantines` | `ai6_quarantines` | `agent`, `scope` |
+| Incidents | `ai6_rec_incidents` | `ai6_incidents` (`history`) | `agent` |
+| Clearance grants | `ai6_rec_clearance_grants` | `ai6_clearance_grants` | `operation`, `agent` |
+| Holds | `ai6_rec_roster_holds` | `ai6_roster_holds` | `operation`, `agent`, `route` |
+| API keys | `ai6_rec_api_keys` | `ai6_api_keys` | `id` |
+| Sleeper authorizations | `ai6_rec_sleeper_authorizations` | `ai6_sleeper_authorizations` | `operation`, `name` |
 
 The first process of this build to open the database (a Station, the gateway or an `ai6` command) moves the rows, in one
 transaction, and any other that starts meanwhile waits for it. Stop the Stations and gateways of the earlier build first: while the rows
@@ -215,27 +235,36 @@ how far it is.
 - A row that cannot move stops the start, naming its table, its key and the reason. Nothing has changed then, as after a
   start that was killed, lost its connection or ran out of disk: the earlier build opens the database as before. The move
   needs about as much room as the tables it moves take, and as much again for PostgreSQL's log.
-- An approval grants after the move exactly what it granted before: the times of green ink are kept to the nanosecond.
-  An expiry past the year 9999 is kept as the last second of that year.
+- An approval, an access token, an API key and a clearance grant last after the move exactly as long as before, and every
+  sum of what was spent is the same: their times are kept to the nanosecond and costs in whole millionths of a dollar. An
+  expiry past the year 9999 is kept as the last second of that year.
+- A row that did not read was passed over before (an entry of a conversation, an event, a Cable, a token); it stops the
+  move now, by name. No refusal quotes what a row says.
 - The earlier build cannot open the database once the rows have moved. The tables that moved are kept as `ai6_kept_*`
-  (`ai6_kept_approvals`) until the next schema, so the database and its dumps grow by about their size. Deleting a Mission
-  or a Run, and the audit log's retention, remove the same rows there.
-- What the move to schema 3 kept (`ai6_kept_audit`, `ai6_kept_logbooks`, `ai6_kept_runs`) is dropped by the move from
-  schema 3 to 4, in the same transaction. The records themselves are in the tables schema 3 made and stay.
+  (`ai6_kept_reports`) until the next schema, so the database and its dumps grow by about their size. What is deleted
+  goes there too, in the same transaction: a Mission or a Run, a Report a person forgets, and what the bounds of the
+  audit log, the conversations, the contexts, the ledgers and the timeline remove.
+- What the last move kept is dropped by the next, in the same transaction: from schema 4, `ai6_kept_approvals`,
+  `ai6_kept_class_authorizations`, `ai6_kept_final_reports` and `ai6_kept_charges`; from schema 3, `ai6_kept_audit`,
+  `ai6_kept_logbooks` and `ai6_kept_runs`. The records themselves are in the tables those moves made and stay.
 - A process that starts while the rows move waits up to an hour, says so in its log, and does not listen until it has
   opened the Registry: `/ready` refuses the connection rather than answering early.
+- Every later start asks PostgreSQL about each table with columns, some 560 messages (190 at schema 4). That is under a
+  second beside the database, and about two and a half minutes for a Station 280 ms from it: allow such a service that
+  long to start. Other processes that open the database meanwhile wait for it, for up to ten minutes, and say so in
+  their log.
 - A `pg_dump` holds the database as it was before the move or after it, never half of it. The move waits for a dump that
   is running. Restore one from before with either build; one from after with this build, or after `ai6 registry move-back`
   with the earlier one.
 - To go back, stop every Station and gateway and run `ai6 registry move-back` with this build. It writes what was added,
   changed and removed since into the kept tables and gives them their names back; then start the earlier build. A later
-  start of this build moves the rows again. The database is then of the schema it came from: a database moved from schema
-  3 goes back to 3, and no further, since what schema 3 kept of schema 2 is gone; one moved from schema 2 straight to 4
-  goes back to 2. A database this build made has nothing to go back to.
+  start of this build moves the rows again. The database is then of the schema it came from: one moved from schema 4 goes
+  back to 4 and no further, since what schema 4 kept is gone; one moved from schema 3 or 2 straight to 5 goes back to
+  that. A database this build made has nothing to go back to.
 
 To mend a row that cannot move, start the earlier build again if the work cannot wait, and look at the row in SQL. The
-refusal gives its key, whose columns are in the table above, and its text is `record` (`reports` in `ai6_logbooks`). Keep
-a copy of the text, correct what the reason names, or remove the row:
+refusal gives its key, whose columns are in the table above, and its text is `record`, or the column the table above names
+beside it (`reports` in `ai6_logbooks`). Keep a copy of the text, correct what the reason names, or remove the row:
 
 ```sql
 SELECT record FROM ai6_audit WHERE id = 'KEY';               -- keep this

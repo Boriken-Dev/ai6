@@ -45,9 +45,9 @@ source's reliability, then age (oldest first). An unset priority, deadline or cr
 after every set one.
 
 The file Registry keeps `reports/<scope>/<id>.json`, `report-versions/<id>/<revision>.json` and
-`report-sources/<key>.json`; SQL keeps the `ai6_reports`, `ai6_report_links`, `ai6_report_versions`
-and `ai6_report_sources` tables, and the words a search reads (an FTS5 table on SQLite, a generated
-`tsvector` on PostgreSQL).
+`report-sources/<key>.json`; SQL keeps the `ai6_rec_reports`, `ai6_rec_report_links`,
+`ai6_rec_report_versions` and `ai6_rec_report_sources` tables, a column for each field, with a text
+index of each Report's words for the search.
 
 ## Who reads what
 
@@ -598,7 +598,7 @@ ai6ctl reports clearance grant group:security confidential
 ai6ctl reports clearance revoke group:security
 ```
 
-The file Registry keeps them in `report-clearances/`, SQL in `ai6_report_clearances`.
+The file Registry keeps them in `report-clearances/`, SQL in `ai6_rec_report_clearances`.
 
 ## Settings
 

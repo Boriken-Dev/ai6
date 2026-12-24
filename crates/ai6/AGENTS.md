@@ -2813,16 +2813,18 @@ location that sets one itself (the parameter, or `-c name=…` in `options`) kee
 to `TimedOut`.
 
 Each record family
-has its own table. The audit log, the Station logbooks, the Runs, green ink, the final reports and the
-charges are `coqui_db::records` tables (`ai6_rec_audit`, `ai6_rec_logbook`, `ai6_rec_runs`,
-`ai6_rec_approvals`, `ai6_rec_class_authorizations`, `ai6_rec_final_reports`, `ai6_rec_charges`): a column
-a field, a struct's fields each their own, a list one column of guatiao's wire form, instants in the
-store's own type to the microsecond (a Run a writer answers has its times as they were kept), and those of
-green ink and the charges to the nanosecond, so an approval lasts exactly as long as it was given. The
+has its own table. Most are `coqui_db::records` tables (`ai6_rec_*`): the audit log, the Station
+logbooks, the Runs, green ink, the final reports, the charges, the usage ledgers, the timeline, Moneypenny's log,
+the Run contexts and ledgers, access tokens, Cables with their recipients, Reports with their
+revisions, links and sources, quarantines, incidents, clearance grants, holds, API keys and Sleeper
+authorizations. Each has a column a field, a struct's fields each their own, a list one column of guatiao's wire
+form. Instants are in the store's own type to the microsecond (a Run a writer answers has its times as they were
+kept); those that end a permission, or that a client compares with one it holds (green ink, charges, tokens, keys,
+grants, Cables, Reports, the timeline), are kept to the nanosecond and read back as the double they were. The
 others (`ai6_briefs`, `ai6_brief_leases` and so on) hold the record as JSON text in the file Registry's shape
 beside the columns a lookup needs, and a `revision` column. A write that touches one of those first
-advances its row of `ai6_clock` (`registry`), then holds the record tables it writes; an audit entry, a
-report, green ink and a charge hold their own tables alone, so a gate's question waits for no other write. That row lock serializes writers across
+advances its row of `ai6_clock` (`registry`), then holds the record tables it writes; a write of record tables alone
+holds them and waits for no other write. That row lock serializes writers across
 Stations as the directory lock does, so claims, brief leases, the Headquarters election and
 term, and Run fencing keep the file Registry's guarantees, and its new value is the
 revision stamped on each row written. SQLite runs writes as `BEGIN IMMEDIATE` with a 30 s
@@ -2959,7 +2961,8 @@ audit_records() -> io::Result<Vec<AuditRecord>>   // the newest `[registry.limit
 audit_page(&AuditQuery) -> io::Result<AuditPage>       // newest first; AuditQuery::new(limit).action(p).operation(id).station(id).before(AuditCursor); AuditPage { records, next: Option<AuditCursor>, cut }
 prune_audit(before: f64) -> io::Result<usize>          // records older than `before`; record_audit also prunes by `[registry.limits.audit] retention` (90 days, TimeLimit)
 record_event(event: &TimelineEvent) -> io::Result<()>
-timeline_events(operation: &str) -> io::Result<Vec<TimelineEvent>>
+find_events(query: &EventQuery) -> io::Result<Vec<TimelineEvent>>   // oldest first; the store reads no others
+timeline_events(operation: &str) -> io::Result<Vec<TimelineEvent>>  // every one: ask find_events for some
 station_settings(station: &str) -> io::Result<Option<StationSettings>>
 set_station_settings(station: &str, settings: &StationSettings) -> io::Result<()>
 submit_brief(brief: &Brief) -> io::Result<()>
@@ -3098,6 +3101,13 @@ impl TimelineEvent {
 }
 ```
 
+```rust
+#[non_exhaustive] #[derive(Debug, Clone, PartialEq)] pub struct EventQuery;   // new(operation): every event of it
+    // .kind(k) .action(a) .station(id) .mission(uid) .run(id) .actor(a)      each given must hold
+    // .after(at, id) .before(at, id)   strictly; events stand by time then ID, "" is before every event of its time
+    // .newest(n) .oldest(n)            that many at most, from that end
+```
+
 `TimelineDetailKey` derives the open guatiao vocabulary, retaining an unknown name as `Other(String)` and ordering keys by their stored spelling.
 
 `record_event` refuses (`InvalidInput`) a kind, action or detail key that is not a bounded
@@ -3105,8 +3115,8 @@ lowercase name (`a-z0-9._-`, `name_bytes`), an identity or detail value that is 
 `text_bytes` or holds control characters, more than `detail_entries` details, or a
 non-positive time (`[registry.limits.timeline]`: 64, 256, 8); it stores the event under
 `timeline/` named by time, and past `records` (10,000) removes the oldest.
-`timeline_events(operation)` returns one Operation's events oldest first, skipping unreadable
-files. `submit_cable` records a `cable`/`sent` event for a new Cable under the sender's
+`find_events(query)` returns the events of one Operation that `query` names, oldest first, leaving out what is
+outside the bounds in force. `submit_cable` records a `cable`/`sent` event for a new Cable under the sender's
 Operation (sender Station and Agent, Mission and Run, details `cable`, `scope`,
 `recipients`; never the body or the target name), and `authorize_sleeper` /
 `revoke_sleeper` record `sleeper`/`authorized` and `revoked` (detail `sleeper`); see Sleepers for the
@@ -3648,7 +3658,7 @@ pub trait ControlStore {   // part of RegistryBackend; `controls/CONTROL_ID.json
     fn control(&self, id: &str) -> io::Result<Option<ControlRecord>>;
     fn forget_controls(&self, finished_before: f64) -> io::Result<usize>;
 }
-pub trait HoldStore {   // part of RegistryBackend; `holds/OPERATION/AGENT--ROUTE.json`, table ai6_roster_holds
+pub trait HoldStore {   // part of RegistryBackend; `holds/OPERATION/AGENT--ROUTE.json`, table ai6_rec_roster_holds
     fn put_hold(&self, hold: &RosterHold) -> io::Result<()>;          // replaces the same Agent/route
     fn holds(&self, operation: &str) -> io::Result<Vec<RosterHold>>;
     fn lift_hold(&self, operation: &str, agent: &str, route: Option<&RouteRef>)
@@ -3739,8 +3749,8 @@ impl Report { pub fn new(id, scope, kind, severity, title, text, filer, at) -> S
 #[non_exhaustive] pub struct ReportClearance { pub subject /* person:ID, group:NAME, agent:CODENAME */,
     pub classification, pub by, pub at: f64 }  // new(subject, classification, by, at), validate(&ReportLimits)
 pub type ReportChange<'a> = &'a mut dyn FnMut(&mut Report) -> io::Result<()>;
-pub trait ReportStore {  // part of RegistryBackend; reports/SCOPE/ID.json, report-sources/; ai6_reports,
-                         // ai6_report_links, ai6_report_sources
+pub trait ReportStore {  // part of RegistryBackend; reports/SCOPE/ID.json, report-sources/; ai6_rec_reports,
+                         // ai6_rec_report_links, ai6_rec_report_sources
     fn file_report(&self, &Report) -> io::Result<()>;
         // AlreadyExists; QuotaExceeded past per_run / per_operation (Agent filers, per scope,
         // over window); InvalidData past `reports`; drops Reports closed longer than keep_closed
@@ -3757,7 +3767,7 @@ pub trait ReportStore {  // part of RegistryBackend; reports/SCOPE/ID.json, repo
     fn report_source(&self, key) -> io::Result<ReportSource>; // F when nobody rated it
     fn put_report_source(&self, &ReportSource) -> io::Result<()>;
     fn report_clearances(&self) -> io::Result<Vec<ReportClearance>>; // by subject; report-clearances/,
-                                                                    // ai6_report_clearances
+                                                                    // ai6_rec_report_clearances
     fn put_report_clearance(&self, &ReportClearance) -> io::Result<()>; // replaces the subject's
     fn revoke_report_clearance(&self, subject) -> io::Result<bool>;     // false: none held
 }
@@ -3847,12 +3857,12 @@ pub fn matching(Vec<Report>, &ReportQuery) -> Vec<Report>; pub fn search_terms(&
 pub trait KnowledgeStore {
     fn write_report(&self, next: &Report, base: u64) -> Result<Report, ReportWriteError>;
         // replaces the standing Report at revision `base` with `next` at base + 1; keeps `created`,
-        // keeps the replaced one (report-versions/, ai6_report_versions) up to `versions`
+        // keeps the replaced one (report-versions/, ai6_rec_report_versions) up to `versions`
     fn report_versions(&self, id) -> io::Result<Vec<Report>>;       // newest first
     fn forget_report(&self, id, base: Option<u64>) -> Result<Report, ReportWriteError>; // a memory only
     fn report_scopes(&self) -> io::Result<Vec<ReportScope>>;
     fn report_candidates(&self, &[ReportScope], &ReportQuery) -> io::Result<Vec<Report>>; // not ranked,
-        // not filtered for the asker: FTS5 (ai6_reports_search) / tsvector (ai6_reports.search) narrow, a scan on files
+        // not filtered for the asker: the text index of ai6_rec_reports narrows, a scan on files
 }
 
 // ai6::directorates::m::knowledge: who may do what, asked at every call
@@ -3980,7 +3990,7 @@ impl ClearanceGrant {
     pub fn validate(&self, limits: &ClearanceLimits) -> io::Result<()>;   // Registry-key agent and operation, known clearance
 }
 pub trait ClearanceStore {
-    // FileRegistry: clearance-grants/<operation>/<agent>.json; SQL: ai6_clearance_grants
+    // FileRegistry: clearance-grants/<operation>/<agent>.json; SQL: ai6_rec_clearance_grants
     fn put_clearance_grant(&self, grant: &ClearanceGrant) -> io::Result<()>   // replaces; 10,000 at most
     fn replace_clearance_grant(&self, expected: Option<&ClearanceGrant>, grant: &ClearanceGrant)
         -> io::Result<bool>                    // compare-and-set under the lock or in one transaction
@@ -4933,8 +4943,8 @@ latest run's Run when that run had the same handler, and records `sleeper`/
 `resumed` or `started` on the timeline. A brief's
 `stations` is the sleeper's; its data's `sleeper` object names `operation`, `name` and `window`.
 `authorize_sleeper` refuses a prompt over `[registry.limits.sleepers] prompt_bytes`.
-Authorizations are stored under `sleepers/` (SQL: the record column of
-`ai6_sleeper_authorizations`), each with what the Headquarters holder has reckoned of its windows
+Authorizations are stored under `sleepers/` (SQL:
+`ai6_rec_sleeper_authorizations`), each with what the Headquarters holder has reckoned of its windows
 (`mark`), which an approval given again keeps and a revoke ends. The Headquarters holder fires only
 sleepers whose stored fingerprint equals the current definition, using the latest window after
 `mark.since` (the first approval's time) and within `[registry.limits.sleepers] catch_up` (`None`,
@@ -5113,8 +5123,8 @@ pub trait ChargeStore {
 One record per entry of a conversation, kept by Universal Exports; its retention is the gateway's
 (`[assistant.gateway] log_age`, `log_bytes`). An entry past `[registry.limits.assistant_log]
 entry_bytes` (1 MiB) is kept without its data, its text cut to half the bound, with `cut_from`.
-Files `assistant-log/<conversation>/<micros>-<id>.json`; SQL table `ai6_assistant_log` (`id`,
-`conversation`, `person`, `at_micros`, `bytes`, `entry` JSON, `revision`), made at the next open.
+Files `assistant-log/<conversation>/<micros>-<id>.json`; SQL table `ai6_rec_assistant_log`,
+a column a field, with the payload in one (`data`) and the entry's size beside it (`bytes`).
 
 ```rust
 #[non_exhaustive] pub struct AssistantTurn { pub station: Option<String>, pub run: Option<String>,
@@ -5143,9 +5153,8 @@ AssistantLogStore::prune_assistant_log(before: Option<f64>, bytes: Limit) -> io:
 What a Run's harness kept of it, one record per Run, replaced each time it is
 filed. `[registry.limits.contexts]`: `context_bytes` (8 MiB; the newest part is kept, from a line
 start, with `cut_from` the size it had) and `records` (2,000; the oldest filed go). Files
-`contexts/<run>.json` (the record) and `.log` (its content); SQL table `ai6_run_contexts`
-(`run` key, `conversation` and `operation`, each `''` when it is not one, `filed_micros`,
-`record` JSON, `content` text, `revision`), made at the next open.
+`contexts/<run>.json` (the record) and `.log` (its content); SQL table `ai6_rec_run_contexts`
+(`run` key, `conversation`, or `operation` and `mission`, a column for each other field).
 
 ```rust
 pub const EVENTS_FORMAT: &str = "ai6-events-jsonl";   // the root's CONTEXT_EVENTS_FORMAT
@@ -5181,8 +5190,8 @@ One ledger per Mission across its Runs, in `coqui-acp-history` v1; a line's `_me
 `InvalidInput` for a write without a Mission, Operation, one-line header or time, or with a line that is empty, spans
 lines or is past `line_bytes`. Past `ledger_bytes` the oldest whole turns go (`cut` counts the lines), so what stays is
 a history the format reads; past `ledgers` the one written to longest ago goes. File Registry: `ledgers/<key>.json`
-(header, counters) and `ledgers/<key>.jsonl`; SQL: `ai6_run_ledgers` and `ai6_run_ledger_lines` (no schema step: new
-tables, made by `CREATE TABLE IF NOT EXISTS`).
+(header, counters) and `ledgers/<key>.jsonl`; SQL: `ai6_rec_run_ledgers` and `ai6_rec_run_ledger_lines`, a row
+a line with where it starts in all that was written, so a cut reads no line.
 
 `directorates::section_00::ledger_seed`: `seed(&RunLedger, &SeedRequest) -> Result<Seeded, String>` gives what a handler
 starts from (`Seeding::Transcript` for `claude` and `codex`, `Context` for `acp` and the rest, `Refused` for
@@ -6325,8 +6334,9 @@ for the scoped relay to authorize.
 `take_quotas(buckets, now)` atomically consumes sender and scope token buckets from
 `cable-quotas.json`; each bucket is `(key, rate_per_second, burst_capacity)`, and its key
 is SHA-256 hashed before it is stored. The file backend bounds scans to 10,000 Cable files
-and records to 2 MiB; `SqlRegistry` keeps Cables in `ai6_cables` and the buckets, keyed the
-same way, in `ai6_cable_quotas`, with the same bounds.
+and records to 2 MiB; `SqlRegistry` asks an index for the Cables a list names (`ai6_rec_cables`,
+`ai6_rec_cable_recipients`), however many are live, and keeps the buckets, keyed the same way, in
+`ai6_rec_cable_quotas`.
 
 `ai6::directorates::section_00::agent` defines `AgentStart`, `AgentResume` and the `AgentHandler`
 Guatiao kind `ai6_agent_handler`. The Run a handler returns is the shared agent run kind of
