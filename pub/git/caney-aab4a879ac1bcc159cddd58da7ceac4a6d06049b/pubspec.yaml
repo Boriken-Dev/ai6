@@ -1,0 +1,39 @@
+name: caney
+description: "The shared Flutter app framework of Boriken Dev: multiple windows on the desktop and in the browser, one app drawn in every window."
+version: 0.0.0-alpha.0
+repository: https://github.com/Boriken-Dev/caney
+publish_to: none
+
+# Flutter main, at the commit tool/flutter.lock names: the windowing API is not in stable Flutter.
+environment:
+  sdk: ">=3.15.0-173.0.dev <4.0.0"
+  flutter: ">=3.51.0-1.0.pre-291"
+
+dependencies:
+  cabuya:
+    git:
+      url: https://github.com/Boriken-Dev/cabuya.git
+      path: bindings/dart/cabuya
+      ref: 3e8792993f51f89349d2a45014edf9c6a9dc209b
+  flutter:
+    sdk: flutter
+  dbus: ^0.8.1
+  file_selector: ^1.0.0
+  flutter_svg: ^2.3.0
+  material_ui: ^1.11.1
+  url_launcher: ^6.2.0
+  web: ^1.1.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  file_selector_platform_interface: ^2.6.0
+  flutter_lints: ^6.0.0
+  plugin_platform_interface: ^2.1.0
+  url_launcher_platform_interface: ^2.2.0
+
+flutter:
+  plugin:
+    platforms:
+      macos:
+        pluginClass: CaneyPlugin
