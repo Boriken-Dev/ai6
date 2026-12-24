@@ -2046,7 +2046,7 @@ answered does nothing.
 
 **Images.** A screenshot pasted while the focus is in the chat (the text of a paste still goes into the field, the
 picture is attached beside it), a picture file dropped on the message box (a sign shows over the box while one is above it), or one
-picked with **Add an image** goes with the next message, in the page and in her window of her own alike. A browser and the Windows and Linux apps take a
+picked with **Add an image**, or read from the clipboard by **Paste** in the same + menu (a click, so a browser lets it read its clipboard), goes with the next message, in the page and in her window of her own alike. A browser and the Windows and Linux apps take a
 pasted (Ctrl+V or Shift+Insert) and a dropped picture. PNG, JPEG, WebP or GIF, told apart by their bytes, at most
 `[assistant.limits] images` (4) of at most `image_bytes` (5 MiB) each; a file that is none is named above the composer. The composer shows them
 as thumbnails, each with a control that takes it away, and keeps them with the draft when the chat moves between the page and its window. A message Universal Exports refuses (too many or too large, `Not sent: ...`) comes back to the composer with its words and its pictures, wherever the chat is by then.
