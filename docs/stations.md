@@ -249,10 +249,14 @@ how far it is.
   `ai6_kept_logbooks` and `ai6_kept_runs`. The records themselves are in the tables those moves made and stay.
 - A process that starts while the rows move waits up to an hour, says so in its log, and does not listen until it has
   opened the Registry: `/ready` refuses the connection rather than answering early.
-- Every later start asks PostgreSQL about each table with columns, some 560 messages (190 at schema 4). That is under a
-  second beside the database, and about two and a half minutes for a Station 280 ms from it: allow such a service that
-  long to start. Other processes that open the database meanwhile wait for it, for up to ten minutes, and say so in
-  their log.
+- The first start of this build looks at every table with columns, under a lock another start waits for (up to ten minutes,
+  and says so in its log), and keeps a digest of what it found beside the version (`coqui_db_schema.digest`). Every later
+  start asks four questions instead and takes no lock. A start far from its database still asks what it needs one
+  question after another: allow a Station 280 ms from PostgreSQL a minute and a half until it listens.
+- A start therefore does not notice a table, column or index changed by hand since. `ai6 config check` looks at each of them,
+  names what one lacks or keeps otherwise, and fails then; it changes nothing. A digest that cannot be kept (a role that may
+  not write `coqui_db_schema`, a reader that holds it, as a dump does, at the first start) is a warning in the log: the build
+  works as well, and looks at every table at each start until one can keep it.
 - A `pg_dump` holds the database as it was before the move or after it, never half of it. The move waits for a dump that
   is running. Restore one from before with either build; one from after with this build, or after `ai6 registry move-back`
   with the earlier one.
@@ -261,6 +265,8 @@ how far it is.
   start of this build moves the rows again. The database is then of the schema it came from: one moved from schema 4 goes
   back to 4 and no further, since what schema 4 kept is gone; one moved from schema 3 or 2 straight to 5 goes back to
   that. A database this build made has nothing to go back to.
+- The way back leaves the emptied tables (`ai6_rec_*`) where they are, for the next start of this build. It looks at them whole
+  again, and stops naming one that was changed or removed meanwhile: leave them alone while the earlier build runs.
 
 To mend a row that cannot move, start the earlier build again if the work cannot wait, and look at the row in SQL. The
 refusal gives its key, whose columns are in the table above, and its text is `record`, or the column the table above names
