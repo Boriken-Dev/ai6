@@ -1048,8 +1048,9 @@ is shown only while no window of the app is looked at, one of each kind, replace
 and withdrawn when the person is back, when the request is settled elsewhere, when the kind is turned off
 and when they sign out. A click opens the list of requests waiting for approval, or Moneypenny's conversation,
 in the window that is there. The choice is kept in the person's `[oo]` record like their other settings; each
-device asks for its own permission, so a device that refuses, or cannot show notices (Linux and macOS, a page
-that is not on `https` or `localhost`), says so beside the switch and the others are not affected.
+device asks for its own permission, so a device that refuses, or cannot show notices (a Linux desktop with no notification service on its session bus, a page
+that is not on `https` or `localhost`), says so beside the switch, with the switch left on (the choice is the person's, for
+every device) and the words saying it is on for them and not on this device; the others are not affected.
 Two tabs of one browser each show their own notice under one name, so the browser keeps one; a tab the person
 looks at does not withdraw the notice of a tab they are not looking at, because a page cannot see another's
 attention. The browser and the Windows app are two devices, each with at most one notice of a kind. A closed page

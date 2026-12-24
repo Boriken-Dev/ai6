@@ -1942,7 +1942,7 @@ neither is a schedule: AI6 keeps no last-brief time, no time zone and no timer, 
   and at most `[timeline] attention_reads` (500) briefs are read, those of the Missions that changed last first. The ones past it are
   counted in `queued_omitted`, named in the `queued_missions` coverage entry, and make `complete` and `clear` false; so does a brief
   that could not be read. A value that is not a time is `400`. `coverage`, `complete` and `clear` are the attention summary's: a
-  source that could not be read is named, and nothing is called clear while one is missing.
+  source that could not be read is named, and nothing is called clear while one is missing. An Operation that a Mission or the Operation tree still names but no Station lists (as a checkout or one it may place Missions of) is not read, since the read would be refused as unknown every time: it is no gap, and the answer says nothing false of it. A refusal says what it refused (`not found: no Station lists the Operation, ...`, `Station away`, ...), not that "a request was refused".
 - **`tasks`** (`GET /v1/user/tasks`): the caller's own Missions queued through Moneypenny or an assistant, newest change first, and
   `waiting`, the attention items that wait for the person.
 
@@ -2046,8 +2046,8 @@ answered does nothing.
 
 **Images.** A screenshot pasted while the focus is in the chat (the text of a paste still goes into the field, the
 picture is attached beside it), a picture file dropped on the message box (a sign shows over the box while one is above it), or one
-picked with **Add an image** goes with the next message, in the page and in her window of her own alike. A browser and the Windows app take a
-pasted and a dropped picture; the Linux and macOS apps have the system's file chooser only. PNG, JPEG, WebP or GIF, told apart by their bytes, at most
+picked with **Add an image** goes with the next message, in the page and in her window of her own alike. A browser and the Windows and Linux apps take a
+pasted and a dropped picture (the app has no macOS build here). PNG, JPEG, WebP or GIF, told apart by their bytes, at most
 `[assistant.limits] images` (4) of at most `image_bytes` (5 MiB) each; a file that is none is named above the composer. The composer shows them
 as thumbnails, each with a control that takes it away, and keeps them with the draft when the chat moves between the page and its window. A message Universal Exports refuses (too many or too large, `Not sent: ...`) comes back to the composer with its words and its pictures, wherever the chat is by then.
 The message frame carries them as `images: [{media_type, data}]`, base64;
