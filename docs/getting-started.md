@@ -1,9 +1,13 @@
 # Getting started
 
-This page takes a machine that has nothing but one model account and starts AI6 on it: a Station
-that finds the account, writes the records it needs to be kept, and checks clean, and the
-gateway that people sign in to. It ends at a first Mission, which needs no further record: the Agent it wrote finds the harness on the `PATH` the Station was started with. Every command here is one the AI6 tests run, and every line of
-output is one they check for, except the `curl` request, which is the one a test makes with its own client; [what the page leaves out](#not-covered-here) says where it stops.
+This page takes a machine that has nothing but one model account to a first Mission that AI6
+has run and verified: a Station that finds the account, writes the records it needs to be kept,
+and checks clean; the gateway that people sign in to; an Operation for one of your repositories;
+and a Mission filed to it, which runs with nobody asked for anything. Every command here is one
+the AI6 tests run (`crates/ai6/tests/first_run.rs` walks them from an empty home, with a stand-in
+for the harness), and every line of output is one they check for, except the `curl` request, which
+is the one a test makes with its own client; [what the page leaves out](#not-covered-here) says
+where it stops.
 
 ## What you need
 
@@ -11,6 +15,7 @@ output is one they check for, except the `curl` request, which is the one a test
   (`codex`), found on the `PATH` of the user who starts AI6. AI6 does not ask for the account again;
   an Agent it writes uses the harness's own login.
 - A checkout of this repository and the Rust toolchain it names (Rust 1.89 or later).
+- A git repository to work on, with one commit in it.
 
 ## Build
 
@@ -37,21 +42,49 @@ directories, and the start-up log names the directories the Station scanned.
 
 ## Write the bootstrap file
 
-The bootstrap file says where the Station keeps its state and where its records live. This one
-keeps both beside it, the records in a SQLite file. Write it as `ai6-home/config/ai6.cfg`, with the
-absolute path of that directory in the `location`:
+The bootstrap file says where the records live. This one keeps them in a SQLite file beside it.
+Write it as `ai6-home/config/ai6.cfg`, with the absolute path of that directory in the `location`:
 
 ```toml
-[station]
-state_dir = "state"
-
 [provider]
 location = 'sqlite:/absolute/path/to/ai6-home/config/ai6.db'
 ```
 
-A relative `state_dir` is relative to the directory of the file.
+Nothing else is needed. The Station and the gateway keep their state in the user's state
+directory (`AI6` under `$XDG_STATE_HOME`, by default `~/.local/state/AI6`, on Linux), which is how
+a Station finds the token the gateway makes for it.
+
+## Start the gateway
+
+The gateway, `universal-exports`, is what people and the `ai6ctl` command sign in to. With a
+listener on loopback and no keys configured it needs none:
+
+```console
+./ai6-home/bin/universal-exports --config ./ai6-home/config/ai6.cfg
+```
+
+It listens on `127.0.0.1:7082` unless `[unex] listen` in the bootstrap file or `--listen` names
+another loopback address (the rest of this page says `PORT` where it matters). A listener beyond
+loopback is refused until its keys are configured. The start says that sign-in is the host's own
+accounts and that the account running the gateway is its chief:
+
+```text
+sign-in is the host's own accounts, and person:1000 (the account running the gateway) is chief
+```
+
+The gateway makes a token for Stations in its state directory as `station-token`, readable by its
+owner alone, and never prints its value; a Station run by the same user on the same machine reads
+the token from there. The tests check these facts on Unix only.
+
+Passwords are checked by the host's own accounts, through the `coqui_access_system` library, which the
+gateway loads from `lib/ai6` beside its program (the package above holds it). A password the host
+does not accept is refused as wrong (401). On Linux the host also needs a PAM service file for it,
+`coqui-access` in `/etc/pam.d`: without one PAM refuses every password, and the start says so before
+anybody tries, naming the file to make. The next steps need no password.
 
 ## Start the Station
+
+In another terminal, as the same user:
 
 ```console
 ./ai6-home/bin/ai6 serve --config ./ai6-home/config/ai6.cfg
@@ -62,16 +95,17 @@ first start, with an empty roster, the Station writes what it needs to be kept, 
 its log (`first start: seeded agents 007; charges m station:*`):
 
 - One [Agent](agents.md) for each harness it found on the `PATH`, named `007`, `008` and so on,
-  on the harness's own login. With Claude Code alone that is `007`.
+  on the harness's own login. With Claude Code alone that is `007`. A Run is given the `PATH` the
+  Station was started with, so the Agent needs no setting for it.
 - [Charges](charges.md) for M and for every Station (`m` and `station:*`), kept by the first of
   those Agents, so no Mission is refused for want of a charge and `ai6 config check` has no
   `charge-missing` to report.
 
 To see that the Claude handler loaded, ask the Station, with the token it keeps in its state
-directory (`state/api-token`, beside `ai6.cfg`), at the address it listens on:
+directory (`api-token`, in `AI6` beside the gateway's `station-token`), at the address it listens on:
 
 ```console
-curl -H "Authorization: Bearer $(cat ai6-home/config/state/api-token)" http://ADDRESS/internal/agent-handlers
+curl -H "Authorization: Bearer $(cat "${XDG_STATE_HOME:-$HOME/.local/state}/AI6/api-token")" http://ADDRESS/internal/agent-handlers
 ```
 
 The answer names `claude` among its handlers.
@@ -93,24 +127,68 @@ Start the Station again with the same command: the second start writes nothing, 
 records are written only into a family that has none, never over a record, and each writing is
 audited as `config.seeded`.
 
-## Start the gateway
+## Sign in
 
-The gateway, `universal-exports`, is what people and the `ai6ctl` command sign in to. With no
-`ai6.cfg` and a listener on loopback it needs no keys:
+On a first-start gateway (the one above: on loopback, with no `[unex] station_token` of its own)
+the account that runs it is its chief, and `ai6ctl` signs in as that account without a password,
+by reading the owner-only token file the gateway keeps. The token it prints is the one every
+other `ai6ctl` command is given:
 
 ```console
-cargo run -p universal-exports --features cli -- --listen 127.0.0.1:PORT
+export UNEX_ACCESS_TOKEN=$(./ai6-home/bin/ai6ctl login --first-start)
 ```
 
-with a free port for `PORT` (`--listen` must be a 127.0.0.1 address). The gateway makes its Station
-token in its state directory as `station-token`, readable by its owner alone, and never prints its
-value; a Station run by the same user on the same machine reads the token from there. A listener
-beyond loopback is refused until its keys are configured. The tests check these facts on Unix
-only.
+`ai6ctl` finds the gateway at `http://127.0.0.1:7082`; for another address, give `--server` to
+each command, or set `UNEX_URL`. The token lasts what an ordinary sign-in does. A gateway that
+listens beyond loopback, or has its keys configured, refuses this sign-in and `ai6ctl` says to use
+the password.
 
-People sign in with the accounts of the machine, through the `coqui_access_system` library, which the
-gateway loads from `lib/ai6` beside its program (the package above holds it). The start says that sign-in is the host's
-own accounts, and a password the host does not accept is refused as wrong (401). On Linux the host also needs a PAM service file for it, `coqui-access` in `/etc/pam.d`: without one PAM refuses every password, and the start says so before anybody tries, naming the file to make.
+## Register an Operation and file a Mission
+
+An [Operation](operations.md) is the work a repository is for. Register one for yours, then file a
+Mission to it (the repository's path must be absolute):
+
+```console
+./ai6-home/bin/ai6ctl set operation demo name=demo path=/absolute/path/to/your/repository
+./ai6-home/bin/ai6ctl missions create --operation demo --title first --prompt "Write hello.txt that says hello, and commit it."
+```
+
+The first prints `operation/demo configured`, the revision it made, and what it also seeded
+(`seeded agents 007-demo; charges operation:demo`): registering the Operation writes a charge for
+it, `operation:demo`, kept by an Agent of its own (`007-demo`) that holds `00` on that Operation
+alone. The second prints the Mission's handle and its UID, as `demo-1 (UID) queued`; the handle is
+what you type from then on. The Mission may be filed the moment the Operation is: a Station that has
+not read the Operation yet reads the records again before it decides anything about it.
+
+Ask what became of it:
+
+```console
+./ai6-home/bin/ai6ctl describe mission demo-1
+```
+
+It is queued, then claimed, then working; when its work is finished the Operation's charge reads
+what the Run wrote, and the answer says so:
+
+```text
+STATE	demo-1 done, done
+VERDICT	confirmed by charge:operation:demo: ...
+```
+
+Nobody was asked for anything. The work is in your repository, on a branch the Run made for the
+Mission (`git branch -a` lists `demo-1-...`, with the commit `hello.txt` was written in), and the
+Run's own record is in the same answer.
+
+## When a Run or the Station is stopped
+
+- **A Run is killed.** Kill a harness while it works (the process of the `claude` the Station
+  started): the Station sees that a signal ended it while nothing asked for that, counts the Run
+  as lost, and the Mission goes on as a new run that starts where the old one left the work. It
+  ends the same way, and its timeline says `lost` for the first Run.
+- **The Station is killed.** Start it again with the same command: it finds the Mission it was
+  running, re-attaches to the harness that is still there, and it ends the same way.
+
+Nothing is left behind by either: no Report open for the Operation, no brief held, no lease, and
+no harness process of a Run that ended.
 
 ## What a first start writes, and what it leaves
 
@@ -134,17 +212,21 @@ own accounts, and a password the host does not accept is refused as wrong (401).
   `sqlite:` file, as above, to have the records written.
 - Nothing here asks a person to approve, decide or release anything. The stricter choices, where a
   person is asked, are [profiles](profiles.md) you pick.
+- A Mission that cannot start, for the same reason several times in a row (no harness on the
+  Agent's `PATH`, a loadout that cannot be applied), is not failed: it goes on being tried, and
+  after `[scheduler] start_report_after` tries one Report tells the Operation's charge and a person
+  what to put right; it closes when the Mission starts.
 
 ## Not covered here
 
-These steps are not on this page because no passing test of AI6 runs them yet (`crates/ai6/tests/first_run.rs` walks them from an empty home with a stand-in harness and is ignored until it passes to its end, see its `ignore` reason; run by hand against a package, a first Mission written by the stand-in harness has been confirmed by its Operation's charge with no one asked, but a Mission filed straight after the Operation is registered can fail for good, and the killed Run and killed Station steps have not run):
+These steps are not on this page because no passing test of AI6 runs them:
 
-- Signing in to the gateway as the machine's own account, and so `ai6ctl login` against it.
-- Registering an Operation and filing a first Mission with `ai6ctl missions create`
-  ([Missions and intake](missions.md#queue-a-mission-through-universal-exports) describes the command), and watching it run
-  to its end.
-- Stopping a Run or the Station while it works and seeing both recover.
-- The terminal and safe house libraries a Mission's Run needs, beyond the Claude handler above.
+- Signing in to the gateway with a password, as the machine's own account (the first-start sign-in
+  above needs none), and PAM service files on hosts other than Linux.
+- A real model account: the test runs the whole path with a stand-in for the harness that signs in
+  to nothing, so how a real Claude Code or Codex answers a Mission is not shown here.
+- The `pty` terminal beside the `pipe` one the stand-in's harness runs in, and the safe house
+  libraries beyond what a first Mission uses.
 - The gateway's first start on Windows, and Outer Office.
 
 Next: [Operations](operations.md), [Missions and intake](missions.md), [Charges](charges.md) and
