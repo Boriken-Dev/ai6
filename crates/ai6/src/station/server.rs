@@ -9978,7 +9978,7 @@ fn spawn_event_pump_with_monitor(
                             )
                         {
                             notes.write_now(&state, &mission_id);
-                            recovery::give_up_with(&state, &mission_id, Some(&run), &reason, end);
+                            lose_killed(&state, &mission_id, &run, &reason, end);
                             break;
                         }
                         let grader = trial
@@ -10028,7 +10028,7 @@ fn spawn_event_pump_with_monitor(
                             killed_from_outside(&state, &mission_id, &run, Some(&error))
                     {
                         notes.write_now(&state, &mission_id);
-                        recovery::give_up_with(&state, &mission_id, Some(&run), &reason, end);
+                        lose_killed(&state, &mission_id, &run, &reason, end);
                         break;
                     }
                     let event = AgentEvent {
@@ -10257,6 +10257,23 @@ fn killed_from_outside(
         .is_some_and(|mission| mission.state == MissionState::Working);
     (end.by == RunEndKind::Signal && working && is_current_run(state, mission_id, run))
         .then(|| (reason.to_owned(), end))
+}
+
+/// Gives up a Run that was [`killed_from_outside`]. A service manager that stops this Station ends
+/// its harnesses with the same signal, so while the Station stops the Run is stopped as the Station
+/// stops the others: its Mission waits here for the next start.
+fn lose_killed(
+    state: &DaemonState,
+    mission_id: &str,
+    run: &Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>,
+    reason: &str,
+    end: RunEnd,
+) {
+    if state.stopping.load(Ordering::Acquire) {
+        stop_operation(state, mission_id, run);
+    } else {
+        recovery::give_up_with(state, mission_id, Some(run), reason, end);
+    }
 }
 
 fn is_current_run(
@@ -16490,6 +16507,107 @@ handler = \"mock-agent\"
                 seen.iter()
                     .all(|queued| queued != if kind == "lost" { "failed" } else { "lost" }),
                 "{mission}: {seen:?}"
+            );
+        }
+    }
+
+    /// A Run whose harness ends by a signal as soon as it is interrupted or closed, and says so, as
+    /// one that takes a stop badly does.
+    struct EndsBySignal {
+        run: MockRun,
+        /// Set as its end is read, when a service manager's signal reaches the Station with it.
+        stops: Option<Arc<AtomicBool>>,
+    }
+
+    impl EndsBySignal {
+        fn said(&self) {
+            self.run.events.lock().unwrap().push_back(AgentEvent::new(
+                "failed",
+                Some("Claude Code was ended by signal 15 before completing the Run".to_owned()),
+            ));
+        }
+    }
+
+    impl AgentSession for EndsBySignal {
+        fn session_id(&self) -> Result<Option<String>, ProviderError> {
+            self.run.session_id()
+        }
+
+        fn send_message(&self, message: AgentMessage) -> Result<(), ProviderError> {
+            self.run.send_message(message)
+        }
+
+        fn next_event(&self, timeout_ms: i64) -> Result<Option<AgentEvent>, ProviderError> {
+            let event = self.run.next_event(timeout_ms)?;
+            if let (Some(_), Some(stopping)) = (&event, &self.stops) {
+                stopping.store(true, Ordering::Release);
+            }
+            Ok(event)
+        }
+
+        fn interrupt(&self) -> Result<(), ProviderError> {
+            self.said();
+            Ok(())
+        }
+
+        fn close(&self) -> Result<(), ProviderError> {
+            self.said();
+            Ok(())
+        }
+    }
+
+    /// A harness that this Station ends (a cancel, an interrupt, a limit, its own stop) may end by a
+    /// signal too: its Mission ends or waits as that act says, and is never a lost Run besides.
+    #[tokio::test]
+    async fn a_run_this_station_ends_is_never_a_lost_one_when_its_harness_ends_by_a_signal() {
+        for (act, state_after) in [
+            ("cancel", MissionState::Abandoned),
+            ("interrupt", MissionState::Blocked),
+            ("limit", MissionState::Blocked),
+            ("stop", MissionState::Blocked),
+        ] {
+            let mission = format!("signal-after-{act}");
+            let (state, run) = mock_run_state(&mission, RunGate::default(), None, VecDeque::new());
+            *run.lock().unwrap() = EndsBySignal {
+                run: MockRun {
+                    run_id: RunId::try_new("provider-id-quiet").unwrap(),
+                    events: Mutex::default(),
+                },
+                stops: (act == "stop").then(|| state.stopping.clone()),
+            }
+            .into_object();
+            spawn_event_pump(state.clone(), mission.clone(), run.clone());
+            let path = axum::extract::Path(mission.clone());
+            match act {
+                "cancel" => {
+                    let abandon = TransitionMission {
+                        state: MissionState::Abandoned,
+                    };
+                    let _ = transition_mission(State(state.clone()), path, Json(abandon))
+                        .await
+                        .unwrap_or_else(|refused| panic!("{}", refused.1.0.error));
+                }
+                "interrupt" => {
+                    let _ = interrupt_mission(State(state.clone()), path)
+                        .await
+                        .unwrap_or_else(|refused| panic!("{}", refused.1.0.error));
+                }
+                "limit" => medical::stop_for_budget(&state, &mission, &run),
+                _ => run.lock().unwrap().interrupt().unwrap(),
+            }
+            let pumps = std::mem::take(&mut *state.event_pumps.lock().unwrap());
+            for pump in pumps {
+                tokio::time::timeout(Duration::from_secs(10), pump)
+                    .await
+                    .unwrap_or_else(|_| panic!("{act}: the pump goes on"))
+                    .unwrap();
+            }
+            let kinds = queued_kinds(&state, &mission);
+            assert!(!kinds.iter().any(|kind| kind == "lost"), "{act}: {kinds:?}");
+            assert_eq!(
+                state.missions.lock().unwrap().get(&mission).unwrap().state,
+                state_after,
+                "{act}"
             );
         }
     }
