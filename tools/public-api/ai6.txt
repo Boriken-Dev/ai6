@@ -8898,12 +8898,15 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&s
 pub fn ai6::directorates::registry::store::FileRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::store::FileRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 pub trait ai6::directorates::registry::backend::TimelineStore
+pub fn ai6::directorates::registry::backend::TimelineStore::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::backend::TimelineStore::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::TimelineStore::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub trait ai6::directorates::registry::backend::TrialStore
@@ -12579,6 +12582,7 @@ pub fn ai6::directorates::registry::sql::SqlOptions::move_back(&self, &str) -> c
 pub fn ai6::directorates::registry::sql::SqlOptions::move_rows(&self, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlOptions::rows_to_move(&self, &str) -> core::io::error::Result<core::option::Option<ai6::RowsToMove>>
 pub fn ai6::directorates::registry::sql::SqlOptions::schema_move(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ready::SchemaMove>>
+pub fn ai6::directorates::registry::sql::SqlOptions::tables_at_fault(&self, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 impl ai6::directorates::registry::sql::SqlOptions
 pub fn ai6::directorates::registry::sql::SqlOptions::open_config(&self, &str) -> core::io::error::Result<alloc::sync::Arc<dyn ai6::directorates::m::config::ConfigProvider>>
 impl ai6::directorates::registry::sql::SqlOptions
@@ -12961,6 +12965,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::set_station_settings(&self
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::trials::TrialStore for ai6::directorates::registry::sql::SqlRegistry
@@ -13483,6 +13488,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&s
 pub fn ai6::directorates::registry::store::FileRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::store::FileRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::trials::TrialStore for ai6::directorates::registry::store::FileRegistry
@@ -13916,6 +13922,19 @@ impl serde_core::ser::Serialize for ai6::directorates::registry::timeline::Timel
 pub fn ai6::directorates::registry::timeline::TimelineDetailKey::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::directorates::registry::timeline::TimelineDetailKey
 pub fn ai6::directorates::registry::timeline::TimelineDetailKey::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+#[non_exhaustive] pub struct ai6::directorates::registry::timeline::EventQuery
+impl ai6::directorates::registry::timeline::EventQuery
+pub fn ai6::directorates::registry::timeline::EventQuery::action(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::actor(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::after(self, f64, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::before(self, f64, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::kind(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::mission(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::newest(self, usize) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::oldest(self, usize) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::run(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::station(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::directorates::registry::timeline::TimelineDetail(_)
 impl ai6::directorates::registry::timeline::TimelineDetail
 pub fn ai6::directorates::registry::timeline::TimelineDetail::get(&self, ai6::directorates::registry::timeline::TimelineDetailKey) -> core::option::Option<&alloc::string::String>
@@ -13945,12 +13964,15 @@ pub fn ai6::directorates::registry::timeline::TimelineEvent::new(impl core::conv
 pub fn ai6::directorates::registry::timeline::TimelineEvent::run(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::timeline::TimelineEvent::station(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub trait ai6::directorates::registry::timeline::TimelineStore
+pub fn ai6::directorates::registry::timeline::TimelineStore::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::timeline::TimelineStore::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::timeline::TimelineStore::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub mod ai6::directorates::registry::tracker
@@ -15183,6 +15205,12 @@ pub ai6::providers::FoundLibrary::kinds: alloc::vec::Vec<alloc::string::String>
 pub ai6::providers::FoundLibrary::publisher: core::option::Option<alloc::string::String>
 pub ai6::providers::FoundLibrary::signed: bool
 pub ai6::providers::FoundLibrary::verdict: alloc::string::String
+#[non_exhaustive] pub struct ai6::providers::HeldSettings<'a>
+pub ai6::providers::HeldSettings::kind: &'a str
+pub ai6::providers::HeldSettings::own: alloc::vec::Vec<&'a str>
+pub ai6::providers::HeldSettings::place: core::option::Option<alloc::string::String>
+pub ai6::providers::HeldSettings::provider: &'a str
+pub ai6::providers::HeldSettings::settings: &'a mut guatiao::value::types::map::Map
 pub struct ai6::providers::ProviderEntry
 pub ai6::providers::ProviderEntry::account_kinds: alloc::vec::Vec<ai6::providers::AccountKindEntry>
 pub ai6::providers::ProviderEntry::digest: alloc::string::String
@@ -15209,6 +15237,7 @@ pub fn ai6::providers::account_kind_schema(core::option::Option<&str>, &str, &ai
 pub fn ai6::providers::check_kind_schema(&str, &str, &str, &guatiao::value::value::Value, &ai6::provider_settings::ChosenSettings, bool) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::providers::check_provider_settings<D: serde_core::ser::Serialize + ?core::marker::Sized>(&guatiao::value::value::Value, &D, &ai6::providers::Reports) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::providers::credential_keys(&guatiao::value::value::Value) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::providers::each_settings(&guatiao::value::value::Value, &mut guatiao::value::value::Value, &mut dyn core::ops::function::FnMut(ai6::providers::HeldSettings<'_>))
 pub fn ai6::providers::settings_of(&str) -> core::option::Option<(&str, core::option::Option<&str>)>
 pub fn ai6::providers::uri_keys(&guatiao::value::value::Value) -> alloc::vec::Vec<alloc::string::String>
 pub type ai6::providers::Reports = [(alloc::string::String, alloc::vec::Vec<ai6::providers::ProviderEntry>)]
@@ -16693,6 +16722,7 @@ pub fn ai6::station::node::trust::RegistrySource::new(alloc::sync::Arc<dyn ai6::
 impl ai6::station::node::trust::Source for ai6::station::node::trust::RegistrySource
 pub fn ai6::station::node::trust::RegistrySource::audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 pub fn ai6::station::node::trust::RegistrySource::audit_local_grant(&self, &str, &ai6::station::node::trust::LocalGrantNotice) -> core::io::error::Result<()>
+pub fn ai6::station::node::trust::RegistrySource::holds_registry(&self) -> bool
 pub fn ai6::station::node::trust::RegistrySource::prove(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::station::node::trust::RegistrySource::publish(&self) -> core::io::error::Result<()>
 pub fn ai6::station::node::trust::RegistrySource::snapshot(&self, f64, &alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>) -> core::io::error::Result<ai6::station::node::trust::Snapshot>
@@ -16721,6 +16751,7 @@ pub fn ai6::station::node::trust::Trust::default_grant(&self) -> ai6::directorat
 pub fn ai6::station::node::trust::Trust::floors(&self) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>
 pub fn ai6::station::node::trust::Trust::fresh(&self, f64) -> core::option::Option<alloc::sync::Arc<ai6::station::node::trust::Snapshot>>
 pub fn ai6::station::node::trust::Trust::grant_of(&self, &coqui_peer::id::PeerId) -> core::io::error::Result<core::option::Option<bohio::policy::Grant>>
+pub fn ai6::station::node::trust::Trust::holds_registry(&self) -> bool
 pub fn ai6::station::node::trust::Trust::local(&self) -> &ai6::station::node::local::LocalGrants
 pub fn ai6::station::node::trust::Trust::new(ai6::station::node::trust::TrustConfig) -> alloc::sync::Arc<Self>
 pub fn ai6::station::node::trust::Trust::note_stranger(&self, &coqui_peer::id::PeerId, core::option::Option<core::net::socket_addr::SocketAddr>)
@@ -16765,12 +16796,14 @@ pub const ai6::station::node::trust::LOCAL_GRANT_ACTION: &str
 pub trait ai6::station::node::trust::Source: core::marker::Send + core::marker::Sync
 pub fn ai6::station::node::trust::Source::audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 pub fn ai6::station::node::trust::Source::audit_local_grant(&self, &str, &ai6::station::node::trust::LocalGrantNotice) -> core::io::error::Result<()>
+pub fn ai6::station::node::trust::Source::holds_registry(&self) -> bool
 pub fn ai6::station::node::trust::Source::prove(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::station::node::trust::Source::publish(&self) -> core::io::error::Result<()>
 pub fn ai6::station::node::trust::Source::snapshot(&self, f64, &alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>) -> core::io::error::Result<ai6::station::node::trust::Snapshot>
 impl ai6::station::node::trust::Source for ai6::station::node::trust::RegistrySource
 pub fn ai6::station::node::trust::RegistrySource::audit(&self, &ai6::directorates::registry::store::AuditRecord) -> core::io::error::Result<()>
 pub fn ai6::station::node::trust::RegistrySource::audit_local_grant(&self, &str, &ai6::station::node::trust::LocalGrantNotice) -> core::io::error::Result<()>
+pub fn ai6::station::node::trust::RegistrySource::holds_registry(&self) -> bool
 pub fn ai6::station::node::trust::RegistrySource::prove(&self, &str, &str, f64) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::station::node::trust::RegistrySource::publish(&self) -> core::io::error::Result<()>
 pub fn ai6::station::node::trust::RegistrySource::snapshot(&self, f64, &alloc::collections::btree::map::BTreeMap<alloc::string::String, f64>) -> core::io::error::Result<ai6::station::node::trust::Snapshot>
@@ -17030,6 +17063,7 @@ pub fn ai6::station::plugins::Plugins::effective_policy(&self) -> alloc::sync::A
 pub fn ai6::station::plugins::Plugins::handler(&self, &str, core::option::Option<&guatiao::value::value::Value>) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::handler_from_settings(&self, &str, &ai6::provider_settings::ChosenSettings) -> core::result::Result<alloc::boxed::Box<dyn ai6::directorates::section_00::agent::AgentHandler>, ai6::station::plugins::PluginBuildError>
 pub fn ai6::station::plugins::Plugins::handlers(&self) -> alloc::vec::Vec<ai6::station::plugins::ProviderInfo>
+pub fn ai6::station::plugins::Plugins::handlers_without_a_terminal(&self) -> alloc::vec::Vec<(alloc::string::String, ai6::directorates::q::terminal::HarnessStdio)>
 pub fn ai6::station::plugins::Plugins::harnesses_found(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::station::plugins::Plugins::has_provider(&self, &str) -> bool
 pub fn ai6::station::plugins::Plugins::host_run(&alloc::sync::Arc<Self>) -> alloc::sync::Arc<dyn ai6::station::node::host::HostRun>
@@ -18772,6 +18806,7 @@ pub ai6::wire::sleepers::SleeperView::run_now_waiting: bool
 pub ai6::wire::sleepers::SleeperView::schedule: alloc::string::String
 pub ai6::wire::sleepers::SleeperView::standing: bool
 pub ai6::wire::sleepers::SleeperView::stations: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::sleepers::SleeperView::sweep: core::option::Option<alloc::string::String>
 pub ai6::wire::sleepers::SleeperView::title: alloc::string::String
 pub ai6::wire::sleepers::SleeperView::trigger: ai6::wire::sleepers::SleeperTrigger
 pub mod ai6::wire::station_host
@@ -21888,6 +21923,19 @@ pub ai6::Equip::exposed: bool
 pub ai6::Equip::loadouts: &'a [alloc::string::String]
 pub ai6::Equip::now: f64
 pub ai6::Equip::operation: core::option::Option<&'a str>
+#[non_exhaustive] pub struct ai6::EventQuery
+impl ai6::directorates::registry::timeline::EventQuery
+pub fn ai6::directorates::registry::timeline::EventQuery::action(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::actor(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::after(self, f64, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::before(self, f64, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::kind(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::mission(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::new(impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::newest(self, usize) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::oldest(self, usize) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::run(self, impl core::convert::Into<alloc::string::String>) -> Self
+pub fn ai6::directorates::registry::timeline::EventQuery::station(self, impl core::convert::Into<alloc::string::String>) -> Self
 pub struct ai6::EventTrigger
 pub ai6::EventTrigger::event: alloc::string::String
 pub ai6::EventTrigger::source: alloc::string::String
@@ -22333,6 +22381,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&s
 pub fn ai6::directorates::registry::store::FileRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::store::FileRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::trials::TrialStore for ai6::directorates::registry::store::FileRegistry
@@ -24457,6 +24506,7 @@ pub fn ai6::directorates::registry::sql::SqlOptions::move_back(&self, &str) -> c
 pub fn ai6::directorates::registry::sql::SqlOptions::move_rows(&self, &str) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlOptions::rows_to_move(&self, &str) -> core::io::error::Result<core::option::Option<ai6::RowsToMove>>
 pub fn ai6::directorates::registry::sql::SqlOptions::schema_move(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::ready::SchemaMove>>
+pub fn ai6::directorates::registry::sql::SqlOptions::tables_at_fault(&self, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 impl ai6::directorates::registry::sql::SqlOptions
 pub fn ai6::directorates::registry::sql::SqlOptions::open_config(&self, &str) -> core::io::error::Result<alloc::sync::Arc<dyn ai6::directorates::m::config::ConfigProvider>>
 impl ai6::directorates::registry::sql::SqlOptions
@@ -24860,6 +24910,7 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::set_station_settings(&self
 pub fn ai6::directorates::registry::sql::SqlRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::trials::TrialStore for ai6::directorates::registry::sql::SqlRegistry
@@ -26938,12 +26989,15 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub trait ai6::TimelineStore
+pub fn ai6::TimelineStore::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::TimelineStore::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::TimelineStore::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::sql::SqlRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 impl ai6::directorates::registry::timeline::TimelineStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::find_events(&self, &ai6::directorates::registry::timeline::EventQuery) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_event(&self, &ai6::directorates::registry::timeline::TimelineEvent) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::store::FileRegistry::timeline_events(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::timeline::TimelineEvent>>
 pub trait ai6::Transport: core::marker::Send + core::marker::Sync
