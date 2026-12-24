@@ -9,8 +9,9 @@
 //! It copies from the `target/debug` (or `target/release`) directory its own build is in: the
 //! programs `ai6`, `ai6ctl` and `universal-exports`, every provider library of this workspace
 //! (`ai6_*`, which Cargo puts beside the programs), and the newest build of the library of the
-//! host's own accounts, which Cargo keeps under `deps/`. A release package is the same tree, so
-//! installing one is unpacking it.
+//! host's own accounts, which Cargo builds with this example and keeps under `deps/` (for
+//! `--release`, start the example with `cargo run --release`). A release package is the same tree,
+//! so installing one is unpacking it.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -103,8 +104,13 @@ fn lay_out(directory: &Path, release: bool) -> Result<(), String> {
     for library in providers {
         copy(&library, &lib)?;
     }
-    let accounts = newest(&profile, ACCOUNTS_LIBRARY)
-        .ok_or_else(|| format!("the {ACCOUNTS_LIBRARY} library is not built"))?;
+    let accounts = newest(&profile, ACCOUNTS_LIBRARY).ok_or_else(|| {
+        format!(
+            "the {ACCOUNTS_LIBRARY} library is not built in {}: building this example in the same \
+             profile builds it (`cargo run --release` for a release)",
+            profile.display()
+        )
+    })?;
     copy(&accounts, &lib)
 }
 

@@ -250,7 +250,6 @@ ai6-safehouse-git = { path = "../providers/safehouses/git" }
 # The harness handler a fresh install finds beside the program: the first-start test lays it out as a
 # package would and loads it by scanning, never by linking.
 ai6-agent-claude = { path = "../providers/agents/claude" }
-
-# Windows only: on Unix it links the system's libpam, which a test machine need not have.
-[target.'cfg(windows)'.dev-dependencies]
+# The host's own accounts, which the `package` example lays out and the first run signs in by. On Unix
+# it links the system's libpam, as universal-exports's tests do.
 coqui-access-system-plugin = { git = "https://github.com/Boriken-Dev/coqui-access", rev = "b53c85f0a0db898a492b8b76f26db23c67da8d29" }

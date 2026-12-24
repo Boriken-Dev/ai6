@@ -36,6 +36,9 @@ cargo run -p ai6 --features cli --example package -- ai6-home
 mkdir -p ai6-home/config
 ```
 
+The command also builds the library that checks the passwords of the host's own accounts, which on
+Linux needs PAM's development files (`libpam0g-dev` on Debian, `pam-devel` on Fedora).
+
 A release archive has the same tree, so installing a release is unpacking it. The libraries are the shared libraries Cargo built (`.so` on Linux, `.dylib` on macOS, `.dll` on Windows). A
 `[station.plugins] paths` of your own, or `--plugin-path` on the command, replaces the two
 directories, and the start-up log names the directories the Station scanned.

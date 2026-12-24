@@ -2,7 +2,7 @@
 //! with a repository and one harness on the `PATH` (a stand-in for Claude Code that signs in to
 //! nothing), driven only through `ai6ctl` and the gateway, the way a person starting from
 //! `docs/getting-started.md` would. Needs the workspace built first:
-//! `cargo build --workspace --all-features`.
+//! `cargo build --workspace --all-features --lib --bins --examples`.
 #![cfg(feature = "cli")]
 
 use std::path::PathBuf;
@@ -117,7 +117,7 @@ impl Host {
         let package = root.path().join("ai6-home");
         // One documented command lays the package out.
         let layout = test_binaries::built("package", "examples")
-            .expect("the package example is built (cargo build --workspace --all-features)");
+            .expect("the package example is built (cargo build --workspace --all-features --lib --bins --examples)");
         let made = Command::new(layout).arg(&package).output().unwrap();
         assert!(
             made.status.success(),
