@@ -5,12 +5,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
-    show Dialog, Key, MaterialApp, Scaffold, SizedBox, Tab, TextField, ValueKey;
+    show
+        Card,
+        Dialog,
+        Key,
+        MaterialApp,
+        Scaffold,
+        SizedBox,
+        Tab,
+        TextField,
+        ValueKey;
 import 'package:outer_office/green_ink/green_ink_page.dart';
 import 'package:outer_office/green_ink/note_limit.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/settings/oo_config.dart' show OoConfig;
+import 'package:outer_office/shell/oo_freshness.dart' show ooClock;
 import 'package:outer_office/shell/oo_link.dart' show OoLink;
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 
@@ -58,6 +68,9 @@ class FakeGreenInk {
 
   /// Fields the expired row carries beside the request, such as `notified_at`.
   Map<String, Object?> expiredRow = const {};
+
+  /// How many expired rows the Operation holds, each the same request.
+  int expiredRows = 1;
 
   /// Whether the Operation holds a rejected request and no expired one.
   bool rejection = false;
@@ -109,13 +122,14 @@ class FakeGreenInk {
           rearmed || rejection
               ? []
               : [
-                  {
-                    'request': _current(),
-                    'decision': 'expired',
-                    'signer': 'expiry',
-                    'at': 1_798_086_400.0,
-                    ...expiredRow,
-                  },
+                  for (var row = 0; row < expiredRows; row++)
+                    {
+                      'request': _current(),
+                      'decision': 'expired',
+                      'signer': 'expiry',
+                      'at': 1_798_086_400.0,
+                      ...expiredRow,
+                    },
                 ],
         ),
         200,
@@ -254,6 +268,12 @@ Future<void> openAdministration(WidgetTester tester, MissionBoard board) async {
 }
 
 void main() {
+  // The requests here expire at fixed times; the clock is held before them, so the tests do not
+  // end when the real time passes them.
+  final clock = ooClock;
+  setUp(() => ooClock = () => DateTime.utc(2026, 12, 23, 12));
+  tearDown(() => ooClock = clock);
+
   testWidgets('the board says a blocked Run waits for green ink', (
     tester,
   ) async {
@@ -490,6 +510,19 @@ void main() {
       find.text('No step has expired without a decision.'),
       findsOneWidget,
     );
+  });
+
+  testWidgets('the cards of the Expired tab do not touch', (tester) async {
+    await expiredTab(tester, FakeGreenInk()..expiredRows = 2);
+    final cards = find.descendant(
+      of: find.byType(ExpiredGreenInkPage),
+      matching: find.byType(Card),
+    );
+    expect(cards, findsNWidgets(2));
+    final gap =
+        tester.getTopLeft(cards.at(1)).dy -
+        tester.getBottomLeft(cards.at(0)).dy;
+    expect(gap, greaterThanOrEqualTo(8), reason: 'a gap between two cards');
   });
 
   testWidgets('a rejected request is listed and reopened', (tester) async {

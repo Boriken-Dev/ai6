@@ -626,5 +626,77 @@ void main() {
         reason: 'in the transcript',
       );
     });
+
+    testWidgets('a message the harness cannot take, answered with an error '
+        'entry, comes back with its pictures; an answered one does not', (
+      tester,
+    ) async {
+      final (channel, _) = await showPanel(tester);
+      paste(tester, [FakeFile('shot.png', png)]);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Look at this.');
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      channel.answer({
+        'type': 'entry',
+        'entry': {
+          'id': 'e-1',
+          'role': 'person',
+          'text': 'Look at this.',
+          'at': 1.0,
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+      channel.answer({
+        'type': 'entry',
+        'entry': {
+          'id': 'e-2',
+          'role': 'error',
+          'text':
+              'No Station can run Moneypenny now: the message carries images, '
+              "and the assistant's harness cannot be shown them.",
+          'at': 2.0,
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(TextField),
+          matching: find.text('Look at this.'),
+        ),
+        findsOneWidget,
+        reason: 'the words are back in the composer',
+      );
+
+      // A message that was answered is not given back by an error after the answer.
+      await tester.tap(find.byTooltip('Send'));
+      await tester.pumpAndSettle();
+      channel.answer({
+        'type': 'entry',
+        'entry': {
+          'id': 'e-3',
+          'role': 'person',
+          'text': 'Look at this.',
+          'at': 3.0,
+        },
+      });
+      channel.answer({
+        'type': 'entry',
+        'entry': {
+          'id': 'e-4',
+          'role': 'moneypenny',
+          'text': 'Seen.',
+          'at': 4.0,
+        },
+      });
+      channel.answer({
+        'type': 'entry',
+        'entry': {'id': 'e-5', 'role': 'error', 'text': 'Later.', 'at': 5.0},
+      });
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+    });
   });
 }

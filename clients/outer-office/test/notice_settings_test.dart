@@ -1,4 +1,6 @@
 import 'package:caney/notify.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/notices/away_notices.dart';
@@ -105,6 +107,12 @@ void main() {
     expect(world.notifier.asks, 1);
     expect(find.textContaining('Allow notices for'), findsOneWidget);
     expect(find.textContaining('then save again'), findsOneWidget);
+    expect(
+      find.textContaining('On for you, not on this device.'),
+      findsOneWidget,
+      reason:
+          'the switch stays on: the choice is the person\'s for every device',
+    );
     expect(OoConfig.fromDocument({'oo': world.saved}).notices.answers, isTrue);
   });
 
@@ -121,6 +129,22 @@ void main() {
     await save(tester);
     expect(world.notifier.asks, 0);
     expect(find.textContaining('Your choice is kept'), findsOneWidget);
+    expect(
+      find.textContaining('On for you, not on this device.'),
+      findsOneWidget,
+    );
+  });
+
+  test('a desktop is told where its own notification settings are', () {
+    for (final (platform, where) in [
+      (TargetPlatform.linux, 'the desktop\'s notification settings'),
+      (TargetPlatform.macOS, 'System Settings, Notifications'),
+      (TargetPlatform.windows, 'Windows Settings, System, Notifications'),
+    ]) {
+      debugDefaultTargetPlatformOverride = platform;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      expect(deviceSaid(NotifyLeave.refused, null), contains(where));
+    }
   });
 
   test('the declaration has the two kinds, off', () {

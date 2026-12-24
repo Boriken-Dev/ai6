@@ -895,71 +895,77 @@ class _ExpiredCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final request = record.request;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${request.kind} · ${request.target}',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 4),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                OoLinkLine([
-                  (
-                    'Agent ${request.agent}',
-                    OoLinkTo.agent(
-                      request.agent,
-                      operation: request.operationId,
-                    ),
-                  ),
-                  (
-                    'Mission ${board.handleOf(request.operationId, request.missionId)}',
-                    OoLinkTo.mission(request.operationId, request.missionId),
-                  ),
-                ], style: DefaultTextStyle.of(context).style),
-                const Text(' · '),
-                OoTime(
-                  record.expiredAt,
-                  prefix: decided,
-                  style: DefaultTextStyle.of(context).style,
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            if (record.waitsForMission) ...[
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${request.kind} · ${request.target}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 4),
               Wrap(
-                key: const ValueKey('expired-waits-for-mission'),
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Text('It waits for its Mission to go on: '),
                   OoLinkLine([
+                    (
+                      'Agent ${request.agent}',
+                      OoLinkTo.agent(
+                        request.agent,
+                        operation: request.operationId,
+                      ),
+                    ),
                     (
                       'Mission ${board.handleOf(request.operationId, request.missionId)}',
                       OoLinkTo.mission(request.operationId, request.missionId),
                     ),
                   ], style: DefaultTextStyle.of(context).style),
-                  Text(
-                    ', then it is ${request.onExpiryText}, under the policy of that moment.',
+                  const Text(' · '),
+                  OoTime(
+                    record.expiredAt,
+                    prefix: decided,
+                    style: DefaultTextStyle.of(context).style,
                   ),
                 ],
               ),
               const SizedBox(height: 8),
+              if (record.waitsForMission) ...[
+                Wrap(
+                  key: const ValueKey('expired-waits-for-mission'),
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('It waits for its Mission to go on: '),
+                    OoLinkLine([
+                      (
+                        'Mission ${board.handleOf(request.operationId, request.missionId)}',
+                        OoLinkTo.mission(
+                          request.operationId,
+                          request.missionId,
+                        ),
+                      ),
+                    ], style: DefaultTextStyle.of(context).style),
+                    Text(
+                      ', then it is ${request.onExpiryText}, under the policy of that moment.',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+              ],
+              GreenInkReason(
+                reason: request.reason,
+                links: request.links,
+                sources: board.loadSourcePages(request.operationId),
+                readAll: () =>
+                    board.loadGreenInkDocument(request.operationId, request.id),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton(onPressed: onRearm, child: Text(action)),
             ],
-            GreenInkReason(
-              reason: request.reason,
-              links: request.links,
-              sources: board.loadSourcePages(request.operationId),
-              readAll: () =>
-                  board.loadGreenInkDocument(request.operationId, request.id),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton(onPressed: onRearm, child: Text(action)),
-          ],
+          ),
         ),
       ),
     );

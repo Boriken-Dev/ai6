@@ -388,6 +388,11 @@ class AssistantController extends ChangeNotifier {
 
   bool get hasReturned => _returned != null;
 
+  /// The message with pictures that is in the conversation and not yet answered: when the next
+  /// entry is an error (a harness that takes no picture, say) its words and pictures go back to
+  /// the composer, as for a message that was refused before it was listed.
+  ({String text, List<OutgoingImage> images})? _listedWithImages;
+
   int _said(Object? text) => entries
       .where((entry) => entry.role == 'person' && entry.text == text)
       .length;
@@ -556,6 +561,15 @@ class AssistantController extends ChangeNotifier {
         entries = [...entries, entry];
         if (entry.role == 'person' && entry.text == _unanswered?['text']) {
           _unanswered = null;
+          _listedWithImages = _unansweredImages.isEmpty
+              ? null
+              : (text: entry.text, images: _unansweredImages);
+          _unansweredImages = const [];
+        } else if (entry.role == 'error' && _listedWithImages != null) {
+          _returned = _listedWithImages;
+          _listedWithImages = null;
+        } else if (entry.role != 'person' && entry.role != 'notice') {
+          _listedWithImages = null;
         }
         if (entry.role == 'person' && _noticeAfterEcho != null) {
           entries = [

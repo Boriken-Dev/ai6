@@ -199,6 +199,21 @@ void main() {
     expect(find.textContaining('Expires'), findsWidgets);
   });
 
+  testWidgets('the page says what it is for once, in its header', (
+    tester,
+  ) async {
+    final board = tasksBoard(FakeTasksGateway());
+    addTearDown(board.dispose);
+    await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
+
+    expect(
+      find.textContaining('Missions Moneypenny or'),
+      findsOneWidget,
+      reason: 'the header says it; the page does not say it again',
+    );
+    expect(find.byKey(const ValueKey('tasks-refresh')), findsOneWidget);
+  });
+
   testWidgets('a card that is not re-checked at Confirm says so', (
     tester,
   ) async {

@@ -302,23 +302,14 @@ class _TasksPageState extends State<TasksPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 36),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Missions Moneypenny or an assistant outside AI6 queued for you, '
-                'and what waits for your decision.',
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(color: tokens.muted),
-              ),
-            ),
-            TextButton.icon(
-              key: const ValueKey('tasks-refresh'),
-              onPressed: _loading ? null : _load,
-              icon: const Icon(Icons.refresh, size: 18),
-              label: const Text('Refresh'),
-            ),
-          ],
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            key: const ValueKey('tasks-refresh'),
+            onPressed: _loading ? null : _load,
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('Refresh'),
+          ),
         ),
         if (board.demo) const DemoBanner(),
         const SizedBox(height: 8),

@@ -1,7 +1,8 @@
 import 'dart:convert';
 
 import 'package:caney/notify.dart' show NotifyLeave;
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart';
@@ -30,16 +31,27 @@ class OoSettingsSection extends StatefulWidget {
 }
 
 /// What a device that does not allow notices says beside the switch, with what to do; null when
-/// it allows them or has not been asked.
+/// it allows them or has not been asked. The switch stays on: the choice is the person's, for
+/// every device they sign in on, so the words say it is on for them and not on this one.
 String? deviceSaid(NotifyLeave leave, String? problem) => switch (leave) {
   NotifyLeave.refused =>
-    '${problem ?? 'This device does not allow notices from Outer Office.'} '
-        '${kIsWeb ? 'Allow notices for this site in the browser\'s site settings' : 'Allow notices for Outer Office in Windows Settings, System, Notifications'}'
+    'On for you, not on this device. '
+        '${problem ?? 'This device does not allow notices from Outer Office.'} '
+        '${kIsWeb ? 'Allow notices for this site in the browser\'s site settings' : 'Allow notices for Outer Office in ${_settingsOf(defaultTargetPlatform)}'}'
         ', then save again.',
   NotifyLeave.unavailable =>
-    '${problem ?? 'This device cannot show notices.'} Your choice is kept '
+    'On for you, not on this device. '
+        '${problem ?? 'This device cannot show notices.'} Your choice is kept '
         'for the devices that can.',
   _ => null,
+};
+
+/// Where this desktop keeps the person's choice of which programs may show notices.
+String _settingsOf(TargetPlatform platform) => switch (platform) {
+  TargetPlatform.linux =>
+    'the desktop\'s notification settings (on GNOME, Settings, Notifications)',
+  TargetPlatform.macOS => 'System Settings, Notifications',
+  _ => 'Windows Settings, System, Notifications',
 };
 
 class _OoSettingsSectionState extends State<OoSettingsSection> {
