@@ -487,14 +487,23 @@ mod tests {
         );
 
         let verdict = |verdict| MissionVerdict::new(verdict, "person-m", now, None);
-        state
-            .intake
-            .record_verdict("G", &confirmed, &verdict(OutcomeVerdict::Confirmed))
-            .unwrap();
-        state
-            .intake
-            .record_verdict("G", &disputed, &verdict(OutcomeVerdict::FailedVerification))
-            .unwrap();
+        for (mission_id, judged) in [
+            (&confirmed, OutcomeVerdict::Confirmed),
+            (&disputed, OutcomeVerdict::FailedVerification),
+        ] {
+            // The outcome is filed just after the Mission is held: until then there is nothing
+            // to give a verdict on.
+            let given = verdict(judged);
+            let mut answer = state.intake.record_verdict("G", mission_id, &given);
+            for _ in 0..500 {
+                if answer.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                answer = state.intake.record_verdict("G", mission_id, &given);
+            }
+            answer.unwrap();
+        }
         settle_held(&state);
         wait_for_state(&state, &confirmed, MissionState::Done).await;
         wait_for_state(&state, &disputed, MissionState::Failed).await;

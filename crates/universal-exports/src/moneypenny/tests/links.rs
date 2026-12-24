@@ -437,6 +437,11 @@ async fn a_good_code_binds_a_peer_once() {
     assert_eq!(bound[0].label, "laptop");
     assert_eq!(bound[0].peer_id, relay.peer_id());
     assert!(bound[0].revoked_at.is_none());
+    // The entry follows the change.
+    until("the link to be audited", || {
+        !audits(&served, "moneypenny.own_agent.linked").is_empty()
+    })
+    .await;
     let linked = audits(&served, "moneypenny.own_agent.linked");
     assert_eq!(linked.len(), 1);
     assert_eq!(linked[0].actor, "operator-007");

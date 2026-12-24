@@ -627,10 +627,13 @@ fn a_role_reaches_the_agent_the_roster_selects_and_a_stream_follows_it_to_the_re
         }),
         "the reply reaches the stream: {items:?}"
     );
-    let StreamResponse::StatusUpdate(last) = items.last().unwrap() else {
-        panic!("the stream ends on its state: {items:?}");
+    // A Task that had ended when the stream opened is all of the stream.
+    let last = match items.last().unwrap() {
+        StreamResponse::StatusUpdate(last) => &last.status,
+        StreamResponse::Task(task) => &task.status,
+        _ => panic!("the stream ends on its state: {items:?}"),
     };
-    assert_eq!(last.status.state, TaskState::Completed);
+    assert_eq!(last.state, TaskState::Completed);
     assert_eq!(standin.bodies(), ["who coordinates?"]);
 }
 

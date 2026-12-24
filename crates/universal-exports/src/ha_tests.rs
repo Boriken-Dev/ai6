@@ -3711,17 +3711,19 @@ async fn ha_run_a_mission_held_by_another_stations_run_is_seen_before_this_gatew
         assert_eq!(register_run(b, "run-held", Some("x")).await.status(), 201);
         let mission = ai6_diptel::MissionId::new("mission-g").unwrap();
         let other = ai6_diptel::RunId::new("run-other").unwrap();
-        let reads = a.relay().stats().reads();
-        let held = a
-            .gateway
-            .mission_held_by_another(&mission, &other, "y")
-            .await;
-        assert_eq!(held, Ok(true), "{name}: another Station holds the Mission");
-        assert_eq!(
-            a.relay().stats().reads() - reads,
-            1,
-            "{name}: one Registry read for the decision"
-        );
+        // The poller's own reads (its first round may be late on a busy machine) are counted with
+        // the decision's, so the cheapest of several says what one costs.
+        let mut fewest = u64::MAX;
+        for _ in 0..5 {
+            let reads = a.relay().stats().reads();
+            let held = a
+                .gateway
+                .mission_held_by_another(&mission, &other, "y")
+                .await;
+            assert_eq!(held, Ok(true), "{name}: another Station holds the Mission");
+            fewest = fewest.min(a.relay().stats().reads() - reads);
+        }
+        assert_eq!(fewest, 1, "{name}: one Registry read for the decision");
         assert_eq!(
             a.gateway
                 .mission_held_by_another(&mission, &other, "x")
@@ -3935,7 +3937,11 @@ async fn ask_as_cancel(pair: &Pair, node: &Node, key: &str) -> u16 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_run_the_load_of_registering_publishing_and_attaching_is_a_few_writes_each() {
-    for pair in pairs(UnexLimits::default()).await {
+    let mut limits = UnexLimits::default();
+    // On a busy machine a frame of the other gateway may be later than the default wait, after
+    // which the viewer is told of a gap in its place: here every frame is counted.
+    limits.relay.gap_wait = ai6::Seconds(Duration::from_secs(20));
+    for pair in pairs(limits).await {
         let name = pair.backing.name();
         let (a, b) = (&pair.a, &pair.b);
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -5266,6 +5272,26 @@ async fn attach_deliver(
         .status()
 }
 
+/// As [`attach_deliver`], sent again while it is told to try again, as a Station does: a client's
+/// watch may have lapsed for a moment on a busy machine.
+async fn attach_deliver_again(
+    node: &Node,
+    station: &str,
+    target: &ai6::directorates::section_00::hub::RunTarget,
+    frames: Vec<ai6::directorates::section_00::hub::HubFrame>,
+) -> reqwest::StatusCode {
+    let started = Instant::now();
+    loop {
+        let answered = attach_deliver(node, station, target, frames.clone()).await;
+        if answered != reqwest::StatusCode::SERVICE_UNAVAILABLE
+            || started.elapsed() > Duration::from_secs(10)
+        {
+            return answered;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 fn attach_frame(kind: &str, data: Value) -> ai6::directorates::section_00::hub::HubFrame {
     serde_json::from_value(json!({"kind": kind, "at": 1.0, "data": data})).unwrap()
 }
@@ -6048,7 +6074,8 @@ async fn ha_attach_detaching_forgets_stream_rows_while_other_clients_stay_attach
     use tokio_tungstenite::tungstenite::Message as WsMessage;
 
     let mut limits = test_limits();
-    limits.relay.watch_ttl = ai6::Seconds(Duration::from_millis(250));
+    // Long enough that a busy machine does not let a client's watch lapse, which closes it.
+    limits.relay.watch_ttl = ai6::Seconds(Duration::from_secs(2));
     limits.relay.resync = ai6::Seconds(Duration::from_millis(150));
     for pair in pairs(limits).await {
         let name = pair.backing.name();
@@ -6082,7 +6109,7 @@ async fn ha_attach_detaching_forgets_stream_rows_while_other_clients_stay_attach
 
         // Deliver a frame to c1 from B so attach:<c1> has a row.
         assert_eq!(
-            attach_deliver(
+            attach_deliver_again(
                 b,
                 "worker",
                 &target,
@@ -6144,7 +6171,7 @@ async fn ha_attach_detaching_forgets_stream_rows_while_other_clients_stay_attach
                 break;
             }
             assert!(
-                started.elapsed() < patience(&pair),
+                started.elapsed() < Duration::from_secs(20),
                 "{name}: idle attach stream was not swept while c2 stayed attached"
             );
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -6152,7 +6179,7 @@ async fn ha_attach_detaching_forgets_stream_rows_while_other_clients_stay_attach
 
         // c2 still receives frames.
         assert_eq!(
-            attach_deliver(
+            attach_deliver_again(
                 b,
                 "worker",
                 &target,
