@@ -1334,15 +1334,13 @@ async fn provider_refusal(
     record: ConfigRecord,
     definition: &StoredRecord,
 ) -> Result<Option<String>, ApiError> {
-    let Ok(Some(form)) = record.form() else {
-        return Ok(None);
-    };
-    // A schema that cannot be read as a value is one nobody can judge a record by.
-    let Ok(schema) = form.schema.to_value() else {
+    // Kept once made: a form reads its record's type many times over, and an apply judges many records.
+    let schema = crate::config_secrets::family_schema(record);
+    let Some(schema) = Option::as_ref(&schema) else {
         return Ok(None);
     };
     let reports = crate::providers::every_host(gateway).await?;
-    if let Err(refused) = ai6::providers::check_provider_settings(&schema, definition, &reports) {
+    if let Err(refused) = ai6::providers::check_provider_settings(schema, definition, &reports) {
         return Ok(Some(refused));
     }
     if record == ConfigRecord::Pool {

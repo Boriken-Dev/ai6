@@ -284,7 +284,7 @@ pub(crate) fn redact_unex_as(definition: &mut StoredRecord, live: Option<&Stored
 
 /// The schema of a family's record with its references inlined, read once; none for a family that has no
 /// form or whose schema cannot be read.
-fn family_schema(record: ai6::ConfigRecord) -> std::sync::Arc<Option<Value>> {
+pub(crate) fn family_schema(record: ai6::ConfigRecord) -> std::sync::Arc<Option<Value>> {
     use std::sync::{Arc, Mutex, OnceLock, PoisonError};
     static KNOWN: OnceLock<Mutex<BTreeMap<String, Arc<Option<Value>>>>> = OnceLock::new();
     let known = KNOWN.get_or_init(Default::default);
