@@ -5463,7 +5463,9 @@ async fn ready(State(gateway): State<Gateway>) -> axum::response::Response {
 #[derive(Deserialize)]
 struct IssueAccessTokenRequest {
     person_id: String,
-    ttl_seconds: u64,
+    /// How long the token lasts; the gateway's `access_token_ttl` when it is left out.
+    #[serde(default)]
+    ttl_seconds: Option<u64>,
 }
 
 /// What `POST /v1/auth/renew` answers: the token's times, and no secret.
@@ -5613,7 +5615,7 @@ async fn issue_access_token(
         .authenticate_station(bearer(&headers)?)
         .map_err(ApiError::from)?;
     caller.refuse_certified("POST /v1/station/access-tokens")?;
-    let ttl = access_token_ttl(&gateway, Some(request.ttl_seconds))?;
+    let ttl = access_token_ttl(&gateway, request.ttl_seconds)?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::internal)?;
     let session_max = gateway.config.unex().gateway.session_max;
     let issued = issue_station_bearer(registry, request.person_id, ttl, session_max).await?;

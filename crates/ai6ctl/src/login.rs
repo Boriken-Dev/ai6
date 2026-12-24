@@ -24,8 +24,13 @@ pub(crate) const CODE_ENV: &str = "UNEX_CODE";
 #[derive(Debug, Args)]
 pub(crate) struct LoginArgs {
     /// The account name to sign in as.
-    #[arg(long)]
-    name: String,
+    #[arg(long, required_unless_present = "first_start")]
+    name: Option<String>,
+    /// On the host that runs a first-start gateway (one listening on loopback with no
+    /// `[unex] station_token` of its own): sign in as the account that runs it, with the
+    /// owner-only `station-token` file only that account (or root) can read, and no password.
+    #[arg(long, conflicts_with_all = ["name", "password_file", "recovery"])]
+    first_start: bool,
     /// Read the password from this file's first line. Without it the password is
     /// `UNEX_PASSWORD`, else the first line of standard input.
     #[arg(long, value_name = "FILE")]
@@ -115,7 +120,82 @@ fn refused(status: StatusCode, body: &[u8], wait: Option<u64>) -> String {
     format!("Universal Exports returned HTTP {status}{reason}{wait}")
 }
 
-pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Result<(), String> {
+/// The person a first-start gateway made chief: the owner of the Station token file it keeps, the
+/// account that runs it (the id the gateway's directory knows it by, not `person:` and the id).
+#[cfg(unix)]
+fn first_start_person(file: &std::path::Path) -> Result<String, String> {
+    use std::os::unix::fs::MetadataExt as _;
+    std::fs::metadata(file)
+        .map(|meta| meta.uid().to_string())
+        .map_err(|error| format!("cannot read {}: {}", file.display(), error.kind()))
+}
+
+#[cfg(not(unix))]
+fn first_start_person(_file: &std::path::Path) -> Result<String, String> {
+    Err(
+        "--first-start names the account by the owner of the Station token file, which this \
+         system does not tell; sign in with the account's password"
+            .to_owned(),
+    )
+}
+
+/// The body of `POST /v1/station/access-tokens`; no lifetime asks for the gateway's own.
+#[derive(serde::Serialize)]
+struct Ask<'a> {
+    person_id: &'a str,
+}
+
+/// `login --first-start`: the token of the account that runs the gateway on this host, asked of
+/// the gateway with the Station token in its state directory, which only that account can read.
+/// Whoever can read the file can ask the same of the gateway by hand, so this gives no one more.
+async fn first_start(
+    client: &Client,
+    server: &Url,
+    config: Option<&std::path::Path>,
+) -> Result<IssuedAccessToken, String> {
+    let located = ai6::bootstrap::Bootstrap::find(config).map_err(|error| error.to_string())?;
+    let state_dir = located
+        .unex_state_dir()
+        .map_err(|error| error.to_string())?;
+    let token = ai6::bootstrap::local_token::read_station_token(&state_dir)?.ok_or_else(|| {
+        format!(
+            "no gateway on this host made a Station token in {}: sign in with the account's \
+             password (`ai6ctl login --name`)",
+            state_dir.display()
+        )
+    })?;
+    let person = first_start_person(&ai6::bootstrap::local_token::station_token_path(&state_dir))?;
+    let mut url = server.clone();
+    url.set_path("/v1/station/access-tokens");
+    let response = client
+        .post(url)
+        .bearer_auth(token.as_str())
+        .json(&Ask { person_id: &person })
+        .send()
+        .await
+        .map_err(|error| crate::contact_failure(&error))?;
+    let status = response.status();
+    let body = response
+        .bytes()
+        .await
+        .map(|bytes| bytes.to_vec())
+        .unwrap_or_default();
+    if status != StatusCode::CREATED {
+        return Err(refused(status, &body, None));
+    }
+    serde_json::from_slice(&body).map_err(|_| "the gateway issued no token".to_owned())
+}
+
+pub(crate) async fn login(
+    client: &Client,
+    server: &Url,
+    config: Option<&std::path::Path>,
+    args: LoginArgs,
+) -> Result<(), String> {
+    if args.first_start {
+        let issued = first_start(client, server, config).await?;
+        return show_token(&issued, args.output);
+    }
     let secret = match (&args.password_file, std::env::var(PASSWORD_ENV)) {
         (Some(path), _) => std::fs::read_to_string(path)
             .map_err(|error| format!("cannot read {}: {}", path.display(), error.kind()))?
@@ -130,7 +210,7 @@ pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Res
         client,
         server,
         &LoginRequest {
-            name: args.name,
+            name: args.name.unwrap_or_default(),
             secret,
             ..LoginRequest::default()
         },
@@ -181,8 +261,13 @@ pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Res
     }
     let issued: IssuedAccessToken =
         serde_json::from_slice(&body).map_err(|_| "the gateway issued no token")?;
+    show_token(&issued, args.output)
+}
+
+/// The token, on standard output or in a new file only the person can read.
+fn show_token(issued: &IssuedAccessToken, output: Option<PathBuf>) -> Result<(), String> {
     let token = issued.token.as_str();
-    match args.output {
+    match output {
         Some(path) => {
             ai6::private_file::create_new(&path, format!("{token}\n").as_bytes())
                 .map_err(|error| format!("cannot create {}: {}", path.display(), error.kind()))?;

@@ -2942,7 +2942,7 @@ async fn run() -> Result<(), String> {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             access::run_accounts(&client, &server, &token, command).await?;
         }
-        Command::Login(args) => login::login(&client, &server, args).await?,
+        Command::Login(args) => login::login(&client, &server, cli.config.as_deref(), args).await?,
         Command::Factors { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             login::run(&client, &server, &token, command).await?;
