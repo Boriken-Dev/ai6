@@ -440,9 +440,20 @@ impl RunEnd {
         }
     }
 
-    /// The end a provider's reason names (`exited with code N`), else `fallback`.
+    /// The end a provider's reason names (`exited with code N`, `ended by signal N`), else
+    /// `fallback`.
     pub fn from_reason(reason: &str, fallback: RunEndKind) -> Self {
         const CODE: &str = "exited with code ";
+        const SIGNAL: &str = "ended by signal ";
+        if let Some(at) = reason.find(SIGNAL)
+            && let Ok(signal) = reason[at + SIGNAL.len()..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+        {
+            return Self::signal(signal);
+        }
         reason
             .find(CODE)
             .map(|at| {
@@ -3232,6 +3243,13 @@ mod tests {
                 RunEndKind::Unknown
             ),
             RunEnd::exit_code(3)
+        );
+        assert_eq!(
+            RunEnd::from_reason(
+                "Claude Code was ended by signal 15 before completing the Run",
+                RunEndKind::Unknown
+            ),
+            RunEnd::signal(15)
         );
         assert_eq!(
             RunEnd::from_reason("the agent closed its connection", RunEndKind::Unknown).by,

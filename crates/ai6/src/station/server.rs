@@ -9956,6 +9956,21 @@ fn spawn_event_pump_with_monitor(
                         if event.kind == LIMIT_EVENT {
                             event.kind = "failed".to_owned();
                         }
+                        // A harness a signal ended while this Station asked for nothing is a lost Run: its
+                        // brief is queued again as a new run, not filed failed.
+                        if trial.is_none()
+                            && event.kind == "failed"
+                            && let Some((reason, end)) = killed_from_outside(
+                                &state,
+                                &mission_id,
+                                &run,
+                                event.text.as_deref(),
+                            )
+                        {
+                            notes.write_now(&state, &mission_id);
+                            recovery::give_up_with(&state, &mission_id, Some(&run), &reason, end);
+                            break;
+                        }
                         let grader = trial
                             .as_ref()
                             .filter(|_| event.kind == "completed")
@@ -9998,6 +10013,14 @@ fn spawn_event_pump_with_monitor(
                     break;
                 }
                 Err(error) => {
+                    if trial.is_none()
+                        && let Some((reason, end)) =
+                            killed_from_outside(&state, &mission_id, &run, Some(&error))
+                    {
+                        notes.write_now(&state, &mission_id);
+                        recovery::give_up_with(&state, &mission_id, Some(&run), &reason, end);
+                        break;
+                    }
                     let event = AgentEvent {
                         kind: "failed".to_owned(),
                         text: Some(error),
@@ -10202,6 +10225,28 @@ impl Launched {
             tape,
         );
     }
+}
+
+/// The reason and end of a Run whose harness a signal ended while its Mission was working and this
+/// Station asked for nothing (a stop or an interrupt takes the Run out of the Station's book
+/// first): the harness was killed from outside, so the Run is lost and its work goes on as a new
+/// run, never a failure of the Mission's own.
+fn killed_from_outside(
+    state: &DaemonState,
+    mission_id: &str,
+    run: &Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>,
+    text: Option<&str>,
+) -> Option<(String, RunEnd)> {
+    let reason = text?;
+    let end = RunEnd::from_reason(reason, RunEndKind::Unknown);
+    let working = state
+        .missions
+        .lock()
+        .ok()?
+        .get(mission_id)
+        .is_some_and(|mission| mission.state == MissionState::Working);
+    (end.by == RunEndKind::Signal && working && is_current_run(state, mission_id, run))
+        .then(|| (reason.to_owned(), end))
 }
 
 fn is_current_run(
@@ -16385,6 +16430,58 @@ handler = \"mock-agent\"
         assert!(ended.trial.is_some() && ended.trial_passed.is_none());
         assert!(!workspace.exists());
         assert!(!state.runs.lock().unwrap().contains_key(mission));
+    }
+
+    /// The kinds of the events a Mission has queued so far.
+    fn queued_kinds(state: &DaemonState, mission: &str) -> Vec<String> {
+        state
+            .events
+            .lock()
+            .unwrap()
+            .get(mission)
+            .map(|queue| queue.iter().map(|event| event.kind.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_harness_a_signal_ended_is_a_lost_run_and_one_that_exited_is_a_failed_one() {
+        for (mission, said, kind) in [
+            (
+                "killed-run",
+                "Claude Code was ended by signal 15 before completing the Run",
+                "lost",
+            ),
+            (
+                "exited-run",
+                "Claude Code exited with code 1 before completing the Run",
+                "failed",
+            ),
+        ] {
+            let (state, run) = mock_run_state(
+                mission,
+                RunGate::default(),
+                None,
+                VecDeque::from([AgentEvent::new("failed", Some(said.to_owned()))]),
+            );
+            spawn_event_pump(state.clone(), mission.to_owned(), run);
+            let seen = tokio::time::timeout(Duration::from_secs(10), async {
+                loop {
+                    let kinds = queued_kinds(&state, mission);
+                    if kinds.iter().any(|queued| queued == kind) {
+                        break kinds;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await;
+            state.stopping.store(true, Ordering::Release);
+            let seen = seen.unwrap_or_else(|_| panic!("{mission}: no {kind} event"));
+            assert!(
+                seen.iter()
+                    .all(|queued| queued != if kind == "lost" { "failed" } else { "lost" }),
+                "{mission}: {seen:?}"
+            );
+        }
     }
 
     #[tokio::test]
