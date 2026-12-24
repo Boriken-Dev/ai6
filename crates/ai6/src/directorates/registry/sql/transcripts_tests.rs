@@ -70,6 +70,16 @@ fn entries() -> Vec<AssistantLogEntry> {
         .spent(7, 9),
         entry(2, of("a_kind_of_later", odd)).turn(AssistantTurn::default()),
         entry(3, AssistantLogEvent::Person(None)),
+        entry(
+            4,
+            of(
+                "source",
+                serde_json::json!({
+                    "source": "stations", "scope": {"station_id": "hq"}, "ok": false,
+                    "reason": "Station away",
+                }),
+            ),
+        ),
     ]
 }
 
@@ -202,7 +212,7 @@ fn entries_of_every_shape_move_whole_and_back() {
             .sum();
         assert_eq!(
             (listed[0].bytes, listed[0].entries, listed[0].last_at),
-            (size as u64, 4, AT + 3.0)
+            (size as u64, 5, AT + 4.0)
         );
         assert_eq!((listed[1].bytes, listed[1].first_at), (86, 5.5));
         let added = entry(20, AssistantLogEvent::Tools);
@@ -244,11 +254,11 @@ fn what_is_pruned_from_the_log_goes_from_the_kept_log() {
             )
         };
         let removed = registry.prune_assistant_log(Some(AT + 1.0), Limit::UNBOUNDED);
-        assert_eq!((removed.unwrap(), kept()), (1, 3));
+        assert_eq!((removed.unwrap(), kept()), (1, 4));
         let newest = registry.assistant_log("c-1").unwrap().pop().unwrap();
         let size = serde_json::to_vec(&newest).unwrap().len() as u64;
         let removed = registry.prune_assistant_log(None, Limit::at(size));
-        assert_eq!((removed.unwrap(), kept()), (2, 1));
+        assert_eq!((removed.unwrap(), kept()), (3, 1));
         assert_eq!(registry.assistant_log("c-1").unwrap(), [newest]);
     });
 }
