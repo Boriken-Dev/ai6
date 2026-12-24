@@ -39,6 +39,8 @@ mkdir -p ai6-home/config
 The command also builds the library that checks the passwords of the host's own accounts, which on
 Linux needs PAM's development files (`libpam0g-dev` on Debian, `pam-devel` on Fedora).
 
+The command then loads what it laid out the way a Station does and refuses a layout a Run could not use: a handler whose harness has no terminal provider to suit it (`pty` for one that may want a terminal, `pipe` for one that speaks JSON), or no safe house. It names the library to build (`ai6_terminal_pty`, `ai6_terminal_pipe`, `ai6_safehouse_git`), which `cargo build --workspace --all-features` builds along with the rest; a build of some of the packages alone leaves them out.
+
 A release archive has the same tree, so installing a release is unpacking it. The libraries are the shared libraries Cargo built (`.so` on Linux, `.dylib` on macOS, `.dll` on Windows). A
 `[station.plugins] paths` of your own, or `--plugin-path` on the command, replaces the two
 directories, and the start-up log names the directories the Station scanned.
