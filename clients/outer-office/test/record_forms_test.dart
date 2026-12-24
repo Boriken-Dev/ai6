@@ -383,11 +383,6 @@ Future<void> _type(WidgetTester tester, String path, String text) async {
   await tester.pumpAndSettle();
 }
 
-/// Why a test that draws a Source's settings, which stand beside its name inside an entry of a map,
-/// is skipped: guatiao_flutter 9b1c6c9a lays such a part out nowhere (its finding
-/// `a-form-part-beside-its-field-in-a-map-entry-is-not-laid-out`).
-const _besideInAMapEntry = true;
-
 const _kinds = {
   'operations': ('Operations', 'path', '/srv/alpha'),
   'agents': ('Agents', 'description', 'A case officer'),
@@ -1725,7 +1720,39 @@ void main() {
           'github': {'repo': 'c/d'},
         },
       });
-    }, skip: _besideInAMapEntry);
+    });
+
+    for (final name in ['a.b', 'my repo', 'say "hi"', '"quoted"', 'x[0]']) {
+      testWidgets(
+        'a Source named $name keeps its own settings, edited and saved',
+        (tester) async {
+          final roster = FakeRoster(
+            records: {
+              'operations/alpha': {
+                'sources': {
+                  name: {'provider': 'github', 'repo': 'a/b', 'extra': 'e'},
+                  'other': {'provider': 'github', 'repo': 'z/z'},
+                },
+              },
+            },
+          );
+          final board = _signedIn(roster);
+          await _open(tester, board, OoRecordHome.operation);
+          await tester.tap(find.byTooltip('Edit alpha'));
+          await tester.pumpAndSettle();
+          await _showMore(tester, 'sources');
+          await _type(tester, '${keyedPath('sources', name)}.repo', 'c/d');
+          await tester.tap(find.text('Save'));
+          await tester.pumpAndSettle();
+          expect(roster.records['operations/alpha'], {
+            'sources': {
+              name: {'provider': 'github', 'repo': 'c/d', 'extra': 'e'},
+              'other': {'provider': 'github', 'repo': 'z/z'},
+            },
+          });
+        },
+      );
+    }
 
     testWidgets('a Station\'s own records are listed, edited and removed', (
       tester,

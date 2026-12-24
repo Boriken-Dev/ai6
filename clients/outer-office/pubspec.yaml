@@ -57,22 +57,22 @@ dependencies:
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 9b1c6c9ac33f649249328d23dc29ef7b6e5046eb
+      ref: a186ddb31c7eece662c076e12700b11ca738dd13
       path: bindings/dart/guatiao
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 9b1c6c9ac33f649249328d23dc29ef7b6e5046eb
+      ref: a186ddb31c7eece662c076e12700b11ca738dd13
       path: bindings/dart/guatiao_intake
   guatiao_flutter:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 9b1c6c9ac33f649249328d23dc29ef7b6e5046eb
+      ref: a186ddb31c7eece662c076e12700b11ca738dd13
       path: bindings/dart/guatiao_flutter
   guatiao_serde:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 9b1c6c9ac33f649249328d23dc29ef7b6e5046eb
+      ref: a186ddb31c7eece662c076e12700b11ca738dd13
       path: bindings/dart/guatiao_serde
   http: ^1.6.0
   # Draws the provisioning link of a one-time code app as a QR code.
@@ -92,12 +92,12 @@ dependency_overrides:
   guatiao:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 9b1c6c9ac33f649249328d23dc29ef7b6e5046eb
+      ref: a186ddb31c7eece662c076e12700b11ca738dd13
       path: bindings/dart/guatiao
   guatiao_intake:
     git:
       url: https://github.com/Boriken-Dev/guatiao.git
-      ref: 9b1c6c9ac33f649249328d23dc29ef7b6e5046eb
+      ref: a186ddb31c7eece662c076e12700b11ca738dd13
       path: bindings/dart/guatiao_intake
 
 dev_dependencies:

@@ -3,9 +3,9 @@
 # two revisions agree, so each line is a fact about the tree and not a standing exemption.
 #
 #   <repository> <revision of the Dart package> <revision of the Rust crates>
-# guatiao: guatiao_flutter 9b1c6c9a draws form parts (a provider's settings by the provider chosen)
+# guatiao: guatiao_flutter a186ddb3 draws form parts (a provider's settings by the provider chosen, a part beside its field in a map's entry, held paths in either spelling)
 # and the crates the workspace shares name 2e2de028. Between the two guatiao_serde, guatiao_intake
 # and guatiao_channel do not differ at all; the core crate gained records for Rust and C only, and
 # the Dart package gained validate and a strict wire reader: additions, no byte of a value on the
 # wire is written differently.
-Boriken-Dev/guatiao 9b1c6c9ac33f649249328d23dc29ef7b6e5046eb 2e2de028905cf9d5d272761a632d1281363987d0
+Boriken-Dev/guatiao a186ddb31c7eece662c076e12700b11ca738dd13 2e2de028905cf9d5d272761a632d1281363987d0

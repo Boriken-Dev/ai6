@@ -214,13 +214,16 @@ Object? _sorted(Object? value) => switch (value) {
   _ => value,
 };
 
-/// Edits the forms cannot make yet, and why: the Source\'s settings stand beside its name inside a
-/// map entry, which guatiao_flutter 9b1c6c9a lays out nowhere (its finding
-/// `a-form-part-beside-its-field-in-a-map-entry-is-not-laid-out`).
-const _gaps = {'operation with sources | repo'};
-
-/// Edits where the forms now write what the old build did not, and why.
-const _better = <String, Object?>{};
+/// Edits where the forms now write what the old build did not, and why: the old build dropped a
+/// Source's stored key its provider does not name (`extra`) when the Source's own settings were
+/// edited; the form keeps it.
+const _better = <String, Object?>{
+  'operation with sources | repo': {
+    'sources': {
+      'github': {'repo': 'x/y', 'extra': 'e'},
+    },
+  },
+};
 
 void main() {
   _secretsNeverTravel();
@@ -235,7 +238,6 @@ void main() {
 
   for (final MapEntry(key: name, value: one) in _cases.entries) {
     for (final edit in <String?>[null, ...one.edits.keys]) {
-      final gap = _gaps.contains('$name | ${edit ?? ''}');
       testWidgets('$name: ${edit ?? 'saved as it was'}', (tester) async {
         final roster = await openRecord(tester, one.kind, one.stored);
         if (edit != null) await one.edits[edit]!(tester);
@@ -255,7 +257,7 @@ void main() {
             reason: 'what the old forms wrote for the same edit',
           );
         }
-      }, skip: gap);
+      });
     }
   }
 }
