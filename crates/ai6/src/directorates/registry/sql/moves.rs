@@ -821,8 +821,24 @@ pub(super) fn move_back(database: &Database) -> io::Result<()> {
         if version_in(tx)? < to {
             tx.execute("INSERT INTO ai6_schema (version) VALUES ($1)", &[to.into()])?;
         }
-        Ok(())
+        forget_digests(tx, postgres)
     })
+}
+
+/// Has the next open of this build look at every table of records whole. The build that runs until
+/// then knows no digest and clears none, and the tables this move emptied are nothing to it: one of
+/// them removed or changed meanwhile would be taken for whole by the digest kept before.
+fn forget_digests(tx: &mut Tx<'_>, postgres: bool) -> io::Result<()> {
+    let column = if postgres {
+        "SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() \
+         AND table_name = 'coqui_db_schema' AND column_name = 'digest'"
+    } else {
+        "SELECT 1 FROM pragma_table_info('coqui_db_schema') WHERE name = 'digest'"
+    };
+    if tx.query_opt(column, &[])?.is_some() {
+        tx.execute("UPDATE coqui_db_schema SET digest = NULL", &[])?;
+    }
+    Ok(())
 }
 
 /// How a table of one record a row is given back.

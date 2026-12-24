@@ -976,6 +976,51 @@ fn a_database_moved_back_holds_what_was_written_since_and_moves_again() {
 }
 
 #[cfg(feature = "postgres")]
+/// The emptied tables of a database that was moved back look like leftovers, and the build that runs
+/// there says nothing when one is changed or goes: the next start of this build looks at them whole
+/// and stops naming what is amiss, where the digest it kept before would have vouched for them.
+#[test]
+fn a_table_changed_after_the_way_back_stops_the_next_start_by_name() {
+    on_each_database(|location| {
+        make_earlier(location);
+        fill_earlier(location);
+        assert_moved(location);
+        SqlOptions::default().move_back(location).unwrap();
+        raw(location)
+            .write(|tx| {
+                tx.batch(
+                    "DROP INDEX coqui_ix_09000b2af5c9be39; \
+                     ALTER TABLE ai6_rec_api_keys RENAME COLUMN owner_name TO owned",
+                )
+            })
+            .unwrap();
+        let stopped = SqlRegistry::open(location).unwrap_err().to_string();
+        assert!(
+            stopped.contains("ai6_rec_api_keys") && stopped.contains("owner_name"),
+            "{stopped}"
+        );
+        let database = raw(location);
+        assert!(has_table(&database, "ai6_audit"), "nothing moved");
+        // With the column mended, the index that went is the next thing named; made again, it moves.
+        database
+            .write(|tx| tx.batch("ALTER TABLE ai6_rec_api_keys RENAME COLUMN owned TO owner_name"))
+            .unwrap();
+        let stopped = SqlRegistry::open(location).unwrap_err().to_string();
+        assert!(
+            stopped.contains("ai6_rec_access_tokens") && stopped.contains("person_id"),
+            "{stopped}"
+        );
+        raw(location)
+            .write(|tx| {
+                tx.batch(
+                    "CREATE INDEX coqui_ix_09000b2af5c9be39 ON ai6_rec_access_tokens (person_id)",
+                )
+            })
+            .unwrap();
+        assert_moved(location);
+    });
+}
+
 #[test]
 fn the_moved_tables_have_the_statistics_a_plan_needs() {
     let Some(store) = crate::directorates::registry::suite::PostgresStore::new() else {
