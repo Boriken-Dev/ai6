@@ -1081,6 +1081,23 @@ impl Plugins {
             .collect()
     }
 
+    /// The available handlers whose harness no available terminal provider suits, with what the
+    /// harness needs: a JSON harness a provider without a terminal, any other a provider with
+    /// one. A package that holds such a handler cannot run its Runs, whatever else it holds.
+    pub fn handlers_without_a_terminal(&self) -> Vec<(String, HarnessStdio)> {
+        let offers = self.terminal_offers();
+        self.handlers()
+            .into_iter()
+            .filter(|handler| handler.unavailable.is_none())
+            .filter_map(|handler| {
+                let stdio = self.handler(&handler.id, None).ok()?.stdio().ok()?;
+                let wanted = stdio == HarnessStdio::Terminal;
+                let suited = offers.iter().any(|offer| offer.tty == wanted);
+                (!suited).then_some((handler.id, stdio))
+            })
+            .collect()
+    }
+
     /// The terminal provider for a harness that talks over `stdio`, `pinned` or chosen among
     /// [`Plugins::terminal_offers`]; see [`choose_terminal`]. A pinned provider is built and
     /// asked [`Terminal::tty`] itself, whether or not it is among the offers; one that does not
@@ -3833,6 +3850,25 @@ tty = false
         );
     }
 
+    /// A package is told which handlers it holds no terminal for, so that a missing `pty` or
+    /// `pipe` library is found when it is laid out and not by the first Run.
+    #[test]
+    fn a_handler_with_no_terminal_that_suits_it_is_named() {
+        let both = testing::terminal_choice(true);
+        assert_eq!(both.handlers_without_a_terminal(), vec![]);
+        let pty_only = testing::terminal_choice(false);
+        assert_eq!(
+            pty_only.handlers_without_a_terminal(),
+            vec![("json-agent".to_owned(), HarnessStdio::Json)]
+        );
+        let pipe_only = testing::terminal_choice_pipe_only();
+        assert_eq!(
+            pipe_only.handlers_without_a_terminal(),
+            vec![("tty-agent".to_owned(), HarnessStdio::Terminal)],
+            "a harness that wants a terminal is not given one that has none"
+        );
+    }
+
     /// The handler declares what its harness needs; the provider is chosen to suit it.
     #[test]
     fn a_handler_declares_its_stdio_and_gets_a_terminal_that_suits_it() {
@@ -4075,6 +4111,16 @@ pub(crate) mod testing {
         );
     }
 
+    mod pipe_only {
+        use super::*;
+
+        crate::guatiao::local_providers!(
+            id = "ai6-terminal-choice-pipe",
+            version = "0.0.0",
+            providers = [MockPipe, MockJsonHandler, MockTtyHandler]
+        );
+    }
+
     mod pty_only {
         use super::*;
 
@@ -4083,6 +4129,15 @@ pub(crate) mod testing {
             version = "0.0.0",
             providers = [MockPty, MockJsonHandler, MockTtyHandler]
         );
+    }
+
+    /// Both mock handlers, with `pipe` and no `pty`.
+    pub(crate) fn terminal_choice_pipe_only() -> Plugins {
+        let mut registry = Registry::new("ai6-terminal-choice", env!("CARGO_PKG_VERSION"));
+        registry
+            .register_local("ai6-terminal-choice-pipe", pipe_only::library)
+            .expect("mock providers should register");
+        Plugins::from_registry(registry)
     }
 
     /// Both mock handlers, with `pty` and, when `with_pipe`, `pipe`.

@@ -111,7 +111,8 @@ fn lay_out(directory: &Path, release: bool) -> Result<(), String> {
             profile.display()
         )
     })?;
-    copy(&accounts, &lib)
+    copy(&accounts, &lib)?;
+    holds_what_a_run_needs(&lib)
 }
 
 fn main() -> ExitCode {
@@ -138,4 +139,43 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Loads the libraries laid out in `lib` as a Station would, and refuses a package a Run could
+/// not use: a handler of which no terminal provider gives its harness what it needs (`pty` for
+/// one that may want a terminal, `pipe` for one that speaks JSON), or no safe house.
+fn holds_what_a_run_needs(lib: &Path) -> Result<(), String> {
+    let plugins = ai6::station::plugins::Plugins::scan(&[lib.to_path_buf()]);
+    let held = |providers: Vec<ai6::station::plugins::ProviderInfo>| -> Vec<String> {
+        providers.into_iter().map(|provider| provider.id).collect()
+    };
+    let terminals = held(plugins.terminals());
+    let mut lacking = Vec::new();
+    for (handler, stdio) in plugins.handlers_without_a_terminal() {
+        let (wants, library) = match stdio {
+            ai6::HarnessStdio::Json => (ai6::DEFAULT_PIPE, "ai6_terminal_pipe"),
+            ai6::HarnessStdio::Terminal => (ai6::DEFAULT_TERMINAL, "ai6_terminal_pty"),
+        };
+        lacking.push(format!(
+            "the handler {handler} needs the terminal provider {wants} (the library {library}), \
+             and this package holds {}",
+            if terminals.is_empty() {
+                "none".to_owned()
+            } else {
+                terminals.join(", ")
+            }
+        ));
+    }
+    if plugins.safehouses().is_empty() {
+        lacking.push("no safe house provider (ai6_safehouse_git, ai6_safehouse_copy)".to_owned());
+    }
+    if lacking.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is not enough for a Run: {}; build the workspace with `cargo build --workspace \
+         --all-features`, which builds them all",
+        lib.display(),
+        lacking.join("; ")
+    ))
 }
