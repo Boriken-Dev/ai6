@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/roster/provider_parts.dart';
@@ -139,6 +141,75 @@ void main() {
       });
     });
   }
+
+  group('held paths', () {
+    FormPartReady? answer(
+      Map<String, Object?> stored,
+      Map<String, Object?> shown, {
+      required bool flat,
+    }) {
+      FormPartReady? last; // The first answer: a part takes its held paths when it first is ready.
+      final parts = ProviderParts(providers: _report(), stored: stored);
+      final model = ooFormModel(
+        schema: _record(flat: flat),
+        value: shown,
+        partFor: (slot) {
+          final part = parts.partFor(slot);
+          if (part is FormPartReady) last ??= part;
+          return part;
+        },
+      );
+      addTearDown(model.dispose);
+      return last;
+    }
+
+    for (final flat in [true, false]) {
+      Map<String, Object?> record(String provider) => flat
+          ? {'provider': provider, 'token': OoFormModel.redacted}
+          : {
+              'provider': provider,
+              'settings': {'token': OoFormModel.redacted},
+            };
+
+      test(
+        'are named for the provider the record is stored with (flat: $flat)',
+        () {
+          expect(answer(record('vault'), record('vault'), flat: flat)!.held, [
+            'token',
+          ]);
+        },
+      );
+
+      test(
+        'are named for no other provider, whatever the form holds (flat: $flat)',
+        () {
+          // The form holds a value under the name `token` for `other`; the record stores none.
+          expect(
+            answer(record('vault'), record('other'), flat: flat)!.held,
+            isEmpty,
+          );
+        },
+      );
+
+      test(
+        'write the placeholder asked for and no other word (flat: $flat)',
+        () {
+          final model = _model(record('vault'), flat: flat);
+          final written = model.value(placeholder: '[kept]');
+          expect(
+            written,
+            flat
+                ? {'provider': 'vault', 'token': '[kept]'}
+                : {
+                    'provider': 'vault',
+                    'settings': {'token': '[kept]'},
+                  },
+          );
+          expect(jsonEncode(written), isNot(contains(OoFormModel.redacted)));
+        },
+      );
+    }
+  });
 
   test('every answer for a flat field says it stands beside', () {
     for (final reported in [true, false]) {
