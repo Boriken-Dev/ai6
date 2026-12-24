@@ -131,7 +131,7 @@ WebSocket attachments connect directly. API requests continue to use the person'
   login). A change that needs a Station holding the login is queued (202) and made at its next
   check-in. `ai6ctl pools` also lists the logins' standing after the table: Stations, end, renewal,
   lease holder, last result, changes waiting and what a person must run.
-- `ai6ctl login --name NAME [--password-file FILE] [--recovery] [--output FILE]` signs in at `POST /v1/auth/login` and
+- `ai6ctl login --first-start` signs in the account that runs a first-start gateway without a password (see Gotchas). `ai6ctl login --name NAME [--password-file FILE] [--recovery] [--output FILE]` signs in at `POST /v1/auth/login` and
   prints the token (the only thing on standard output). The password is `UNEX_PASSWORD`, the file's first line or the
   first line of standard input; on a `202` it asks for a code (`UNEX_CODE`, else the next line; `--recovery`
   presents a recovery code). `ai6ctl factors status|enrol|confirm CODE|reset PERSON` use `/v1/user/factors` and
@@ -535,7 +535,10 @@ needs), a missing item or a rejected or expired control, `2` for invalid argumen
 ## Gotchas
 
 - The only writes are the controls, green ink decisions and access and account changes above; no flag accepts the
-  Station channel bearer or a terminal-attachment token.
+  Station channel bearer or a terminal-attachment token. `login --first-start` reads the Station token file of a
+  first-start gateway itself (owner-only, never printed or taken from a flag) and asks `POST
+  /v1/station/first-start-access-tokens` for the sign-in of the account that owns the file; a gateway that is not a
+  first start refuses it (403) and the way in is the password.
 - `mission <ID>` and `run <ID>` still show; a Mission or Run literally named
   `cancel`, `retry`, `resume` or `interrupt` is shown with `ai6ctl missions` or
   `ai6ctl runs` instead.

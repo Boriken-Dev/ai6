@@ -1053,6 +1053,9 @@ pub struct Gateway {
     pages_config: Option<PagesConfig>,
     /// The person each live [`StandIn`] reads as, by the SHA-256 of its bearer.
     stand_ins: Arc<std::sync::Mutex<HashMap<String, String>>>,
+    /// Whether this gateway is a first start (on loopback, no Station token or key of its own
+    /// named): only then does `POST /v1/station/first-start-access-tokens` answer.
+    first_start_sign_in: bool,
     /// Live tracker reads waiting for the Headquarters Station.
     source_reads: Arc<source_reads::SourceReads>,
     /// Requests for an MCP server's tools waiting for a Station.
@@ -1362,6 +1365,7 @@ impl Gateway {
             pages: None,
             pages_config: None,
             stand_ins: Arc::default(),
+            first_start_sign_in: false,
             source_reads: Arc::default(),
             mcp_tools: Arc::default(),
             host_acts: Arc::default(),
@@ -1450,6 +1454,15 @@ impl Gateway {
                  signs until they take more"
             )),
         ]
+    }
+
+    /// Marks this gateway a first start: on loopback, with no Station token and no key named in
+    /// the configuration. Only such a gateway answers `POST /v1/station/first-start-access-tokens`,
+    /// which `ai6ctl login --first-start` asks.
+    #[must_use]
+    pub fn first_start_sign_in(mut self, first_start: bool) -> Self {
+        self.first_start_sign_in = first_start;
+        self
     }
 
     /// Creates a gateway backed by the shared Registry for user access tokens.
@@ -3581,6 +3594,10 @@ impl Gateway {
             .route("/v1/station/attach-grants", post(issue_attach_token))
             .route("/v1/station/access-tokens", post(issue_access_token))
             .route(
+                "/v1/station/first-start-access-tokens",
+                post(issue_first_start_access_token),
+            )
+            .route(
                 "/v1/station/access-tokens/{token_id}",
                 axum::routing::delete(revoke_access_token),
             )
@@ -5619,6 +5636,69 @@ async fn issue_access_token(
     let registry = gateway.registry.clone().ok_or_else(ApiError::internal)?;
     let session_max = gateway.config.unex().gateway.session_max;
     let issued = issue_station_bearer(registry, request.person_id, ttl, session_max).await?;
+    Ok((StatusCode::CREATED, Json(issued)))
+}
+
+/// What `POST /v1/station/first-start-access-tokens` asks: the account to sign in.
+#[derive(Deserialize)]
+struct FirstStartTokenRequest {
+    person_id: String,
+}
+
+/// `POST /v1/station/first-start-access-tokens`: the sign-in of a first start, for the account
+/// that runs the gateway, asked with the Station token only that account can read. It answers on
+/// a gateway that is a first start and no other (on loopback, no Station token or key named), its
+/// token lasts what an ordinary sign-in's does and no longer, no lifetime is asked for, and the
+/// token and the Registry's audit both say what it is (`first-start`), not a sign-in.
+async fn issue_first_start_access_token(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
+    Json(request): Json<FirstStartTokenRequest>,
+) -> Result<(StatusCode, Json<IssuedAccessToken>), ApiError> {
+    gateway
+        .authenticate_station(bearer(&headers)?)
+        .map_err(ApiError::from)?;
+    caller.refuse_certified("POST /v1/station/first-start-access-tokens")?;
+    if !gateway.first_start_sign_in {
+        return Err(ApiError::forbidden());
+    }
+    let table = &gateway.config.unex().gateway;
+    let ttl = sign_in_ttl(table, table.access_token_ttl.0);
+    let registry = gateway.registry.clone().ok_or_else(ApiError::internal)?;
+    let issued_at = unix_timestamp()?;
+    let issuer = SignInFactor::try_new(sign_in::FIRST_START, None, Some(request.person_id.clone()))
+        .map_err(|_| ApiError::internal())?;
+    let audit = AuditRecord {
+        id: Uuid::new_v4().to_string(),
+        actor: format!("station-token (first start) for {}", request.person_id),
+        action: "access_token.first_start".to_owned(),
+        operation: String::new(),
+        resource: Some(format!("sign-in:{}", request.person_id)),
+        target: request.person_id.clone(),
+        at: issued_at,
+    };
+    let audited = registry.clone();
+    tokio::task::spawn_blocking(move || audited.record_audit(&audit))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())?;
+    let session_max = table.session_max;
+    let issued = store_bearer(
+        registry,
+        request.person_id,
+        Times {
+            issued_at,
+            expires_at: issued_at + ttl.as_secs_f64(),
+            now: issued_at,
+            idle: None,
+        },
+        session_max,
+        None,
+        vec![issuer],
+        None,
+    )
+    .await?;
     Ok((StatusCode::CREATED, Json(issued)))
 }
 
@@ -10097,6 +10177,15 @@ mod tests {
             login: LoginLimits,
             providers: impl FnOnce(AccessProviders) -> AccessProviders,
         ) -> Self {
+            Self::started(change, login, providers, false).await
+        }
+
+        async fn started(
+            change: impl FnOnce(&mut ai6::UnexGatewayLimits),
+            login: LoginLimits,
+            providers: impl FnOnce(AccessProviders) -> AccessProviders,
+            first_start: bool,
+        ) -> Self {
             let mut limits = ai6::UnexLimits::default();
             // The idle limit is its own tests': the others judge renewal by the cap alone.
             limits.gateway.session_idle = TimeLimit::UNBOUNDED;
@@ -10120,7 +10209,8 @@ mod tests {
                     people.clone(),
                     people,
                     Arc::new(RoleAuthorizer::default()),
-                )));
+                )))
+                .first_start_sign_in(first_start);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let server = tokio::spawn(async move {
@@ -10424,6 +10514,105 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(issued.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// What `POST /v1/station/first-start-access-tokens` answers `person` with the Station token.
+    async fn first_start_token(signing: &Signing, person: &str) -> reqwest::Response {
+        reqwest::Client::new()
+            .post(format!(
+                "{}/v1/station/first-start-access-tokens",
+                signing.base
+            ))
+            .bearer_auth("m-token-that-is-long-enough-for-testing")
+            .json(&serde_json::json!({ "person_id": person }))
+            .send()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_first_start_token_lasts_what_a_sign_in_does_and_says_what_it_is() {
+        let signing = Signing::started(
+            |gateway| {
+                gateway.access_token_ttl = ai6::Seconds::new(3_600);
+                gateway.session_idle = TimeLimit::secs(900);
+            },
+            LoginLimits::default(),
+            |providers| providers,
+            true,
+        )
+        .await;
+        let before = unix_timestamp().ok().unwrap();
+        let signed_in: serde_json::Value = signing.login(None).await.json().await.unwrap();
+        let ordinary = time_in(&signed_in, "expires_at") - before;
+        let issued = first_start_token(&signing, "alice-id").await;
+        assert_eq!(issued.status(), StatusCode::CREATED);
+        let issued: serde_json::Value = issued.json().await.unwrap();
+        let lasts = time_in(&issued, "expires_at") - before;
+        assert!(
+            lasts <= ordinary + 1.0 && lasts <= 901.0,
+            "first start {lasts} s, ordinary {ordinary} s"
+        );
+        // The record names the first start, not a Station's token and not a password.
+        let record = signing
+            .registry
+            .find_access_token(&access_token_digest(issued["token"].as_str().unwrap()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            record
+                .factors()
+                .iter()
+                .map(|factor| factor.method().to_owned())
+                .collect::<Vec<_>>(),
+            [sign_in::FIRST_START]
+        );
+        let audited = signing
+            .registry
+            .list_audit_by_action("access_token.first_start", 10)
+            .unwrap();
+        assert_eq!(audited.len(), 1, "{audited:?}");
+        assert_eq!(audited[0].target, "alice-id");
+        // It renews as a Station's token does: no sign-in is decided again.
+        assert_eq!(
+            reqwest::Client::new()
+                .post(format!("{}/v1/auth/renew", signing.base))
+                .bearer_auth(issued["token"].as_str().unwrap())
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
+    }
+
+    #[tokio::test]
+    async fn a_gateway_that_is_not_a_first_start_refuses_the_first_start_token() {
+        let signing = Signing::new(|_| {}).await;
+        assert_eq!(
+            first_start_token(&signing, "alice-id").await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert!(
+            signing
+                .registry
+                .list_audit_by_action("access_token.first_start", 10)
+                .unwrap()
+                .is_empty(),
+            "a refusal leaves no token and no audit of one"
+        );
+        // And a first start's still wants the Station token.
+        let first = Signing::started(|_| {}, LoginLimits::default(), |p| p, true).await;
+        let no_token = reqwest::Client::new()
+            .post(format!(
+                "{}/v1/station/first-start-access-tokens",
+                first.base
+            ))
+            .json(&serde_json::json!({ "person_id": "alice-id" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(no_token.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

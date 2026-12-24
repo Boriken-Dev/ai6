@@ -145,6 +145,19 @@ struct Ask<'a> {
     person_id: &'a str,
 }
 
+/// What a refusal of the first-start sign-in says: a gateway that is not a first start (it listens
+/// beyond loopback, or names a Station token or its keys) answers 403, and the way in then is the
+/// account's password.
+fn first_start_refusal(status: StatusCode, body: &[u8]) -> String {
+    if status == StatusCode::FORBIDDEN {
+        return "this gateway is not a first start (it listens beyond loopback, or its \
+                configuration names its Station token or keys), so it gives no sign-in without \
+                a password: use `ai6ctl login --name NAME`"
+            .to_owned();
+    }
+    refused(status, body, None)
+}
+
 /// `login --first-start`: the token of the account that runs the gateway on this host, asked of
 /// the gateway with the Station token in its state directory, which only that account can read.
 /// Whoever can read the file can ask the same of the gateway by hand, so this gives no one more.
@@ -166,7 +179,7 @@ async fn first_start(
     })?;
     let person = first_start_person(&ai6::bootstrap::local_token::station_token_path(&state_dir))?;
     let mut url = server.clone();
-    url.set_path("/v1/station/access-tokens");
+    url.set_path("/v1/station/first-start-access-tokens");
     let response = client
         .post(url)
         .bearer_auth(token.as_str())
@@ -181,7 +194,7 @@ async fn first_start(
         .map(|bytes| bytes.to_vec())
         .unwrap_or_default();
     if status != StatusCode::CREATED {
-        return Err(refused(status, &body, None));
+        return Err(first_start_refusal(status, &body));
     }
     serde_json::from_slice(&body).map_err(|_| "the gateway issued no token".to_owned())
 }
@@ -352,6 +365,17 @@ pub(crate) async fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gateway_that_is_not_a_first_start_says_to_use_the_password() {
+        let said = first_start_refusal(
+            StatusCode::FORBIDDEN,
+            br#"{"error":"request is not authorized"}"#,
+        );
+        assert!(said.contains("not a first start"), "{said}");
+        assert!(said.contains("ai6ctl login --name"), "{said}");
+        assert!(first_start_refusal(StatusCode::UNAUTHORIZED, b"").ends_with("401 Unauthorized"));
+    }
 
     #[test]
     fn a_person_held_off_is_told_how_long() {

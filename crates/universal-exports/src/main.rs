@@ -668,6 +668,9 @@ async fn run(cli: Cli) -> Result<(), String> {
         .map_err(|error| format!("[unex] relay_key: {error}"))?;
     // The gateway owns its key files: what is open to other users is closed before they are used.
     let key_settings = gateway_key_settings(&settings)?;
+    // A first start names none of its keys: only then does the gateway give the account that runs it
+    // a sign-in by the Station token (`ai6ctl login --first-start`).
+    gateway = gateway.first_start_sign_in(first_start_sign_in(listen, &settings, &key_settings));
     let mut key_files = universal_exports::KeyFiles::new().file(relay_key_path.clone());
     for (_, key) in key_settings.all() {
         if let Some(file) = key.file() {
@@ -939,6 +942,24 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
     }
     .map_err(|error| format!("gateway listener failed: {error}"))
+}
+
+/// Whether this start is one `ai6ctl login --first-start` may sign in to: on loopback, with none of
+/// `[unex]`'s token, keys, public origin and proxy secret named. Everything it holds it made itself,
+/// and nobody has set it up to be reached from elsewhere, through a reverse proxy included.
+fn first_start_sign_in(
+    listen: std::net::SocketAddr,
+    settings: &Settings,
+    keys: &GatewayKeySettings,
+) -> bool {
+    let unex = &settings.located.value.unex;
+    on_loopback(listen)
+        && unex.station_token.is_none()
+        && unex.factor_key.is_none()
+        && unex.relay_key.is_none()
+        && unex.public_origin.is_none()
+        && unex.proxy_secret.is_none()
+        && keys.all().iter().all(|(_, key)| !key.named)
 }
 
 /// The keys the gateway keeps, as `ai6.cfg` names them or as earlier releases kept them in files.
@@ -2393,6 +2414,53 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn only_a_first_start_on_loopback_with_no_key_named_gives_the_first_start_sign_in() {
+        let keys = |named: bool| {
+            let key = |name: &str| {
+                if named {
+                    ai6::bootstrap::GatewayKey::named(ai6::bootstrap::SecretRef::file(name))
+                } else {
+                    ai6::bootstrap::GatewayKey::unnamed_file(name)
+                }
+            };
+            GatewayKeySettings {
+                agent_link: key("a"),
+                browser_link: key("b"),
+                liaison: key("c"),
+                pages: key("d"),
+            }
+        };
+        let settings = || Settings {
+            located: ai6::bootstrap::Located::default(),
+        };
+        let loopback: std::net::SocketAddr = "127.0.0.1:0".parse().unwrap();
+        let beyond: std::net::SocketAddr = "0.0.0.0:0".parse().unwrap();
+        assert!(first_start_sign_in(loopback, &settings(), &keys(false)));
+        assert!(
+            !first_start_sign_in(beyond, &settings(), &keys(false)),
+            "a gateway that listens beyond loopback"
+        );
+        assert!(
+            !first_start_sign_in(loopback, &settings(), &keys(true)),
+            "a gateway whose keys the configuration names"
+        );
+        let mut with_token = settings();
+        with_token.located.value.unex.station_token =
+            Some(ai6::bootstrap::SecretRef::file("token"));
+        assert!(
+            !first_start_sign_in(loopback, &with_token, &keys(false)),
+            "a gateway with a Station token of its own"
+        );
+        // A deployment behind a reverse proxy listens on loopback too: one name alone tells it.
+        let mut proxied = settings();
+        proxied.located.value.unex.public_origin = Some("https://ai6.example".to_owned());
+        assert!(
+            !first_start_sign_in(loopback, &proxied, &keys(false)),
+            "a gateway reached through a proxy"
+        );
+    }
 
     #[test]
     fn a_host_with_no_pam_file_for_the_service_is_told_so_and_what_to_do() {

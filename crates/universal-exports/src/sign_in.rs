@@ -307,9 +307,14 @@ fn listed_providers(record: &SignInPolicyProvider) -> Vec<String> {
 /// The step a Station's token carries: no sign-in made it, and none decides it again.
 pub(crate) const STATION: &str = "station";
 
-/// Whether `factors` say a Station issued the token.
+/// The step the token of a first start carries (`ai6ctl login --first-start`): no sign-in made it,
+/// and the audit says so.
+pub(crate) const FIRST_START: &str = "first-start";
+
+/// Whether `factors` say a Station issued the token, or the first start did: no sign-in made it,
+/// so none is decided again and it takes no further steps.
 pub(crate) fn from_station(factors: &[SignInFactor]) -> bool {
-    matches!(factors, [only] if only.method() == STATION)
+    matches!(factors, [only] if only.method() == STATION || only.method() == FIRST_START)
 }
 
 impl AccessProviders {
