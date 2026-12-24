@@ -50,6 +50,10 @@ native windows build their app with `boardThemedApp`.
   `settings-of:`, `flat-settings-of:` and `account-kind:` (`null` only when no provider is chosen; a chosen one not yet
   reported is Pending or Unknown; flat parts are always `beside`; held paths only for the provider the record is stored
   with), and `choicesFor(slot)` asks per field. Nothing of that is kept per kind of record outside these files.
+  Every path the app names to the form (`held`, `problems`, `unavailable`, the review's secrets) is written as the form writes
+  it: `a.b` for a member of a group, `a[b]` for a map's entry (`keyedPath`), never a dotted guess; `test/form_paths_test.dart`
+  holds entries named with a dot, a space and quotes. `test/unreported_provider_test.dart` holds the rule that a provider no
+  Station reports keeps its stored settings on save.
 - `[oo]` is generated from its Rust declaration and the settings form uses the same schema.
   The deployment's public file supplies defaults. Both desktop and web read and save the
   person's record through `/v1/user/oo-preferences`. Conditional saves preserve choices
