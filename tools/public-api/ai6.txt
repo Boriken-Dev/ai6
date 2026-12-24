@@ -7764,6 +7764,7 @@ pub ai6::directorates::registry::assistant_log::AssistantLogEvent::PermissionSta
 pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Person(core::option::Option<ai6::wire::assistant_events::PersonEntry>)
 pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Proposal(core::option::Option<alloc::boxed::Box<ai6::wire::assistant_events::ProposalCard>>)
 pub ai6::directorates::registry::assistant_log::AssistantLogEvent::ProposalStatus(core::option::Option<alloc::boxed::Box<ai6::wire::assistant_events::ProposalCard>>)
+pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Source(core::option::Option<ai6::wire::assistant_events::SourceEntry>)
 pub ai6::directorates::registry::assistant_log::AssistantLogEvent::ToolCall(core::option::Option<ai6::wire::assistant_events::ToolCall>)
 pub ai6::directorates::registry::assistant_log::AssistantLogEvent::ToolResult(core::option::Option<ai6::wire::assistant_events::ToolResult>)
 pub ai6::directorates::registry::assistant_log::AssistantLogEvent::Tools
@@ -8642,8 +8643,8 @@ pub fn ai6::directorates::registry::store::FileRegistry::quarantine_agent(&self,
 pub fn ai6::directorates::registry::store::FileRegistry::quarantines(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::quarantine::Quarantine>>
 pub fn ai6::directorates::registry::store::FileRegistry::record_incident(&self, &str, ai6::directorates::medical::quarantine::Incident) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::medical::quarantine::Incident>>
 pub fn ai6::directorates::registry::store::FileRegistry::release_quarantine(&self, &str, core::option::Option<&str>) -> core::io::error::Result<bool>
-pub trait ai6::directorates::registry::backend::RegistryBackend: ai6::directorates::registry::ready::Readiness + ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_links::AgentLinkStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::gateway_relay::GatewayRelayStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::leases::LeaseStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::trials::TrialStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
-impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::ready::Readiness + ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_links::AgentLinkStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::gateway_relay::GatewayRelayStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::leases::LeaseStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::trials::TrialStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+pub trait ai6::directorates::registry::backend::RegistryBackend: ai6::directorates::registry::ready::Readiness + ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_links::AgentLinkStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::gateway_relay::GatewayRelayStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::leases::LeaseStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::trials::TrialStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::stops::StationStopStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::ready::Readiness + ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_links::AgentLinkStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::gateway_relay::GatewayRelayStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::leases::LeaseStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::trials::TrialStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::stops::StationStopStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
 pub trait ai6::directorates::registry::backend::ReportStore
 pub fn ai6::directorates::registry::backend::ReportStore::change_report(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
 pub fn ai6::directorates::registry::backend::ReportStore::change_report_rated(&self, &str, ai6::directorates::registry::reports::ReportChange<'_>, ai6::directorates::registry::reports::SourceRating<'_>) -> core::io::error::Result<ai6::directorates::registry::reports::Report>
@@ -8857,6 +8858,21 @@ pub fn T::enrol_station_link(&self, &str, &str, core::option::Option<u64>, f64) 
 pub fn T::remove_station_link(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn T::station_link(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::station_links::StationLinkRecord>>
 pub fn T::station_link_changes(&self, u64) -> core::io::error::Result<ai6::directorates::registry::station_links::StationLinkChanges>
+pub trait ai6::directorates::registry::backend::StationStopStore
+pub fn ai6::directorates::registry::backend::StationStopStore::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::backend::StationStopStore::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::backend::StationStopStore::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::backend::StationStopStore::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 pub trait ai6::directorates::registry::backend::StationStore
 pub fn ai6::directorates::registry::backend::StationStore::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::directorates::registry::backend::StationStore::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>
@@ -10248,6 +10264,10 @@ pub ai6::directorates::registry::limits::StationLimits::mission_capacity: ai6_ap
 pub ai6::directorates::registry::limits::StationLimits::record_bytes: ai6_api::limit::Limit
 pub ai6::directorates::registry::limits::StationLimits::records: ai6_api::limit::Limit
 pub ai6::directorates::registry::limits::StationLimits::settings_bytes: ai6_api::limit::Limit
+pub ai6::directorates::registry::limits::StationLimits::stop_keeps_work: ai6::bounds::TimeLimit
+pub ai6::directorates::registry::limits::StationLimits::stop_longest: ai6::bounds::Seconds
+pub ai6::directorates::registry::limits::StationLimits::stop_text_bytes: ai6_api::limit::Limit
+pub ai6::directorates::registry::limits::StationLimits::stop_usual: ai6::bounds::Seconds
 pub ai6::directorates::registry::limits::StationLimits::verifying_gone_after: ai6::bounds::TimeLimit
 pub ai6::directorates::registry::limits::StationLimits::verifying_report_after: ai6::bounds::TimeLimit
 impl core::default::Default for ai6::directorates::registry::limits::StationLimits
@@ -10477,6 +10497,10 @@ pub fn ai6::directorates::registry::limits::StationLimitsSetters::mission_capaci
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::record_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::records(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::settings_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::directorates::registry::limits::StationLimitsSetters::stop_keeps_work(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
+pub fn ai6::directorates::registry::limits::StationLimitsSetters::stop_longest(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
+pub fn ai6::directorates::registry::limits::StationLimitsSetters::stop_text_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
+pub fn ai6::directorates::registry::limits::StationLimitsSetters::stop_usual(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::verifying_gone_after(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub fn ai6::directorates::registry::limits::StationLimitsSetters::verifying_report_after(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
 pub trait ai6::directorates::registry::limits::TimelineLimitsSetters: coqui_builder::builder::Holds<ai6::directorates::registry::limits::TimelineLimits> + core::marker::Sized
@@ -12858,6 +12882,11 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::set_source_cursor(&self, &
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::store::AccessTokenStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::extend_access_token(&self, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
@@ -12990,6 +13019,34 @@ pub fn T::enrol_station_link(&self, &str, &str, core::option::Option<u64>, f64) 
 pub fn T::remove_station_link(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn T::station_link(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::station_links::StationLinkRecord>>
 pub fn T::station_link_changes(&self, u64) -> core::io::error::Result<ai6::directorates::registry::station_links::StationLinkChanges>
+pub mod ai6::directorates::registry::stops
+#[non_exhaustive] pub struct ai6::directorates::registry::stops::StationStop
+pub ai6::directorates::registry::stops::StationStop::at: f64
+pub ai6::directorates::registry::stops::StationStop::by: alloc::string::String
+pub ai6::directorates::registry::stops::StationStop::reason: alloc::string::String
+pub ai6::directorates::registry::stops::StationStop::station: alloc::string::String
+pub ai6::directorates::registry::stops::StationStop::until: f64
+impl ai6::directorates::registry::stops::StationStop
+pub fn ai6::directorates::registry::stops::StationStop::new(impl core::convert::Into<alloc::string::String>, f64, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
+impl core::convert::From<ai6::directorates::registry::stops::StationStop> for ai6::wire::StationStopped
+pub fn ai6::wire::StationStopped::from(ai6::directorates::registry::stops::StationStop) -> Self
+pub trait ai6::directorates::registry::stops::StationStopStore
+pub fn ai6::directorates::registry::stops::StationStopStore::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::stops::StationStopStore::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::stops::StationStopStore::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::stops::StationStopStore::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+pub fn ai6::directorates::registry::stops::check_call(&str, core::time::Duration, &str, &str, &ai6::directorates::registry::limits::StationLimits) -> core::io::error::Result<()>
+pub fn ai6::directorates::registry::stops::ends_with(core::option::Option<f64>, f64, core::time::Duration) -> bool
 pub mod ai6::directorates::registry::store
 #[non_exhaustive] pub enum ai6::directorates::registry::store::LeaseRecovery
 pub ai6::directorates::registry::store::LeaseRecovery::Failed
@@ -13347,6 +13404,11 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_source_cursor(&self
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::store::AccessTokenStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::extend_access_token(&self, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
@@ -15593,6 +15655,7 @@ pub ai6::station::limits::SchedulerLimits::retry_backoff_max: ai6::bounds::Secon
 pub ai6::station::limits::SchedulerLimits::role_catalog_bytes: ai6_api::limit::Limit
 pub ai6::station::limits::SchedulerLimits::shutdown_wait: ai6::bounds::Seconds
 pub ai6::station::limits::SchedulerLimits::start_deadline: ai6::bounds::TimeLimit
+pub ai6::station::limits::SchedulerLimits::start_report_after: u32
 impl core::default::Default for ai6::station::limits::SchedulerLimits
 pub fn ai6::station::limits::SchedulerLimits::default() -> Self
 #[non_exhaustive] pub struct ai6::station::limits::SecretLimits
@@ -15982,6 +16045,7 @@ pub fn ai6::station::limits::SchedulerLimitsSetters::retry_backoff_max(self, imp
 pub fn ai6::station::limits::SchedulerLimitsSetters::role_catalog_bytes(self, impl core::convert::Into<ai6_api::limit::Limit>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::shutdown_wait(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::SchedulerLimitsSetters::start_deadline(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
+pub fn ai6::station::limits::SchedulerLimitsSetters::start_report_after(self, u32) -> Self
 pub trait ai6::station::limits::SecretLimitsSetters: coqui_builder::builder::Holds<ai6::station::limits::SecretLimits> + core::marker::Sized
 pub fn ai6::station::limits::SecretLimitsSetters::lease_ttl(self, impl core::convert::Into<ai6::bounds::Seconds>) -> Self
 pub fn ai6::station::limits::SecretLimitsSetters::max_lease_ttl(self, impl core::convert::Into<ai6::bounds::TimeLimit>) -> Self
@@ -17241,6 +17305,7 @@ pub const ai6::station::server::DEFAULT_LISTEN: core::net::socket_addr::SocketAd
 pub const ai6::station::server::DEFAULT_LOAD_SAMPLE_EVERY: core::time::Duration
 pub const ai6::station::server::DEFAULT_MAX_CONCURRENT_MISSIONS: usize
 pub const ai6::station::server::DEFAULT_RESOURCES_EVERY: core::time::Duration
+pub fn ai6::station::server::daemon_station_id(&std::path::Path) -> alloc::string::String
 pub fn ai6::station::server::open_existing_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
 pub fn ai6::station::server::open_sealing_vault(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str, &ai6::directorates::m::policies::PolicyHandle) -> core::io::error::Result<alloc::sync::Arc<ai6::directorates::q::sealing::Vault>>
 pub async fn ai6::station::server::serve<F>(core::net::socket_addr::SocketAddr, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
@@ -17553,6 +17618,11 @@ impl serde_core::ser::Serialize for ai6::wire::assistant_events::RouteView
 pub fn ai6::wire::assistant_events::RouteView::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::wire::assistant_events::RouteView
 pub fn ai6::wire::assistant_events::RouteView::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub struct ai6::wire::assistant_events::SourceEntry
+pub ai6::wire::assistant_events::SourceEntry::ok: bool
+pub ai6::wire::assistant_events::SourceEntry::reason: core::option::Option<alloc::string::String>
+pub ai6::wire::assistant_events::SourceEntry::scope: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::wire::assistant_events::SourceEntry::source: alloc::string::String
 pub struct ai6::wire::assistant_events::ToolCall
 pub ai6::wire::assistant_events::ToolCall::arguments: ai6_api::opaque_json::OpaqueJson
 pub struct ai6::wire::assistant_events::ToolResult
@@ -18874,6 +18944,7 @@ pub ai6::wire::BoardStation::running: usize
 pub ai6::wire::BoardStation::seen: f64
 pub ai6::wire::BoardStation::settings: core::option::Option<ai6_diptel::station::SettingsStatus>
 pub ai6::wire::BoardStation::station_id: alloc::string::String
+pub ai6::wire::BoardStation::stopped: core::option::Option<ai6::wire::StationStopped>
 pub ai6::wire::BoardStation::theaters: alloc::vec::Vec<ai6::wire::BoardTheater>
 pub struct ai6::wire::BoardTheater
 pub ai6::wire::BoardTheater::access: alloc::string::String
@@ -19040,6 +19111,18 @@ pub ai6::wire::StationBoard::gateway_settings: core::option::Option<ai6_diptel::
 pub ai6::wire::StationBoard::headquarters_station: core::option::Option<alloc::string::String>
 pub ai6::wire::StationBoard::operations: alloc::vec::Vec<ai6::wire::BoardOperation>
 pub ai6::wire::StationBoard::stations: alloc::vec::Vec<ai6::wire::BoardStation>
+pub struct ai6::wire::StationStopRequest
+pub ai6::wire::StationStopRequest::reason: alloc::string::String
+pub ai6::wire::StationStopRequest::seconds: core::option::Option<u64>
+pub struct ai6::wire::StationStopped
+pub ai6::wire::StationStopped::at: f64
+pub ai6::wire::StationStopped::by: alloc::string::String
+pub ai6::wire::StationStopped::reason: alloc::string::String
+pub ai6::wire::StationStopped::until: f64
+impl ai6::wire::StationStopped
+pub fn ai6::wire::StationStopped::line(&self) -> alloc::string::String
+impl core::convert::From<ai6::directorates::registry::stops::StationStop> for ai6::wire::StationStopped
+pub fn ai6::wire::StationStopped::from(ai6::directorates::registry::stops::StationStop) -> Self
 #[non_exhaustive] pub enum ai6::AccountKind
 pub ai6::AccountKind::ClaudeOauthToken
 pub ai6::AccountKind::CodexAccessToken
@@ -19145,6 +19228,7 @@ pub ai6::AssistantLogEvent::PermissionStatus(core::option::Option<ai6::wire::ass
 pub ai6::AssistantLogEvent::Person(core::option::Option<ai6::wire::assistant_events::PersonEntry>)
 pub ai6::AssistantLogEvent::Proposal(core::option::Option<alloc::boxed::Box<ai6::wire::assistant_events::ProposalCard>>)
 pub ai6::AssistantLogEvent::ProposalStatus(core::option::Option<alloc::boxed::Box<ai6::wire::assistant_events::ProposalCard>>)
+pub ai6::AssistantLogEvent::Source(core::option::Option<ai6::wire::assistant_events::SourceEntry>)
 pub ai6::AssistantLogEvent::ToolCall(core::option::Option<ai6::wire::assistant_events::ToolCall>)
 pub ai6::AssistantLogEvent::ToolResult(core::option::Option<ai6::wire::assistant_events::ToolResult>)
 pub ai6::AssistantLogEvent::Tools
@@ -22170,6 +22254,11 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_source_cursor(&self
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::store::FileRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::store::FileRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::store::AccessTokenStore for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::extend_access_token(&self, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::store::FileRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
@@ -24692,6 +24781,11 @@ pub fn ai6::directorates::registry::sql::SqlRegistry::set_source_cursor(&self, &
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor(&self, &str, &str) -> core::io::error::Result<core::option::Option<alloc::string::String>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::source_cursor_updated(&self, &str, &str) -> core::io::error::Result<core::option::Option<f64>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::unreported_source_briefs(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::sources::FinishedSourceBrief>>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 impl ai6::directorates::registry::store::AccessTokenStore for ai6::directorates::registry::sql::SqlRegistry
 pub fn ai6::directorates::registry::sql::SqlRegistry::extend_access_token(&self, &str, f64) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
 pub fn ai6::directorates::registry::sql::SqlRegistry::find_access_token(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::m::identity::AccessTokenRecord>>
@@ -24899,6 +24993,10 @@ pub ai6::StationLimits::mission_capacity: ai6_api::limit::Limit
 pub ai6::StationLimits::record_bytes: ai6_api::limit::Limit
 pub ai6::StationLimits::records: ai6_api::limit::Limit
 pub ai6::StationLimits::settings_bytes: ai6_api::limit::Limit
+pub ai6::StationLimits::stop_keeps_work: ai6::bounds::TimeLimit
+pub ai6::StationLimits::stop_longest: ai6::bounds::Seconds
+pub ai6::StationLimits::stop_text_bytes: ai6_api::limit::Limit
+pub ai6::StationLimits::stop_usual: ai6::bounds::Seconds
 pub ai6::StationLimits::verifying_gone_after: ai6::bounds::TimeLimit
 pub ai6::StationLimits::verifying_report_after: ai6::bounds::TimeLimit
 impl core::default::Default for ai6::directorates::registry::limits::StationLimits
@@ -25015,6 +25113,16 @@ pub struct ai6::StationSettingsBuilder(_)
 impl ai6::directorates::registry::store::StationSettingsBuilder
 pub fn ai6::directorates::registry::store::StationSettingsBuilder::build(self) -> ai6::directorates::registry::store::StationSettings
 pub fn ai6::directorates::registry::store::StationSettingsBuilder::resource_limits(self, ai6::directorates::m::placement::ResourceLimits) -> core::io::error::Result<Self>
+#[non_exhaustive] pub struct ai6::StationStop
+pub ai6::StationStop::at: f64
+pub ai6::StationStop::by: alloc::string::String
+pub ai6::StationStop::reason: alloc::string::String
+pub ai6::StationStop::station: alloc::string::String
+pub ai6::StationStop::until: f64
+impl ai6::directorates::registry::stops::StationStop
+pub fn ai6::directorates::registry::stops::StationStop::new(impl core::convert::Into<alloc::string::String>, f64, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>, f64) -> Self
+impl core::convert::From<ai6::directorates::registry::stops::StationStop> for ai6::wire::StationStopped
+pub fn ai6::wire::StationStopped::from(ai6::directorates::registry::stops::StationStop) -> Self
 #[non_exhaustive] pub struct ai6::StewardshipPolicy
 pub ai6::StewardshipPolicy::auto_hold: bool
 pub ai6::StewardshipPolicy::hold_above: core::option::Option<f64>
@@ -26508,8 +26616,8 @@ impl ai6::directorates::registry::ready::Readiness for ai6::directorates::regist
 pub fn ai6::directorates::registry::sql::SqlRegistry::ready(&self, core::time::Duration) -> core::result::Result<(), ai6::directorates::registry::ready::NotReady>
 impl ai6::directorates::registry::ready::Readiness for ai6::directorates::registry::store::FileRegistry
 pub fn ai6::directorates::registry::store::FileRegistry::ready(&self, core::time::Duration) -> core::result::Result<(), ai6::directorates::registry::ready::NotReady>
-pub trait ai6::RegistryBackend: ai6::directorates::registry::ready::Readiness + ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_links::AgentLinkStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::gateway_relay::GatewayRelayStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::leases::LeaseStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::trials::TrialStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
-impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::ready::Readiness + ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_links::AgentLinkStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::gateway_relay::GatewayRelayStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::leases::LeaseStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::trials::TrialStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+pub trait ai6::RegistryBackend: ai6::directorates::registry::ready::Readiness + ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_links::AgentLinkStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::gateway_relay::GatewayRelayStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::leases::LeaseStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::trials::TrialStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::stops::StationStopStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
+impl<T> ai6::directorates::registry::backend::RegistryBackend for T where T: ai6::directorates::registry::ready::Readiness + ai6::directorates::registry::backend::Limited + ai6::directorates::registry::accounts::AccountStore + ai6::directorates::registry::agent_links::AgentLinkStore + ai6::directorates::registry::agent_records::AgentRecordStore + ai6::directorates::registry::store::BriefStore + ai6::directorates::registry::store::StationStore + ai6::directorates::registry::store::AccessTokenStore + ai6::directorates::registry::store::CableStore + ai6::directorates::registry::store::AuditStore + ai6::directorates::registry::store::AgentRoleStore + ai6::directorates::registry::approvals::ApprovalStore + ai6::directorates::registry::assistant_log::AssistantLogStore + ai6::directorates::registry::clearance::ClearanceStore + ai6::directorates::registry::factors::FactorStore + ai6::directorates::registry::gateway_relay::GatewayRelayStore + ai6::directorates::registry::controls::ControlStore + ai6::directorates::registry::holds::HoldStore + ai6::directorates::registry::knowledge::KnowledgeStore + ai6::directorates::registry::leases::LeaseStore + ai6::directorates::registry::api_keys::ApiKeyStore + ai6::directorates::registry::principals::PrincipalStore + ai6::directorates::registry::purge::PurgeStore + ai6::directorates::registry::logbook::LogbookStore + ai6::directorates::registry::mission_issues::MissionIssueStore + ai6::directorates::registry::reviews::MissionReviewStore + ai6::directorates::registry::oo_preferences::OoPreferenceStore + ai6::directorates::registry::quarantine::QuarantineStore + ai6::directorates::registry::reports::ReportStore + ai6::directorates::registry::sealed::SealedStore + ai6::directorates::registry::contexts::RunContextStore + ai6::directorates::registry::ledgers::RunLedgerStore + ai6::directorates::registry::runs::RunStore + ai6::directorates::registry::sleepers::SleeperStore + ai6::directorates::registry::sources::SourceStore + ai6::directorates::registry::timeline::TimelineStore + ai6::directorates::registry::trials::TrialStore + ai6::directorates::registry::usage::UsageStore + ai6::directorates::registry::vetting::VettingStore + ai6::directorates::registry::stops::StationStopStore + ai6::directorates::registry::charges::ChargeStore + core::marker::Send + core::marker::Sync
 pub trait ai6::RunContextStore
 pub fn ai6::RunContextStore::conversation_contexts(&self, &str) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::contexts::RunContext>>
 pub fn ai6::RunContextStore::file_run_context(&self, &ai6::directorates::registry::contexts::RunContext) -> core::io::error::Result<()>
@@ -26757,6 +26865,21 @@ pub fn T::enrol_station_link(&self, &str, &str, core::option::Option<u64>, f64) 
 pub fn T::remove_station_link(&self, &str, f64) -> core::io::error::Result<bool>
 pub fn T::station_link(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::station_links::StationLinkRecord>>
 pub fn T::station_link_changes(&self, u64) -> core::io::error::Result<ai6::directorates::registry::station_links::StationLinkChanges>
+pub trait ai6::StationStopStore
+pub fn ai6::StationStopStore::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::StationStopStore::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::StationStopStore::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::StationStopStore::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::sql::SqlRegistry
+pub fn ai6::directorates::registry::sql::SqlRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::sql::SqlRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
+impl ai6::directorates::registry::stops::StationStopStore for ai6::directorates::registry::store::FileRegistry
+pub fn ai6::directorates::registry::store::FileRegistry::resume_station(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stop(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::station_stops(&self) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::stops::StationStop>>
+pub fn ai6::directorates::registry::store::FileRegistry::stop_station(&self, &str, core::time::Duration, &str, &str) -> core::io::error::Result<ai6::directorates::registry::stops::StationStop>
 pub trait ai6::StationStore
 pub fn ai6::StationStore::check_in(&self, &str, ai6::wire::CheckIn) -> core::io::error::Result<()>
 pub fn ai6::StationStore::elect(&self, &str, core::time::Duration) -> core::io::error::Result<bool>

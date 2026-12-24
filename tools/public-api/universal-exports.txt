@@ -457,6 +457,7 @@ pub fn universal_exports::Gateway::degraded(self, alloc::vec::Vec<ai6::directora
 pub async fn universal_exports::Gateway::disconnect(&self, universal_exports::Attachment)
 pub async fn universal_exports::Gateway::disconnect_connection(&self, &ai6_diptel::RunId, &str)
 pub async fn universal_exports::Gateway::exchange_attach_token(&self, &str) -> core::result::Result<alloc::string::String, universal_exports::GatewayError>
+pub fn universal_exports::Gateway::first_start_sign_in(self, bool) -> Self
 pub async fn universal_exports::Gateway::ingest(&self, &str, &ai6_diptel::RunId, u64, alloc::vec::Vec<u8>) -> core::result::Result<(), universal_exports::GatewayError>
 pub async fn universal_exports::Gateway::issue_attach_token(&self, &str, universal_exports::AttachGrant) -> core::result::Result<alloc::string::String, universal_exports::GatewayError>
 pub fn universal_exports::Gateway::job_poll_max_wait(self, core::time::Duration) -> Self
