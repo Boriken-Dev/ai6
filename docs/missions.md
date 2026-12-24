@@ -1113,7 +1113,7 @@ The Registry defaults to `registry` in the Station's state directory and can be 
 with `ai6.cfg`'s `[registry] location` or `ai6 serve --registry`, which also take a SQLite or
 PostgreSQL database ([Stations](stations.md#shared-registry)). In a directory, briefs in `new/` are
 claimed atomically and filed under `claimed/`, then `done/` or `failed/`; in a database
-the same states are rows of `ai6_briefs`. The stable brief identity combines its source
+the same states are rows of `ai6_rec_briefs`. The stable brief identity combines its source
 and external record ID. User-supplied integrations can write validated brief JSON into a
 directory Registry's `new/` or call the Universal Exports API.
 

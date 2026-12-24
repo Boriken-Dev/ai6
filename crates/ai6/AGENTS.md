@@ -2334,7 +2334,7 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              // request_cancel(key, at) -> io::Result<bool>: keeps the first time a cancel of the
                              //   claimed brief was asked (false: not claimed); finishing forgets it, a lapse back to
                              //   the queue keeps it. cancel_requests() -> io::Result<BTreeMap<key, at>>: claimed ones.
-                             //   File: cancels/KEY.json; SQL: ai6_briefs.cancel_requested_at (step briefs.cancel_requested_at)
+                             //   File: cancels/KEY.json; SQL: ai6_rec_briefs.cancel_requested_at
 pub trait StationStore;      // check-ins, Station settings, Headquarters election (store.rs)
 pub trait StationStopStore;  // Stations stopped on purpose (stops.rs)
 pub trait AccessTokenStore;  // Universal Exports access tokens (store.rs)
@@ -2819,15 +2819,15 @@ Each record family
 has its own table. Most are `coqui_db::records` tables (`ai6_rec_*`): the audit log, the Station
 logbooks, the Runs, green ink, the final reports, the charges, the usage ledgers, the timeline, Moneypenny's log,
 the Run contexts and ledgers, access tokens, Cables with their recipients, Reports with their
-revisions, links and sources, quarantines, incidents, clearance grants, holds, API keys and Sleeper
-authorizations. Each has a column a field, a struct's fields each their own, a list one column of guatiao's wire
+revisions, links and sources, quarantines, incidents, clearance grants, holds, API keys, Sleeper
+authorizations, the briefs with their leases, Mission handles, proposals and Source cursors. Each has a column a field, a struct's fields each their own, a list one column of guatiao's wire
 form. Instants are in the store's own type to the microsecond (a Run a writer answers has its times as they were
 kept); those that end a permission, or that a client compares with one it holds (green ink, charges, tokens, keys,
-grants, Cables, Reports, the timeline), are kept to the nanosecond and read back as the double they were. The
-others (`ai6_briefs`, `ai6_brief_leases` and so on) hold the record as JSON text in the file Registry's shape
-beside the columns a lookup needs, and a `revision` column. A write that touches one of those first
-advances its row of `ai6_clock` (`registry`), then holds the record tables it writes; a write of record tables alone
-holds them and waits for no other write. That row lock serializes writers across
+grants, Cables, Reports, the timeline, brief leases), are kept to the nanosecond and read back as the double they were. The
+others (`ai6_accounts`, `ai6_mission_issues` and so on) hold the record as JSON text in the file Registry's shape
+beside the columns a lookup needs, and a `revision` column. A write that touches one of those, a brief
+or a Run (which decides on its brief's lease) first advances its row of `ai6_clock` (`registry`), then holds the record
+tables it writes; a write of other record tables alone holds them and waits for no other write. That row lock serializes writers across
 Stations as the directory lock does, so claims, brief leases, the Headquarters election and
 term, and Run fencing keep the file Registry's guarantees, and its new value is the
 revision stamped on each row written. SQLite runs writes as `BEGIN IMMEDIATE` with a 30 s
@@ -2851,7 +2851,7 @@ quarantine or usage keys that differ only in characters a file name cannot hold 
 apart; a finished brief has one state (`finish` of a brief that was never claimed moves it
 out of the queue); submitting a proposal already approved or rejected is answered as a
 repeat rather than queued again; a lapsed Headquarters lease is replaced in place, with no
-`lease.lapsed.*` record; the transcript `finish` files is kept in `ai6_briefs.transcript`.
+`lease.lapsed.*` record; the transcript `finish` files is kept in `ai6_rec_brief_transcripts`.
 Bearer secrets are never stored: access tokens are kept by digest, credentials stay in Q's
 secret backends.
 
@@ -2881,7 +2881,7 @@ pub fn record_digest(brief: &Brief) -> String;  // "sha256:HEX" of the canonical
 ```
 
 Every Registry keeps a brief's provenance apart from the record: the file Registry under
-`provenance/<key>.json`, the SQL Registry in the `provenance` column of `ai6_briefs`. Reads
+`provenance/<key>.json`, the SQL Registry in the `provenance_*` columns of `ai6_rec_briefs`. Reads
 (`list_new`, `claim_new`, `read_claimed`, `promote_mission_proposal`,
 `unreported_source_briefs`) set `Brief::provenance` from there and never from the record, and
 drop a kept one whose digest no longer matches the record: any edit after sealing (its
@@ -3048,8 +3048,8 @@ the brief is invalid. `rename_mission(uid, handle)` refuses a malformed handle
 no handle; it rewrites the handle on every copy of the brief (each state, the held record) and
 keeps the old one in the book naming the Mission. Stored under `mission-ids/` (file: `counters/`,
 `issued/<folded handle>.json` = `{mission_id, handle, entry?}`, `entries/<digest>.json` the same
-for the entry's current handle), `ai6_mission_counters` and `ai6_mission_ids` (SQL: `folded`,
-`handle`, `mission_id`, `entry` on the current handle's row, `revision`).
+for the entry's current handle), `ai6_rec_mission_counters` and `ai6_rec_mission_ids` (SQL: `folded`,
+`handle`, `mission_id`, `entry` on the current handle's row).
 
 `enter_brief` allots and queues in one step, which is how every entry point in AI6 but the
 gateway's queues a brief (the gateway allots first, to audit the ID before it writes).
@@ -7296,7 +7296,7 @@ Global, Station and Agent concurrency limits apply to Run starts; transient fail
 retry after five seconds. Active leases renew every 30 seconds. Expired leases from other
 Stations are recovered after three runs, and invalid assignments or terminal Missions
 are filed under `failed/` or `done/` with an outcome record (in a SQL Registry, as the
-`failed` or `done` state of their `ai6_briefs` row). The scheduler's Registry calls run on
+`failed` or `done` state of their `ai6_rec_briefs` row). The scheduler's Registry calls run on
 Tokio's blocking pool, so a slow Registry does not stall the async workers.
 
 `pub async fn serve<F: Future<Output = ()> + Send + 'static>(address: SocketAddr,
