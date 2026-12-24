@@ -154,7 +154,7 @@ may read it: a secret is not written there ([Loadouts](agents.md#loadouts-are-ca
 
 ## Not covered here
 
-These steps are not on this page because no passing test of AI6 runs them yet (`crates/ai6/tests/first_run.rs` walks them from an empty home with a stand-in harness and is ignored until the gateway reads of a Station it has no configuration for answer, see its `ignore` reason):
+These steps are not on this page because no passing test of AI6 runs them yet (`crates/ai6/tests/first_run.rs` walks them from an empty home with a stand-in harness and is ignored until it has been shown to pass to its end, see its `ignore` reason):
 
 - Signing in to the gateway as the machine's own account, and so `ai6ctl login` against it.
 - Registering an Operation and filing a first Mission with `ai6ctl missions create`
