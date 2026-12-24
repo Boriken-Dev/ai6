@@ -63,6 +63,8 @@ const OLD_TABLES_5: &[&str] = &[
      next_seq BIGINT NOT NULL, bytes BIGINT NOT NULL, revision BIGINT NOT NULL)",
     "CREATE TABLE ai6_run_ledger_lines (mission TEXT NOT NULL, seq BIGINT NOT NULL, \
      line TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (mission, seq))",
+    "CREATE TABLE ai6_access_tokens (token_id TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL)",
 ];
 
 /// The tables of records schema 3 brought.
@@ -84,6 +86,7 @@ const NEW_TABLES_5: &[&str] = &[
     "ai6_rec_run_contexts",
     "ai6_rec_run_ledgers",
     "ai6_rec_run_ledger_lines",
+    "ai6_rec_access_tokens",
 ];
 
 /// What schema 3 kept of schema 2, and its names there.

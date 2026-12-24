@@ -102,14 +102,6 @@ CREATE TABLE IF NOT EXISTS ai6_station_settings (
     revision INTEGER NOT NULL
 );
 
--- Access-token metadata by SHA-256 digest; never a bearer secret.
-CREATE TABLE IF NOT EXISTS ai6_access_tokens (
-    token_id TEXT PRIMARY KEY,
-    digest TEXT NOT NULL UNIQUE,
-    record TEXT NOT NULL,
-    revision INTEGER NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS ai6_cables (
     id TEXT PRIMARY KEY,
     sender_agent TEXT NOT NULL,

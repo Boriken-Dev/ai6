@@ -1,8 +1,4 @@
 # columns
-column ai6_access_tokens digest TEXT 1 0 
-column ai6_access_tokens record TEXT 1 0 
-column ai6_access_tokens revision INTEGER 1 0 
-column ai6_access_tokens token_id TEXT 0 1 
 column ai6_accounts account TEXT 1 2 
 column ai6_accounts pool TEXT 1 1 
 column ai6_accounts record TEXT 1 0 
@@ -264,6 +260,21 @@ column ai6_quarantines agent TEXT 1 1
 column ai6_quarantines record TEXT 1 0 
 column ai6_quarantines revision INTEGER 1 0 
 column ai6_quarantines scope TEXT 1 2 
+column ai6_rec_access_tokens browser_keys BLOB 1 0 
+column ai6_rec_access_tokens coqui_db_revision INTEGER 1 0 0
+column ai6_rec_access_tokens digest TEXT 1 0 
+column ai6_rec_access_tokens expires_at INTEGER 1 0 
+column ai6_rec_access_tokens expires_at_nsec INTEGER 1 0 
+column ai6_rec_access_tokens factors BLOB 1 0 
+column ai6_rec_access_tokens issued_at INTEGER 1 0 
+column ai6_rec_access_tokens issued_at_nsec INTEGER 1 0 
+column ai6_rec_access_tokens person_id TEXT 1 0 
+column ai6_rec_access_tokens revoked_at INTEGER 0 0 
+column ai6_rec_access_tokens revoked_at_nsec INTEGER 0 0 
+column ai6_rec_access_tokens session_cookie INTEGER 1 0 
+column ai6_rec_access_tokens sign_in TEXT 0 0 
+column ai6_rec_access_tokens station_run TEXT 0 0 
+column ai6_rec_access_tokens token_id TEXT 1 1 
 column ai6_rec_approvals agent TEXT 1 0 
 column ai6_rec_approvals awaiting TEXT 1 0 
 column ai6_rec_approvals charge INTEGER 1 0 
@@ -651,9 +662,11 @@ index ai6_gateway_mail_addressee ai6_gateway_mail CREATE INDEX ai6_gateway_mail_
 index ai6_gateway_mail_expires ai6_gateway_mail CREATE INDEX ai6_gateway_mail_expires ON ai6_gateway_mail (expires)
 index ai6_gateway_mail_revision ai6_gateway_mail CREATE INDEX ai6_gateway_mail_revision ON ai6_gateway_mail (revision)
 index ai6_issue_outbox_state ai6_issue_outbox CREATE INDEX ai6_issue_outbox_state ON ai6_issue_outbox (state)
+index ai6_rec_access_tokens_digest ai6_rec_access_tokens CREATE UNIQUE INDEX "ai6_rec_access_tokens_digest" ON "ai6_rec_access_tokens" ("digest")
 index ai6_report_links_target ai6_report_links CREATE INDEX ai6_report_links_target ON ai6_report_links (kind, target)
 index ai6_reports_scope ai6_reports CREATE INDEX ai6_reports_scope ON ai6_reports (scope, created)
 index coqui_ix_005c51a43570af23 ai6_rec_approvals CREATE INDEX "coqui_ix_005c51a43570af23" ON "ai6_rec_approvals" ("operation", "decided_decision", "decided_at", "decided_at_nsec")
+index coqui_ix_09000b2af5c9be39 ai6_rec_access_tokens CREATE INDEX "coqui_ix_09000b2af5c9be39" ON "ai6_rec_access_tokens" ("person_id")
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX "coqui_ix_0c393f79d053ef80" ON "ai6_rec_audit" ("at", "id")
 index coqui_ix_12dc80af612e71b8 ai6_rec_usage CREATE INDEX "coqui_ix_12dc80af612e71b8" ON "ai6_rec_usage" ("part", "name", "operation", "cost_micro_usd")
 index coqui_ix_2eb66f6cb35b03e2 ai6_rec_assistant_log CREATE INDEX "coqui_ix_2eb66f6cb35b03e2" ON "ai6_rec_assistant_log" ("person", "conversation", "at", "bytes")
@@ -679,8 +692,6 @@ index coqui_ix_d45a16e16b56f970 ai6_rec_run_contexts CREATE INDEX "coqui_ix_d45a
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX "coqui_ix_e63c2aa65597b31c" ON "ai6_rec_runs" ("id") WHERE "status" IN ('active', 'parked')
 index coqui_ix_efadf02750eef929 ai6_rec_timeline CREATE INDEX "coqui_ix_efadf02750eef929" ON "ai6_rec_timeline" ("operation", "at", "at_nsec", "id")
 index coqui_ix_ff758772a9102f79 ai6_rec_class_authorizations CREATE INDEX "coqui_ix_ff758772a9102f79" ON "ai6_rec_class_authorizations" ("operation", "created_at", "created_at_nsec")
-index sqlite_autoindex_ai6_access_tokens_1 ai6_access_tokens 
-index sqlite_autoindex_ai6_access_tokens_2 ai6_access_tokens 
 index sqlite_autoindex_ai6_accounts_1 ai6_accounts 
 index sqlite_autoindex_ai6_agent_link_codes_1 ai6_agent_link_codes 
 index sqlite_autoindex_ai6_agent_links_1 ai6_agent_links 
@@ -744,6 +755,7 @@ index sqlite_autoindex_ai6_mission_tombstones_1 ai6_mission_tombstones
 index sqlite_autoindex_ai6_oo_preferences_1 ai6_oo_preferences 
 index sqlite_autoindex_ai6_principals_1 ai6_principals 
 index sqlite_autoindex_ai6_quarantines_1 ai6_quarantines 
+index sqlite_autoindex_ai6_rec_access_tokens_1 ai6_rec_access_tokens 
 index sqlite_autoindex_ai6_rec_approvals_1 ai6_rec_approvals 
 index sqlite_autoindex_ai6_rec_assistant_log_1 ai6_rec_assistant_log 
 index sqlite_autoindex_ai6_rec_audit_1 ai6_rec_audit 

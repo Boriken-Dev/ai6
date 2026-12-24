@@ -180,6 +180,12 @@ impl AccessTokenRecord {
         &self.factors
     }
 
+    /// The browsers' Noise keys paired to this sign-in, oldest first.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(crate) fn browser_keys(&self) -> &[String] {
+        &self.browser_keys
+    }
+
     /// The Run whose registration authorized issuance by a certified Station.
     pub fn station_run(&self) -> Option<&RunId> {
         self.station_run.as_ref()
@@ -369,6 +375,13 @@ impl AccessTokenRecordBuilder {
     /// The same record as the result of a sign-in that passed `factors`.
     pub fn factors(mut self, factors: Vec<SignInFactor>) -> Self {
         self.0.factors = factors;
+        self
+    }
+
+    /// The same record with the browser keys it was stored with.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(crate) fn browser_keys(mut self, keys: Vec<String>) -> Self {
+        self.0.browser_keys = keys;
         self
     }
 

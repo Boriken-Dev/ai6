@@ -25,6 +25,9 @@
 //! [`SqlOptionsBuilder::password`]. `coqui_db::location::redact` hides its password for
 //! messages.
 
+mod access_tokens;
+#[cfg(test)]
+mod access_tokens_tests;
 mod accounts;
 mod agent_links;
 mod agents;
@@ -394,6 +397,7 @@ fn records_3() -> io::Result<RecordSchema> {
         .table(&contexts::TABLE)
         .table(&ledgers::TABLE)
         .table(&ledgers::LINE_TABLE)
+        .table(&access_tokens::TABLE)
         .require_hold()
         .build()?)
 }
