@@ -2127,6 +2127,20 @@ priority = 2
     }
 
     #[test]
+    fn a_look_at_the_models_keeps_its_private_home_in_the_stations_state_not_the_shared_temp() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", ENV_POOLS);
+        let environment = super::super::models::base(&state);
+        let home = std::path::PathBuf::from(&environment["HOME"]);
+        assert!(
+            home.starts_with(state.station.state_dir().unwrap()),
+            "the private home of a look is {}, which the Station's own state does not hold",
+            home.display()
+        );
+        assert!(home.is_dir(), "it is made");
+    }
+
+    #[test]
     fn the_models_each_account_may_use_are_listed_with_its_credential_and_it_is_never_in_the_answer()
      {
         let root = tempfile::tempdir().unwrap();

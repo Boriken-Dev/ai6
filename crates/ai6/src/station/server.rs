@@ -7065,7 +7065,7 @@ async fn start_mission(
             )
             .map_err(AreaError::from)
         } else if review {
-            vetting::review_area().map_err(AreaError::from)
+            vetting::review_area(&state_dir).map_err(AreaError::from)
         } else {
             resolve_working_area(
                 &roster,

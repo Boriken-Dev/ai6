@@ -17,7 +17,7 @@ use crate::station::limits::VettingLimits;
 use crate::station::probes;
 use crate::station::sources::{build_source, source_setups};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::{
@@ -46,6 +46,8 @@ use crate::directorates::registry::timeline::{EventQuery, TimelineEvent};
 const PROPOSAL_KIND: &str = "proposal";
 /// The prefix of a review's own working directory.
 const REVIEW_DIR_PREFIX: &str = "ai6-review-";
+/// The directory of the state directory that holds the working directories of reviews.
+const REVIEW_PARENT: &str = "reviews";
 /// What a review's harness keeps of its Agent's environment: where to find its own files and
 /// how to reach and authenticate to its model. A review is issued no loadout secret and no
 /// pool account.
@@ -1109,13 +1111,17 @@ fn is_publication_review(mission: &Mission) -> bool {
     }
 }
 
-/// Where a review works: a new directory of its own under the temporary directory, named at
-/// random and readable by the Station's user only, removed when the review ends
-/// ([`review_ended`]). Nothing in it was planted before the review started.
-pub(super) fn review_area() -> Result<WorkingArea, String> {
+/// Where a review works: a new directory of its own under the Station's state directory
+/// (`reviews`, which stays with the Station and goes with it), named at random and readable by
+/// the Station's user only, removed when the review ends ([`review_ended`]). Nothing in it was
+/// planted before the review started.
+pub(super) fn review_area(state_dir: &Path) -> Result<WorkingArea, String> {
+    let parent = review_parent(state_dir);
+    std::fs::create_dir_all(&parent)
+        .map_err(|error| format!("review working directory not made: {error}"))?;
     let path = tempfile::Builder::new()
         .prefix(REVIEW_DIR_PREFIX)
-        .tempdir()
+        .tempdir_in(&parent)
         .map_err(|error| format!("review working directory not made: {error}"))?
         .keep();
     Ok(WorkingArea {
@@ -1199,9 +1205,14 @@ pub(super) fn check_reviewer(state: &DaemonState, agent: &Agent) -> Result<(), S
     ))
 }
 
+/// The directory a Station's reviews work in, under its state directory.
+fn review_parent(state_dir: &Path) -> PathBuf {
+    state_dir.join(REVIEW_PARENT)
+}
+
 /// Removes a review's working directory: only one [`review_area`] made.
-fn remove_review_area(path: &Path) {
-    let made_here = path.parent() == Some(std::env::temp_dir().as_path())
+fn remove_review_area(state_dir: &Path, path: &Path) {
+    let made_here = path.parent() == Some(review_parent(state_dir).as_path())
         && path
             .file_name()
             .and_then(|name| name.to_str())
@@ -1262,7 +1273,9 @@ pub(super) fn review_ended(state: &DaemonState, lease: &Lease, mission: &Mission
         .and_then(|missions| missions.operation(mission.mission_id.as_str()))
         .map(|manifest| manifest.working_directory);
     if let Some(directory) = directory {
-        remove_review_area(Path::new(&directory));
+        if let Ok(state_dir) = state.station.state_dir() {
+            remove_review_area(&state_dir, Path::new(&directory));
+        }
     }
     let Some(review) = genuine_review(state, mission, lease.key()) else {
         return;
@@ -2348,7 +2361,11 @@ mod tests {
             "no Cables"
         );
         let directory = Path::new(&started.working_directory);
-        assert_eq!(directory.parent(), Some(std::env::temp_dir().as_path()));
+        assert_eq!(
+            directory.parent(),
+            Some(review_parent(&state.station.state_dir().unwrap()).as_path()),
+            "a review works under the Station's own state directory, not the shared temporary one"
+        );
         assert!(
             directory
                 .file_name()

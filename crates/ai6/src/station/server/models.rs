@@ -87,7 +87,10 @@ pub(super) fn end(state: &DaemonState) {
 /// The variables every harness is started with for a look: where it finds its program and a
 /// private home, so the Station user's own login is never read.
 pub(super) fn base(state: &DaemonState) -> BTreeMap<String, String> {
-    let home = std::env::temp_dir().join(format!("ai6-models-{}", state.station_id));
+    let home = state.station.state_dir().map_or_else(
+        |_| std::env::temp_dir().join(format!("ai6-models-{}", state.station_id)),
+        |state_dir| state_dir.join("models-home"),
+    );
     let _ = std::fs::create_dir_all(&home);
     let home = home.display().to_string();
     let mut environment = BTreeMap::new();
