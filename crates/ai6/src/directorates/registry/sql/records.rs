@@ -1,6 +1,5 @@
 //! The smaller record families: access tokens, Agent roles, Cables and their
-//! quotas, quarantines, Sleeper authorizations, the timeline and the
-//! usage ledger.
+//! quotas, quarantines, Sleeper authorizations and the timeline.
 
 use crate::TimelineDetailKey;
 use std::io;
@@ -10,7 +9,6 @@ use super::{SqlRegistry, bounded_json, from_json, row_limit, to_json};
 use crate::bounds::Limit;
 use crate::directorates::m::roster::AgentRole;
 use crate::directorates::medical::quarantine::Incident;
-use crate::directorates::medical::usage::{CacheAsk, MissionUsage, UsageTotals};
 use crate::directorates::registry::cables::{Cable, CableState};
 use crate::directorates::registry::limits::{CableLimits, QuarantineLimits, TimelineLimits};
 use crate::directorates::registry::quarantine::{
@@ -27,7 +25,6 @@ use crate::directorates::registry::store::{
     validate_registry_key, validate_token_digest, validate_token_id,
 };
 use crate::directorates::registry::timeline::{TimelineEvent, TimelineStore};
-use crate::directorates::registry::usage::{UsageStore, add_usage, cost_on_day, parse_ledger};
 
 impl AccessTokenStore for SqlRegistry {
     fn pair_browser_key(
@@ -1048,74 +1045,5 @@ impl SleeperStore for SqlRegistry {
             )?;
             Ok(true)
         })
-    }
-}
-
-impl UsageStore for SqlRegistry {
-    fn record_run_usage(
-        &self,
-        operation: Option<&str>,
-        mission: &str,
-        run: &str,
-        delta: &UsageTotals,
-        now: i64,
-        cache: Option<&CacheAsk>,
-    ) -> io::Result<MissionUsage> {
-        let operation = operation.unwrap_or("");
-        self.write(|tx, revision| {
-            let mut usage = match tx.query_opt(
-                "SELECT ledger FROM ai6_usage WHERE operation = $1 AND mission = $2",
-                &[operation.into(), mission.into()],
-            )? {
-                Some(row) => parse_ledger(row.text(0)?.as_bytes(), &self.current_limits().usage)?,
-                None => MissionUsage::default(),
-            };
-            add_usage(&mut usage, run, delta, now, &self.current_limits().usage);
-            usage.note_cache(run, cache);
-            tx.execute(
-                "INSERT INTO ai6_usage (operation, mission, ledger, revision) VALUES ($1, $2, $3, $4) \
-                 ON CONFLICT (operation, mission) DO UPDATE SET ledger = excluded.ledger, \
-                 revision = excluded.revision",
-                &[
-                    operation.into(),
-                    mission.into(),
-                    to_json(&usage)?.into(),
-                    revision.into(),
-                ],
-            )?;
-            Ok(usage)
-        })
-    }
-
-    fn mission_usage(
-        &self,
-        operation: Option<&str>,
-        mission: &str,
-    ) -> io::Result<Option<MissionUsage>> {
-        self.read_lone(|tx| {
-            tx.query_opt(
-                "SELECT ledger FROM ai6_usage WHERE operation = $1 AND mission = $2",
-                &[operation.unwrap_or("").into(), mission.into()],
-            )?
-            .map(|row| parse_ledger(row.text(0)?.as_bytes(), &self.current_limits().usage))
-            .transpose()
-        })
-    }
-
-    fn operation_cost_on_day(&self, operation: Option<&str>, now: i64) -> io::Result<u64> {
-        let rows = self.read_lone(|tx| {
-            tx.query(
-                "SELECT ledger FROM ai6_usage WHERE operation = $1",
-                &[operation.unwrap_or("").into()],
-            )
-        })?;
-        let mut total = 0_u64;
-        for row in rows {
-            total = total.saturating_add(cost_on_day(
-                &parse_ledger(row.text(0)?.as_bytes(), &self.current_limits().usage)?,
-                now,
-            ));
-        }
-        Ok(total)
     }
 }

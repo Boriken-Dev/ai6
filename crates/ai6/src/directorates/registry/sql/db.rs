@@ -30,9 +30,9 @@ use crate::directorates::registry::ready::{NotReady, NotReadyKind, SchemaMove};
 
 /// The schema version this build writes; a newer database is refused. Version 2 moved the
 /// Headquarters lease into the shared lease table; version 3 moved the audit log, the Station
-/// logbooks and the Runs into tables of records, and version 4 green ink,
-/// the final reports and the charges ([`moves`]).
-pub(super) const SCHEMA_VERSION: i64 = 4;
+/// logbooks and the Runs into tables of records, version 4 green ink, the final reports and the
+/// charges, and version 5 the usage ledgers ([`moves`]).
+pub(super) const SCHEMA_VERSION: i64 = 5;
 
 /// The statements of version 2: what the old Headquarters lease table held moves into
 /// [`LEASES`], the term with it, and the table goes.
@@ -115,6 +115,14 @@ impl Dialect {
 pub(crate) struct Row(coqui_db::Row);
 
 impl Row {
+    /// The value of a column as the database gave it.
+    pub(crate) fn value(&self, index: usize) -> io::Result<Value> {
+        self.0
+            .get(index)
+            .cloned()
+            .ok_or_else(|| io::Error::other("a row has fewer columns than were asked for"))
+    }
+
     pub(crate) fn text(&self, index: usize) -> io::Result<String> {
         Ok(self.0.text(index)?)
     }

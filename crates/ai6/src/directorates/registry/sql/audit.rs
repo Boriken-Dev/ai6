@@ -44,6 +44,7 @@ pub(super) const FAMILY: Family = Family {
     columns: &["record"],
     records: "ai6_rec_audit",
     table: || &*TABLE,
+    beside: &[],
     check: |row| old_row(row).map(|_| ()),
     take_in: |tx, row| {
         let row = old_row(row)?;

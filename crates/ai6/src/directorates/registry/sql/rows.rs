@@ -83,6 +83,16 @@ pub(super) fn seconds(at: Timestamp) -> f64 {
     whole + f64::from(at.nanoseconds()) / 1e9
 }
 
+/// A count as the database keeps it: one past what it can is the most it can.
+pub(super) fn kept(count: u64) -> i64 {
+    i64::try_from(count).unwrap_or(i64::MAX)
+}
+
+/// A count the database keeps.
+pub(super) fn count(kept: i64) -> io::Result<u64> {
+    u64::try_from(kept).map_err(|_| invalid_data("a count is below zero"))
+}
+
 /// Why a stored text is no record: where it stops reading, and nothing of what it says, which may
 /// be a secret.
 pub(super) fn unread(what: &str, error: &serde_json::Error) -> io::Error {

@@ -13,7 +13,7 @@
 //! database's clock, read in the transaction that writes them, so the Stations' own clocks
 //! do not decide who holds a lease.
 //!
-//! The schema, version 4, is created on first use, and the rows of a database of version 2 or 3
+//! The schema, version 5, is created on first use, and the rows of a database of version 2 to 4
 //! move once, when this build first opens it (`moves`); a database whose schema version is newer
 //! is refused, when it is opened and on every write. Secrets are never stored: access
 //! tokens are kept by digest, and credentials stay in Q's secret backends.
@@ -76,6 +76,9 @@ mod stations;
 mod stops;
 mod transcripts;
 mod trials;
+mod usage;
+#[cfg(test)]
+mod usage_tests;
 
 use std::fmt;
 use std::io;
@@ -372,6 +375,14 @@ fn records_2() -> io::Result<RecordSchema> {
 fn records_stops() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_stops", 1)
         .table(&stops::TABLE)
+        .require_hold()
+        .build()?)
+}
+
+/// The tables of records schema version 5 added.
+fn records_3() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_3", 1)
+        .table(&usage::TABLE)
         .require_hold()
         .build()?)
 }
@@ -1482,7 +1493,7 @@ mod tests {
             for index in [
                 "ai6_agent_links_person",
                 "ai6_agent_links_peer",
-                "ai6_reports_scope",
+                "ai6_briefs_state",
             ] {
                 assert!(objects.contains(index), "{index}: {objects:?}");
             }

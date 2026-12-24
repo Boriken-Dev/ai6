@@ -166,6 +166,7 @@ pub(super) const FAMILY: Family = Family {
     columns: &["mission", "state", "seq", "record"],
     records: "ai6_rec_approvals",
     table: || &*TABLE,
+    beside: &[],
     check: |row| old_row(row).map(|_| ()),
     take_in: |tx, row| {
         let row = old_row(row)?;
@@ -228,6 +229,7 @@ pub(super) const CLASSES: Family = Family {
     columns: &["record"],
     records: "ai6_rec_class_authorizations",
     table: || &*CLASS_TABLE,
+    beside: &[],
     check: |row| old_class_row(row).map(|_| ()),
     take_in: |tx, row| {
         let row = old_class_row(row)?;

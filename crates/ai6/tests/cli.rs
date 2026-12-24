@@ -3793,7 +3793,7 @@ fn config_check_leaves_an_older_schema_as_it_is() {
             let refused = String::from_utf8_lossy(&output.stderr);
             if command[0] == "config" {
                 assert!(
-                    said.contains("would move the schema from 1 to 4; the check changes nothing"),
+                    said.contains("would move the schema from 1 to 5; the check changes nothing"),
                     "{backend}: {said}{refused}"
                 );
             }
@@ -3806,8 +3806,87 @@ fn config_check_leaves_an_older_schema_as_it_is() {
     }
 }
 
-/// Leaves the database at `location` as the build before this one did, with one audit entry and
-/// one Run.
+/// The tables of records schema 5 brought.
+const TABLES_OF_SCHEMA_5: &[&str] = &[
+    "ai6_rec_usage",
+    "ai6_rec_timeline",
+    "ai6_rec_assistant_log",
+    "ai6_rec_run_contexts",
+    "ai6_rec_run_ledgers",
+    "ai6_rec_run_ledger_lines",
+    "ai6_rec_access_tokens",
+    "ai6_rec_cables",
+    "ai6_rec_cable_recipients",
+    "ai6_rec_cable_quotas",
+    "ai6_rec_reports",
+    "ai6_rec_report_versions",
+    "ai6_rec_report_links",
+    "ai6_rec_report_sources",
+    "ai6_rec_report_clearances",
+    "ai6_rec_quarantines",
+    "ai6_rec_incidents",
+    "ai6_rec_clearance_grants",
+    "ai6_rec_roster_holds",
+    "ai6_rec_api_keys",
+    "ai6_rec_sleeper_authorizations",
+];
+
+/// What kept those records before.
+const TEXTS_BEFORE_SCHEMA_5: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS ai6_usage (operation TEXT NOT NULL, mission TEXT NOT NULL, \
+     ledger TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (operation, mission))",
+    "CREATE TABLE IF NOT EXISTS ai6_timeline (id TEXT PRIMARY KEY, operation TEXT NOT NULL, \
+     at_micros BIGINT NOT NULL, event TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS ai6_timeline_order ON ai6_timeline (at_micros, id)",
+    "CREATE TABLE IF NOT EXISTS ai6_assistant_log (id TEXT PRIMARY KEY, conversation TEXT NOT NULL, \
+     person TEXT NOT NULL, at_micros BIGINT NOT NULL, bytes BIGINT NOT NULL, \
+     entry TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_run_contexts (run TEXT PRIMARY KEY, conversation TEXT NOT NULL, \
+     operation TEXT NOT NULL, filed_micros BIGINT NOT NULL, record TEXT NOT NULL, \
+     content TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_run_ledgers (mission TEXT PRIMARY KEY, operation TEXT NOT NULL, \
+     header TEXT NOT NULL, updated_micros BIGINT NOT NULL, cut BIGINT NOT NULL, \
+     next_seq BIGINT NOT NULL, bytes BIGINT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_run_ledger_lines (mission TEXT NOT NULL, seq BIGINT NOT NULL, \
+     line TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (mission, seq))",
+    "CREATE TABLE IF NOT EXISTS ai6_access_tokens (token_id TEXT PRIMARY KEY, digest TEXT NOT NULL UNIQUE, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_cables (id TEXT PRIMARY KEY, sender_agent TEXT NOT NULL, \
+     idempotency_key TEXT NOT NULL, created_at DOUBLE PRECISION NOT NULL, \
+     expires_at DOUBLE PRECISION NOT NULL, cable TEXT NOT NULL, revision BIGINT NOT NULL, \
+     UNIQUE (sender_agent, idempotency_key))",
+    "CREATE TABLE IF NOT EXISTS ai6_cable_quotas (key TEXT PRIMARY KEY, tokens DOUBLE PRECISION NOT NULL, \
+     updated DOUBLE PRECISION NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_reports (id TEXT PRIMARY KEY, scope TEXT NOT NULL, state TEXT NOT NULL, \
+     kind TEXT NOT NULL, run_id TEXT NOT NULL, source_key TEXT NOT NULL, priority TEXT NOT NULL, \
+     deadline DOUBLE PRECISION, credibility BIGINT, created DOUBLE PRECISION NOT NULL, \
+     updated DOUBLE PRECISION NOT NULL, record TEXT NOT NULL, words TEXT NOT NULL DEFAULT '', \
+     revision BIGINT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS ai6_reports_scope ON ai6_reports (scope, created)",
+    "CREATE TABLE IF NOT EXISTS ai6_report_versions (id TEXT NOT NULL, report_revision BIGINT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (id, report_revision))",
+    "CREATE TABLE IF NOT EXISTS ai6_report_links (report_id TEXT NOT NULL, kind TEXT NOT NULL, \
+     target TEXT NOT NULL, PRIMARY KEY (report_id, kind, target))",
+    "CREATE TABLE IF NOT EXISTS ai6_report_sources (source_key TEXT PRIMARY KEY, reliability TEXT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_report_clearances (subject TEXT PRIMARY KEY, record TEXT NOT NULL, \
+     revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_quarantines (agent TEXT NOT NULL, scope TEXT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (agent, scope))",
+    "CREATE TABLE IF NOT EXISTS ai6_incidents (agent TEXT PRIMARY KEY, history TEXT NOT NULL, \
+     revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_clearance_grants (operation TEXT NOT NULL, agent TEXT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (operation, agent))",
+    "CREATE TABLE IF NOT EXISTS ai6_roster_holds (operation TEXT NOT NULL, agent TEXT NOT NULL, \
+     route TEXT NOT NULL, record TEXT NOT NULL, revision BIGINT NOT NULL, \
+     PRIMARY KEY (operation, agent, route))",
+    "CREATE TABLE IF NOT EXISTS ai6_api_keys (id TEXT PRIMARY KEY, owner TEXT NOT NULL, record TEXT NOT NULL, \
+     revision BIGINT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ai6_sleeper_authorizations (operation TEXT NOT NULL, name TEXT NOT NULL, \
+     record TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (operation, name))",
+];
+
+/// Leaves the database at `location` as a build of schema 2 did, with one audit entry and one Run.
 fn at_version_two(location: &str) {
     drop(ai6::SqlRegistry::open(location).unwrap());
     let entry = r#"{"id":"e-1","actor":"ada","action":"mission.create","operation":"G","target":"m","at":1766000000.5}"#;
@@ -3837,6 +3916,12 @@ fn at_version_two(location: &str) {
                  revision BIGINT NOT NULL); \
                  UPDATE ai6_schema SET version = 2",
             )?;
+            for table in TABLES_OF_SCHEMA_5 {
+                tx.batch(&format!("DROP TABLE IF EXISTS {table}"))?;
+            }
+            for statement in TEXTS_BEFORE_SCHEMA_5 {
+                tx.batch(statement)?;
+            }
             tx.execute(
                 "INSERT INTO ai6_audit VALUES ('e-1', 1766000000.5, $1, 1)",
                 &[entry.into()],
@@ -3883,7 +3968,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         };
         let (passed, said) = run(["config", "check", "--config"]);
         assert!(
-            passed && said.contains("from 2 to 4") && said.contains("to this build's tables: 2"),
+            passed && said.contains("from 2 to 5") && said.contains("to this build's tables: 2"),
             "{backend}: {said}"
         );
         assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}: nothing moved");
@@ -3936,7 +4021,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         let (passed, said) = run(["config", "check", "--config"]);
         assert!(
             passed
-                && said.contains("from 3 to 4")
+                && said.contains("from 3 to 5")
                 && said.contains("its first start drops ai6_kept_audit (1 rows)"),
             "{backend}: {said}"
         );
@@ -3968,7 +4053,7 @@ fn config_check_refuses_a_newer_schema_naming_both() {
         );
         assert_eq!(output.status.code(), Some(1), "{backend}: {said}");
         assert!(
-            said.contains("version 9") && said.contains("up to 4"),
+            said.contains("version 9") && said.contains("up to 5"),
             "{backend}: {said}"
         );
         assert!(!said.contains("every record reads"), "{backend}: {said}");

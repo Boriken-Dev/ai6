@@ -45,6 +45,11 @@ const OLD_TABLES_4: &[&str] = &[
      revision BIGINT NOT NULL)",
 ];
 
+/// The tables schema 5 moved, as the schema files of the builds before it made them.
+const OLD_TABLES_5: &[&str] = &["CREATE TABLE ai6_usage (operation TEXT NOT NULL, \
+     mission TEXT NOT NULL, ledger TEXT NOT NULL, revision BIGINT NOT NULL, \
+     PRIMARY KEY (operation, mission))"];
+
 /// The tables of records schema 3 brought.
 const NEW_TABLES: &[&str] = &["ai6_rec_audit", "ai6_rec_logbook", "ai6_rec_runs"];
 
@@ -56,11 +61,22 @@ const NEW_TABLES_4: &[&str] = &[
     "ai6_rec_charges",
 ];
 
+/// The tables of records schema 5 brought.
+const NEW_TABLES_5: &[&str] = &["ai6_rec_usage"];
+
 /// What schema 3 kept of schema 2, and its names there.
 const KEPT_TABLES: &[(&str, &str)] = &[
     ("ai6_audit", "ai6_kept_audit"),
     ("ai6_logbooks", "ai6_kept_logbooks"),
     ("ai6_runs", "ai6_kept_runs"),
+];
+
+/// What schema 4 kept of schema 3, and its names there.
+const KEPT_TABLES_4: &[(&str, &str)] = &[
+    ("ai6_approvals", "ai6_kept_approvals"),
+    ("ai6_class_authorizations", "ai6_kept_class_authorizations"),
+    ("ai6_final_reports", "ai6_kept_final_reports"),
+    ("ai6_charges", "ai6_kept_charges"),
 ];
 
 pub(super) fn raw(location: &str) -> coqui_db::Database {
@@ -107,11 +123,12 @@ pub(super) fn make_earlier(location: &str) {
         .write(|tx| {
             // Where coqui-db keeps the versions of its tables goes too.
             let versions = ["coqui_db_schema", "coqui_db_revisions"];
-            for table in NEW_TABLES.iter().chain(NEW_TABLES_4).chain(&versions) {
+            let made = NEW_TABLES.iter().chain(NEW_TABLES_4).chain(NEW_TABLES_5);
+            for table in made.chain(&versions) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
             tx.batch("DROP TABLE ai6_rec_station_stops")?;
-            for statement in OLD_TABLES.iter().chain(OLD_TABLES_4) {
+            for statement in OLD_TABLES.iter().chain(OLD_TABLES_4).chain(OLD_TABLES_5) {
                 tx.batch(statement)?;
             }
             tx.batch("UPDATE ai6_schema SET version = 2")
@@ -125,15 +142,14 @@ pub(super) fn make_version_3(location: &str) {
     SqlRegistry::open(location).unwrap();
     raw(location)
         .write(|tx| {
-            for table in NEW_TABLES_4 {
+            for table in NEW_TABLES_4.iter().chain(NEW_TABLES_5) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
             tx.batch("DROP TABLE ai6_rec_station_stops")?;
-            tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_stops'")?;
-            tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_stops'")?;
-            tx.batch("DELETE FROM coqui_db_schema WHERE name = 'ai6_records_2'")?;
-            tx.batch("DELETE FROM coqui_db_revisions WHERE owner = 'ai6_records_2'")?;
-            for statement in OLD_TABLES.iter().chain(OLD_TABLES_4) {
+            for made in ["ai6_records_stops", "ai6_records_2", "ai6_records_3"] {
+                forget(tx, made)?;
+            }
+            for statement in OLD_TABLES.iter().chain(OLD_TABLES_4).chain(OLD_TABLES_5) {
                 tx.batch(statement)?;
             }
             for (old, kept) in KEPT_TABLES {
@@ -142,6 +158,36 @@ pub(super) fn make_version_3(location: &str) {
             tx.batch("UPDATE ai6_schema SET version = 3")
         })
         .unwrap();
+}
+
+/// As [`make_version_3`], one of schema 4 with what it kept of schema 3.
+pub(super) fn make_version_4(location: &str) {
+    SqlRegistry::open(location).unwrap();
+    raw(location)
+        .write(|tx| {
+            for table in NEW_TABLES_5 {
+                tx.batch(&format!("DROP TABLE {table}"))?;
+            }
+            forget(tx, "ai6_records_3")?;
+            for statement in OLD_TABLES_4.iter().chain(OLD_TABLES_5) {
+                tx.batch(statement)?;
+            }
+            for (old, kept) in KEPT_TABLES_4 {
+                tx.batch(&format!("ALTER TABLE {old} RENAME TO {kept}"))?;
+            }
+            tx.batch("UPDATE ai6_schema SET version = 4")
+        })
+        .unwrap();
+}
+
+/// Takes what coqui-db keeps of the schema `name` away.
+fn forget(tx: &mut coqui_db::Transaction<'_>, name: &str) -> coqui_db::Result<()> {
+    tx.batch(&format!(
+        "DELETE FROM coqui_db_schema WHERE name = '{name}'"
+    ))?;
+    tx.batch(&format!(
+        "DELETE FROM coqui_db_revisions WHERE owner = '{name}'"
+    ))
 }
 
 pub(super) fn insert(database: &coqui_db::Database, sql: &str, params: &[Value]) {

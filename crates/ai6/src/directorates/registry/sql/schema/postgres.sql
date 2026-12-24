@@ -1,4 +1,4 @@
--- AI6 Registry and roster, PostgreSQL schema version 4: the families whose
+-- AI6 Registry and roster, PostgreSQL schema version 5: the families whose
 -- records are text. Those that moved to columns are declared beside their stores
 -- (`coqui_db::records::Table`, ai6_rec_*) and made after these.
 --
@@ -232,15 +232,6 @@ CREATE TABLE IF NOT EXISTS ai6_sealing_keys (
     station TEXT PRIMARY KEY,
     record TEXT NOT NULL,
     revision BIGINT NOT NULL
-);
-
--- operation is '' for usage outside any Operation.
-CREATE TABLE IF NOT EXISTS ai6_usage (
-    operation TEXT NOT NULL,
-    mission TEXT NOT NULL,
-    ledger TEXT NOT NULL,
-    revision BIGINT NOT NULL,
-    PRIMARY KEY (operation, mission)
 );
 
 -- The configuration provider: one table per record family. scope is '' for a global

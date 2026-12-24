@@ -26,7 +26,8 @@ use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
 use super::{
-    approvals, audit, charges, final_reports, logbook, records_1, records_2, records_stops, runs,
+    approvals, audit, charges, final_reports, logbook, records_1, records_2, records_3,
+    records_stops, runs, usage,
 };
 
 /// The last schema version whose families were all text.
@@ -34,6 +35,10 @@ const TEXT_VERSION: i64 = 2;
 
 /// Rows read at a time, of the old tables and of the new.
 const PAGE: usize = 1_000;
+
+/// Bytes of old rows read at a time: a row can hold a whole conversation, so a page is read in
+/// parts of no more than this, a larger row alone.
+const HELD: i64 = 1 << 20;
 
 /// How long a statement of the move, a wait for another process's move and a pause between two
 /// statements may take: a Station's own timeouts are a share of its lease, and a large table
@@ -59,20 +64,25 @@ const PROGRESS: Duration = Duration::from_secs(20);
 /// How long a start waits for other processes that open the database.
 const OTHERS: Duration = Duration::from_secs(600);
 
+/// A table of records, which is made when it is first asked for.
+type TableOf = fn() -> &'static dyn AnyTable;
+
 /// One family that moved.
 pub(super) struct Family {
     /// The table of text rows, as the earlier builds name it.
     pub(super) old: &'static str,
     /// The name the old table is kept under.
     pub(super) kept: &'static str,
-    /// The old table's key, text columns, which a row read starts with.
+    /// The old table's key, text and whole-number columns, which a row read starts with.
     pub(super) key: &'static [&'static str],
     /// The columns after the key that [`check`](Self::check) and [`take_in`](Self::take_in) read.
     pub(super) columns: &'static [&'static str],
     /// The name of the table of records.
     pub(super) records: &'static str,
     /// The table of records.
-    pub(super) table: fn() -> &'static dyn AnyTable,
+    pub(super) table: TableOf,
+    /// The tables of records that hold the lists in its rows, by name.
+    pub(super) beside: &'static [(&'static str, TableOf)],
     /// Reads an old row and says why it cannot be a record.
     pub(super) check: fn(&Row) -> io::Result<()>,
     /// Inserts the records of an old row and answers how many.
@@ -93,7 +103,15 @@ const MOVES: &[(i64, &[Family])] = &[
             charges::FAMILY,
         ],
     ),
+    (5, &[usage::FAMILY]),
 ];
+
+impl Family {
+    /// Its tables of records.
+    fn tables(&self) -> impl Iterator<Item = &'static dyn AnyTable> {
+        std::iter::once((self.table)()).chain(self.beside.iter().map(|(_, table)| table()))
+    }
+}
 
 /// Every family, with the version that moved it.
 fn families() -> impl Iterator<Item = (i64, &'static Family)> {
@@ -122,6 +140,9 @@ fn empty(tx: &mut Tx<'_>, version: i64) -> io::Result<()> {
         records.delete_all(&approvals::CLASS_TABLE)?;
         records.delete_all(&final_reports::TABLE)?;
         records.delete_all(&charges::TABLE)?;
+    }
+    if version < 5 {
+        records.delete_all(&usage::TABLE)?;
     }
     Ok(())
 }
@@ -295,6 +316,7 @@ pub(super) fn store_over(database: coqui_db::Database) -> io::Result<Store> {
 pub(super) fn store_without_stops(database: coqui_db::Database) -> io::Result<Store> {
     let mut store = Store::with_database(database, &records_1()?)?;
     store.attach(&records_2()?)?;
+    store.attach(&records_3()?)?;
     Ok(store)
 }
 
@@ -304,7 +326,7 @@ pub(super) fn store_after_others(
 ) -> io::Result<Store> {
     let first = records_1()?;
     let mut store = after_others(OTHERS, || Store::with_database(open()?, &first))?;
-    for schema in [records_2()?, records_stops()?] {
+    for schema in [records_2()?, records_3()?, records_stops()?] {
         after_others(OTHERS, || store.attach(&schema))?;
     }
     Ok(store)
@@ -397,11 +419,12 @@ fn marks(from: usize, count: usize) -> String {
 }
 
 /// The parts of the key `row` starts with.
-fn key_of(family: &Family, row: &Row) -> io::Result<Vec<String>> {
-    (0..family.key.len()).map(|part| row.text(part)).collect()
+fn key_of(family: &Family, row: &Row) -> io::Result<Vec<Value>> {
+    (0..family.key.len()).map(|part| row.value(part)).collect()
 }
 
-/// Every row of `family`'s old table, in pages by its key.
+/// Every row of `family`'s old table, in the order of its key. A page of keys is read with the
+/// size of each row, then the rows in parts of [`HELD`] bytes.
 fn each_row(
     tx: &mut Tx<'_>,
     family: &Family,
@@ -410,35 +433,74 @@ fn each_row(
     let table = family.old;
     let key = family.key.join(", ");
     let columns = [family.key, family.columns].concat().join(", ");
-    let last = marks(2, family.key.len());
-    let first = format!("SELECT {columns} FROM {table} ORDER BY {key} LIMIT $1");
-    let next =
-        format!("SELECT {columns} FROM {table} WHERE ({key}) > ({last}) ORDER BY {key} LIMIT $1");
+    let size = if family.columns.is_empty() {
+        "0".to_owned()
+    } else {
+        let sizes: Vec<String> = family
+            .columns
+            .iter()
+            .map(|column| format!("coalesce(octet_length(CAST({column} AS TEXT)), 0)"))
+            .collect();
+        sizes.join(" + ")
+    };
+    let width = family.key.len();
+    let first = format!("SELECT {key}, {size} FROM {table} ORDER BY {key} LIMIT $1");
+    let next = format!(
+        "SELECT {key}, {size} FROM {table} WHERE ({key}) > ({}) ORDER BY {key} LIMIT $1",
+        marks(2, width)
+    );
+    let part = format!(
+        "SELECT {columns} FROM {table} WHERE ({key}) >= ({}) AND ({key}) <= ({}) ORDER BY {key}",
+        marks(1, width),
+        marks(1 + width, width)
+    );
     let mut page = tx.query(&first, &[PAGE.into()])?;
     while let Some(last) = page.last() {
         let last = key_of(family, last)?;
-        for row in &page {
-            each(tx, row)?;
+        let mut rest = page.as_slice();
+        while let Some(from) = rest.first() {
+            let mut held = 0;
+            let mut count = 0;
+            for row in rest {
+                held += row.int(width)?;
+                if count > 0 && held > HELD {
+                    break;
+                }
+                count += 1;
+            }
+            let (these, after) = rest.split_at(count);
+            rest = after;
+            let mut ends = key_of(family, from)?;
+            ends.extend(key_of(family, &these[count - 1])?);
+            for row in tx.query(&part, &ends)? {
+                each(tx, &row)?;
+            }
         }
         if page.len() < PAGE {
             break;
         }
-        let after: Vec<Value> = std::iter::once(PAGE.into())
-            .chain(last.into_iter().map(Value::from))
-            .collect();
+        let after: Vec<Value> = std::iter::once(PAGE.into()).chain(last).collect();
         page = tx.query(&next, &after)?;
     }
     Ok(())
 }
 
-/// The key of `row` as a refusal says it: each part quoted.
+/// The key of `row` as a refusal says it: each text quoted.
 fn said_key(family: &Family, row: &Row) -> String {
-    let parts: Vec<String> = key_of(family, row)
+    key_parts(family, row, |text| format!("{text:?}")).join(", ")
+}
+
+/// Each part of the key of `row`, a text one as `said` has it.
+fn key_parts(family: &Family, row: &Row, said: fn(&str) -> String) -> Vec<String> {
+    key_of(family, row)
         .unwrap_or_default()
         .iter()
-        .map(|part| format!("{part:?}"))
-        .collect();
-    parts.join(", ")
+        .map(|part| match part {
+            Value::Text(text) => said(text),
+            Value::Int(number) => number.to_string(),
+            _ => "?".to_owned(),
+        })
+        .collect()
 }
 
 /// What a row that cannot move is refused with: the table, the row's key and the reason, which
@@ -502,9 +564,7 @@ fn move_in(database: &Database) -> io::Result<()> {
         }
         let mut renames = Vec::new();
         let mut said = Instant::now();
-        let tables: Vec<&dyn AnyTable> = families_after(from)
-            .map(|family| (family.table)())
-            .collect();
+        let tables: Vec<&dyn AnyTable> = families_after(from).flat_map(Family::tables).collect();
         tx.records()?.hold(&tables)?;
         for family in families_after(from) {
             // A database can lack a table its version should hold; there is nothing to move then.
@@ -564,7 +624,10 @@ fn move_in(database: &Database) -> io::Result<()> {
             // Without statistics on the new tables PostgreSQL reads all of one for what an index
             // answers, until its own housekeeping comes by.
             for family in families_after(from) {
-                tx.execute(&format!("ANALYZE {}", family.records), &[])?;
+                let beside = family.beside.iter().map(|(records, _)| *records);
+                for records in std::iter::once(family.records).chain(beside) {
+                    tx.execute(&format!("ANALYZE {records}"), &[])?;
+                }
             }
         }
         tx.execute(
@@ -648,7 +711,7 @@ pub(super) fn check(database: &Database, version: i64, most: usize) -> io::Resul
                 {
                     to_move.unmovable.push(UnmovableRow {
                         table: family.old.to_owned(),
-                        key: key_of(family, row)?.join("/"),
+                        key: key_parts(family, row, str::to_owned).join("/"),
                         reason: error.to_string(),
                     });
                 }
@@ -696,8 +759,7 @@ pub(super) fn move_back(database: &Database) -> io::Result<()> {
             return Ok(());
         }
         let to = came_from(tx, postgres)?;
-        let tables: Vec<&dyn AnyTable> =
-            families_after(to).map(|family| (family.table)()).collect();
+        let tables: Vec<&dyn AnyTable> = families_after(to).flat_map(Family::tables).collect();
         tx.records()?.hold(&tables)?;
         for family in families_after(to) {
             (family.give_back)(tx, revision)?;

@@ -5,12 +5,11 @@ use std::io;
 use super::briefs::filed_row;
 use super::db::Tx;
 use super::runs::{mission_records, run_in};
-use super::{SqlRegistry, approvals, final_reports, runs, to_json};
+use super::{SqlRegistry, approvals, final_reports, runs, usage};
 use crate::directorates::registry::purge::{
     PurgeError, PurgeStore, Removed, brief_revision, check_mission, check_run, kinds, run_revision,
 };
 use crate::directorates::registry::store::validate_registry_key;
-use crate::directorates::registry::usage::{parse_ledger, without_run};
 
 impl PurgeStore for SqlRegistry {
     fn mission_deleted(&self, mission_id: &str) -> io::Result<bool> {
@@ -134,33 +133,16 @@ impl PurgeStore for SqlRegistry {
         expected_revision: Option<u64>,
     ) -> Result<Removed, PurgeError> {
         validate_registry_key(run_id)?;
-        let limits = self.current_limits();
-        self.write(|tx, revision| {
+        self.write(|tx, _| {
             tx.records()?
-                .hold(&[&*runs::TABLE, &*final_reports::TABLE])
+                .hold(&[&*runs::TABLE, &*final_reports::TABLE, &*usage::TABLE])
                 .map_err(io::Error::from)?;
             let record = run_in(tx, run_id)?.ok_or(PurgeError::NotFound)?;
             check_run(&record, run_revision(&record)?, expected_revision)?;
             let mut removed = Removed::new(record.operation.as_deref(), record.handle.as_deref());
             let operation = record.operation.as_deref().unwrap_or("");
-            if let Some(row) = tx.query_opt(
-                "SELECT ledger FROM ai6_usage WHERE operation = $1 AND mission = $2",
-                &[operation.into(), record.mission_id.as_str().into()],
-            )? {
-                let mut usage = parse_ledger(row.text(0)?.as_bytes(), &limits.usage)?;
-                if without_run(&mut usage, run_id) {
-                    tx.execute(
-                        "UPDATE ai6_usage SET ledger = $3, revision = $4 \
-                         WHERE operation = $1 AND mission = $2",
-                        &[
-                            operation.into(),
-                            record.mission_id.as_str().into(),
-                            to_json(&usage)?.into(),
-                            revision.into(),
-                        ],
-                    )?;
-                    removed.add(kinds::USAGE, 1);
-                }
+            if self.remove_run_usage(tx, operation, &record.mission_id, run_id)? {
+                removed.add(kinds::USAGE, 1);
             }
             removed.add(
                 kinds::CONTEXTS,
