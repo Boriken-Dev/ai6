@@ -663,6 +663,7 @@ names the key and never the value.
 
 ```rust
 impl ConfigRecord { pub fn form(self) -> Result<Option<RecordForm>, RecordFormError>; }  // None: no form yet
+// A field of the schema that takes one word beside another choice ("none") carries `x-null-reads-as`: the word, or `default` when a null is a key not given.
 pub struct RecordForm { pub schema: serde_json::Value, pub form: serde_json::Value, pub key: RecordKey }
 pub struct RecordKey { pub title: String, pub description: String, pub fixed: Option<String> }
 pub fn read_definition<T: guatiao::FromValue>(definition: &serde_json::Value) -> Result<T, String>;
@@ -8076,6 +8077,7 @@ impl Plugins {
 }
 impl Plugins {
     pub fn terminal_offers(&self) -> Vec<TerminalOffer>;
+    pub fn handlers_without_a_terminal(&self) -> Vec<(String, HarnessStdio)>;  // available handlers no offer suits, with what each needs
     pub fn choose_terminal(&self, stdio: HarnessStdio, pinned: Option<&str>)
         -> Result<String, TerminalRefusal>;
 }
