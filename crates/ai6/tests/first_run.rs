@@ -249,10 +249,6 @@ impl Host {
             .collect()
     }
 
-    fn state(&self) -> PathBuf {
-        self.dir("state").join("AI6")
-    }
-
     /// What a failed wait shows: the logs of both programs and what the harness was asked.
     fn context(&self) -> String {
         let (token, missions) = self.seen.borrow().clone();
@@ -391,7 +387,7 @@ fn stopped_run(host: &Host, file: &str) -> u32 {
 }
 
 #[test]
-#[ignore = "step 3 (a first Mission to verified) has not been shown to pass: see the firstrun2 report; run with --ignored"]
+#[ignore = "step 3 fails here: a Mission filed the second after `set operation` is failed for good with no registered Operation, because the Station's roster has not read the new Operation yet (finding firstrun-mission-filed-just-after-set-operation-fails-for-good); steps 4-6 have not run; run with --ignored"]
 fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_killed_station() {
     let host = Host::new();
     // The only setting: where the gateway listens (a test cannot take the default port) and that
