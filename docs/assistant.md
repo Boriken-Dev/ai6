@@ -2072,9 +2072,9 @@ kept in the conversation log as a `source` entry, so the row names the same sour
 gateway restart and when the conversation is opened on another device. A conversation from
 before sources were kept says once, where its first read was, that the sources of the answers
 before it were not kept, and shows no row for them. The row never shows more than the person may
-read now: when a person has lost `mission.read` on an Operation a source named, its name and
-scope read **a source you may no longer read** (in the conversation and in its transcript), and
-it still counts as read. While she is still answering the row reads **Checking
+read now: a source that named an Operation, a Mission, a Station or a compartment the person has
+lost the right to read is shown as **a source you may no longer read**, without its tool, scope or
+reason (in the conversation and in its transcript), and it still counts as read. While she is still answering the row reads **Checking
 sources… (N)** where the first call was. A refused tool, a question, a proposal and a view stay where they came, since
 they ask something of the person. Above the composer a **scope chip** says what the next
 message is about: by default the page the person is on (**Operation · guatiao**,

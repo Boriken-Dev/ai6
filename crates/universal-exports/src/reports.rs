@@ -622,6 +622,16 @@ fn operation_of_mission(registry: &dyn RegistryBackend, id: &str) -> Option<Stri
         .and_then(|filed| filed.brief.operation)
 }
 
+/// The Operation of the Mission `id` (its ID or its handle), when the Registry can say.
+pub(crate) async fn mission_s_operation(gateway: &Gateway, id: &str) -> Option<String> {
+    let registry = gateway.registry.clone()?;
+    let id = id.to_owned();
+    tokio::task::spawn_blocking(move || operation_of_mission(registry.as_ref(), &id))
+        .await
+        .ok()
+        .flatten()
+}
+
 async fn list_scope_reports(
     gateway: &Gateway,
     headers: &HeaderMap,

@@ -2830,39 +2830,93 @@ fn expire_proposals(conversation: &mut Conversation, limits: &AssistantGatewayLi
 /// scope, only that it was read.
 pub(crate) const SOURCE_HIDDEN: &str = "a source you may no longer read";
 
-/// The Operations that the sources of `entries` name and `person` may not read now.
+/// The sources of a conversation that name what its reader may not read now, each by its tool and the
+/// identifiers the read named.
+#[derive(Debug, Default)]
+pub(crate) struct HiddenSources(std::collections::BTreeSet<SourceKey>);
+
+/// A source's tool and the identifiers its read named.
+type SourceKey = (String, std::collections::BTreeMap<String, String>);
+
+/// The sources of `entries` that name an Operation, a Mission, a Station or a compartment `person`
+/// may not read now. A read that named none of them says only which tool was used.
 pub(crate) async fn unreadable_sources(
     gateway: &Gateway,
     person: &crate::Person,
     entries: &[Entry],
-) -> std::collections::BTreeSet<String> {
-    let named: std::collections::BTreeSet<&str> = entries
+) -> HiddenSources {
+    let named: std::collections::BTreeSet<SourceKey> = entries
         .iter()
         .filter_map(|entry| match &entry.data {
-            Some(EntryData::Source(source)) => source.scope.get("operation_id").map(String::as_str),
+            Some(EntryData::Source(source)) if !source.scope.is_empty() => {
+                Some((source.source.clone(), source.scope.clone()))
+            }
             _ => None,
         })
         .collect();
     let mut hidden = std::collections::BTreeSet::new();
-    for operation in named {
-        if !pages::reads_operation(gateway, person, operation).await {
-            hidden.insert(operation.to_owned());
+    for (source, scope) in named {
+        if !may_still_read(gateway, person, &source, &scope).await {
+            hidden.insert((source, scope));
         }
     }
-    hidden
+    HiddenSources(hidden)
 }
 
-/// Takes the name, scope and reason out of each source read that named an Operation in `hidden`.
-pub(crate) fn hide_sources(entries: &mut [Entry], hidden: &std::collections::BTreeSet<String>) {
-    if hidden.is_empty() {
+/// Whether `person` may read now what a read of `source` named in `scope`. A Mission is its
+/// Operation's, and one the Registry no longer knows is judged as one that may not be read.
+async fn may_still_read(
+    gateway: &Gateway,
+    person: &crate::Person,
+    source: &str,
+    scope: &std::collections::BTreeMap<String, String>,
+) -> bool {
+    let operation = match (scope.get("operation_id"), scope.get("mission_id")) {
+        (Some(operation), _) => Some(operation.clone()),
+        (None, Some(mission)) => {
+            match crate::reports::mission_s_operation(gateway, mission).await {
+                Some(operation) => Some(operation),
+                None => return false,
+            }
+        }
+        (None, None) => None,
+    };
+    if let Some(operation) = operation
+        && !pages::reads_operation(gateway, person, &operation).await
+    {
+        return false;
+    }
+    if let Some(station) = scope.get("station_id") {
+        let resource = format!("station:{station}");
+        let mut reads = false;
+        for action in ["station.read", "audit.read"] {
+            reads |=
+                crate::resource_action_allowed(gateway, person.clone(), resource.clone(), action)
+                    .await
+                    .unwrap_or(false);
+        }
+        if !reads {
+            return false;
+        }
+    }
+    match scope.get("id") {
+        Some(compartment) if source == "compartments" => {
+            pages::read_into(gateway, person, compartment).await
+        }
+        _ => true,
+    }
+}
+
+/// Takes the name, scope and reason out of each source in `hidden`.
+pub(crate) fn hide_sources(entries: &mut [Entry], hidden: &HiddenSources) {
+    if hidden.0.is_empty() {
         return;
     }
     for entry in entries {
         if let Some(EntryData::Source(source)) = &mut entry.data
-            && source
-                .scope
-                .get("operation_id")
-                .is_some_and(|operation| hidden.contains(operation))
+            && hidden
+                .0
+                .contains(&(source.source.clone(), source.scope.clone()))
         {
             SOURCE_HIDDEN.clone_into(&mut source.source);
             source.scope.clear();
@@ -2882,7 +2936,7 @@ fn ready(
     link: Option<store::LinkStatus>,
     limits: &views::ViewLimits,
     gateway: &AssistantGatewayLimits,
-    hidden: &std::collections::BTreeSet<String>,
+    hidden: &HiddenSources,
 ) -> Event {
     let mut shown = Vec::new();
     let mut bytes = 0;

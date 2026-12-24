@@ -7456,3 +7456,87 @@ async fn a_source_of_an_operation_the_person_can_no_longer_read_loses_its_name()
         assert!(!text.contains("\"missions\""), "{text}");
     }
 }
+
+/// A source names an Operation by a Mission's handle alone, a Station by its ID and a compartment
+/// by its own: each loses its name with the right to read it, and a read that named nothing keeps
+/// it.
+#[tokio::test]
+async fn a_source_that_names_a_mission_a_station_or_a_compartment_loses_its_name_too() {
+    let served = served(AssistantConfig::default()).await;
+    let person = crate::Person {
+        id: "admin-007".to_owned(),
+        ..Default::default()
+    };
+    let brief: ai6::Brief = serde_json::from_value(json!({
+        "title": "Hidden", "body": "Later.", "id": "hidden-1", "source": "test",
+        "operation": "G"
+    }))
+    .unwrap();
+    served.registry.submit_brief(&brief).unwrap();
+    let entry = |source: &str, name: &str, value: &str| store::Entry {
+        role: store::Role::Tools,
+        text: source.to_owned(),
+        at: 1.0,
+        data: Some(store::EntryData::Source(store::SourceEntry {
+            source: source.to_owned(),
+            scope: (!name.is_empty())
+                .then(|| (name.to_owned(), value.to_owned()))
+                .into_iter()
+                .collect(),
+            ok: true,
+            reason: None,
+        })),
+    };
+    let read = vec![
+        entry("mission_products", "mission_id", &brief.key()),
+        entry("mission_reports", "mission_id", "GONE-7"),
+        entry("station_facts", "station_id", "hq"),
+        entry("compartments", "id", "lazarus"),
+        entry("board", "", ""),
+    ];
+    let shown = |entries: &[store::Entry]| {
+        entries
+            .iter()
+            .map(|entry| entry.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let gateway = &served.gateway;
+    let mut entries = read.clone();
+    hide_sources(
+        &mut entries,
+        &unreadable_sources(gateway, &person, &read).await,
+    );
+    assert_eq!(
+        shown(&entries),
+        [
+            "mission_products",
+            SOURCE_HIDDEN,
+            "station_facts",
+            SOURCE_HIDDEN,
+            "board"
+        ],
+        "a Mission nobody knows and a compartment the person is not in"
+    );
+    for action in ["mission.read", "station.read", "audit.read"] {
+        served.denied.lock().unwrap().push(action.to_owned());
+    }
+    let mut entries = read.clone();
+    hide_sources(
+        &mut entries,
+        &unreadable_sources(gateway, &person, &read).await,
+    );
+    assert_eq!(
+        shown(&entries),
+        [
+            SOURCE_HIDDEN,
+            SOURCE_HIDDEN,
+            SOURCE_HIDDEN,
+            SOURCE_HIDDEN,
+            "board"
+        ]
+    );
+    assert!(entries.iter().all(|entry| match &entry.data {
+        Some(store::EntryData::Source(source)) => source.scope.is_empty(),
+        _ => false,
+    }));
+}

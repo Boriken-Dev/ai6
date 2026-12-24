@@ -169,11 +169,11 @@ async fn a_pooled_turn_is_logged_with_its_pool_and_account_and_no_token_reaches_
     let kinds: Vec<&str> = rows.iter().map(|row| row.kind()).collect();
     assert_eq!(
         kinds,
-        ["person", "tool_call", "tool_result", "moneypenny"],
+        ["person", "tool_call", "source", "tool_result", "moneypenny"],
         "{rows:#?}"
     );
     assert!(rows.iter().all(|row| row.person == "operator-007"));
-    let answer = &rows[3];
+    let answer = &rows[4];
     assert_eq!(answer.text, "Two are busy.");
     let turn = answer.turn.as_ref().unwrap();
     assert_eq!(turn.station.as_deref(), Some("hq"));
@@ -192,7 +192,7 @@ async fn a_pooled_turn_is_logged_with_its_pool_and_account_and_no_token_reaches_
     assert!(rows[0].turn.is_none(), "the person's words ran on no turn");
     assert_eq!(rows[1].text, "board");
     assert!(matches!(
-        &rows[2].event,
+        &rows[3].event,
         AssistantLogEvent::ToolResult(Some(_))
     ));
     let stored = serde_json::to_string(&rows).unwrap();
