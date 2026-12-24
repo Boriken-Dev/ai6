@@ -763,7 +763,7 @@ with its own position, at most `[timeline] max_audit_page` records a read and
 vouches for nothing older than where it stopped, and the page's `next_cursor` continues from
 there. A source that cannot be read, or whose log is past its record bound, is named in
 `gaps`, and the items of the others are still answered. Audit records of
-`mission.create.requested`, `mission.cancel`, `mission.retry`, `mission.resume` and
+`mission.create.requested`, `mission.cancel`, `mission.retry`, `mission.retake`, `mission.resume`, `mission.rename` and
 `run.interrupt` carry their target as `mission_id`. `mission=` keeps items of that
 Mission; `station=`, `run=`, `sleeper=` (the `sleeper` events naming it) and `charge=` (the
 `charge` events of `charge:SCOPE`) narrow the same way, all that are given holding at once.

@@ -5803,9 +5803,9 @@ impl Vault { pub fn can_sign(&self) -> bool;
 // lost its tokens or ends sooner is never kept, and exit status proves nothing (Grok exits 0 when refused).
 // A login whose files name an account (Codex's) is held to it by `names_another_account`; one whose files hold only opaque
 // tokens (Claude Code's) is held to the pool account by an `AccountReader` asked with each copy's own token, which the
-// Station supplies per kind (`LoginDesk::account_reader`): a copy of another account, or one whose account cannot be read, is
+// Station supplies per kind (`LoginDesk::account_reader`): a copy of another account, or one the account's provider refuses, is
 // not kept and the home is put back (`Synced::Restored`, the log names the pool account, never a token); a kind with no reader
-// is not checked. A Station supplies the Claude reader: the account uuid of Claude's OAuth profile (`/api/oauth/profile`)
+// is not checked. A copy of another account, or one the provider refuses, is not kept; one the provider cannot answer for now is neither kept nor replaced and is asked again. A Station supplies the Claude reader: the account uuid of Claude's OAuth profile (`/api/oauth/profile`)
 // read with the copy's own access token (`station::server::logins::claude_account`); another kind's files are not asked.
 pub fn sealed_name(account: &AccountRef) -> String;   // "login/<pool>/<account>"
 pub fn add_login(vault, account, dir: &Path, files: &[String], stations: &[Recipient], now) -> Result<u64, LoginError>;   // reads dir, removes nothing
@@ -6982,7 +6982,7 @@ which restores today's behaviour.
     // text `kind` or `kind:target` (serde, Display, Deliverable::parse); commit_on, comment, artifact
     // and file need a target (`m::deliverables::open(&RunRecord, &[Evidence]) -> Vec<Open>`: the one rule for which
     // declared deliverables and claims are open, `Open { deliverable, claimed, why: Why }`, `Why`: NotRead, NotFresh, Missing,
-    // Unused, Unknown; a charge's `done` and a person's share it); and file need a target: `commit_on:BRANCH[@COMMIT]`, `comment:TEXT`, `artifact:URL`, `file:PATH`.
+    // Unused, Unknown; a charge's `done` and a person's share it); the targets are `commit_on:BRANCH[@COMMIT]`, `comment:TEXT`, `artifact:URL`, `file:PATH`.
     // `accepts_prior:` before the rest (`accepts_prior:file:out.txt`, .accepting_prior()) lets evidence marked
     // prior count as its coverage; default false.
 pub fn parse_all(&[String]) -> Result<Vec<Deliverable>, InvalidDeliverable>

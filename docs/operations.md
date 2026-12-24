@@ -550,7 +550,12 @@ prompt = "Update the lockfile and run the tests."
 standing = true   # optional: one Mission, each window a run of it
 resume = true     # optional, needs standing: resume the last run's Run
 loadouts = ["read-only"]   # optional: the catalog loadouts each brief asks for, in order
+sweep = "gh"      # optional, needs a schedule: each brief lists that Source's items changed since the last window that settled done
 ```
+
+`sweep` names a Source of the Operation. It cannot go with an event order (`on`), and setting it is an edit, so
+it withdraws the authorization. The listing is bounded by `[registry.limits.sleepers] sweep_items`; see
+[Sleepers](missions.md#sleepers).
 
 `loadouts` names catalog entries (`[loadout.<id>]`) exactly as a person names them for a Mission, and
 they are checked the same way: the order's role must accept them, the Station's catalog must declare

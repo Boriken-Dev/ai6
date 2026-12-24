@@ -1896,7 +1896,14 @@ a person approved.
   --operation <id>` (audited as `pool.limit.clear`). Moneypenny belongs to no Operation, so her
   routes' accounts show in `ai6ctl pools --assistant` (`config.read` on `config:assistant`) while
   they are limited or hold a quota window, and `ai6ctl pools clear-limit POOL ACCOUNT --assistant`
-  lifts one (`config.manage`, audited).
+  lifts one (`config.manage`, audited). An account whose provider refused its login (Codex's
+  `unauthorized`) is marked as needing a sign-in, not as limited: every claim passes it over, it never
+  returns after the fallback wait, and it shows as `sign_in_needed` on the pool board and in a
+  `SIGN_IN_NEEDED` section of `ai6ctl pools`; the Mission moves on as for a limit. Sealing or renewing
+  the account's login clears it. This is a different mark from `login_needs_person`, below. For Codex,
+  `[providers.codex] limit_kinds` (`usage_quota`, `rate_limit`, `credit` and `context_window` by default)
+  names the errors that limit an account; an overload (`serverOverloaded`, `flexUnavailable`,
+  `policyCapacityUnavailable`) fails the turn once Codex stops retrying and marks no account.
 - **Weakenings**, logged at start: a `config-dir` account hands the harness a login kept on
   disk; a Codex login kind writes its login to a `CODEX_HOME` under the Station's state
   directory (mode `0700` on Unix; on Windows it keeps the access list it inherits, logged as
@@ -1954,7 +1961,14 @@ logout_command = ["grok", "logout"]    # default: none, so removing the account 
   ends later. A copy that lost its login is never kept: a harness whose refresh was refused removes
   its file or blanks its tokens, and the Station puts the Registry's copy back; a file reached through
   a link, or past `[registry.limits.accounts] sealed_bytes`, counts as gone. A Station that went
-  down with a renewed copy writes it when it returns, under the same check.
+  down with a renewed copy writes it when it returns, under the same check. A login whose files
+  name no account is also held to the pool account: for Claude Code the Station reads the account of
+  each renewed copy from Claude's OAuth profile with the copy's own token, and keeps the copy only
+  when it is the pool account's. A copy of another account, or one the profile refuses, is not kept
+  and the previous login is put back. A profile that cannot answer now (a timeout, 429 or 5xx) neither
+  keeps nor replaces the copy: it is asked again after `[accounts] login_read_retry` (60 seconds), and
+  the home of a finished Mission is kept up to `login_read_keep` (3,600 seconds) before the copy is
+  dropped with a warning.
 - **Other Stations learn at their next poll.** A revision that moved is opened and written over the
   Run's files in place, each file replaced whole.
 - **The renewal round.** At `[accounts] renew_every` the Headquarters Station looks at each login

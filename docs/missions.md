@@ -1947,7 +1947,8 @@ and Moneypenny's `sleepers` tool do the same through the gateway: no shell on a 
   changed after the sleeper's **settled cursor**, oldest change first: each by ID, kind, change time,
   link and title, with no body (the Run reads a body through the Station's source reads). The brief
   says how many items the bound `[registry.limits.sleepers] sweep_items` (50 by default, compared
-  against the profile in force) left out; the next sweep lists them. The cursor moves to the last
+  against the profile in force) left out; the next sweep lists them once this one has settled `done` (while a brief is still waiting
+  or running, the next window lists the same items again). The cursor moves to the last
   item a brief listed only when that brief settles `done`: a failed or cancelled window leaves it,
   so the next sweep lists the same items again, and a window still in flight has moved nothing. The
   sweep reads the Source's item Reports, so the Source must file its items as Reports (not queue
