@@ -400,7 +400,8 @@ Map<Object?, Object?>? _storedAt(Object? record, String path) {
     final String step;
     if (rest.startsWith('["')) {
       var end = 2;
-      while (end < rest.length && !(rest[end] == '"' && rest[end - 1] != r'\')) {
+      while (end < rest.length &&
+          !(rest[end] == '"' && rest[end - 1] != r'\')) {
         end++;
       }
       step = jsonDecode('"${rest.substring(2, end)}"') as String;
@@ -425,4 +426,12 @@ Map<Object?, Object?>? _storedAt(Object? record, String path) {
     }
   }
   return at is Map ? at : null;
+}
+
+/// The handler the neighbours of the field `slot` name: the one in the object that holds it (an
+/// Agent's own, or a route's), when one is chosen. What a field offers that depends on it asks
+/// here, not the record.
+String? handlerNear(FormFieldSlot slot) {
+  final handler = neighbour(slot, 'handler');
+  return handler is String && handler.isNotEmpty ? handler : null;
 }

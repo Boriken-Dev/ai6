@@ -123,19 +123,11 @@ Future<ChoicesFor> _choicesFor(
         field,
         records[kind] ?? const <RosterRecord>[],
         discoveredModels,
-        _handlerNear(slot),
+        handlerNear(slot),
       );
     }
     return null;
   };
-}
-
-/// The handler the neighbours of the field `slot` name: the one in the object that holds it (an
-/// Agent's own, or a route's), when one is chosen.
-String? _handlerNear(FormFieldSlot slot) {
-  final owner = parentOf(slot.path);
-  final handler = slot.model.read(memberPath(owner, 'handler'));
-  return handler is String && handler.isNotEmpty ? handler : null;
 }
 
 FieldChoices _usedOrDiscoveredChoices(

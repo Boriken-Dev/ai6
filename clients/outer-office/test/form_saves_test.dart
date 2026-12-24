@@ -2,304 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:http/http.dart' as http;
-import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:outer_office/main.dart';
-import 'package:outer_office/roster/record_editor.dart';
+
+import 'record_editor_harness.dart';
 
 /// What opening a record and saving it writes, for every kind of record and every provider the
 /// forms draw: the stored record when nothing was touched, and the same as the build before the
 /// forms drew parts for the same edits (`test/fixtures/form_saves.json`, written by that build).
-
-final _forms = jsonDecode(
-  File('assets/record_forms.json').readAsStringSync(),
-) as Map<String, dynamic>;
-
-http.Response _json(Object? body, [int status = 200]) => http.Response(
-  jsonEncode(body),
-  status,
-  headers: {'content-type': 'application/json'},
-);
-
-/// What the Stations report: providers with settings, one that takes none, account kinds.
-const _reported = <String, Object?>{
-  'hosts': ['station-a'],
-  'differs': <String>[],
-  'providers': [
-    {
-      'id': 'claude',
-      'name': 'Claude Code',
-      'kinds': ['ai6_agent_handler'],
-      'hosts': ['station-a'],
-      'schema': {
-        'type': 'object',
-        'properties': {
-          'allowed_tools': {
-            'type': 'array',
-            'items': {'type': 'string'},
-            'title': 'Allowed tools',
-            'x-section': 'agent',
-          },
-          'program': {
-            'type': 'string',
-            'title': 'Program',
-            'x-section': 'station',
-          },
-        },
-      },
-    },
-    {
-      'id': 'codex',
-      'name': 'Codex',
-      'kinds': ['ai6_agent_handler'],
-      'hosts': ['station-a'],
-    },
-    {
-      'id': 'ssh',
-      'name': 'SSH',
-      'kinds': ['host_exec'],
-      'hosts': ['station-a'],
-      'schema': {
-        'type': 'object',
-        'properties': {
-          'keepalive_secs': {'type': 'integer', 'title': 'Keepalive'},
-        },
-      },
-    },
-    {
-      'id': 'qemu',
-      'name': 'QEMU',
-      'kinds': ['host_exec'],
-      'hosts': ['station-a'],
-      'schema': {
-        'type': 'object',
-        'properties': {
-          'image': {'type': 'string', 'title': 'Disk image'},
-        },
-      },
-    },
-    {
-      'id': 'file',
-      'name': 'File',
-      'kinds': ['ai6_secret'],
-      'hosts': ['station-a'],
-      'schema': {
-        'type': 'object',
-        'properties': {
-          'root': {'type': 'string', 'title': 'Root directory'},
-        },
-      },
-    },
-    {
-      'id': 'vault',
-      'name': 'Vault',
-      'kinds': ['ai6_secret'],
-      'hosts': ['station-a'],
-      'schema': {
-        'type': 'object',
-        'properties': {
-          'address': {'type': 'string', 'title': 'Address'},
-          'token': {'type': 'string', 'title': 'Token', 'x-sensitive': true},
-        },
-      },
-    },
-    {
-      'id': 'other',
-      'name': 'Other',
-      'kinds': ['ai6_secret'],
-      'hosts': ['station-a'],
-      'schema': {
-        'type': 'object',
-        'properties': {
-          'region': {'type': 'string', 'title': 'Region'},
-          'token': {'type': 'string', 'title': 'Token', 'x-sensitive': true},
-        },
-      },
-    },
-    {
-      'id': 'github',
-      'name': 'GitHub',
-      'kinds': ['ai6_source'],
-      'hosts': ['station-a'],
-      'schema': {
-        'type': 'object',
-        'properties': {
-          'repo': {'type': 'string', 'title': 'Repository'},
-        },
-      },
-    },
-    {
-      'id': 'anthropic_accounts',
-      'name': 'Anthropic accounts',
-      'kinds': ['account_provider'],
-      'hosts': ['station-a'],
-      'account_kinds': [
-        {
-          'id': 'anthropic-api-key',
-          'title': 'Anthropic API key',
-          'settings': {
-            'type': 'object',
-            'properties': {
-              'base_url': {'type': 'string', 'title': 'Address'},
-              'api_key': {
-                'type': 'string',
-                'title': 'Key',
-                'x-sensitive': true,
-              },
-            },
-          },
-        },
-      ],
-    },
-    {
-      'id': 'other_accounts',
-      'name': 'Other accounts',
-      'kinds': ['account_provider'],
-      'hosts': ['station-a'],
-      'account_kinds': [
-        {
-          'id': 'test-gateway',
-          'title': 'Gateway',
-          'settings': {
-            'type': 'object',
-            'properties': {
-              'region': {'type': 'string', 'title': 'Region'},
-            },
-          },
-        },
-      ],
-    },
-  ],
-};
-
-/// One record in the gateway's hands.
-class _Roster {
-  _Roster(this.id, Map<String, Object?> stored)
-    : records = {id: Map<String, dynamic>.from(stored)};
-
-  final String id;
-  final Map<String, Map<String, dynamic>> records;
-
-  /// Refuses the next write, once.
-  bool refuseNext = false;
-
-  http.Response answer(http.Request request) {
-    final parts = request.url.pathSegments;
-    final kind = parts[3];
-    if (parts.length == 5 && parts[4] == 'schema') {
-      return _json(_forms[kind]);
-    }
-    if (parts.length == 4) {
-      return _json({
-        'kind': kind,
-        'revision': '12',
-        'writable': true,
-        'records': [
-          for (final entry in records.entries)
-            if (entry.key.startsWith('$kind/'))
-              {
-                'key': entry.key.substring(kind.length + 1),
-                'definition': entry.value,
-                'revision': 'r1',
-              },
-        ],
-      });
-    }
-    if (refuseNext) {
-      refuseNext = false;
-      return _json({'refused': 'not now', 'findings': <Object?>[]}, 422);
-    }
-    records['$kind/${parts[4]}'] = (jsonDecode(request.body) as Map)
-        .cast<String, dynamic>();
-    return _json({'revision': '13'});
-  }
-}
-
-MissionBoard _board(_Roster roster) {
-  final board = MissionBoard(
-    apiOrigin: Uri.parse('https://oo.example'),
-    pollInterval: null,
-    client: MockClient((request) async {
-      if (request.url.path.startsWith('/v1/user/roster/')) {
-        return roster.answer(request);
-      }
-      if (request.url.path == '/v1/user/providers') return _json(_reported);
-      if (request.url.path == '/v1/user/models') return _json(const []);
-      return http.Response('[]', 200);
-    }),
-  );
-  board.accessToken = 'operator-token';
-  board.loading = false;
-  board.userSession = UserSessionSummary(
-    personId: 'operator-007',
-    name: 'operator-007',
-    displayName: null,
-    groups: const [],
-    expiresAt: 1e12,
-    operations: const [],
-    roster: const ['roster.read', 'roster.manage'],
-    config: const {},
-  );
-  board.stationBoard = StationBoardSummary.fromJson({
-    'headquarters_station': 'station-a',
-    'stations': [
-      {
-        'station_id': 'station-a',
-        'healthy': true,
-        'headquarters': true,
-        'seen': 1000,
-        'roles': ['control', 'execution'],
-        'running': 0,
-        'capacity': 4,
-        'operations': <String>[],
-        'handlers': ['claude', 'codex'],
-        'config': {'revision': '13'},
-      },
-    ],
-  });
-  return board;
-}
-
-Finder _field(String path) => find.byKey(Key('form-field-$path'));
-
-Future<void> _type(WidgetTester tester, String path, String text) async {
-  // A provider's field is at its own name in the old forms, and under its owner in the new.
-  for (final candidate in path.split('|')) {
-    if (_field(candidate).evaluate().isNotEmpty) {
-      path = candidate;
-      break;
-    }
-  }
-  if (_field(path).evaluate().isEmpty) {
-    final keys = [
-      for (final element
-          in find.byWidgetPredicate((widget) => widget.key is Key).evaluate())
-        if (element.widget.key.toString().contains('form-field-'))
-          element.widget.key.toString(),
-    ];
-    fail('no field $path among $keys');
-  }
-  await tester.ensureVisible(_field(path));
-  await tester.pumpAndSettle();
-  await tester.enterText(
-    find.descendant(
-      of: _field(path),
-      matching: find.byType(EditableText),
-      matchRoot: true,
-    ),
-    text,
-  );
-  await tester.pumpAndSettle();
-}
-
-Future<void> _choose(WidgetTester tester, String path, String label) async {
-  await tester.ensureVisible(_field(path));
-  await tester.tap(_field(path));
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(label).last);
-  await tester.pumpAndSettle();
-}
 
 typedef _Edit = Future<void> Function(WidgetTester tester);
 
@@ -334,12 +43,12 @@ final _cases = <String, _Case>{
       'undrawn': 'kept',
     },
     edits: {
-      'description': (tester) => _type(tester, 'description', 'Edited'),
+      'description': (tester) => typeInto(tester, 'description', 'Edited'),
       'handler to codex': (tester) =>
-          _choose(tester, 'handler', 'Codex (codex)'),
+          chooseIn(tester, 'handler', 'Codex (codex)'),
       'handler to codex and back': (tester) async {
-        await _choose(tester, 'handler', 'Codex (codex)');
-        await _choose(tester, 'handler', 'Claude Code (claude)');
+        await chooseIn(tester, 'handler', 'Codex (codex)');
+        await chooseIn(tester, 'handler', 'Claude Code (claude)');
       },
     },
   ),
@@ -348,7 +57,9 @@ final _cases = <String, _Case>{
     {
       'handler_settings': {'x': 1},
     },
-    edits: {'description': (tester) => _type(tester, 'description', 'Edited')},
+    edits: {
+      'description': (tester) => typeInto(tester, 'description', 'Edited'),
+    },
   ),
   'agent with a handler nobody reports': _Case(
     'agents',
@@ -356,7 +67,9 @@ final _cases = <String, _Case>{
       'handler': 'mystery',
       'handler_settings': {'x': 1},
     },
-    edits: {'description': (tester) => _type(tester, 'description', 'Edited')},
+    edits: {
+      'description': (tester) => typeInto(tester, 'description', 'Edited'),
+    },
   ),
   'agent with a handler that takes no settings': _Case('agents', {
     'handler': 'codex',
@@ -378,17 +91,17 @@ final _cases = <String, _Case>{
       'runner': {'address': 'keep-me'},
     },
     edits: {
-      'keepalive': (tester) => _type(
+      'keepalive': (tester) => typeInto(
         tester,
         'keepalive_secs|access.transport.config.keepalive_secs',
         '60',
       ),
       'to qemu': (tester) =>
-          _choose(tester, 'access.transport.provider', 'QEMU (qemu)'),
+          chooseIn(tester, 'access.transport.provider', 'QEMU (qemu)'),
       'to qemu, an image, and back': (tester) async {
-        await _choose(tester, 'access.transport.provider', 'QEMU (qemu)');
-        await _type(tester, 'image|access.transport.config.image', 'a.img');
-        await _choose(tester, 'access.transport.provider', 'SSH (ssh)');
+        await chooseIn(tester, 'access.transport.provider', 'QEMU (qemu)');
+        await typeInto(tester, 'image|access.transport.config.image', 'a.img');
+        await chooseIn(tester, 'access.transport.provider', 'SSH (ssh)');
       },
     },
   ),
@@ -396,8 +109,8 @@ final _cases = <String, _Case>{
     'secret_providers',
     {'provider': 'file', 'root': '/run/secrets', 'other': 'kept'},
     edits: {
-      'root': (tester) => _type(tester, 'root', '/run/other'),
-      'to vault': (tester) => _choose(tester, 'provider', 'Vault (vault)'),
+      'root': (tester) => typeInto(tester, 'root', '/run/other'),
+      'to vault': (tester) => chooseIn(tester, 'provider', 'Vault (vault)'),
     },
   ),
   'secret provider nobody reports': _Case('secret_providers', {
@@ -408,7 +121,7 @@ final _cases = <String, _Case>{
   'secret provider with a credential kept back': _Case(
     'secret_providers',
     {'provider': 'vault', 'address': 'a', 'token': '<redacted>'},
-    edits: {'address': (tester) => _type(tester, 'address', 'b')},
+    edits: {'address': (tester) => typeInto(tester, 'address', 'b')},
   ),
   'operation with sources': _Case(
     'operations',
@@ -425,7 +138,7 @@ final _cases = <String, _Case>{
           await tester.tap(more);
           await tester.pumpAndSettle();
         }
-        await _type(tester, 'repo|sources[github].repo', 'x/y');
+        await typeInto(tester, 'repo|sources[github].repo', 'x/y');
       },
     },
   ),
@@ -524,7 +237,7 @@ void main() {
     for (final edit in <String?>[null, ...one.edits.keys]) {
       final gap = _gaps.contains('$name | ${edit ?? ''}');
       testWidgets('$name: ${edit ?? 'saved as it was'}', (tester) async {
-        final roster = await _openRecord(tester, one.kind, one.stored);
+        final roster = await openRecord(tester, one.kind, one.stored);
         if (edit != null) await one.edits[edit]!(tester);
         await tester.tap(find.text('Save'));
         await tester.pumpAndSettle();
@@ -547,53 +260,15 @@ void main() {
   }
 }
 
-/// Opens the editor of the record `k` of `kind`, held by a roster that has `stored`.
-Future<_Roster> _openRecord(
-  WidgetTester tester,
-  String kind,
-  Map<String, Object?> stored,
-) async {
-  final roster = _Roster('$kind/k', stored);
-  final board = _board(roster);
-  addTearDown(board.dispose);
-  tester.view.physicalSize = const Size(1000, 2400);
-  tester.view.devicePixelRatio = 1;
-  addTearDown(tester.view.resetPhysicalSize);
-  addTearDown(tester.view.resetDevicePixelRatio);
-  await tester.pumpWidget(
-    MaterialApp(
-      home: Scaffold(
-        body: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => showRecordEditor(
-              context,
-              board: board,
-              kind: kind,
-              recordKey: 'k',
-            ),
-            child: const Text('open'),
-          ),
-        ),
-      ),
-    ),
-  );
-  await tester.tap(find.text('open'));
-  await tester.pumpAndSettle();
-  return roster;
-}
-
 /// The one credential of the stored record, kept back by the gateway, and what two providers
 /// that both take a `token` may do with it: whatever is done, it is never under the other.
 void _secretsNeverTravel() {
   const kept = '<redacted>';
   const typed = 'typed-for-other';
   const own = {'provider': 'vault', 'address': 'a', 'token': kept};
-  final vault = _choose;
+  final vault = chooseIn;
 
-  Future<Map<String, dynamic>> saved(
-    WidgetTester tester,
-    _Roster roster,
-  ) async {
+  Future<Map<String, dynamic>> saved(WidgetTester tester, Roster roster) async {
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     return roster.records['secret_providers/k']!;
@@ -603,15 +278,15 @@ void _secretsNeverTravel() {
     testWidgets('to another provider that has a field of the same name', (
       tester,
     ) async {
-      final roster = await _openRecord(tester, 'secret_providers', own);
+      final roster = await openRecord(tester, 'secret_providers', own);
       await vault(tester, 'provider', 'Other (other)');
       expect(await saved(tester, roster), {'provider': 'other'});
     });
 
     testWidgets('typed for one, then back to the stored one', (tester) async {
-      final roster = await _openRecord(tester, 'secret_providers', own);
+      final roster = await openRecord(tester, 'secret_providers', own);
       await vault(tester, 'provider', 'Other (other)');
-      await _type(tester, 'token', typed);
+      await typeInto(tester, 'token', typed);
       await vault(tester, 'provider', 'Vault (vault)');
       final record = await saved(tester, roster);
       expect(record, own, reason: 'the stored value, not what was typed');
@@ -621,9 +296,9 @@ void _secretsNeverTravel() {
     testWidgets('switching, saving, being refused and saving again', (
       tester,
     ) async {
-      final roster = await _openRecord(tester, 'secret_providers', own);
+      final roster = await openRecord(tester, 'secret_providers', own);
       await vault(tester, 'provider', 'Other (other)');
-      await _type(tester, 'token', typed);
+      await typeInto(tester, 'token', typed);
       roster.refuseNext = true;
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
@@ -642,7 +317,7 @@ void _secretsNeverTravel() {
 
     testWidgets('the placeholder is not written for a provider with no stored '
         'value', (tester) async {
-      final roster = await _openRecord(tester, 'secret_providers', own);
+      final roster = await openRecord(tester, 'secret_providers', own);
       await vault(tester, 'provider', 'Other (other)');
       await vault(tester, 'provider', 'Vault (vault)');
       await vault(tester, 'provider', 'Other (other)');
@@ -652,7 +327,7 @@ void _secretsNeverTravel() {
     testWidgets('from the stored one of two that both hold one', (
       tester,
     ) async {
-      final roster = await _openRecord(tester, 'secret_providers', {
+      final roster = await openRecord(tester, 'secret_providers', {
         'provider': 'other',
         'region': 'r',
         'token': kept,
