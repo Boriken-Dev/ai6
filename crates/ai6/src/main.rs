@@ -1655,8 +1655,8 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     // A Registry that does not open fails the check with the reason: nothing below is judged on a
     // store that could not be read.
     let registry = open_registry_reading(&located).map_err(|failure| failure.message)?;
-    let (notes, rows_stop) = schema_moves(&located, &provider_location)?;
-    for note in notes {
+    let schemas = schema_moves(&located, &provider_location)?;
+    for note in &schemas.notes {
         println!("{note}");
     }
     let station = station
@@ -1755,10 +1755,15 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
     for line in check.lines() {
         println!("{line}");
     }
-    if rows_stop {
+    if schemas.rows_stop {
         println!("this build would stop at its first start: mend or remove the rows named above");
     }
-    if unreadable.is_none() && !check.refused() && !state_files_stale && !rows_stop {
+    if unreadable.is_none()
+        && !check.refused()
+        && !state_files_stale
+        && !schemas.rows_stop
+        && !schemas.at_fault
+    {
         println!("every record reads and the policy refuses nothing");
         Ok(ExitCode::SUCCESS)
     } else {
@@ -1866,14 +1871,22 @@ fn sql_databases<'a>(
     found
 }
 
+/// What [`schema_moves`] found.
+#[derive(Default)]
+struct Schemas {
+    notes: Vec<String>,
+    /// Whether a row would stop the open that moves it.
+    rows_stop: bool,
+    /// Whether a table of this build's is not as it declares it.
+    at_fault: bool,
+}
+
 /// What a Station's open would move in the schema of the roster and of the Registry, one line
-/// for each database that is behind this build, and whether a row would stop that open; the check
-/// changes nothing. A newer schema is refused, naming both versions.
-fn schema_moves(
-    located: &Located<Bootstrap>,
-    provider_location: &str,
-) -> Result<(Vec<String>, bool), String> {
-    let (mut notes, mut stops) = (Vec::new(), false);
+/// for each database that is behind this build, and what the tables of one at this build lack; the
+/// check changes nothing. A newer schema is refused, naming both versions.
+fn schema_moves(located: &Located<Bootstrap>, provider_location: &str) -> Result<Schemas, String> {
+    let mut found = Schemas::default();
+    let notes = &mut found.notes;
     for NamedDatabase {
         location,
         password,
@@ -1910,7 +1923,7 @@ fn schema_moves(
                         dropped.table, dropped.rows
                     )
                 }));
-                stops |= !to_move.unmovable.is_empty();
+                found.rows_stop |= !to_move.unmovable.is_empty();
                 notes.extend(to_move.unmovable.iter().map(|row| {
                     format!(
                         "the {name}: the first start would stop at the row keyed {:?} of {}: {}",
@@ -1918,9 +1931,18 @@ fn schema_moves(
                     )
                 }));
             }
+        } else if let Some(fault) = options.tables_at_fault(&location).map_err(|error| {
+            let shown = coqui_db::location::redact(&location);
+            format!("the {name} at {shown} cannot be read: {error}")
+        })? {
+            found.at_fault = true;
+            notes.push(format!(
+                "the {name}: its tables are not as this build made them, which a start does not \
+                 look for and the first use of them meets: {fault}"
+            ));
         }
     }
-    Ok((notes, stops))
+    Ok(found)
 }
 
 fn open_provider_with(

@@ -627,6 +627,20 @@ impl Database {
         })
     }
 
+    /// What the tables of records lack or keep otherwise than declared, each of them looked at.
+    pub(super) fn at_fault(&self) -> io::Result<Option<String>> {
+        let Kept::Records(store) = &self.kept else {
+            return Ok(None);
+        };
+        match store.check() {
+            Ok(()) => Ok(None),
+            Err(error) if error.kind() == coqui_db::ErrorKind::SchemaLacking => {
+                Ok(Some(error.to_string()))
+            }
+            Err(error) => Err(error.into()),
+        }
+    }
+
     /// When `station` last checked in through this handle, on the database's clock.
     pub(super) fn checked_in(&self, station: &str) -> Option<f64> {
         self.checked_in

@@ -555,6 +555,19 @@ impl SqlOptions {
             .transpose()
     }
 
+    /// What the tables of records at `location` lack of what this build declares or keep otherwise
+    /// (a column changed by hand, an index that was dropped), in the database's words; `None` when
+    /// they are whole, or are of an earlier schema, whose tables the first start makes. No start
+    /// looks for it: a start takes the word of the last whole look. Changes nothing, for options
+    /// that do not migrate (`migrate(false)`).
+    ///
+    /// # Errors
+    ///
+    /// As [`schema_move`](Self::schema_move).
+    pub fn tables_at_fault(&self, location: &str) -> io::Result<Option<String>> {
+        self.databases.open(location, self)?.at_fault()
+    }
+
     /// Moves the rows of an earlier schema at `location` into this build's tables, from wherever
     /// this runs: an open that is far from its database, by the time its statements take, waits up
     /// to an hour for a process beside it when the move would hold the database over a minute.

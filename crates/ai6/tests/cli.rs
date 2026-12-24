@@ -4029,6 +4029,53 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
     }
 }
 
+/// A start takes the word of the last whole look at the tables, so a table changed by hand since is
+/// named by the check alone.
+#[test]
+fn config_check_names_a_table_changed_by_hand_which_a_start_does_not() {
+    for (backend, location, _kept) in databases() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(ai6::SqlRegistry::open(&location).unwrap());
+        write_charges(dir.path(), M_AND_TEMPLATE);
+        let file = bootstrap(
+            dir.path(),
+            &format!("id = \"hq-1\"\n[registry]\nlocation = '{location}'\n"),
+        );
+        let check = || {
+            let output = ai6()
+                .args(["config", "check", "--config"])
+                .arg(&file)
+                .output()
+                .expect("the AI6 command should start");
+            let said = [output.stdout, output.stderr].concat();
+            (
+                output.status.success(),
+                String::from_utf8_lossy(&said).into_owned(),
+            )
+        };
+        let (passed, said) = check();
+        assert!(passed, "{backend}: {said}");
+        open_raw(&location)
+            .write(|tx| {
+                tx.batch(
+                    "DROP INDEX coqui_ix_0a2cc88ea1457ba5; \
+                     ALTER TABLE ai6_rec_api_keys RENAME COLUMN owner_name TO owned",
+                )
+            })
+            .unwrap();
+        drop(ai6::SqlRegistry::open(&location).expect("a start does not look"));
+        let (passed, said) = check();
+        assert!(
+            !passed
+                && said.contains("ai6_rec_cables")
+                && said.contains("ai6_rec_api_keys")
+                && said.contains("owner_name")
+                && !said.contains("every record reads"),
+            "{backend}: {said}"
+        );
+    }
+}
+
 #[test]
 fn config_check_refuses_a_newer_schema_naming_both() {
     for (backend, location, _kept) in databases() {
