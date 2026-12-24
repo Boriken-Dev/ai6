@@ -10,7 +10,6 @@
 use std::io;
 use std::time::Duration;
 
-use ai6::directorates::registry::backend::*;
 use ai6::wire::{StationStopRequest, StationStopped};
 use axum::Json;
 use axum::extract::{Path as RoutePath, State};

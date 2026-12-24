@@ -569,6 +569,58 @@ Station dies, its lease runs out, another certified Station takes the Headquarte
 M's own charge lease has lapsed that Station claims M's charge and resumes its Run, so the healing
 goes on from the new Headquarters.
 
+### A Station stopped on purpose
+
+A planned stop (a deploy, a disk swap) looks to the rest of AI6 like a failure: the Station stops
+checking in, goes dark after `[registry.limits.stations] gone_dark_after`, and M files a critical
+Report and tries to heal it. A person or a deploy can say instead that the Station is **stopped on
+purpose** until a time, for a reason, and until then nobody is woken for its silence.
+
+```bash
+ai6ctl stations stopping station-a --for 15m --reason "deploy 20261224a"
+ai6ctl stations stopping station-a station-b --reason "disk swap"     # the usual time
+ai6ctl stations stopping --all --for 30m --reason "network work"  # every Station the board shows
+ai6ctl stations resuming station-a                                  # no longer stopped on purpose
+```
+
+`PUT /v1/user/stations/{id}/stopped` with `{"seconds": 900, "reason": "..."}` sets the mark and
+`DELETE` on the same address ends it; `ai6ctl` makes one call for each Station and exits with a
+failure if any was refused. The mark does not stop anything: it only says the silence is expected.
+
+- **Who may.** `station.configure` on the Station, the permission that already governs its
+  configuration; an Agent, M's charge or Moneypenny included, holds it only if a rule grants it. Each
+  call is audited first (`station.stop` with the time and the reason, `station.stop.clear`).
+- **How long.** One mark for each Station; a later one replaces it. Without a time the mark lasts
+  `[registry.limits.stations] stop_usual` (15 minutes); a time past `stop_longest` (2 hours) is refused
+  with `422`, naming that limit, because the mark hides a Station's silence and so cannot be
+  open-ended. `stop_text_bytes` bounds the reason (512 bytes). The Registry's clock decides every
+  time: the mark's end, when it was set and whether it is in force.
+- **When it ends.** At its time; when a person or a deploy ends it; or when the Station checks in
+  again *after having been silent*, that is when its previous check-in was older than `gone_dark_after`
+  (or it had none). A Station's last check-ins just after the call do not end it.
+- **Where it shows.** On the Stations board and wherever a Station is shown: `ai6ctl stations` prints
+  `stopped on purpose until <time>, by <who>: <reason>` under the Station's row, and Outer Office's
+  Stations page says the same instead of "No check-in for N s", and its Overview row says "stopped on purpose" instead of "dark". The mark is
+  visible to everyone who sees the Station, whatever else they may read.
+- **Who stays quiet.** While the mark is in force the Station is not reported dark to M, so M files no
+  Report and `station_heal` refuses it naming the mark; the charges the Station holds are not reported as
+  lapsed or failing; the Headquarters files no Report for a verifying Mission on it; and the Mission leases
+  it holds are not recovered (below). A Report that was open when the mark was set stays open, and one
+  that was opened for the Station in the seconds before it was set is closed by its return, as before.
+- **A Run that was active.** The Station's leases behave as they always do: the Station is not there to
+  renew them, so each lapses at its time and stays the Station's own. While the mark lasts the
+  Headquarters does not requeue or fail a Mission for that lapse, does not hand its Run to another
+  Station and does not mark the Run lost; the Run's record stays as the Station left it. When the
+  Station is back it takes its leases up as it does after any restart (re-attaching a Run whose runner
+  or wrapper survived, giving up a claim with no live Run behind it). When the mark ends by time and
+  the Station is still silent, the next Headquarters round recovers the lapsed leases exactly as it
+  would have without a mark, from that moment. Placement is unchanged: a Station silent for more than
+  `gone_dark_after` takes no new Mission, marked or not.
+
+The mark is a row of `ai6_rec_station_stops` in the SQL Registry (its own record schema,
+`ai6_records_3`; no schema version change, since no row moves: a database of an earlier build gets
+the empty table when a Station or gateway opens it) and a file in `stops/` in a file Registry.
+
 ### Safe-house hygiene: fixed limits
 
 Kept safe houses (the working directories of Missions that held work when they ended) grow
