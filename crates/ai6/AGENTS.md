@@ -2335,6 +2335,7 @@ pub trait BriefStore;        // proposals, queued briefs, claims, leases, outcom
                              //   the queue keeps it. cancel_requests() -> io::Result<BTreeMap<key, at>>: claimed ones.
                              //   File: cancels/KEY.json; SQL: ai6_briefs.cancel_requested_at (step briefs.cancel_requested_at)
 pub trait StationStore;      // check-ins, Station settings, Headquarters election (store.rs)
+pub trait StationStopStore;  // Stations stopped on purpose (stops.rs)
 pub trait AccessTokenStore;  // Universal Exports access tokens (store.rs)
 pub trait FactorStore;       // sign-in factor documents by family and key: factor_documents(family), factor_update_timed(family, key, edit(held, registry_now)) (as factor_update, with the Registry's clock: the database's on SQL), factor_update(family,
                              //   key, edit) (one atomic change from what is held: Keep, Put(text), Remove), factor_retain(family,
@@ -2393,7 +2394,7 @@ pub trait ChargeStore;        // each charge's record, lease and logbook (charge
 // A lower limit refuses new writes past it and removes nothing stored. A Station applies the `registry`
 // record at its next poll, Universal Exports the same.
 pub trait Limited { fn limits(&self) -> Arc<RegistryLimits>; fn set_limits(&self, limits: RegistryLimits); }
-pub trait RegistryBackend: Limited + AccountStore + AgentRecordStore + BriefStore + StationStore + AccessTokenStore + CableStore
+pub trait RegistryBackend: Limited + AccountStore + AgentRecordStore + BriefStore + StationStore + StationStopStore + AccessTokenStore + CableStore
     + AuditStore + AgentRoleStore + ApprovalStore + AssistantLogStore + ClearanceStore + LogbookStore
     + QuarantineStore + ReportStore + KnowledgeStore + RunContextStore + RunLedgerStore + RunStore + SleeperStore + SourceStore + TimelineStore
     + UsageStore + VettingStore + ChargeStore + PurgeStore + Send + Sync {}
@@ -3145,7 +3146,12 @@ scheduler does not yet use election for distributed placement.
 ```rust
 pub fn check_in(&self, station: &str, check_in: ai6::wire::CheckIn) -> io::Result<()>
 pub fn stations(&self, within: Duration) -> io::Result<Vec<StationRecord>>
-pub fn forget_station(&self, station: &str) -> io::Result<bool>   // StationStore: removes the check-in record (true when there was one); settings and charge records stay; a Station that checks in again is known again
+// stops.rs: StationStop { station, until, reason, by, at } (Unix seconds of the Registry's clock); one mark per Station
+stop_station(station: &str, length: Duration, reason: &str, by: &str) -> io::Result<StationStop>  // replaces its mark; InvalidInput past [registry.limits.stations] stop_longest
+resume_station(station: &str) -> io::Result<Option<StationStop>>    // ends it; the mark when one was in force
+station_stop(station: &str) -> io::Result<Option<StationStop>>      // in force now
+station_stops() -> io::Result<Vec<StationStop>>                     // every one in force; a check-in after silence ends a mark
+pub fn forget_station(&self, station: &str) -> io::Result<bool>   // StationStore: removes the check-in record and the Station's mark (true when there was one); settings and charge records stay; a Station that checks in again is known again
 pub fn elect(&self, station: &str, ttl: Duration) -> io::Result<bool>
 pub fn headquarters(&self) -> io::Result<Option<HeadquartersLease>>
 pub fn station(&self) -> &str

@@ -1233,6 +1233,20 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         ),
     ),
     (
+        "PUT",
+        "/v1/user/stations/{station_id}/stopped",
+        Cover::Exempt(
+            "it hides a Station's silence from everybody; a person or a deploy says so with `ai6ctl stations stopping`, and the board shows her the mark",
+        ),
+    ),
+    (
+        "DELETE",
+        "/v1/user/stations/{station_id}/stopped",
+        Cover::Exempt(
+            "who marked a Station takes the mark back with `ai6ctl stations resuming`; it ends by itself as well",
+        ),
+    ),
+    (
         "DELETE",
         "/v1/user/stations/{station_id}/link",
         Cover::Exempt(

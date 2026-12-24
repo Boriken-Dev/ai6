@@ -287,6 +287,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "limits.stations.stop_longest" = { expect = "at_least", value = "2h", note = "Longest a Station may be stopped on purpose: a value above 2h, or no bound, hides a Station's silence for longer than the default does" }
 "limits.stations.stop_usual" = { expect = "at_least", value = "15m", note = "A Station is stopped on purpose for: a value above 15m hides a Station's silence for longer than the default does when no time is named" }
 "limits.stations.stop_text_bytes" = { expect = "at_least", value = "512", note = "Longest reason for a Station's stop: a value above 512, or no bound, lets more through than the default does" }
+"limits.stations.stop_keeps_work" = { expect = "at_least", value = "15m", note = "A stopped Station keeps its Missions for: a value above 15m, or no bound, leaves them with a Station stopped on purpose for longer than the default does" }
 "limits.timeline.records" = { expect = "at_least", value = "10000", note = "Events kept: a value above 10000, or no bound, lets more through than the default does" }
 "limits.timeline.record_bytes" = { expect = "at_least", value = "8192", note = "Largest event: a value above 8192, or no bound, lets more through than the default does" }
 "limits.timeline.id_bytes" = { expect = "at_least", value = "128", note = "Longest event ID: a value above 128, or no bound, lets more through than the default does" }

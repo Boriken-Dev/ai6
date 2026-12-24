@@ -660,16 +660,18 @@ fn charges_not_kept(
             }
         }
     }
-    // What a Station stopped on purpose holds is quiet until its mark ends: its lapsed leases and
-    // the turns that did not run are the stop, not a fault to wake M for.
-    let stopped = crate::station::server::stopped::marks(state);
+    // A lease that lapsed and a wake that was missed while a Station is stopped on purpose are the
+    // stop, not a fault to wake M for, until its mark ends.
+    let stopped = crate::station::server::stopped::Stopped::read(state);
     let mut stuck = Vec::new();
     for record in records
         .iter()
         .filter(|record| record.scope != own && wanted.contains(&record.scope))
-        .filter(|record| !stopped.contains_key(&record.station))
     {
         if record.lease_expires < now && now - record.lease_expires >= after {
+            if stopped.silent_since(&record.station, record.lease_expires) {
+                continue;
+            }
             let dark = dark_for(&record.station)
                 .map(|secs| format!("; Station {} went dark {secs}s ago", record.station))
                 .unwrap_or_else(|| format!("; Station {} held it", record.station));
@@ -701,6 +703,7 @@ fn charges_not_kept(
                 && record.running_since.is_none()
                 && now > overdue
                 && now - overdue >= after
+                && !stopped.silent_since(&record.station, overdue)
             {
                 stuck.push(Stuck {
                     condition: "charge-wake-missed",

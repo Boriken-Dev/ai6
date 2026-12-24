@@ -161,6 +161,29 @@ pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
     }
 }
 
+/// Whether a Station other than the holder of the lapsed `lease` could go on with its Mission now:
+/// adopt its Run, or take it as the new run its Operation and the run limit still allow. Nothing is
+/// placed or counted.
+pub(super) fn another_could_take(state: &DaemonState, lease: &Lease) -> bool {
+    let run = lease
+        .meta()
+        .mission_id
+        .as_deref()
+        .and_then(|mission_id| state.intake.latest_run(mission_id).ok().flatten());
+    if let Some(record) = run.filter(|record| !record.status.is_closed())
+        && adoption_choice(state, lease, &record).is_ok_and(|station| station != lease.station())
+    {
+        return true;
+    }
+    if operation_on_lost(state, lease) != OnLost::Retry
+        || lease.number() >= state.station.limits().scheduler.intake_runs
+    {
+        return false;
+    }
+    matches!(state.intake.read_claimed(lease.key()), Ok(Some(brief))
+        if super::placeable_beside(state, &brief, lease.station()))
+}
+
 /// The `on_lost` of the Operation a brief lease names.
 fn operation_on_lost(state: &DaemonState, lease: &Lease) -> OnLost {
     lease
@@ -1189,11 +1212,11 @@ pub(super) fn report_gone_verifying(state: &DaemonState) {
     let now = unix_now();
     // A Station stopped on purpose is not gone until its mark ends; then the silence counts as it
     // always did, from its last check-in.
-    let stopped = super::stopped::marks(state);
+    let stopped = super::stopped::Stopped::read(state);
     let gone: BTreeMap<&str, f64> = stations
         .iter()
         .filter(|record| record.station() != state.station_id)
-        .filter(|record| !stopped.contains_key(record.station()))
+        .filter(|record| stopped.mark(record.station()).is_none())
         .filter(|record| {
             let away = now - record.seen();
             away > dark.as_secs_f64() && !after.allows_secs(away)

@@ -7,6 +7,7 @@ use super::station::{M_CHARGE, kit};
 use super::*;
 use crate::bounds::Seconds;
 use crate::directorates::m::charges::ChargeScope;
+use crate::directorates::registry::charges::ChargeLogEntry;
 use crate::directorates::registry::limits::RegistryLimits;
 use crate::directorates::registry::store::FileRegistry;
 
@@ -57,16 +58,17 @@ async fn a_charge_a_stopped_station_held_is_not_stuck_until_the_mark_ends() {
     );
     state
         .intake
+        .check_in("gone-station", Default::default())
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(5));
+    state
+        .intake
         .claim_charge(
             &scope(tag),
             &format!("k{tag}"),
             "gone-station",
             Duration::from_millis(1),
         )
-        .unwrap();
-    state
-        .intake
-        .check_in("gone-station", Default::default())
         .unwrap();
     std::thread::sleep(Duration::from_millis(30));
     let survey = |state: &DaemonState| {
@@ -91,6 +93,75 @@ async fn a_charge_a_stopped_station_held_is_not_stuck_until_the_mark_ends() {
     assert_eq!(survey(&state).await, 0, "the stop is not a fault");
     state.intake.resume_station("gone-station").unwrap();
     assert_eq!(survey(&state).await, 1, "as before once the mark ends");
+    // A marked Station that checks in is running: its lapsed charge is no silence.
+    state
+        .intake
+        .stop_station("gone-station", 10 * MINUTE, "deploy", "alice")
+        .unwrap();
+    assert_eq!(survey(&state).await, 0);
+    state
+        .intake
+        .check_in("gone-station", Default::default())
+        .unwrap();
+    assert_eq!(survey(&state).await, 1, "a running Station hides nothing");
+}
+
+/// A charge that failed its turns is reported, whether or not its Station is marked: that is no
+/// silence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failing_charge_of_a_marked_station_is_still_reported() {
+    let root = tempfile::tempdir().unwrap();
+    let (tag, station) = ("s4", "stn-s4");
+    let state = kit(
+        root.path(),
+        tag,
+        station,
+        ("stuck_charge_after = 0\nfailing_after = 1\n", true),
+        "",
+    );
+    let held = state
+        .intake
+        .claim_charge(
+            &scope(tag),
+            &format!("k{tag}"),
+            "marked",
+            Duration::from_secs(600),
+        )
+        .unwrap();
+    state
+        .intake
+        .update_charge(
+            &scope(tag),
+            "marked",
+            held.fence,
+            None,
+            ChargeUpdate::default()
+                .log(ChargeLogEntry::new("turn", "woke for a stuck event", 10.0))
+                .log(ChargeLogEntry::new("unacted", "no tool answered", 10.0))
+                .turn_ended(true),
+        )
+        .unwrap();
+    state
+        .intake
+        .stop_station("marked", 10 * MINUTE, "deploy", "alice")
+        .unwrap();
+    let m = state.roster.charges().get("m").cloned().unwrap();
+    let looking = state.clone();
+    let stuck = tokio::task::spawn_blocking(move || {
+        charges::area::survey(&looking, &m, &mut BTreeMap::new(), unix_now()).stuck
+    })
+    .await
+    .unwrap();
+    assert!(
+        stuck
+            .iter()
+            .any(|stuck| stuck.condition == "charge-failing"),
+        "{:?}",
+        stuck
+            .iter()
+            .map(|stuck| stuck.condition)
+            .collect::<Vec<_>>()
+    );
 }
 
 /// M does not try to heal a Station that is stopped on purpose, and says why.

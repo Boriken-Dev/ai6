@@ -786,11 +786,134 @@ async fn a_lapsed_lease_of_a_station_stopped_on_purpose_is_not_recovered_until_t
     state.intake.resume_station("away").unwrap();
     schedule_intake_once(&state);
     assert_ne!(
-        state.intake.filed_brief(&key).unwrap().unwrap().state,
-        "claimed",
+        state
+            .intake
+            .lease(&key)
+            .unwrap()
+            .map(|lease| lease.station().to_owned())
+            .as_deref(),
+        Some("away"),
         "recovered once the mark ended"
     );
     state
         .stopping
         .store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// A book whose Registry keeps the Missions of a Station stopped on purpose for `keep`, and a Mission
+/// that the marked Station `away` left behind with every lease lapsed.
+fn left_by_a_stopped_station(
+    root: &Path,
+    agents: &str,
+    name: &str,
+    keep: TimeLimit,
+) -> (DaemonState, String) {
+    let mut state = empty_book(root, agents);
+    let mut limits = RegistryLimits::default();
+    limits.stations.stop_keeps_work = keep;
+    state.intake = Arc::new(
+        FileRegistry::builder(root.join("registry-keeps"))
+            .limits(limits)
+            .build(),
+    );
+    publish_station_check_in(&state);
+    state.intake.check_in("away", Default::default()).unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    let key = left_behind(&state, name, RunResult::new(MissionState::Working), false);
+    let run = state.intake.latest_run(&key).unwrap().unwrap();
+    state
+        .intake
+        .renew_run(&run.id, "away", run.fence, Duration::from_nanos(1))
+        .unwrap();
+    state
+        .intake
+        .stop_station("away", Duration::from_secs(600), "deploy", "alice")
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    (state, key)
+}
+
+#[tokio::test]
+async fn a_long_stop_gives_a_mission_to_another_station_and_keeps_one_nobody_else_could_take() {
+    let holder = |state: &DaemonState, key: &str| {
+        state
+            .intake
+            .lease(key)
+            .unwrap()
+            .map(|lease| lease.station().to_owned())
+    };
+    // Within the time a stop keeps its work, nothing moves.
+    let root = tempfile::tempdir().unwrap();
+    let agents = "[agent.007]\nhandler = \"mock-agent\"\n";
+    let (state, key) =
+        left_by_a_stopped_station(root.path(), agents, "short", TimeLimit::secs(600));
+    schedule_intake_once(&state);
+    assert_eq!(holder(&state, &key).as_deref(), Some("away"));
+    state.stopping.store(true, Ordering::Release);
+
+    // Past it this Station, which could do the work, has it.
+    let root = tempfile::tempdir().unwrap();
+    let (state, key) = left_by_a_stopped_station(root.path(), agents, "long", TimeLimit::secs(0));
+    schedule_intake_once(&state);
+    assert_eq!(holder(&state, &key).as_deref(), Some("test"));
+    assert!(state.intake.station_stop("away").unwrap().is_some());
+    state.stopping.store(true, Ordering::Release);
+
+    // No Station could take it: it waits for the one that is stopped, and its Run is not lost.
+    let root = tempfile::tempdir().unwrap();
+    let nobody = "[agent.007]\nhandler = \"nobody-has-it\"\n";
+    let (state, key) = left_by_a_stopped_station(root.path(), nobody, "none", TimeLimit::secs(0));
+    schedule_intake_once(&state);
+    assert_eq!(holder(&state, &key).as_deref(), Some("away"));
+    let run = state.intake.latest_run(&key).unwrap().unwrap();
+    assert!(!run.status.is_closed(), "{run:?}");
+    state.stopping.store(true, Ordering::Release);
+}
+
+#[tokio::test]
+async fn a_marked_station_that_still_checks_in_hides_no_lapsed_lease() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, key) = left_by_a_stopped_station(
+        root.path(),
+        "[agent.007]\nhandler = \"mock-agent\"\n",
+        "alive",
+        TimeLimit::secs(600),
+    );
+    // It is running: the lease lapsed for another reason than its stop.
+    state.intake.check_in("away", Default::default()).unwrap();
+    assert!(state.intake.station_stop("away").unwrap().is_some());
+    schedule_intake_once(&state);
+    assert_ne!(
+        state
+            .intake
+            .lease(&key)
+            .unwrap()
+            .map(|lease| lease.station().to_owned())
+            .as_deref(),
+        Some("away")
+    );
+    state.stopping.store(true, Ordering::Release);
+}
+
+#[tokio::test]
+async fn a_station_back_from_a_stop_renews_its_leases_before_its_check_in_ends_the_mark() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, mission_id) = verifying(root.path(), "back").await;
+    lapse_brief_lease(&state, &mission_id);
+    let expires = |state: &DaemonState| state.intake.lease(&mission_id).unwrap().unwrap().expires();
+    // A start with no mark leaves a lapsed lease to be judged as always.
+    stopped::take_up(&state);
+    assert!(expires(&state) < unix_now());
+    state
+        .intake
+        .stop_station(
+            &state.station_id,
+            Duration::from_secs(600),
+            "deploy",
+            "alice",
+        )
+        .unwrap();
+    stopped::take_up(&state);
+    assert!(expires(&state) > unix_now() + 100.0);
+    state.stopping.store(true, Ordering::Release);
 }

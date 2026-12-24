@@ -579,13 +579,15 @@ purpose** until a time, for a reason, and until then nobody is woken for its sil
 ```bash
 ai6ctl stations stopping station-a --for 15m --reason "deploy 20261224a"
 ai6ctl stations stopping station-a station-b --reason "disk swap"     # the usual time
-ai6ctl stations stopping --all --for 30m --reason "network work"  # every Station the board shows
+ai6ctl stations stopping --all --for 30m --reason "network work"  # every Station that checks in now
 ai6ctl stations resuming station-a                                  # no longer stopped on purpose
 ```
 
 `PUT /v1/user/stations/{id}/stopped` with `{"seconds": 900, "reason": "..."}` sets the mark and
 `DELETE` on the same address ends it; `ai6ctl` makes one call for each Station and exits with a
-failure if any was refused. The mark does not stop anything: it only says the silence is expected.
+failure if any was refused. `--all` leaves out a Station that is silent already, and says so: that
+silence is not the planned one, so it is marked only by name. The mark does not stop anything: it only
+says the silence is expected.
 
 - **Who may.** `station.configure` on the Station, the permission that already governs its
   configuration; an Agent, M's charge or Moneypenny included, holds it only if a rule grants it. Each
@@ -602,23 +604,36 @@ failure if any was refused. The mark does not stop anything: it only says the si
   `stopped on purpose until <time>, by <who>: <reason>` under the Station's row, and Outer Office's
   Stations page says the same instead of "No check-in for N s", and its Overview row says "stopped on purpose" instead of "dark". The mark is
   visible to everyone who sees the Station, whatever else they may read.
-- **Who stays quiet.** While the mark is in force the Station is not reported dark to M, so M files no
-  Report and `station_heal` refuses it naming the mark; the charges the Station holds are not reported as
-  lapsed or failing; the Headquarters files no Report for a verifying Mission on it; and the Mission leases
-  it holds are not recovered (below). A Report that was open when the mark was set stays open, and one
-  that was opened for the Station in the seconds before it was set is closed by its return, as before.
-- **A Run that was active.** The Station's leases behave as they always do: the Station is not there to
-  renew them, so each lapses at its time and stays the Station's own. While the mark lasts the
-  Headquarters does not requeue or fail a Mission for that lapse, does not hand its Run to another
-  Station and does not mark the Run lost; the Run's record stays as the Station left it. When the
-  Station is back it takes its leases up as it does after any restart (re-attaching a Run whose runner
-  or wrapper survived, giving up a claim with no live Run behind it). When the mark ends by time and
-  the Station is still silent, the next Headquarters round recovers the lapsed leases exactly as it
-  would have without a mark, from that moment. Placement is unchanged: a Station silent for more than
-  `gone_dark_after` takes no new Mission, marked or not.
+- **What stays quiet.** Only the Station's silence. While the mark is in force it is not reported dark to
+  M, so M files no Report and `station_heal` refuses it naming the mark; a charge whose lease lapsed or
+  whose wake was missed since the Station's last check-in is not reported; the Headquarters files no
+  Report for a verifying Mission on it; and the Mission leases that lapsed since its last check-in are
+  not recovered (below). Anything else is reported as always, marked or not: a charge whose turns
+  fail, a lease that lapsed although the Station checks in, a health signal. A Report that was open
+  when the mark was set stays open, and one that was opened for the Station in the seconds before it
+  was set is closed by its return, as before.
+- **A fault in the same minutes.** A Station that never comes back is reported dark to M in the first
+  round after the mark ends, with its last check-in: at the latest `stop_longest` after the call. Keep
+  `[head_of_station] dark_window` (a day) above that, since M is told only of Stations heard from within it.
+  A Station that is back before it counted as silent keeps the mark until its time, so end it with
+  `resuming` when the work is done: a deploy does that as its last step.
+- **A Run that was active.** The Station is not there to renew its leases, so each lapses at its time
+  and stays the Station's own. For `[registry.limits.stations] stop_keeps_work` after that (15 minutes,
+  `none` for as long as the mark lasts) the Headquarters does not requeue or fail the Mission, does not
+  hand its Run to another Station and does not mark the Run lost; the Run's record stays as the Station
+  left it. **Past that time, a Mission another Station could take goes to it** as when a Station is
+  lost: its Run is handed over where another Station reaches its Theater, or the Mission starts again as
+  a new run from its last checkpoint. A Mission no other Station could take, or whose Operation files a
+  lost Run as failed (`on_lost = "fail"`), waits until the mark ends. A Station that is back renews
+  the leases it still holds before its first check-in and goes on as after any restart (re-attaching a
+  Run whose runner or wrapper survived, giving up a claim with no live Run behind it); of a Run that
+  went to another Station it is fenced out, and its harness is detached and kept, never cancelled. When
+  the mark ends by time and the Station is still silent, the next Headquarters round recovers the
+  lapsed leases as it would have without a mark. Placement is unchanged: a Station silent for more
+  than `gone_dark_after` takes no new Mission, marked or not.
 
 The mark is a row of `ai6_rec_station_stops` in the SQL Registry (its own record schema,
-`ai6_records_3`; no schema version change, since no row moves: a database of an earlier build gets
+`ai6_records_stops`; no schema version change, since no row moves: a database of an earlier build gets
 the empty table when a Station or gateway opens it) and a file in `stops/` in a file Registry.
 
 ### Safe-house hygiene: fixed limits

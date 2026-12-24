@@ -2445,6 +2445,7 @@ async fn scheduler_loop(base: DaemonState) {
         .board(base.charges.polls.clone()),
     );
     let mut next_station_check_in = Instant::now();
+    let mut first = true;
     while !base.stopping.load(Ordering::Acquire) {
         let state = base.current();
         desk.set_limits(state.station.limits().sources.clone());
@@ -2456,7 +2457,11 @@ async fn scheduler_loop(base: DaemonState) {
             next_station_check_in = Instant::now() + state.station.limits().scheduler.check_in.0;
         }
         let tick = state.clone();
+        let starting = std::mem::take(&mut first);
         let _ = tokio::task::spawn_blocking(move || {
+            if starting {
+                stopped::take_up(&tick);
+            }
             if check_in {
                 check_in_round(&tick);
             }
@@ -2574,17 +2579,16 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
             .unwrap_or_default();
     let orphans = health::orphaned(state);
     if is_headquarters && let Ok(expired) = state.intake.expired() {
-        // A Mission whose Station is stopped on purpose is not recovered or declared lost for the
-        // silence while the mark lasts: its lease stays as it is (lapsed, still that Station's)
-        // and is judged as always once the mark ends or the Station is back.
-        let stopped = stopped::marks(state);
-        for lease in expired
-            .into_iter()
-            .filter(|lease| !stopped.contains_key(lease.station()))
-        {
+        let stopped = stopped::Stopped::read(state);
+        for lease in expired {
             // A Run the Registry already holds ended the Mission is filed as it ended, not run
             // again.
             if lease.station() != station && recovery::settle_ended_run(state, &lease) {
+                continue;
+            }
+            // Not recovered or declared lost for the silence of a stop on purpose: the lease stays
+            // as it is, lapsed and that Station's.
+            if stopped.keeps(state, &lease) {
                 continue;
             }
             if lease.station() != station
@@ -4449,7 +4453,17 @@ fn place_brief(
     (agent, role): (Option<&str>, Option<&str>),
     leases: &[Lease],
 ) -> Result<PlacementChoice, String> {
-    let request = PlacementRequest {
+    let request = request_of(state, brief, (agent, role));
+    place_request(state, operation_id, request, leases)
+}
+
+/// What placement is asked for `brief`.
+fn request_of(
+    state: &DaemonState,
+    brief: &Brief,
+    (agent, role): (Option<&str>, Option<&str>),
+) -> PlacementRequest {
+    PlacementRequest {
         stations: brief.stations.clone(),
         agent: agent.map(str::to_owned),
         role: role.map(str::to_owned),
@@ -4461,8 +4475,24 @@ fn place_brief(
         },
         deciding_station: Some(state.station_id.clone()),
         brief: Some(brief.key()),
+    }
+}
+
+/// Whether a Station other than `holder` could take `brief` now. A dry run: nothing is placed,
+/// reserved or counted, and what cannot be judged is a no.
+fn placeable_beside(state: &DaemonState, brief: &Brief, holder: &str) -> bool {
+    let Ok((operation_id, agent, role)) = resolve_brief_assignment(state, brief) else {
+        return false;
     };
-    place_request(state, operation_id, request, leases)
+    let Ok(leases) = state.intake.leases() else {
+        return false;
+    };
+    let request = request_of(state, brief, (agent.as_deref(), role.as_deref()));
+    placement_of(state, &operation_id, &request, &leases).is_ok_and(|(placed, _)| {
+        placed.choices.iter().any(|choice| {
+            choice.station != holder && has_assignment_capacity(state, &operation_id, &choice.agent)
+        })
+    })
 }
 
 /// Why nothing could ever take `brief` as the Operation's roster and the Stations' published
@@ -4475,18 +4505,7 @@ fn unplaceable_reason_of(state: &DaemonState, brief: &Brief) -> Option<String> {
         Err(reason) => return Some(reason),
     };
     let leases = state.intake.leases().ok()?;
-    let request = PlacementRequest {
-        stations: brief.stations.clone(),
-        agent: agent.clone(),
-        role,
-        tags: if agent.is_some() {
-            Vec::new()
-        } else {
-            brief.tags.clone()
-        },
-        deciding_station: Some(state.station_id.clone()),
-        brief: Some(brief.key()),
-    };
+    let request = request_of(state, brief, (agent.as_deref(), role.as_deref()));
     let (placed, stations) = placement_of(state, &operation_id, &request, &leases).ok()?;
     (!stations.is_empty() && placed.choices.is_empty())
         .then(|| placed.why_none(&request, &stations))

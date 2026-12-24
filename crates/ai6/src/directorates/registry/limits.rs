@@ -1493,6 +1493,14 @@ pub struct StationLimits {
     #[map(default = StationLimits::default().stop_longest)]
     #[builder(rank = "descending")]
     pub stop_longest: Seconds,
+    /// Seconds after its lease lapsed that a Mission stays with a Station stopped on purpose. Past
+    /// them another Station that could do the work takes it over, as when a Station is lost; a
+    /// Mission no other Station could take stays until the mark ends. `none` keeps every Mission
+    /// for as long as the mark lasts.
+    #[schema(title = "A stopped Station keeps its Missions for")]
+    #[map(default = StationLimits::default().stop_keeps_work)]
+    #[builder(rank = "descending")]
+    pub stop_keeps_work: TimeLimit,
     /// Bytes of the reason, and of the name of who set it, in a Station's stop mark.
     #[schema(title = "Longest reason for a Station's stop", format = "bytes")]
     #[map(default = StationLimits::default().stop_text_bytes)]
@@ -1525,6 +1533,7 @@ impl Default for StationLimits {
             gone_dark_after: Seconds::new(180),
             stop_usual: Seconds::new(15 * 60),
             stop_longest: Seconds::new(2 * 3_600),
+            stop_keeps_work: TimeLimit::secs(15 * 60),
             stop_text_bytes: Limit::at(512),
             verifying_gone_after: TimeLimit::secs(6 * 3_600),
             verifying_report_after: TimeLimit::secs(24 * 3_600),

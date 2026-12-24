@@ -5,7 +5,7 @@
 //! `station.configure` on it; one refused does not hold back the others, and the exit is a failure
 //! when any was.
 
-use ai6::wire::{StationBoard, StationStopRequest, StationStopped};
+use ai6::wire::{BoardStation, StationBoard, StationStopRequest, StationStopped};
 use reqwest::{Client, Method, Url};
 
 use crate::access::{exchange_typed, url};
@@ -17,13 +17,18 @@ pub(crate) struct Which {
     /// The Stations, by ID.
     #[arg(required_unless_present = "all", conflicts_with = "all")]
     pub(crate) stations: Vec<String>,
-    /// Every Station the board shows (for `resuming`, each that has a mark).
+    /// Every Station the board shows that checks in now: one that is silent already is named to be
+    /// marked. For `resuming`, each that has a mark.
     #[arg(long)]
     pub(crate) all: bool,
 }
 
-/// The Stations a call names: the IDs given, or those of the board.
-fn chosen(which: &Which, board: Option<&StationBoard>, marked_only: bool) -> Vec<String> {
+/// The Stations a call names: the IDs given, or those of the board that `wanted` picks.
+fn chosen(
+    which: &Which,
+    board: Option<&StationBoard>,
+    wanted: impl Fn(&BoardStation) -> bool,
+) -> Vec<String> {
     if !which.all {
         return which.stations.clone();
     }
@@ -31,7 +36,7 @@ fn chosen(which: &Which, board: Option<&StationBoard>, marked_only: bool) -> Vec
         board
             .stations
             .iter()
-            .filter(|station| !marked_only || station.stopped.is_some())
+            .filter(|station| wanted(station))
             .map(|station| station.station_id.clone())
             .collect()
     })
@@ -52,7 +57,17 @@ pub(crate) async fn run_stopping(
         .map(ai6::parse_pairing_duration)
         .transpose()?
         .map(|length| length.as_secs());
-    let names = chosen(&which, board.as_ref(), false);
+    let names = chosen(&which, board.as_ref(), |station| station.healthy);
+    // A Station that went silent before this is a fault nobody meant: `--all` does not hide it.
+    for silent in chosen(&which, board.as_ref(), |station| !station.healthy)
+        .iter()
+        .filter(|_| which.all)
+    {
+        eprintln!(
+            "Station {}: already silent, not marked; name it to mark it",
+            plain(silent)
+        );
+    }
     if names.is_empty() {
         return Err("no Station is shown to mark".to_owned());
     }
@@ -88,7 +103,7 @@ pub(crate) async fn run_resuming(
     which: Which,
     board: Option<StationBoard>,
 ) -> Result<(), String> {
-    let names = chosen(&which, board.as_ref(), true);
+    let names = chosen(&which, board.as_ref(), |station| station.stopped.is_some());
     if names.is_empty() {
         println!("no Station has a mark");
         return Ok(());
@@ -150,7 +165,13 @@ mod tests {
             length,
             reason,
         }) = parsed(&[
-            "stopping", "station-a", "station-b", "--for", "15m", "--reason", "deploy",
+            "stopping",
+            "station-a",
+            "station-b",
+            "--for",
+            "15m",
+            "--reason",
+            "deploy",
         ])
         else {
             panic!("did not parse");
@@ -177,13 +198,13 @@ mod tests {
     }
 
     #[test]
-    fn all_means_the_boards_stations_and_resuming_only_the_marked() {
+    fn all_means_the_stations_that_check_in_and_resuming_only_the_marked() {
         let board: StationBoard = serde_json::from_value(serde_json::json!({
             "stations": [
                 {"station_id": "a", "healthy": true, "headquarters": false, "seen": 1.0,
                  "roles": [], "running": 0, "capacity": 1, "operations": [],
                  "stopped": {"until": 2.0, "reason": "r", "by": "p", "at": 1.0}},
-                {"station_id": "b", "healthy": true, "headquarters": false, "seen": 1.0,
+                {"station_id": "b", "healthy": false, "headquarters": false, "seen": 1.0,
                  "roles": [], "running": 0, "capacity": 1, "operations": []}
             ],
             "headquarters_station": null
@@ -193,8 +214,16 @@ mod tests {
             stations: Vec::new(),
             all: true,
         };
-        assert_eq!(chosen(&all, Some(&board), false), ["a", "b"]);
-        assert_eq!(chosen(&all, Some(&board), true), ["a"]);
+        assert_eq!(chosen(&all, Some(&board), |station| station.healthy), ["a"]);
+        assert_eq!(
+            chosen(&all, Some(&board), |station| station.stopped.is_some()),
+            ["a"]
+        );
+        let named = Which {
+            stations: vec!["b".to_owned()],
+            all: false,
+        };
+        assert_eq!(chosen(&named, None, |_| false), ["b"], "a name is marked");
         assert!(
             board.stations[0]
                 .stopped

@@ -377,6 +377,7 @@ registry limits.stations.mission_capacity
 registry limits.stations.record_bytes
 registry limits.stations.records
 registry limits.stations.settings_bytes
+registry limits.stations.stop_keeps_work
 registry limits.stations.stop_longest
 registry limits.stations.stop_text_bytes
 registry limits.stations.stop_usual
