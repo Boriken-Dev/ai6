@@ -186,8 +186,9 @@ and what is missing: start that build once as a role that may, or create them fr
 `crates/ai6/src/directorates/registry/sql/schema/postgres.sql`, and grant them to it. A database whose schema version is newer than the Station knows is refused,
 when it is opened and on every write.
 
-**Moving to schema 6.** These records are kept in tables with a column for each field; an earlier build kept each as
-text. Schema 3 moved the first three rows of the table, schema 4 the next four, schema 6 the last six and schema 5 the others; a
+**Moving to schema 7.** These records are kept in tables with a column for each field; an earlier build kept each as
+text. Schema 3 moved the first three rows of the table, schema 4 the next four, schema 7 the last, schema 6 the five before it and
+schema 5 the others; a
 database of an earlier schema moves all it has left at once.
 
 | Records | Table | Before | Its key |
@@ -225,6 +226,7 @@ database of an earlier schema moves all it has left at once.
 | Deleted Missions | `ai6_rec_mission_tombstones` | `ai6_mission_tombstones` | `mission_id` |
 | Mission proposals | `ai6_rec_mission_proposals` | `ai6_mission_proposals` (`proposal`) | `operation`, `id` |
 | How far each Source was read | `ai6_rec_source_cursors` | `ai6_source_cursors` | `operation`, `provider` |
+| Pool accounts, and the Runs on each | `ai6_rec_accounts`, `seats`, `seat_accounts` | `ai6_accounts` | `pool`, `account` |
 
 The first process of this build to open the database (a Station, the gateway or an `ai6` command) moves the rows, in one
 transaction, and any other that starts meanwhile waits for it. Stop the Stations and gateways of the earlier build first: while the rows
@@ -246,6 +248,10 @@ how far it is.
   expiry past the year 9999 is kept as the last second of that year.
 - Who runs what is the same after the move: each lease ends when it did, to the last digit, and counts for its Operation's
   caps, a held Mission stays held, a cancel that was asked for stays asked, and the next Mission gets the next number.
+- Which account the next Run gets is the same after the move: limits, quota windows, priorities, the day's tokens and when each
+  account was last used are kept as they were, and each claim that is live ends when it did. The board shows it as begun at the
+  move. Of a Run that two Stations claimed an account for, one claim is kept, the one that lasts longer. A login sealed
+  in the Registry isn't touched: it is in a table that doesn't move.
 - A row that did not read was passed over before (an entry of a conversation, an event, a Cable, a token, a queued brief); it
   stops the move now, by name. So does a held brief whose two copies differ. No refusal quotes what a row says.
 - A program that put briefs into `ai6_briefs` itself no longer finds that table: use the API or a directory Registry's `new/`.
@@ -253,8 +259,8 @@ how far it is.
   (`ai6_kept_reports`) until the next schema, so the database and its dumps grow by about their size. What is deleted
   goes there too, in the same transaction: a Mission or a Run, a Report a person forgets, and what the bounds of the
   audit log, the conversations, the contexts, the ledgers and the timeline remove.
-- What the last move kept is dropped by the next, in the same transaction: from schema 5, the `ai6_kept_*` table of each
-  record schema 5 moved; from schema 4, `ai6_kept_approvals`,
+- What the last move kept is dropped by the next, in the same transaction: from schema 6 and from schema 5, the `ai6_kept_*` table of each
+  record that schema moved; from schema 4, `ai6_kept_approvals`,
   `ai6_kept_class_authorizations`, `ai6_kept_final_reports` and `ai6_kept_charges`; from schema 3, `ai6_kept_audit`,
   `ai6_kept_logbooks` and `ai6_kept_runs`. The records themselves are in the tables those moves made and stay.
 - A process that starts while the rows move waits up to an hour, says so in its log, and does not listen until it has
@@ -272,8 +278,8 @@ how far it is.
   with the earlier one.
 - To go back, stop every Station and gateway and run `ai6 registry move-back` with this build. It writes what was added,
   changed and removed since into the kept tables and gives them their names back; then start the earlier build. A later
-  start of this build moves the rows again. The database is then of the schema it came from: one moved from schema 5 goes
-  back to 5 and no further, since what schema 5 kept is gone; one moved from schema 4, 3 or 2 straight to 6 goes back to
+  start of this build moves the rows again. The database is then of the schema it came from: one moved from schema 6 goes
+  back to 6 and no further, since what schema 6 kept is gone; one moved from schema 5, 4, 3 or 2 straight to 7 goes back to
   that. A database this build made has nothing to go back to.
 - The way back leaves the emptied tables (`ai6_rec_*`) where they are, for the next start of this build. It looks at them whole
   again, and stops naming one that was changed or removed meanwhile: leave them alone while the earlier build runs.

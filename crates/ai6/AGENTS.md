@@ -2820,11 +2820,11 @@ has its own table. Most are `coqui_db::records` tables (`ai6_rec_*`): the audit 
 logbooks, the Runs, green ink, the final reports, the charges, the usage ledgers, the timeline, Moneypenny's log,
 the Run contexts and ledgers, access tokens, Cables with their recipients, Reports with their
 revisions, links and sources, quarantines, incidents, clearance grants, holds, API keys, Sleeper
-authorizations, the briefs with their leases, Mission handles, proposals and Source cursors. Each has a column a field, a struct's fields each their own, a list one column of guatiao's wire
+authorizations, the briefs with their leases, Mission handles, proposals, Source cursors and pool accounts. Each has a column a field, a struct's fields each their own, a list one column of guatiao's wire
 form. Instants are in the store's own type to the microsecond (a Run a writer answers has its times as they were
 kept); those that end a permission, or that a client compares with one it holds (green ink, charges, tokens, keys,
-grants, Cables, Reports, the timeline, brief leases), are kept to the nanosecond and read back as the double they were. The
-others (`ai6_accounts`, `ai6_mission_issues` and so on) hold the record as JSON text in the file Registry's shape
+grants, Cables, Reports, the timeline, brief leases, accounts' limits), are kept to the nanosecond and read back as the double they were. The
+others (`ai6_mission_issues`, `ai6_agent_records` and so on) hold the record as JSON text in the file Registry's shape
 beside the columns a lookup needs, and a `revision` column. A write that touches one of those, a brief
 or a Run (which decides on its brief's lease) first advances its row of `ai6_clock` (`registry`), then holds the record
 tables it writes; a write of other record tables alone holds them and waits for no other write. That row lock serializes writers across
@@ -4075,13 +4075,17 @@ are not counted.
 
 The shared state of every account of every pool: who uses it, its provider quota, until when
 it is limited and the tokens used per day. One record per account (`accounts/<pool>/<account>.json`
-in a `FileRegistry`, a row of `ai6_accounts` in a `SqlRegistry`), bounded to 256 KiB.
+in a `FileRegistry`, a row of `ai6_rec_accounts` in a `SqlRegistry`), bounded to 256 KiB. In a `SqlRegistry` a claim is a
+seat of `coqui-acp-seats` (tables `seats`, `seat_accounts`: `run` the Mission, `account` `POOL/ACCOUNT`, `holder` the
+Station, `project` the Operation) and `active` is read from them: the claims that have not lapsed by the database's clock.
 
 ```rust
 pub struct AccountRef { pub pool: String, pub account: String }   // Display "pool/account"; serde
 impl AccountRef { pub fn new(pool, account) -> Self }
 #[non_exhaustive] pub struct AccountClaim { pub station: String, pub mission: String, pub since: f64, pub expires: f64,
     pub operation: Option<String> }   // serde default None
+pub struct AccountUse { pub mission: String, pub account: Option<AccountRef>, pub operation: Option<String> }   // a Run a Station has
+#[non_exhaustive] pub struct AccountBook { pub now: f64, pub accounts: Vec<AccountState> }   // the instant a claim would judge them at
 #[non_exhaustive] pub struct QuotaWindow { pub name: String, pub used_permille: Option<u16>,
     pub resets_at: Option<f64>, pub status: Option<String>, pub observed_at: f64 }
 impl QuotaWindow { pub fn new(name, observed_at: f64) -> Self; .used_permille(u16) .resets_at(f64) .status(s);
@@ -4115,16 +4119,17 @@ pub fn choose_account<'a>(strategies: &[PoolStrategy], candidates: &'a [AccountC
 pub trait AccountStore {
     fn declare_account(&self, account: &AccountRef, station: &str, profile: &AccountProfile) -> io::Result<()>;  // that Station's profile
     fn withdraw_account(&self, account: &AccountRef, station: &str) -> io::Result<()>;  // drops that Station's profile only
-    fn claim_account(&self, request: &AccountClaimRequest, now: f64) -> io::Result<Option<AccountState>>;
-    fn release_account(&self, station: &str, mission: &str) -> io::Result<bool>;
-    fn renew_account_claims(&self, station: &str, missions: &[String], ttl: Duration, now: f64) -> io::Result<()>;
+    fn claim_account(&self, request: &AccountClaimRequest, now: f64) -> io::Result<Option<AccountRef>>;
+    fn release_account(&self, station: &str, mission: &str) -> io::Result<bool>;               // that Station's claim, no other's
+    fn renew_account_claims(&self, station: &str, held: &mut dyn FnMut() -> Vec<AccountUse>, ttl: Duration, now: f64) -> io::Result<()>;
     fn report_quota(&self, account: &AccountRef, windows: &[QuotaWindow]) -> io::Result<()>;   // replaces windows by name; 8 kept
     fn limit_account(&self, account: &AccountRef, until: f64) -> io::Result<()>;               // a later limit is kept
     fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool>;                   // whether it had one
     fn mark_sign_in_needed(&self, account: &AccountRef, why: &str) -> io::Result<()>;          // its Runs go to another account until cleared
     fn clear_sign_in_needed(&self, account: &AccountRef) -> io::Result<bool>;                  // a login sealed or renewed clears it too
     fn record_account_usage(&self, account: &AccountRef, tokens: u64, now: i64) -> io::Result<()>;  // 8 days kept
-    fn accounts(&self) -> io::Result<Vec<AccountState>>;                                        // by pool, account
+    fn account_book(&self, now: f64) -> io::Result<AccountBook>;                               // `now` in files, the database's clock in one
+    fn accounts(&self) -> io::Result<Vec<AccountState>>;                                        // provided: the book's, by pool, account
     fn change_usage_request(&self, account: &AccountRef,
         change: &mut dyn FnMut(&mut Option<UsageRequest>)) -> io::Result<Option<UsageRequest>>;   // one write, as change_login
 }
@@ -4135,17 +4140,22 @@ pub fn answer(registry: &dyn RegistryBackend, account: &AccountRef, asked_at: f6
     // only the request made at `asked_at`; control characters dropped, `chars` kept (`[accounts] usage_result_chars`, 300) and the count left out in `UsageRequest.truncated`
 ```
 
-`claim_account` reads the candidates, drops lapsed claims and any earlier claim of the same
-Station and Mission on any account (another pool's included), picks with `choose_account`
-(or, `in_use`, takes the first candidate) and records the claim, all under the
-Registry lock or in one SQL write transaction: two Stations racing for the last place of an
-account get one winner. An account has room when it is not limited at `now` and has fewer
+`claim_account` reads the candidates, picks with `choose_account` (or, `in_use`, takes the first
+candidate) and records the claim in place of any the Mission had, on any account (another
+pool's included) and by any Station, all under the Registry lock or in one SQL write transaction
+that holds the accounts' tables: two Stations racing for the last place of an account get one
+winner, and a Run another Station takes over is counted once. With no account chosen, the
+asking Station's own earlier claim for the Mission is dropped and another Station's stays. A SQL
+Registry judges limits, resets and claims by the database's clock and ignores `now`; a caller that judges
+accounts itself uses `account_book(now).now`. An account has room when it is not limited at `now` and has fewer
 live claims than its `max_concurrent`; `prefer` wins whenever it has room. Then `Headroom`
 takes the lowest `highest_use`, then fewest live claims, then the oldest `last_used`, then
 the highest priority, then the name; `RoundRobin` the oldest `last_used`; `Priority` the
 highest priority. `None` when no account has room. `renew_account_claims` extends the
-Station's claims for the listed Missions to `now + ttl` and drops its others made before
-`now`; a claim nobody
+Station's claims for the Runs `held` answers to `now + ttl` and drops its others. `held` is asked once the
+accounts are held, so a claim made meanwhile is not dropped; it must not wait for anything that waits
+for the Registry. A listed Run whose claim lapsed (its Station slept) is claimed for again on the `account` it names,
+past `max_concurrent` if need be, unless another Station has claimed for its Mission. A claim nobody
 renews lapses, so a dark Station's accounts free up. Names are 1-64 letters, digits, `.`,
 `_` or `-`, starting with a letter or digit.
 

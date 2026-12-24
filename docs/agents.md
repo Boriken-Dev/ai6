@@ -1870,8 +1870,9 @@ a person approved.
   `OPENAI_BASE_URL`, a cloud switch, a region, a profile), as before. A loadout
   secret whose `env` is one of those variables is not issued to a pooled Agent's Run, and
   that is logged as a weakening. The claim is one Registry write, so two Stations never both
-  take the last place of an account, and it drops any claim the Mission held on another
-  account. A resumed Run keeps its account while it has room, and moves only to an
+  take the last place of an account, and it takes the place of any claim the Mission held, on
+  another account or by another Station: a Run is counted once, also after another Station takes
+  it over. A resumed Run keeps its account while it has room, and moves only to an
   account whose kind carries its history: from one environment kind to another, never to or
   from a `config-dir` or Codex account (those are tried again as a new run instead).
 - **Balancing**: `headroom` skips accounts that are limited or at `max_concurrent`, then
@@ -1885,8 +1886,10 @@ a person approved.
   the most quota left. No strategy is named twice, and `round_robin` stands alone or last.
 - **Claims and usage**: a claim is released when the Run ends, fails or is fenced out,
   and lapses with the Station's Run leases when the Station goes dark; the Station renews
-  the claims of its Runs, those still being handed over included, at each check-in. A
-  Run a Station re-attaches to after a restart or an adoption keeps the account its
+  the claims of its Runs, those still being handed over included, at each check-in. A Run whose
+  claim lapsed meanwhile (the host slept) is counted again then, past `max_concurrent` if its place
+  went to another. In a Registry in a database, claims and limits are judged by the database's
+  clock, whatever a Station's own says. A Run a Station re-attaches to after a restart or an adoption keeps the account its
   Run record names, claimed again even past its `max_concurrent` or a limit (`account` /
   `reclaimed` on the timeline). The tokens each Run uses count toward its account's day,
   and the quota windows Claude Code and Codex report are kept per account.
