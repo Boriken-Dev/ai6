@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::{DaemonState, StationConfig, accounts, publish_station_check_in};
 use crate::directorates::m::compartments::{self, CompiledCompartments};
@@ -73,8 +73,8 @@ pub(super) struct LiveConfig {
     handle: crate::directorates::m::policies::PolicyHandle,
     live: Mutex<Live>,
     /// Held while the source is read and a revision applied, so a read a decision asks for and the
-    /// poll never apply the same revision twice.
-    reading: Mutex<()>,
+    /// poll never apply the same revision twice. When the last read began.
+    reading: Mutex<Option<Instant>>,
 }
 
 #[derive(Default)]
@@ -118,6 +118,13 @@ struct Live {
 }
 
 impl LiveConfig {
+    /// Whether the roster may be behind its source, as the last read left it: the source could not
+    /// be read, or its newest revision is refused.
+    fn is_behind(&self) -> bool {
+        let live = self.lock();
+        live.unavailable.is_some() || live.refused.is_some()
+    }
+
     /// Theater `id` as the configuration of Station `station` declares it (the records scoped to
     /// that Station and the global ones); none when it declares no such Theater.
     ///
@@ -210,7 +217,7 @@ impl LiveConfig {
             bootstrap_keys: None,
             started: Some(started),
             handle: crate::directorates::m::policies::PolicyHandle::default(),
-            reading: Mutex::new(()),
+            reading: Mutex::new(None),
             live: Mutex::new(Live {
                 roster: Some(roster),
                 catalog,
@@ -476,14 +483,30 @@ impl DaemonState {
     /// Registry may know a name this Station has not read yet, so such a decision is made again on
     /// what is read now. Blocks on the source.
     ///
+    /// `since` is when the caller learned of what it decides on. A read that began later answers for
+    /// it, so a pass over many briefs that name nonsense reads once; and while the source is behind,
+    /// its answer (wait) stands until the next poll is due, so what waits does not ask at every try.
+    ///
     /// # Errors
     ///
     /// Why the roster may still be behind the source: it cannot be read, or its newest revision is
     /// refused and this Station runs an older one. A name missing from a roster that is behind
     /// proves nothing, so the caller waits with the reason and does not fail.
-    pub(super) fn read_again(&self) -> Result<Self, String> {
+    pub(super) fn read_again(&self, since: Instant) -> Result<Self, String> {
         if self.config.source.is_some() {
-            poll(self);
+            let mut reading = self
+                .config
+                .reading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let read = reading.is_some_and(|began| {
+                began >= since
+                    || (began.elapsed() < self.station.config_poll && self.config.is_behind())
+            });
+            if !read {
+                read_source(self, &mut reading);
+            }
+            drop(reading);
             let live = self.config.lock();
             if let Some(reason) = &live.unavailable {
                 return Err(format!(
@@ -573,11 +596,17 @@ pub(super) fn declare(state: &DaemonState) {
 /// Reads the configuration again and applies what changed; whether anything did. Blocks on
 /// the source and the Registry.
 pub(super) fn poll(state: &DaemonState) -> bool {
-    let _reading = state
+    let mut reading = state
         .config
         .reading
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
+    read_source(state, &mut reading)
+}
+
+/// [`poll`], by who holds `reading`.
+fn read_source(state: &DaemonState, reading: &mut Option<Instant>) -> bool {
+    *reading = Some(Instant::now());
     let (roster, loadouts) = poll_provider(state);
     if !(roster || loadouts) {
         return false;
@@ -1278,9 +1307,12 @@ mod tests {
             .enable_all()
             .build()
             .unwrap()
-            .block_on(agent_after_reading(&mut asked, &mission, "007", |error| {
-                super::super::unstartable(error)
-            }));
+            .block_on(agent_after_reading(
+                &mut asked,
+                &mission,
+                "007",
+                super::super::unstartable,
+            ));
         assert_eq!(
             refused.unwrap_err().0,
             axum::http::StatusCode::UNPROCESSABLE_ENTITY,
@@ -1289,7 +1321,7 @@ mod tests {
 
         take_operation();
         // The intake's decision reads again too.
-        let (decided, fresh) = decide_after_reading(state, |on| {
+        let (decided, fresh) = decide_after_reading(state, Instant::now(), |on| {
             on.roster
                 .operation("H")
                 .map(|operation| operation.id.clone())
@@ -1304,14 +1336,20 @@ mod tests {
             .enable_all()
             .build()
             .unwrap()
-            .block_on(agent_after_reading(&mut asked, &mission, "007", |error| {
-                super::super::unstartable(error)
-            }));
+            .block_on(agent_after_reading(
+                &mut asked,
+                &mission,
+                "007",
+                super::super::unstartable,
+            ));
         let agent = agent.unwrap_or_else(|refused| panic!("{}: {}", refused.0, refused.1.0.error));
         assert_eq!(agent.id, "007");
         assert!(asked.roster.operation("H").is_ok());
         assert!(matches!(
-            decide_after_reading::<()>(state, |_| Err("Agent is quarantined".to_owned())).0,
+            decide_after_reading::<()>(state, Instant::now(), |_| Err(
+                "Agent is quarantined".to_owned()
+            ))
+            .0,
             Err(Undecided::Refused(_))
         ));
     }
@@ -1333,6 +1371,82 @@ mod tests {
             fs::write(&operations, text).unwrap();
         };
         an_operation_taken_after_the_last_poll_is_read_before_a_mission_ends(&mut state, &take);
+    }
+
+    /// A file provider that counts how often its revision is asked, and fails while `dark`.
+    struct Counted {
+        files: FileProvider,
+        asked: std::sync::atomic::AtomicUsize,
+        dark: std::sync::atomic::AtomicBool,
+    }
+
+    impl ConfigProvider for Counted {
+        fn load(&self, station: &str) -> Result<ConfigSnapshot, RosterError> {
+            self.files.load(station)
+        }
+
+        fn load_degraded(&self, station: &str) -> Result<ConfigSnapshot, RosterError> {
+            self.files.load_degraded(station)
+        }
+
+        fn revision(&self, station: &str) -> Result<ConfigRevision, RosterError> {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            if self.dark.load(Ordering::Relaxed) {
+                return Err(RosterError::unavailable("the source is dark"));
+            }
+            self.files.revision(station)
+        }
+    }
+
+    #[tokio::test]
+    async fn briefs_that_name_nonsense_have_the_configuration_read_once_a_pass() {
+        use crate::station::server::{placement_tests::pinned_brief, schedule_intake_once};
+        let root = tempfile::tempdir().unwrap();
+        let mut state = test_state(root.path(), "", AGENTS);
+        let source = Arc::new(Counted {
+            files: FileProvider::new(root.path()),
+            asked: Default::default(),
+            dark: Default::default(),
+        });
+        live(&mut state, root.path(), source.clone(), false);
+        let nonsense = |state: &DaemonState, name: &str| {
+            let mut brief = pinned_brief(name, &[]);
+            brief.operation = Some(format!("nonsense-{name}"));
+            state.intake.submit_brief(&brief).unwrap();
+        };
+        for number in 0..5 {
+            nonsense(&state, &format!("seen-{number}"));
+        }
+        let asked = || source.asked.swap(0, Ordering::Relaxed);
+        asked();
+        schedule_intake_once(&state);
+        assert_eq!(asked(), 1, "one read answers for every brief of the pass");
+        assert!(
+            state.intake.list_new().unwrap().is_empty(),
+            "a name the source does not hold either ends its brief"
+        );
+        schedule_intake_once(&state);
+        assert_eq!(asked(), 0, "and nothing asks for it again");
+
+        // While the source cannot be read every one of them waits, and does not ask at every try.
+        source.dark.store(true, Ordering::Relaxed);
+        for number in 0..5 {
+            nonsense(&state, &format!("dark-{number}"));
+        }
+        for _ in 0..4 {
+            schedule_intake_once(&state);
+        }
+        assert_eq!(asked(), 1, "asked again only when the next poll is due");
+        assert_eq!(state.intake.list_new().unwrap().len(), 5, "they wait");
+
+        // It is back, and the poll says so: they are decided, once.
+        source.dark.store(false, Ordering::Relaxed);
+        poll(&state);
+        asked();
+        schedule_intake_once(&state);
+        assert_eq!(asked(), 1);
+        assert!(state.intake.list_new().unwrap().is_empty());
+        state.stopping.store(true, Ordering::Release);
     }
 
     #[test]
@@ -1363,9 +1477,12 @@ mod tests {
             .enable_all()
             .build()
             .unwrap()
-            .block_on(agent_after_reading(&mut asked, &mission, "007", |error| {
-                super::super::unstartable(error)
-            }))
+            .block_on(agent_after_reading(
+                &mut asked,
+                &mission,
+                "007",
+                super::super::unstartable,
+            ))
             .unwrap_err();
         assert_eq!(waiting.0, axum::http::StatusCode::CONFLICT);
         assert!(

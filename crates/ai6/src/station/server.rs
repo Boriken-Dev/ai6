@@ -2647,6 +2647,7 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
     let Ok(leases) = state.intake.leases() else {
         return is_headquarters;
     };
+    let listed = std::time::Instant::now();
     for lease in leases.iter().filter(|lease| lease.station() == station) {
         if let recovery::Adoption::Pending = recovery::adopt(state, lease) {
             let _ = state
@@ -2658,12 +2659,17 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
         if recovery::settle_ended_own_claim(state, lease) {
             continue;
         }
-        match ensure_leased_mission(state, lease) {
+        match ensure_leased_mission(state, lease, listed) {
             Ok(()) => {}
             // The roster may be behind the Registry and cannot be read: the claim is kept, and the
             // Mission made when it can.
             Err(Undecided::Behind(why)) => {
-                tracing::info!("Mission of claim {:?} waits: {why}", lease.key());
+                accounts::note_unplaced(
+                    state,
+                    lease.key(),
+                    lease.meta().operation.as_deref().unwrap_or_default(),
+                    &why,
+                );
                 let _ = state
                     .intake
                     .renew(lease.key(), station, state.mission_lease());
@@ -2701,6 +2707,7 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
     let Ok(briefs) = state.intake.list_new() else {
         return true;
     };
+    let listed = std::time::Instant::now();
     let Ok(mut leases) = state.intake.leases() else {
         return true;
     };
@@ -2735,7 +2742,7 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
         // is decided on what the source holds now, and waits, with the reason, when that cannot be
         // read.
         let (assigned, fresh) =
-            decide_after_reading(state, |on| resolve_brief_assignment(on, &brief));
+            decide_after_reading(state, listed, |on| resolve_brief_assignment(on, &brief));
         let state = fresh.as_ref().unwrap_or(state);
         let (operation_id, named_agent, role_id) = match assigned {
             Ok(assignment) => assignment,
@@ -4836,10 +4843,11 @@ impl std::fmt::Display for Undecided {
 /// `decide` on `state`. A roster is read from the configuration at a poll, so a name the Registry
 /// took a second ago (an Operation `set` just now) may not be in it yet: when `decide` says the
 /// roster lacks a name, the configuration is read again and `decide` is made once more on it. The
-/// state it was then made on comes back beside the answer, for what follows in the same step. Blocks
-/// on the source.
+/// state it was then made on comes back beside the answer, for what follows in the same step.
+/// `since` is when the brief or claim was listed ([`DaemonState::read_again`]). Blocks on the source.
 fn decide_after_reading<T>(
     state: &DaemonState,
+    since: std::time::Instant,
     decide: impl Fn(&DaemonState) -> Result<T, String>,
 ) -> (Result<T, Undecided>, Option<DaemonState>) {
     let first = match decide(state) {
@@ -4849,7 +4857,7 @@ fn decide_after_reading<T>(
     if !roster::lacks_a_name(&first) {
         return (Err(Undecided::Refused(first)), None);
     }
-    match state.read_again() {
+    match state.read_again(since) {
         Ok(fresh) => (decide(&fresh).map_err(Undecided::Refused), Some(fresh)),
         Err(why) => (Err(Undecided::Behind(format!("{first} ({why})"))), None),
     }
@@ -5106,7 +5114,11 @@ fn create_intake_mission(
     created
 }
 
-fn ensure_leased_mission(state: &DaemonState, lease: &Lease) -> Result<(), Undecided> {
+fn ensure_leased_mission(
+    state: &DaemonState,
+    lease: &Lease,
+    since: std::time::Instant,
+) -> Result<(), Undecided> {
     let mission_id = lease
         .meta()
         .mission_id
@@ -5142,7 +5154,7 @@ fn ensure_leased_mission(state: &DaemonState, lease: &Lease) -> Result<(), Undec
     // The Station that placed the brief may have read an Operation this one has not: decided again
     // on what the source holds now before the claim is given up, and waited on when that cannot be
     // read.
-    let (assigned, fresh) = decide_after_reading(state, |on| {
+    let (assigned, fresh) = decide_after_reading(state, since, |on| {
         match (
             lease.meta().operation.as_deref(),
             lease.meta().agent.as_deref(),
@@ -6153,8 +6165,9 @@ async fn create_mission(
         .as_deref()
         .is_some_and(|key| state.roster.operation(key).is_err())
     {
-        let reading = state.clone();
-        if let Ok(Ok(fresh)) = tokio::task::spawn_blocking(move || reading.read_again()).await {
+        let (reading, since) = (state.clone(), std::time::Instant::now());
+        if let Ok(Ok(fresh)) = tokio::task::spawn_blocking(move || reading.read_again(since)).await
+        {
             state = fresh;
         }
     }
@@ -6607,8 +6620,8 @@ async fn agent_after_reading(
     if !roster::lacks_a_name(&error) {
         return Err(refuse(error));
     }
-    let reading = state.clone();
-    let again = tokio::task::spawn_blocking(move || reading.read_again())
+    let (reading, since) = (state.clone(), std::time::Instant::now());
+    let again = tokio::task::spawn_blocking(move || reading.read_again(since))
         .await
         .map_err(|error| runtime_error(format!("configuration read failed: {error}")))?;
     match again {
@@ -6658,8 +6671,7 @@ async fn start_mission(
     // A roster is read at a poll: an Operation the Registry took a second ago may not be in this
     // one. The Mission fails only for what the source holds now, and waits, with the reason, when
     // that cannot be read.
-    let agent =
-        agent_after_reading(&mut state, &mission, agent_id, |error| unstartable(error)).await?;
+    let agent = agent_after_reading(&mut state, &mission, agent_id, unstartable).await?;
     if medical::is_quarantined(&state, &agent.id, mission.operation_id.as_deref()) {
         return Err(conflict(&format!("Agent {:?} is quarantined", agent.id)));
     }
@@ -8307,10 +8319,8 @@ async fn resume_mission(
         .agent_id
         .as_deref()
         .ok_or_else(|| configuration_error("Mission has no assigned Agent"))?;
-    let unrouted_agent = agent_after_reading(&mut state, &mission, agent_id, |error| {
-        configuration_error(error)
-    })
-    .await?;
+    let unrouted_agent =
+        agent_after_reading(&mut state, &mission, agent_id, configuration_error).await?;
     let resume_on = resume_route(&state, &mission, &unrouted_agent)?;
     let resume_agent = match &resume_on {
         Some(on) => unrouted_agent.on_route(&on.route),

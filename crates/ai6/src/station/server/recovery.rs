@@ -1461,7 +1461,7 @@ pub(super) fn adopt(state: &DaemonState, lease: &Lease) -> Adoption {
             return Adoption::Pending;
         }
     };
-    if let Err(error) = ensure_leased_mission(state, lease) {
+    if let Err(error) = ensure_leased_mission(state, lease, Instant::now()) {
         tracing::warn!(%error, "Mission {mission_id:?} not adopted");
         return Adoption::Pending;
     }
