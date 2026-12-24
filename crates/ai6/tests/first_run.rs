@@ -15,13 +15,17 @@ mod test_binaries;
 /// How long a condition is waited for: it only ever ends the wait early.
 const PATIENCE: Duration = Duration::from_secs(100);
 
-fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
+fn until<T>(host: &Host, what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + PATIENCE;
     loop {
         if let Some(value) = ready() {
             return value;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        if Instant::now() >= deadline {
+            // What the gateway says now, while it and the Station still run.
+            eprintln!("{}", host.context());
+            panic!("timed out waiting for {what}");
+        }
         std::thread::sleep(Duration::from_millis(100));
     }
 }
@@ -99,6 +103,12 @@ struct Host {
     station_port: u16,
     /// A person's token and the Missions filed, so a failure can say what they were doing.
     seen: std::cell::RefCell<(String, Vec<String>)>,
+    /// The two programs of the package, owned here so that a failed wait is described (below)
+    /// while they still run, before they are ended.
+    began: Instant,
+    said: std::cell::RefCell<std::collections::BTreeMap<String, String>>,
+    gateway: std::cell::RefCell<Option<Running>>,
+    station: std::cell::RefCell<Option<Running>>,
 }
 
 impl Host {
@@ -164,6 +174,10 @@ impl Host {
             gateway_port: free_port(),
             station_port: free_port(),
             seen: std::cell::RefCell::default(),
+            began: Instant::now(),
+            said: std::cell::RefCell::default(),
+            gateway: std::cell::RefCell::default(),
+            station: std::cell::RefCell::default(),
         }
     }
 
@@ -204,6 +218,17 @@ impl Host {
                 .spawn()
                 .expect("the program starts"),
         )
+    }
+
+    /// Says each new thing `describe` says of a Mission, with the second it was first said at, so
+    /// that a wait that ends badly shows how the Mission moved.
+    fn note(&self, mission: &str, said: &str) {
+        let line = said.lines().take(3).collect::<Vec<_>>().join(" / ");
+        let mut seen = self.said.borrow_mut();
+        if seen.get(mission) != Some(&line) {
+            eprintln!("[{:>3}s] {mission}: {line}", self.began.elapsed().as_secs());
+            seen.insert(mission.to_owned(), line);
+        }
     }
 
     fn log(&self, name: &str) -> String {
@@ -289,43 +314,86 @@ fn ctl_ok(host: &Host, token: &str, args: &[&str]) -> String {
     said
 }
 
-/// A person's access token, made as a first start allows with no password: the gateway keeps its
-/// Station token for the account that runs it, and that account may ask for its own token.
+/// A person's access token, signed in as a first start allows with no password: the one command
+/// of `docs/getting-started.md`, which asks the gateway with the owner-only token file only the
+/// account that runs it can read.
 fn sign_in(host: &Host) -> String {
-    let person = until("the gateway to name its chief", || {
-        let log = host.log("gateway.log");
-        let rest = log
-            .split("sign-in is the host's own accounts, and ")
-            .nth(1)?;
-        Some(rest.split_whitespace().next()?.to_owned())
+    until(host, "the gateway to name its chief", || {
+        host.log("gateway.log")
+            .contains("(the account running the gateway) is chief")
+            .then_some(())
     });
-    let token = std::fs::read_to_string(host.state().join("station-token")).unwrap();
-    let id = person.trim_start_matches("person:");
-    let body = format!("{{\"person_id\":\"{id}\",\"ttl_seconds\":3600}}");
-    let mut answer = ureq::post(format!(
-        "http://127.0.0.1:{}/v1/station/access-tokens",
-        host.gateway_port
-    ))
-    .header("Authorization", format!("Bearer {}", token.trim()))
-    .header("Content-Type", "application/json")
-    .send(body)
-    .unwrap_or_else(|error| panic!("{error}\n{}", host.context()));
-    let issued: serde_json::Value = answer.body_mut().read_json().unwrap();
-    issued["token"].as_str().unwrap().to_owned()
+    let output = host
+        .command("ai6ctl")
+        .arg("--server")
+        .arg(format!("http://127.0.0.1:{}", host.gateway_port))
+        .args(["login", "--first-start"])
+        .output()
+        .expect("ai6ctl starts");
+    assert!(
+        output.status.success(),
+        "ai6ctl login --first-start: {}{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+        host.context()
+    );
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
 fn tcp_up(port: u16) -> bool {
     std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
 }
 
-/// The word `describe` says of a Mission once its verdict is in.
+/// What `ai6ctl describe` says of a Mission that was verified: its state line (`STATE HANDLE
+/// done, done`) and the verdict of the charge that read its work (`VERDICT confirmed`).
 fn settled(host: &Host, token: &str, mission: &str) -> Option<String> {
     let (ok, said) = ctl(host, token, &["describe", "mission", mission]);
-    (ok && said.to_lowercase().contains("verified")).then_some(said)
+    host.note(mission, &said);
+    (ok && said.contains("VERDICT") && said.contains("done")).then_some(said)
+}
+
+/// A Mission filed as a person files one: the Operation, a title and what to do. Answers its UID.
+fn file_mission(host: &Host, token: &str, title: &str, prompt: &str) -> String {
+    let filed = ctl_ok(
+        host,
+        token,
+        &[
+            "missions",
+            "create",
+            "--operation",
+            "demo",
+            "--title",
+            title,
+            "--prompt",
+            prompt,
+        ],
+    );
+    // The handle (`demo-1`) is what a person types; the UID in brackets is read back too, but
+    // the gateway answers "not among the Missions you may read" for it once a Station has the
+    // Mission, so the walk asks by handle.
+    let mission = filed
+        .split_whitespace()
+        .next()
+        .unwrap_or_else(|| panic!("no Mission handle in {filed:?}"))
+        .to_owned();
+    eprintln!("filed: {filed}");
+    host.seen.borrow_mut().1.push(mission.clone());
+    mission
+}
+
+/// The process of the stand-in that stopped where it was for `file`, once it has said so.
+fn stopped_run(host: &Host, file: &str) -> u32 {
+    let pid = host
+        .harness
+        .join("standin-state")
+        .join(format!("{file}.pid"));
+    until(host, &format!("the run working on {file} to start"), || {
+        std::fs::read_to_string(&pid).ok()?.trim().parse().ok()
+    })
 }
 
 #[test]
-#[ignore = "stops at step 3: the gateway answers 502 to every read of a Station (finding firstrun-gateway-reads-502-with-no-ai6-cfg); run with --ignored"]
+#[ignore = "step 3 (a first Mission to verified) has not been shown to pass: see the firstrun2 report; run with --ignored"]
 fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_killed_station() {
     let host = Host::new();
     // The only setting: where the gateway listens (a test cannot take the default port) and that
@@ -345,27 +413,34 @@ fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_kille
         ),
     )
     .unwrap();
+    let station_args = [
+        "serve".to_owned(),
+        "--listen".to_owned(),
+        format!("127.0.0.1:{}", host.station_port),
+    ];
 
-    let mut gateway = host.start("universal-exports", &[], "gateway.log");
-    until("the gateway to listen", || {
+    // 1. The first start writes its Agent and its charges, and says nothing a person must act on.
+    *host.gateway.borrow_mut() = Some(host.start("universal-exports", &[], "gateway.log"));
+    until(&host, "the gateway to listen", || {
         tcp_up(host.gateway_port).then_some(())
     });
-    let mut station = host.start(
-        "ai6",
-        &[
-            "serve".into(),
-            "--listen".into(),
-            format!("127.0.0.1:{}", host.station_port),
-        ],
-        "station.log",
-    );
-    until("the Station's first start to seed", || {
+    *host.station.borrow_mut() = Some(host.start("ai6", &station_args, "station.log"));
+    until(&host, "the Station's first start to seed", || {
         host.log("station.log")
             .contains("first start: seeded")
             .then_some(())
     });
     let token = sign_in(&host);
     host.seen.borrow_mut().0.clone_from(&token);
+    // A first start with no configuration says nothing a person has to act on: the node has the
+    // Registry it reads, and a gateway with no signing key has nothing to sign.
+    for (log, said) in [
+        ("station.log", "no Registry is configured"),
+        ("gateway.log", "was not checked"),
+    ] {
+        let text = host.log(log);
+        assert!(!text.contains(said), "{log} says {said:?}\n{text}");
+    }
 
     // 2. The person registers an Operation for the repository and files a Mission.
     ctl_ok(
@@ -382,34 +457,58 @@ fn a_first_run_takes_a_mission_to_verified_and_recovers_a_killed_run_and_a_kille
             ),
         ],
     );
-    let filed = ctl_ok(
+    let first = file_mission(&host, &token, "first", "STANDIN WRITE first.txt");
+
+    // 3. It runs to verified with nobody asked, and its work is where the Operation says.
+    until(&host, "the first Mission to be verified", || {
+        settled(&host, &token, &first)
+    });
+
+    // 4. A second Mission: its Run is killed in the middle and it recovers by itself.
+    let second = file_mission(
         &host,
         &token,
-        &[
-            "missions",
-            "create",
-            "--operation",
-            "demo",
-            "--title",
-            "first",
-            "--prompt",
-            "STANDIN WRITE first.txt",
-        ],
+        "second",
+        "STANDIN WRITE second.txt STANDIN HANG",
     );
-    let mission = filed
-        .split('(')
-        .nth(1)
-        .and_then(|rest| rest.split(')').next())
-        .unwrap()
-        .to_owned();
-    host.seen.borrow_mut().1.push(mission.clone());
+    kill_pid(stopped_run(&host, "second.txt"));
+    until(
+        &host,
+        "the second Mission to recover and be verified",
+        || settled(&host, &token, &second),
+    );
 
-    // 3. It runs to verified with nobody asked.
-    let said = until("the first Mission to be verified", || {
-        settled(&host, &token, &mission)
+    // 5. A third: the Station is killed in the middle; started again, it goes on.
+    let third = file_mission(
+        &host,
+        &token,
+        "third",
+        "STANDIN WRITE third.txt STANDIN HANG",
+    );
+    let stopped = stopped_run(&host, "third.txt");
+    host.station.borrow_mut().take();
+    *host.station.borrow_mut() = Some(host.start("ai6", &station_args, "station2.log"));
+    kill_pid(stopped);
+    until(&host, "the third Mission to go on and be verified", || {
+        settled(&host, &token, &third)
     });
-    println!("{said}");
-    gateway.kill();
-    station.kill();
-    let _ = (&host.harness, alive(0));
+
+    // 6. Nothing is left behind.
+    for mission in [&first, &second, &third] {
+        let operation = ctl_ok(&host, &token, &["describe", "mission", mission]);
+        assert!(!operation.contains("BLOCKED"), "{mission}: {operation}");
+    }
+    let reports = ctl_ok(&host, &token, &["reports", "list", "--operation", "demo"]);
+    assert!(!reports.contains("open"), "a Report is open: {reports}");
+    let held = ctl_ok(
+        &host,
+        &token,
+        &["held-briefs", "summary", "--operation", "demo"],
+    );
+    assert_eq!(held.lines().count(), 1, "a brief is held: {held}");
+    for pid in host.harness_pids() {
+        until(&host, &format!("the stand-in {pid} to be gone"), || {
+            (!alive(pid)).then_some(())
+        });
+    }
 }
