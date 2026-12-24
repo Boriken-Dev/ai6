@@ -56,6 +56,22 @@ class FakePicker {
   }
 }
 
+/// What the clipboard gives when the Paste entry reads it.
+class FakeClipboard {
+  List<WindowFile> files = const [];
+  final contexts = <BuildContext>[];
+  final withText = <bool>[];
+
+  Future<List<WindowFile>> call(
+    BuildContext context, {
+    bool alsoWithText = false,
+  }) async {
+    contexts.add(context);
+    withText.add(alsoWithText);
+    return files;
+  }
+}
+
 /// What the views of a test show; a test changes it to move a chat to another window.
 class WindowScope extends InheritedWidget {
   const WindowScope(this.name, {required super.child, super.key});
@@ -89,6 +105,8 @@ void paste(WidgetTester tester, List<WindowFile> files) =>
 void drop(WidgetTester tester, List<WindowFile> files) =>
     tester.widget<FileDropArea>(find.byType(FileDropArea)).onFiles(files);
 
+FakeClipboard clipboard = FakeClipboard();
+
 Future<(FakeChannel, FakePicker)> showPanel(
   WidgetTester tester, {
   ImageLoader? loader,
@@ -98,6 +116,7 @@ Future<(FakeChannel, FakePicker)> showPanel(
 }) async {
   final channel = FakeChannel();
   final picker = FakePicker();
+  clipboard = FakeClipboard();
   await tester.pumpWidget(
     _app(
       AssistantPanel(
@@ -105,6 +124,7 @@ Future<(FakeChannel, FakePicker)> showPanel(
         takesImages: takesImages,
         inBrowser: inBrowser,
         pick: picker.call,
+        paste: clipboard.call,
         images: images,
         imageLoader: loader,
       ),
@@ -480,6 +500,48 @@ void main() {
         expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'Paste adds the picture the clipboard holds, read in the click',
+      (tester) async {
+        await showPanel(tester);
+        clipboard.files = [FakeFile('shot.png', png)];
+        await tester.tap(find.byKey(const Key('composer-plus')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Paste'));
+        await tester.pumpAndSettle();
+        expect(clipboard.contexts, hasLength(1));
+        expect(clipboard.contexts.single.mounted, isTrue);
+        expect(
+          clipboard.withText.single,
+          isTrue,
+          reason: 'as the paste key reads it',
+        );
+        expect(find.byKey(const ValueKey('composer-image-0')), findsOneWidget);
+      },
+    );
+
+    testWidgets('Paste says so when the clipboard holds no picture', (
+      tester,
+    ) async {
+      await showPanel(tester);
+      await tester.tap(find.byKey(const Key('composer-plus')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Paste'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('The clipboard holds no picture to add.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('composer-image-0')), findsNothing);
+    });
+
+    testWidgets('a chat that takes no images offers no Paste', (tester) async {
+      await showPanel(tester, takesImages: false);
+      await tester.tap(find.byKey(const Key('composer-plus')));
+      await tester.pumpAndSettle();
+      expect(find.text('Paste'), findsNothing);
+    });
 
     testWidgets('a chooser the browser would not open says so', (tester) async {
       final (_, picker) = await showPanel(tester);

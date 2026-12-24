@@ -4,6 +4,7 @@ import 'package:caney/notify.dart';
 import 'package:flutter/foundation.dart';
 
 import '../app_name.dart';
+import 'app_icon_stub.dart' if (dart.library.io) 'app_icon_io.dart';
 
 /// What the notices are about, as the app already knows it.
 abstract interface class AwayFacts implements Listenable {
@@ -57,7 +58,7 @@ class AwayNotices {
 
   /// Makes this platform's notifier. A test sets another.
   static AppNotifier Function() platformNotifier = () =>
-      AppNotifier(appName: ooAppName, appId: ooAppId);
+      AppNotifier(appName: ooAppName, appId: ooAppId, appIcon: appIconPath());
 
   final AwayFacts facts;
   final AppNotifier Function() _makeNotifier;

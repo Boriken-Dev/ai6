@@ -21,6 +21,7 @@ import 'package:caney/window_files.dart'
         PickRefused,
         PickedFiles,
         WindowFile,
+        clipboardFiles,
         pickFiles;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
@@ -99,6 +100,7 @@ class AssistantPanel extends StatefulWidget {
     this.images,
     this.takesImages = false,
     this.pick = pickFiles,
+    this.paste = clipboardFiles,
     this.inBrowser = kIsWeb,
     this.imageLoader,
     this.commands,
@@ -184,6 +186,9 @@ class AssistantPanel extends StatefulWidget {
 
   /// Asks for the files to pick, from the window the click was in.
   final FilePicker pick;
+
+  /// Reads the files and picture a paste would give, from the window the click was in.
+  final ClipboardReader paste;
 
   /// Reads the images of the conversation, the person's and hers; without it they show as
   /// their names.
@@ -327,6 +332,19 @@ class _AssistantPanelState extends State<AssistantPanel> {
     final found = await imagesAmong(files);
     _pictures.addAll(found.images);
     if (mounted) setState(() => _notice = refusedImagesNotice(found.refused));
+  }
+
+  /// Adds the pictures the clipboard holds, read in the click that asked for them: a browser lets
+  /// the click's window read its clipboard and no other, so nothing is awaited before it.
+  Future<void> _paste() async {
+    final held = widget.paste(context, alsoWithText: true);
+    final files = await held;
+    if (!mounted) return;
+    if (files.isEmpty) {
+      setState(() => _notice = 'The clipboard holds no picture to add.');
+      return;
+    }
+    await _add(files);
   }
 
   /// Asks for picture files in the window the click was in.
@@ -1088,6 +1106,17 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                               ? _pick
                                               : null,
                                           child: const Text('Add an image'),
+                                        ),
+                                      if (widget.takesImages)
+                                        MenuItemButton(
+                                          leadingIcon: const Icon(
+                                            Icons.content_paste,
+                                            size: 18,
+                                          ),
+                                          onPressed: controller.connected
+                                              ? _paste
+                                              : null,
+                                          child: const Text('Paste'),
                                         ),
                                     ],
                                   ),
