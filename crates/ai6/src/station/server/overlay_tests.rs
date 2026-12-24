@@ -146,6 +146,8 @@ async fn a_missions_run_asks_for_the_short_cache_and_keeps_the_ask_for_the_ledge
             lifetime: "short".to_owned(),
         })
     );
+    state.stopping.store(true, Ordering::Release);
+    release_store(&root.path().join("state"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -9945,6 +9945,7 @@ mod tests {
         gone: Arc<std::sync::atomic::AtomicBool>,
         server: tokio::task::JoinHandle<()>,
         _directory: tempfile::TempDir,
+        _gone: crate::controls::tests::SeenGone,
     }
 
     impl Drop for Signing {
@@ -10134,6 +10135,7 @@ mod tests {
                 registry,
                 gone,
                 server,
+                _gone: crate::controls::tests::SeenGone::after(&directory),
                 _directory: directory,
             }
         }

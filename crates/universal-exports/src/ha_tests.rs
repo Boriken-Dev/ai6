@@ -144,7 +144,7 @@ impl Drop for OwnSchema {
 /// What keeps a pair's Registry alive and drops it afterwards.
 #[allow(dead_code)]
 enum Keep {
-    Directory(tempfile::TempDir),
+    Directory(tempfile::TempDir, crate::controls::tests::SeenGone),
     Schema(OwnSchema),
 }
 
@@ -153,6 +153,8 @@ pub(crate) struct Node {
     pub(crate) base: String,
     pub(crate) gateway: Gateway,
     server: tokio::task::JoinHandle<()>,
+    /// The directory its roster is read from, which goes with it.
+    _roster: Option<tempfile::TempDir>,
 }
 
 impl Node {
@@ -221,7 +223,6 @@ async fn node(
     )
     .unwrap();
     let roster = Arc::new(ai6::FileProvider::new(directory.path()));
-    std::mem::forget(directory);
     let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://localhost",
@@ -255,7 +256,9 @@ async fn node(
         Some(key) => gateway.relay_key(key),
         None => gateway,
     };
-    serve_node(gateway).await
+    let mut node = serve_node(gateway).await;
+    node._roster = Some(directory);
+    node
 }
 
 async fn serve_node(gateway: Gateway) -> Node {
@@ -273,6 +276,7 @@ async fn serve_node(gateway: Gateway) -> Node {
         base,
         gateway,
         server,
+        _roster: None,
     }
 }
 
@@ -291,7 +295,10 @@ pub(crate) async fn pair_keyed(backing: Backing, limits: UnexLimits, key_b: u8) 
             let path = directory.path().to_path_buf();
             (
                 Box::new(move || Arc::new(ai6::FileRegistry::open(&path))),
-                Keep::Directory(directory),
+                {
+                    let gone = crate::controls::tests::SeenGone::after(&directory);
+                    Keep::Directory(directory, gone)
+                },
             )
         }
         Backing::Sqlite => {
@@ -299,7 +306,10 @@ pub(crate) async fn pair_keyed(backing: Backing, limits: UnexLimits, key_b: u8) 
             let location = format!("sqlite:{}", directory.path().join("registry.db").display());
             (
                 Box::new(move || Arc::new(ai6::SqlRegistry::open(&location).unwrap())),
-                Keep::Directory(directory),
+                {
+                    let gone = crate::controls::tests::SeenGone::after(&directory);
+                    Keep::Directory(directory, gone)
+                },
             )
         }
         Backing::Postgres => {

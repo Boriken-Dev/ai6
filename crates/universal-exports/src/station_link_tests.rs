@@ -43,6 +43,7 @@ struct Rig {
     /// The link key file the gateway opened; gateways of one site share it.
     key: std::path::PathBuf,
     _directory: tempfile::TempDir,
+    _gone: crate::controls::tests::SeenGone,
 }
 
 async fn rig() -> Rig {
@@ -67,6 +68,7 @@ async fn rig_with(roles: &str, tune: impl FnOnce(Gateway) -> Gateway + Send + 's
         served,
         gateway,
         key,
+        _gone: crate::controls::tests::SeenGone::after(&directory),
         _directory: directory,
     }
 }

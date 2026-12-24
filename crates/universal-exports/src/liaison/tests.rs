@@ -1510,6 +1510,7 @@ struct Site {
     peer_key: Identity,
     registry: Arc<dyn RegistryBackend>,
     _directory: tempfile::TempDir,
+    _gone: crate::controls::tests::SeenGone,
     _peer: JoinHandle<()>,
 }
 
@@ -1607,6 +1608,7 @@ impl Site {
             stop,
             peer_key,
             registry: pair.registry.clone(),
+            _gone: crate::controls::tests::SeenGone::after(&directory),
             _directory: directory,
             _peer: peer,
         }

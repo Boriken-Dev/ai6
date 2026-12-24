@@ -293,6 +293,7 @@ struct Served {
     /// What the gateway was built with, to build it again on the same state.
     setup: Setup,
     _directory: tempfile::TempDir,
+    _gone: crate::controls::tests::SeenGone,
 }
 
 /// The settings a test gateway is built from.
@@ -621,6 +622,7 @@ async fn served_setup(setup: Setup) -> Served {
         gateway,
         denied,
         setup,
+        _gone: crate::controls::tests::SeenGone::after(&directory),
         _directory: directory,
     }
 }

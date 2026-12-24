@@ -11784,12 +11784,6 @@ queue = 1
         assert!(!fills_the_window(&done));
     }
 
-    /// A Registry directory of its own for each test: a shared one carries incidents and
-    /// quarantines from earlier tests and runs.
-    fn scratch_registry_dir() -> PathBuf {
-        tempfile::tempdir().unwrap().keep()
-    }
-
     fn no_transports() -> Arc<Transports> {
         Arc::new(Transports::build(
             &Theaters::default(),
@@ -11799,7 +11793,7 @@ queue = 1
 
     fn no_op_cables() -> Arc<CableRelay> {
         Arc::new(CableRelay::new(
-            Arc::new(FileRegistry::open(scratch_registry_dir())),
+            Arc::new(FileRegistry::scratch()),
             CablePolicy::default(),
             Vec::new,
             BTreeMap::new(),
@@ -15674,7 +15668,7 @@ handler = \"mock-agent\"
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
             roster: Arc::new(Roster::default()),
-            intake: Arc::new(FileRegistry::open(scratch_registry_dir())),
+            intake: Arc::new(FileRegistry::scratch()),
             missions: Arc::new(Mutex::new(missions)),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
@@ -15790,7 +15784,7 @@ handler = \"mock-agent\"
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
             roster: Arc::new(Roster::default()),
-            intake: Arc::new(FileRegistry::open(scratch_registry_dir())),
+            intake: Arc::new(FileRegistry::scratch()),
             missions: Arc::new(Mutex::new(missions)),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
@@ -16003,7 +15997,7 @@ handler = \"mock-agent\"
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
             roster: Arc::new(Roster::default()),
-            intake: Arc::new(FileRegistry::open(scratch_registry_dir())),
+            intake: Arc::new(FileRegistry::scratch()),
             missions: Arc::new(Mutex::new(missions)),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
@@ -16711,7 +16705,7 @@ handler = \"mock-agent\"
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
             roster: Arc::new(Roster::default()),
-            intake: Arc::new(FileRegistry::open(scratch_registry_dir())),
+            intake: Arc::new(FileRegistry::scratch()),
             missions: Arc::new(Mutex::new(missions)),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),

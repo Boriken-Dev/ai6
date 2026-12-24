@@ -290,11 +290,10 @@ fn gateway_with(
         id: "local",
         counts: counts.clone(),
     });
-    let dir = tempfile::tempdir().unwrap();
-    let provider: Arc<dyn ConfigProvider> = Arc::new(
-        SqlProvider::open(&format!("sqlite:{}", dir.path().join("c.db").display())).unwrap(),
-    );
-    std::mem::forget(dir);
+    // Its own configuration and pages, in the Registry's directory, which goes with the case.
+    let own = tempfile::tempdir_in(registry.root()).unwrap().keep();
+    let provider: Arc<dyn ConfigProvider> =
+        Arc::new(SqlProvider::open(&format!("sqlite:{}", own.join("c.db").display())).unwrap());
     let live = Arc::new(LiveAccess::new(provider, vec!["account:alice".to_owned()], None).unwrap());
     let mut access = if with_ldap {
         AccessProviders::new(
@@ -353,13 +352,10 @@ fn gateway_with(
     )
     .unwrap()
     .login_limits(login);
-    let pages = tempfile::tempdir().unwrap();
-    let pages_dir = pages.path().to_path_buf();
-    std::mem::forget(pages);
     Gateway::with_registry(config, Arc::new(registry.clone()))
         .access_providers(access)
         .access_admin(live)
-        .pages(universal_exports::PagesConfig::new(pages_dir))
+        .pages(universal_exports::PagesConfig::new(own.join("pages")))
         .unwrap()
 }
 

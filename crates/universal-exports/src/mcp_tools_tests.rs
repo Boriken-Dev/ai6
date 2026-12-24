@@ -40,9 +40,9 @@ async fn served() -> Served {
     )
     .unwrap();
     let source = Arc::new(ai6::FileProvider::new(directory.path()));
-    let served = served_with_roster(ROLES, Some(source)).await;
-    // The provider reads the directory on each call, which the tempdir must outlive.
-    std::mem::forget(directory);
+    let mut served = served_with_roster(ROLES, Some(source)).await;
+    // The provider reads the directory on each call.
+    served.roster = Some(directory);
     served
 }
 

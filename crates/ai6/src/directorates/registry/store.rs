@@ -753,17 +753,74 @@ pub struct FileRegistry {
     pub(super) limits: LiveLimits,
     /// Whether the root was there when this handle or a clone of it last held the lock.
     made: Arc<AtomicBool>,
+    /// The directory a test made for it, removed with the last handle.
+    #[cfg(test)]
+    owned: Option<Arc<tempfile::TempDir>>,
+    #[cfg(test)]
+    leftover: Arc<Leftover>,
+}
+
+/// A write that a test left running can keep the test's temporary directory from being removed. What
+/// remains goes with the next such write, or with the last handle on the Registry.
+#[cfg(test)]
+#[derive(Debug)]
+struct Leftover {
+    root: PathBuf,
+    made: Arc<AtomicBool>,
+}
+
+#[cfg(test)]
+impl Leftover {
+    /// Removes the test's directory once its owner has begun to: the lock's file is gone.
+    fn remove(&self) {
+        if !self.made.load(Ordering::Acquire) || self.root.join(".ai6-registry.lock").exists() {
+            return;
+        }
+        let temporary = std::env::temp_dir();
+        if let Some(of_the_test) = self.root.ancestors().find(|directory| {
+            directory.parent() == Some(temporary.as_path())
+                && directory
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().starts_with(".tmp"))
+        }) {
+            let _ = fs::remove_dir_all(of_the_test);
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for Leftover {
+    fn drop(&mut self) {
+        self.remove();
+    }
 }
 
 impl FileRegistry {
     /// Opens a Registry directory without creating or changing it, with the default
     /// [`RegistryLimits`].
     pub fn open(root: impl Into<PathBuf>) -> Self {
+        let (root, made) = (root.into(), Arc::<AtomicBool>::default());
         Self {
-            root: root.into(),
+            #[cfg(test)]
+            owned: None,
+            #[cfg(test)]
+            leftover: Arc::new(Leftover {
+                root: root.clone(),
+                made: made.clone(),
+            }),
+            root,
             limits: LiveLimits::default(),
-            made: Arc::default(),
+            made,
         }
+    }
+
+    /// A Registry in a new directory of its own, which goes with the last handle on it.
+    #[cfg(test)]
+    pub(crate) fn scratch() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let mut registry = Self::open(directory.path());
+        registry.owned = Some(Arc::new(directory));
+        registry
     }
 
     /// The limits in force now.
@@ -782,7 +839,15 @@ impl FileRegistry {
     /// a share no longer mounted) is an error, never made anew: the process would go on with an
     /// empty Registry beside the one the others use.
     pub(super) fn lock(&self) -> io::Result<File> {
-        if self.made.load(Ordering::Acquire) && !self.root.exists() {
+        let made = self.made.load(Ordering::Acquire);
+        let there = self.root.exists();
+        // A test that ended is having its directory removed: what still runs of it stops writing
+        // once the lock's file is gone, or the removal finds a directory that is not empty.
+        #[cfg(test)]
+        let there = there && self.root.join(".ai6-registry.lock").exists();
+        if made && !there {
+            #[cfg(test)]
+            self.leftover.remove();
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
                 format!("the Registry's directory {} is gone", self.root.display()),

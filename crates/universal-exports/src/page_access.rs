@@ -322,10 +322,23 @@ mod tests {
         }
     }
 
-    fn gateway(rule: RuleDef) -> Gateway {
+    /// A gateway with the directory its Registry and pages are in.
+    struct Kept {
+        gateway: Gateway,
+        _directory: tempfile::TempDir,
+    }
+
+    impl std::ops::Deref for Kept {
+        type Target = Gateway;
+
+        fn deref(&self) -> &Gateway {
+            &self.gateway
+        }
+    }
+
+    fn gateway(rule: RuleDef) -> Kept {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_path_buf();
-        std::mem::forget(directory);
         let access = AccessProviders::new(
             Arc::new(Front),
             Arc::new(Front),
@@ -334,7 +347,7 @@ mod tests {
         .page_authenticator(Arc::new(Front))
         .page_authenticator_id("front")
         .sign_in_policy(Arc::new(SignInRules::builder().rule(rule).build().unwrap()));
-        Gateway::with_registry(
+        let gateway = Gateway::with_registry(
             GatewayConfig::new(
                 "https://localhost",
                 "m-token-that-is-long-enough-for-testing",
@@ -347,7 +360,11 @@ mod tests {
         )
         .access_providers(access)
         .pages(crate::PagesConfig::new(root.join("pages")))
-        .unwrap()
+        .unwrap();
+        Kept {
+            gateway,
+            _directory: directory,
+        }
     }
 
     async fn viewer_of(gateway: &Gateway) -> Result<Person, NoViewer> {

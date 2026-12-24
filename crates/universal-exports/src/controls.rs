@@ -1835,11 +1835,37 @@ pub(crate) mod tests {
         pub(crate) viewer: String,
         server: tokio::task::JoinHandle<()>,
         pub(crate) directory: tempfile::TempDir,
+        _gone: SeenGone,
+        /// What else a case's gateway reads, which goes with it.
+        pub(crate) roster: Option<tempfile::TempDir>,
     }
 
     impl Drop for Served {
         fn drop(&mut self) {
             self.server.abort();
+        }
+    }
+
+    /// Sees that a case's temporary directory is gone, once the field before it, which owns it, is
+    /// dropped: a gateway that still writes at that moment keeps a directory from being empty, and
+    /// what it left stays for good. A file Registry whose directory is gone writes nothing more.
+    pub(crate) struct SeenGone(std::path::PathBuf);
+
+    impl SeenGone {
+        pub(crate) fn after(directory: &tempfile::TempDir) -> Self {
+            Self(directory.path().to_path_buf())
+        }
+    }
+
+    impl Drop for SeenGone {
+        fn drop(&mut self) {
+            for _ in 0..200 {
+                let _ = std::fs::remove_dir_all(&self.0);
+                if !self.0.exists() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
         }
     }
 
@@ -2011,7 +2037,9 @@ pub(crate) mod tests {
             operator,
             viewer,
             server,
+            _gone: SeenGone::after(&directory),
             directory,
+            roster: None,
         }
     }
 
