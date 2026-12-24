@@ -70,6 +70,9 @@ mod oo_preferences;
 mod postgres_tests;
 mod principals;
 mod purge;
+mod quarantines;
+#[cfg(test)]
+mod quarantines_tests;
 mod records;
 mod report_rows;
 mod reports;
@@ -412,6 +415,9 @@ fn records_3() -> io::Result<RecordSchema> {
         .table(&report_rows::LINK_TABLE)
         .table(&report_rows::SOURCE_TABLE)
         .table(&report_rows::CLEARANCE_TABLE)
+        .table(&quarantines::TABLE)
+        .table(&quarantines::INCIDENT_TABLE)
+        .table(&agents::TABLE)
         .require_hold()
         .build()?)
 }

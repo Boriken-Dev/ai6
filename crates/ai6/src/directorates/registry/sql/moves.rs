@@ -26,9 +26,9 @@ use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
 use super::{
-    access_tokens, approvals, assistant_log, audit, cables, charges, contexts, final_reports,
-    ledgers, logbook, records_1, records_2, records_3, records_stops, report_rows, runs, timeline,
-    usage,
+    access_tokens, agents, approvals, assistant_log, audit, cables, charges, contexts,
+    final_reports, ledgers, logbook, quarantines, records_1, records_2, records_3, records_stops,
+    report_rows, runs, timeline, usage,
 };
 
 /// The last schema version whose families were all text.
@@ -121,6 +121,9 @@ const MOVES: &[(i64, &[Family])] = &[
             report_rows::LINKS,
             report_rows::SOURCES,
             report_rows::CLEARANCES,
+            quarantines::FAMILY,
+            quarantines::INCIDENTS,
+            agents::FAMILY,
         ],
     ),
 ];
@@ -176,6 +179,9 @@ fn empty(tx: &mut Tx<'_>, version: i64) -> io::Result<()> {
         records.delete_all(&report_rows::LINK_TABLE)?;
         records.delete_all(&report_rows::SOURCE_TABLE)?;
         records.delete_all(&report_rows::CLEARANCE_TABLE)?;
+        records.delete_all(&quarantines::TABLE)?;
+        records.delete_all(&quarantines::INCIDENT_TABLE)?;
+        records.delete_all(&agents::TABLE)?;
     }
     Ok(())
 }

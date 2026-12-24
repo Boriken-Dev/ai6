@@ -110,33 +110,10 @@ CREATE TABLE IF NOT EXISTS ai6_agent_roles (
     PRIMARY KEY (operation, id)
 );
 
--- scope is the Operation, or '' for every Operation.
-CREATE TABLE IF NOT EXISTS ai6_quarantines (
-    agent TEXT NOT NULL,
-    scope TEXT NOT NULL,
-    record TEXT NOT NULL,
-    revision BIGINT NOT NULL,
-    PRIMARY KEY (agent, scope)
-);
-
-CREATE TABLE IF NOT EXISTS ai6_incidents (
-    agent TEXT PRIMARY KEY,
-    history TEXT NOT NULL,
-    revision BIGINT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS ai6_agent_records (
     agent TEXT PRIMARY KEY,
     record TEXT NOT NULL,
     revision BIGINT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS ai6_clearance_grants (
-    operation TEXT NOT NULL,
-    agent TEXT NOT NULL,
-    record TEXT NOT NULL,
-    revision BIGINT NOT NULL,
-    PRIMARY KEY (operation, agent)
 );
 
 CREATE TABLE IF NOT EXISTS ai6_api_keys (

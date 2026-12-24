@@ -18,8 +18,20 @@ pub const DEFAULT_BUDGET_STOPS: u32 = 2;
 
 /// What an incident was.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum IncidentKind {
     /// The Watchdog found no activity and stopped the Run.
     Stall,

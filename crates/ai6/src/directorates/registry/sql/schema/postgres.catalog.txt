@@ -43,10 +43,6 @@ column ai6_briefs reported bigint NO 0
 column ai6_briefs revision bigint NO 
 column ai6_briefs state text NO 
 column ai6_briefs transcript bytea YES 
-column ai6_clearance_grants agent text NO 
-column ai6_clearance_grants operation text NO 
-column ai6_clearance_grants record text NO 
-column ai6_clearance_grants revision bigint NO 
 column ai6_clock name text NO 
 column ai6_clock revision bigint NO 
 column ai6_config_access definition text NO 
@@ -188,9 +184,6 @@ column ai6_gateway_mail expires double precision NO
 column ai6_gateway_mail kind text NO 
 column ai6_gateway_mail mail_id text NO 
 column ai6_gateway_mail revision bigint NO 
-column ai6_incidents agent text NO 
-column ai6_incidents history text NO 
-column ai6_incidents revision bigint NO 
 column ai6_issue_cursors cursor text NO 
 column ai6_issue_cursors operation text NO 
 column ai6_issue_cursors revision bigint NO 
@@ -245,10 +238,6 @@ column ai6_oo_preferences revision bigint NO
 column ai6_principals id text NO 
 column ai6_principals record text NO 
 column ai6_principals revision bigint NO 
-column ai6_quarantines agent text NO 
-column ai6_quarantines record text NO 
-column ai6_quarantines revision bigint NO 
-column ai6_quarantines scope text NO 
 column ai6_rec_access_tokens browser_keys bytea NO 
 column ai6_rec_access_tokens coqui_db_revision bigint NO 0
 column ai6_rec_access_tokens digest text NO 
@@ -444,11 +433,32 @@ column ai6_rec_class_authorizations roles bytea NO
 column ai6_rec_class_authorizations signer text NO 
 column ai6_rec_class_authorizations target_pattern text NO 
 column ai6_rec_class_authorizations uses bigint NO 
+column ai6_rec_clearance_grants agent text NO 
+column ai6_rec_clearance_grants approval text YES 
+column ai6_rec_clearance_grants at bigint NO 
+column ai6_rec_clearance_grants at_nsec integer NO 
+column ai6_rec_clearance_grants base text YES 
+column ai6_rec_clearance_grants clearance text NO 
+column ai6_rec_clearance_grants coqui_db_revision bigint NO 0
+column ai6_rec_clearance_grants expires_at bigint YES 
+column ai6_rec_clearance_grants expires_at_nsec integer YES 
+column ai6_rec_clearance_grants model text YES 
+column ai6_rec_clearance_grants operation text NO 
+column ai6_rec_clearance_grants reason text YES 
+column ai6_rec_clearance_grants signer text NO 
 column ai6_rec_final_reports at timestamp with time zone NO 
 column ai6_rec_final_reports coqui_db_revision bigint NO 0
 column ai6_rec_final_reports mission_id text NO 
 column ai6_rec_final_reports run_id text NO 
 column ai6_rec_final_reports text text NO 
+column ai6_rec_incidents agent text NO 
+column ai6_rec_incidents at bigint NO 
+column ai6_rec_incidents at_nsec integer NO 
+column ai6_rec_incidents coqui_db_revision bigint NO 0
+column ai6_rec_incidents kind text NO 
+column ai6_rec_incidents mission text NO 
+column ai6_rec_incidents operation text YES 
+column ai6_rec_incidents seq bigint NO 
 column ai6_rec_logbook agent text YES 
 column ai6_rec_logbook at timestamp with time zone NO 
 column ai6_rec_logbook coqui_db_revision bigint NO 0
@@ -457,6 +467,13 @@ column ai6_rec_logbook id bigint NO
 column ai6_rec_logbook mission text YES 
 column ai6_rec_logbook station text NO 
 column ai6_rec_logbook summary text NO 
+column ai6_rec_quarantines agent text NO 
+column ai6_rec_quarantines at bigint NO 
+column ai6_rec_quarantines at_nsec integer NO 
+column ai6_rec_quarantines by text NO 
+column ai6_rec_quarantines coqui_db_revision bigint NO 0
+column ai6_rec_quarantines reason text NO 
+column ai6_rec_quarantines scope text NO 
 column ai6_rec_report_clearances at bigint NO 
 column ai6_rec_report_clearances at_nsec integer NO 
 column ai6_rec_report_clearances by text NO 
@@ -825,7 +842,6 @@ index ai6_api_keys_pkey ai6_api_keys CREATE UNIQUE INDEX ai6_api_keys_pkey ON ai
 index ai6_brief_leases_pkey ai6_brief_leases CREATE UNIQUE INDEX ai6_brief_leases_pkey ON ai6_brief_leases USING btree (key)
 index ai6_briefs_pkey ai6_briefs CREATE UNIQUE INDEX ai6_briefs_pkey ON ai6_briefs USING btree (key)
 index ai6_briefs_state ai6_briefs CREATE INDEX ai6_briefs_state ON ai6_briefs USING btree (state)
-index ai6_clearance_grants_pkey ai6_clearance_grants CREATE UNIQUE INDEX ai6_clearance_grants_pkey ON ai6_clearance_grants USING btree (operation, agent)
 index ai6_clock_pkey ai6_clock CREATE UNIQUE INDEX ai6_clock_pkey ON ai6_clock USING btree (name)
 index ai6_config_access_pkey ai6_config_access CREATE UNIQUE INDEX ai6_config_access_pkey ON ai6_config_access USING btree (scope, key)
 index ai6_config_agent_pkey ai6_config_agent CREATE UNIQUE INDEX ai6_config_agent_pkey ON ai6_config_agent USING btree (scope, key)
@@ -868,7 +884,6 @@ index ai6_gateway_mail_addressee ai6_gateway_mail CREATE INDEX ai6_gateway_mail_
 index ai6_gateway_mail_expires ai6_gateway_mail CREATE INDEX ai6_gateway_mail_expires ON ai6_gateway_mail USING btree (expires)
 index ai6_gateway_mail_pkey ai6_gateway_mail CREATE UNIQUE INDEX ai6_gateway_mail_pkey ON ai6_gateway_mail USING btree (mail_id)
 index ai6_gateway_mail_revision ai6_gateway_mail CREATE INDEX ai6_gateway_mail_revision ON ai6_gateway_mail USING btree (revision)
-index ai6_incidents_pkey ai6_incidents CREATE UNIQUE INDEX ai6_incidents_pkey ON ai6_incidents USING btree (agent)
 index ai6_issue_cursors_pkey ai6_issue_cursors CREATE UNIQUE INDEX ai6_issue_cursors_pkey ON ai6_issue_cursors USING btree (operation, tracker)
 index ai6_issue_outbox_pkey ai6_issue_outbox CREATE UNIQUE INDEX ai6_issue_outbox_pkey ON ai6_issue_outbox USING btree (id)
 index ai6_issue_outbox_state ai6_issue_outbox CREATE INDEX ai6_issue_outbox_state ON ai6_issue_outbox USING btree (state)
@@ -885,7 +900,6 @@ index ai6_mission_reviews_pkey ai6_mission_reviews CREATE UNIQUE INDEX ai6_missi
 index ai6_mission_tombstones_pkey ai6_mission_tombstones CREATE UNIQUE INDEX ai6_mission_tombstones_pkey ON ai6_mission_tombstones USING btree (mission_id)
 index ai6_oo_preferences_pkey ai6_oo_preferences CREATE UNIQUE INDEX ai6_oo_preferences_pkey ON ai6_oo_preferences USING btree (person)
 index ai6_principals_pkey ai6_principals CREATE UNIQUE INDEX ai6_principals_pkey ON ai6_principals USING btree (id)
-index ai6_quarantines_pkey ai6_quarantines CREATE UNIQUE INDEX ai6_quarantines_pkey ON ai6_quarantines USING btree (agent, scope)
 index ai6_rec_access_tokens_digest ai6_rec_access_tokens CREATE UNIQUE INDEX ai6_rec_access_tokens_digest ON ai6_rec_access_tokens USING btree (digest)
 index ai6_rec_access_tokens_pkey ai6_rec_access_tokens CREATE UNIQUE INDEX ai6_rec_access_tokens_pkey ON ai6_rec_access_tokens USING btree (token_id)
 index ai6_rec_approvals_pkey ai6_rec_approvals CREATE UNIQUE INDEX ai6_rec_approvals_pkey ON ai6_rec_approvals USING btree (operation, id)
@@ -897,8 +911,11 @@ index ai6_rec_cables_pkey ai6_rec_cables CREATE UNIQUE INDEX ai6_rec_cables_pkey
 index ai6_rec_cables_request ai6_rec_cables CREATE UNIQUE INDEX ai6_rec_cables_request ON ai6_rec_cables USING btree (sender_agent, idempotency_key)
 index ai6_rec_charges_pkey ai6_rec_charges CREATE UNIQUE INDEX ai6_rec_charges_pkey ON ai6_rec_charges USING btree (scope)
 index ai6_rec_class_authorizations_pkey ai6_rec_class_authorizations CREATE UNIQUE INDEX ai6_rec_class_authorizations_pkey ON ai6_rec_class_authorizations USING btree (operation, id)
+index ai6_rec_clearance_grants_pkey ai6_rec_clearance_grants CREATE UNIQUE INDEX ai6_rec_clearance_grants_pkey ON ai6_rec_clearance_grants USING btree (operation, agent)
 index ai6_rec_final_reports_pkey ai6_rec_final_reports CREATE UNIQUE INDEX ai6_rec_final_reports_pkey ON ai6_rec_final_reports USING btree (run_id)
+index ai6_rec_incidents_pkey ai6_rec_incidents CREATE UNIQUE INDEX ai6_rec_incidents_pkey ON ai6_rec_incidents USING btree (agent, seq)
 index ai6_rec_logbook_pkey ai6_rec_logbook CREATE UNIQUE INDEX ai6_rec_logbook_pkey ON ai6_rec_logbook USING btree (id)
+index ai6_rec_quarantines_pkey ai6_rec_quarantines CREATE UNIQUE INDEX ai6_rec_quarantines_pkey ON ai6_rec_quarantines USING btree (agent, scope)
 index ai6_rec_report_clearances_pkey ai6_rec_report_clearances CREATE UNIQUE INDEX ai6_rec_report_clearances_pkey ON ai6_rec_report_clearances USING btree (subject)
 index ai6_rec_report_links_pkey ai6_rec_report_links CREATE UNIQUE INDEX ai6_rec_report_links_pkey ON ai6_rec_report_links USING btree (report_id, kind, target)
 index ai6_rec_report_sources_pkey ai6_rec_report_sources CREATE UNIQUE INDEX ai6_rec_report_sources_pkey ON ai6_rec_report_sources USING btree (key)
@@ -948,6 +965,7 @@ index coqui_ix_9ea2c59213543a58 ai6_rec_cable_recipients CREATE INDEX coqui_ix_9
 index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX coqui_ix_a4d819b842a25910 ON ai6_rec_runs USING btree (operation, closed_at)
 index coqui_ix_a84d5857fc656042 ai6_rec_timeline CREATE INDEX coqui_ix_a84d5857fc656042 ON ai6_rec_timeline USING btree (at, at_nsec, id)
 index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX coqui_ix_af220057a7a7498b ON ai6_rec_approvals USING btree (mission, operation, seq)
+index coqui_ix_b18e59353ddbcbe6 ai6_rec_clearance_grants CREATE INDEX coqui_ix_b18e59353ddbcbe6 ON ai6_rec_clearance_grants USING btree (agent)
 index coqui_ix_b50552a0d8cd1963 ai6_rec_assistant_log CREATE INDEX coqui_ix_b50552a0d8cd1963 ON ai6_rec_assistant_log USING btree (conversation, at, id)
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX coqui_ix_c18c5fc1c2dcd321 ON ai6_rec_logbook USING btree (station, id)
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX coqui_ix_c25cbae5b146d2ce ON ai6_rec_runs USING btree (provider_id)

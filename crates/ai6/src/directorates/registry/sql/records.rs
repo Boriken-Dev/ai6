@@ -1,15 +1,10 @@
-//! The smaller record families: Agent roles, quarantines and Sleeper authorizations.
+//! The smaller record families: Agent roles and Sleeper authorizations.
 
 use crate::TimelineDetailKey;
 use std::io;
 
 use super::{SqlRegistry, bounded_json, from_json, timeline, to_json};
 use crate::directorates::m::roster::AgentRole;
-use crate::directorates::medical::quarantine::Incident;
-use crate::directorates::registry::limits::QuarantineLimits;
-use crate::directorates::registry::quarantine::{
-    Quarantine, QuarantineStore, add_incident, quarantine_report, validate_quarantine,
-};
 use crate::directorates::registry::sleepers::{
     Fire, FireRequest, Sleeper, SleeperAuthorization, SleeperEvent, SleeperMark, SleeperStore,
     fire_event_round, fire_manual_round, fire_round,
@@ -97,126 +92,6 @@ impl AgentRoleStore for SqlRegistry {
                 &[operation.into(), role_id.into()],
             )? > 0)
         })
-    }
-}
-
-/// The stored scope of a quarantine: its Operation, or '' for every Operation.
-fn scope(operation: Option<&str>) -> &str {
-    operation.unwrap_or("")
-}
-
-fn quarantine_from(text: &str, limits: &QuarantineLimits) -> io::Result<Quarantine> {
-    if !limits.record_bytes.allows(text.len()) {
-        return Err(invalid_data("quarantine record exceeds the size limit"));
-    }
-    from_json(text, "quarantine record")
-}
-
-impl QuarantineStore for SqlRegistry {
-    fn quarantine_agent(&self, record: &Quarantine) -> io::Result<Quarantine> {
-        validate_quarantine(record)?;
-        let text = to_json(record)?;
-        self.write(|tx, revision| {
-            let scope = scope(record.operation.as_deref());
-            if let Some(row) = tx.query_opt(
-                "SELECT record FROM ai6_quarantines WHERE agent = $1 AND scope = $2",
-                &[record.agent.as_str().into(), scope.into()],
-            )? {
-                return quarantine_from(&row.text(0)?, &self.current_limits().quarantine);
-            }
-            let count = tx
-                .query_opt("SELECT count(*) FROM ai6_quarantines", &[])?
-                .map_or(Ok(0), |row| row.int(0))?;
-            if !self.current_limits().quarantine.records.allows(count + 1) {
-                return Err(io::Error::other("too many quarantine records"));
-            }
-            tx.execute(
-                "INSERT INTO ai6_quarantines (agent, scope, record, revision) VALUES ($1, $2, $3, $4)",
-                &[
-                    record.agent.as_str().into(),
-                    scope.into(),
-                    text.into(),
-                    revision.into(),
-                ],
-            )?;
-            // In the same transaction, so no Station reads the raise once the quarantine is
-            // stored.
-            super::agents::remove_raises_in(
-                tx,
-                &record.agent,
-                record.operation.as_deref(),
-                &self.current_limits().clearance,
-            )?;
-            // A full or unreadable Agent record never keeps a quarantine from being stored.
-            let _ = super::agents::count_in(
-                tx,
-                revision,
-                &quarantine_report(record),
-                &self.current_limits().agents,
-            );
-            Ok(record.clone())
-        })
-    }
-
-    fn release_quarantine(&self, agent: &str, operation: Option<&str>) -> io::Result<bool> {
-        self.write(|tx, _| {
-            Ok(tx.execute(
-                "DELETE FROM ai6_quarantines WHERE agent = $1 AND scope = $2",
-                &[agent.into(), scope(operation).into()],
-            )? > 0)
-        })
-    }
-
-    fn quarantines(&self) -> io::Result<Vec<Quarantine>> {
-        let rows = self.read_lone(|tx| tx.query("SELECT record FROM ai6_quarantines", &[]))?;
-        let mut records = rows
-            .into_iter()
-            .map(|row| quarantine_from(&row.text(0)?, &self.current_limits().quarantine))
-            .collect::<io::Result<Vec<_>>>()?;
-        records.sort_by(|left, right| {
-            (&left.agent, &left.operation).cmp(&(&right.agent, &right.operation))
-        });
-        Ok(records)
-    }
-
-    fn is_quarantined(&self, agent: &str, operation: Option<&str>) -> io::Result<bool> {
-        Ok(self
-            .quarantines()?
-            .iter()
-            .any(|record| record.covers(agent, operation)))
-    }
-
-    fn record_incident(&self, agent: &str, incident: Incident) -> io::Result<Vec<Incident>> {
-        self.write(|tx, revision| {
-            let mut history: Vec<Incident> = match tx.query_opt(
-                "SELECT history FROM ai6_incidents WHERE agent = $1",
-                &[agent.into()],
-            )? {
-                Some(row) => from_json(&row.text(0)?, "incident history")?,
-                None => Vec::new(),
-            };
-            add_incident(&mut history, incident, &self.current_limits().quarantine);
-            tx.execute(
-                "INSERT INTO ai6_incidents (agent, history, revision) VALUES ($1, $2, $3) \
-                 ON CONFLICT (agent) DO UPDATE SET history = excluded.history, \
-                 revision = excluded.revision",
-                &[agent.into(), to_json(&history)?.into(), revision.into()],
-            )?;
-            Ok(history)
-        })
-    }
-
-    fn incidents(&self, agent: &str) -> io::Result<Vec<Incident>> {
-        let row = self.read_lone(|tx| {
-            tx.query_opt(
-                "SELECT history FROM ai6_incidents WHERE agent = $1",
-                &[agent.into()],
-            )
-        })?;
-        match row {
-            Some(row) => from_json(&row.text(0)?, "incident history"),
-            None => Ok(Vec::new()),
-        }
     }
 }
 
