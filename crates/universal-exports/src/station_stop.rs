@@ -62,17 +62,18 @@ pub(crate) async fn stop(
         ) {
             return Ok(Stopped::Refused(error.to_string()));
         }
+        // An audit entry's target is bounded (512 bytes, a Station ID included).
+        let mut reason = request.reason.trim().to_owned();
+        while reason.len() > 300 {
+            reason.pop();
+        }
         registry.record_audit(&ai6::AuditRecord {
             id: Uuid::new_v4().to_string(),
             actor: by.clone(),
             action: "station.stop".to_owned(),
             operation: String::new(),
             resource: Some(format!("station:{station_id}")),
-            target: format!(
-                "{station_id} for {}s: {}",
-                length.as_secs(),
-                request.reason.trim()
-            ),
+            target: format!("{station_id} for {}s: {reason}", length.as_secs()),
             at,
         })?;
         match registry.stop_station(&station_id, length, &request.reason, &by) {
