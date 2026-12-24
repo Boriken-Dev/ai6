@@ -343,7 +343,9 @@ pub use directorates::registry::store::{
     MissionProposal, Reentry, StationRecord, StationSettings, StationSettingsBuilder,
 };
 pub use directorates::registry::sweeps::{SweepDelta, SweepEntry, sweep_cursor};
-pub use directorates::registry::timeline::{TimelineDetail, TimelineDetailKey, TimelineEvent};
+pub use directorates::registry::timeline::{
+    EventQuery, TimelineDetail, TimelineDetailKey, TimelineEvent,
+};
 pub use directorates::registry::tracker::{
     IssueSpec, LANDING_CLOSED_COMPLETED, LANDING_COMMIT, LANDING_MERGED_PULL, LandedAnswer,
     LandedRequest, Landing, PostedComment, REVIEW_REPLY_PREFIX, Reply, ReplyBatch, ReplyPoll,

@@ -487,6 +487,18 @@ column ai6_rec_station_stops set_at INTEGER 1 0
 column ai6_rec_station_stops station TEXT 1 1 
 column ai6_rec_station_stops until INTEGER 1 0 
 column ai6_rec_station_stops until_nsec INTEGER 1 0 
+column ai6_rec_timeline action TEXT 1 0 
+column ai6_rec_timeline actor TEXT 0 0 
+column ai6_rec_timeline at INTEGER 1 0 
+column ai6_rec_timeline at_nsec INTEGER 1 0 
+column ai6_rec_timeline coqui_db_revision INTEGER 1 0 0
+column ai6_rec_timeline detail BLOB 1 0 
+column ai6_rec_timeline id TEXT 1 1 
+column ai6_rec_timeline kind TEXT 1 0 
+column ai6_rec_timeline mission TEXT 0 0 
+column ai6_rec_timeline operation TEXT 1 0 
+column ai6_rec_timeline run TEXT 0 0 
+column ai6_rec_timeline station TEXT 0 0 
 column ai6_rec_usage cache_kind TEXT 0 0 
 column ai6_rec_usage cache_lifetime TEXT 0 0 
 column ai6_rec_usage cache_read INTEGER 1 0 
@@ -589,11 +601,6 @@ column ai6_station_settings station TEXT 0 1
 column ai6_stations record TEXT 1 0 
 column ai6_stations revision INTEGER 1 0 
 column ai6_stations station TEXT 0 1 
-column ai6_timeline at_micros INTEGER 1 0 
-column ai6_timeline event TEXT 1 0 
-column ai6_timeline id TEXT 0 1 
-column ai6_timeline operation TEXT 1 0 
-column ai6_timeline revision INTEGER 1 0 
 column ai6_trial_suites id TEXT 1 2 
 column ai6_trial_suites operation TEXT 1 1 
 column ai6_trial_suites record TEXT 1 0 
@@ -628,8 +635,6 @@ index ai6_reports_scope ai6_reports CREATE INDEX ai6_reports_scope ON ai6_report
 index ai6_run_contexts_conversation ai6_run_contexts CREATE INDEX ai6_run_contexts_conversation ON ai6_run_contexts (conversation)
 index ai6_run_contexts_order ai6_run_contexts CREATE INDEX ai6_run_contexts_order ON ai6_run_contexts (filed_micros, run)
 index ai6_run_ledgers_order ai6_run_ledgers CREATE INDEX ai6_run_ledgers_order ON ai6_run_ledgers (updated_micros, mission)
-index ai6_timeline_operation ai6_timeline CREATE INDEX ai6_timeline_operation ON ai6_timeline (operation, at_micros, id)
-index ai6_timeline_order ai6_timeline CREATE INDEX ai6_timeline_order ON ai6_timeline (at_micros, id)
 index coqui_ix_005c51a43570af23 ai6_rec_approvals CREATE INDEX "coqui_ix_005c51a43570af23" ON "ai6_rec_approvals" ("operation", "decided_decision", "decided_at", "decided_at_nsec")
 index coqui_ix_0c393f79d053ef80 ai6_rec_audit CREATE INDEX "coqui_ix_0c393f79d053ef80" ON "ai6_rec_audit" ("at", "id")
 index coqui_ix_12dc80af612e71b8 ai6_rec_usage CREATE INDEX "coqui_ix_12dc80af612e71b8" ON "ai6_rec_usage" ("part", "name", "operation", "cost_micro_usd")
@@ -642,10 +647,12 @@ index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX "coqui_ix_730bdab6b07c
 index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX "coqui_ix_8d79089e8df6729e" ON "ai6_rec_runs" ("mission_id", "number")
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX "coqui_ix_9221997959dd3d0f" ON "ai6_rec_audit" ("operation", "at", "id")
 index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX "coqui_ix_a4d819b842a25910" ON "ai6_rec_runs" ("operation", "closed_at")
+index coqui_ix_a84d5857fc656042 ai6_rec_timeline CREATE INDEX "coqui_ix_a84d5857fc656042" ON "ai6_rec_timeline" ("at", "at_nsec", "id")
 index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX "coqui_ix_af220057a7a7498b" ON "ai6_rec_approvals" ("mission", "operation", "seq")
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX "coqui_ix_c18c5fc1c2dcd321" ON "ai6_rec_logbook" ("station", "id")
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX "coqui_ix_c25cbae5b146d2ce" ON "ai6_rec_runs" ("provider_id")
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX "coqui_ix_e63c2aa65597b31c" ON "ai6_rec_runs" ("id") WHERE "status" IN ('active', 'parked')
+index coqui_ix_efadf02750eef929 ai6_rec_timeline CREATE INDEX "coqui_ix_efadf02750eef929" ON "ai6_rec_timeline" ("operation", "at", "at_nsec", "id")
 index coqui_ix_ff758772a9102f79 ai6_rec_class_authorizations CREATE INDEX "coqui_ix_ff758772a9102f79" ON "ai6_rec_class_authorizations" ("operation", "created_at", "created_at_nsec")
 index sqlite_autoindex_ai6_access_tokens_1 ai6_access_tokens 
 index sqlite_autoindex_ai6_access_tokens_2 ai6_access_tokens 
@@ -720,6 +727,7 @@ index sqlite_autoindex_ai6_rec_class_authorizations_1 ai6_rec_class_authorizatio
 index sqlite_autoindex_ai6_rec_final_reports_1 ai6_rec_final_reports 
 index sqlite_autoindex_ai6_rec_runs_1 ai6_rec_runs 
 index sqlite_autoindex_ai6_rec_station_stops_1 ai6_rec_station_stops 
+index sqlite_autoindex_ai6_rec_timeline_1 ai6_rec_timeline 
 index sqlite_autoindex_ai6_rec_usage_1 ai6_rec_usage 
 index sqlite_autoindex_ai6_report_clearances_1 ai6_report_clearances 
 index sqlite_autoindex_ai6_report_links_1 ai6_report_links 
@@ -736,7 +744,6 @@ index sqlite_autoindex_ai6_sleeper_authorizations_1 ai6_sleeper_authorizations
 index sqlite_autoindex_ai6_source_cursors_1 ai6_source_cursors 
 index sqlite_autoindex_ai6_station_settings_1 ai6_station_settings 
 index sqlite_autoindex_ai6_stations_1 ai6_stations 
-index sqlite_autoindex_ai6_timeline_1 ai6_timeline 
 index sqlite_autoindex_ai6_trial_suites_1 ai6_trial_suites 
 index sqlite_autoindex_coqui_db_revisions_1 coqui_db_revisions 
 index sqlite_autoindex_coqui_db_schema_1 coqui_db_schema 

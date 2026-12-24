@@ -17,7 +17,7 @@ use crate::directorates::registry::approvals::{ApprovalRequest, ApprovalStatus, 
 use crate::directorates::registry::products::{MissionStatus, mission_status};
 use crate::directorates::registry::runs::RunStatus;
 use crate::directorates::registry::store::{BriefSearch, FiledBrief};
-use crate::directorates::registry::timeline::TimelineEvent;
+use crate::directorates::registry::timeline::{EventQuery, TimelineEvent};
 
 /// What every Mission the charge may not read answers, whatever the reason.
 const UNKNOWN_MISSION: &str = "unknown Mission";
@@ -350,15 +350,15 @@ impl DecisionDesk {
             Some(name) => Some(self.filed(name)?.brief.key()),
             None => None,
         };
+        let mut asked = EventQuery::new(self.operation.as_str()).newest(page.saturating_add(1));
+        if let Some(key) = key {
+            asked = asked.mission(key);
+        }
         let mut events = self
             .state
             .intake
-            .timeline_events(&self.operation)
+            .find_events(&asked)
             .map_err(|error| error.to_string())?;
-        events.retain(|event| {
-            key.as_ref()
-                .is_none_or(|key| event.mission.as_ref() == Some(key))
-        });
         events.sort_by(|a, b| b.at.total_cmp(&a.at));
         let more = events.len() > page;
         events.truncate(page);

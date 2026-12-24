@@ -11,7 +11,7 @@ use coqui_db::{ErrorKind, Location, Settings, Value};
 
 use super::db::{SCHEMA_VERSION, schema_at};
 use super::tests::on_each_database;
-use super::{SqlOptions, SqlRegistry, approvals_tests};
+use super::{SqlOptions, SqlRegistry, approvals_tests, timeline_tests};
 use crate::directorates::registry::approvals::ApprovalStatus;
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::charges::ChargeError;
@@ -46,9 +46,13 @@ const OLD_TABLES_4: &[&str] = &[
 ];
 
 /// The tables schema 5 moved, as the schema files of the builds before it made them.
-const OLD_TABLES_5: &[&str] = &["CREATE TABLE ai6_usage (operation TEXT NOT NULL, \
-     mission TEXT NOT NULL, ledger TEXT NOT NULL, revision BIGINT NOT NULL, \
-     PRIMARY KEY (operation, mission))"];
+const OLD_TABLES_5: &[&str] = &[
+    "CREATE TABLE ai6_usage (operation TEXT NOT NULL, mission TEXT NOT NULL, \
+     ledger TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (operation, mission))",
+    "CREATE TABLE ai6_timeline (id TEXT PRIMARY KEY, operation TEXT NOT NULL, \
+     at_micros BIGINT NOT NULL, event TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE INDEX ai6_timeline_order ON ai6_timeline (at_micros, id)",
+];
 
 /// The tables of records schema 3 brought.
 const NEW_TABLES: &[&str] = &["ai6_rec_audit", "ai6_rec_logbook", "ai6_rec_runs"];
@@ -62,7 +66,7 @@ const NEW_TABLES_4: &[&str] = &[
 ];
 
 /// The tables of records schema 5 brought.
-const NEW_TABLES_5: &[&str] = &["ai6_rec_usage"];
+const NEW_TABLES_5: &[&str] = &["ai6_rec_usage", "ai6_rec_timeline"];
 
 /// What schema 3 kept of schema 2, and its names there.
 const KEPT_TABLES: &[(&str, &str)] = &[
@@ -525,6 +529,95 @@ fn a_move_from_schema_3_that_is_killed_changes_nothing_and_processes_together_mo
             assert!(ended.status.success() && said.contains("opened"), "{said}");
         }
         assert_moved_from_3(location);
+    });
+}
+
+/// How many events the tests move from schema 4: more than a page.
+const EVENTS: u32 = 1_203;
+
+/// Every row and table of schema 4 is there, and the build of that schema opens it.
+fn assert_unmoved_from_4(location: &str) {
+    let database = raw(location);
+    assert_eq!(int(&database, "SELECT max(version) FROM ai6_schema"), 4);
+    let events = int(&database, "SELECT count(*) FROM ai6_timeline");
+    assert_eq!(events, i64::from(EVENTS));
+    assert!(!has_table(&database, "ai6_kept_timeline"));
+    for (_, kept) in KEPT_TABLES_4 {
+        assert!(has_table(&database, kept), "{kept} is still there");
+    }
+    let location = Location::parse(location).unwrap();
+    let schema = schema_at(location.dialect(), 4).unwrap();
+    coqui_db::Database::builder(location)
+        .schema(schema)
+        .open()
+        .expect("the schema of the build before opens");
+}
+
+fn assert_moved_from_4(location: &str) {
+    let registry = SqlRegistry::open(location).unwrap();
+    let events = registry.timeline_events("G").unwrap();
+    assert_eq!(events.len(), EVENTS as usize);
+    let database = raw(location);
+    let version = int(&database, "SELECT max(version) FROM ai6_schema");
+    assert_eq!(version, SCHEMA_VERSION);
+    for (_, kept) in KEPT_TABLES_4 {
+        assert!(!has_table(&database, kept), "{kept} went");
+    }
+}
+
+#[test]
+fn a_database_of_schema_4_moves_the_rest_drops_what_it_kept_and_goes_back_to_4() {
+    on_each_database(|location| {
+        make_version_4(location);
+        for n in 0..EVENTS {
+            timeline_tests::insert_event(&raw(location), &timeline_tests::event(n));
+        }
+        let before = SqlOptions::default().into_builder().migrate(false).build();
+        let to_move = before.rows_to_move(location).unwrap().unwrap();
+        assert_eq!(to_move.rows, u64::from(EVENTS));
+        let dropped: Vec<&str> = to_move.drops.iter().map(|one| one.table.as_str()).collect();
+        let kept: Vec<&str> = KEPT_TABLES_4.iter().map(|(_, kept)| *kept).collect();
+        assert_eq!(dropped, kept);
+        assert_unmoved_from_4(location);
+
+        assert_moved_from_4(location);
+        SqlOptions::default().move_back(location).unwrap();
+        let database = raw(location);
+        assert_eq!(int(&database, "SELECT max(version) FROM ai6_schema"), 4);
+        assert_eq!(int(&database, "SELECT count(*) FROM ai6_rec_timeline"), 0);
+        assert!(
+            has_table(&database, "ai6_rec_approvals"),
+            "what schema 4 keeps as records stays where it reads it"
+        );
+        drop(database);
+        assert_moved_from_4(location);
+    });
+}
+
+#[test]
+fn a_move_from_schema_4_that_is_killed_changes_nothing_and_processes_together_move_once() {
+    on_each_database(|location| {
+        make_version_4(location);
+        for n in 0..EVENTS {
+            timeline_tests::insert_event(&raw(location), &timeline_tests::event(n));
+        }
+        let mut killed = child(location)
+            .env(super::moves::PAUSE_AT, "1100")
+            .spawn()
+            .unwrap();
+        let mut said = io::BufReader::new(killed.stdout.take().unwrap()).lines();
+        assert!(said.any(|line| line.unwrap().contains("paused after 1100 rows")));
+        killed.kill().unwrap();
+        killed.wait().unwrap();
+        wait_for_the_clock(location);
+        assert_unmoved_from_4(location);
+        let starting: Vec<_> = (0..3).map(|_| child(location).spawn().unwrap()).collect();
+        for one in starting {
+            let ended = one.wait_with_output().unwrap();
+            let said = String::from_utf8_lossy(&ended.stdout);
+            assert!(ended.status.success() && said.contains("opened"), "{said}");
+        }
+        assert_moved_from_4(location);
     });
 }
 

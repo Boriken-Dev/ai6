@@ -487,6 +487,18 @@ column ai6_rec_station_stops set_at timestamp with time zone NO
 column ai6_rec_station_stops station text NO 
 column ai6_rec_station_stops until bigint NO 
 column ai6_rec_station_stops until_nsec integer NO 
+column ai6_rec_timeline action text NO 
+column ai6_rec_timeline actor text YES 
+column ai6_rec_timeline at bigint NO 
+column ai6_rec_timeline at_nsec integer NO 
+column ai6_rec_timeline coqui_db_revision bigint NO 0
+column ai6_rec_timeline detail bytea NO 
+column ai6_rec_timeline id text NO 
+column ai6_rec_timeline kind text NO 
+column ai6_rec_timeline mission text YES 
+column ai6_rec_timeline operation text NO 
+column ai6_rec_timeline run text YES 
+column ai6_rec_timeline station text YES 
 column ai6_rec_usage cache_kind text YES 
 column ai6_rec_usage cache_lifetime text YES 
 column ai6_rec_usage cache_read bigint NO 
@@ -576,11 +588,6 @@ column ai6_station_settings station text NO
 column ai6_stations record text NO 
 column ai6_stations revision bigint NO 
 column ai6_stations station text NO 
-column ai6_timeline at_micros bigint NO 
-column ai6_timeline event text NO 
-column ai6_timeline id text NO 
-column ai6_timeline operation text NO 
-column ai6_timeline revision bigint NO 
 column ai6_trial_suites id text NO 
 column ai6_trial_suites operation text NO 
 column ai6_trial_suites record text NO 
@@ -682,6 +689,7 @@ index ai6_rec_final_reports_pkey ai6_rec_final_reports CREATE UNIQUE INDEX ai6_r
 index ai6_rec_logbook_pkey ai6_rec_logbook CREATE UNIQUE INDEX ai6_rec_logbook_pkey ON ai6_rec_logbook USING btree (id)
 index ai6_rec_runs_pkey ai6_rec_runs CREATE UNIQUE INDEX ai6_rec_runs_pkey ON ai6_rec_runs USING btree (id)
 index ai6_rec_station_stops_pkey ai6_rec_station_stops CREATE UNIQUE INDEX ai6_rec_station_stops_pkey ON ai6_rec_station_stops USING btree (station)
+index ai6_rec_timeline_pkey ai6_rec_timeline CREATE UNIQUE INDEX ai6_rec_timeline_pkey ON ai6_rec_timeline USING btree (id)
 index ai6_rec_usage_pkey ai6_rec_usage CREATE UNIQUE INDEX ai6_rec_usage_pkey ON ai6_rec_usage USING btree (operation, mission, part, name)
 index ai6_report_clearances_pkey ai6_report_clearances CREATE UNIQUE INDEX ai6_report_clearances_pkey ON ai6_report_clearances USING btree (subject)
 index ai6_report_links_pkey ai6_report_links CREATE UNIQUE INDEX ai6_report_links_pkey ON ai6_report_links USING btree (report_id, kind, target)
@@ -704,9 +712,6 @@ index ai6_sleeper_authorizations_pkey ai6_sleeper_authorizations CREATE UNIQUE I
 index ai6_source_cursors_pkey ai6_source_cursors CREATE UNIQUE INDEX ai6_source_cursors_pkey ON ai6_source_cursors USING btree (operation, provider)
 index ai6_station_settings_pkey ai6_station_settings CREATE UNIQUE INDEX ai6_station_settings_pkey ON ai6_station_settings USING btree (station)
 index ai6_stations_pkey ai6_stations CREATE UNIQUE INDEX ai6_stations_pkey ON ai6_stations USING btree (station)
-index ai6_timeline_operation ai6_timeline CREATE INDEX ai6_timeline_operation ON ai6_timeline USING btree (operation, at_micros, id)
-index ai6_timeline_order ai6_timeline CREATE INDEX ai6_timeline_order ON ai6_timeline USING btree (at_micros, id)
-index ai6_timeline_pkey ai6_timeline CREATE UNIQUE INDEX ai6_timeline_pkey ON ai6_timeline USING btree (id)
 index ai6_trial_suites_pkey ai6_trial_suites CREATE UNIQUE INDEX ai6_trial_suites_pkey ON ai6_trial_suites USING btree (operation, id)
 index coqui_db_revisions_pkey coqui_db_revisions CREATE UNIQUE INDEX coqui_db_revisions_pkey ON coqui_db_revisions USING btree (tbl)
 index coqui_db_schema_pkey coqui_db_schema CREATE UNIQUE INDEX coqui_db_schema_pkey ON coqui_db_schema USING btree (name)
@@ -722,9 +727,11 @@ index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX coqui_ix_730bdab6b07cd
 index coqui_ix_8d79089e8df6729e ai6_rec_runs CREATE INDEX coqui_ix_8d79089e8df6729e ON ai6_rec_runs USING btree (mission_id, number)
 index coqui_ix_9221997959dd3d0f ai6_rec_audit CREATE INDEX coqui_ix_9221997959dd3d0f ON ai6_rec_audit USING btree (operation, at, id)
 index coqui_ix_a4d819b842a25910 ai6_rec_runs CREATE INDEX coqui_ix_a4d819b842a25910 ON ai6_rec_runs USING btree (operation, closed_at)
+index coqui_ix_a84d5857fc656042 ai6_rec_timeline CREATE INDEX coqui_ix_a84d5857fc656042 ON ai6_rec_timeline USING btree (at, at_nsec, id)
 index coqui_ix_af220057a7a7498b ai6_rec_approvals CREATE INDEX coqui_ix_af220057a7a7498b ON ai6_rec_approvals USING btree (mission, operation, seq)
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX coqui_ix_c18c5fc1c2dcd321 ON ai6_rec_logbook USING btree (station, id)
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX coqui_ix_c25cbae5b146d2ce ON ai6_rec_runs USING btree (provider_id)
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX coqui_ix_e63c2aa65597b31c ON ai6_rec_runs USING btree (id) WHERE (status = ANY (ARRAY['active'::text, 'parked'::text]))
+index coqui_ix_efadf02750eef929 ai6_rec_timeline CREATE INDEX coqui_ix_efadf02750eef929 ON ai6_rec_timeline USING btree (operation, at, at_nsec, id)
 index coqui_ix_ff758772a9102f79 ai6_rec_class_authorizations CREATE INDEX coqui_ix_ff758772a9102f79 ON ai6_rec_class_authorizations USING btree (operation, created_at, created_at_nsec)
 # views

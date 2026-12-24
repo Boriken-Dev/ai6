@@ -1,16 +1,16 @@
 //! The smaller record families: access tokens, Agent roles, Cables and their
-//! quotas, quarantines, Sleeper authorizations and the timeline.
+//! quotas, quarantines and Sleeper authorizations.
 
 use crate::TimelineDetailKey;
 use std::io;
 
 use super::db::Tx;
-use super::{SqlRegistry, bounded_json, from_json, row_limit, to_json};
+use super::{SqlRegistry, bounded_json, from_json, row_limit, timeline, to_json};
 use crate::bounds::Limit;
 use crate::directorates::m::roster::AgentRole;
 use crate::directorates::medical::quarantine::Incident;
 use crate::directorates::registry::cables::{Cable, CableState};
-use crate::directorates::registry::limits::{CableLimits, QuarantineLimits, TimelineLimits};
+use crate::directorates::registry::limits::{CableLimits, QuarantineLimits};
 use crate::directorates::registry::quarantine::{
     Quarantine, QuarantineStore, add_incident, quarantine_report, validate_quarantine,
 };
@@ -24,7 +24,7 @@ use crate::directorates::registry::store::{
     sign_in_stands, unix_time, validate_access_token_record, validate_cable_id,
     validate_registry_key, validate_token_digest, validate_token_id,
 };
-use crate::directorates::registry::timeline::{TimelineEvent, TimelineStore};
+use crate::directorates::registry::timeline::TimelineEvent;
 
 impl AccessTokenStore for SqlRegistry {
     fn pair_browser_key(
@@ -423,6 +423,7 @@ impl CableStore for SqlRegistry {
             "Cable record",
         )?;
         self.write(|tx, revision| {
+            tx.records()?.hold(&[&*timeline::TABLE])?;
             if let Some(row) = tx.query_opt(
                 "SELECT cable FROM ai6_cables WHERE sender_agent = $1 AND idempotency_key = $2",
                 &[cable.sender_agent().into(), cable.idempotency_key().into()],
@@ -455,11 +456,7 @@ impl CableStore for SqlRegistry {
                     revision.into(),
                 ],
             )?;
-            // The Cable is sent either way; an event out of bounds is not recorded.
-            let event = cable_sent_event(cable);
-            if event.to_record(&self.current_limits().timeline).is_ok() {
-                insert_event(tx, &event, revision, &self.current_limits().timeline)?;
-            }
+            self.note_event(tx, &cable_sent_event(cable))?;
             Ok(cable.clone())
         })
     }
@@ -647,68 +644,6 @@ impl CableStore for SqlRegistry {
     }
 }
 
-/// Records `event` and drops the oldest past `limits.records`.
-fn insert_event(
-    tx: &mut Tx<'_>,
-    event: &TimelineEvent,
-    revision: i64,
-    limits: &TimelineLimits,
-) -> io::Result<()> {
-    let record = String::from_utf8(event.to_record(limits)?)
-        .map_err(|_| invalid_data("timeline event is not UTF-8"))?;
-    tx.execute(
-        "INSERT INTO ai6_timeline (id, operation, at_micros, event, revision) \
-         VALUES ($1, $2, $3, $4, $5)",
-        &[
-            event.id.as_str().into(),
-            event.operation.as_str().into(),
-            i64::try_from(event.micros()).unwrap_or(i64::MAX).into(),
-            record.into(),
-            revision.into(),
-        ],
-    )?;
-    let count = tx
-        .query_opt("SELECT count(*) FROM ai6_timeline", &[])?
-        .map_or(Ok(0), |row| row.int(0))?;
-    let excess = count.saturating_sub(row_limit(limits.records));
-    if excess > 0 {
-        tx.execute(
-            "DELETE FROM ai6_timeline WHERE id IN \
-             (SELECT id FROM ai6_timeline ORDER BY at_micros, id LIMIT $1)",
-            &[excess.into()],
-        )?;
-    }
-    Ok(())
-}
-
-impl TimelineStore for SqlRegistry {
-    fn record_event(&self, event: &TimelineEvent) -> io::Result<()> {
-        event.to_record(&self.current_limits().timeline)?;
-        self.write(|tx, revision| {
-            insert_event(tx, event, revision, &self.current_limits().timeline)
-        })
-    }
-
-    fn timeline_events(&self, operation: &str) -> io::Result<Vec<TimelineEvent>> {
-        let rows = self.read_lone(|tx| {
-            tx.query(
-                "SELECT event FROM ai6_timeline WHERE operation = $1 ORDER BY at_micros, id",
-                &[operation.into()],
-            )
-        })?;
-        let mut events = Vec::with_capacity(rows.len());
-        for row in rows {
-            if let Some(event) =
-                TimelineEvent::from_record(row.text(0)?.as_bytes(), &self.current_limits().timeline)
-                && event.operation == operation
-            {
-                events.push(event);
-            }
-        }
-        Ok(events)
-    }
-}
-
 /// The stored scope of a quarantine: its Operation, or '' for every Operation.
 fn scope(operation: Option<&str>) -> &str {
     operation.unwrap_or("")
@@ -846,6 +781,7 @@ impl SleeperStore for SqlRegistry {
             .actor(authorized_by)
             .detail(TimelineDetailKey::Sleeper, name);
         self.write(|tx, revision| {
+            tx.records()?.hold(&[&*timeline::TABLE])?;
             let replaced: Option<SleeperAuthorization> = tx
                 .query_opt(
                     "SELECT record FROM ai6_sleeper_authorizations \
@@ -873,11 +809,7 @@ impl SleeperStore for SqlRegistry {
                     revision.into(),
                 ],
             )?;
-            // The approval stands either way; an event out of bounds is not recorded.
-            if event.to_record(&self.current_limits().timeline).is_ok() {
-                insert_event(tx, &event, revision, &self.current_limits().timeline)?;
-            }
-            Ok(())
+            self.note_event(tx, &event)
         })
     }
 
@@ -897,7 +829,8 @@ impl SleeperStore for SqlRegistry {
     }
 
     fn revoke_sleeper(&self, operation: &str, name: &str) -> io::Result<bool> {
-        self.write(|tx, revision| {
+        self.write(|tx, _| {
+            tx.records()?.hold(&[&*timeline::TABLE])?;
             let removed = tx.execute(
                 "DELETE FROM ai6_sleeper_authorizations WHERE operation = $1 AND name = $2",
                 &[operation.into(), name.into()],
@@ -905,9 +838,7 @@ impl SleeperStore for SqlRegistry {
             if removed && let Ok(at) = unix_time() {
                 let event = TimelineEvent::new("sleeper", "revoked", operation, at)
                     .detail(TimelineDetailKey::Sleeper, name);
-                if event.to_record(&self.current_limits().timeline).is_ok() {
-                    insert_event(tx, &event, revision, &self.current_limits().timeline)?;
-                }
+                self.note_event(tx, &event)?;
             }
             Ok(removed)
         })
@@ -926,6 +857,7 @@ impl SleeperStore for SqlRegistry {
             .actor(by)
             .detail(TimelineDetailKey::Sleeper, name);
         self.write(|tx, revision| {
+            tx.records()?.hold(&[&*timeline::TABLE])?;
             let approval: Option<SleeperAuthorization> = tx
                 .query_opt(
                     "SELECT record FROM ai6_sleeper_authorizations                      WHERE operation = $1 AND name = $2",
@@ -946,9 +878,7 @@ impl SleeperStore for SqlRegistry {
                     revision.into(),
                 ],
             )?;
-            if event.to_record(&self.current_limits().timeline).is_ok() {
-                insert_event(tx, &event, revision, &self.current_limits().timeline)?;
-            }
+            self.note_event(tx, &event)?;
             Ok(true)
         })
     }

@@ -351,6 +351,12 @@ impl TimelineEvent {
         Ok(())
     }
 
+    /// Whether it is within the bounds in force.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(super) fn is_within(&self, limits: &TimelineLimits) -> bool {
+        self.to_record(limits).is_ok()
+    }
+
     /// When it happened in whole microseconds: events sort by this, then by ID.
     pub(super) fn micros(&self) -> u64 {
         (self.at * 1_000_000.0) as u64
@@ -382,6 +388,159 @@ impl TimelineEvent {
     }
 }
 
+/// Which events of an Operation a read answers: every one that each condition given names. What is
+/// asked for is what the store reads, so a caller that wants some of the events says so here.
+///
+/// A place in the timeline is an event's time and ID, and events stand in the order of the two. An
+/// empty ID is the place before every event of its time.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct EventQuery {
+    pub(super) operation: String,
+    /// The fields an event must hold, each with its value.
+    pub(super) fields: Vec<(EventField, String)>,
+    pub(super) after: Option<(f64, String)>,
+    pub(super) before: Option<(f64, String)>,
+    pub(super) most: Option<Most>,
+}
+
+/// A field of an event that a query can name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EventField {
+    Kind,
+    Action,
+    Station,
+    Mission,
+    Run,
+    Actor,
+}
+
+/// How many events a query answers at most, and from which end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Most {
+    Newest(usize),
+    Oldest(usize),
+}
+
+impl EventQuery {
+    /// Every event of `operation`.
+    pub fn new(operation: impl Into<String>) -> Self {
+        Self {
+            operation: operation.into(),
+            fields: Vec::new(),
+            after: None,
+            before: None,
+            most: None,
+        }
+    }
+
+    fn field(mut self, field: EventField, value: impl Into<String>) -> Self {
+        self.fields.push((field, value.into()));
+        self
+    }
+
+    /// The events of this kind.
+    #[must_use]
+    pub fn kind(self, kind: impl Into<String>) -> Self {
+        self.field(EventField::Kind, kind)
+    }
+
+    /// The events of this action.
+    #[must_use]
+    pub fn action(self, action: impl Into<String>) -> Self {
+        self.field(EventField::Action, action)
+    }
+
+    /// The events that name this Station.
+    #[must_use]
+    pub fn station(self, station: impl Into<String>) -> Self {
+        self.field(EventField::Station, station)
+    }
+
+    /// The events that name this Mission.
+    #[must_use]
+    pub fn mission(self, mission: impl Into<String>) -> Self {
+        self.field(EventField::Mission, mission)
+    }
+
+    /// The events that name this Run.
+    #[must_use]
+    pub fn run(self, run: impl Into<String>) -> Self {
+        self.field(EventField::Run, run)
+    }
+
+    /// The events of this actor.
+    #[must_use]
+    pub fn actor(self, actor: impl Into<String>) -> Self {
+        self.field(EventField::Actor, actor)
+    }
+
+    /// The events after the place of `at` (Unix seconds) and `id`.
+    #[must_use]
+    pub fn after(mut self, at: f64, id: impl Into<String>) -> Self {
+        self.after = Some((at, id.into()));
+        self
+    }
+
+    /// The events before the place of `at` (Unix seconds) and `id`.
+    #[must_use]
+    pub fn before(mut self, at: f64, id: impl Into<String>) -> Self {
+        self.before = Some((at, id.into()));
+        self
+    }
+
+    /// The newest `count` of the events the rest names.
+    #[must_use]
+    pub fn newest(mut self, count: usize) -> Self {
+        self.most = Some(Most::Newest(count));
+        self
+    }
+
+    /// The oldest `count` of the events the rest names.
+    #[must_use]
+    pub fn oldest(mut self, count: usize) -> Self {
+        self.most = Some(Most::Oldest(count));
+        self
+    }
+
+    fn names(&self, event: &TimelineEvent) -> bool {
+        let holds = |(field, wanted): &(EventField, String)| {
+            let held = match field {
+                EventField::Kind => Some(&event.kind),
+                EventField::Action => Some(&event.action),
+                EventField::Station => event.station.as_ref(),
+                EventField::Mission => event.mission.as_ref(),
+                EventField::Run => event.run.as_ref(),
+                EventField::Actor => event.actor.as_ref(),
+            };
+            held == Some(wanted)
+        };
+        let place = |(at, id): &(f64, String)| {
+            event
+                .at
+                .total_cmp(at)
+                .then_with(|| event.id.as_str().cmp(id))
+        };
+        event.operation == self.operation
+            && self.fields.iter().all(holds)
+            && self.after.as_ref().is_none_or(|from| place(from).is_gt())
+            && self.before.as_ref().is_none_or(|to| place(to).is_lt())
+    }
+
+    /// What this asks of `events`, which are in the order they happened.
+    fn of(&self, mut events: Vec<TimelineEvent>) -> Vec<TimelineEvent> {
+        events.retain(|event| self.names(event));
+        match self.most {
+            Some(Most::Newest(most)) => {
+                events.drain(..events.len().saturating_sub(most));
+            }
+            Some(Most::Oldest(most)) => events.truncate(most),
+            None => {}
+        }
+        events
+    }
+}
+
 /// The activity timeline of each Operation.
 pub trait TimelineStore {
     /// Records one activity event, dropping the oldest past `[registry.limits.timeline]
@@ -392,13 +551,23 @@ pub trait TimelineStore {
     /// `InvalidInput` for an event that breaks the bounds above; I/O errors otherwise.
     fn record_event(&self, event: &TimelineEvent) -> io::Result<()>;
 
-    /// Every recorded event of one Operation, oldest first.
+    /// The events `query` names, oldest first.
     ///
     /// # Errors
     ///
-    /// Returns an error when the timeline directory cannot be read; unreadable or invalid
-    /// event files are skipped.
-    fn timeline_events(&self, operation: &str) -> io::Result<Vec<TimelineEvent>>;
+    /// Returns an error when the timeline cannot be read; an event outside the bounds in force
+    /// is left out.
+    fn find_events(&self, query: &EventQuery) -> io::Result<Vec<TimelineEvent>>;
+
+    /// Every recorded event of one Operation, oldest first: ask
+    /// [`find_events`](Self::find_events) for some.
+    ///
+    /// # Errors
+    ///
+    /// As [`find_events`](Self::find_events).
+    fn timeline_events(&self, operation: &str) -> io::Result<Vec<TimelineEvent>> {
+        self.find_events(&EventQuery::new(operation))
+    }
 }
 
 impl TimelineStore for FileRegistry {
@@ -407,7 +576,7 @@ impl TimelineStore for FileRegistry {
         record_event_locked(self, event)
     }
 
-    fn timeline_events(&self, operation: &str) -> io::Result<Vec<TimelineEvent>> {
+    fn find_events(&self, query: &EventQuery) -> io::Result<Vec<TimelineEvent>> {
         let mut events = Vec::new();
         for path in event_files(self.root())? {
             let Ok(metadata) = fs::metadata(&path) else {
@@ -425,12 +594,12 @@ impl TimelineStore for FileRegistry {
                 continue;
             };
             if let Some(event) = TimelineEvent::from_record(&bytes, &self.current_limits().timeline)
-                && event.operation == operation
+                && event.operation == query.operation
             {
                 events.push(event);
             }
         }
-        Ok(events)
+        Ok(query.of(events))
     }
 }
 
@@ -486,6 +655,7 @@ mod tests {
         events_in_the_same_second_keep_the_order_they_were_recorded_in,
         events_are_kept_per_operation_in_time_order_and_bounded,
         events_outside_the_bounds_are_refused,
+        a_read_of_events_answers_those_it_names_from_the_end_it_names,
     );
 
     fn events_in_the_same_second_keep_the_order_they_were_recorded_in(store: &dyn Store) {
@@ -525,6 +695,48 @@ mod tests {
         assert_eq!(registry.timeline_events("G").unwrap(), [first, second]);
         assert_eq!(registry.timeline_events("L").unwrap().len(), 1);
         assert!(registry.timeline_events("Q").unwrap().is_empty());
+    }
+
+    /// Each question against the events themselves, asked of the store and worked out here.
+    fn a_read_of_events_answers_those_it_names_from_the_end_it_names(store: &dyn Store) {
+        let registry = store.handle();
+        let mut all = Vec::new();
+        for n in 0..24_u32 {
+            // Four events a time, whose digits go below the microsecond.
+            let at = 1_766_000_000.123_456_7 + f64::from(n / 4) * 0.000_000_5;
+            let kind = ["lifecycle", "sleeper"][n as usize % 2];
+            let operation = if n % 7 == 6 { "L" } else { "G" };
+            let mut event = TimelineEvent::new(kind, format!("a{}", n % 3), operation, at)
+                .detail(TimelineDetailKey::Reason, "é \"quoted\"");
+            if n % 3 == 0 {
+                event = event.mission("m-1").station("hq").run("r").actor("ada");
+            }
+            registry.record_event(&event).unwrap();
+            all.push(event);
+        }
+        let ask = EventQuery::new;
+        let (at, id) = (all[9].at, all[9].id.clone());
+        for query in [
+            ask("G"),
+            ask("Q"),
+            ask("G").kind("sleeper").newest(3),
+            ask("G").action("a1").oldest(2),
+            ask("G").mission("m-1").station("hq").run("r").actor("ada"),
+            ask("G").mission("m-2"),
+            ask("G").before(at, &*id),
+            ask("G").after(at, &*id).newest(4),
+            ask("G").after(at, ""),
+            ask("G").before(at, "").newest(3),
+            ask("G").after(all[2].at, "").before(at, &*id).oldest(5),
+            ask("G").after(1e300, "").newest(1),
+            ask("G").before(1e300, "").newest(1),
+            ask("G").after(-1e300, "").oldest(1),
+            ask("G").newest(0),
+        ] {
+            let found = registry.find_events(&query).unwrap();
+            assert_eq!(found, query.of(all.clone()), "{query:?}");
+        }
+        assert_eq!(registry.find_events(&ask("G").newest(2)).unwrap().len(), 2);
     }
 
     fn events_outside_the_bounds_are_refused(store: &dyn Store) {

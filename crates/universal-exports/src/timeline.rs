@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use ai6::directorates::registry::backend::RegistryBackend;
-use ai6::{AuditRecord, AuthorizationRequest, Authorizer, TimelineDetail, TimelineEvent};
+use ai6::{
+    AuditRecord, AuthorizationRequest, Authorizer, EventQuery, TimelineDetail, TimelineEvent,
+};
 use ai6_diptel::{MissionId, OperationId};
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -149,6 +151,67 @@ impl Scope {
                 item.kind == "charge"
                     && item.actor.as_deref() == Some(format!("charge:{scope}").as_str())
             })
+    }
+}
+
+impl Scope {
+    /// What this asks of the events of `operation`: at most `need` of them, the oldest from
+    /// `start` on, or the newest before `cursor`. An event it answers may still not match.
+    fn events(
+        &self,
+        operation: &str,
+        chars: usize,
+        need: usize,
+        start: Option<&Position>,
+        cursor: Option<&Position>,
+    ) -> EventQuery {
+        let mut asked = EventQuery::new(operation);
+        // An item shows no more than `chars` of a name, so a longer one is compared as it shows.
+        let whole = |name: &&String| name.chars().count() < chars;
+        let mut every = true;
+        for (name, add) in [
+            (&self.mission, EventQuery::mission as fn(_, String) -> _),
+            (&self.station, EventQuery::station),
+            (&self.run, EventQuery::run),
+        ] {
+            match name.as_ref() {
+                Some(name) if whole(&name) => asked = add(asked, name.clone()),
+                name => every &= name.is_none(),
+            }
+        }
+        if self.sleeper.is_some() {
+            asked = asked.kind("sleeper");
+            // Which Sleeper is in the detail, which no query names.
+            every = false;
+        }
+        if let Some(scope) = &self.charge {
+            asked = asked.kind("charge");
+            match format!("charge:{scope}") {
+                actor if whole(&&actor) => asked = asked.actor(actor),
+                _ => every = false,
+            }
+        }
+        if let Some((at, id)) = cursor {
+            asked = asked.before(*at, event_place(id));
+        }
+        if let Some((at, id)) = start {
+            asked = asked.after(*at, event_place(id));
+        }
+        match (every, start) {
+            (false, _) => asked,
+            (true, Some(_)) => asked.oldest(need),
+            (true, None) => asked.newest(need),
+        }
+    }
+}
+
+/// The ID that stands among the events of one time where the item `id` stands among the items of
+/// that time: `event:<id>` after every audit item.
+fn event_place(id: &str) -> String {
+    match id.strip_prefix("event:") {
+        Some(event) => event.to_owned(),
+        None if id > "event:" => char::MAX.to_string(),
+        None => String::new(),
     }
 }
 
@@ -421,16 +484,7 @@ pub(crate) async fn operation_timeline(
     let scan = table.audit_scan;
     let page = tokio::task::spawn_blocking(move || {
         let mut gaps = Vec::new();
-        let mut items = match registry.timeline_events(&operation) {
-            Ok(events) => events
-                .into_iter()
-                .map(|event| from_event(event, chars))
-                .collect::<Vec<_>>(),
-            Err(error) => {
-                gaps.push(gap("events", &error));
-                Vec::new()
-            }
-        };
+        let mut items = Vec::new();
         let hosts = registry
             .stations(Duration::MAX)
             .map_err(|_| ApiError::internal())?
@@ -500,6 +554,18 @@ pub(crate) async fn operation_timeline(
                 }
                 Err(error) => gaps.push(gap(&source.name, &error)),
             }
+        }
+        // After the audit sources: forward, the oldest events wanted are past where a scan stopped.
+        let start = match (&from, &frontier) {
+            (Some(from), Some(stopped)) if position_order(stopped, from).is_gt() => Some(stopped),
+            (from, _) => from.as_ref(),
+        };
+        let asked = scope.events(&operation, chars, limit + 1, start, cursor.as_ref());
+        match registry.find_events(&asked) {
+            Ok(events) => {
+                items.extend(events.into_iter().map(|event| from_event(event, chars)));
+            }
+            Err(error) => gaps.insert(0, gap("events", &error)),
         }
         items.retain(|item| scope.matches(item));
         items.sort_by(newer_first);

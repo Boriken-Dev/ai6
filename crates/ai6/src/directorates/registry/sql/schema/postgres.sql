@@ -201,16 +201,6 @@ CREATE TABLE IF NOT EXISTS ai6_source_cursors (
     PRIMARY KEY (operation, provider)
 );
 
-CREATE TABLE IF NOT EXISTS ai6_timeline (
-    id TEXT PRIMARY KEY,
-    operation TEXT NOT NULL,
-    at_micros BIGINT NOT NULL,
-    event TEXT NOT NULL,
-    revision BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ai6_timeline_order ON ai6_timeline (at_micros, id);
-CREATE INDEX IF NOT EXISTS ai6_timeline_operation ON ai6_timeline (operation, at_micros, id);
-
 -- Pool accounts: claims, quota windows and daily tokens, one row per account.
 CREATE TABLE IF NOT EXISTS ai6_accounts (
     pool TEXT NOT NULL,

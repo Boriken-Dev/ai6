@@ -27,7 +27,7 @@ use guatiao::value::visit::FromWalk;
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
 use super::{
     approvals, audit, charges, final_reports, logbook, records_1, records_2, records_3,
-    records_stops, runs, usage,
+    records_stops, runs, timeline, usage,
 };
 
 /// The last schema version whose families were all text.
@@ -103,7 +103,7 @@ const MOVES: &[(i64, &[Family])] = &[
             charges::FAMILY,
         ],
     ),
-    (5, &[usage::FAMILY]),
+    (5, &[usage::FAMILY, timeline::FAMILY]),
 ];
 
 impl Family {
@@ -143,6 +143,7 @@ fn empty(tx: &mut Tx<'_>, version: i64) -> io::Result<()> {
     }
     if version < 5 {
         records.delete_all(&usage::TABLE)?;
+        records.delete_all(&timeline::TABLE)?;
     }
     Ok(())
 }

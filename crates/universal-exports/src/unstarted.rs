@@ -94,13 +94,12 @@ fn read(
     for (operation, brief) in queued {
         if !noted.contains_key(&operation) {
             let mut reasons = HashMap::new();
-            for event in registry.timeline_events(&operation)? {
-                if event.action == "waiting"
-                    && let (Some(key), Some(reason)) = (
-                        event.detail.get(TimelineDetailKey::Brief),
-                        event.detail.get(TimelineDetailKey::Reason),
-                    )
-                {
+            let asked = ai6::EventQuery::new(operation.as_str()).action("waiting");
+            for event in registry.find_events(&asked)? {
+                if let (Some(key), Some(reason)) = (
+                    event.detail.get(TimelineDetailKey::Brief),
+                    event.detail.get(TimelineDetailKey::Reason),
+                ) {
                     reasons.insert(key.clone(), (event.at, reason.clone()));
                 }
             }

@@ -74,6 +74,9 @@ mod sealed;
 mod slow_link;
 mod stations;
 mod stops;
+mod timeline;
+#[cfg(test)]
+mod timeline_tests;
 mod transcripts;
 mod trials;
 mod usage;
@@ -383,6 +386,7 @@ fn records_stops() -> io::Result<RecordSchema> {
 fn records_3() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_3", 1)
         .table(&usage::TABLE)
+        .table(&timeline::TABLE)
         .require_hold()
         .build()?)
 }
@@ -761,7 +765,7 @@ mod tests {
             .db
             .write(Clock::Registry, |tx, _| {
                 tx.execute("DROP TABLE ai6_issue_proposals", &[])?;
-                tx.execute("DROP INDEX ai6_timeline_order", &[])
+                tx.execute("DROP INDEX ai6_briefs_state", &[])
             })
             .unwrap();
     }
@@ -856,7 +860,7 @@ mod tests {
             let again = SqlRegistry::open(location).unwrap();
             assert!(table_answers(&again, "ai6_issue_proposals"));
             let objects = again.db.read(|tx| again.db.objects(tx)).unwrap();
-            assert!(objects.contains("ai6_timeline_order"), "{objects:?}");
+            assert!(objects.contains("ai6_briefs_state"), "{objects:?}");
             assert_eq!(clock_revision(&again), revision, "the clock keeps counting");
             assert_eq!(again.stations(Duration::from_secs(60)).unwrap().len(), 1);
             let (rows, version) = again
@@ -1675,10 +1679,7 @@ mod tests {
             said.contains("ai6_issue_proposals"),
             "names the table: {said}"
         );
-        assert!(
-            said.contains("ai6_timeline_order"),
-            "names the index: {said}"
-        );
+        assert!(said.contains("ai6_briefs_state"), "names the index: {said}");
         assert!(said.contains(store.schema()), "names the schema: {said}");
 
         // The owner makes them; the role then only needs its grants on what is new.
@@ -1748,7 +1749,7 @@ mod tests {
             sqlite.iter().collect::<std::collections::BTreeSet<_>>()
         );
         assert!(
-            postgres.contains(&"ai6_timeline_order".to_owned()),
+            postgres.contains(&"ai6_briefs_state".to_owned()),
             "{postgres:?}"
         );
     }

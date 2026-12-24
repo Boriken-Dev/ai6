@@ -40,7 +40,7 @@ use crate::directorates::registry::mission_ids::MissionEntry;
 use crate::directorates::registry::outcome::{MissionOutcome, Refused};
 use crate::directorates::registry::reports::ReportFiler;
 use crate::directorates::registry::store::{AuditRecord, Brief, Lease, MissionProposal};
-use crate::directorates::registry::timeline::TimelineEvent;
+use crate::directorates::registry::timeline::{EventQuery, TimelineEvent};
 
 /// The class authorisation kind that lets M promote a clean proposal.
 const PROPOSAL_KIND: &str = "proposal";
@@ -571,7 +571,8 @@ impl<'a> Round<'a> {
                 return None;
             }
         }
-        let events = match state.intake.timeline_events(&operation.id) {
+        let asked = EventQuery::new(operation.id.as_str()).kind(INTAKE_EVENT);
+        let events = match state.intake.find_events(&asked) {
             Ok(events) => events,
             Err(error) => {
                 tracing::warn!("timeline of {:?} unreadable: {error}", operation.id);
@@ -585,7 +586,7 @@ impl<'a> Round<'a> {
             day_spend: None,
         };
         let window = self.now - state.station.limits().vetting.rate_window.0.as_secs_f64();
-        for event in events.iter().filter(|event| event.kind == INTAKE_EVENT) {
+        for event in &events {
             match event.action.as_str() {
                 "passed" => {
                     if let Some(mission) = &event.mission {

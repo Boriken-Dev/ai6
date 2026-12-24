@@ -76,6 +76,16 @@ pub(super) fn moment(at: f64) -> io::Result<Timestamp> {
         .map_err(|_| invalid_data("a time is outside the years 0000 to 9999"))
 }
 
+/// The place of `at` among instants kept as [`exact`]: one outside the years kept stands at the end
+/// of them it is past.
+pub(super) fn place(at: f64) -> Timestamp {
+    let first = Timestamp::from_unix(-62_167_219_200, 0);
+    let last = Timestamp::from_unix(253_402_300_799, 999_999_999);
+    exact(at).unwrap_or_else(|_| {
+        if at < 0.0 { first } else { last }.expect("both ends are of the years kept")
+    })
+}
+
 /// An instant a record table keeps, in Unix seconds.
 pub(super) fn seconds(at: Timestamp) -> f64 {
     #[expect(clippy::cast_precision_loss, reason = "seconds of the years 0 to 9999")]
