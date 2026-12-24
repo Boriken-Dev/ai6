@@ -565,7 +565,7 @@ The page reads and writes through the Report routes, `/v1/reports` with `kind=me
 `scope=person:<your id>` ([Reports](reports.md#knowledge)): `GET` lists or searches, `POST` adds,
 `PUT` and `DELETE` on `/v1/reports/{id}` change and forget one, and `GET /v1/reports/{id}/versions`
 reads what it held before. A memory holds at most `knowledge_text_bytes` of
-[`[registry.limits.reports]`](configuration.md#limits) of text, and your scope `scope_entries`
+[`[registry.limits.reports]`](configuration.md#limits-the-registry-record) of text, and your scope `scope_entries`
 memories and `scope_bytes` in all; up to `versions` prior revisions of each are kept, and forgetting it
 removes them. A save names the revision that was opened, so a memory she changed meanwhile is refused
 (`409`, with the `revision` it is at) rather than overwritten: open it again and make the change from
@@ -2234,7 +2234,7 @@ person's or everyone's for someone who holds both actions.
 | Conversations' size | 1 MiB per conversation, 4 MiB per person (oldest views go first); the app is sent the newest 100 entries | `[assistant.gateway]` `conversation_bytes`, `person_bytes`, `ready_entries` |
 | Her conversation log | 90 days and 1 GiB in all, trimmed every hour; 1 MiB an entry | `[assistant.gateway]` `log_age`, `log_bytes`, `log_prune_every`; `[registry.limits.assistant_log] entry_bytes` |
 | Her Runs' contexts | 8 MiB each, its newest part kept; 2,000 kept | `[registry.limits.contexts]` `context_bytes`, `records` |
-| Her memory | 256 KiB a memory, 1,024 memories and 8 MiB a person, 8 prior revisions, 50 Reports a search | `[registry.limits.reports]` `knowledge_text_bytes`, `scope_entries`, `scope_bytes`, `versions`, `search_results` ([Configuration](configuration.md#limits)) |
+| Her memory | 256 KiB a memory, 1,024 memories and 8 MiB a person, 8 prior revisions, 50 Reports a search | `[registry.limits.reports]` `knowledge_text_bytes`, `scope_entries`, `scope_bytes`, `versions`, `search_results` ([Configuration](configuration.md#limits-the-registry-record)) |
 | Her memory's summaries in a new harness | 8 KiB, and no more than the job's context leaves | `[assistant.gateway] memory_context_bytes` |
 | Assistant Runs on one Station | 4 running or starting; closed after 10 idle minutes | `[assistant.desk]` `live`, `idle` |
 | A clone of one of her repositories | 120 seconds and 512 MiB, then given up and removed | `[assistant.desk]` `clone_timeout`, `clone_bytes` |

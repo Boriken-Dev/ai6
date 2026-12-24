@@ -75,7 +75,7 @@ file.
 A file is the strongest form. A variable is inherited by every process the reader starts, and an
 inline value is copied and committed with the file, so both are outside the shipped `default` policy
 (its `bootstrap` rules): `ai6 config check` lists them, and so does the Station's check-in, as findings
-of its `settings`, as it does a limit above its default ([Limits](#limits)). They are allowed. A secret's value never appears in a message, a log or
+of its `settings`, as it does a limit above its default ([Limits](#limits-the-registry-record)). They are allowed. A secret's value never appears in a message, a log or
 `Debug` output.
 
 ### What it holds
@@ -1394,7 +1394,7 @@ what the others cannot open. A gateway whose key differs from the others' is fou
 Registry, reports a `gateway-relay-key` degradation, keeps running and relays nothing.
 
 The `unex` record's tables bound and pace the gateway; those [named above](#what-stays-restart-only) apply at restart, the rest at the next poll. They follow the
-[Limits](#limits) rules: a count or size is a whole number and `null` or `"none"` takes the
+[Limits](#limits-the-registry-record) rules: a count or size is a whole number and `null` or `"none"` takes the
 bound away, seconds may be fractional, a value looser than its default is reported at start,
 and only a zero where nothing could pass is refused.
 
@@ -1650,7 +1650,7 @@ is, and gives up on a value whose removal fails `remove_attempts` times, which i
 ### Station runtime limits
 
 The `station` record's tables bound and pace one Station's work, and apply live like
-the rest of the record, except the tables named [above](#what-stays-restart-only). They follow the [Limits](#limits) rules: a count or size is a whole
+the rest of the record, except the tables named [above](#what-stays-restart-only). They follow the [Limits](#limits-the-registry-record) rules: a count or size is a whole
 number or `"none"` (no bound); seconds may be fractional; a key left out keeps its default.
 Only what cannot work is refused: a queue, page or run count of 0. Looser values are not
 reported as weakenings.
@@ -2235,7 +2235,7 @@ asks the grants alone, a weakening logged at start and reported at check-in.
 ### Moneypenny's limits
 
 Three tables of the `assistant` record bound and pace Moneypenny. They follow the
-[Limits](#limits) rules: a count or size is a whole number or `"none"` (no bound); seconds may
+[Limits](#limits-the-registry-record) rules: a count or size is a whole number or `"none"` (no bound); seconds may
 be fractional; a key left out keeps its default. Each bound looser than its default (larger,
 or no bound) is a weakening, logged by every Station and
 listed at its check-in with the record's other weakenings:

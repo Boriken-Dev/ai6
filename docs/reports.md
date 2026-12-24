@@ -333,7 +333,7 @@ Markdown**, the document of [As Markdown documents](#as-markdown-documents). Mon
 
 ### Limits
 
-`[registry.limits.reports]` ([Configuration](configuration.md#limits)) holds what one scope may hold of
+`[registry.limits.reports]` ([Configuration](configuration.md#limits-the-registry-record)) holds what one scope may hold of
 knowledge: `knowledge_text_bytes` (256 KiB, a known Report's text; observations keep `text_bytes`, 16 KiB), `scope_entries` (1,024) and `scope_bytes` (8 MiB) standing Reports, `proposals` waiting
 (64), `versions` kept of each (8), `summary_bytes`, `topics`, and for a search `search_results` (50),
 `query_bytes` (4 KiB) and `index_bytes`. Hidden Reports count toward a scope's limits, so a full scope
