@@ -609,27 +609,23 @@ async fn run(cli: Cli) -> Result<(), String> {
     // The roots are a local file the operator writes, never a Registry record, so a Station that
     // writes the Registry cannot widen what the gateway seals a value to.
     let mut sealing_facts = ai6::directorates::m::policies::SealingFacts::default();
-    match std::env::var_os("AI6_EXPORTS_SECRET_TRUST") {
-        Some(path) => {
-            let trust = secret_trust(&path)?
-                .into_builder()
-                .policy(gateway_policy.handle())
-                .build();
-            sealing_facts = ai6::directorates::m::policies::SealingFacts::of_trust(&trust);
-            gateway = gateway.secret_trust(trust);
-            for warning in gateway.secret_prompt_warnings() {
-                log("universal-exports", warning);
-            }
+    if let Some(path) = std::env::var_os("AI6_EXPORTS_SECRET_TRUST") {
+        let trust = secret_trust(&path)?
+            .into_builder()
+            .policy(gateway_policy.handle())
+            .build();
+        sealing_facts = ai6::directorates::m::policies::SealingFacts::of_trust(&trust);
+        gateway = gateway.secret_trust(trust);
+        for warning in gateway.secret_prompt_warnings() {
+            log("universal-exports", warning);
         }
-        None => eprintln!(
-            "universal-exports: secret requests are refused: set AI6_EXPORTS_SECRET_TRUST to a \
-             trust file (`ai6 secret-trust pin`) naming the root that certifies M and the Stations"
-        ),
     }
-    if std::env::var_os("AI6_EXPORTS_SECRET_REQUESTER").is_none() {
-        eprintln!(
-            "universal-exports: secret requests are left unsigned: set AI6_EXPORTS_SECRET_REQUESTER \n             to a certified key, or a Station that pins a root refuses them"
-        );
+    for line in unset_secret_lines(
+        first_start,
+        std::env::var_os("AI6_EXPORTS_SECRET_TRUST").is_some(),
+        std::env::var_os("AI6_EXPORTS_SECRET_REQUESTER").is_some(),
+    ) {
+        eprintln!("universal-exports: {line}");
     }
     // Whether the shared Station token is still accepted, and how many proofs it remembers. The
     // choice is a local setting, never a Registry record, so a Station that writes the Registry
@@ -942,6 +938,37 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
     }
     .map_err(|error| format!("gateway listener failed: {error}"))
+}
+
+/// What the start says of the two settings that let a person be asked for a secret, when they are
+/// not set. A first start, which sets neither, says it once and plainly, with what to do when
+/// secrets are wanted; any other start, which chose its settings, is told each one it left out.
+fn unset_secret_lines(first_start: bool, trust_set: bool, requester_set: bool) -> Vec<String> {
+    if first_start && !trust_set && !requester_set {
+        return vec![
+            "secrets are not set up on this first start, so a request for a secret value is \
+             refused. Nothing is wrong: to be asked for secrets, set AI6_EXPORTS_SECRET_TRUST to a \
+             trust file (`ai6 secret-trust pin`) and AI6_EXPORTS_SECRET_REQUESTER to a certified \
+             key"
+            .to_owned(),
+        ];
+    }
+    let mut lines = Vec::new();
+    if !trust_set {
+        lines.push(
+            "secret requests are refused: set AI6_EXPORTS_SECRET_TRUST to a trust file \
+             (`ai6 secret-trust pin`) naming the root that certifies M and the Stations"
+                .to_owned(),
+        );
+    }
+    if !requester_set {
+        lines.push(
+            "secret requests are left unsigned: set AI6_EXPORTS_SECRET_REQUESTER to a certified \
+             key, or a Station that pins a root refuses them"
+                .to_owned(),
+        );
+    }
+    lines
 }
 
 /// Whether this start is one `ai6ctl login --first-start` may sign in to: on loopback, with none of
@@ -2414,6 +2441,33 @@ mod tests {
     use super::*;
     use clap::CommandFactory;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn a_first_start_says_once_that_secrets_are_not_set_up_and_a_chosen_setup_is_told_each_gap() {
+        let first = unset_secret_lines(true, false, false);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(first[0].contains("secrets are not set up on this first start"));
+        assert!(first[0].contains("AI6_EXPORTS_SECRET_TRUST"));
+        assert!(first[0].contains("AI6_EXPORTS_SECRET_REQUESTER"));
+
+        // A deployment that chose its settings is told each one it left out, as before.
+        let configured = unset_secret_lines(false, false, false);
+        assert_eq!(configured.len(), 2, "{configured:?}");
+        assert!(
+            configured[0].starts_with("secret requests are refused: set AI6_EXPORTS_SECRET_TRUST")
+        );
+        assert!(
+            configured[1]
+                .starts_with("secret requests are left unsigned: set AI6_EXPORTS_SECRET_REQUESTER")
+        );
+        // A first start that set one of them chose a setup too.
+        assert_eq!(unset_secret_lines(true, true, false).len(), 1);
+        assert!(
+            unset_secret_lines(true, true, false)[0]
+                .starts_with("secret requests are left unsigned")
+        );
+        assert!(unset_secret_lines(false, true, true).is_empty());
+    }
 
     #[test]
     fn only_a_first_start_on_loopback_with_no_key_named_gives_the_first_start_sign_in() {

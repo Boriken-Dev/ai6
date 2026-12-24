@@ -17,6 +17,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// What a Station says, once, when it has not set sealed secrets up.
+pub(crate) const UNSET_WORDS: &str = "sealed secrets are not set up on this Station: it pins no root certificate, \
+     so a secret request is refused, and it holds no certificate of its own. Nothing is wrong; to use \
+     them, pin the root that certifies M and the Stations (`ai6 secret-trust pin`) and certify this \
+     Station (`ai6 secret-trust certify-station`)";
+
 use super::signing::{PREVIOUS_CERTIFICATE_FILE, StationCredential, sign_answer};
 use super::{
     PromptKey, Recipient, SealingPublicKey, SigningKey, StationCertificate, Trust, Vault,
@@ -353,11 +359,29 @@ impl Vault {
     ) -> crate::directorates::m::policies::facts::SealingFacts {
         let station_not_certified =
             !self.trust.accepts_uncertified_stations() && self.own_certificate(now).is_err();
-        crate::directorates::m::policies::facts::SealingFacts::of_trust_and_status(
+        let mut facts = crate::directorates::m::policies::facts::SealingFacts::of_trust_and_status(
             &self.trust,
             station_not_certified,
             self.m_signer_in_registry,
-        )
+        );
+        // A Station that pins no root has not set sealing up: there is no root to certify it by,
+        // so what it lacks is not a finding against a setup. [`Vault::unset_words`] says it once.
+        if self.sealing_is_unset() {
+            facts.pins_no_root = false;
+            facts.station_not_certified = false;
+        }
+        facts
+    }
+
+    /// Whether this Station has not set sealed secrets up: it pins no root and takes nothing
+    /// unsigned, which is how a Station starts with no configuration.
+    pub(crate) fn sealing_is_unset(&self) -> bool {
+        !self.trust.can_verify()
+    }
+
+    /// What to say, once, when [`Vault::sealing_is_unset`]: what it means and what to do.
+    pub(crate) fn unset_words(&self) -> Option<&'static str> {
+        self.sealing_is_unset().then_some(UNSET_WORDS)
     }
 
     /// What the sealing key `recipient` may be sealed to, as [`certified_key_of`] says; a Station

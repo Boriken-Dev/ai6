@@ -1262,6 +1262,16 @@ where
         dropped: initial_dropped,
     } = {
         let catalog = config.station.credentials.catalog();
+        if let Some(words) = config
+            .station
+            .credentials
+            .accounts
+            .logins
+            .vault()
+            .and_then(|vault| vault.unset_words())
+        {
+            tracing::info!("ai6: {words}");
+        }
         let sealing = config
             .station
             .credentials

@@ -229,6 +229,10 @@ impl Source for LazySource {
 struct NoRegistry;
 
 impl Source for NoRegistry {
+    fn holds_registry(&self) -> bool {
+        false
+    }
+
     fn snapshot(&self, _now: f64, _floors: &BTreeMap<String, f64>) -> io::Result<Snapshot> {
         Err(io::Error::other("no Registry is configured for the node"))
     }
@@ -323,6 +327,13 @@ pub fn trust_for(config: &RunConfig) -> Result<Arc<Trust>, NodeError> {
             .cache_life(Some(config.limits.cache_life.0.as_secs_f64()))
             .strangers_kept(config.limits.strangers_kept as usize),
     );
+    if !trust.holds_registry() {
+        tracing::info!(
+            "this node has no Registry to read grants from, so it answers by the grants made on \
+             this host alone (`ai6 theater grant`). Nothing is wrong; name the Station and give it \
+             a Registry to share grants"
+        );
+    }
     if let Err(error) = trust.refresh() {
         tracing::warn!(%error, "the node starts without the Registry's grants");
     }

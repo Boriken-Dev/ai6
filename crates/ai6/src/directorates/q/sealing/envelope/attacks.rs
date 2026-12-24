@@ -845,6 +845,41 @@ fn a_station_picks_its_certificate_up_and_reports_when_it_has_none() {
     assert!(!vault.sealing_facts(NOW).station_not_certified);
 }
 
+/// A Station that pins no root has not set sealed secrets up: it is told so once, in words, and is
+/// not also judged for lacking a certificate that nothing could vouch for. One that pins a root is
+/// judged as before.
+#[test]
+fn a_station_with_no_root_has_not_set_sealing_up_and_is_not_judged_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let registry = registry(dir.path());
+    let key = Arc::new(SealingKey::generate());
+    let answers = Arc::new(SigningKey::generate());
+    let unset = Vault::builder(registry.clone(), "u", key.clone())
+        .trust(Trust::strict(Vec::new()))
+        .identity(StationIdentity::new(answers.clone(), None))
+        .clock(|| NOW)
+        .build();
+    let facts = unset.sealing_facts(NOW);
+    assert!(
+        !facts.pins_no_root && !facts.station_not_certified,
+        "{facts:?}"
+    );
+    let words = unset.unset_words().expect("it says so");
+    assert!(
+        words.contains("not set up") && words.contains("secret-trust pin"),
+        "{words}"
+    );
+
+    let authority = Authority::new();
+    let set = Vault::builder(registry, "s", key)
+        .trust(authority.trust())
+        .identity(StationIdentity::new(answers, None))
+        .clock(|| NOW)
+        .build();
+    assert!(set.sealing_facts(NOW).station_not_certified);
+    assert_eq!(set.unset_words(), None);
+}
+
 #[test]
 fn rotation_keeps_peer_trust_until_signed_retirement() {
     use crate::directorates::q::sealing::{Revocation, StationCredential, publish_revocation};

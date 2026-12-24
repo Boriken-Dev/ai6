@@ -183,6 +183,32 @@ impl Source for Flaky {
     }
 }
 
+/// A node with no Registry behind it, as one with no Station name starts.
+struct Nothing;
+
+impl Source for Nothing {
+    fn snapshot(&self, _now: f64, _floors: &BTreeMap<String, f64>) -> io::Result<Snapshot> {
+        Err(io::Error::other("no Registry is configured for the node"))
+    }
+
+    fn audit_local_grant(&self, _station: &str, _notice: &LocalGrantNotice) -> io::Result<()> {
+        Err(io::Error::other("no Registry is configured for the node"))
+    }
+
+    fn holds_registry(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_node_with_no_registry_reads_again_without_an_error_for_the_log_to_repeat() {
+    let state = tempfile::tempdir().unwrap();
+    let trust = Trust::new(TrustConfig::new(state.path(), "", Arc::new(Nothing)));
+    assert!(!trust.holds_registry());
+    trust.refresh().expect("nothing to read is not a failure");
+    assert!(trust.current().is_none());
+}
+
 fn grant_to(id: &str, subject: NodeSubject) -> NodeGrant {
     NodeGrant::new(
         id,

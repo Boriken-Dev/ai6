@@ -130,6 +130,13 @@ pub trait Source: Send + Sync {
     /// The Registry cannot be read.
     fn snapshot(&self, now: f64, floors: &BTreeMap<String, f64>) -> io::Result<Snapshot>;
 
+    /// Whether a Registry stands behind this source. A node that has none answers by the grants
+    /// made on its host alone, which is how it starts with no configuration: nothing is wrong, and
+    /// reading it again says nothing new.
+    fn holds_registry(&self) -> bool {
+        true
+    }
+
     /// Keeps this node's signed record current.
     ///
     /// # Errors
@@ -819,8 +826,10 @@ impl Trust {
             raise(&mut floors, &snapshot.floors);
         }
         // A node that never ran here has kept no floors: that is the first start, and what it does
-        // then is its design, not a fault. A floors file that is there and gives none is.
-        if floors.is_empty() && floors_file.exists() {
+        // then is its design, not a fault; so is a node with no Registry to hold floors for. A
+        // snapshot or a floors file that is there and gives none is.
+        let ran_here = kept.is_some() || (floors_file.exists() && source.holds_registry());
+        if floors.is_empty() && ran_here {
             tracing::warn!(
                 "this node holds no replay floors: it takes its first read of the Registry as the \
                  baseline, believes only documents not older than that read shows, and cannot tell \
@@ -902,6 +911,12 @@ impl Trust {
         }
     }
 
+    /// Whether a Registry stands behind this node; see [`Source::holds_registry`].
+    #[must_use]
+    pub fn holds_registry(&self) -> bool {
+        self.source.holds_registry()
+    }
+
     /// Reads the Registry again. On success the node's record is current, grants made on the host
     /// are told to the Registry and the snapshot replaces the last one; on failure the last one
     /// stays and answers, for as long as `cache_life` lets it.
@@ -910,6 +925,9 @@ impl Trust {
     ///
     /// The Registry cannot be read.
     pub fn refresh(&self) -> io::Result<()> {
+        if !self.source.holds_registry() {
+            return Ok(());
+        }
         let now = (self.clock)();
         match self.publication(self.source.publish()) {
             Publication::Said(error) => {

@@ -34,6 +34,7 @@ pub(super) fn runtime_notices(state: &DaemonState) -> Vec<SettingsNotice> {
         let now = super::unix_now();
         if let Err(why) = vault.own_certificate(now)
             && !vault.trust().accepts_uncertified_stations()
+            && !vault.sealing_is_unset()
         {
             notices.push(
                 SettingsNotice::fallback(NoticeKind::Unavailable, "station certificate").detail(
