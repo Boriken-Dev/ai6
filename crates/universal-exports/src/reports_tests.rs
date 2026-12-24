@@ -40,7 +40,7 @@ const ROLES: &str = r#"
 struct Fixture {
     served: Served,
     source: Arc<SqlProvider>,
-    _config: tempfile::TempDir,
+    _config: crate::controls::tests::CaseDir,
 }
 
 async fn fixture() -> Fixture {
@@ -48,7 +48,7 @@ async fn fixture() -> Fixture {
 }
 
 async fn fixture_with(roles: &str) -> Fixture {
-    let config = tempfile::tempdir().unwrap();
+    let config = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", config.path().join("config.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     for operation in ["G", "L"] {

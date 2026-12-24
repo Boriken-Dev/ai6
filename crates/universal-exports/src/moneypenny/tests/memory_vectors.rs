@@ -425,7 +425,7 @@ fn run_tool_case(file: &Value, case: &Value) -> Vec<String> {
     let state = &case["state"];
     let who = &state["caller"];
     let (limits, source_bytes) = registry_limits(&host["limits"]);
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::controls::tests::CaseDir::new();
     // Seeded under the default limits: a case may lower one below what its own memories hold.
     let registry = FileRegistry::open(dir.path());
 

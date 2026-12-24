@@ -74,7 +74,7 @@ fn local(served: &Served, url: &str) -> String {
 
 #[tokio::test]
 async fn pages_a_public_link_needs_no_sign_in_serves_no_feed_and_stops_when_turned_off() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     let put_pages = |pages: Value| {

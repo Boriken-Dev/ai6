@@ -307,7 +307,7 @@ mod tests {
 
     #[test]
     fn a_flush_returns_once_every_queued_entry_is_kept() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let registry = Arc::new(ai6::FileRegistry::open(directory.path()));
         let sink = start(registry.clone(), &AssistantGatewayLimits::default());
         for index in 0..200 {

@@ -75,7 +75,7 @@ async fn the_real_relay_binds_is_confirmed_speaks_acp_and_dials_again_with_its_k
     let agent = built("ai6-agent-acp", "ai6-acp-fake-agent", &[]);
     let served = served(AssistantConfig::default()).await;
     let (code, gateway) = new_code(&served, &served.operator).await;
-    let keys = tempfile::tempdir().unwrap();
+    let keys = crate::controls::tests::CaseDir::new();
     let code_file = keys.path().join("code");
     std::fs::write(&code_file, format!("{code}\n")).unwrap();
     let url = format!(

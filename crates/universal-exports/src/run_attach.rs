@@ -733,8 +733,8 @@ mod tests {
         }
     }
 
-    fn test_shared(backlog: ai6::Limit) -> (tempfile::TempDir, Arc<shared::Shared>) {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_shared(backlog: ai6::Limit) -> (crate::controls::tests::CaseDir, Arc<shared::Shared>) {
+        let dir = crate::controls::tests::CaseDir::new();
         let registry: Arc<dyn ai6::RegistryBackend> = Arc::new(ai6::FileRegistry::open(dir.path()));
         let mut unex = ai6::UnexLimits::default();
         unex.attach.backlog = backlog;

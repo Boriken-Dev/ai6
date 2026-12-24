@@ -54,7 +54,7 @@ const ROLES: &str = r#"
 struct Fixture {
     served: Served,
     source: Arc<SqlProvider>,
-    _config: tempfile::TempDir,
+    _config: crate::controls::tests::CaseDir,
 }
 
 /// A gateway whose roster keeps M and every Station with a charge, so no gap is an item.
@@ -64,7 +64,7 @@ async fn fixture() -> Fixture {
 
 /// As [`fixture`], with the charges M and every Station must have only when `covered`.
 async fn fixture_with(covered: bool) -> Fixture {
-    let config = tempfile::tempdir().unwrap();
+    let config = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", config.path().join("config.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     if covered {

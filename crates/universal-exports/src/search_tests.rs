@@ -287,7 +287,7 @@ async fn a_search_refuses_what_is_malformed_or_over_its_settings() {
 
 #[tokio::test]
 async fn a_compartment_covering_one_mission_shows_it_and_the_crossing_is_audited() {
-    let config = tempfile::tempdir().unwrap();
+    let config = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", config.path().join("config.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     for operation in ["G", "L"] {

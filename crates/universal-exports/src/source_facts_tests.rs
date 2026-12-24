@@ -41,7 +41,7 @@ fn check_in(registry: &dyn RegistryBackend, station: &str, operations: &[&str], 
 
 #[tokio::test]
 async fn green_ink_sources_name_the_page_a_station_published() {
-    let config = tempfile::tempdir().unwrap();
+    let config = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", config.path().join("config.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     source
@@ -92,7 +92,7 @@ async fn green_ink_sources_name_the_page_a_station_published() {
 
 #[test]
 fn facts_from_a_station_that_does_not_serve_the_operation_are_ignored() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(directory.path()));
     check_in(
         registry.as_ref(),
@@ -117,7 +117,7 @@ fn facts_from_a_station_that_does_not_serve_the_operation_are_ignored() {
 
 #[test]
 fn the_newest_check_in_of_a_serving_station_wins_and_an_older_gateway_input_says_nothing() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(directory.path()));
     let none = ai6::ChosenSettings::new();
     check_in(

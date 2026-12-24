@@ -123,7 +123,7 @@ async fn a_station_s_run_reaches_the_gateway_on_the_link_with_http_publishing_re
     let profile = profile_directory();
 
     // The gateway, with its link key, served behind a layer that refuses HTTP publication.
-    let keys = tempfile::tempdir().unwrap();
+    let keys = crate::controls::tests::CaseDir::new();
     let key = keys.path().join("link-key");
     let kept: Arc<Mutex<Option<Gateway>>> = Arc::default();
     let keep = Arc::clone(&kept);
@@ -165,7 +165,7 @@ async fn a_station_s_run_reaches_the_gateway_on_the_link_with_http_publishing_re
 
     // A Station publishing to it, with one Agent on the acp handler's fake agent and one local
     // Operation.
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::controls::tests::CaseDir::new();
     let repo = work.path().join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q", "-b", "main"]);

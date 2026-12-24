@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn key_files_open_to_others_are_made_private_once_and_named() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::controls::tests::CaseDir::new();
         let files = files(root.path());
         std::fs::create_dir_all(root.path().join("pages")).unwrap();
         let all = files.paths();
@@ -100,13 +100,13 @@ mod tests {
 
     #[test]
     fn files_that_are_missing_are_left_alone() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::controls::tests::CaseDir::new();
         assert_eq!(files(root.path()).keep_private(), Kept::default());
     }
 
     #[test]
     fn a_key_that_cannot_be_made_private_is_a_weakening_and_the_rest_still_are() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::controls::tests::CaseDir::new();
         let files = files(root.path());
         std::fs::create_dir_all(root.path().join("pages")).unwrap();
         let elsewhere = root.path().join("elsewhere");
@@ -143,7 +143,7 @@ mod windows_tests {
 
     #[test]
     fn a_key_file_with_its_directorys_access_is_made_owner_only_once() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::controls::tests::CaseDir::new();
         let key = root.path().join("link-key");
         let files = KeyFiles::new().file(&key);
         // A file made the usual way takes its directory's access list.

@@ -51,8 +51,8 @@ fn visible(dir: &std::path::Path) -> usize {
         .count()
 }
 
-fn store() -> (tempfile::TempDir, PageStore) {
-    let dir = tempfile::tempdir().unwrap();
+fn store() -> (crate::controls::tests::CaseDir, PageStore) {
+    let dir = crate::controls::tests::CaseDir::new();
     let store = PageStore::open(dir.path().join("pages")).unwrap();
     (dir, store)
 }
@@ -795,7 +795,7 @@ fn the_digest_of_a_page_is_of_its_four_parts_as_a_json_list() {
 
 #[test]
 fn the_page_key_is_written_for_its_owner_alone_and_read_back() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let path = directory.path().join(KEY_FILE);
     let made = read_or_make_key(&path).unwrap();
     assert_eq!(made.len(), 32);
@@ -808,7 +808,7 @@ fn the_page_key_is_written_for_its_owner_alone_and_read_back() {
 
 #[test]
 fn a_page_cookie_is_marked_as_earlier_gateways_marked_it() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let key = PagesKey::from_bytes(&[7; 32]).unwrap();
     let store = PageStore::open_keyed(directory.path().join("pages"), Some(key)).unwrap();
     assert_eq!(
@@ -819,7 +819,7 @@ fn a_page_cookie_is_marked_as_earlier_gateways_marked_it() {
 
 #[test]
 fn a_key_the_caller_holds_signs_in_place_of_a_key_file_and_makes_none() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let pages = directory.path().join("pages");
     let held = PagesKey::generate();
     let store = PageStore::open_keyed(pages.clone(), Some(held.clone())).unwrap();

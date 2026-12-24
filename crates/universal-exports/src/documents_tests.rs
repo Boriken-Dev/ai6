@@ -42,7 +42,7 @@ const ROLES: &str = r#"
 struct Fixture {
     served: Served,
     source: Arc<SqlProvider>,
-    _config: tempfile::TempDir,
+    _config: crate::controls::tests::CaseDir,
 }
 
 /// What a GitHub or Jira Source provider says of an instance, for a gateway that loads none.
@@ -67,7 +67,7 @@ fn source_pages_stand_in(provider: &str, settings: &ai6::ChosenSettings) -> ai6:
 
 /// Operation G has a GitHub Enterprise and a Jira Source; L has none. Each has a Mission.
 async fn fixture() -> Fixture {
-    let config = tempfile::tempdir().unwrap();
+    let config = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", config.path().join("config.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     source
@@ -589,7 +589,7 @@ async fn a_mission_reference_lists_its_linked_issues_and_its_operations_boards()
 #[tokio::test]
 async fn a_text_past_the_documents_limits_is_cut_and_its_references_stay_text() {
     let fixture = {
-        let config = tempfile::tempdir().unwrap();
+        let config = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", config.path().join("config.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         source

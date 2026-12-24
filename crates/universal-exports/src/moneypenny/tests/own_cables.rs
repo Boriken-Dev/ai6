@@ -15,8 +15,8 @@ use crate::moneypenny::AssistantConfig;
 const CABLE_TOOLS: [&str; 3] = ["cable_discover", "cable_read", "propose_cable"];
 
 /// Operation G with Agents 007 and 008.
-fn roster() -> (tempfile::TempDir, Arc<dyn ConfigProvider>) {
-    let directory = tempfile::tempdir().unwrap();
+fn roster() -> (crate::controls::tests::CaseDir, Arc<dyn ConfigProvider>) {
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     source
@@ -74,7 +74,7 @@ async fn own_agent() -> (
     super::links::Relay,
     super::Socket,
     String,
-    tempfile::TempDir,
+    crate::controls::tests::CaseDir,
 ) {
     let (directory, source) = roster();
     let (served, relay, link_id) =

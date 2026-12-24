@@ -144,7 +144,7 @@ impl Drop for OwnSchema {
 /// What keeps a pair's Registry alive and drops it afterwards.
 #[allow(dead_code)]
 enum Keep {
-    Directory(tempfile::TempDir, crate::controls::tests::SeenGone),
+    Directory(crate::controls::tests::CaseDir),
     Schema(OwnSchema),
 }
 
@@ -154,7 +154,7 @@ pub(crate) struct Node {
     pub(crate) gateway: Gateway,
     server: tokio::task::JoinHandle<()>,
     /// The directory its roster is read from, which goes with it.
-    _roster: Option<tempfile::TempDir>,
+    _roster: Option<crate::controls::tests::CaseDir>,
 }
 
 impl Node {
@@ -216,7 +216,7 @@ async fn node(
     )
     .unwrap();
     // The roster the MCP servers are configured in, which a case keeps to its end.
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     std::fs::write(
         directory.path().join("loadouts.toml"),
         "[mcp.files]\ncommand = [\"mcp-files\"]\n",
@@ -291,25 +291,19 @@ pub(crate) async fn pair(backing: Backing, limits: UnexLimits) -> Option<Pair> {
 pub(crate) async fn pair_keyed(backing: Backing, limits: UnexLimits, key_b: u8) -> Option<Pair> {
     let (open, keep): (Box<dyn Fn() -> Arc<dyn RegistryBackend>>, Keep) = match backing {
         Backing::File => {
-            let directory = tempfile::tempdir().unwrap();
+            let directory = crate::controls::tests::CaseDir::new();
             let path = directory.path().to_path_buf();
             (
                 Box::new(move || Arc::new(ai6::FileRegistry::open(&path))),
-                {
-                    let gone = crate::controls::tests::SeenGone::after(&directory);
-                    Keep::Directory(directory, gone)
-                },
+                Keep::Directory(directory),
             )
         }
         Backing::Sqlite => {
-            let directory = tempfile::tempdir().unwrap();
+            let directory = crate::controls::tests::CaseDir::new();
             let location = format!("sqlite:{}", directory.path().join("registry.db").display());
             (
                 Box::new(move || Arc::new(ai6::SqlRegistry::open(&location).unwrap())),
-                {
-                    let gone = crate::controls::tests::SeenGone::after(&directory);
-                    Keep::Directory(directory, gone)
-                },
+                Keep::Directory(directory),
             )
         }
         Backing::Postgres => {
@@ -6607,7 +6601,7 @@ async fn ha_attach_a_gateway_alone_keeps_its_person_when_its_watch_is_not_renewe
     let mut limits = test_limits();
     limits.relay.watch_ttl = ai6::Seconds(Duration::from_millis(250));
     limits.relay.poll = ai6::Seconds(Duration::from_secs(60));
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(ai6::FileRegistry::open(directory.path()));
     let alone = node(registry.clone(), &limits, key()).await;
     let operator = issue_access_token_record(

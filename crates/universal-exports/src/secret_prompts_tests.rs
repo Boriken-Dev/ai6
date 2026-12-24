@@ -746,7 +746,7 @@ struct Fleet {
     token: String,
     gateway: String,
     servers: Vec<tokio::task::JoinHandle<()>>,
-    _directory: Option<tempfile::TempDir>,
+    _directory: Option<crate::controls::tests::CaseDir>,
     /// What the Registry lives in, kept until the test ends (a PostgreSQL schema).
     _keep: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
@@ -841,7 +841,7 @@ async fn fleet(
     kind: &'static str,
     open: impl Fn() -> Arc<dyn ai6::RegistryBackend>,
     unex: Option<ai6::UnexLimits>,
-    directory: Option<tempfile::TempDir>,
+    directory: Option<crate::controls::tests::CaseDir>,
 ) -> Fleet {
     let root = SigningKey::generate();
     let key = Arc::new(SigningKey::generate());
@@ -934,7 +934,7 @@ async fn fleet(
 /// nonce records are removed afterwards).
 async fn fleets(unex: Option<ai6::UnexLimits>) -> Vec<Fleet> {
     let mut all = Vec::new();
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let path = directory.path().to_path_buf();
     all.push(
         fleet(
@@ -945,7 +945,7 @@ async fn fleets(unex: Option<ai6::UnexLimits>) -> Vec<Fleet> {
         )
         .await,
     );
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("registry.db").display());
     all.push(
         fleet(
@@ -1182,7 +1182,7 @@ async fn a_person_whose_id_holds_a_slash_is_not_counted_against_the_person_befor
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_nonce_record_nobody_can_read_blocks_no_other_persons_get() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let path = directory.path().to_path_buf();
     let fleet = fleet(
         "file",

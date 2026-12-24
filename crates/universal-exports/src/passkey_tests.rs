@@ -112,11 +112,11 @@ async fn ceremony_across_two_gateways(registry: Arc<dyn RegistryBackend>) {
 /// Two gateways on one file Registry, and two on one SQLite Registry.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_passkey_ceremony_begun_on_one_gateway_finishes_on_another() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     ceremony_across_two_gateways(Arc::new(FileRegistry::open(root.path()))).await;
     #[cfg(feature = "cli")]
     {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::controls::tests::CaseDir::new();
         let path = format!("sqlite:{}", root.path().join("registry.db").display());
         ceremony_across_two_gateways(Arc::new(ai6::SqlRegistry::open(&path).unwrap())).await;
     }
@@ -124,8 +124,9 @@ async fn a_passkey_ceremony_begun_on_one_gateway_finishes_on_another() {
 
 #[test]
 fn the_settings_name_words_the_provider_knows() {
-    let registry: Arc<dyn RegistryBackend> =
-        Arc::new(FileRegistry::open(tempfile::tempdir().unwrap().path()));
+    let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(
+        crate::controls::tests::CaseDir::new().path(),
+    ));
     let mut refused = settings();
     refused.user_verification = Some("sometimes".to_owned());
     let error =

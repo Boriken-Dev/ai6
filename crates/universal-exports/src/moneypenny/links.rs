@@ -1750,7 +1750,7 @@ mod addresses {
 
     #[test]
     fn the_places_of_one_48_are_shared_by_every_address_in_it() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let links = Arc::new(Links::open(&directory.path().join("identity")).unwrap());
         let one = Limit::at(1);
         let all = Limit::at(100);
@@ -1787,7 +1787,7 @@ mod key_file {
 
     #[test]
     fn the_link_key_is_written_for_its_owner_alone_and_opens_again() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let path = directory.path().join("nested").join("identity");
         let made = Links::open(&path).unwrap();
         assert!(
@@ -1829,7 +1829,7 @@ mod limits_tests {
 
     #[test]
     fn an_attachment_queues_as_many_messages_as_the_setting_says() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let links = Links::open(&directory.path().join("identity")).unwrap();
         let mut settings = AssistantOwnAgentLimits::default();
         settings.stream_queue = ai6::Limit::at(2);

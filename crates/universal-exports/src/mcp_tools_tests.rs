@@ -33,7 +33,7 @@ const ROLES: &str = r#"
 "#;
 
 async fn served() -> Served {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     std::fs::write(
         directory.path().join("loadouts.toml"),
         "[mcp.files]\ncommand = [\"mcp-files\"]\n",

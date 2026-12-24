@@ -1238,7 +1238,7 @@ mod tests {
     #[tokio::test]
     async fn an_approval_lasts_as_long_as_the_operation_says_when_the_signer_does_not() {
         use ai6::{ConfigProvider as _, ConfigRecord, ConfigScope, SqlProvider};
-        let config = tempfile::tempdir().unwrap();
+        let config = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", config.path().join("config.db").display());
         let source = std::sync::Arc::new(SqlProvider::open(&location).unwrap());
         source

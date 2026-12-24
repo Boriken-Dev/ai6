@@ -479,7 +479,7 @@ async fn an_exec_grant_is_judged_by_the_chosen_profile() {
 
     // A profile a person chose that refuses it: nothing is made, nothing is audited as made,
     // and a grant that stays inside the profile is.
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     std::fs::write(
         directory.path().join("policies.toml"),
         "use = \"no-exec\"\n[policy.no-exec]\nfrom = \"default\"\n\
@@ -570,8 +570,8 @@ const THEATER_ROLES: &str = r#"
 "#;
 
 #[cfg(feature = "cli")]
-async fn served_with_theaters() -> (Served, tempfile::TempDir) {
-    let directory = tempfile::tempdir().unwrap();
+async fn served_with_theaters() -> (Served, crate::controls::tests::CaseDir) {
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source: std::sync::Arc<dyn ai6::ConfigProvider> =
         std::sync::Arc::new(ai6::SqlProvider::open(&location).unwrap());

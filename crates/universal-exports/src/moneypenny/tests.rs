@@ -64,7 +64,7 @@ const STATION_TOKEN: &str = "m-token-that-is-long-enough-for-testing";
 
 #[tokio::test]
 async fn disabled_assistant_polls_still_wait_before_returning_no_content() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://localhost",
@@ -292,8 +292,7 @@ struct Served {
     denied: Arc<std::sync::Mutex<Vec<String>>>,
     /// What the gateway was built with, to build it again on the same state.
     setup: Setup,
-    _directory: tempfile::TempDir,
-    _gone: crate::controls::tests::SeenGone,
+    _directory: crate::controls::tests::CaseDir,
 }
 
 /// The settings a test gateway is built from.
@@ -530,7 +529,7 @@ async fn served_full(
 
 /// A gateway of `setup` over the Registry and roster [`served`] describes.
 async fn served_setup(setup: Setup) -> Served {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let pages_dir = directory.path().join("pages");
     let denied = Arc::new(std::sync::Mutex::new(Vec::new()));
     let registry = FileRegistry::open(directory.path());
@@ -622,7 +621,6 @@ async fn served_setup(setup: Setup) -> Served {
         gateway,
         denied,
         setup,
-        _gone: crate::controls::tests::SeenGone::after(&directory),
         _directory: directory,
     }
 }
@@ -1722,7 +1720,7 @@ async fn a_charge_wake_is_proposed_for_those_who_control_the_charge_and_opens_it
 async fn a_confirmed_roster_edit_goes_through_the_roster_with_its_checks_and_audit() {
     use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     source
@@ -5745,7 +5743,7 @@ async fn pages_the_default_page_quota_is_fifty() {
 #[tokio::test]
 async fn pages_a_quota_raised_in_the_assistant_record_applies_to_the_next_publish() {
     use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     let put = |pages: Value| {
@@ -6695,7 +6693,7 @@ struct Browser {
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
     next: u64,
-    _profile: tempfile::TempDir,
+    _profile: crate::controls::tests::CaseDir,
 }
 
 impl Drop for Browser {
@@ -6709,7 +6707,7 @@ impl Browser {
     /// Starts `binary` headless on a new profile and connects to it.
     async fn start(binary: &str) -> Self {
         use std::io::BufRead;
-        let profile = tempfile::tempdir().unwrap();
+        let profile = crate::controls::tests::CaseDir::new();
         let mut child = std::process::Command::new(binary)
             .args([
                 "--headless=new",

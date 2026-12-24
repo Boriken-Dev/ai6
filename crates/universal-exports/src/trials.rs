@@ -304,7 +304,7 @@ mod tests {
 
     #[test]
     fn trial_audit_records_name_the_key_a_person_signed_in_with() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::controls::tests::CaseDir::new();
         let registry = FileRegistry::open(root.path());
         let mut keyed = person("alice");
         ai6::narrow_to_key(&mut keyed, "key-1", &[]);
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn trial_replay_copies_the_brief_and_reports_whether_the_starting_commit_is_known() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::controls::tests::CaseDir::new();
         let registry = FileRegistry::open(root.path());
         let suite: TrialSuite =
             serde_json::from_str(include_str!("../../../examples/trials/suite.json")).unwrap();

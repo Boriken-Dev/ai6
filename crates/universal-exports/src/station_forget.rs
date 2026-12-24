@@ -145,7 +145,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_dark_station_is_forgotten_and_then_its_charge_may_be_removed() {
-        let config = tempfile::tempdir().unwrap();
+        let config = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", config.path().join("config.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let global = ConfigScope::Global;

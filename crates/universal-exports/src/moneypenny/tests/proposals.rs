@@ -29,7 +29,7 @@ fn said(answer: &Value) -> &str {
 async fn an_mcp_tool_listing_starts_the_named_server_on_the_named_station_only_after_confirm() {
     use ai6::ConfigProvider;
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     std::fs::write(
         directory.path().join("loadouts.toml"),
         "[loadout.007]\nmcp = [\"files\"]\n[mcp.files]\ncommand = [\"mcp-files\"]\n",
@@ -179,7 +179,7 @@ async fn an_apply_shows_what_each_record_comes_to_and_what_it_is_outside_the_pol
  {
     use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     source
@@ -500,7 +500,7 @@ fn a_library_approval_preview_names_its_trust_and_rejects_model_supplied_confirm
 async fn one_confirm_approves_the_previewed_library_and_refuses_a_changed_digest_or_revision() {
     use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     let station_id = "library-station";
@@ -768,7 +768,7 @@ async fn a_report_marking_says_what_changes_and_when_it_declassifies() {
 async fn a_compartment_and_a_role_are_shown_as_a_difference_from_what_is_stored() {
     use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     source
@@ -1056,7 +1056,7 @@ async fn fixed_cards_of_a_report_marking_and_assessment() {
 async fn fixed_cards_of_a_new_role_and_a_changed_compartment() {
     use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     source
@@ -1151,7 +1151,7 @@ async fn fixed_cards_of_green_ink_decisions_and_their_digest() {
 async fn an_apply_card_shows_the_exposure_each_operation_comes_to() {
     use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     for (kind, key, definition) in [

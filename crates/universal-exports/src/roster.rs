@@ -3135,7 +3135,7 @@ mod tests {
 
     #[tokio::test]
     async fn fixed_json_provider_settings_in_theater_and_source_records_are_served_as_stored() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         std::fs::write(
             directory.path().join("theaters.toml"),
             "[theater.lab]\naccess = { transport = { provider = \"mock-box\", config = { zeta = \"last\", alpha = 1, big = 9007199254740993, ratio = 1.5, whole = 2.0, on = true, list = [1, \"two\", { k = [] }], nested = { z = 1, a = { y = \"x\" } }, text = \"caf\u{e9}\" } } }\n\
@@ -3245,7 +3245,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_configuration_directory_is_listed_but_takes_no_edits() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         std::fs::write(
             directory.path().join("agents.toml"),
             "[agent.007]\nhandler = \"mock-agent\"\n",
@@ -3284,7 +3284,7 @@ mod tests {
     async fn registering_an_operation_seeds_its_charge_with_a_keeper_that_holds_00_on_it_alone() {
         use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         // A first start has seeded the Agent that keeps M and the Stations.
@@ -3386,7 +3386,7 @@ mod tests {
     async fn applying_an_operation_seeds_its_charge_once_and_a_repeated_apply_seeds_nothing() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         ai6::directorates::m::seeding::seed_first_start(
@@ -3464,7 +3464,7 @@ mod tests {
     async fn a_child_operation_keeps_its_parents_ceiling_and_is_seeded_only_where_that_is_00() {
         use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         ai6::directorates::m::seeding::seed_first_start(
@@ -3540,7 +3540,7 @@ mod tests {
     async fn an_edit_writes_through_the_source_and_a_bad_one_is_refused_and_audited() {
         use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         source
@@ -3699,7 +3699,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_form_of_each_kind_is_served_to_a_person_who_may_read_the_roster() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let source = Arc::new(ai6::FileProvider::new(directory.path()));
         let served = served_with_roster(ROLES, Some(source)).await;
         for kind in [
@@ -3745,7 +3745,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_form_is_refused_without_roster_read() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let source = Arc::new(ai6::FileProvider::new(directory.path()));
         let served = served_with_roster("", Some(source)).await;
         let refused = call(
@@ -3764,7 +3764,7 @@ mod tests {
     async fn a_write_that_names_a_stale_revision_changes_nothing() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(ROLES, Some(source.clone())).await;
@@ -3865,7 +3865,7 @@ mod tests {
     async fn a_record_keyed_schema_is_edited_and_removed_like_any_other() {
         use ai6::SqlProvider;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(ROLES, Some(source)).await;
@@ -3894,7 +3894,7 @@ mod tests {
     async fn the_assistant_record_is_edited_like_any_other_and_tells_what_it_changes() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(ROLES, Some(source.clone())).await;
@@ -4071,10 +4071,16 @@ mod tests {
 
     /// A gateway whose roster holds Operation `G`, Agent `007` and a charge at each of `scopes`;
     /// its Registry knows Stations `hq` and `worker`.
-    async fn charged(scopes: &[&str]) -> (Served, Arc<ai6::SqlProvider>, tempfile::TempDir) {
+    async fn charged(
+        scopes: &[&str],
+    ) -> (
+        Served,
+        Arc<ai6::SqlProvider>,
+        crate::controls::tests::CaseDir,
+    ) {
         use ai6::{ConfigProvider, ConfigRecord};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(ai6::SqlProvider::open(&location).unwrap());
         let global = ai6::ConfigScope::Global;
@@ -4267,7 +4273,7 @@ mod tests {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
         let roles = CONFIG_ROLES.replace("config:charge", "config:unex");
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(&roles, Some(source.clone())).await;
@@ -4347,7 +4353,7 @@ mod tests {
         use ai6::{ConfigProvider, SqlProvider};
 
         let roles = CONFIG_ROLES.replace("config:charge", "config:registry");
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         // A Station reads the same database through a handle of its own.
@@ -4466,7 +4472,7 @@ mod tests {
     async fn a_charge_is_listed_set_and_removed_under_its_own_action_and_audited() {
         use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let global = ai6::ConfigScope::Global;
@@ -4630,7 +4636,7 @@ mod tests {
     async fn the_usage_settings_are_served_with_the_roster_record_and_apply_what_is_set() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let station = SqlProvider::open(&location).unwrap();
@@ -4679,7 +4685,7 @@ mod tests {
     async fn the_model_check_interval_is_served_with_the_roster_record_and_takes_zero() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let station = SqlProvider::open(&location).unwrap();
@@ -4725,7 +4731,7 @@ mod tests {
     }
 
     #[cfg(feature = "cli")]
-    fn sql_source(directory: &tempfile::TempDir) -> (Arc<ai6::SqlProvider>, String) {
+    fn sql_source(directory: &crate::controls::tests::CaseDir) -> (Arc<ai6::SqlProvider>, String) {
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         (
             Arc::new(ai6::SqlProvider::open(&location).unwrap()),
@@ -4738,7 +4744,7 @@ mod tests {
     async fn an_apply_stores_records_of_several_families_together_or_not_at_all() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let roles = format!("{ROLES}{CONFIG_ROLES}");
@@ -4843,7 +4849,7 @@ mod tests {
     async fn an_apply_that_removes_a_pinned_agents_role_answers_a_warning_and_still_applies() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let roles = format!("{ROLES}{CONFIG_ROLES}");
@@ -4943,7 +4949,7 @@ mod tests {
     async fn an_apply_that_drops_sources_is_refused_and_names_them() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let roles = format!("{ROLES}{CONFIG_ROLES}");
@@ -5012,7 +5018,7 @@ mod tests {
     async fn a_stale_revision_stores_nothing() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let roles = format!("{ROLES}{CONFIG_ROLES}");
@@ -5077,7 +5083,7 @@ mod tests {
     async fn a_restored_operation_has_its_sleepers_again() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let roles = format!("{ROLES}{CONFIG_ROLES}");
@@ -5161,7 +5167,7 @@ mod tests {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
         let roles = CONFIG_ROLES.replace("config:charge", "config:unex");
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(&roles, Some(source.clone())).await;
@@ -5207,7 +5213,7 @@ mod tests {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
         let roles = CONFIG_ROLES.replace("config:charge", "config:unex");
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(&roles, Some(source.clone())).await;
@@ -5249,7 +5255,7 @@ mod tests {
     async fn a_credential_in_any_family_is_not_kept_and_a_shown_version_is_not_put_back() {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let served = served_with_roster(&format!("{ROLES}{CONFIG_ROLES}"), Some(source)).await;
@@ -5300,7 +5306,7 @@ mod tests {
     async fn the_store_keeps_only_the_last_versions_it_is_set_to() {
         use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let served = served_with_roster(&format!("{ROLES}{CONFIG_ROLES}"), Some(source)).await;
@@ -5326,7 +5332,7 @@ mod tests {
     async fn a_replace_says_which_standing_missions_lose_their_sleeper() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let roles = format!("{ROLES}{CONFIG_ROLES}");
@@ -5363,7 +5369,7 @@ mod tests {
     #[cfg(feature = "cli")]
     #[tokio::test]
     async fn an_apply_previews_the_exposure_it_leads_to() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, _) = sql_source(&directory);
         let roles = format!("{ROLES}{CONFIG_ROLES}");
         let served = served_with_roster(&roles, Some(source)).await;
@@ -5428,7 +5434,7 @@ mod tests {
     async fn an_apply_of_a_looser_assistant_waits_for_confirmation() {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let served = served_with_roster(ROLES, Some(source)).await;
@@ -5486,7 +5492,7 @@ mod tests {
     async fn a_record_another_names_is_not_removed_and_the_kinds_are_listed_with_what_is_held() {
         use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, location) = sql_source(&directory);
         let station = SqlProvider::open(&location).unwrap();
         let global = ai6::ConfigScope::Global;
@@ -5645,7 +5651,7 @@ mod tests {
      {
         use ai6::{ConfigProvider, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(PROVIDER_ROLES, Some(source.clone())).await;
@@ -5801,7 +5807,7 @@ mod tests {
         use ai6::{ConfigProvider, SqlProvider};
 
         let roles = CONFIG_ROLES.replace("config:charge", "config:station");
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(&roles, Some(source.clone())).await;
@@ -5900,7 +5906,7 @@ mod tests {
             scope = "config:pool"
             role = "pool-managers"
         "#;
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let served = served_with_roster(POOL_ROLES, Some(source.clone())).await;
@@ -5964,10 +5970,10 @@ mod tests {
 
     /// A gateway over a SQLite roster holding `P`, which caps and locks, and a capped `Q`.
     #[cfg(feature = "cli")]
-    async fn capped_roster() -> (Served, tempfile::TempDir) {
+    async fn capped_roster() -> (Served, crate::controls::tests::CaseDir) {
         use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         for (key, definition) in [
@@ -6114,7 +6120,7 @@ mod tests {
     async fn the_effective_view_carries_the_ceilings_that_bind_an_operation_placed_under_it() {
         use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         for (key, definition) in [
@@ -6194,7 +6200,7 @@ mod tests {
     async fn a_write_with_a_refused_finding_is_422_and_stores_nothing() {
         use ai6::ConfigProvider;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, _) = sql_source(&directory);
         let served = served_with_roster(POLICY_ROLES, Some(source.clone())).await;
         let stored = call(
@@ -6277,7 +6283,7 @@ mod tests {
     async fn a_policies_write_is_live_at_the_next_revision() {
         use ai6::ConfigProvider;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, _) = sql_source(&directory);
         let served = served_with_roster(POLICY_ROLES, Some(source.clone())).await;
         let pin = |confirm: &str| {
@@ -6374,7 +6380,7 @@ mod tests {
         use ai6::ConfigProvider;
         use ai6::directorates::m::policies::Install;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, _) = sql_source(&directory);
         let install = Install::read(
             DEFAULT_REFUSING_A_PIN,
@@ -6476,7 +6482,7 @@ mod tests {
         use ai6::ConfigProvider;
         use ai6::directorates::m::policies::SystemFile;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let (source, _) = sql_source(&directory);
         let file = directory.path().join("policies.cfg");
         std::fs::write(

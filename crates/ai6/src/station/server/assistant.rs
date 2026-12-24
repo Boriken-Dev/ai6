@@ -3129,6 +3129,17 @@ struct Root {
     _held: std::fs::File,
 }
 
+#[cfg(test)]
+impl Root {
+    /// Removes the directory with whatever is in it, and its lock file.
+    fn discard(self) {
+        let (path, lock) = (self.path.clone(), self.lock.clone());
+        drop(self);
+        let _ = std::fs::remove_dir_all(path);
+        let _ = std::fs::remove_file(lock);
+    }
+}
+
 /// The lock file of the directory of working directories at `root`: beside it, so it is held
 /// before the directory exists.
 fn root_lock(root: &Path) -> PathBuf {
@@ -4371,9 +4382,7 @@ mod tests {
         fn drop(&mut self) {
             self.desk.close_all();
             if let Some(root) = self.desk.areas.lock().unwrap().take() {
-                let path = root.path.clone();
-                drop(root);
-                let _ = std::fs::remove_dir_all(path);
+                root.discard();
             }
         }
     }
@@ -4875,9 +4884,7 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
         fn drop(&mut self) {
             self.desk.close_all();
             if let Some(root) = self.desk.areas.lock().unwrap().take() {
-                let path = root.path.clone();
-                drop(root);
-                let _ = std::fs::remove_dir_all(path);
+                root.discard();
             }
         }
     }
@@ -7687,9 +7694,7 @@ event_bytes = 7
         remove_area(&area.to_string_lossy(), Duration::from_secs(2), false);
         assert!(!area.exists());
         holder.wait().unwrap();
-        let path = root.path.clone();
-        drop(root);
-        std::fs::remove_dir_all(path).unwrap();
+        root.discard();
     }
 
     /// `[assistant.desk]`'s default `unlocked_stale`.

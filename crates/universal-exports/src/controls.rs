@@ -1834,10 +1834,9 @@ pub(crate) mod tests {
         pub(crate) operator: String,
         pub(crate) viewer: String,
         server: tokio::task::JoinHandle<()>,
-        pub(crate) directory: tempfile::TempDir,
-        _gone: SeenGone,
+        pub(crate) directory: CaseDir,
         /// What else a case's gateway reads, which goes with it.
-        pub(crate) roster: Option<tempfile::TempDir>,
+        pub(crate) roster: Option<CaseDir>,
     }
 
     impl Drop for Served {
@@ -1846,25 +1845,40 @@ pub(crate) mod tests {
         }
     }
 
-    /// Sees that a case's temporary directory is gone, once the field before it, which owns it, is
-    /// dropped: a gateway that still writes at that moment keeps a directory from being empty, and
-    /// what it left stays for good. A file Registry whose directory is gone writes nothing more.
-    pub(crate) struct SeenGone(std::path::PathBuf);
+    /// A case's temporary directory. A gateway may be in the middle of a write as the case ends, which
+    /// keeps a directory from being empty or makes it again, so the removal is repeated until the
+    /// directory has stayed away for a moment; a file Registry whose directory is gone starts no
+    /// further write.
+    pub(crate) struct CaseDir(tempfile::TempDir);
 
-    impl SeenGone {
-        pub(crate) fn after(directory: &tempfile::TempDir) -> Self {
-            Self(directory.path().to_path_buf())
+    impl CaseDir {
+        pub(crate) fn new() -> Self {
+            Self(tempfile::tempdir().unwrap())
         }
     }
 
-    impl Drop for SeenGone {
+    impl std::ops::Deref for CaseDir {
+        type Target = tempfile::TempDir;
+
+        fn deref(&self) -> &tempfile::TempDir {
+            &self.0
+        }
+    }
+
+    impl Drop for CaseDir {
         fn drop(&mut self) {
+            let mut away = 0;
             for _ in 0..200 {
-                let _ = std::fs::remove_dir_all(&self.0);
-                if !self.0.exists() {
-                    return;
+                if self.path().exists() {
+                    away = 0;
+                    let _ = std::fs::remove_dir_all(self.path());
+                } else {
+                    away += 1;
+                    if away > 5 {
+                        return;
+                    }
                 }
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                std::thread::sleep(std::time::Duration::from_millis(15));
             }
         }
     }
@@ -1939,7 +1953,7 @@ pub(crate) mod tests {
         unex: Option<ai6::UnexLimits>,
         configure: impl FnOnce(Gateway) -> Gateway,
     ) -> Served {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = CaseDir::new();
         let registry = FileRegistry::open(directory.path());
         for (station, operations) in [("hq", vec![]), ("worker", vec!["G", "L"])] {
             registry
@@ -2037,7 +2051,6 @@ pub(crate) mod tests {
             operator,
             viewer,
             server,
-            _gone: SeenGone::after(&directory),
             directory,
             roster: None,
         }
@@ -2636,7 +2649,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_cancel_is_routed_without_the_stations_leases_or_headquarters_it_cannot_read() {
-        let root = tempfile::tempdir().unwrap();
+        let root = CaseDir::new();
         let registry = FileRegistry::open(root.path());
         let route =
             |action| control_target(&registry, "G", "mission-g", true, action, &mut Vec::new());
@@ -2949,7 +2962,7 @@ pub(crate) mod tests {
         assert_eq!(control.agent(), Some("008"));
         assert_eq!(control.run_id(), None);
 
-        let empty = tempfile::tempdir().unwrap();
+        let empty = CaseDir::new();
         let alone = Gateway::with_registry(
             GatewayConfig::new(
                 "https://localhost",

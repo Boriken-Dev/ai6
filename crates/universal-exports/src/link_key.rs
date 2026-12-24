@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn a_new_link_key_is_private_and_the_same_key_opens_again() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let path = dir.path().join("keys").join("link-identity");
         let made = open_link_key(&path, Method::Noise).unwrap();
         let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
@@ -99,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_key_of_another_method_is_refused_and_kept() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let path = dir.path().join("link-identity");
         let made = open_link_key(&path, Method::Noise).unwrap();
         assert!(open_link_key(&path, Method::WebCrypto).is_err());

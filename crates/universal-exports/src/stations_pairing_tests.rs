@@ -375,7 +375,7 @@ async fn absent_and_stale_stations_are_refused_with_404_and_409() {
     "#;
     let mut reg_limits = ai6::directorates::registry::limits::RegistryLimits::default();
     reg_limits.stations.gone_dark_after = ai6::Seconds(Duration::from_millis(50));
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::controls::tests::CaseDir::new();
     let registry = ai6::FileRegistry::builder(dir.path())
         .limits(reg_limits)
         .build();

@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn an_image_is_kept_for_its_person_alone() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let store = ImageStore::open(dir.path().join("images")).unwrap();
         let kept = store.put("ana", "image/png", PNG).unwrap();
         assert_eq!(kept.sha256, sha256_hex(PNG));

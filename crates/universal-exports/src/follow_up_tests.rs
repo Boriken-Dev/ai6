@@ -287,7 +287,7 @@ async fn a_mission_asks_for_loadouts_its_person_may_read_and_its_role_accepts() 
 
     use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 
-    let config = tempfile::tempdir().unwrap();
+    let config = crate::controls::tests::CaseDir::new();
     let source = Arc::new(
         SqlProvider::open(&format!(
             "sqlite:{}",

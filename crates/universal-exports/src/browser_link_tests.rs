@@ -15,14 +15,14 @@ const WAIT: Duration = Duration::from_secs(5);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn browser_link_pair_authorize_resume_and_revoke_on_file() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     exercise(Arc::new(FileRegistry::open(root.path())), root.path()).await;
 }
 
 #[cfg(feature = "cli")]
 #[tokio::test(flavor = "multi_thread")]
 async fn browser_link_pair_authorize_resume_and_revoke_on_sqlite() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     let path = format!("sqlite:{}", root.path().join("registry.db").display());
     exercise(
         Arc::new(ai6::SqlRegistry::open(&path).unwrap()),
@@ -36,7 +36,7 @@ async fn browser_link_webtransport_requires_opt_in_and_carries_diptel() {
     use coqui_transport_web::{CertificatePin, webtransport};
     use sha2::{Digest, Sha256};
 
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     let registry = Arc::new(FileRegistry::open(root.path()));
     let key = rcgen::KeyPair::generate().unwrap();
     let mut params = rcgen::CertificateParams::new(vec!["localhost".into()]).unwrap();
@@ -517,7 +517,7 @@ fn audit_of(registry: &Arc<dyn RegistryBackend>, action: &str) -> Vec<ai6::Audit
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_bearer_alone_cannot_pair_a_cookie_sign_in_and_each_new_key_is_audited() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(root.path()));
     let (address, server) = listen(application(registry.clone(), root.path(), false)).await;
     let signed = Signed::start(address).await;
@@ -555,7 +555,7 @@ async fn a_bearer_alone_cannot_pair_a_cookie_sign_in_and_each_new_key_is_audited
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_past_its_key_limit_drops_its_oldest_key_and_audits_it() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(root.path()));
     let gateway = application_with(registry.clone(), root.path(), false, |unex| {
         unex.gateway.browser_keys_per_sign_in = ai6::Limit::at(2);
@@ -601,7 +601,7 @@ async fn paired_link(signed: &Signed) -> Link {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn one_address_cannot_take_the_unproven_budget() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(root.path()));
     let gateway = behind_proxy(application_with(registry, root.path(), false, |unex| {
         unex.gateway.browser_unproven_links = ai6::Limit::at(3);
@@ -632,7 +632,7 @@ async fn one_address_cannot_take_the_unproven_budget() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn unproven_links_never_take_a_proven_links_place() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(root.path()));
     let gateway = application_with(registry, root.path(), false, |unex| {
         unex.gateway.browser_links = ai6::Limit::at(1);
@@ -669,7 +669,7 @@ async fn unproven_links_never_take_a_proven_links_place() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_sign_in_holds_no_more_links_than_it_may() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(root.path()));
     let gateway = application_with(registry, root.path(), false, |unex| {
         unex.gateway.browser_links_per_sign_in = ai6::Limit::at(1);
@@ -707,7 +707,7 @@ async fn a_sign_in_holds_no_more_links_than_it_may() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_whole_pre_auth_phase_has_one_deadline() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(root.path()));
     let gateway = application_with(registry, root.path(), false, |unex| {
         unex.gateway.browser_proof_wait = ai6::Seconds(Duration::from_secs(2));
@@ -741,7 +741,7 @@ async fn the_whole_pre_auth_phase_has_one_deadline() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_link_carries_the_largest_message_a_protocol_needs_and_each_stream_its_own() {
-    let root = tempfile::tempdir().unwrap();
+    let root = crate::controls::tests::CaseDir::new();
     let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(root.path()));
     let gateway = application(registry, root.path(), false);
     let expected = [

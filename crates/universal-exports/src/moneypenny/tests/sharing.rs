@@ -8,7 +8,7 @@ use super::*;
 
 /// A roster in SQLite holding Operations G and H, so a share can name what the sharer may and
 /// may not read, and `pages` as `[assistant.pages]`.
-fn sql_roster(directory: &tempfile::TempDir, pages: Value) -> Arc<SqlProvider> {
+fn sql_roster(directory: &crate::controls::tests::CaseDir, pages: Value) -> Arc<SqlProvider> {
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     for operation in ["G", "H"] {
@@ -189,7 +189,7 @@ async fn pages_a_member_of_a_shared_group_opens_it_with_their_own_data_until_it_
 
 #[tokio::test]
 async fn pages_a_share_names_only_an_operation_or_compartment_the_sharer_reads() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let source = sql_roster(&directory, json!({}));
     compartment(&source, "KESTREL", "person:viewer-007");
     let served = served_with(AssistantConfig::default(), Some(source.clone())).await;
@@ -245,7 +245,7 @@ async fn pages_a_share_names_only_an_operation_or_compartment_the_sharer_reads()
 
 #[tokio::test]
 async fn pages_with_sharing_off_a_share_is_refused_and_grants_nothing() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let source = sql_roster(&directory, json!({"max_shares": 1}));
     let served = served_with(AssistantConfig::default(), Some(source.clone())).await;
     let id = missions_dashboard(&served).await;

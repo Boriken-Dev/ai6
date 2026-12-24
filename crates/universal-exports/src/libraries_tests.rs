@@ -77,8 +77,8 @@ fn found(file: &str, digest: &str, publisher: Option<&str>) -> serde_json::Value
     library
 }
 
-fn source() -> (tempfile::TempDir, Arc<SqlProvider>) {
-    let directory = tempfile::tempdir().unwrap();
+fn source() -> (crate::controls::tests::CaseDir, Arc<SqlProvider>) {
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     (directory, source)

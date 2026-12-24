@@ -42,8 +42,7 @@ struct Rig {
     gateway: Gateway,
     /// The link key file the gateway opened; gateways of one site share it.
     key: std::path::PathBuf,
-    _directory: tempfile::TempDir,
-    _gone: crate::controls::tests::SeenGone,
+    _directory: crate::controls::tests::CaseDir,
 }
 
 async fn rig() -> Rig {
@@ -52,7 +51,7 @@ async fn rig() -> Rig {
 
 /// As [`rig`], under `roles`, with `tune` applied to the gateway before its link key is opened.
 async fn rig_with(roles: &str, tune: impl FnOnce(Gateway) -> Gateway + Send + 'static) -> Rig {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let key = directory.path().join("link-key");
     let kept: Arc<Mutex<Option<Gateway>>> = Arc::default();
     let keep = Arc::clone(&kept);
@@ -68,7 +67,6 @@ async fn rig_with(roles: &str, tune: impl FnOnce(Gateway) -> Gateway + Send + 's
         served,
         gateway,
         key,
-        _gone: crate::controls::tests::SeenGone::after(&directory),
         _directory: directory,
     }
 }
@@ -1197,7 +1195,7 @@ impl ai6::directorates::registry::factors::FactorStore for Counting {
 
 #[test]
 fn many_links_read_the_copy_and_the_registry_is_asked_once_per_poll() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let counting = Arc::new(Counting {
         inner: ai6::FileRegistry::open(directory.path()),
         changes: 0.into(),
@@ -1244,7 +1242,7 @@ fn many_links_read_the_copy_and_the_registry_is_asked_once_per_poll() {
 
 #[test]
 fn a_copy_older_than_the_staleness_serves_nothing_and_a_registry_that_answers_again_serves_again() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let counting = Arc::new(Counting {
         inner: ai6::FileRegistry::open(directory.path()),
         changes: 0.into(),

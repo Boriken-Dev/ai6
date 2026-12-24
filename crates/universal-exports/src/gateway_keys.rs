@@ -371,7 +371,7 @@ mod tests {
 
     #[test]
     fn a_key_nobody_named_and_nobody_left_stops_the_start_and_makes_nothing() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let key = unnamed(&dir.path().join("browser-link"));
         let error = link_key(
             &BuiltInSecrets,
@@ -395,7 +395,7 @@ mod tests {
 
     #[test]
     fn the_file_an_earlier_release_left_is_the_key_as_it_is() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let path = dir.path().join("link");
         let made = crate::link_key::open_link_key(&path, Method::Noise).unwrap();
         let key = unnamed(&path);
@@ -447,7 +447,7 @@ mod tests {
         );
         assert!(PagesKey::parse("AAAA").is_err());
 
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let file = dir.path().join(".key");
         std::fs::write(&file, [9u8; 32]).unwrap();
         let held = pages_key(&BuiltInSecrets, "[unex] pages_key", &unnamed(&file), false).unwrap();
@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn config_check_says_how_a_deployment_moves_and_what_stops_the_start() {
         let secrets = Memory::default();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let kept = dir.path().join("kept");
         crate::link_key::open_link_key(&kept, Method::Noise).unwrap();
         let line = |setting: &str, key: &GatewayKey| {

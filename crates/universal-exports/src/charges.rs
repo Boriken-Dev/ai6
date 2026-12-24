@@ -1394,9 +1394,9 @@ mod tests {
     }
 
     /// A gateway serving a roster that holds Agent `007` and a charge at each of `scopes`.
-    async fn served_roster(scopes: &[&str]) -> (Served, tempfile::TempDir) {
+    async fn served_roster(scopes: &[&str]) -> (Served, crate::controls::tests::CaseDir) {
         use ai6::{ConfigProvider, ConfigRecord};
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = std::sync::Arc::new(ai6::SqlProvider::open(&location).unwrap());
         let global = ai6::ConfigScope::Global;

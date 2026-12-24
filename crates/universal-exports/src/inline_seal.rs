@@ -1149,7 +1149,7 @@ mod tests {
         station: Vault,
         gateway: Gateway,
         signed: bool,
-        _directory: tempfile::TempDir,
+        _directory: crate::controls::tests::CaseDir,
     }
 
     fn real() -> f64 {
@@ -1187,7 +1187,7 @@ mod tests {
         keyed: bool,
         limits: Option<ai6::UnexLimits>,
     ) -> Rig {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let location = format!("sqlite:{}", directory.path().join("roster.db").display());
         let source = Arc::new(SqlProvider::open(&location).unwrap());
         let (root, m) = (SigningKey::generate(), Arc::new(SigningKey::generate()));

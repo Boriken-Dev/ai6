@@ -567,7 +567,7 @@ mod tests {
 
     #[test]
     fn a_refused_revision_stays_refused_until_a_newer_one_arrives() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let config = dir.path().join("config");
         fs::create_dir(&config).unwrap();
         let system_path = dir.path().join("policies.cfg");

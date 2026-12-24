@@ -164,11 +164,11 @@ struct Fleet {
     root: SigningKey,
     /// Where the gateways and the Station keep the revocations they read, when a test breaks it.
     kept: Option<std::path::PathBuf>,
-    _kept_dir: Option<tempfile::TempDir>,
+    _kept_dir: Option<crate::controls::tests::CaseDir>,
     run: String,
     fence: u64,
     servers: Vec<tokio::task::JoinHandle<()>>,
-    _directory: Option<tempfile::TempDir>,
+    _directory: Option<crate::controls::tests::CaseDir>,
     /// What the Registry lives in, kept until the test ends (a PostgreSQL schema).
     _keep: Option<Box<dyn std::any::Any + Send + Sync>>,
 }
@@ -231,9 +231,9 @@ async fn fleet(
     kind: &'static str,
     open: impl Fn() -> Arc<dyn ai6::RegistryBackend>,
     opts: Opts,
-    directory: Option<tempfile::TempDir>,
+    directory: Option<crate::controls::tests::CaseDir>,
 ) -> Fleet {
-    let kept_dir = opts.kept.then(|| tempfile::tempdir().unwrap());
+    let kept_dir = opts.kept.then(crate::controls::tests::CaseDir::new);
     let kept = kept_dir
         .as_ref()
         .map(|directory| directory.path().join("revoked.json"));
@@ -408,7 +408,7 @@ async fn fleets(skew: f64) -> Vec<Fleet> {
 
 async fn fleets_with(opts: Opts) -> Vec<Fleet> {
     let mut all = Vec::new();
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let path = directory.path().to_path_buf();
     all.push(
         fleet(
@@ -419,7 +419,7 @@ async fn fleets_with(opts: Opts) -> Vec<Fleet> {
         )
         .await,
     );
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("registry.db").display());
     all.push(
         fleet(

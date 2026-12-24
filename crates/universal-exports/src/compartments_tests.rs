@@ -68,11 +68,11 @@ const ROLES_PEOPLE: &str = r#"
 struct Fixture {
     served: Served,
     source: Arc<SqlProvider>,
-    _config: tempfile::TempDir,
+    _config: crate::controls::tests::CaseDir,
 }
 
 async fn fixture(roles: &str) -> Fixture {
-    let config = tempfile::tempdir().unwrap();
+    let config = crate::controls::tests::CaseDir::new();
     let location = format!("sqlite:{}", config.path().join("config.db").display());
     let source = Arc::new(SqlProvider::open(&location).unwrap());
     for operation in ["G", "L", "M"] {
@@ -605,7 +605,7 @@ async fn reading_people_in_needs_access_manage_and_runs_do_not() {
 
 #[tokio::test]
 async fn a_read_only_provider_answers_conflict_with_its_reason() {
-    let directory = tempfile::tempdir().unwrap();
+    let directory = crate::controls::tests::CaseDir::new();
     std::fs::write(directory.path().join("operations.toml"), "[operation.G]\n").unwrap();
     let source = Arc::new(ai6::FileProvider::new(directory.path()));
     let served = served_with_roster(ROLES, Some(source)).await;

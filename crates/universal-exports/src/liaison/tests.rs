@@ -133,7 +133,7 @@ impl Directory for People {
 
 /// A gateway with Liaison, its link listener, and the peers' keys.
 struct World {
-    directory: tempfile::TempDir,
+    directory: crate::controls::tests::CaseDir,
     registry: FileRegistry,
     gateway: Gateway,
     listener: LinkListener,
@@ -162,7 +162,7 @@ impl World {
     }
 
     fn with_limits(extra: Vec<LiaisonPeer>, unex: ai6::UnexLimits) -> Self {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let registry = FileRegistry::open(directory.path().join("registry"));
         registry
             .check_in(
@@ -1202,10 +1202,10 @@ fn serve_peer_for(
 
 #[test]
 fn a_cable_to_a_peer_leaves_as_a2a_and_its_answer_comes_back_as_a_reply_cable() {
-    let keys = tempfile::tempdir().unwrap();
+    let keys = crate::controls::tests::CaseDir::new();
     let echo_key = identity(keys.path(), "echo");
     // The gateway's link key is made where World puts it; the peer pins it once it exists.
-    let gateway_key_dir = tempfile::tempdir().unwrap();
+    let gateway_key_dir = crate::controls::tests::CaseDir::new();
     let gateway_key = identity(gateway_key_dir.path(), "gateway");
     let stop = Arc::new(AtomicBool::new(false));
     let echo = Echo::default();
@@ -1512,8 +1512,7 @@ struct Site {
     stop: Arc<AtomicBool>,
     peer_key: Identity,
     registry: Arc<dyn RegistryBackend>,
-    _directory: tempfile::TempDir,
-    _gone: crate::controls::tests::SeenGone,
+    _directory: crate::controls::tests::CaseDir,
     _peer: JoinHandle<()>,
 }
 
@@ -1526,7 +1525,7 @@ struct Sent {
 
 impl Site {
     fn new(pair: &crate::ha_tests::Pair, pause: Duration, poll: Duration) -> Self {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let peer_key = identity(directory.path(), "acme");
         let (key_a, key_b) = (
             identity(directory.path(), "gateway-a"),
@@ -1611,7 +1610,6 @@ impl Site {
             stop,
             peer_key,
             registry: pair.registry.clone(),
-            _gone: crate::controls::tests::SeenGone::after(&directory),
             _directory: directory,
             _peer: peer,
         }

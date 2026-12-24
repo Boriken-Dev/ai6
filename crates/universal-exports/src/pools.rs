@@ -850,7 +850,7 @@ mod tests {
         )
         .trust(ai6::directorates::q::sealing::Trust::unsigned())
         .build();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         std::fs::create_dir_all(dir.path().join(".fake")).unwrap();
         std::fs::write(
             dir.path().join(".fake/auth.json"),

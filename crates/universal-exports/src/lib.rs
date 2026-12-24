@@ -9026,8 +9026,8 @@ mod tests {
 
     /// A gateway over a file Registry in a directory of its own, with a relay key: input is mailed
     /// through the Registry.
-    fn relayed(limits: GatewayLimits) -> (Gateway, tempfile::TempDir) {
-        let directory = tempfile::tempdir().unwrap();
+    fn relayed(limits: GatewayLimits) -> (Gateway, crate::controls::tests::CaseDir) {
+        let directory = crate::controls::tests::CaseDir::new();
         let registry = FileRegistry::open(directory.path());
         registry
             .check_in(
@@ -9861,7 +9861,11 @@ mod tests {
 
     async fn login_gateway(
         limits: LoginLimits,
-    ) -> (String, tokio::task::JoinHandle<()>, tempfile::TempDir) {
+    ) -> (
+        String,
+        tokio::task::JoinHandle<()>,
+        crate::controls::tests::CaseDir,
+    ) {
         let (base, server, directory, _) = served_login_gateway(limits).await;
         (base, server, directory)
     }
@@ -9871,7 +9875,7 @@ mod tests {
     ) -> (
         String,
         tokio::task::JoinHandle<()>,
-        tempfile::TempDir,
+        crate::controls::tests::CaseDir,
         Gateway,
     ) {
         served_login_gateway_with(limits, Arc::new(OneAccount)).await
@@ -9883,7 +9887,7 @@ mod tests {
     ) -> (
         String,
         tokio::task::JoinHandle<()>,
-        tempfile::TempDir,
+        crate::controls::tests::CaseDir,
         Gateway,
     ) {
         let config = GatewayConfig::new(
@@ -9895,7 +9899,7 @@ mod tests {
         )
         .unwrap()
         .login_limits(limits);
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let registry = FileRegistry::open(directory.path());
         let gateway = Gateway::with_registry(config, Arc::new(registry)).access_providers(
             AccessProviders::new(
@@ -9963,7 +9967,7 @@ mod tests {
                 Duration::from_secs(30),
             )
             .unwrap();
-            let directory = tempfile::tempdir().unwrap();
+            let directory = crate::controls::tests::CaseDir::new();
             let registry = Arc::new(FileRegistry::open(directory.path()));
             let gateway = Gateway::with_registry(config, registry).access_providers(access);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -10056,8 +10060,7 @@ mod tests {
         registry: FileRegistry,
         gone: Arc<std::sync::atomic::AtomicBool>,
         server: tokio::task::JoinHandle<()>,
-        _directory: tempfile::TempDir,
-        _gone: crate::controls::tests::SeenGone,
+        _directory: crate::controls::tests::CaseDir,
     }
 
     impl Drop for Signing {
@@ -10122,7 +10125,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_gateway_whose_registry_moved_past_it_is_not_ready() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         not_ready_once_moved_past(format!(
             "sqlite:{}",
             directory.path().join("registry.db").display()
@@ -10230,7 +10233,7 @@ mod tests {
             .unwrap()
             .unex_limits(limits)
             .login_limits(login);
-            let directory = tempfile::tempdir().unwrap();
+            let directory = crate::controls::tests::CaseDir::new();
             let registry = FileRegistry::open(directory.path());
             let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let people = Arc::new(Leaving { gone: gone.clone() });
@@ -10257,7 +10260,6 @@ mod tests {
                 registry,
                 gone,
                 server,
-                _gone: crate::controls::tests::SeenGone::after(&directory),
                 _directory: directory,
             }
         }
@@ -11936,7 +11938,7 @@ mod tests {
             "#, ai6::Limit::UNBOUNDED,
         )
         .unwrap();
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let registry = FileRegistry::open(directory.path());
         let mut hq_info = BTreeMap::new();
         hq_info.insert("operations".to_owned(), serde_json::json!([]));
@@ -13422,7 +13424,7 @@ mod tests {
 
     #[tokio::test]
     async fn issued_access_token_is_shared_across_gateways_and_revocation_propagates() {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let registry = FileRegistry::open(directory.path());
         let first = Gateway::with_registry(
             GatewayConfig::new(

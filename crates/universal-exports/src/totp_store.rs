@@ -404,7 +404,7 @@ mod tests {
         key: &str,
         stored: &str,
     ) -> T {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(dir.path()));
         let sealer =
             Arc::new(FactorSealer::new(Some("a sealing key of enough bytes....."), 8).unwrap());
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn two_gateways_changing_related_records_at_once_leave_one() {
         for round in 0..20 {
-            let dir = tempfile::tempdir().unwrap();
+            let dir = crate::controls::tests::CaseDir::new();
             let (registry, first) = table(dir.path());
             let (_, second) = table(dir.path());
             let barrier = std::sync::Barrier::new(2);
@@ -543,7 +543,7 @@ mod tests {
 
     #[test]
     fn a_change_of_several_records_is_one_write() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let (registry, table) = table(dir.path());
         table.put(record("old-a")).unwrap();
         table.put(record("old-b")).unwrap();
@@ -581,7 +581,7 @@ mod tests {
 
     #[test]
     fn a_read_and_an_update_touch_only_their_own_record() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let (registry, table) = table(dir.path());
         table.put(record("alice")).unwrap();
         // Bob's document is garbage: any read of it fails, so a success never read it.
@@ -608,7 +608,7 @@ mod tests {
 
     #[test]
     fn a_whole_table_read_leaves_a_bad_record_out_and_never_writes_over_it() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::controls::tests::CaseDir::new();
         let (registry, table) = table(dir.path());
         table.put(record("alice")).unwrap();
         registry

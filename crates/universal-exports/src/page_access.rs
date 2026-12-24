@@ -325,7 +325,7 @@ mod tests {
     /// A gateway with the directory its Registry and pages are in.
     struct Kept {
         gateway: Gateway,
-        _directory: tempfile::TempDir,
+        _directory: crate::controls::tests::CaseDir,
     }
 
     impl std::ops::Deref for Kept {
@@ -337,7 +337,7 @@ mod tests {
     }
 
     fn gateway(rule: RuleDef) -> Kept {
-        let directory = tempfile::tempdir().unwrap();
+        let directory = crate::controls::tests::CaseDir::new();
         let root = directory.path().to_path_buf();
         let access = AccessProviders::new(
             Arc::new(Front),
