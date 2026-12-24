@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:outer_office/forms/form_host.dart';
+import 'package:outer_office/roster/provider_parts.dart';
 import 'package:outer_office/roster/provider_settings.dart';
 import 'package:outer_office/roster/reported_providers.dart';
 
@@ -72,27 +74,53 @@ ProvidersReport _report() => ProvidersReport.fromJson({
 });
 
 void main() {
-  test('the settings of an account kind are a slot that names the kind and the provider fields', () {
-    final slots = settingsSlots(_accountSchema());
-    expect(slots, hasLength(1));
-    final slot = slots.single;
-    expect(slot.field, 'settings');
-    expect(slot.sibling, 'kind');
-    expect(slot.providerField, 'provider');
-    expect(slot.kind, accountProviderKind);
-    expect(slot.parent, ['account', '*']);
+  test('the settings of an account kind are a part named by the kind and the account provider', () {
+    final parts = ProviderParts(providers: _report());
+    FormPart? at(String kind, [String? provider]) {
+      FormPart? answered;
+      final model = ooFormModel(
+        schema: _accountSchema(),
+        value: {
+          'account': {
+            'one': {'kind': kind, 'provider': ?provider},
+          },
+        },
+        partFor: (slot) => slot.path.endsWith('.settings')
+            ? answered = parts.partFor(slot)
+            : null,
+      );
+      addTearDown(model.dispose);
+      return answered;
+    }
+
+    final anthropic = at('anthropic-api-key', 'anthropic_accounts');
+    expect(anthropic, isA<FormPartReady>());
     expect(
-      withoutSettings(_accountSchema(), slots).toString(),
-      isNot(contains('settings-of')),
+      (anthropic! as FormPartReady).id,
+      'anthropic_accounts/anthropic-api-key',
     );
+    expect(
+      at('anthropic-api-key', 'other_accounts'),
+      isA<FormPartUnknown>(),
+      reason: 'another provider does not offer the kind',
+    );
+    expect(
+      at('claude-oauth-token'),
+      isA<FormPartUnknown>(),
+      reason: 'the harness\'s own kinds take none',
+    );
+    expect(at(''), isNull, reason: 'no kind chosen');
   });
 
   test('the report draws a kind\'s own fields, and another kind\'s when the kind changes', () {
     final report = _report();
     final anthropic = report.accountKind('', 'anthropic-api-key')!;
-    expect(declaredAt(anthropic.settings!, const []), {'base_url', 'api_key'});
+    expect(FieldSchema(anthropic.settings!).memberKeys.toSet(), {
+      'base_url',
+      'api_key',
+    });
     final gateway = report.accountKind(null, 'test-gateway')!;
-    expect(declaredAt(gateway.settings!, const []), {'region'});
+    expect(FieldSchema(gateway.settings!).memberKeys.toSet(), {'region'});
     // A named provider that does not offer the kind offers none.
     expect(report.accountKind('other_accounts', 'anthropic-api-key'), isNull);
     expect(report.accountKind('anthropic_accounts', 'test-gateway'), isNull);

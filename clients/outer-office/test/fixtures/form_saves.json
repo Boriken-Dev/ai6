@@ -1,0 +1,288 @@
+{
+  "agent with handler settings and routes | ": {
+    "handler": "claude",
+    "route": [
+      {
+        "handler": "claude",
+        "handler_settings": {
+          "allowed_tools": [
+            "Edit"
+          ]
+        }
+      },
+      {
+        "handler": "codex"
+      }
+    ],
+    "undrawn": "kept",
+    "handler_settings": {
+      "allowed_tools": [
+        "Read"
+      ]
+    }
+  },
+  "agent with handler settings and routes | description": {
+    "handler": "claude",
+    "route": [
+      {
+        "handler": "claude",
+        "handler_settings": {
+          "allowed_tools": [
+            "Edit"
+          ]
+        }
+      },
+      {
+        "handler": "codex"
+      }
+    ],
+    "undrawn": "kept",
+    "description": "Edited",
+    "handler_settings": {
+      "allowed_tools": [
+        "Read"
+      ]
+    }
+  },
+  "agent with handler settings and routes | handler to codex": {
+    "handler": "codex",
+    "route": [
+      {
+        "handler": "claude",
+        "handler_settings": {
+          "allowed_tools": [
+            "Edit"
+          ]
+        }
+      },
+      {
+        "handler": "codex"
+      }
+    ],
+    "undrawn": "kept"
+  },
+  "agent with handler settings and routes | handler to codex and back": {
+    "handler": "claude",
+    "route": [
+      {
+        "handler": "claude",
+        "handler_settings": {
+          "allowed_tools": [
+            "Edit"
+          ]
+        }
+      },
+      {
+        "handler": "codex"
+      }
+    ],
+    "undrawn": "kept",
+    "handler_settings": {
+      "allowed_tools": [
+        "Read"
+      ]
+    }
+  },
+  "agent with settings and no handler | ": {
+    "handler_settings": {
+      "x": 1
+    }
+  },
+  "agent with settings and no handler | description": {
+    "description": "Edited",
+    "handler_settings": {
+      "x": 1
+    }
+  },
+  "agent with a handler nobody reports | ": {
+    "handler": "mystery",
+    "handler_settings": {
+      "x": 1
+    }
+  },
+  "agent with a handler nobody reports | description": {
+    "handler": "mystery",
+    "description": "Edited",
+    "handler_settings": {
+      "x": 1
+    }
+  },
+  "agent with a handler that takes no settings | ": {
+    "handler": "codex"
+  },
+  "agent with a handler that takes no settings, empty | ": {
+    "handler": "codex"
+  },
+  "theater by ssh | ": {
+    "access": {
+      "transport": {
+        "provider": "ssh",
+        "config": {
+          "keepalive_secs": 45,
+          "extra": "x"
+        }
+      }
+    },
+    "runner": {
+      "address": "keep-me"
+    }
+  },
+  "theater by ssh | keepalive": {
+    "access": {
+      "transport": {
+        "provider": "ssh",
+        "config": {
+          "keepalive_secs": 60,
+          "extra": "x"
+        }
+      }
+    },
+    "runner": {
+      "address": "keep-me"
+    }
+  },
+  "theater by ssh | to qemu": {
+    "access": {
+      "transport": {
+        "provider": "qemu"
+      }
+    },
+    "runner": {
+      "address": "keep-me"
+    }
+  },
+  "theater by ssh | to qemu, an image, and back": {
+    "access": {
+      "transport": {
+        "provider": "ssh",
+        "config": {
+          "keepalive_secs": 45,
+          "extra": "x"
+        }
+      }
+    },
+    "runner": {
+      "address": "keep-me"
+    }
+  },
+  "secret provider beside its name | ": {
+    "provider": "file",
+    "root": "/run/secrets",
+    "other": "kept"
+  },
+  "secret provider beside its name | root": {
+    "provider": "file",
+    "root": "/run/other",
+    "other": "kept"
+  },
+  "secret provider beside its name | to vault": {
+    "provider": "vault"
+  },
+  "secret provider nobody reports | ": {
+    "provider": "ghost",
+    "root": "/x",
+    "other": "kept"
+  },
+  "secret provider with a credential kept back | ": {
+    "provider": "vault",
+    "address": "a",
+    "token": "<redacted>"
+  },
+  "secret provider with a credential kept back | address": {
+    "provider": "vault",
+    "address": "b",
+    "token": "<redacted>"
+  },
+  "operation with sources | ": {
+    "sources": {
+      "github": {
+        "repo": "a/b"
+      }
+    }
+  },
+  "operation with sources | repo": {
+    "sources": {
+      "github": {
+        "repo": "x/y"
+      }
+    }
+  },
+  "operation with more sources | ": {
+    "sources": {
+      "ghost": {},
+      "tracker": {
+        "provider": "github",
+        "repo": "c/d"
+      }
+    }
+  },
+  "pool with accounts of every kind | ": {
+    "account": {
+      "one": {
+        "provider": "anthropic_accounts",
+        "kind": "anthropic-api-key",
+        "settings": {
+          "base_url": "https://x",
+          "api_key": "<redacted>"
+        }
+      },
+      "two": {
+        "kind": "claude-oauth-token"
+      },
+      "three": {
+        "kind": "ghost-kind",
+        "settings": {
+          "q": 1
+        }
+      },
+      "four": {
+        "provider": "other_accounts",
+        "kind": "test-gateway",
+        "settings": {
+          "region": "r"
+        }
+      }
+    }
+  },
+  "unex with an authenticator | ": {
+    "authenticators": [
+      {
+        "provider": "ldap",
+        "config": {
+          "bind_password": "<redacted>",
+          "url": "u"
+        }
+      }
+    ]
+  },
+  "plain operations | ": {
+    "path": "/srv/alpha"
+  },
+  "plain agents | ": {
+    "description": "A case officer"
+  },
+  "plain roles | ": {
+    "purpose": "Runs cases"
+  },
+  "plain covers | ": {
+    "description": "Named"
+  },
+  "plain assistant | ": {
+    "personal_repo": "/srv/{person}.git"
+  },
+  "plain charges | ": {
+    "agent": "M-00"
+  },
+  "plain theaters | ": {
+    "workdir": "/work"
+  },
+  "plain sandboxes | ": {
+    "backend": "bubblewrap"
+  },
+  "plain overlays | ": {
+    "path": "/overlays/house"
+  },
+  "plain secrets | ": {
+    "env": "TOKEN"
+  }
+}

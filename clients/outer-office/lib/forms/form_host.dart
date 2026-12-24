@@ -8,6 +8,7 @@ export 'form_tools.dart' show OoFormModel, parentOf;
 export 'package:guatiao_flutter/guatiao_flutter.dart'
     show
         ChoicesFor,
+        FieldBuilder,
         FieldChoices,
         FieldSchema,
         FormFieldSlot,
@@ -25,6 +26,7 @@ class OoFormView extends StatelessWidget {
   const OoFormView({
     required this.model,
     this.choicesFor,
+    this.fieldBuilder,
     this.problems = const {},
     this.enabled = true,
     this.unavailable = const {},
@@ -34,6 +36,7 @@ class OoFormView extends StatelessWidget {
 
   final FormModel model;
   final ChoicesFor? choicesFor;
+  final FieldBuilder? fieldBuilder;
   final Map<String, String> problems;
   final bool enabled;
 
@@ -49,6 +52,7 @@ class OoFormView extends StatelessWidget {
     child: IntakeFormView(
       model: model,
       choicesFor: choicesFor,
+      fieldBuilder: fieldBuilder,
       problems: problems,
       enabled: enabled,
       unavailable: unavailable,

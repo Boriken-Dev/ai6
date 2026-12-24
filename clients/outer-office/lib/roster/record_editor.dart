@@ -12,6 +12,7 @@ import '../shell/oo_notices.dart';
 import 'changes_panel.dart';
 import 'config_status.dart';
 import 'form_toolbar.dart';
+import 'provider_parts.dart';
 import 'provider_settings.dart';
 import 'record_text.dart';
 import 'reported_providers.dart';
@@ -62,24 +63,12 @@ Future<ChoicesFor> _choicesFor(
   ProvidersReport providers,
   List<DiscoveredModels> discoveredModels,
 ) async {
-  final kinds = <String>{};
-  void walk(FieldSchema at) {
-    final format = at.format ?? at.items?.format;
-    if (format != null && format.startsWith(_recordFormat)) {
+  final kinds = <String>{kind};
+  for (final format in _formats(FieldSchema(spec.schema))) {
+    if (format.startsWith(_recordFormat)) {
       kinds.add(format.substring(_recordFormat.length));
     }
-    final properties = at.node['properties'];
-    if (properties is Map) {
-      for (final key in properties.keys) {
-        walk(at.member(key as String)!);
-      }
-    }
-    final inner = at.values ?? at.memberArm;
-    if (inner != null) walk(inner);
   }
-
-  walk(FieldSchema(spec.schema));
-  kinds.add(kind);
   final records = <String, List<RosterRecord>>{};
   await Future.wait(
     kinds.map((name) async {
@@ -279,19 +268,10 @@ class _RecordEditorState extends State<_RecordEditor> {
   RecordFormSpec? _spec;
   OoFormModel? _model;
   ChoicesFor? _choices;
-  ProvidersReport _providers = const ProvidersReport();
-  List<DiscoveredModels> _discoveredModels = const [];
+  ProviderParts _parts = ProviderParts(providers: null);
 
   /// The record as stored: what the form does not draw is kept as it is.
   Map<String, Object?> _original = const {};
-
-  /// Where the settings of a chosen provider go, and the form drawn for each.
-  List<SettingsSlot> _slots = const [];
-  Map<String, Object?> _mainSchema = const {};
-  final _subs = <String, _SlotForm>{};
-
-  /// The slots as they stand for the items and entries the record holds now.
-  final _instances = <String, SettingsSlot>{};
 
   /// The revision of the record read, sent with a save: `0` for a record that must be new.
   String _revision = '0';
@@ -324,9 +304,8 @@ class _RecordEditorState extends State<_RecordEditor> {
   @override
   void dispose() {
     _key.dispose();
-    _model?.removeListener(_syncSlots);
+    _model?.removeListener(_changedModel);
     _model?.dispose();
-    _disposeSubs();
     super.dispose();
   }
 
@@ -353,10 +332,9 @@ class _RecordEditorState extends State<_RecordEditor> {
       } on Object {
         return _fail('The providers the hosts report could not be read.');
       }
-      final slots = settingsSlots(spec.schema);
       var discoveredModels = const <DiscoveredModels>[];
       if (widget.board.canReadRoster &&
-          slots.any((slot) => slot.kind == 'ai6_agent_handler')) {
+          _formats(FieldSchema(spec.schema)).contains(_handlerFormat)) {
         try {
           discoveredModels = await widget.board.loadModels();
         } on StateError {
@@ -373,31 +351,33 @@ class _RecordEditorState extends State<_RecordEditor> {
       );
       if (!mounted) return;
       final previous = _model;
-      previous?.removeListener(_syncSlots);
-      final mainSchema = withoutSettings(spec.schema, slots);
-      final shown = _drawn(mainSchema, slots, definition);
-      _disposeSubs();
+      previous?.removeListener(_changedModel);
+      final parts = ProviderParts(
+        providers: providers,
+        discovered: discoveredModels,
+      );
+      final shown =
+          shaped(spec.schema, _deepCopy(definition)) as Map<String, Object?>? ??
+          <String, Object?>{};
       setState(() {
         _spec = spec;
         _choices = choices;
-        _providers = providers;
-        _discoveredModels = discoveredModels;
+        _parts = parts;
         _original = definition;
-        _slots = slots;
-        _mainSchema = mainSchema;
         _revision = revision;
         _model = ooFormModel(
-          schema: mainSchema,
-          form: formFor(mainSchema, spec.form),
+          schema: settingsShown(spec.schema)! as Map<String, Object?>,
+          form: spec.form,
           value: shown,
-        )..addListener(_syncSlots);
+          partFor: parts.partFor,
+        )..addListener(_changedModel);
         _changed = false;
         _problem = null;
         _problems = const {};
         _failure = null;
       });
       previous?.dispose();
-      _syncSlots(stored: true);
+      _changedModel();
     } on StateError catch (error) {
       if (mounted) setState(() => _failure = error.message);
     } on Object catch (error) {
@@ -411,39 +391,6 @@ class _RecordEditorState extends State<_RecordEditor> {
     if (mounted) setState(() => _failure = message);
   }
 
-  void _disposeSubs() {
-    for (final sub in _subs.values) {
-      sub.model?.dispose();
-    }
-    _subs.clear();
-    _instances.clear();
-  }
-
-  /// The stored record as the main form draws it: without the settings fields, which are drawn
-  /// from the chosen provider's own schema, and with a group that holds a bare word emptied.
-  Map<String, Object?> _drawn(
-    Map<String, Object?> schema,
-    List<SettingsSlot> slots,
-    Map<String, Object?> stored,
-  ) {
-    final copy =
-        shaped(schema, _deepCopy(stored)) as Map<String, Object?>? ??
-        <String, Object?>{};
-    for (final template in slots) {
-      for (final slot in expandSlot(template, copy)) {
-        final parent = objectAt(copy, slot.parent);
-        if (parent == null) continue;
-        if (slot.flat) {
-          final known = declaredAt(schema, slot.parent);
-          parent.removeWhere((key, _) => !known.contains(key));
-        } else {
-          parent.remove(slot.field);
-        }
-      }
-    }
-    return copy;
-  }
-
   static Object? _deepCopy(Object? value) => switch (value) {
     Map() => {
       for (final MapEntry(:key, :value) in value.entries)
@@ -453,7 +400,6 @@ class _RecordEditorState extends State<_RecordEditor> {
     _ => value,
   };
 
-  /// Draws the settings form of each slot's chosen provider again when the choice changed.
   /// Reads the ceilings of the Operations above `parent` when it changed.
   void _watchParent(Object? parent) {
     final name = parent is String ? parent.trim() : '';
@@ -483,7 +429,7 @@ class _RecordEditorState extends State<_RecordEditor> {
     final choices = <String, Map<String, String>>{};
     for (final ceiling in _ceilings) {
       if (ceiling.kind != 'one_of') continue;
-      final all = _enumOf(_mainSchema, ceiling.key);
+      final all = _enumOf(_spec!.schema, ceiling.key);
       choices[ceiling.key] = {
         for (final choice in all)
           if (!ceiling.allowed.contains(choice))
@@ -508,215 +454,45 @@ class _RecordEditorState extends State<_RecordEditor> {
     return const [];
   }
 
-  void _syncSlots({bool stored = false}) {
+  void _changedModel() {
     final model = _model;
     if (model == null || !mounted) return;
-    final value = model.value();
-    if (widget.kind == 'operations') _watchParent(value['parent']);
-    var changed = false;
-    final present = <String>{};
-    for (final template in _slots) {
-      for (final slot in expandSlot(template, value)) {
-        present.add(slot.id);
-        _instances[slot.id] = slot;
-        final chosen = switch (objectAt(value, slot.parent)?[slot.sibling]) {
-          final String name when name.isNotEmpty => name,
-          _ => _implied(slot),
-        };
-        final via = _via(slot, value);
-        final held = _subs[slot.id];
-        if (held != null && held.provider == chosen && held.via == via) {
-          continue;
-        }
-        held?.model?.dispose();
-        _subs[slot.id] = _slotForm(slot, chosen, via);
-        changed = true;
-      }
-    }
-    for (final id in _subs.keys.where((id) => !present.contains(id)).toList()) {
-      _subs.remove(id)?.model?.dispose();
-      _instances.remove(id);
-      changed = true;
-    }
-    if (changed || stored) setState(() {});
+    if (widget.kind == 'operations') _watchParent(model.read('parent'));
   }
 
-  /// The stored settings of a slot: its field's object, or for flat settings the keys beside the
-  /// provider's name that the record's own form does not declare.
-  Map<String, Object?> _storedSettings(SettingsSlot slot) {
-    final parent = objectAt(_original, slot.parent);
-    if (parent == null) return {};
-    if (slot.flat) {
-      final known = declaredAt(_mainSchema, slot.parent);
-      return {
-        for (final MapEntry(:key, :value) in parent.entries)
-          if (!known.contains(key)) key: value,
-      };
-    }
-    return objectAt(parent, [slot.field]) ?? {};
-  }
-
-  /// For the settings of an account kind, the provider its record names ('' for none).
-  String? _via(SettingsSlot slot, Map<String, Object?> value) {
-    final field = slot.providerField;
-    if (field == null) return null;
-    return switch (objectAt(value, slot.parent)?[field]) {
-      final String name => name,
-      _ => '',
-    };
-  }
-
-  _SlotForm _slotForm(SettingsSlot slot, String? chosen, [String? via]) {
-    if (chosen == null) return const _SlotForm(null);
-    final storedFor =
-        objectAt(_original, slot.parent)?[slot.sibling] ?? _implied(slot);
-    final stored = storedFor == chosen ? _storedSettings(slot) : {};
-    if (slot.providerField != null) {
-      // The harness's own kinds take no provider and no settings.
-      if (nativeAccountKinds.contains(chosen)) {
-        return _SlotForm(chosen, via: via);
-      }
-      final offered = _providers.accountKind(via, chosen);
-      if (offered == null) {
-        return _SlotForm(chosen, via: via, unreported: true);
-      }
-      final kindSchema = offered.settings;
-      if (kindSchema == null) {
-        return _SlotForm(chosen, via: via, omitted: true);
-      }
-      final (drawn, drawnForm) = credentialsAsSecrets(kindSchema, offered.form);
-      final known = declaredAt(drawn, const []);
-      return _SlotForm(
-        chosen,
-        via: via,
-        model: ooFormModel(
-          schema: drawn,
-          form: formFor(drawn, drawnForm),
-          value: {
-            for (final MapEntry(:key, :value) in stored.entries)
-              if (known.contains(key)) key: value,
-          },
-        ),
-      );
-    }
-    final provider = _providers.find(slot.kind, chosen);
-    if (provider == null) return _SlotForm(chosen, unreported: true);
-    final schema = provider.schema;
-    if (schema == null) {
-      return _SlotForm(chosen, omitted: provider.schemaOmitted);
-    }
-    final limited = forSection(schema, slot.section);
-    final known = declaredAt(limited, const []);
-    return _SlotForm(
-      chosen,
-      model: ooFormModel(
-        schema: limited,
-        form: formFor(limited, provider.form),
-        value: {
-          for (final MapEntry(:key, :value) in stored.entries)
-            if (known.contains(key)) key: value,
-        },
-      ),
-    );
-  }
-
-  /// Whether the settings form of a provider is drawn under the narrowing in force: only a
-  /// search that its words, the provider or a setting's name match keeps it.
-  bool _slotShown(OoFormModel model, SettingsSlot slot, _SlotForm sub) {
-    if (model.modifiedOnly) return false;
-    if (model.query.isEmpty) return true;
-    final words = [
-      slot.title,
-      slot.id,
-      sub.provider ?? '',
-      for (final key in sub.model?.schema.memberKeys ?? const <String>[]) ...[
-        key,
-        sub.model!.schema.member(key)?.title ?? '',
-      ],
-    ].join(' ').toLowerCase();
-    return words.contains(model.query);
-  }
-
-  /// What the form and the settings forms hold, as the record: keys the forms do not draw stay as
-  /// stored.
-  Map<String, Object?>? _assemble(Map<String, String> issues) {
+  /// What the form holds, as the record: what it does not draw stays as stored.
+  Map<String, Object?> _assemble(Map<String, String> issues) {
     final definition = _model!.value(issues: issues);
-    for (final slot in [
-      for (final template in _slots) ...expandSlot(template, definition),
-    ]) {
-      final parent = objectAt(definition, slot.parent);
-      if (parent == null) continue;
-      final sub = _subs[slot.id];
-      final stored = _storedSettings(slot);
-      Map<String, Object?> settings;
-      if (sub?.model != null) {
-        final subIssues = <String, String>{};
-        settings = sub!.model!.value(issues: subIssues);
-        for (final MapEntry(:key, :value) in subIssues.entries) {
-          issues['${slot.id}.$key'] = value;
-        }
-        final known = declaredAt(sub.model!.schema.node, const []);
-        for (final MapEntry(:key, :value) in stored.entries) {
-          if (!known.contains(key) && sub.provider == _storedProvider(slot)) {
-            settings[key] = value;
-          }
-        }
-      } else if (sub?.unreported == true || sub?.omitted == true) {
-        settings = _storedProvider(slot) == sub?.provider ? stored : {};
-      } else if (sub?.provider == null && _storedProvider(slot) == null) {
-        // No provider is chosen (a Source instance is then the provider its name says): what
-        // is stored beside it stays.
-        settings = stored;
-      } else {
-        settings = {};
-      }
-      if (slot.flat) {
-        parent.addAll(settings);
-      } else if (settings.isNotEmpty) {
-        parent[slot.field] = settings;
-      }
-    }
-    _keepUndrawn(_original, definition, _mainSchema, const []);
+    _keepUndrawn(_original, definition, FieldSchema(_spec!.schema));
     return definition;
   }
 
-  /// The provider an instance without one chosen is: a Source is the provider its name says.
-  String? _implied(SettingsSlot slot) =>
-      slot.kind == 'ai6_source' && slot.parent.isNotEmpty
-      ? slot.parent.last
-      : null;
-
-  String? _storedProvider(SettingsSlot slot) =>
-      objectAt(_original, slot.parent)?[slot.sibling] as String?;
-
-  /// Copies the keys of `stored` the schema at `path` does not declare into `into`.
+  /// Copies what `stored` holds that `schema` does not declare into `into`.
   void _keepUndrawn(
-    Map<String, Object?> stored,
+    Map<Object?, Object?> stored,
     Map<String, Object?> into,
-    Map<String, Object?> schema,
-    List<String> path,
+    FieldSchema schema,
   ) {
-    final here = objectAt(stored, path);
-    final there = objectAt(into, path);
-    if (here == null || there == null) return;
-    final known = declaredAt(schema, path);
-    for (final MapEntry(:key, :value) in here.entries) {
-      if (known.isEmpty) break;
-      final settingsField = _slots.any(
-        (slot) =>
-            _sameParent(slot.parent, path) && (slot.flat || slot.field == key),
-      );
-      if (!known.contains(key) && !settingsField) {
-        there.putIfAbsent(key, () => value);
-      } else if (known.contains(key) && value is Map && there[key] is Map) {
-        _keepUndrawn(stored, into, schema, [...path, key]);
+    final known = schema.memberKeys.toSet();
+    if (known.isEmpty) return;
+    // Where a provider's settings stand beside its name, what the form does not declare is theirs
+    // (the part keeps it while that provider is chosen), not the record's.
+    final beside = known.any(
+      (key) =>
+          schema.member(key)?.format?.startsWith(flatSettingsFormat) ?? false,
+    );
+    for (final MapEntry(:key, value: held) in stored.entries) {
+      if (!known.contains(key)) {
+        if (beside) continue;
+        into.putIfAbsent(key as String, () => held);
+      } else if (held is Map && into[key] is Map) {
+        final inner = schema.member(key as String);
+        if (inner != null) {
+          _keepUndrawn(held, (into[key] as Map).cast<String, Object?>(), inner);
+        }
       }
     }
   }
-
-  static bool _sameParent(List<String> a, List<String> b) =>
-      a.length == b.length &&
-      [for (var i = 0; i < a.length; i++) a[i] == b[i]].every((same) => same);
 
   Future<void> _save({bool confirm = false}) async {
     final model = _model!;
@@ -727,7 +503,11 @@ class _RecordEditorState extends State<_RecordEditor> {
       return;
     }
     final issues = <String, String>{};
-    final definition = _assemble(issues)!;
+    final definition = _assemble(issues);
+    // A settings form still being asked for is not saved over: nobody has seen it.
+    for (final MapEntry(:key, value: text) in model.check().entries) {
+      if (text == model.words.partPending) issues[key] = text;
+    }
     if (widget.kind == 'operations') {
       final inherits = definition['inherit'] != false;
       for (final ceiling in _ceilings) {
@@ -825,15 +605,18 @@ class _RecordEditorState extends State<_RecordEditor> {
     return issues.isEmpty ? definition : null;
   }
 
+  /// Whether the setting a change names (dotted down through groups, a position after a dot) is a
+  /// secret by the form, a provider's settings included.
   bool _isSecret(String path) {
-    var at = FieldSchema(_spec!.schema);
+    final model = _model;
+    if (model == null) return false;
+    var at = '';
     for (final step in path.split('.')) {
-      final next = at.member(step) ?? at.values ?? at.items;
-      if (next == null) return false;
-      if (next.sensitive) return true;
-      at = next;
+      at = RegExp(r'^\d+$').hasMatch(step)
+          ? entryPath(at, int.parse(step))
+          : memberPath(at, step);
     }
-    return false;
+    return model.field(at)?.sensitive ?? false;
   }
 
   List<RecordChange> _changes() {
@@ -974,26 +757,13 @@ class _RecordEditorState extends State<_RecordEditor> {
                         key: ObjectKey(model),
                         model: model,
                         choicesFor: _choices,
+                        fieldBuilder: _parts.builder,
                         problems: _problems,
                         enabled: !_saving,
                         unavailableChoices: _unavailableChoices(),
                       ),
-                      for (final slot in _instances.values)
-                        if (_subs[slot.id] case final sub?
-                            when _slotShown(model, slot, sub))
-                          _SettingsSection(
-                            key: Key('provider-settings-${slot.id}'),
-                            slot: slot,
-                            form: sub,
-                            enabled: !_saving,
-                            discoveredModels: _discoveredModels,
-                          ),
                       ListenableBuilder(
-                        listenable: Listenable.merge([
-                          model,
-                          for (final sub in _subs.values)
-                            if (sub.model != null) sub.model!,
-                        ]),
+                        listenable: model,
                         builder: (context, _) => ChangesPanel(
                           changes: _changes(),
                           configuration: _configurationText,
@@ -1029,114 +799,6 @@ class _RecordEditorState extends State<_RecordEditor> {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// The settings form of one provider choice: the provider it is drawn for, and the form.
-class _SlotForm {
-  const _SlotForm(
-    this.provider, {
-    this.model,
-    this.unreported = false,
-    this.omitted = false,
-    this.via,
-  });
-
-  /// The ID chosen, or null while nothing is.
-  final String? provider;
-
-  /// For an account kind, the account provider the record names ('' for none).
-  final String? via;
-  final FormModel? model;
-
-  /// Whether no host reports the chosen provider, so nothing says what it takes.
-  final bool unreported;
-
-  /// Whether the host left the schema out of its report.
-  final bool omitted;
-}
-
-class _SettingsSection extends StatelessWidget {
-  const _SettingsSection({
-    required this.slot,
-    required this.form,
-    required this.enabled,
-    this.discoveredModels = const [],
-    super.key,
-  });
-
-  final SettingsSlot slot;
-  final _SlotForm form;
-  final bool enabled;
-  final List<DiscoveredModels> discoveredModels;
-
-  @override
-  Widget build(BuildContext context) {
-    final provider = form.provider;
-    if (provider == null) return const SizedBox.shrink();
-    final theme = Theme.of(context);
-    final small = theme.textTheme.bodySmall;
-    final model = form.model;
-    final matching = slot.kind == 'ai6_agent_handler'
-        ? [
-            for (final entry in discoveredModels)
-              if (entry.handler == provider) entry,
-          ]
-        : const <DiscoveredModels>[];
-    return Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 8,
-        children: [
-          Semantics(
-            header: true,
-            child: Text(
-              slot.parent.isEmpty
-                  ? '${slot.title}: $provider'
-                  : '${slot.title} (${slot.parent.join(' ')}): $provider',
-              style: theme.textTheme.titleSmall,
-            ),
-          ),
-          if (model != null)
-            OoFormView(key: ObjectKey(model), model: model, enabled: enabled)
-          else if (form.unreported)
-            Text(
-              'No Station reports $provider, so what it takes is not known here. '
-              'Its settings stay as stored.',
-              style: small,
-            )
-          else if (form.omitted)
-            Text(
-              'A host left $provider\'s settings out of its report. They stay as stored.',
-              style: small,
-            )
-          else
-            Text('$provider takes no settings.', style: small),
-          if (slot.kind == 'ai6_agent_handler')
-            Column(
-              key: Key('start-options-${slot.id}'),
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 4,
-              children: [
-                if (matching.isEmpty)
-                  Text(
-                    'No Station has reported start options for $provider yet.',
-                    style: small,
-                  )
-                else
-                  for (final entry in matching) ...[
-                    Text(
-                      '${entry.source} · ${entry.station}',
-                      style: theme.textTheme.labelMedium,
-                    ),
-                    StartOptionsDetails(entry: entry, style: small),
-                  ],
-              ],
-            ),
-        ],
-      ),
     );
   }
 }
@@ -1523,4 +1185,22 @@ class RosterReachNote extends StatelessWidget {
       ),
     );
   }
+}
+
+const _handlerFormat = '${providerFormat}ai6_agent_handler';
+
+/// Every `format` a schema names, at any depth of groups, lists and maps.
+Set<String> _formats(FieldSchema at, [int depth = 0]) {
+  final found = <String>{};
+  if (at.format ?? at.items?.format case final format?) found.add(format);
+  if (depth > 12) return found;
+  for (final key in at.memberKeys) {
+    if (at.member(key) case final member?) {
+      found.addAll(_formats(member, depth + 1));
+    }
+  }
+  for (final inner in [at.values, at.memberArm, at.items]) {
+    if (inner != null) found.addAll(_formats(inner, depth + 1));
+  }
+  return found;
 }
