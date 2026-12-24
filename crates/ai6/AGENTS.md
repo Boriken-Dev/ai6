@@ -5121,6 +5121,9 @@ Files `assistant-log/<conversation>/<micros>-<id>.json`; SQL table `ai6_assistan
 impl AssistantLogEntry { pub fn new(conversation, person, event: AssistantLogEvent, text, at: f64) -> Self;
     pub fn kind(&self) -> &str; pub fn turn(self, AssistantTurn) -> Self; }
     // Version-one rows still spell the event as kind and optional data.
+    // AssistantLogEvent kinds: moneypenny, tools, error, person, notice, proposal, permission, view, navigation,
+    // page, source (wire::assistant_events::SourceEntry: the read tool, its scope, whether it answered, why not),
+    // proposal_status, permission_status, meta, tool_call, tool_result; an unknown kind is kept as Legacy.
 #[non_exhaustive] pub struct AssistantConversation { pub conversation: String, pub person: String,
     pub first_at: f64, pub last_at: f64, pub entries: u64, pub bytes: u64 }
 AssistantLogStore::log_assistant_entry(&AssistantLogEntry) -> io::Result<()>     // InvalidInput: bad ID, identity, time or kind

@@ -2067,9 +2067,14 @@ answered: the gateway records each call of a read tool as it serves it, with the
 identifiers it named (the scope; none is every Operation the person may read) and whether it
 answered, so a refused or failed lookup, a shell call and her own reference pages are not
 sources. The row opens to each source with its scope and the time it was read, and lists the
-attempts that did not answer under **Coverage gaps** with the reason. A conversation the
-gateway rebuilds from its log after a restart keeps the names of the tools but not these
-tags, so its earlier turns show no row. While she is still answering the row reads **Checking
+attempts that did not answer under **Coverage gaps** with the reason. Each read is
+kept in the conversation log as a `source` entry, so the row names the same sources after a
+gateway restart and when the conversation is opened on another device. A conversation from
+before sources were kept says once, where its first read was, that the sources of the answers
+before it were not kept, and shows no row for them. The row never shows more than the person may
+read now: when a person has lost `mission.read` on an Operation a source named, its name and
+scope read **a source you may no longer read** (in the conversation and in its transcript), and
+it still counts as read. While she is still answering the row reads **Checking
 sources… (N)** where the first call was. A refused tool, a question, a proposal and a view stay where they came, since
 they ask something of the person. Above the composer a **scope chip** says what the next
 message is about: by default the page the person is on (**Operation · guatiao**,
@@ -2165,7 +2170,8 @@ With a Registry, Universal Exports keeps every entry of every conversation for g
 arrives: what the person wrote, her text, the tools she named, her views, proposals (and each
 change of their status), navigation and page cards, notices and errors. Beside them the log keeps
 what the app never shows: each tool call she made, with its arguments (`tool_call`), and the size,
-status and time of its answer (`tool_result`). Each entry that came from her harness or her tools
+status and time of its answer (`tool_result`), and each read of a source (`source`: the tool,
+its scope and whether it answered). Each entry that came from her harness or her tools
 names the turn that ran it: the Station, the Run, the Agent, the route (with its
 pool), the pool account the harness held, the model, and the tokens the harness reported. A
 failed turn that leaves nothing in either service's journal is in the log, with where it ran.
