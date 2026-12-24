@@ -433,6 +433,13 @@ where
     served
 }
 
+/// How a process that outlives its starter is made on Windows: in a process group of its own
+/// (`CREATE_NEW_PROCESS_GROUP`), on a console of its own with no window (`CREATE_NO_WINDOW`), which the
+/// programs it starts share. With no console at all (`DETACHED_PROCESS`) Windows opens a window for each
+/// console program it starts.
+#[cfg(windows)]
+pub(crate) const BACKGROUND: u32 = 0x0800_0000 | 0x0000_0200;
+
 /// Starts `program runner serve <arguments>` in the background, detached from the caller's
 /// terminal and run, and answers once it serves `state_dir`, looking every
 /// `limits.start_poll` and giving up after `limits.start_wait`.
@@ -467,9 +474,7 @@ pub fn spawn_detached(
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+        command.creation_flags(BACKGROUND);
     }
     let mut child = command.spawn()?;
     let start_wait = limits.start_wait.0;
@@ -1807,6 +1812,58 @@ mod tests {
         .await
         .unwrap();
         serving.stop().await;
+    }
+
+    /// This test program, in the part `part` of
+    /// [`a_program_a_background_process_starts_has_no_console_window`], answering to `answer`.
+    #[cfg(windows)]
+    fn this_program_as(part: &str, answer: &Path) -> std::process::Command {
+        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+        command
+            .args([
+                "--exact",
+                "station::runner::tests::a_program_a_background_process_starts_has_no_console_window",
+            ])
+            .env("AI6_TEST_CONSOLE_PART", part)
+            .env("AI6_TEST_CONSOLE_ANSWER", answer)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[allow(unsafe_code, reason = "GetConsoleWindow, which std does not offer")]
+    fn a_program_a_background_process_starts_has_no_console_window() {
+        use std::os::windows::process::CommandExt;
+        let answer = std::env::var_os("AI6_TEST_CONSOLE_ANSWER").map(PathBuf::from);
+        match (std::env::var("AI6_TEST_CONSOLE_PART").as_deref(), answer) {
+            // The background process: it starts a program as a harness or git is started.
+            (Ok("background"), Some(answer)) => {
+                assert!(
+                    this_program_as("program", &answer)
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+            }
+            (Ok("program"), Some(answer)) => {
+                // SAFETY: takes nothing and only reports.
+                let window = unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() };
+                fs::write(answer, if window.is_null() { "none" } else { "a window" }).unwrap();
+            }
+            _ => {
+                let dir = tempfile::tempdir().unwrap();
+                let answer = dir.path().join("answer");
+                let done = this_program_as("background", &answer)
+                    .creation_flags(BACKGROUND)
+                    .status()
+                    .unwrap();
+                assert!(done.success());
+                assert_eq!(fs::read_to_string(&answer).unwrap(), "none");
+            }
+        }
     }
 
     #[test]

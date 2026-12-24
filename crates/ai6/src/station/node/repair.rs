@@ -1551,11 +1551,10 @@ impl ServiceControl for SystemService {
 
     fn restart_after_answer(&self, unit: &str) -> Result<(), String> {
         use std::os::windows::process::CommandExt as _;
-        const DETACHED: u32 = 0x0000_0008 | 0x0000_0200;
         let seconds = self.answer_grace.as_secs().max(1);
         std::process::Command::new("cmd")
             .args(["/C", &format!("timeout /T {seconds} /NOBREAK >NUL & schtasks /End /TN \"{unit}\" & schtasks /Run /TN \"{unit}\"")])
-            .creation_flags(DETACHED)
+            .creation_flags(crate::station::runner::BACKGROUND)
             .spawn()
             .map(drop)
             .map_err(|error| format!("the restart could not be started: {error}"))
