@@ -63,6 +63,10 @@ pub(crate) trait TestRegistry: RegistryBackend {
     /// Inserts a historical Station row without going through check-in.
     fn drop_station_row(&self, station: &str, record: &str);
 
+    /// Moves the account claims of `missions` back in time by `by`: a claim lapses with no wait,
+    /// by the backend's own clock.
+    fn age_claims(&self, missions: &[&str], by: Duration);
+
     /// Whether records are stored as indented JSON (the file Registry) or compact (SQL).
     fn stores_indented_json(&self) -> bool;
 
@@ -137,6 +141,10 @@ macro_rules! clocked_runs {
 
             fn drop_station_row(&self, station: &str, record: &str) {
                 <$registry>::drop_station_row(self, station, record)
+            }
+
+            fn age_claims(&self, missions: &[&str], by: Duration) {
+                <$registry>::age_claims(self, missions, by)
             }
 
             fn stores_indented_json(&self) -> bool {

@@ -3,9 +3,13 @@
 //!
 //! Accounts are shared by every Station, so choosing one is a single Registry write: the
 //! claim reads the candidates' states, picks by the pool's strategy and records the claim
-//! under the same lock (file Registry) or transaction (SQL Registry) that serializes every
-//! other write. A claim names its Station and Mission and lapses unless its Station renews
-//! it, so a Station that goes dark frees its accounts with its Run leases.
+//! under one lock (file Registry) or hold of the accounts' tables (SQL Registry). A Mission has
+//! one claim, whichever Station runs it: a Station that takes the Run over takes the claim with
+//! it. A claim lapses unless its Station renews it, so a Station that goes dark frees its
+//! accounts with its Run leases.
+//!
+//! What lapses is judged by one clock: the database's, or the caller's `now` in a Registry of
+//! files. [`AccountStore::account_book`] answers the accounts with the instant to judge them at.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -47,6 +51,29 @@ impl fmt::Display for AccountRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}/{}", self.pool, self.account)
     }
+}
+
+/// A Run a Station has, as [`AccountStore::renew_account_claims`] is told of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountUse {
+    /// The Mission the Run works for.
+    pub mission: String,
+    /// The account its harness uses, which is claimed again when the claim lapsed; `None` while
+    /// it is being claimed.
+    pub account: Option<AccountRef>,
+    /// The Mission's Operation, when it has one.
+    pub operation: Option<String>,
+}
+
+/// The accounts at one instant.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct AccountBook {
+    /// The instant to judge limits, resets and claims at, as Unix seconds: by the clock a claim
+    /// would be judged by.
+    pub now: f64,
+    /// Every account recorded, by pool and name.
+    pub accounts: Vec<AccountState>,
 }
 
 /// A Run's hold on an account.
@@ -587,17 +614,55 @@ pub fn choose_account<'a>(
     unknown_use: u16,
     station: &str,
 ) -> Option<&'a AccountCandidate> {
+    let active = |name: &str| {
+        states
+            .get(name)
+            .map_or(0, |state| state.live_claims(now).count())
+    };
+    let terms = Terms {
+        strategies,
+        prefer,
+        now,
+        unknown_use,
+        station,
+    };
+    choose_among(&terms, candidates, |name| states.get(name), active)
+}
+
+/// What a choice is made by, besides the accounts.
+struct Terms<'a> {
+    strategies: &'a [PoolStrategy],
+    prefer: Option<&'a str>,
+    now: f64,
+    unknown_use: u16,
+    station: &'a str,
+}
+
+/// [`choose_account`], with the live claims on each account by its name.
+fn choose_among<'a, 's>(
+    terms: &Terms<'_>,
+    candidates: &'a [AccountCandidate],
+    state_of: impl Fn(&str) -> Option<&'s AccountState>,
+    active: impl Fn(&str) -> usize,
+) -> Option<&'a AccountCandidate> {
+    let &Terms {
+        strategies,
+        prefer,
+        now,
+        unknown_use,
+        station,
+    } = terms;
     // Ties go to the account named first, whatever order the candidates are listed in.
     let mut listed: Vec<&'a AccountCandidate> = candidates.iter().collect();
     listed.sort_by(|left, right| left.account.cmp(&right.account));
     let entries: Vec<pool_pick::Entry> = listed
         .iter()
         .map(|candidate| {
-            let state = states.get(&candidate.account);
+            let state = state_of(&candidate.account);
             pool_pick::Entry {
                 priority: candidate.priority,
                 max_concurrent: candidate.max_concurrent,
-                active: state.map_or(0, |state| state.live_claims(now).count()),
+                active: active(&candidate.account),
                 used_permille: Some(
                     state.map_or(unknown_use, |state| state.highest_use(now, unknown_use)),
                 ),
@@ -622,46 +687,101 @@ pub fn choose_account<'a>(
     pool_pick::pick(strategies, &entries, prefer, unknown_use).map(|at| listed[at])
 }
 
-/// Applies a claim to the candidates' `states`: drops lapsed claims and any earlier claim of
-/// the same Run, then records the claim on the chosen account. Returns the chosen
-/// account and the names of every state that changed.
-pub(super) fn claim_in(
-    states: &mut BTreeMap<String, AccountState>,
+impl AccountClaimRequest {
+    /// The candidate that takes the Run at `now`, given each account's record and how many
+    /// other Runs are on it, by name.
+    pub(super) fn choose<'s>(
+        &self,
+        now: f64,
+        state_of: impl Fn(&str) -> Option<&'s AccountState>,
+        active: impl Fn(&str) -> usize,
+    ) -> Option<&AccountCandidate> {
+        if self.in_use {
+            return self.candidates.first();
+        }
+        let terms = Terms {
+            strategies: &self.strategies,
+            prefer: self.prefer.as_deref(),
+            now,
+            unknown_use: self.unknown_use,
+            station: &self.station,
+        };
+        choose_among(&terms, &self.candidates, state_of, active)
+    }
+
+    /// Whether the claim is of an account the Run uses already, whatever its room.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(super) const fn is_in_use(&self) -> bool {
+        self.in_use
+    }
+
+    /// The Station that asks.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(super) fn station(&self) -> &str {
+        &self.station
+    }
+
+    /// The Mission the Run works for.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(super) fn mission(&self) -> &str {
+        &self.mission
+    }
+
+    /// The Mission's Operation.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(super) fn of_operation(&self) -> Option<&str> {
+        self.operation.as_deref()
+    }
+
+    /// How long the claim lasts unless renewed.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(super) const fn ttl(&self) -> Duration {
+        self.ttl
+    }
+
+    /// Every candidate as an account, its names checked.
+    pub(super) fn accounts(&self) -> io::Result<Vec<AccountRef>> {
+        self.candidates
+            .iter()
+            .map(|candidate| {
+                let account = AccountRef::new(&self.pool, &candidate.account);
+                validate_ref(&account)?;
+                Ok(account)
+            })
+            .collect()
+    }
+}
+
+/// Claims an account among `all`: the chosen one, and every state that changed. The claim takes
+/// the place of any the Mission had, whichever Station held it; with no account chosen this
+/// Station's own is dropped and another's stays.
+fn claim_among(
+    all: Vec<AccountState>,
     request: &AccountClaimRequest,
     now: f64,
     limits: &AccountLimits,
-) -> (Option<String>, Vec<String>) {
+) -> (Option<AccountRef>, Vec<AccountState>) {
+    let chosen = {
+        let pool: BTreeMap<&str, &AccountState> = all
+            .iter()
+            .filter(|state| state.account.pool == request.pool)
+            .map(|state| (state.account.account.as_str(), state))
+            .collect();
+        let others = |name: &str| {
+            pool.get(name).map_or(0, |state| {
+                state
+                    .live_claims(now)
+                    .filter(|claim| claim.mission != request.mission)
+                    .count()
+            })
+        };
+        request
+            .choose(now, |name| pool.get(name).copied(), others)
+            .map(|candidate| AccountRef::new(&request.pool, &candidate.account))
+    };
     let mut changed = Vec::new();
-    for candidate in &request.candidates {
-        let state = states.entry(candidate.account.clone()).or_insert_with(|| {
-            AccountState::new(AccountRef::new(&request.pool, &candidate.account))
-        });
-        let before = state.active.len();
-        state.active.retain(|claim| {
-            claim.expires >= now
-                && !(claim.station == request.station && claim.mission == request.mission)
-        });
-        if state.active.len() != before {
-            changed.push(candidate.account.clone());
-        }
-    }
-    let chosen = if request.in_use {
-        request.candidates.first()
-    } else {
-        choose_account(
-            &request.strategies,
-            &request.candidates,
-            states,
-            request.prefer.as_deref(),
-            now,
-            request.unknown_use,
-            &request.station,
-        )
-    }
-    .map(|candidate| candidate.account.clone());
-    if let Some(name) = &chosen
-        && let Some(state) = states.get_mut(name)
-    {
+    let mut taken = chosen.clone();
+    let claim_on = |state: &mut AccountState| {
         state.active.push(AccountClaim {
             station: request.station.clone(),
             mission: request.mission.clone(),
@@ -673,43 +793,34 @@ pub(super) fn claim_in(
             state.active.remove(0);
         }
         state.last_used = Some(now);
-        if !changed.contains(name) {
-            changed.push(name.clone());
+    };
+    for mut state in all {
+        let before = state.active.len();
+        state.active.retain(|claim| {
+            claim.expires >= now
+                && (claim.mission != request.mission
+                    || (chosen.is_none() && claim.station != request.station))
+        });
+        let mut differs = state.active.len() != before;
+        if taken.as_ref() == Some(&state.account) {
+            taken = None;
+            claim_on(&mut state);
+            differs = true;
         }
+        if differs {
+            changed.push(state);
+        }
+    }
+    if let Some(account) = taken {
+        let mut state = AccountState::new(account);
+        claim_on(&mut state);
+        changed.push(state);
     }
     (chosen, changed)
 }
 
-/// Applies a claim to every recorded account: [`claim_in`] on the request's pool, and the
-/// Run's claims on any other account dropped, so a Mission holds one account at a time.
-/// Returns the chosen account's state and every state that changed.
-pub(super) fn claim_among(
-    all: Vec<AccountState>,
-    request: &AccountClaimRequest,
-    now: f64,
-    limits: &AccountLimits,
-) -> (Option<AccountState>, Vec<AccountState>) {
-    let mut pool = BTreeMap::new();
-    let mut changed = Vec::new();
-    for mut state in all {
-        if state.account.pool == request.pool
-            && request
-                .candidates
-                .iter()
-                .any(|candidate| candidate.account == state.account.account)
-        {
-            pool.insert(state.account.account.clone(), state);
-        } else if release_in(&mut state, &request.station, &request.mission) {
-            changed.push(state);
-        }
-    }
-    let (chosen, names) = claim_in(&mut pool, request, now, limits);
-    changed.extend(names.iter().filter_map(|name| pool.get(name).cloned()));
-    (chosen.and_then(|name| pool.remove(&name)), changed)
-}
-
 /// Drops `station`'s claims for `mission`; whether there were any.
-pub(super) fn release_in(state: &mut AccountState, station: &str, mission: &str) -> bool {
+fn release_in(state: &mut AccountState, station: &str, mission: &str) -> bool {
     let before = state.active.len();
     state
         .active
@@ -717,29 +828,61 @@ pub(super) fn release_in(state: &mut AccountState, station: &str, mission: &str)
     state.active.len() != before
 }
 
-/// Extends `station`'s claims for `missions` to `now + ttl`, drops its others made before
-/// `now` (a claim made since the caller listed its Missions stays) and every lapsed one;
-/// whether anything changed.
-pub(super) fn renew_in(
-    state: &mut AccountState,
+/// Extends `station`'s claims for the Runs it has (`uses`) to `now + ttl`, drops its others and
+/// every lapsed one, and claims again the account of a Run whose claim is gone, unless another
+/// Station has claimed for its Mission. Returns every state that changed.
+fn renew_among(
+    all: Vec<AccountState>,
     station: &str,
-    missions: &[String],
+    uses: &[AccountUse],
     ttl: Duration,
     now: f64,
-) -> bool {
-    let before = state.active.clone();
-    state.active.retain(|claim| {
-        claim.expires >= now
-            && (claim.station != station
-                || claim.since >= now
-                || missions.iter().any(|m| m == &claim.mission))
-    });
-    for claim in &mut state.active {
-        if claim.station == station {
-            claim.expires = now + ttl.as_secs_f64();
+) -> Vec<AccountState> {
+    let expires = now + ttl.as_secs_f64();
+    let mut states: BTreeMap<AccountRef, (AccountState, bool)> = BTreeMap::new();
+    for mut state in all {
+        let before = state.active.clone();
+        state.active.retain(|claim| {
+            claim.expires >= now
+                && (claim.station != station || uses.iter().any(|run| run.mission == claim.mission))
+        });
+        for claim in &mut state.active {
+            if claim.station == station {
+                claim.expires = expires;
+            }
         }
+        let differs = state.active != before;
+        states.insert(state.account.clone(), (state, differs));
     }
-    state.active != before
+    for run in uses {
+        let Some(account) = &run.account else {
+            continue;
+        };
+        let claimed = |(state, _): &(AccountState, bool)| {
+            state
+                .active
+                .iter()
+                .any(|claim| claim.mission == run.mission)
+        };
+        if states.values().any(claimed) {
+            continue;
+        }
+        let (state, differs) = states
+            .entry(account.clone())
+            .or_insert_with(|| (AccountState::new(account.clone()), true));
+        state.active.push(AccountClaim {
+            station: station.to_owned(),
+            mission: run.mission.clone(),
+            since: now,
+            expires,
+            operation: run.operation.clone(),
+        });
+        *differs = true;
+    }
+    states
+        .into_values()
+        .filter_map(|(state, differs)| differs.then_some(state))
+        .collect()
 }
 
 /// Merges `reports` into `state`'s windows, replacing each window of the same name.
@@ -805,9 +948,13 @@ pub trait AccountStore {
     /// Returns an error for an invalid name or when the Registry cannot be written.
     fn withdraw_account(&self, account: &AccountRef, station: &str) -> io::Result<()>;
 
-    /// Picks an account of the request's pool and records the claim, in one write; the
-    /// Run's claims on any other account are dropped in the same write. `None` when no
-    /// account has room: each is limited or at its `max_concurrent`.
+    /// Picks an account of the request's pool and records the claim, in one write, in place of
+    /// any claim the Mission had, on whatever account and by whichever Station. `None` when no
+    /// account has room: each is limited or at its `max_concurrent`; then `station`'s own
+    /// earlier claim for the Mission is dropped and another Station's stays.
+    ///
+    /// `now` is the time a Registry of files judges by; one in a database judges by the
+    /// database's clock.
     ///
     /// # Errors
     ///
@@ -816,17 +963,23 @@ pub trait AccountStore {
         &self,
         request: &AccountClaimRequest,
         now: f64,
-    ) -> io::Result<Option<AccountState>>;
+    ) -> io::Result<Option<AccountRef>>;
 
     /// Drops `station`'s claims for `mission`, once its Run ends, is fenced out or fails;
-    /// whether there were any.
+    /// whether there were any. A claim another Station holds for the Mission stays.
     ///
     /// # Errors
     ///
     /// Returns an error when the Registry cannot be written.
     fn release_account(&self, station: &str, mission: &str) -> io::Result<bool>;
 
-    /// Extends `station`'s claims for the Missions it still runs and drops its others.
+    /// Extends `station`'s claims for the Runs it has and drops its others. A Run whose claim
+    /// lapsed meanwhile is claimed for again on the account it uses, whatever the account's
+    /// room, unless another Station has claimed for its Mission.
+    ///
+    /// `held` answers the Runs. It is asked once, with every claim made before in the Registry
+    /// and none able to be made until this ends, so a claim made meanwhile is not dropped; it
+    /// must not wait for anything that waits for the Registry.
     ///
     /// # Errors
     ///
@@ -834,7 +987,7 @@ pub trait AccountStore {
     fn renew_account_claims(
         &self,
         station: &str,
-        missions: &[String],
+        held: &mut dyn FnMut() -> Vec<AccountUse>,
         ttl: Duration,
         now: f64,
     ) -> io::Result<()>;
@@ -883,12 +1036,22 @@ pub trait AccountStore {
     /// Returns an error for an invalid name or when the Registry cannot be written.
     fn record_account_usage(&self, account: &AccountRef, tokens: u64, now: i64) -> io::Result<()>;
 
+    /// Every account recorded, with the instant to judge them at: `now` in a Registry of files,
+    /// the database's clock in one.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a record cannot be read.
+    fn account_book(&self, now: f64) -> io::Result<AccountBook>;
+
     /// Every account recorded, by pool and name.
     ///
     /// # Errors
     ///
     /// Returns an error when a record cannot be read.
-    fn accounts(&self) -> io::Result<Vec<AccountState>>;
+    fn accounts(&self) -> io::Result<Vec<AccountState>> {
+        Ok(self.account_book(0.0)?.accounts)
+    }
 
     /// Changes an account's login state in one write and returns what it holds afterwards.
     ///
@@ -958,7 +1121,7 @@ impl FileRegistry {
 }
 
 /// A stored account, refused past the size limit.
-pub(super) fn parse_state(bytes: &[u8], limits: &AccountLimits) -> io::Result<AccountState> {
+fn parse_state(bytes: &[u8], limits: &AccountLimits) -> io::Result<AccountState> {
     if !limits.record_bytes.allows(bytes.len()) {
         return Err(invalid_data("account record exceeds the size limit"));
     }
@@ -967,7 +1130,7 @@ pub(super) fn parse_state(bytes: &[u8], limits: &AccountLimits) -> io::Result<Ac
 }
 
 /// An account as stored, refused past the size limit.
-pub(super) fn state_bytes(state: &AccountState, limits: &AccountLimits) -> io::Result<Vec<u8>> {
+fn state_bytes(state: &AccountState, limits: &AccountLimits) -> io::Result<Vec<u8>> {
     let bytes = serde_json::to_vec(state).map_err(io::Error::other)?;
     if !limits.record_bytes.allows(bytes.len()) {
         return Err(invalid_data("account record exceeds the size limit"));
@@ -997,17 +1160,11 @@ impl AccountStore for FileRegistry {
         &self,
         request: &AccountClaimRequest,
         now: f64,
-    ) -> io::Result<Option<AccountState>> {
-        for candidate in &request.candidates {
-            validate_ref(&AccountRef::new(&request.pool, &candidate.account))?;
-        }
+    ) -> io::Result<Option<AccountRef>> {
+        request.accounts()?;
         let _lock = self.lock()?;
-        let (chosen, changed) = claim_among(
-            self.accounts()?,
-            request,
-            now,
-            &self.current_limits().accounts,
-        );
+        let limits = &self.current_limits().accounts;
+        let (chosen, changed) = claim_among(self.accounts()?, request, now, limits);
         for state in &changed {
             self.write_account(state)?;
         }
@@ -1029,15 +1186,14 @@ impl AccountStore for FileRegistry {
     fn renew_account_claims(
         &self,
         station: &str,
-        missions: &[String],
+        held: &mut dyn FnMut() -> Vec<AccountUse>,
         ttl: Duration,
         now: f64,
     ) -> io::Result<()> {
         let _lock = self.lock()?;
-        for mut state in self.accounts()? {
-            if renew_in(&mut state, station, missions, ttl, now) {
-                self.write_account(&state)?;
-            }
+        let uses = held();
+        for state in renew_among(self.accounts()?, station, &uses, ttl, now) {
+            self.write_account(&state)?;
         }
         Ok(())
     }
@@ -1082,13 +1238,14 @@ impl AccountStore for FileRegistry {
         })
     }
 
-    fn accounts(&self) -> io::Result<Vec<AccountState>> {
+    fn account_book(&self, now: f64) -> io::Result<AccountBook> {
+        let mut states = Vec::new();
+        let book = |accounts| Ok(AccountBook { now, accounts });
         let pools = match fs::read_dir(self.accounts_dir()) {
             Ok(pools) => pools,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return book(states),
             Err(error) => return Err(error),
         };
-        let mut states = Vec::new();
         for pool in pools {
             let pool = pool?.path();
             if !pool.is_dir() {
@@ -1108,7 +1265,7 @@ impl AccountStore for FileRegistry {
             }
         }
         states.sort_by(|left, right| left.account.cmp(&right.account));
-        Ok(states)
+        book(states)
     }
 
     fn change_login(
@@ -1139,14 +1296,31 @@ impl AccountStore for FileRegistry {
 }
 
 #[cfg(test)]
+impl FileRegistry {
+    /// Moves the claims of `missions` back in time by `by`.
+    pub(crate) fn age_claims(&self, missions: &[&str], by: Duration) {
+        let _lock = self.lock().unwrap();
+        for mut state in self.accounts().unwrap() {
+            for claim in &mut state.active {
+                if missions.contains(&claim.mission.as_str()) {
+                    claim.since -= by.as_secs_f64();
+                    claim.expires -= by.as_secs_f64();
+                }
+            }
+            self.write_account(&state).unwrap();
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use std::sync::{Arc, Barrier};
 
     use super::*;
     use crate::directorates::q::{Account, AccountKind};
-    use crate::directorates::registry::backend::*;
-    use crate::directorates::registry::suite::{Store, backend_tests};
+    use crate::directorates::registry::suite::{Store, TestRegistry, backend_tests};
 
+    /// A time to report at. Claims, limits and resets are judged at [`now`], the backend's clock.
     const NOW: f64 = 1_790_000_000.0;
     const TTL: Duration = Duration::from_secs(60);
 
@@ -1164,19 +1338,64 @@ mod tests {
     }
 
     fn claim(
-        registry: &dyn RegistryBackend,
+        registry: &dyn TestRegistry,
         pool: &AccountPool,
         station: &str,
         mission: &str,
-        now: f64,
     ) -> Option<String> {
-        registry
-            .claim_account(&AccountClaimRequest::new(pool, station, mission, TTL), now)
-            .unwrap()
-            .map(|state| state.account.account)
+        ask(
+            registry,
+            &AccountClaimRequest::new(pool, station, mission, TTL),
+        )
     }
 
-    fn state(registry: &dyn RegistryBackend, name: &str) -> AccountState {
+    fn ask(registry: &dyn TestRegistry, request: &AccountClaimRequest) -> Option<String> {
+        registry
+            .claim_account(request, now(registry))
+            .unwrap()
+            .map(|account| account.account)
+    }
+
+    /// The instant the backend judges a claim at.
+    fn now(registry: &dyn TestRegistry) -> f64 {
+        let clock = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap();
+        registry.account_book(clock.as_secs_f64()).unwrap().now
+    }
+
+    /// A Run as its Station lists it at a check-in.
+    fn run(mission: &str, account: Option<(&str, &str)>) -> AccountUse {
+        AccountUse {
+            mission: mission.to_owned(),
+            account: account.map(|(pool, name)| AccountRef::new(pool, name)),
+            operation: Some("G".to_owned()),
+        }
+    }
+
+    fn renew(registry: &dyn TestRegistry, station: &str, runs: &[AccountUse]) {
+        let now = now(registry);
+        registry
+            .renew_account_claims(station, &mut || runs.to_vec(), TTL, now)
+            .unwrap();
+    }
+
+    /// The Station and Mission of each live claim on the account.
+    fn claims(registry: &dyn TestRegistry, name: &str) -> Vec<(String, String)> {
+        let now = now(registry);
+        let mut on_it: Vec<_> = state(registry, name)
+            .live_claims(now)
+            .map(|claim| (claim.station.clone(), claim.mission.clone()))
+            .collect();
+        on_it.sort();
+        on_it
+    }
+
+    fn on(station: &str, mission: &str) -> (String, String) {
+        (station.to_owned(), mission.to_owned())
+    }
+
+    fn state(registry: &dyn TestRegistry, name: &str) -> AccountState {
         registry
             .accounts()
             .unwrap()
@@ -1199,7 +1418,264 @@ mod tests {
         two_stations_never_both_take_the_last_place_on_a_route,
         a_routes_own_account_is_limited_for_every_station,
         a_usage_request_waits_until_answered_and_an_answered_one_is_replaced,
+        eight_stations_never_put_more_runs_on_an_account_than_it_allows,
+        a_limited_account_is_taken_again_when_its_provider_said_and_not_before,
+        a_claim_is_freed_once_however_its_run_ends,
+        a_run_taken_over_keeps_its_claim_and_its_first_station_frees_nothing,
+        a_run_whose_station_slept_past_its_claim_is_counted_again,
+        a_refused_claim_drops_the_stations_own_and_no_other,
+        a_claim_made_during_a_check_in_is_not_dropped,
+        an_account_withdrawn_or_replaced_keeps_the_runs_on_it,
     );
+
+    /// However they come together, and again after some have ended: as many as it allows, and
+    /// every place taken.
+    fn eight_stations_never_put_more_runs_on_an_account_than_it_allows(store: &dyn Store) {
+        const STATIONS: usize = 8;
+        let caps = [("a", 1), ("b", 2), ("c", 4)];
+        for strategy in [PoolStrategy::Headroom, PoolStrategy::RoundRobin] {
+            let accounts = caps.map(|(name, most)| (name, 0, Some(most)));
+            let pool = Arc::new(pool(strategy, &accounts));
+            let watch = store.handle();
+            let taken = |round: usize| {
+                let barrier = Arc::new(Barrier::new(STATIONS));
+                let stations: Vec<_> = (0..STATIONS)
+                    .map(|n| {
+                        let (registry, pool) = (store.handle(), pool.clone());
+                        let barrier = barrier.clone();
+                        std::thread::spawn(move || {
+                            barrier.wait();
+                            (0..3)
+                                .filter_map(|m| {
+                                    let mission = format!("m-{round}-{n}-{m}");
+                                    let station = format!("s{n}");
+                                    let on_it =
+                                        claim(registry.as_ref(), &pool, &station, &mission)?;
+                                    Some((on_it, station, mission))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                    })
+                    .collect();
+                stations
+                    .into_iter()
+                    .flat_map(|station| station.join().unwrap())
+                    .collect::<Vec<_>>()
+            };
+            let counted = || {
+                caps.map(|(name, most)| {
+                    let live = claims(watch.as_ref(), name).len();
+                    assert!(live <= most, "{name}: {live} of {most}");
+                    live
+                })
+            };
+            let first = taken(0);
+            assert_eq!(first.len(), 7, "every place went, once: {first:?}");
+            assert_eq!(counted(), [1, 2, 4]);
+            let (ended, going) = first.split_at(4);
+            for (_, station, mission) in ended {
+                assert!(watch.release_account(station, mission).unwrap());
+            }
+            assert_eq!(taken(1).len(), 4, "as many as ended, and no more");
+            assert_eq!(counted(), [1, 2, 4]);
+            for (name, station, mission) in going {
+                let still = claims(watch.as_ref(), name);
+                assert!(still.contains(&on(station, mission)), "{mission}");
+            }
+            for (name, _) in caps {
+                for (station, mission) in claims(watch.as_ref(), name) {
+                    assert!(watch.release_account(&station, &mission).unwrap());
+                }
+            }
+        }
+    }
+
+    fn a_limited_account_is_taken_again_when_its_provider_said_and_not_before(store: &dyn Store) {
+        let registry = store.handle();
+        let registry = registry.as_ref();
+        let pool = pool(PoolStrategy::Headroom, &[("a", 0, None)]);
+        let until = now(registry) + 1.2;
+        registry
+            .limit_account(&AccountRef::new("team", "a"), until)
+            .unwrap();
+        let mut refused = 0;
+        loop {
+            let before = now(registry);
+            let taken = claim(registry, &pool, "s", "m1");
+            let after = now(registry);
+            if taken.is_some() {
+                assert!(after >= until, "{after} is before {until}");
+                break;
+            }
+            assert!(
+                before < until,
+                "passed over at {before}, limited to {until}"
+            );
+            refused += 1;
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(refused > 0, "it was limited");
+    }
+
+    fn a_claim_is_freed_once_however_its_run_ends(store: &dyn Store) {
+        let registry = store.handle();
+        let registry = registry.as_ref();
+        let pool = pool(PoolStrategy::Headroom, &[("a", 0, Some(2))]);
+        for mission in ["m1", "m2"] {
+            assert!(claim(registry, &pool, "s", mission).is_some());
+        }
+        // It ends, or is cancelled: its Station says so, and once more.
+        assert!(registry.release_account("s", "m1").unwrap());
+        assert!(claim(registry, &pool, "other", "m3").is_some());
+        assert!(!registry.release_account("s", "m1").unwrap());
+        assert_eq!(claims(registry, "a"), [on("other", "m3"), on("s", "m2")]);
+        // It is lost: its Station lists it no more, then releases it as well.
+        renew(registry, "s", &[]);
+        assert_eq!(claims(registry, "a"), [on("other", "m3")]);
+        assert!(claim(registry, &pool, "other", "m4").is_some());
+        assert!(!registry.release_account("s", "m2").unwrap());
+        assert_eq!(
+            claims(registry, "a"),
+            [on("other", "m3"), on("other", "m4")]
+        );
+        // Its Station dies: the claims lapse, and one that comes back late frees nobody else's.
+        registry.age_claims(&["m3", "m4"], TTL + Duration::from_secs(1));
+        assert!(claim(registry, &pool, "s", "m5").is_some());
+        assert!(claim(registry, &pool, "s", "m6").is_some());
+        assert!(
+            claim(registry, &pool, "s", "m7").is_none(),
+            "both places went"
+        );
+        registry.release_account("other", "m3").unwrap();
+        renew(registry, "other", &[]);
+        assert_eq!(claims(registry, "a"), [on("s", "m5"), on("s", "m6")]);
+    }
+
+    fn a_run_taken_over_keeps_its_claim_and_its_first_station_frees_nothing(store: &dyn Store) {
+        let registry = store.handle();
+        let registry = registry.as_ref();
+        let pool = pool(PoolStrategy::Headroom, &[("a", 0, Some(1))]);
+        assert!(claim(registry, &pool, "first", "m1").is_some());
+        let adopted = AccountClaimRequest::new(&pool, "second", "m1", TTL)
+            .operation(Some("G".to_owned()))
+            .only("a")
+            .in_use();
+        assert_eq!(ask(registry, &adopted).as_deref(), Some("a"));
+        assert_eq!(claims(registry, "a"), [on("second", "m1")], "one Run");
+        let kept = state(registry, "a").active[0].clone();
+        assert_eq!(kept.operation.as_deref(), Some("G"));
+        // The first Station still thinks it has the Run, then finds out.
+        renew(registry, "first", &[run("m1", Some(("team", "a")))]);
+        assert_eq!(claims(registry, "a"), [on("second", "m1")]);
+        assert!(!registry.release_account("first", "m1").unwrap());
+        renew(registry, "first", &[]);
+        assert!(claim(registry, &pool, "third", "m2").is_none());
+        assert!(registry.release_account("second", "m1").unwrap());
+        assert!(claim(registry, &pool, "third", "m2").is_some());
+    }
+
+    fn a_run_whose_station_slept_past_its_claim_is_counted_again(store: &dyn Store) {
+        let registry = store.handle();
+        let registry = registry.as_ref();
+        let pool = pool(PoolStrategy::Headroom, &[("a", 0, Some(2))]);
+        assert!(claim(registry, &pool, "s", "m1").is_some());
+        registry.age_claims(&["m1"], TTL + Duration::from_secs(1));
+        assert!(claims(registry, "a").is_empty());
+        // One whose account is not known yet is left to the claim that is being made.
+        renew(registry, "s", &[run("m1", None)]);
+        assert!(claims(registry, "a").is_empty());
+        renew(registry, "s", &[run("m1", Some(("team", "a")))]);
+        assert_eq!(claims(registry, "a"), [on("s", "m1")]);
+        let again = state(registry, "a").active[0].clone();
+        assert_eq!(again.operation.as_deref(), Some("G"));
+        // Both its places went meanwhile: it is counted all the same, and nobody else gets on.
+        registry.age_claims(&["m1"], TTL + Duration::from_secs(1));
+        assert!(claim(registry, &pool, "other", "m2").is_some());
+        assert!(claim(registry, &pool, "other", "m3").is_some());
+        renew(registry, "s", &[run("m1", Some(("team", "a")))]);
+        assert_eq!(claims(registry, "a").len(), 3);
+        assert!(registry.release_account("other", "m2").unwrap());
+        assert!(claim(registry, &pool, "other", "m4").is_none());
+    }
+
+    fn a_refused_claim_drops_the_stations_own_and_no_other(store: &dyn Store) {
+        let registry = store.handle();
+        let registry = registry.as_ref();
+        let first = pool(PoolStrategy::Headroom, &[("a", 0, None)]);
+        let full = AccountPool::new("full", "claude")
+            .account(Account::new("b", AccountKind::ClaudeOauthToken).max_concurrent(1));
+        assert!(claim(registry, &full, "s", "busy").is_some());
+        assert!(claim(registry, &first, "s", "m1").is_some());
+        assert!(claim(registry, &full, "other", "m1").is_none());
+        assert_eq!(claims(registry, "a"), [on("s", "m1")], "the Run it has");
+        assert!(claim(registry, &full, "s", "m1").is_none());
+        assert!(claims(registry, "a").is_empty(), "its own is dropped");
+        assert_eq!(claims(registry, "b"), [on("s", "busy")]);
+    }
+
+    fn a_claim_made_during_a_check_in_is_not_dropped(store: &dyn Store) {
+        let registry = store.handle();
+        let pool = pool(PoolStrategy::Headroom, &[("a", 0, None)]);
+        assert!(claim(registry.as_ref(), &pool, "s", "m1").is_some());
+        let mut claiming = None;
+        let mut other = Some(store.handle());
+        let listed = &mut || {
+            // The list is asked for with the accounts held: a claim of the Station's that is not
+            // in it can only come after.
+            let other = other.take().expect("the list is asked for once");
+            let request = AccountClaimRequest::new(&pool, "s", "m2", TTL);
+            let (said, made) = std::sync::mpsc::channel();
+            claiming = Some(std::thread::spawn(move || {
+                let taken = ask(other.as_ref(), &request);
+                let _ = said.send(());
+                taken
+            }));
+            assert!(
+                made.recv_timeout(Duration::from_millis(400)).is_err(),
+                "it waits for the check-in"
+            );
+            vec![run("m1", Some(("team", "a")))]
+        };
+        registry
+            .renew_account_claims("s", listed, TTL, now(registry.as_ref()))
+            .unwrap();
+        assert!(claiming.unwrap().join().unwrap().is_some());
+        assert_eq!(
+            claims(registry.as_ref(), "a"),
+            [on("s", "m1"), on("s", "m2")]
+        );
+    }
+
+    fn an_account_withdrawn_or_replaced_keeps_the_runs_on_it(store: &dyn Store) {
+        let registry = store.handle();
+        let registry = registry.as_ref();
+        let account = AccountRef::new("team", "a");
+        let pool = pool(PoolStrategy::Headroom, &[("a", 0, Some(2)), ("b", 0, None)]);
+        let only = |station: &str, mission: &str| {
+            let request = AccountClaimRequest::new(&pool, station, mission, TTL).only("a");
+            ask(registry, &request)
+        };
+        let profile = AccountProfile::of(&pool, "a", vec!["G".to_owned()]).unwrap();
+        registry.declare_account(&account, "s", &profile).unwrap();
+        assert!(only("s", "m1").is_some());
+        assert!(only("s", "m2").is_some());
+        registry.withdraw_account(&account, "s").unwrap();
+        assert_eq!(claims(registry, "a").len(), 2, "its Runs go on");
+        assert!(only("s", "m3").is_none());
+        // Another login under the same name: the Runs of the first are still on it.
+        registry.declare_account(&account, "s", &profile).unwrap();
+        registry
+            .change_login(&account, &mut |login| *login = Some(LoginState::default()))
+            .unwrap();
+        assert!(only("s", "m3").is_none());
+        // A Run that moved away frees nothing of the account it left.
+        let away = AccountClaimRequest::new(&pool, "s", "m1", TTL).only("b");
+        assert!(ask(registry, &away).is_some());
+        assert!(only("other", "m3").is_some());
+        assert!(registry.release_account("s", "m1").unwrap());
+        assert_eq!(claims(registry, "a"), [on("other", "m3"), on("s", "m2")]);
+        assert!(claims(registry, "b").is_empty());
+    }
 
     fn a_usage_request_waits_until_answered_and_an_answered_one_is_replaced(store: &dyn Store) {
         use crate::directorates::q::usage_standing::{answer, request};
@@ -1270,16 +1746,16 @@ mod tests {
         let gateway = pool(PoolStrategy::Headroom, &[("a", 0, Some(1))]);
         let other = AccountPool::new("other", "claude")
             .account(Account::new("b", AccountKind::HarnessLogin).max_concurrent(1));
-        assert!(claim(first.as_ref(), &gateway, "s1", "m1", NOW).is_some());
+        assert!(claim(first.as_ref(), &gateway, "s1", "m1").is_some());
         assert!(
-            claim(second.as_ref(), &gateway, "s2", "m2", NOW).is_none(),
+            claim(second.as_ref(), &gateway, "s2", "m2").is_none(),
             "the last place went once"
         );
         assert!(
-            claim(second.as_ref(), &other, "s2", "m2", NOW).is_some(),
+            claim(second.as_ref(), &other, "s2", "m2").is_some(),
             "the next route has room"
         );
-        assert!(claim(first.as_ref(), &other, "s1", "m3", NOW).is_none());
+        assert!(claim(first.as_ref(), &other, "s1", "m3").is_none());
     }
 
     /// A limit one Station saw on a route with no pool holds on another until it resets, and the
@@ -1290,19 +1766,23 @@ mod tests {
         let route = AccountPool::new("route-0123456789abcdef", "acp")
             .account(Account::new("login", AccountKind::HarnessLogin));
         let reference = AccountRef::new("route-0123456789abcdef", "login");
-        assert!(claim(first.as_ref(), &route, "s1", "assistant--a", NOW).is_some());
-        first.limit_account(&reference, NOW + 100.0).unwrap();
+        assert!(claim(first.as_ref(), &route, "s1", "assistant--a").is_some());
+        let limited = now(first.as_ref()) + 0.8;
+        first.limit_account(&reference, limited).unwrap();
         assert!(first.release_account("s1", "assistant--a").unwrap());
-        assert!(claim(second.as_ref(), &route, "s2", "assistant--b", NOW).is_none());
-        assert!(claim(second.as_ref(), &route, "s2", "assistant--b", NOW + 101.0).is_some());
+        assert!(claim(second.as_ref(), &route, "s2", "assistant--b").is_none());
+        crate::directorates::registry::suite::until(|| {
+            (now(second.as_ref()) >= limited).then_some(())
+        });
+        assert!(claim(second.as_ref(), &route, "s2", "assistant--b").is_some());
         let row = second
             .accounts()
             .unwrap()
             .into_iter()
             .find(|row| row.account == reference)
             .unwrap();
-        assert_eq!(row.last_used, Some(NOW + 101.0));
-        assert_eq!(row.live_claims(NOW + 101.0).count(), 1);
+        assert!(row.last_used >= Some(limited), "{:?}", row.last_used);
+        assert_eq!(row.live_claims(limited).count(), 1);
     }
 
     fn a_claim_in_another_pool_frees_the_missions_earlier_account(store: &dyn Store) {
@@ -1310,8 +1790,8 @@ mod tests {
         let first = pool(PoolStrategy::Headroom, &[("a", 0, None)]);
         let second = AccountPool::new("other", "claude")
             .account(Account::new("b", AccountKind::ClaudeOauthToken));
-        assert!(claim(registry.as_ref(), &first, "s", "m1", NOW).is_some());
-        assert!(claim(registry.as_ref(), &second, "s", "m1", NOW).is_some());
+        assert!(claim(registry.as_ref(), &first, "s", "m1").is_some());
+        assert!(claim(registry.as_ref(), &second, "s", "m1").is_some());
         assert!(
             state(registry.as_ref(), "a").active.is_empty(),
             "a Mission holds one account at a time"
@@ -1370,7 +1850,6 @@ mod tests {
                             &pool,
                             &format!("station-{index}"),
                             &format!("mission-{round}-{index}"),
-                            NOW + f64::from(round),
                         )
                     })
                 })
@@ -1380,7 +1859,7 @@ mod tests {
                 .collect();
             assert_eq!(winners, ["only"], "round {round}: one winner");
             let registry = store.handle();
-            assert_eq!(state(registry.as_ref(), "only").live_claims(NOW).count(), 1);
+            assert_eq!(claims(registry.as_ref(), "only").len(), 1);
             let holder = state(registry.as_ref(), "only").active[0].clone();
             assert!(
                 registry
@@ -1402,21 +1881,18 @@ mod tests {
             Some("401 Unauthorized")
         );
         // No wait lifts it.
-        for (index, at) in [NOW, NOW + 86_400.0].into_iter().enumerate() {
-            assert_eq!(
-                claim(registry.as_ref(), &pool, "s", &format!("m{index}"), at).as_deref(),
-                Some("b")
-            );
+        for (index, wait) in [0.0, 86_400.0].into_iter().enumerate() {
+            let request = AccountClaimRequest::new(&pool, "s", format!("m{index}"), TTL);
+            let taken = registry
+                .claim_account(&request, now(registry.as_ref()) + wait)
+                .unwrap();
+            assert_eq!(taken, Some(AccountRef::new("team", "b")));
         }
         assert!(registry.clear_sign_in_needed(&account).unwrap());
         assert!(!registry.clear_sign_in_needed(&account).unwrap());
         let request = AccountClaimRequest::new(&pool, "s", "m9", TTL).excluding("b");
         assert_eq!(
-            registry
-                .claim_account(&request, NOW)
-                .unwrap()
-                .map(|state| state.account.account)
-                .as_deref(),
+            ask(registry.as_ref(), &request).as_deref(),
             Some("a"),
             "used again once signed in"
         );
@@ -1425,32 +1901,25 @@ mod tests {
     fn a_limited_account_is_skipped_until_its_reset(store: &dyn Store) {
         let registry = store.handle();
         let pool = pool(PoolStrategy::Headroom, &[("a", 0, None), ("b", 0, None)]);
-        registry
-            .limit_account(&AccountRef::new("team", "a"), NOW + 3_600.0)
-            .unwrap();
-        registry
-            .limit_account(&AccountRef::new("team", "a"), NOW + 60.0)
-            .unwrap();
-        assert_eq!(
-            state(registry.as_ref(), "a").limited_until,
-            Some(NOW + 3_600.0)
-        );
+        let account = AccountRef::new("team", "a");
+        let until = now(registry.as_ref()) + 3_600.0;
+        registry.limit_account(&account, until).unwrap();
+        registry.limit_account(&account, until - 3_000.0).unwrap();
+        assert_eq!(state(registry.as_ref(), "a").limited_until, Some(until));
         for index in 0..3 {
             assert_eq!(
-                claim(registry.as_ref(), &pool, "s", &format!("m{index}"), NOW).as_deref(),
+                claim(registry.as_ref(), &pool, "s", &format!("m{index}")).as_deref(),
                 Some("b")
             );
         }
         let request = AccountClaimRequest::new(&pool, "s", "m9", TTL).excluding("b");
-        assert!(registry.claim_account(&request, NOW).unwrap().is_none());
+        assert_eq!(ask(registry.as_ref(), &request), None);
+        assert!(registry.clear_account_limit(&account).unwrap());
+        assert!(!registry.clear_account_limit(&account).unwrap());
         assert_eq!(
-            registry
-                .claim_account(&request, NOW + 3_600.0)
-                .unwrap()
-                .map(|state| state.account.account)
-                .as_deref(),
+            ask(registry.as_ref(), &request).as_deref(),
             Some("a"),
-            "used again after its reset"
+            "used again once the limit is lifted"
         );
     }
 
@@ -1472,19 +1941,19 @@ mod tests {
         report("b", 200);
         // c has reported nothing, so it counts as half used.
         assert_eq!(
-            claim(registry.as_ref(), &pool, "s", "m1", NOW).as_deref(),
+            claim(registry.as_ref(), &pool, "s", "m1").as_deref(),
             Some("b")
         );
         report("b", 600);
         assert_eq!(
-            claim(registry.as_ref(), &pool, "s", "m2", NOW).as_deref(),
+            claim(registry.as_ref(), &pool, "s", "m2").as_deref(),
             Some("c")
         );
         report("c", 600);
         // b and c are equally used; b's Run has ended and c's has not.
         assert!(registry.release_account("s", "m1").unwrap());
         assert_eq!(
-            claim(registry.as_ref(), &pool, "s", "m3", NOW).as_deref(),
+            claim(registry.as_ref(), &pool, "s", "m3").as_deref(),
             Some("b")
         );
         // A window that has reset counts as unused.
@@ -1493,11 +1962,11 @@ mod tests {
                 &AccountRef::new("team", "a"),
                 &[QuotaWindow::new("five_hour", NOW)
                     .used_permille(900)
-                    .resets_at(NOW + 10.0)],
+                    .resets_at(now(registry.as_ref()) - 1.0)],
             )
             .unwrap();
         assert_eq!(
-            claim(registry.as_ref(), &pool, "s", "m4", NOW + 11.0).as_deref(),
+            claim(registry.as_ref(), &pool, "s", "m4").as_deref(),
             Some("a")
         );
     }
@@ -1507,16 +1976,7 @@ mod tests {
         let accounts = [("a", 1, None), ("b", 5, Some(1)), ("c", 3, None)];
         let rotating = pool(PoolStrategy::RoundRobin, &accounts);
         let picks: Vec<_> = (0..4)
-            .map(|index| {
-                claim(
-                    registry.as_ref(),
-                    &rotating,
-                    "s",
-                    &format!("r{index}"),
-                    NOW + f64::from(index),
-                )
-                .unwrap()
-            })
+            .map(|index| claim(registry.as_ref(), &rotating, "s", &format!("r{index}")).unwrap())
             .collect();
         assert_eq!(picks, ["a", "b", "c", "a"], "b is full after its one Run");
 
@@ -1530,11 +1990,11 @@ mod tests {
             )
             .account(Account::new("c", AccountKind::ClaudeOauthToken).priority(3));
         assert_eq!(
-            claim(registry.as_ref(), &ranked, "s", "p1", NOW).as_deref(),
+            claim(registry.as_ref(), &ranked, "s", "p1").as_deref(),
             Some("b")
         );
         assert_eq!(
-            claim(registry.as_ref(), &ranked, "s", "p2", NOW).as_deref(),
+            claim(registry.as_ref(), &ranked, "s", "p2").as_deref(),
             Some("c")
         );
     }
@@ -1549,62 +2009,42 @@ mod tests {
             )
             .unwrap();
         let request = AccountClaimRequest::new(&pool, "s", "m1", TTL).prefer("b");
-        let chosen = registry.claim_account(&request, NOW).unwrap().unwrap();
-        assert_eq!(chosen.account.account, "b");
+        assert_eq!(ask(registry.as_ref(), &request).as_deref(), Some("b"));
         // Claiming again for the same Run replaces its claim rather than adding one.
-        let again = registry
-            .claim_account(&request, NOW + 1.0)
-            .unwrap()
-            .unwrap();
-        assert_eq!(again.account.account, "b");
-        assert_eq!(again.live_claims(NOW).count(), 1);
+        assert_eq!(ask(registry.as_ref(), &request).as_deref(), Some("b"));
+        assert_eq!(claims(registry.as_ref(), "b"), [on("s", "m1")]);
         // Full for another Run, so the preference gives way.
         let other = AccountClaimRequest::new(&pool, "s", "m2", TTL).prefer("b");
-        assert_eq!(
-            registry
-                .claim_account(&other, NOW)
-                .unwrap()
-                .unwrap()
-                .account
-                .account,
-            "a"
-        );
+        assert_eq!(ask(registry.as_ref(), &other).as_deref(), Some("a"));
     }
 
     fn claims_are_released_on_run_end_and_lapse_with_a_dark_station(store: &dyn Store) {
         let registry = store.handle();
+        let registry = registry.as_ref();
         let pool = pool(PoolStrategy::Headroom, &[("only", 0, Some(1))]);
-        assert!(claim(registry.as_ref(), &pool, "dark", "m1", NOW).is_some());
-        assert!(claim(registry.as_ref(), &pool, "live", "m2", NOW).is_none());
+        assert!(claim(registry, &pool, "dark", "m1").is_some());
+        assert!(claim(registry, &pool, "live", "m2").is_none());
         // The live Station renews its own (it has none here); the dark one renews nothing.
-        registry
-            .renew_account_claims("live", &["m2".to_owned()], TTL, NOW + 30.0)
-            .unwrap();
-        assert!(
-            claim(registry.as_ref(), &pool, "live", "m2", NOW + 30.0).is_none(),
-            "still held"
-        );
+        registry.age_claims(&["m1"], TTL / 2);
+        renew(registry, "live", &[run("m2", None)]);
+        assert!(claim(registry, &pool, "live", "m2").is_none(), "still held");
+        registry.age_claims(&["m1"], TTL / 2 + Duration::from_secs(1));
         assert_eq!(
-            claim(registry.as_ref(), &pool, "live", "m2", NOW + 61.0).as_deref(),
+            claim(registry, &pool, "live", "m2").as_deref(),
             Some("only"),
             "a dark Station's claim lapses with its lease"
         );
         // Renewal keeps the claims of Missions the Station still runs and drops the rest.
-        registry
-            .renew_account_claims("live", &["m2".to_owned()], TTL, NOW + 100.0)
-            .unwrap();
-        assert!(claim(registry.as_ref(), &pool, "x", "m3", NOW + 150.0).is_none());
-        registry
-            .renew_account_claims("live", &[], TTL, NOW + 150.0)
-            .unwrap();
-        assert!(
-            state(registry.as_ref(), "only").active.is_empty(),
-            "fenced out"
-        );
-        assert!(claim(registry.as_ref(), &pool, "x", "m3", NOW + 150.0).is_some());
+        registry.age_claims(&["m2"], TTL / 2 + Duration::from_secs(5));
+        renew(registry, "live", &[run("m2", None)]);
+        registry.age_claims(&["m2"], TTL / 2 + Duration::from_secs(5));
+        assert!(claim(registry, &pool, "x", "m3").is_none(), "renewed");
+        renew(registry, "live", &[]);
+        assert!(state(registry, "only").active.is_empty(), "fenced out");
+        assert!(claim(registry, &pool, "x", "m3").is_some());
         assert!(registry.release_account("x", "m3").unwrap());
         assert!(!registry.release_account("x", "m3").unwrap());
-        assert!(state(registry.as_ref(), "only").active.is_empty());
+        assert!(state(registry, "only").active.is_empty());
     }
 
     fn quota_reports_and_usage_are_kept_per_account(store: &dyn Store) {

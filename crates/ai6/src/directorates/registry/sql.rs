@@ -13,7 +13,7 @@
 //! database's clock, read in the transaction that writes them, so the Stations' own clocks
 //! do not decide who holds a lease.
 //!
-//! The schema, version 6, is created on first use, and the rows of a database of version 2 to 5
+//! The schema, version 7, is created on first use, and the rows of a database of version 2 to 6
 //! move once, when this build first opens it (`moves`); a database whose schema version is newer
 //! is refused, when it is opened and on every write. Secrets are never stored: access
 //! tokens are kept by digest, and credentials stay in Q's secret backends.
@@ -29,6 +29,8 @@ mod access_tokens;
 #[cfg(test)]
 mod access_tokens_tests;
 mod accounts;
+#[cfg(test)]
+mod accounts_tests;
 mod agent_links;
 mod agents;
 mod api_keys;
@@ -444,6 +446,15 @@ fn records_4() -> io::Result<RecordSchema> {
         .table(&mission_book::TOMBSTONES)
         .table(&proposals::TABLE)
         .table(&source_cursors::TABLE)
+        .require_hold()
+        .build()?)
+}
+
+/// The table of records schema version 7 added; the seats beside it are a schema of
+/// `coqui_acp_seats`' own ([`accounts::SEATS`]).
+fn records_5() -> io::Result<RecordSchema> {
+    Ok(RecordSchema::builder("ai6_records_5", 1)
+        .table(&accounts::TABLE)
         .require_hold()
         .build()?)
 }

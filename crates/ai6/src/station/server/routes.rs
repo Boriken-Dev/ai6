@@ -19,7 +19,7 @@ use crate::bounds::Limit;
 use crate::directorates::m::placement::AgentFacts;
 use crate::directorates::m::roster::{Agent, AgentRoute, RouteRef};
 use crate::directorates::q::{Account, AccountKind, AccountPool, RouteStanding, choose_route};
-use crate::directorates::registry::accounts::AccountState;
+use crate::directorates::registry::accounts::AccountBook;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::overlays::{Store, required_closure};
 
@@ -204,7 +204,7 @@ fn standing_of(
     agent: &Agent,
     route: &AgentRoute,
     place: &Place<'_>,
-    states: &[AccountState],
+    book: &AccountBook,
 ) -> Result<(OnRoute, RouteStanding), String> {
     if let Some(reason) = (place.refuses)(route) {
         return Err(reason);
@@ -251,7 +251,7 @@ fn standing_of(
         return Err(format!("its model is not available: {reason}"));
     }
     let routed = agent.on_route(route);
-    let now = state.clock.now() as f64;
+    let (now, states) = (book.now, book.accounts.as_slice());
     let unknown_use = state.station.limits().accounts.unknown_use_permille;
     let (best, implicit) = match accounts::source_of(state, operation, &routed) {
         accounts::Source::Refused(reason) => return Err(reason),
@@ -309,13 +309,13 @@ pub(super) fn survey(
     agent: &Agent,
     place: &Place<'_>,
 ) -> Survey {
-    let states = state.intake.accounts().unwrap_or_default();
+    let book = accounts::book(state);
     let mut survey = Survey {
         open: Vec::new(),
         closed: Vec::new(),
     };
     for route in agent.route_list() {
-        match standing_of(state, operation, agent, &route, place, &states) {
+        match standing_of(state, operation, agent, &route, place, &book) {
             Ok(open) => survey.open.push(open),
             Err(reason) => survey.closed.push((route.reference(), reason)),
         }
@@ -408,8 +408,10 @@ pub(super) fn waits_for_an_account(
     operation: Option<&str>,
     agent: &Agent,
 ) -> bool {
-    let states = state.intake.accounts().unwrap_or_default();
-    let now = state.clock.now() as f64;
+    let AccountBook {
+        now,
+        accounts: states,
+    } = accounts::book(state);
     let unknown_use = state.station.limits().accounts.unknown_use_permille;
     agent.route_list().iter().any(|route| {
         match accounts::source_of(state, operation, &agent.on_route(route)) {

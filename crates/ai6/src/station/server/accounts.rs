@@ -24,7 +24,8 @@ use crate::directorates::q::{
     LoadoutCatalog, PoolChoice, SecretBroker, SecretLease, SecretLeaseRequest, choose_pools,
 };
 use crate::directorates::registry::accounts::{
-    AccountClaimRequest, AccountProfile, AccountRef, AccountState, QuotaWindow, choose_account,
+    AccountBook, AccountClaimRequest, AccountProfile, AccountRef, AccountState, AccountUse,
+    QuotaWindow, choose_account,
 };
 use crate::directorates::registry::runs::RunRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
@@ -79,6 +80,8 @@ pub(crate) struct AccountDesk {
     /// The home of the Station's user, where a harness on the Station's host keeps its own login;
     /// the process's home when none is set.
     ambient_home: Option<PathBuf>,
+    /// Never locked over a call to the Registry, nor is `pending`: a check-in reads both while it
+    /// holds the accounts there ([`tend`]).
     held: Arc<Mutex<BTreeMap<String, Held>>>,
     /// Missions whose account is being claimed and handed over: their claims are renewed
     /// like held ones.
@@ -207,6 +210,8 @@ fn horizon_secs(state: &DaemonState) -> i64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Held {
     account: AccountRef,
+    /// The Run's Operation, when it has one.
+    operation: Option<String>,
     /// Whether the Run can move to another account of this kind and keep its history ([`carries`]).
     carries_run: bool,
 }
@@ -259,6 +264,17 @@ pub(super) fn source_of(state: &DaemonState, operation: Option<&str>, agent: &Ag
             Source::Pools(pools.iter().map(|pool| pool.id().to_owned()).collect())
         }
     }
+}
+
+/// The accounts, and the instant a claim would judge them at; none when the Registry cannot be
+/// read.
+pub(super) fn book(state: &DaemonState) -> AccountBook {
+    let now = state.clock.now() as f64;
+    let empty = AccountBook {
+        now,
+        accounts: Vec::new(),
+    };
+    state.intake.account_book(now).unwrap_or(empty)
 }
 
 /// The best account `pools` have room on at `now`, each pool by its own strategy, the least used
@@ -327,8 +343,10 @@ pub(super) fn answer_for(
                 );
             };
             let pools: Vec<&AccountPool> = ids.iter().filter_map(|id| catalog.pool(id)).collect();
-            let states = state.intake.accounts().unwrap_or_default();
-            let now = state.clock.now() as f64;
+            let AccountBook {
+                now,
+                accounts: states,
+            } = book(state);
             let unknown_use = state.station.limits().accounts.unknown_use_permille;
             if best_account(&pools, &states, now, unknown_use, &state.station_id).is_some() {
                 Ok(Provided::Account(Account {
@@ -357,8 +375,10 @@ pub(super) fn route_carries_run(
     else {
         return false;
     };
-    let states = state.intake.accounts().unwrap_or_default();
-    let now = state.clock.now() as f64;
+    let AccountBook {
+        now,
+        accounts: states,
+    } = book(state);
     let unknown_use = state.station.limits().accounts.unknown_use_permille;
     has_room(
         &pools,
@@ -480,7 +500,8 @@ pub(super) fn claim_implicit(
     lock(&desk.held).insert(
         holder.id.to_owned(),
         Held {
-            account: chosen.account,
+            account: chosen,
+            operation: holder.operation.map(str::to_owned),
             carries_run: false,
         },
     );
@@ -562,7 +583,7 @@ fn claim_and_hand_over(
         .and_then(|record| record.account);
     let (pool, chosen) = claim(state, catalog, pools, holder, earlier.as_ref(), site, now)?;
     let account = pool
-        .get(&chosen.account.account)
+        .get(&chosen.account)
         .ok_or("the claimed account is not configured")?;
     let lease = hand_over(state, broker, pool, account, mission_id, site, environment)?;
     if let Some((_, notices)) = super::provided::view(state, account) {
@@ -574,7 +595,8 @@ fn claim_and_hand_over(
     lock(&state.station.credentials.accounts.held).insert(
         mission_id.to_owned(),
         Held {
-            account: chosen.account.clone(),
+            account: chosen.clone(),
+            operation: holder.operation.map(str::to_owned),
             carries_run: carries(state, pool, account),
         },
     );
@@ -584,7 +606,7 @@ fn claim_and_hand_over(
             TimelineEvent::new(TIMELINE_KIND, "claimed", operation, now)
                 .mission(mission_id)
                 .actor(agent_id)
-                .detail(TimelineDetailKey::Account, chosen.account.to_string())
+                .detail(TimelineDetailKey::Account, chosen.to_string())
                 .detail(TimelineDetailKey::Kind, account.kind_id()),
         );
     }
@@ -610,7 +632,7 @@ fn claim<'a>(
     earlier: Option<&AccountRef>,
     site: Site,
     now: f64,
-) -> Result<(&'a AccountPool, AccountState), String> {
+) -> Result<(&'a AccountPool, AccountRef), String> {
     let request = |pool: &AccountPool| {
         claim_request(state, pool, holder.id).operation(holder.operation.map(str::to_owned))
     };
@@ -654,8 +676,8 @@ fn claim<'a>(
             Err(error) => return Err(failed(pool, error)),
         }
     }
-    let states = state.intake.accounts().unwrap_or_default();
-    Err(no_room(pools, &states, now))
+    let AccountBook { now, accounts } = book(state);
+    Err(no_room(pools, &accounts, now))
 }
 
 /// Puts `account`'s credential where the harness reads it.
@@ -908,9 +930,8 @@ pub(super) fn path_component(id: &str) -> String {
 
 /// Frees the account `mission_id`'s Run holds on this Station, once it stops here.
 pub(super) fn release(state: &DaemonState, mission_id: &str) {
-    if lock(&state.station.credentials.accounts.held)
-        .remove(mission_id)
-        .is_some()
+    let held = lock(&state.station.credentials.accounts.held).remove(mission_id);
+    if held.is_some()
         && let Err(error) = state.intake.release_account(&state.station_id, mission_id)
     {
         tracing::warn!(%error, "account claim of Mission {mission_id:?} not released");
@@ -990,7 +1011,22 @@ pub(super) fn reattach(state: &DaemonState, mission: &Mission, run: &RunRecord) 
         .only(&account.account)
         .in_use();
     let now = state.clock.now() as f64;
-    match state.intake.claim_account(&request, now) {
+    let desk = &state.station.credentials.accounts;
+    // A check-in between the claim and the note of it below leaves the claim.
+    lock(&desk.pending).insert(mission_id.to_owned());
+    let claimed = state.intake.claim_account(&request, now);
+    if matches!(claimed, Ok(Some(_))) {
+        lock(&desk.held).insert(
+            mission_id.to_owned(),
+            Held {
+                account: account.clone(),
+                operation: mission.operation_id.clone(),
+                carries_run,
+            },
+        );
+    }
+    lock(&desk.pending).remove(mission_id);
+    match claimed {
         Ok(Some(_)) => {}
         Ok(None) => {
             tracing::warn!("account {account} of Mission {mission_id:?} could not be claimed");
@@ -1001,13 +1037,6 @@ pub(super) fn reattach(state: &DaemonState, mission: &Mission, run: &RunRecord) 
             return;
         }
     }
-    lock(&state.station.credentials.accounts.held).insert(
-        mission_id.to_owned(),
-        Held {
-            account: account.clone(),
-            carries_run,
-        },
-    );
     if let Some(operation) = mission.operation_id.as_deref() {
         record(
             state,
@@ -1022,9 +1051,32 @@ pub(super) fn reattach(state: &DaemonState, mission: &Mission, run: &RunRecord) 
     }
 }
 
+/// The Runs of this Station that have an account or are being given one, by Mission.
+fn uses(desk: &AccountDesk) -> BTreeMap<String, AccountUse> {
+    let of = |mission: &String| AccountUse {
+        mission: mission.clone(),
+        account: None,
+        operation: None,
+    };
+    // Pending first: an issue moves its Mission to held before it leaves pending.
+    let mut uses: BTreeMap<String, AccountUse> = lock(&desk.pending)
+        .iter()
+        .map(|mission| (mission.clone(), of(mission)))
+        .collect();
+    for (mission, held) in lock(&desk.held).iter() {
+        let run = AccountUse {
+            account: Some(held.account.clone()),
+            operation: held.operation.clone(),
+            ..of(mission)
+        };
+        uses.insert(mission.clone(), run);
+    }
+    uses
+}
+
 /// At each check-in: renews this Station's claims for the Missions it still runs (dropping
-/// any other made before this pass), and removes the private homes of Missions that are over,
-/// after taking back what a harness renewed in one.
+/// any other, and claiming again what lapsed while the Station did not run), and removes the
+/// private homes of Missions that are over, after taking back what a harness renewed in one.
 pub(super) fn tend(state: &DaemonState) {
     let desk = &state.station.credentials.accounts;
     let has_pools = !lock(&desk.held).is_empty()
@@ -1033,15 +1085,11 @@ pub(super) fn tend(state: &DaemonState) {
             .credentials
             .catalog()
             .is_some_and(|catalog| catalog.pools().next().is_some());
-    // Pending first: an issue moves its Mission to held before it leaves pending.
-    let mut missions: BTreeSet<String> = lock(&desk.pending).clone();
-    missions.extend(lock(&desk.held).keys().cloned());
-    let missions: Vec<String> = missions.into_iter().collect();
     let now = state.clock.now() as f64;
     if has_pools
         && let Err(error) = state.intake.renew_account_claims(
             &state.station_id,
-            &missions,
+            &mut || uses(desk).into_values().collect(),
             state.station.limits().accounts.claim_ttl.0,
             now,
         )
@@ -1049,6 +1097,7 @@ pub(super) fn tend(state: &DaemonState) {
         tracing::warn!(%error, "account claims not renewed");
     }
     super::logins::tend(state);
+    let missions: Vec<String> = uses(desk).into_keys().collect();
     sweep_homes(state, &missions);
 }
 
@@ -1403,8 +1452,10 @@ pub(super) fn on_limit(
                 let PoolChoice::Pools(pools) = pools_for(state, catalog, operation, agent) else {
                     return (false, false);
                 };
-                let states = state.intake.accounts().unwrap_or_default();
-                let now = now as f64;
+                let AccountBook {
+                    now,
+                    accounts: states,
+                } = book(state);
                 let unknown_use = state.station.limits().accounts.unknown_use_permille;
                 let station = state.station_id.as_str();
                 (
@@ -1519,8 +1570,10 @@ pub(super) fn intake_hold(
     let PoolChoice::Pools(pools) = pools_for(state, catalog, Some(operation_id), &agent) else {
         return None;
     };
-    let states = state.intake.accounts().ok()?;
-    let now = state.clock.now() as f64;
+    let AccountBook {
+        now,
+        accounts: states,
+    } = state.intake.account_book(state.clock.now() as f64).ok()?;
     let unknown_use = state.station.limits().accounts.unknown_use_permille;
     if has_room(
         &pools,
@@ -1643,6 +1696,7 @@ pub(super) mod testing {
             mission_id.to_owned(),
             super::Held {
                 account,
+                operation: None,
                 carries_run: true,
             },
         );
@@ -4337,6 +4391,27 @@ secret = "race-only"
             Some(true),
             "the check-in renewed the claim being handed over"
         );
+    }
+
+    #[test]
+    fn a_check_in_counts_a_run_again_whose_claim_lapsed_while_the_host_slept() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, _now, _) = pooled_state(root.path(), "", "", CODEX_ONE);
+        let on_it = || {
+            let accounts = state.intake.accounts().unwrap();
+            let claims = accounts.iter().flat_map(|account| &account.active);
+            claims
+                .map(|claim| claim.mission.clone())
+                .collect::<Vec<_>>()
+        };
+        // Its harness goes on with the account, and the Registry holds no claim for it any more.
+        super::testing::hold(&state, "slept", AccountRef::new("solo", "only"));
+        assert!(on_it().is_empty());
+        tend(&state);
+        assert_eq!(on_it(), ["slept"]);
+        release(&state, "slept");
+        tend(&state);
+        assert!(on_it().is_empty(), "it ended, and is not claimed for again");
     }
 
     #[test]

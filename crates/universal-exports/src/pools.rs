@@ -320,14 +320,15 @@ pub(crate) async fn assistant_pools(
     .await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let now = unix_timestamp()?;
-    let states = tokio::task::spawn_blocking(move || registry.accounts())
+    let book = tokio::task::spawn_blocking(move || registry.account_book(now))
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
     Ok(Json(PoolBoard {
-        accounts: states
+        accounts: book
+            .accounts
             .into_iter()
-            .filter_map(|state| assistant_account(state, now))
+            .filter_map(|state| assistant_account(state, book.now))
             .collect(),
         operation_id: String::new(),
     }))
@@ -398,14 +399,15 @@ pub(crate) async fn operation_pools(
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let now = unix_timestamp()?;
     let operation = operation.to_string();
-    let states = tokio::task::spawn_blocking(move || registry.accounts())
+    let book = tokio::task::spawn_blocking(move || registry.account_book(now))
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?;
     Ok(Json(PoolBoard {
-        accounts: states
+        accounts: book
+            .accounts
             .into_iter()
-            .filter_map(|state| board_account(state, &operation, now))
+            .filter_map(|state| board_account(state, &operation, book.now))
             .collect(),
         operation_id: operation,
     }))

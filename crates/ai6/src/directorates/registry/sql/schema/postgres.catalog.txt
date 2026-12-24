@@ -1,8 +1,4 @@
 # columns
-column ai6_accounts account text NO 
-column ai6_accounts pool text NO 
-column ai6_accounts record text NO 
-column ai6_accounts revision bigint NO 
 column ai6_agent_link_codes digest text NO 
 column ai6_agent_link_codes expires double precision NO 
 column ai6_agent_link_codes person text NO 
@@ -211,6 +207,45 @@ column ai6_rec_access_tokens session_cookie boolean NO
 column ai6_rec_access_tokens sign_in text YES 
 column ai6_rec_access_tokens station_run text YES 
 column ai6_rec_access_tokens token_id text NO 
+column ai6_rec_accounts account text NO 
+column ai6_rec_accounts coqui_db_revision bigint NO 0
+column ai6_rec_accounts daily_tokens bytea NO 
+column ai6_rec_accounts last_used bigint YES 
+column ai6_rec_accounts last_used_nsec integer YES 
+column ai6_rec_accounts limited_until bigint YES 
+column ai6_rec_accounts limited_until_nsec integer YES 
+column ai6_rec_accounts login_checked_at bigint YES 
+column ai6_rec_accounts login_checked_at_nsec integer YES 
+column ai6_rec_accounts login_expires_at bigint YES 
+column ai6_rec_accounts login_expires_at_nsec integer YES 
+column ai6_rec_accounts login_failures bigint YES 
+column ai6_rec_accounts login_last_attempt_at bigint YES 
+column ai6_rec_accounts login_last_attempt_at_nsec integer YES 
+column ai6_rec_accounts login_last_result text YES 
+column ai6_rec_accounts login_lease_station text YES 
+column ai6_rec_accounts login_lease_until bigint YES 
+column ai6_rec_accounts login_lease_until_nsec integer YES 
+column ai6_rec_accounts login_needs_person text YES 
+column ai6_rec_accounts login_next_try bigint YES 
+column ai6_rec_accounts login_next_try_nsec integer YES 
+column ai6_rec_accounts login_renewed_at bigint YES 
+column ai6_rec_accounts login_renewed_at_nsec integer YES 
+column ai6_rec_accounts login_requests bytea YES 
+column ai6_rec_accounts login_revision bigint YES 
+column ai6_rec_accounts login_stations bytea YES 
+column ai6_rec_accounts login_warned_at bigint YES 
+column ai6_rec_accounts login_warned_at_nsec integer YES 
+column ai6_rec_accounts pool text NO 
+column ai6_rec_accounts profiles bytea NO 
+column ai6_rec_accounts sign_in_needed text YES 
+column ai6_rec_accounts usage_request_at bigint YES 
+column ai6_rec_accounts usage_request_at_nsec integer YES 
+column ai6_rec_accounts usage_request_by text YES 
+column ai6_rec_accounts usage_request_done_at bigint YES 
+column ai6_rec_accounts usage_request_done_at_nsec integer YES 
+column ai6_rec_accounts usage_request_result text YES 
+column ai6_rec_accounts usage_request_truncated bigint YES 
+column ai6_rec_accounts windows bytea NO 
 column ai6_rec_api_keys account text NO 
 column ai6_rec_api_keys coqui_db_revision bigint NO 0
 column ai6_rec_api_keys created_at bigint NO 
@@ -961,8 +996,23 @@ column coqui_db_revisions version bigint YES
 column coqui_db_schema digest text YES 
 column coqui_db_schema name text NO 
 column coqui_db_schema version bigint NO 
+column seat_accounts account text NO 
+column seat_accounts coqui_db_revision bigint NO 0
+column seat_accounts last_taken bigint YES 
+column seat_accounts last_taken_nsec integer YES 
+column seats account text NO 
+column seats coqui_db_revision bigint NO 0
+column seats expires bigint NO 
+column seats expires_nsec integer NO 
+column seats holder text NO 
+column seats host text NO 
+column seats pid bigint NO 
+column seats pid_started bigint NO 
+column seats project text YES 
+column seats run text NO 
+column seats since bigint NO 
+column seats since_nsec integer NO 
 # indexes
-index ai6_accounts_pkey ai6_accounts CREATE UNIQUE INDEX ai6_accounts_pkey ON ai6_accounts USING btree (pool, account)
 index ai6_agent_link_codes_pkey ai6_agent_link_codes CREATE UNIQUE INDEX ai6_agent_link_codes_pkey ON ai6_agent_link_codes USING btree (digest)
 index ai6_agent_links_peer ai6_agent_links CREATE INDEX ai6_agent_links_peer ON ai6_agent_links USING btree (peer)
 index ai6_agent_links_person ai6_agent_links CREATE INDEX ai6_agent_links_person ON ai6_agent_links USING btree (person)
@@ -1024,6 +1074,7 @@ index ai6_oo_preferences_pkey ai6_oo_preferences CREATE UNIQUE INDEX ai6_oo_pref
 index ai6_principals_pkey ai6_principals CREATE UNIQUE INDEX ai6_principals_pkey ON ai6_principals USING btree (id)
 index ai6_rec_access_tokens_digest ai6_rec_access_tokens CREATE UNIQUE INDEX ai6_rec_access_tokens_digest ON ai6_rec_access_tokens USING btree (digest)
 index ai6_rec_access_tokens_pkey ai6_rec_access_tokens CREATE UNIQUE INDEX ai6_rec_access_tokens_pkey ON ai6_rec_access_tokens USING btree (token_id)
+index ai6_rec_accounts_pkey ai6_rec_accounts CREATE UNIQUE INDEX ai6_rec_accounts_pkey ON ai6_rec_accounts USING btree (pool, account)
 index ai6_rec_api_keys_pkey ai6_rec_api_keys CREATE UNIQUE INDEX ai6_rec_api_keys_pkey ON ai6_rec_api_keys USING btree (id)
 index ai6_rec_approvals_pkey ai6_rec_approvals CREATE UNIQUE INDEX ai6_rec_approvals_pkey ON ai6_rec_approvals USING btree (operation, id)
 index ai6_rec_assistant_log_pkey ai6_rec_assistant_log CREATE UNIQUE INDEX ai6_rec_assistant_log_pkey ON ai6_rec_assistant_log USING btree (id)
@@ -1078,12 +1129,14 @@ index coqui_ix_12dc80af612e71b8 ai6_rec_usage CREATE INDEX coqui_ix_12dc80af612e
 index coqui_ix_1fb049b23cd89a23 ai6_rec_mission_proposals CREATE INDEX coqui_ix_1fb049b23cd89a23 ON ai6_rec_mission_proposals USING btree (operation, state, created_at, created_at_nsec)
 index coqui_ix_2eb66f6cb35b03e2 ai6_rec_assistant_log CREATE INDEX coqui_ix_2eb66f6cb35b03e2 ON ai6_rec_assistant_log USING btree (person, conversation, at, bytes)
 index coqui_ix_374de51cd0c7baee ai6_rec_report_links CREATE INDEX coqui_ix_374de51cd0c7baee ON ai6_rec_report_links USING btree (kind, target, report_id)
+index coqui_ix_3ef01b2f08f123d6 seats CREATE INDEX coqui_ix_3ef01b2f08f123d6 ON seats USING btree (account, expires, expires_nsec)
 index coqui_ix_426ce80040882589 ai6_rec_run_contexts CREATE INDEX coqui_ix_426ce80040882589 ON ai6_rec_run_contexts USING btree (conversation, filed_at, run)
 index coqui_ix_4520b23140dd3c29 ai6_rec_approvals CREATE INDEX coqui_ix_4520b23140dd3c29 ON ai6_rec_approvals USING btree (operation, decided_expires_at, decided_expires_at_nsec) WHERE ((decided_decision = 'approved'::text) AND (question = false) AND (decided_revoked_by IS NULL) AND (decided_spent_at IS NULL) AND (decided_used_at IS NULL) AND (decided_superseded_by IS NULL))
 index coqui_ix_534a0035dc888419 ai6_rec_approvals CREATE INDEX coqui_ix_534a0035dc888419 ON ai6_rec_approvals USING btree (operation, scope_kind)
 index coqui_ix_53e778b863e46b6f ai6_rec_final_reports CREATE INDEX coqui_ix_53e778b863e46b6f ON ai6_rec_final_reports USING btree (mission_id)
 index coqui_ix_546a187b8135d53b ai6_rec_assistant_log CREATE INDEX coqui_ix_546a187b8135d53b ON ai6_rec_assistant_log USING btree (at, id, bytes)
 index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX coqui_ix_5ca999f286b0db83 ON ai6_rec_approvals USING btree (operation, requested_at, requested_at_nsec) WHERE (decided_decision IS NULL)
+index coqui_ix_6289c07c7f8d6d2f seats CREATE INDEX coqui_ix_6289c07c7f8d6d2f ON seats USING btree (holder)
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX coqui_ix_6d053dfada95654c ON ai6_rec_audit USING btree (resource, at, id)
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX coqui_ix_730bdab6b07cd70e ON ai6_rec_runs USING btree (mission_id) WHERE ((result_state = ANY (ARRAY['done'::text, 'failed'::text, 'abandoned'::text, 'blown'::text])) IS NOT TRUE)
 index coqui_ix_74648cf475828060 ai6_rec_briefs CREATE INDEX coqui_ix_74648cf475828060 ON ai6_rec_briefs USING btree (state, changed, key)
@@ -1107,10 +1160,13 @@ index coqui_ix_bb0ebffa92d15e74 ai6_rec_briefs CREATE INDEX coqui_ix_bb0ebffa92d
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX coqui_ix_c18c5fc1c2dcd321 ON ai6_rec_logbook USING btree (station, id)
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX coqui_ix_c25cbae5b146d2ce ON ai6_rec_runs USING btree (provider_id)
 index coqui_ix_c4ce4f9a53c2d0ee ai6_rec_briefs CREATE INDEX coqui_ix_c4ce4f9a53c2d0ee ON ai6_rec_briefs USING btree (reported, key)
+index coqui_ix_c51df4ce17a7d427 seats CREATE INDEX coqui_ix_c51df4ce17a7d427 ON seats USING btree (host)
 index coqui_ix_cffbc28069044ce2 ai6_rec_reports CREATE INDEX coqui_ix_cffbc28069044ce2 ON ai6_rec_reports USING gin (string_to_array(words, ' '::text))
 index coqui_ix_d45a16e16b56f970 ai6_rec_run_contexts CREATE INDEX coqui_ix_d45a16e16b56f970 ON ai6_rec_run_contexts USING btree (filed_at, run)
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX coqui_ix_e63c2aa65597b31c ON ai6_rec_runs USING btree (id) WHERE (status = ANY (ARRAY['active'::text, 'parked'::text]))
 index coqui_ix_efadf02750eef929 ai6_rec_timeline CREATE INDEX coqui_ix_efadf02750eef929 ON ai6_rec_timeline USING btree (operation, at, at_nsec, id)
 index coqui_ix_f51a81042eedb7fb ai6_rec_cable_recipients CREATE INDEX coqui_ix_f51a81042eedb7fb ON ai6_rec_cable_recipients USING btree (state, cable)
 index coqui_ix_ff758772a9102f79 ai6_rec_class_authorizations CREATE INDEX coqui_ix_ff758772a9102f79 ON ai6_rec_class_authorizations USING btree (operation, created_at, created_at_nsec)
+index seat_accounts_pkey seat_accounts CREATE UNIQUE INDEX seat_accounts_pkey ON seat_accounts USING btree (account)
+index seats_pkey seats CREATE UNIQUE INDEX seats_pkey ON seats USING btree (run)
 # views

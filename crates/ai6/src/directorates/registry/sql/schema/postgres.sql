@@ -46,15 +46,6 @@ CREATE TABLE IF NOT EXISTS ai6_agent_records (
     revision BIGINT NOT NULL
 );
 
--- Pool accounts: claims, quota windows and daily tokens, one row per account.
-CREATE TABLE IF NOT EXISTS ai6_accounts (
-    pool TEXT NOT NULL,
-    account TEXT NOT NULL,
-    record TEXT NOT NULL,
-    revision BIGINT NOT NULL,
-    PRIMARY KEY (pool, account)
-);
-
 -- Values sealed to named Stations: ciphertext and who may open it, never a key or a value.
 CREATE TABLE IF NOT EXISTS ai6_sealed_values (
     name TEXT PRIMARY KEY,

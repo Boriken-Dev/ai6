@@ -239,9 +239,9 @@ pub use directorates::q::{
     SecretSource, SecretValue,
 };
 pub use directorates::registry::accounts::{
-    AccountCandidate, AccountClaim, AccountClaimRequest, AccountProfile, AccountRef, AccountState,
-    LoginRequest, LoginRequestAction, LoginState, QuotaWindow, RenewalLease, UsageRequest,
-    choose_account,
+    AccountBook, AccountCandidate, AccountClaim, AccountClaimRequest, AccountProfile, AccountRef,
+    AccountState, AccountUse, LoginRequest, LoginRequestAction, LoginState, QuotaWindow,
+    RenewalLease, UsageRequest, choose_account,
 };
 pub use directorates::registry::agent_links::{
     AgentLinkBind, AgentLinkRecord, AgentLinkStore, CodeBind,

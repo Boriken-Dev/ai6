@@ -3793,7 +3793,7 @@ fn config_check_leaves_an_older_schema_as_it_is() {
             let refused = String::from_utf8_lossy(&output.stderr);
             if command[0] == "config" {
                 assert!(
-                    said.contains("would move the schema from 1 to 6; the check changes nothing"),
+                    said.contains("would move the schema from 1 to 7; the check changes nothing"),
                     "{backend}: {said}{refused}"
                 );
             }
@@ -3897,6 +3897,14 @@ const TABLES_OF_SCHEMA_6: &[&str] = &[
     "ai6_rec_source_cursors",
 ];
 
+/// The tables of records schema 7 brought.
+const TABLES_OF_SCHEMA_7: &[&str] = &["ai6_rec_accounts", "seat_accounts", "seats"];
+
+/// What kept those records before.
+const TEXT_BEFORE_SCHEMA_7: &str = "CREATE TABLE IF NOT EXISTS ai6_accounts (pool TEXT NOT NULL, \
+     account TEXT NOT NULL, record TEXT NOT NULL, revision BIGINT NOT NULL, \
+     PRIMARY KEY (pool, account))";
+
 /// What kept those records before; PostgreSQL's type for the transcript is `BYTEA`.
 const TEXTS_BEFORE_SCHEMA_6: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS ai6_briefs (key TEXT PRIMARY KEY, state TEXT NOT NULL, \
@@ -3951,10 +3959,12 @@ fn at_version_two(location: &str) {
                  revision BIGINT NOT NULL); \
                  UPDATE ai6_schema SET version = 2",
             )?;
-            for table in TABLES_OF_SCHEMA_5.iter().chain(TABLES_OF_SCHEMA_6) {
+            let made = TABLES_OF_SCHEMA_5.iter().chain(TABLES_OF_SCHEMA_6);
+            for table in made.chain(TABLES_OF_SCHEMA_7) {
                 tx.batch(&format!("DROP TABLE IF EXISTS {table}"))?;
             }
-            for statement in TEXTS_BEFORE_SCHEMA_5.iter().chain(TEXTS_BEFORE_SCHEMA_6) {
+            let texts = TEXTS_BEFORE_SCHEMA_5.iter().chain(TEXTS_BEFORE_SCHEMA_6);
+            for statement in texts.chain([&TEXT_BEFORE_SCHEMA_7]) {
                 let bytes = if location.starts_with("postgres") {
                     "BYTEA"
                 } else {
@@ -4008,7 +4018,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         };
         let (passed, said) = run(["config", "check", "--config"]);
         assert!(
-            passed && said.contains("from 2 to 6") && said.contains("to this build's tables: 2"),
+            passed && said.contains("from 2 to 7") && said.contains("to this build's tables: 2"),
             "{backend}: {said}"
         );
         assert_eq!(rows("ai6_audit").unwrap(), 1, "{backend}: nothing moved");
@@ -4061,7 +4071,7 @@ fn a_check_counts_the_rows_a_start_moves_and_move_back_returns_them() {
         let (passed, said) = run(["config", "check", "--config"]);
         assert!(
             passed
-                && said.contains("from 3 to 6")
+                && said.contains("from 3 to 7")
                 && said.contains("its first start drops ai6_kept_audit (1 rows)"),
             "{backend}: {said}"
         );
@@ -4140,7 +4150,7 @@ fn config_check_refuses_a_newer_schema_naming_both() {
         );
         assert_eq!(output.status.code(), Some(1), "{backend}: {said}");
         assert!(
-            said.contains("version 9") && said.contains("up to 6"),
+            said.contains("version 9") && said.contains("up to 7"),
             "{backend}: {said}"
         );
         assert!(!said.contains("every record reads"), "{backend}: {said}");

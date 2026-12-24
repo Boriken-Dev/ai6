@@ -1,8 +1,4 @@
 # columns
-column ai6_accounts account TEXT 1 2 
-column ai6_accounts pool TEXT 1 1 
-column ai6_accounts record TEXT 1 0 
-column ai6_accounts revision INTEGER 1 0 
 column ai6_agent_link_codes digest TEXT 1 1 
 column ai6_agent_link_codes expires REAL 1 0 
 column ai6_agent_link_codes person TEXT 1 0 
@@ -211,6 +207,45 @@ column ai6_rec_access_tokens session_cookie INTEGER 1 0
 column ai6_rec_access_tokens sign_in TEXT 0 0 
 column ai6_rec_access_tokens station_run TEXT 0 0 
 column ai6_rec_access_tokens token_id TEXT 1 1 
+column ai6_rec_accounts account TEXT 1 2 
+column ai6_rec_accounts coqui_db_revision INTEGER 1 0 0
+column ai6_rec_accounts daily_tokens BLOB 1 0 
+column ai6_rec_accounts last_used INTEGER 0 0 
+column ai6_rec_accounts last_used_nsec INTEGER 0 0 
+column ai6_rec_accounts limited_until INTEGER 0 0 
+column ai6_rec_accounts limited_until_nsec INTEGER 0 0 
+column ai6_rec_accounts login_checked_at INTEGER 0 0 
+column ai6_rec_accounts login_checked_at_nsec INTEGER 0 0 
+column ai6_rec_accounts login_expires_at INTEGER 0 0 
+column ai6_rec_accounts login_expires_at_nsec INTEGER 0 0 
+column ai6_rec_accounts login_failures INTEGER 0 0 
+column ai6_rec_accounts login_last_attempt_at INTEGER 0 0 
+column ai6_rec_accounts login_last_attempt_at_nsec INTEGER 0 0 
+column ai6_rec_accounts login_last_result TEXT 0 0 
+column ai6_rec_accounts login_lease_station TEXT 0 0 
+column ai6_rec_accounts login_lease_until INTEGER 0 0 
+column ai6_rec_accounts login_lease_until_nsec INTEGER 0 0 
+column ai6_rec_accounts login_needs_person TEXT 0 0 
+column ai6_rec_accounts login_next_try INTEGER 0 0 
+column ai6_rec_accounts login_next_try_nsec INTEGER 0 0 
+column ai6_rec_accounts login_renewed_at INTEGER 0 0 
+column ai6_rec_accounts login_renewed_at_nsec INTEGER 0 0 
+column ai6_rec_accounts login_requests BLOB 0 0 
+column ai6_rec_accounts login_revision INTEGER 0 0 
+column ai6_rec_accounts login_stations BLOB 0 0 
+column ai6_rec_accounts login_warned_at INTEGER 0 0 
+column ai6_rec_accounts login_warned_at_nsec INTEGER 0 0 
+column ai6_rec_accounts pool TEXT 1 1 
+column ai6_rec_accounts profiles BLOB 1 0 
+column ai6_rec_accounts sign_in_needed TEXT 0 0 
+column ai6_rec_accounts usage_request_at INTEGER 0 0 
+column ai6_rec_accounts usage_request_at_nsec INTEGER 0 0 
+column ai6_rec_accounts usage_request_by TEXT 0 0 
+column ai6_rec_accounts usage_request_done_at INTEGER 0 0 
+column ai6_rec_accounts usage_request_done_at_nsec INTEGER 0 0 
+column ai6_rec_accounts usage_request_result TEXT 0 0 
+column ai6_rec_accounts usage_request_truncated INTEGER 0 0 
+column ai6_rec_accounts windows BLOB 1 0 
 column ai6_rec_api_keys account TEXT 1 0 
 column ai6_rec_api_keys coqui_db_revision INTEGER 1 0 0
 column ai6_rec_api_keys created_at INTEGER 1 0 
@@ -974,6 +1009,22 @@ column coqui_db_text_cffbc28069044ce2_idx segid  1 1
 column coqui_db_text_cffbc28069044ce2_idx term  1 2 
 column coqui_db_textkey_cffbc28069044ce2 coqui_db_rowid INTEGER 0 1 
 column coqui_db_textkey_cffbc28069044ce2 id TEXT 1 0 
+column seat_accounts account TEXT 1 1 
+column seat_accounts coqui_db_revision INTEGER 1 0 0
+column seat_accounts last_taken INTEGER 0 0 
+column seat_accounts last_taken_nsec INTEGER 0 0 
+column seats account TEXT 1 0 
+column seats coqui_db_revision INTEGER 1 0 0
+column seats expires INTEGER 1 0 
+column seats expires_nsec INTEGER 1 0 
+column seats holder TEXT 1 0 
+column seats host TEXT 1 0 
+column seats pid INTEGER 1 0 
+column seats pid_started INTEGER 1 0 
+column seats project TEXT 0 0 
+column seats run TEXT 1 1 
+column seats since INTEGER 1 0 
+column seats since_nsec INTEGER 1 0 
 column sqlite_sequence name  0 0 
 column sqlite_sequence seq  0 0 
 # indexes
@@ -1001,12 +1052,14 @@ index coqui_ix_12dc80af612e71b8 ai6_rec_usage CREATE INDEX "coqui_ix_12dc80af612
 index coqui_ix_1fb049b23cd89a23 ai6_rec_mission_proposals CREATE INDEX "coqui_ix_1fb049b23cd89a23" ON "ai6_rec_mission_proposals" ("operation", "state", "created_at", "created_at_nsec")
 index coqui_ix_2eb66f6cb35b03e2 ai6_rec_assistant_log CREATE INDEX "coqui_ix_2eb66f6cb35b03e2" ON "ai6_rec_assistant_log" ("person", "conversation", "at", "bytes")
 index coqui_ix_374de51cd0c7baee ai6_rec_report_links CREATE INDEX "coqui_ix_374de51cd0c7baee" ON "ai6_rec_report_links" ("kind", "target", "report_id")
+index coqui_ix_3ef01b2f08f123d6 seats CREATE INDEX "coqui_ix_3ef01b2f08f123d6" ON "seats" ("account", "expires", "expires_nsec")
 index coqui_ix_426ce80040882589 ai6_rec_run_contexts CREATE INDEX "coqui_ix_426ce80040882589" ON "ai6_rec_run_contexts" ("conversation", "filed_at", "run")
 index coqui_ix_4520b23140dd3c29 ai6_rec_approvals CREATE INDEX "coqui_ix_4520b23140dd3c29" ON "ai6_rec_approvals" ("operation", "decided_expires_at", "decided_expires_at_nsec") WHERE ((((("decided_decision" = 'approved' AND "question" = 0) AND "decided_revoked_by" IS NULL) AND "decided_spent_at" IS NULL) AND "decided_used_at" IS NULL) AND "decided_superseded_by" IS NULL)
 index coqui_ix_534a0035dc888419 ai6_rec_approvals CREATE INDEX "coqui_ix_534a0035dc888419" ON "ai6_rec_approvals" ("operation", "scope_kind")
 index coqui_ix_53e778b863e46b6f ai6_rec_final_reports CREATE INDEX "coqui_ix_53e778b863e46b6f" ON "ai6_rec_final_reports" ("mission_id")
 index coqui_ix_546a187b8135d53b ai6_rec_assistant_log CREATE INDEX "coqui_ix_546a187b8135d53b" ON "ai6_rec_assistant_log" ("at", "id", "bytes")
 index coqui_ix_5ca999f286b0db83 ai6_rec_approvals CREATE INDEX "coqui_ix_5ca999f286b0db83" ON "ai6_rec_approvals" ("operation", "requested_at", "requested_at_nsec") WHERE "decided_decision" IS NULL
+index coqui_ix_6289c07c7f8d6d2f seats CREATE INDEX "coqui_ix_6289c07c7f8d6d2f" ON "seats" ("holder")
 index coqui_ix_6d053dfada95654c ai6_rec_audit CREATE INDEX "coqui_ix_6d053dfada95654c" ON "ai6_rec_audit" ("resource", "at", "id")
 index coqui_ix_730bdab6b07cd70e ai6_rec_runs CREATE INDEX "coqui_ix_730bdab6b07cd70e" ON "ai6_rec_runs" ("mission_id") WHERE ("result_state" IN ('done', 'failed', 'abandoned', 'blown')) IS NOT TRUE
 index coqui_ix_74648cf475828060 ai6_rec_briefs CREATE INDEX "coqui_ix_74648cf475828060" ON "ai6_rec_briefs" ("state", "changed", "key")
@@ -1030,12 +1083,12 @@ index coqui_ix_bb0ebffa92d15e74 ai6_rec_briefs CREATE INDEX "coqui_ix_bb0ebffa92
 index coqui_ix_c18c5fc1c2dcd321 ai6_rec_logbook CREATE INDEX "coqui_ix_c18c5fc1c2dcd321" ON "ai6_rec_logbook" ("station", "id")
 index coqui_ix_c25cbae5b146d2ce ai6_rec_runs CREATE INDEX "coqui_ix_c25cbae5b146d2ce" ON "ai6_rec_runs" ("provider_id")
 index coqui_ix_c4ce4f9a53c2d0ee ai6_rec_briefs CREATE INDEX "coqui_ix_c4ce4f9a53c2d0ee" ON "ai6_rec_briefs" ("reported", "key")
+index coqui_ix_c51df4ce17a7d427 seats CREATE INDEX "coqui_ix_c51df4ce17a7d427" ON "seats" ("host")
 index coqui_ix_d45a16e16b56f970 ai6_rec_run_contexts CREATE INDEX "coqui_ix_d45a16e16b56f970" ON "ai6_rec_run_contexts" ("filed_at", "run")
 index coqui_ix_e63c2aa65597b31c ai6_rec_runs CREATE INDEX "coqui_ix_e63c2aa65597b31c" ON "ai6_rec_runs" ("id") WHERE "status" IN ('active', 'parked')
 index coqui_ix_efadf02750eef929 ai6_rec_timeline CREATE INDEX "coqui_ix_efadf02750eef929" ON "ai6_rec_timeline" ("operation", "at", "at_nsec", "id")
 index coqui_ix_f51a81042eedb7fb ai6_rec_cable_recipients CREATE INDEX "coqui_ix_f51a81042eedb7fb" ON "ai6_rec_cable_recipients" ("state", "cable")
 index coqui_ix_ff758772a9102f79 ai6_rec_class_authorizations CREATE INDEX "coqui_ix_ff758772a9102f79" ON "ai6_rec_class_authorizations" ("operation", "created_at", "created_at_nsec")
-index sqlite_autoindex_ai6_accounts_1 ai6_accounts 
 index sqlite_autoindex_ai6_agent_link_codes_1 ai6_agent_link_codes 
 index sqlite_autoindex_ai6_agent_links_1 ai6_agent_links 
 index sqlite_autoindex_ai6_agent_records_1 ai6_agent_records 
@@ -1085,6 +1138,7 @@ index sqlite_autoindex_ai6_mission_reviews_1 ai6_mission_reviews
 index sqlite_autoindex_ai6_oo_preferences_1 ai6_oo_preferences 
 index sqlite_autoindex_ai6_principals_1 ai6_principals 
 index sqlite_autoindex_ai6_rec_access_tokens_1 ai6_rec_access_tokens 
+index sqlite_autoindex_ai6_rec_accounts_1 ai6_rec_accounts 
 index sqlite_autoindex_ai6_rec_api_keys_1 ai6_rec_api_keys 
 index sqlite_autoindex_ai6_rec_approvals_1 ai6_rec_approvals 
 index sqlite_autoindex_ai6_rec_assistant_log_1 ai6_rec_assistant_log 
@@ -1127,4 +1181,6 @@ index sqlite_autoindex_ai6_trial_suites_1 ai6_trial_suites
 index sqlite_autoindex_coqui_db_revisions_1 coqui_db_revisions 
 index sqlite_autoindex_coqui_db_schema_1 coqui_db_schema 
 index sqlite_autoindex_coqui_db_textkey_cffbc28069044ce2_1 coqui_db_textkey_cffbc28069044ce2 
+index sqlite_autoindex_seat_accounts_1 seat_accounts 
+index sqlite_autoindex_seats_1 seats 
 # views

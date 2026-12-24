@@ -34,8 +34,9 @@ use crate::directorates::registry::ready::{NotReady, NotReadyKind, SchemaMove};
 /// charges, and version 5 the usage ledgers, the timeline, Moneypenny's log, the Runs' contexts,
 /// the Run ledgers, the access tokens, the Cables, the Reports, the quarantines, the clearance
 /// grants, the holds, the API keys and the Sleeper authorizations, and version 6 the briefs with
-/// their leases, the Mission ids, the Mission proposals and the Source cursors ([`moves`]).
-pub(super) const SCHEMA_VERSION: i64 = 6;
+/// their leases, the Mission ids, the Mission proposals and the Source cursors, and version 7 the pool
+/// accounts, whose claims became seats ([`moves`]).
+pub(super) const SCHEMA_VERSION: i64 = 7;
 
 /// The statements of version 2: what the old Headquarters lease table held moves into
 /// [`LEASES`], the term with it, and the table goes.
@@ -222,8 +223,9 @@ pub(crate) struct Tx<'a> {
 
 /// What a transaction stands on.
 enum Inner<'a> {
-    /// The record tables of this build, with the SQL beside them in the same transaction.
-    Records(RecordTx<'a>),
+    /// The record tables of this build, with the SQL beside them in the same transaction, and the
+    /// store they are of.
+    Records(RecordTx<'a>, &'a Store),
     /// SQL alone: a reading handle on a database whose rows have not moved to records yet.
     Plain(&'a mut dyn Ops),
 }
@@ -233,7 +235,7 @@ impl<'a> Tx<'a> {
     /// write decides on, once for a transaction, naming every table of records it writes.
     pub(crate) fn records(&mut self) -> io::Result<&mut RecordTx<'a>> {
         match &mut self.inner {
-            Inner::Records(records) => Ok(records),
+            Inner::Records(records, _) => Ok(records),
             Inner::Plain(_) => Err(io::Error::new(
                 io::ErrorKind::Unsupported,
                 "this handle was opened to read a database of an earlier schema, whose records \
@@ -244,9 +246,23 @@ impl<'a> Tx<'a> {
 
     fn sql<T>(&mut self, work: impl FnOnce(&mut dyn Ops) -> coqui_db::Result<T>) -> io::Result<T> {
         Ok(match &mut self.inner {
-            Inner::Records(records) => records.sql(|tx| work(tx))?,
+            Inner::Records(records, _) => records.sql(|tx| work(tx))?,
             Inner::Plain(tx) => work(*tx)?,
         })
+    }
+
+    /// Runs `work` on record operations with a hold of their own, in this same transaction. For a
+    /// move alone: its one hold names every table, and a crate that writes its own tables takes
+    /// them itself. What `work` holds must be held already, so that it waits for nobody.
+    pub(super) fn held_again<T>(
+        &mut self,
+        work: impl FnOnce(&mut RecordTx<'_>) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let Inner::Records(records, store) = &mut self.inner else {
+            return Err(io::Error::from(io::ErrorKind::Unsupported));
+        };
+        let store: &Store = store;
+        records.sql(|raw| Ok(work(&mut RecordTx::within(raw, store)?)))?
     }
 
     /// The database's clock, in Unix seconds: one clock for every Station's leases, whatever
@@ -675,7 +691,7 @@ impl Database {
     fn begin<'t>(&'t self, raw: &'t mut coqui_db::Transaction<'_>) -> coqui_db::Result<Tx<'t>> {
         Ok(Tx {
             inner: match &self.kept {
-                Kept::Records(store) => Inner::Records(RecordTx::within(raw, store)?),
+                Kept::Records(store) => Inner::Records(RecordTx::within(raw, store)?, store),
                 Kept::Plain(_) => Inner::Plain(raw),
             },
             carried: None,

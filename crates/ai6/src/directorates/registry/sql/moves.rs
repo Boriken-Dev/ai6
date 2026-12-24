@@ -26,10 +26,10 @@ use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
 use super::{
-    access_tokens, agents, api_keys, approvals, assistant_log, audit, brief_rows, cables, charges,
-    contexts, final_reports, holds, ledgers, logbook, mission_book, proposals, quarantines,
-    records_1, records_2, records_3, records_4, records_stops, report_rows, runs, sleepers,
-    source_cursors, timeline, usage,
+    access_tokens, accounts, agents, api_keys, approvals, assistant_log, audit, brief_rows, cables,
+    charges, contexts, final_reports, holds, ledgers, logbook, mission_book, proposals,
+    quarantines, records_1, records_2, records_3, records_4, records_5, records_stops, report_rows,
+    runs, sleepers, source_cursors, timeline, usage,
 };
 
 /// The last schema version whose families were all text.
@@ -142,6 +142,7 @@ const MOVES: &[(i64, &[Family])] = &[
             source_cursors::FAMILY,
         ],
     ),
+    (7, &[accounts::FAMILY]),
 ];
 
 impl Family {
@@ -210,6 +211,9 @@ fn empty(tx: &mut Tx<'_>, version: i64) -> io::Result<()> {
         records.delete_all(&mission_book::TOMBSTONES)?;
         records.delete_all(&proposals::TABLE)?;
         records.delete_all(&source_cursors::TABLE)?;
+    }
+    if version < 7 {
+        accounts::empty(tx)?;
     }
     Ok(())
 }
@@ -385,6 +389,8 @@ pub(super) fn store_without_stops(database: coqui_db::Database) -> io::Result<St
     store.attach(&records_2()?)?;
     store.attach(&records_3()?)?;
     store.attach(&records_4()?)?;
+    store.attach(&records_5()?)?;
+    store.attach(accounts::SEATS.schema())?;
     Ok(store)
 }
 
@@ -394,7 +400,15 @@ pub(super) fn store_after_others(
 ) -> io::Result<Store> {
     let first = records_1()?;
     let mut store = after_others(OTHERS, || Store::with_database(open()?, &first))?;
-    for schema in [records_2()?, records_3()?, records_4()?, records_stops()?] {
+    let seats = accounts::SEATS.schema().clone();
+    for schema in [
+        records_2()?,
+        records_3()?,
+        records_4()?,
+        records_5()?,
+        seats,
+        records_stops()?,
+    ] {
         after_others(OTHERS, || store.attach(&schema))?;
     }
     Ok(store)

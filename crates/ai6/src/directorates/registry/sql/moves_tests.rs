@@ -125,6 +125,12 @@ const OLD_TABLES_6: &[&str] = &[
      PRIMARY KEY (operation, provider))",
 ];
 
+/// The table schema 7 moved, as the schema files of the builds before it made it.
+const OLD_TABLES_7: &[&str] = &[
+    "CREATE TABLE ai6_accounts (pool TEXT NOT NULL, account TEXT NOT NULL, record TEXT NOT NULL, \
+     revision BIGINT NOT NULL, PRIMARY KEY (pool, account))",
+];
+
 /// The tables of records schema 3 brought.
 const NEW_TABLES: &[&str] = &["ai6_rec_audit", "ai6_rec_logbook", "ai6_rec_runs"];
 
@@ -171,6 +177,12 @@ const NEW_TABLES_6: &[&str] = &[
     "ai6_rec_mission_proposals",
     "ai6_rec_source_cursors",
 ];
+
+/// The tables of records schema 7 brought.
+const NEW_TABLES_7: &[&str] = &["ai6_rec_accounts", "seat_accounts", "seats"];
+
+/// The schemas of records schema 7 brought.
+const NEW_SCHEMAS_7: &[&str] = &["ai6_records_5", "coqui_acp_seats"];
 
 /// What schema 3 kept of schema 2, and its names there.
 const KEPT_TABLES: &[(&str, &str)] = &[
@@ -232,11 +244,21 @@ pub(super) fn make_earlier(location: &str) {
             // Where coqui-db keeps the versions of its tables goes too.
             let versions = ["coqui_db_schema", "coqui_db_revisions"];
             let made = NEW_TABLES.iter().chain(NEW_TABLES_4).chain(NEW_TABLES_5);
-            for table in made.chain(NEW_TABLES_6).chain(&versions) {
+            let made = made.chain(NEW_TABLES_6).chain(NEW_TABLES_7);
+            for table in made.chain(&versions) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
             tx.batch("DROP TABLE ai6_rec_station_stops")?;
-            make_old(tx, &[OLD_TABLES, OLD_TABLES_4, OLD_TABLES_5, OLD_TABLES_6])?;
+            make_old(
+                tx,
+                &[
+                    OLD_TABLES,
+                    OLD_TABLES_4,
+                    OLD_TABLES_5,
+                    OLD_TABLES_6,
+                    OLD_TABLES_7,
+                ],
+            )?;
             tx.batch("UPDATE ai6_schema SET version = 2")
         })
         .unwrap();
@@ -248,19 +270,30 @@ pub(super) fn make_version_3(location: &str) {
     SqlRegistry::open(location).unwrap();
     raw(location)
         .write(|tx| {
-            for table in NEW_TABLES_4.iter().chain(NEW_TABLES_5).chain(NEW_TABLES_6) {
+            let made = NEW_TABLES_4.iter().chain(NEW_TABLES_5);
+            for table in made.chain(NEW_TABLES_6).chain(NEW_TABLES_7) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
             tx.batch("DROP TABLE ai6_rec_station_stops")?;
-            for made in [
+            let made = [
                 "ai6_records_stops",
                 "ai6_records_2",
                 "ai6_records_3",
                 "ai6_records_4",
-            ] {
+            ];
+            for made in made.iter().chain(NEW_SCHEMAS_7) {
                 forget(tx, made)?;
             }
-            make_old(tx, &[OLD_TABLES, OLD_TABLES_4, OLD_TABLES_5, OLD_TABLES_6])?;
+            make_old(
+                tx,
+                &[
+                    OLD_TABLES,
+                    OLD_TABLES_4,
+                    OLD_TABLES_5,
+                    OLD_TABLES_6,
+                    OLD_TABLES_7,
+                ],
+            )?;
             for (old, kept) in KEPT_TABLES {
                 tx.batch(&format!("ALTER TABLE {old} RENAME TO {kept}"))?;
             }
@@ -274,13 +307,17 @@ pub(super) fn make_version_4(location: &str) {
     SqlRegistry::open(location).unwrap();
     raw(location)
         .write(|tx| {
-            for table in NEW_TABLES_5.iter().chain(NEW_TABLES_6) {
+            for table in NEW_TABLES_5.iter().chain(NEW_TABLES_6).chain(NEW_TABLES_7) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
-            for made in ["ai6_records_3", "ai6_records_4"] {
+            let made = ["ai6_records_3", "ai6_records_4"];
+            for made in made.iter().chain(NEW_SCHEMAS_7) {
                 forget(tx, made)?;
             }
-            make_old(tx, &[OLD_TABLES_4, OLD_TABLES_5, OLD_TABLES_6])?;
+            make_old(
+                tx,
+                &[OLD_TABLES_4, OLD_TABLES_5, OLD_TABLES_6, OLD_TABLES_7],
+            )?;
             for (old, kept) in KEPT_TABLES_4 {
                 tx.batch(&format!("ALTER TABLE {old} RENAME TO {kept}"))?;
             }
@@ -294,21 +331,46 @@ pub(super) fn make_version_5(location: &str) {
     SqlRegistry::open(location).unwrap();
     raw(location)
         .write(|tx| {
-            for table in NEW_TABLES_6 {
+            for table in NEW_TABLES_6.iter().chain(NEW_TABLES_7) {
                 tx.batch(&format!("DROP TABLE {table}"))?;
             }
-            forget(tx, "ai6_records_4")?;
-            make_old(tx, &[OLD_TABLES_5, OLD_TABLES_6])?;
-            // The names the move to schema 5 gave what it kept.
-            for statement in OLD_TABLES_5 {
-                if let Some(rest) = statement.strip_prefix("CREATE TABLE ai6_") {
-                    let name = rest.split(' ').next().unwrap();
-                    tx.batch(&format!("ALTER TABLE ai6_{name} RENAME TO ai6_kept_{name}"))?;
-                }
+            for made in ["ai6_records_4"].iter().chain(NEW_SCHEMAS_7) {
+                forget(tx, made)?;
             }
+            make_old(tx, &[OLD_TABLES_5, OLD_TABLES_6, OLD_TABLES_7])?;
+            keep(tx, OLD_TABLES_5)?;
             tx.batch("UPDATE ai6_schema SET version = 5")
         })
         .unwrap();
+}
+
+/// As [`make_version_5`], one of schema 6 with what it kept of schema 5.
+pub(super) fn make_version_6(location: &str) {
+    SqlRegistry::open(location).unwrap();
+    raw(location)
+        .write(|tx| {
+            for table in NEW_TABLES_7 {
+                tx.batch(&format!("DROP TABLE {table}"))?;
+            }
+            for made in NEW_SCHEMAS_7 {
+                forget(tx, made)?;
+            }
+            make_old(tx, &[OLD_TABLES_6, OLD_TABLES_7])?;
+            keep(tx, OLD_TABLES_6)?;
+            tx.batch("UPDATE ai6_schema SET version = 6")
+        })
+        .unwrap();
+}
+
+/// Gives the tables `statements` made the names a move keeps them under.
+fn keep(tx: &mut coqui_db::Transaction<'_>, statements: &[&str]) -> coqui_db::Result<()> {
+    for statement in statements {
+        if let Some(rest) = statement.strip_prefix("CREATE TABLE ai6_") {
+            let name = rest.split(' ').next().unwrap();
+            tx.batch(&format!("ALTER TABLE ai6_{name} RENAME TO ai6_kept_{name}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Makes the tables the statements of each of `versions` name.
