@@ -26,8 +26,8 @@ use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
 use super::{
-    approvals, audit, charges, final_reports, logbook, records_1, records_2, records_3,
-    records_stops, runs, timeline, usage,
+    approvals, assistant_log, audit, charges, contexts, final_reports, ledgers, logbook, records_1,
+    records_2, records_3, records_stops, runs, timeline, usage,
 };
 
 /// The last schema version whose families were all text.
@@ -103,7 +103,17 @@ const MOVES: &[(i64, &[Family])] = &[
             charges::FAMILY,
         ],
     ),
-    (5, &[usage::FAMILY, timeline::FAMILY]),
+    (
+        5,
+        &[
+            usage::FAMILY,
+            timeline::FAMILY,
+            assistant_log::FAMILY,
+            contexts::FAMILY,
+            ledgers::FAMILY,
+            ledgers::LINES,
+        ],
+    ),
 ];
 
 impl Family {
@@ -144,6 +154,10 @@ fn empty(tx: &mut Tx<'_>, version: i64) -> io::Result<()> {
     if version < 5 {
         records.delete_all(&usage::TABLE)?;
         records.delete_all(&timeline::TABLE)?;
+        records.delete_all(&assistant_log::TABLE)?;
+        records.delete_all(&contexts::TABLE)?;
+        records.delete_all(&ledgers::TABLE)?;
+        records.delete_all(&ledgers::LINE_TABLE)?;
     }
     Ok(())
 }
@@ -794,6 +808,11 @@ impl<T: FromWalk> GiveBack<'_, T> {
     /// Writes the records the kept table lacks or holds otherwise, and removes the rows whose
     /// record is gone. A row whose record did not change keeps its text.
     pub(super) fn run(&self, tx: &mut Tx<'_>) -> io::Result<()> {
+        self.run_by(tx, PAGE as u64)
+    }
+
+    /// As [`run`](Self::run), holding `page` records at a time.
+    pub(super) fn run_by(&self, tx: &mut Tx<'_>, page: u64) -> io::Result<()> {
         let (kept, key, text) = self.kept;
         let order = Order::by_key();
         let mut cursor: Option<Vec<Value>> = None;
@@ -804,7 +823,7 @@ impl<T: FromWalk> GiveBack<'_, T> {
             }
             let page = tx
                 .records()?
-                .rows(self.table, &query.order(order.clone()).limit(PAGE as u64))?;
+                .rows(self.table, &query.order(order.clone()).limit(page))?;
             let Some(last) = page.last() else { break };
             cursor = Some(last.key.clone());
             let asked: Vec<String> = (0..page.len())
@@ -833,22 +852,40 @@ impl<T: FromWalk> GiveBack<'_, T> {
                 }
             }
         }
-        let records = self.table.name();
-        let one: Vec<String> = self
+        let records: Vec<&str> = self
             .table
             .key_columns()
-            .zip(key)
-            .map(|(record, key)| format!("{records}.{} = {kept}.{key}", record.name()))
+            .map(|column| column.name())
             .collect();
-        tx.execute(
-            &format!(
-                "DELETE FROM {kept} WHERE NOT EXISTS (SELECT 1 FROM {records} WHERE {})",
-                one.join(" AND ")
-            ),
-            &[],
-        )?;
-        Ok(())
+        remove_gone(tx, (kept, key), (self.table.name(), &records))
     }
+}
+
+/// Removes the rows of the table `family` kept whose record is gone. The records' key has the names
+/// of the kept table's.
+pub(super) fn forget_gone(tx: &mut Tx<'_>, family: &Family) -> io::Result<()> {
+    remove_gone(tx, (family.kept, family.key), (family.records, family.key))
+}
+
+/// Removes the rows of the table `kept` whose key no row of `records` has.
+fn remove_gone(
+    tx: &mut Tx<'_>,
+    (kept, key): (&str, &[&str]),
+    (records, record_key): (&str, &[&str]),
+) -> io::Result<()> {
+    let one: Vec<String> = record_key
+        .iter()
+        .zip(key)
+        .map(|(record, key)| format!("{records}.{record} = {kept}.{key}"))
+        .collect();
+    tx.execute(
+        &format!(
+            "DELETE FROM {kept} WHERE NOT EXISTS (SELECT 1 FROM {records} WHERE {})",
+            one.join(" AND ")
+        ),
+        &[],
+    )?;
+    Ok(())
 }
 
 /// The parts of a record's key, all of them text.

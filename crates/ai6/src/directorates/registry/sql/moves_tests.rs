@@ -52,6 +52,17 @@ const OLD_TABLES_5: &[&str] = &[
     "CREATE TABLE ai6_timeline (id TEXT PRIMARY KEY, operation TEXT NOT NULL, \
      at_micros BIGINT NOT NULL, event TEXT NOT NULL, revision BIGINT NOT NULL)",
     "CREATE INDEX ai6_timeline_order ON ai6_timeline (at_micros, id)",
+    "CREATE TABLE ai6_assistant_log (id TEXT PRIMARY KEY, conversation TEXT NOT NULL, \
+     person TEXT NOT NULL, at_micros BIGINT NOT NULL, bytes BIGINT NOT NULL, \
+     entry TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_run_contexts (run TEXT PRIMARY KEY, conversation TEXT NOT NULL, \
+     operation TEXT NOT NULL, filed_micros BIGINT NOT NULL, record TEXT NOT NULL, \
+     content TEXT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_run_ledgers (mission TEXT PRIMARY KEY, operation TEXT NOT NULL, \
+     header TEXT NOT NULL, updated_micros BIGINT NOT NULL, cut BIGINT NOT NULL, \
+     next_seq BIGINT NOT NULL, bytes BIGINT NOT NULL, revision BIGINT NOT NULL)",
+    "CREATE TABLE ai6_run_ledger_lines (mission TEXT NOT NULL, seq BIGINT NOT NULL, \
+     line TEXT NOT NULL, revision BIGINT NOT NULL, PRIMARY KEY (mission, seq))",
 ];
 
 /// The tables of records schema 3 brought.
@@ -66,7 +77,14 @@ const NEW_TABLES_4: &[&str] = &[
 ];
 
 /// The tables of records schema 5 brought.
-const NEW_TABLES_5: &[&str] = &["ai6_rec_usage", "ai6_rec_timeline"];
+const NEW_TABLES_5: &[&str] = &[
+    "ai6_rec_usage",
+    "ai6_rec_timeline",
+    "ai6_rec_assistant_log",
+    "ai6_rec_run_contexts",
+    "ai6_rec_run_ledgers",
+    "ai6_rec_run_ledger_lines",
+];
 
 /// What schema 3 kept of schema 2, and its names there.
 const KEPT_TABLES: &[(&str, &str)] = &[

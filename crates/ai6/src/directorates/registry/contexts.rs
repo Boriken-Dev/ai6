@@ -44,8 +44,20 @@ pub enum ContextOwner {
 
 /// Where a context came from.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    guatiao::ToValue,
+    guatiao::FromValue,
+    guatiao::Schema,
+)]
 #[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
 pub enum ContextSource {
     /// The harness's own record of the Run.
     Harness,

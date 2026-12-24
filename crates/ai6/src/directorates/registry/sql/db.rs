@@ -31,7 +31,8 @@ use crate::directorates::registry::ready::{NotReady, NotReadyKind, SchemaMove};
 /// The schema version this build writes; a newer database is refused. Version 2 moved the
 /// Headquarters lease into the shared lease table; version 3 moved the audit log, the Station
 /// logbooks and the Runs into tables of records, version 4 green ink, the final reports and the
-/// charges, and version 5 the usage ledgers and the timeline ([`moves`]).
+/// charges, and version 5 the usage ledgers, the timeline, Moneypenny's log, the Runs' contexts and
+/// the Run ledgers ([`moves`]).
 pub(super) const SCHEMA_VERSION: i64 = 5;
 
 /// The statements of version 2: what the old Headquarters lease table held moves into
@@ -208,6 +209,8 @@ impl Ops for coqui_db::Transaction<'_> {
 /// An open transaction.
 pub(crate) struct Tx<'a> {
     inner: Inner<'a>,
+    /// What a move carries from one row to the next: a key and a sum.
+    pub(super) carried: Option<(String, i64)>,
 }
 
 /// What a transaction stands on.
@@ -649,6 +652,7 @@ impl Database {
                 Kept::Records(store) => Inner::Records(RecordTx::within(raw, store)?),
                 Kept::Plain(_) => Inner::Plain(raw),
             },
+            carried: None,
         })
     }
 

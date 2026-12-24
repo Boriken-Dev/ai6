@@ -21,6 +21,11 @@ use crate::bounds::Limit;
 /// How a body line that opens a turn starts, in the format's canonical spelling.
 const TURN_START: &str = r#"{"method":"session/prompt""#;
 
+/// Whether a body line opens a turn.
+pub(super) fn opens_turn(line: &str) -> bool {
+    line.starts_with(TURN_START)
+}
+
 /// One Mission's ledger.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq)]
@@ -168,12 +173,6 @@ impl<'a> LedgerWrite<'a> {
         }
         Ok(())
     }
-
-    /// When it was written in whole microseconds.
-    #[cfg(any(feature = "sqlite", feature = "postgres"))]
-    pub(super) fn micros(&self) -> i64 {
-        (self.at.max(0.0) * 1_000_000.0) as i64
-    }
 }
 
 /// Each Mission's Run ledger.
@@ -208,7 +207,7 @@ pub(super) fn cut_point(lines: &[String], limit: Limit) -> usize {
         bytes -= lines[drop].len() + 1;
         drop += 1;
     }
-    let starts = |index: usize| lines[index].starts_with(TURN_START);
+    let starts = |index: usize| opens_turn(&lines[index]);
     (drop..lines.len())
         .find(|index| starts(*index))
         .or_else(|| (0..lines.len()).rev().find(|index| starts(*index)))
@@ -377,6 +376,7 @@ mod tests {
         a_ledger_past_its_bound_drops_whole_turns_from_the_front,
         the_ledger_written_to_longest_ago_goes_past_the_bound,
         a_ledger_write_without_its_parts_is_refused,
+        a_ledger_is_cut_where_the_rule_says_after_every_write,
     );
 
     const HEADER: &str = r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"ai6"}}"#;
@@ -471,6 +471,36 @@ mod tests {
         assert!(registry.run_ledger("m-1").unwrap().is_none());
         assert!(registry.run_ledger("m-2").unwrap().is_some());
         assert!(registry.run_ledger("m-3").unwrap().is_some());
+    }
+
+    /// Writes of many shapes against the rule itself, applied here to all that was written.
+    fn a_ledger_is_cut_where_the_rule_says_after_every_write(store: &dyn Store) {
+        let mut limits = RegistryLimits::default();
+        limits.ledgers.ledger_bytes = Limit::at(900);
+        let registry = store.handle_with(limits);
+        let (mut held, mut cut) = (Vec::<String>::new(), 0);
+        for n in 0..60_usize {
+            // Turns of one line to six, some longer than the bound, and a write in a turn's middle.
+            let mut lines: Vec<String> = (0..n * 7 % 6)
+                .map(|step| said(&"é".repeat(n * 13 % 47 + step)))
+                .collect();
+            if n % 11 == 5 {
+                lines.push(said(&"x".repeat(950)));
+            }
+            if n % 3 != 1 {
+                lines.insert(lines.len() / 2, prompt(&format!("turn {n}")));
+            }
+            registry
+                .append_run_ledger(&write("m-1", HEADER, &lines, n as f64 + 1.0))
+                .unwrap();
+            held.extend(lines);
+            let first = cut_point(&held, Limit::at(900));
+            held.drain(..first);
+            cut += first as u64;
+            let read = registry.run_ledger("m-1").unwrap().unwrap();
+            assert_eq!((read.cut, &read.lines), (cut, &held), "write {n}");
+        }
+        assert!(cut > 60);
     }
 
     fn a_ledger_write_without_its_parts_is_refused(store: &dyn Store) {

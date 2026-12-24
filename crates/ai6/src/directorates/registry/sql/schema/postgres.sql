@@ -582,55 +582,6 @@ CREATE TABLE IF NOT EXISTS ai6_issue_proposals (
     revision BIGINT NOT NULL
 );
 
--- Moneypenny's conversation log: one row per entry, the entry as JSON; bytes is its size.
-CREATE TABLE IF NOT EXISTS ai6_assistant_log (
-    id TEXT PRIMARY KEY,
-    conversation TEXT NOT NULL,
-    person TEXT NOT NULL,
-    at_micros BIGINT NOT NULL,
-    bytes BIGINT NOT NULL,
-    entry TEXT NOT NULL,
-    revision BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ai6_assistant_log_conversation ON ai6_assistant_log (conversation, at_micros, id);
-CREATE INDEX IF NOT EXISTS ai6_assistant_log_person ON ai6_assistant_log (person);
-CREATE INDEX IF NOT EXISTS ai6_assistant_log_order ON ai6_assistant_log (at_micros, id);
-
--- Each Run's harness context: the record as JSON, its content as text. conversation is
--- '' for a Mission's Run, operation '' for one of Moneypenny's.
-CREATE TABLE IF NOT EXISTS ai6_run_contexts (
-    run TEXT PRIMARY KEY,
-    conversation TEXT NOT NULL,
-    operation TEXT NOT NULL,
-    filed_micros BIGINT NOT NULL,
-    record TEXT NOT NULL,
-    content TEXT NOT NULL,
-    revision BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ai6_run_contexts_conversation ON ai6_run_contexts (conversation);
-CREATE INDEX IF NOT EXISTS ai6_run_contexts_order ON ai6_run_contexts (filed_micros, run);
-
--- Each Mission's Run ledger: the history header and counters here, the lines one row each
--- in order of seq. cut counts the lines the size bound dropped from the front.
-CREATE TABLE IF NOT EXISTS ai6_run_ledgers (
-    mission TEXT PRIMARY KEY,
-    operation TEXT NOT NULL,
-    header TEXT NOT NULL,
-    updated_micros BIGINT NOT NULL,
-    cut BIGINT NOT NULL,
-    next_seq BIGINT NOT NULL,
-    bytes BIGINT NOT NULL,
-    revision BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS ai6_run_ledgers_order ON ai6_run_ledgers (updated_micros, mission);
-CREATE TABLE IF NOT EXISTS ai6_run_ledger_lines (
-    mission TEXT NOT NULL,
-    seq BIGINT NOT NULL,
-    line TEXT NOT NULL,
-    revision BIGINT NOT NULL,
-    PRIMARY KEY (mission, seq)
-);
-
 CREATE TABLE IF NOT EXISTS ai6_oo_preferences (
     person TEXT PRIMARY KEY NOT NULL,
     record TEXT NOT NULL,

@@ -5,7 +5,7 @@ use std::io;
 use super::briefs::filed_row;
 use super::db::Tx;
 use super::runs::{mission_records, run_in};
-use super::{SqlRegistry, approvals, final_reports, runs, usage};
+use super::{SqlRegistry, approvals, contexts, final_reports, ledgers, runs, usage};
 use crate::directorates::registry::purge::{
     PurgeError, PurgeStore, Removed, brief_revision, check_mission, check_run, kinds, run_revision,
 };
@@ -25,7 +25,14 @@ impl PurgeStore for SqlRegistry {
         validate_registry_key(mission_id)?;
         self.write(|tx, clock| {
             tx.records()?
-                .hold(&[&*runs::TABLE, &*approvals::TABLE, &*final_reports::TABLE])
+                .hold(&[
+                    &*runs::TABLE,
+                    &*approvals::TABLE,
+                    &*final_reports::TABLE,
+                    &*contexts::TABLE,
+                    &*ledgers::TABLE,
+                    &*ledgers::LINE_TABLE,
+                ])
                 .map_err(io::Error::from)?;
             let row = tx
                 .query_opt(
@@ -45,13 +52,7 @@ impl PurgeStore for SqlRegistry {
             );
             let run_ids: Vec<String> = runs.iter().map(|run| run.id.clone()).collect();
             for run in &run_ids {
-                removed.add(
-                    kinds::CONTEXTS,
-                    tx.execute(
-                        "DELETE FROM ai6_run_contexts WHERE run = $1",
-                        &[run.as_str().into()],
-                    )?,
-                );
+                removed.add(kinds::CONTEXTS, self.remove_context(tx, run)?);
             }
             removed.add(
                 kinds::FINAL_REPORTS,
@@ -62,18 +63,10 @@ impl PurgeStore for SqlRegistry {
                 kinds::APPROVALS,
                 self.remove_mission_approvals(tx, mission_id)?,
             );
-            removed.add(
-                kinds::LEDGER_LINES,
-                tx.execute(
-                    "DELETE FROM ai6_run_ledger_lines WHERE mission = $1",
-                    &[mission_id.into()],
-                )?,
-            );
+            let (ledgers, lines) = self.remove_ledger(tx, mission_id)?;
+            removed.add(kinds::LEDGER_LINES, lines);
+            removed.add(kinds::LEDGERS, ledgers);
             for (kind, sql) in [
-                (
-                    kinds::LEDGERS,
-                    "DELETE FROM ai6_run_ledgers WHERE mission = $1",
-                ),
                 (
                     kinds::REVIEWS,
                     "DELETE FROM ai6_mission_reviews WHERE mission_id = $1",
@@ -135,7 +128,12 @@ impl PurgeStore for SqlRegistry {
         validate_registry_key(run_id)?;
         self.write(|tx, _| {
             tx.records()?
-                .hold(&[&*runs::TABLE, &*final_reports::TABLE, &*usage::TABLE])
+                .hold(&[
+                    &*runs::TABLE,
+                    &*final_reports::TABLE,
+                    &*usage::TABLE,
+                    &*contexts::TABLE,
+                ])
                 .map_err(io::Error::from)?;
             let record = run_in(tx, run_id)?.ok_or(PurgeError::NotFound)?;
             check_run(&record, run_revision(&record)?, expected_revision)?;
@@ -144,13 +142,7 @@ impl PurgeStore for SqlRegistry {
             if self.remove_run_usage(tx, operation, &record.mission_id, run_id)? {
                 removed.add(kinds::USAGE, 1);
             }
-            removed.add(
-                kinds::CONTEXTS,
-                tx.execute(
-                    "DELETE FROM ai6_run_contexts WHERE run = $1",
-                    &[run_id.into()],
-                )?,
-            );
+            removed.add(kinds::CONTEXTS, self.remove_context(tx, run_id)?);
             removed.add(kinds::FINAL_REPORTS, self.remove_final_report(tx, run_id)?);
             removed.add(kinds::RUNS, self.remove_run(tx, run_id)?);
             Ok(removed)

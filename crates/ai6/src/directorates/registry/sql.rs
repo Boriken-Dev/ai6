@@ -32,6 +32,7 @@ mod api_keys;
 mod approvals;
 #[cfg(test)]
 mod approvals_tests;
+mod assistant_log;
 mod audit;
 mod briefs;
 #[cfg(test)]
@@ -39,6 +40,7 @@ mod catalog;
 mod charges;
 #[cfg(test)]
 mod charges_tests;
+mod contexts;
 mod controls;
 pub(crate) mod db;
 mod factors;
@@ -77,7 +79,8 @@ mod stops;
 mod timeline;
 #[cfg(test)]
 mod timeline_tests;
-mod transcripts;
+#[cfg(test)]
+mod transcripts_tests;
 mod trials;
 mod usage;
 #[cfg(test)]
@@ -387,6 +390,10 @@ fn records_3() -> io::Result<RecordSchema> {
     Ok(RecordSchema::builder("ai6_records_3", 1)
         .table(&usage::TABLE)
         .table(&timeline::TABLE)
+        .table(&assistant_log::TABLE)
+        .table(&contexts::TABLE)
+        .table(&ledgers::TABLE)
+        .table(&ledgers::LINE_TABLE)
         .require_hold()
         .build()?)
 }
@@ -1291,32 +1298,6 @@ mod tests {
                 reopened.oo_preferences("viewer").unwrap(),
                 Some(preferences)
             );
-        });
-    }
-
-    #[test]
-    fn a_database_from_before_run_ledgers_gains_their_tables_and_keeps_its_rows() {
-        on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
-            old.set_source_cursor("G", "github", "2026-01-01").unwrap();
-            let header = r#"{"format":"coqui-acp-history","version":1,"id":"5f0f6d6e-3f3c-4f1a-8a52-1c1e6f0b9a77","origin":{"harness":"ai6"}}"#;
-            let prompt =
-                r#"{"method":"session/prompt","params":{"prompt":[{"text":"q","type":"text"}]}}"#;
-            let lines = [prompt.to_owned()];
-            let write = crate::LedgerWrite::new("m", "G", header, &lines, 1.0);
-            old.append_run_ledger(&write).unwrap();
-            alter(&old, "DROP TABLE ai6_run_ledger_lines");
-            alter(&old, "DROP TABLE ai6_run_ledgers");
-
-            // A database without the tables opens, makes them, and keeps what it held.
-            let again = SqlRegistry::open(location).unwrap();
-            assert!(again.run_ledger("m").unwrap().is_none());
-            assert_eq!(
-                again.source_cursor("G", "github").unwrap().as_deref(),
-                Some("2026-01-01")
-            );
-            again.append_run_ledger(&write).unwrap();
-            assert_eq!(again.run_ledger("m").unwrap().unwrap().lines, [prompt]);
         });
     }
 

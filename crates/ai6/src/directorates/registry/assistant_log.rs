@@ -7,6 +7,7 @@
 //! tokens are never part of one. Retention is the gateway's: [`AssistantLogStore::prune_assistant_log`]
 //! drops entries by age and keeps the newest that fit a size.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -88,7 +89,7 @@ macro_rules! assistant_events {
                 }
             }
 
-            fn payload(&self) -> Option<LogPayload<'_>> {
+            pub(super) fn payload(&self) -> Option<impl Serialize + '_> {
                 match self {
                     $(Self::$bare => None,)*
                     $(Self::$variant(data) => data.as_ref().map(LogPayload::$variant),)*
@@ -104,7 +105,7 @@ macro_rules! assistant_events {
                 }
             }
 
-            fn from_wire(kind: String, data: Option<OpaqueJson>) -> Self {
+            pub(super) fn from_wire(kind: String, data: Option<OpaqueJson>) -> Self {
                 match kind.as_str() {
                     $($bare_name if data.is_none() => return Self::$bare,)*
                     $($name => {
@@ -297,7 +298,7 @@ impl AssistantLogEntry {
         self
     }
 
-    fn validate(&self) -> io::Result<()> {
+    pub(super) fn validate(&self) -> io::Result<()> {
         let invalid = |what: &str| {
             Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -339,13 +340,13 @@ impl AssistantLogEntry {
         (self.at * 1_000_000.0) as u64
     }
 
-    /// The stored form of a checked entry. One past `limits` keeps its turn, its text cut to
-    /// half the bound and no data, and says how large it was.
-    pub(super) fn to_record(&self, limits: &AssistantLogLimits) -> io::Result<Vec<u8>> {
+    /// What is stored of a checked entry, and its stored form. One past `limits` keeps its turn,
+    /// its text cut to half the bound and no data, and says how large it was.
+    pub(super) fn kept(&self, limits: &AssistantLogLimits) -> io::Result<(Cow<'_, Self>, Vec<u8>)> {
         self.validate()?;
         let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
         if limits.entry_bytes.allows(bytes.len()) {
-            return Ok(bytes);
+            return Ok((Cow::Borrowed(self), bytes));
         }
         let mut cut = self.clone();
         cut.event.cut();
@@ -363,7 +364,7 @@ impl AssistantLogEntry {
                 "assistant log entry exceeds the size limit even when cut",
             ));
         }
-        Ok(bytes)
+        Ok((Cow::Owned(cut), bytes))
     }
 
     /// Reads a stored entry, `None` when it is out of bounds or invalid.
@@ -555,7 +556,7 @@ impl FileRegistry {
 
 impl AssistantLogStore for FileRegistry {
     fn log_assistant_entry(&self, entry: &AssistantLogEntry) -> io::Result<()> {
-        let bytes = entry.to_record(&self.current_limits().assistant_log)?;
+        let (_, bytes) = entry.kept(&self.current_limits().assistant_log)?;
         let dir = self
             .assistant_log_root()
             .join(conversation_key(&entry.conversation));
@@ -660,16 +661,6 @@ impl AssistantLogStore for FileRegistry {
         }
         Ok(removed)
     }
-}
-
-/// The stored form of an entry, for a SQL row.
-#[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub(super) fn entry_text(
-    entry: &AssistantLogEntry,
-    limits: &AssistantLogLimits,
-) -> io::Result<String> {
-    String::from_utf8(entry.to_record(limits)?)
-        .map_err(|_| super::store::invalid_data("assistant log entry is not UTF-8"))
 }
 
 #[cfg(test)]
@@ -938,6 +929,6 @@ fn version_one_assistant_log_rows_round_trip_as_stored() {
     ] {
         let entry = AssistantLogEntry::from_record(fixture.as_bytes(), &limits).unwrap();
         assert!(!matches!(entry.event, AssistantLogEvent::Legacy { .. }));
-        assert_eq!(entry.to_record(&limits).unwrap(), fixture.as_bytes());
+        assert_eq!(entry.kept(&limits).unwrap().1, fixture.as_bytes());
     }
 }
