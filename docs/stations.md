@@ -331,6 +331,29 @@ traits (one per kind of record: briefs, Stations, Runs, Cables, approvals and so
 which the directory (`FileRegistry`) and the database (`SqlRegistry`) implement; a program
 embedding the Station can pass another store with `ServeConfig::registry`.
 
+## A Mission record that does not read
+
+A brief is a Mission's record. In the tables of schema 6 and 7 its columns are plain values, so a brief whose payload does not
+decode (a column an earlier or later build wrote in another shape) still has its key, state, title, Operation, Agent, handle and
+claim count. Every reader passes such a row over, and a cancel cannot reach it; `ai6 config check` names it (`unreadable brief
+KEY`) and fails. Three commands work on one:
+
+- `ai6 registry brief` lists the briefs that do not read, at most 200.
+- `ai6 registry brief KEY` shows what the columns that read say of it, and why the whole does not. It writes nothing.
+- `ai6 registry brief KEY --settle --keep FILE [--reason TEXT] [--by NAME]` writes every stored value of the row to `FILE`
+  (which must not exist and is made for its owner alone; a failure to write it changes nothing), then files the Mission as
+  ended by hand: `failed`, or as it
+  was when it had ended, with the reason and who settled it as its outcome, no lease, hold or clearance, nobody owed a report to
+  the Source, and the columns that read as they were. Its Runs, ledgers, reviews, handles and the audit log stay, and the audit
+  log gets one entry, `registry.brief_settled`, naming the Mission and who. The row and the entry are written in one
+  transaction, so two Stations asking at once settle it once and the other is told it reads. Stop the Mission's Runs by their
+  own commands: a Station that held its claim finds it gone.
+
+What the settle gives up is the row's payload (its tags, Stations, web allowance, data, provenance and the held or cleared
+state), which is in `FILE` and nowhere else. A Registry of files does the same with the brief's file, which it moves to `failed`
+with an outcome file; the original's bytes are in `FILE` as hexadecimal. Nothing settles by itself, and one key is asked at a
+time. The build before this one reads the settled row, which is a row like any it writes.
+
 ## A Station's page in Outer Office
 
 Outer Office's Stations page lists the Stations (a card each; once one is open, a row each) and opens the

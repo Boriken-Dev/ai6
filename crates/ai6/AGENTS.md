@@ -2373,7 +2373,14 @@ pub trait GatewayRelayStore;  // what gateways sharing a Registry send each othe
 pub struct GatewayMail { mail_id, addressee, kind, body: String, expires: f64 }   // non_exhaustive; GatewayMail::new(..)
 pub struct MailHead { mail_id, addressee, kind, revision }   pub struct FrameRow { stream, seq: u64, frame: Vec<u8>, at: f64, revision: u64 }   // non_exhaustive
 pub struct AccountPins { pins: Vec<String>, matches: Vec<PinMatch> }   // PinMatch { field, value }: lowercase, case-blind value
-pub trait CableStore;        // Cables, their delivery state and send quotas (store.rs)
+pub trait CableStore;        // Cables, their delivery state and send quotas (store.rs); storing one removes, with its recipients, each Cable that expired over `[registry.limits.cables] keep_expired` (7 days, TimeLimit) before it, unless a kept Cable replies to it
+pub trait BriefMendStore;    // a stored Mission record that does not read (mend.rs; both Registries): unreadable_briefs(limit) -> Vec<key>,
+                             // glance_at_brief(key) -> Option<BriefGlance> (the plain columns that read, `reads`, `reason`),
+                             // settle_unreadable_brief(key, by, reason, at, keep: &mut dyn FnMut(&KeptRecord) -> io::Result<()>) -> Settled:
+                             // `keep` gets every stored value first (a failure changes nothing), then the brief is filed failed (done when it had ended)
+                             // with `Ended::settled_by`, no lease, hold or clearance, plus one `registry.brief_settled` audit entry, in one transaction;
+                             // a record that reads is InvalidInput. `ai6 registry brief [KEY [--settle --keep FILE]]` is its command; `ai6 config check` names the keys
+                             // filed_brief / filed_briefs / search_briefs answer a done or failed brief with the provenance it came with on files and in SQL
 pub trait AuditStore;        // audit records (store.rs)
 pub trait AgentRoleStore;    // the per-Operation Agent-role overlay (store.rs)
 pub trait AgentRecordStore;  // Agent track records (agent_records.rs)
@@ -4126,6 +4133,9 @@ pub trait AccountStore {
     fn renew_account_claims(&self, station: &str, held: &mut dyn FnMut() -> Vec<AccountUse>, ttl: Duration, now: f64) -> io::Result<()>;
     fn report_quota(&self, account: &AccountRef, windows: &[QuotaWindow]) -> io::Result<()>;   // replaces windows by name; 8 kept
     fn limit_account(&self, account: &AccountRef, until: f64) -> io::Result<()>;               // a later limit is kept
+    fn limit_account_for(&self, account: &AccountRef, reset: Option<f64>, fallback: Duration, horizon: Duration, now: f64) -> io::Result<f64>;
+                                                                                                // the instant it is limited until: `reset` while ahead, else `fallback` on, never past `horizon` on, all
+                                                                                                // added to the clock limits are judged by (the database's on SQL, `now` on files); a later limit is kept
     fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool>;                   // whether it had one
     fn mark_sign_in_needed(&self, account: &AccountRef, why: &str) -> io::Result<()>;          // its Runs go to another account until cleared
     fn clear_sign_in_needed(&self, account: &AccountRef) -> io::Result<bool>;                  // a login sealed or renewed clears it too

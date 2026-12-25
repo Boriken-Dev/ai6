@@ -119,6 +119,11 @@ Run ID, and conversation/reply IDs for correlation. The Run ID is descriptive,
 never proof of identity. Callers cannot choose their sender identity or attach files;
 file and resource access require separate authorization.
 
+A Cable that has expired stays in the Registry for `[registry.limits.cables] keep_expired` (7 days by default;
+`null` keeps every one); the log says how many went. Storing a Cable removes, with its recipients, each one that expired longer ago than that, except one
+that a Cable still kept replies to. A Cable removed is no longer found by its sender's retry key, so a retry of that send,
+past the retention, is a new Cable. Nothing else removes a Cable; the build before this one removes none and reads a Registry this one swept like any other.
+
 An `agent` recipient is unicast. `station`, `theater`, `global` and named `channel`
 recipients are broadcasts with bounded audiences resolved by the relay at acceptance.
 An `operation` recipient reaches the Agents of one Operation and of the Operations under it;
