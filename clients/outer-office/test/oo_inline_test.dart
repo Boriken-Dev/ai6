@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/widgets/oo_inline.dart';
-import 'package:outer_office/widgets/oo_segments.dart';
+import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
 
 void main() {
   test(
@@ -85,11 +85,11 @@ void main() {
         MaterialApp(
           home: Scaffold(
             body: StatefulBuilder(
-              builder: (context, set) => OoSegments<bool>(
+              builder: (context, set) => SegmentedChoice<bool>(
                 label: 'Show as',
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Changes')),
-                  ButtonSegment(value: true, label: Text('As configuration')),
+                options: const [
+                  SegmentOption(value: false, label: 'Changes'),
+                  SegmentOption(value: true, label: 'As configuration'),
                 ],
                 selected: chosen,
                 onChanged: (value) => set(() => chosen = value),

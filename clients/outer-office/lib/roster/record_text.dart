@@ -2,7 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart' show FieldSchema, OoFormModel;
 import '../settings/oo_config.dart' show ConfigFormat, writeConfig;
-import '../widgets/oo_segments.dart';
+
+import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
 
 /// A way to read a record as configuration text. `cfg` is what a `.cfg` file holds, which is TOML
 /// unless its first line names another format, as `ai6ctl get -o cfg` writes it.
@@ -239,15 +240,15 @@ class _RecordTextViewState extends State<RecordTextView> {
       mainAxisSize: MainAxisSize.min,
       spacing: 8,
       children: [
-        OoSegments<RecordTextFormat>(
+        SegmentedChoice<RecordTextFormat>(
           key: const Key('record-text-formats'),
           label: 'Format',
           compact: false,
-          segments: [
+          options: [
             for (final format in RecordTextFormat.values)
-              ButtonSegment(
+              SegmentOption(
                 value: format,
-                label: Text(format.label),
+                label: format.label,
                 tooltip: format == RecordTextFormat.cfg
                     ? 'A .cfg file: TOML unless its first line names another format'
                     : null,

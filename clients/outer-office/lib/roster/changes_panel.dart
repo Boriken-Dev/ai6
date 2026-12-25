@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_tools.dart';
-import '../widgets/oo_segments.dart';
+
+import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
+
 import 'record_text.dart';
 
 /// What a save would change in the record, key by key against the record as stored, or the
@@ -45,12 +47,13 @@ class _ChangesPanelState extends State<ChangesPanel> {
         children: [
           Align(
             alignment: Alignment.centerLeft,
-            child: OoSegments<bool>(
+            child: SegmentedChoice<bool>(
               key: const Key('record-changes-view'),
               label: 'Show the review as',
-              segments: const [
-                ButtonSegment(value: false, label: Text('Changes')),
-                ButtonSegment(value: true, label: Text('As configuration')),
+              compact: true,
+              options: const [
+                SegmentOption(value: false, label: 'Changes'),
+                SegmentOption(value: true, label: 'As configuration'),
               ],
               selected: _raw,
               onChanged: (raw) => setState(() => _raw = raw),

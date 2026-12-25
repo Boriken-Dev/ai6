@@ -1,11 +1,12 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:caney/shell.dart' show ShellWords;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/pages.dart' show openLinkWhen;
 import 'package:outer_office/shell/oo_notices.dart';
 import 'package:outer_office/theme/oo_theme.dart';
-import 'package:outer_office/widgets/oo_command_line.dart';
+import 'package:caney/command_line.dart' show CommandLine;
 import 'package:outer_office/widgets/oo_copy.dart';
 import 'package:outer_office/widgets/oo_entity_hub.dart';
 
@@ -188,18 +189,23 @@ void main() {
     });
   });
 
-  testWidgets('a login command that was not copied stays on screen, selected', (
-    tester,
-  ) async {
-    clipboard(tester, accept: false);
-    const command = 'ai6 pools add-login claude-team beta --handler claude';
-    await tester.pumpWidget(app(const OoCommandLine(command)));
-    await tester.tap(find.byKey(const ValueKey('command-line-copy')));
-    await tester.pumpAndSettle();
-    expect(find.text('Copied the command'), findsNothing);
-    expect(find.textContaining('Not copied: the command'), findsWidgets);
-    selected(tester, command);
-  });
+  testWidgets(
+    'a login command that was not copied stays on screen and says so',
+    (tester) async {
+      clipboard(tester, accept: false);
+      const command = 'ai6 pools add-login claude-team beta --handler claude';
+      await tester.pumpWidget(app(const CommandLine(command)));
+      await tester.tap(find.byIcon(Icons.copy));
+      await tester.pumpAndSettle();
+      expect(find.text(ShellWords().copied), findsNothing);
+      expect(find.text(ShellWords().copyRefused), findsOneWidget);
+      expect(
+        find.text(command),
+        findsOneWidget,
+        reason: 'still there to select',
+      );
+    },
+  );
 
   testWidgets('a page\'s address that was not copied stays on screen, '
       'selected', (tester) async {

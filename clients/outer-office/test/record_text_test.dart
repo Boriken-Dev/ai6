@@ -202,4 +202,35 @@ void _leftOutTests() {
     );
     expect(find.byKey(const Key('record-left-out')), findsNothing);
   });
+
+  testWidgets(
+    'the formats are a menu where they do not fit beside each other',
+    (tester) async {
+      Future<void> show(double width) => tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: width,
+                child: RecordTextView(text: (format) => 'as ${format.label}'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await show(600);
+      expect(find.byType(SegmentedButton<RecordTextFormat>), findsOneWidget);
+
+      await show(200);
+      expect(find.byType(SegmentedButton<RecordTextFormat>), findsNothing);
+      expect(find.text('as cfg'), findsOneWidget);
+      await tester.tap(find.widgetWithText(OutlinedButton, 'cfg'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('JSON'));
+      await tester.pumpAndSettle();
+      expect(find.text('as JSON'), findsOneWidget, reason: 'the menu chose it');
+      expect(find.widgetWithText(OutlinedButton, 'JSON'), findsOneWidget);
+    },
+  );
 }

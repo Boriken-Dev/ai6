@@ -1,11 +1,11 @@
 import 'dart:async';
 
+import 'package:caney/command_line.dart' show CommandLine;
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../routes/oo_filters.dart';
 import '../shell/oo_notices.dart';
-import '../widgets/oo_command_line.dart';
 import '../widgets/oo_inline.dart';
 import '../widgets/oo_data_table.dart';
 import '../routes/oo_route.dart';
@@ -750,7 +750,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                       ),
                       if (login.needsPersonRun case final run?) ...[
                         Text(run),
-                        OoCommandLine(login.needsPersonCommand!),
+                        CommandLine(login.needsPersonCommand!),
                       ],
                     ],
                   ),

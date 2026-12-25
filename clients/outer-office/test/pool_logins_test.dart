@@ -1,3 +1,5 @@
+import 'package:caney/command_line.dart' show CommandLine;
+
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -139,7 +141,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      final command = find.byKey(const ValueKey('command-line'));
+      final command = find.byType(CommandLine);
       if (command.evaluate().isEmpty) {
         await tester.scrollUntilVisible(
           command,
@@ -152,13 +154,11 @@ void main() {
         findsOneWidget,
       );
       expect(
-        [
-          for (final word in tester.widgetList<Text>(
-            find.descendant(of: command, matching: find.byType(Text)),
-          ))
-            word.data,
-        ].join(),
-        'ai6 pools add-login team beta --handler claude',
+        find.descendant(
+          of: command,
+          matching: find.text('ai6 pools add-login team beta --handler claude'),
+        ),
+        findsOneWidget,
       );
       expect(find.textContaining('`', findRichText: true), findsNothing);
       expect(
