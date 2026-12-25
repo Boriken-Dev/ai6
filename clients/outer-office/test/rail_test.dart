@@ -1,4 +1,4 @@
-import 'package:caney/shell.dart' show SectionRail, ShellFrame;
+import 'package:caney/shell.dart' show SectionRail, ShellForm, ShellFrame;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -36,6 +36,33 @@ List<double> tops(WidgetTester tester, List<String> labels) => [
 ];
 
 void main() {
+  group('a window lower than 480', () {
+    ShellForm formOf(WidgetTester tester) =>
+        OoBreakpoints.frame.of(tester.element(find.byType(ShellFrame)));
+
+    testWidgets('keeps the icon rail where its width gives the labelled one, '
+        'as a phone on its side with room to spare', (tester) async {
+      await demoAt(tester, const Size(1400, 420));
+      expect(formOf(tester), ShellForm.iconRail);
+      expect(find.text('WORK'), findsNothing);
+    });
+
+    testWidgets('and a window as wide and taller has the labelled rail', (
+      tester,
+    ) async {
+      await demoAt(tester, const Size(1400, 900));
+      expect(formOf(tester), ShellForm.labelledRail);
+    });
+
+    testWidgets('a phone on its side, 844 by 390, has the drawer, not the '
+        'phone bar, with the page under the top bar', (tester) async {
+      await demoAt(tester, const Size(844, 390));
+      expect(find.byKey(ShellFrame.phoneBarKey), findsNothing);
+      expect(find.byTooltip('Open navigation menu'), findsOneWidget);
+      expect(find.text('Command overview'), findsOneWidget);
+    });
+  });
+
   group('the groups', () {
     test('every page but her pages, your agents, the New Mission form and the account page is in one group', () {
       final grouped = [for (final group in OoRailGroup.values) ...group.pages];
