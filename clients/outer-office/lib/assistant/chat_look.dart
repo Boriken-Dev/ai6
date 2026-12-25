@@ -8,7 +8,19 @@ import '../theme/oo_tokens.dart';
 ///
 /// [width] is the widest a message grows (null: as wide as the chat is); [centred] puts that
 /// column in the middle of a wider space, as the chat does when it takes the page.
+///
+/// The same tokens, width and centring give the same object: a look made again at each build
+/// would change the theme the chat sits in, and every entry drawn would be built again.
 ChatLook ooChatLook(OoTokens t, {double? width, bool centred = false}) =>
+    (_looks[t] ??= {})[(width, centred)] ??= _look(
+      t,
+      width: width,
+      centred: centred,
+    );
+
+final _looks = Expando<Map<(double?, bool), ChatLook>>('ooChatLook');
+
+ChatLook _look(OoTokens t, {required double? width, required bool centred}) =>
     ChatLook(
       bg: t.bg,
       surface: t.surface,

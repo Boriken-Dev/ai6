@@ -149,12 +149,7 @@ class _AttachViewState extends State<AttachView> {
                 working: attachment.busy,
                 agentName: label,
                 narrow: true,
-                renderers: ChatRenderers(
-                  entry: [
-                    (context, entry) =>
-                        _entry(context, label, attachment, entry),
-                  ],
-                ),
+                renderers: _renderersFor(label, attachment),
               ),
             ),
             if (problem != null)
@@ -192,6 +187,24 @@ class _AttachViewState extends State<AttachView> {
       );
     },
   );
+
+  ChatRenderers? _renderers;
+  Object? _renderersRead;
+
+  /// The renderers of the transcript, the same object while what [_entry] reads beside the entry
+  /// is the same: the agent's name, the attachment it answers through and whether that is
+  /// attached (a request's card has its buttons only then). When one is another value everything
+  /// is drawn again, once.
+  ChatRenderers _renderersFor(String agent, Attachment attachment) {
+    final read = (agent, attachment, attachment.attached);
+    if (_renderers == null || _renderersRead != read) {
+      _renderersRead = read;
+      _renderers = ChatRenderers(
+        entry: [(context, entry) => _entry(context, agent, attachment, entry)],
+      );
+    }
+    return _renderers!;
+  }
 
   /// The Run's own kinds of entry; null leaves the person's own words and a plain notice to the
   /// package.

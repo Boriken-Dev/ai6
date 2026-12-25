@@ -497,6 +497,36 @@ class _AssistantPanelState extends State<AssistantPanel> {
   /// [child] kept to [AssistantPanel.textWidth], centred, where one is set.
   Widget _column(Widget child) => chatColumn(widget.textWidth, child);
 
+  ChatRenderers? _renderers;
+  Object? _renderersRead;
+
+  /// The renderers of the transcript, the same object while what [_draw] reads beside the entry
+  /// is the same, so that the transcript draws again only the entries that changed.
+  ///
+  /// Beside the entry, [_draw] reads the panel's own settings (`onOpen`, `imageLoader`,
+  /// `missions`, `pageActions`, `proposalWait`), the controller it answers through, whether the
+  /// conversation runs on the person's own agent and the bounds a view is held to. When one of
+  /// them is another value everything is drawn again, once. What it reads of the theme reaches a
+  /// drawn entry through the widgets, which read it themselves.
+  ChatRenderers _renderersNow() {
+    final controller = widget.controller;
+    final read = (
+      controller,
+      widget.onOpen,
+      widget.imageLoader,
+      widget.missions,
+      widget.pageActions,
+      widget.proposalWait,
+      controller.runner.isOwnAgent,
+      controller.viewLimits,
+    );
+    if (_renderers == null || _renderersRead != read) {
+      _renderersRead = read;
+      _renderers = ChatRenderers(entry: [_draw], wide: isWideEntry);
+    }
+    return _renderers!;
+  }
+
   /// Outer Office's own kinds of entry, drawn for the shared transcript; null leaves an entry to
   /// the package (the person's words, a plain notice).
   Widget? _draw(BuildContext context, ChatEntryData data) {
@@ -899,10 +929,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                 working: controller.busy,
                                 agentName: 'Moneypenny',
                                 narrow: true,
-                                renderers: ChatRenderers(
-                                  entry: [_draw],
-                                  wide: isWideEntry,
-                                ),
+                                renderers: _renderersNow(),
                               ),
                             ),
                             if (controller.connected &&

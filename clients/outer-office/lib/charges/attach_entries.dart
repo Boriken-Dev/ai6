@@ -18,6 +18,9 @@ List<AssistantEntry> attachEntries(
   Set<String> me = const {},
 }) {
   final entries = <AssistantEntry>[];
+  // The pieces of each answer that came in several, by the entry's place, joined once at the end
+  // rather than copied again at every piece.
+  final pieces = <int, StringBuffer>{};
   // Whether the frame before this one was a `text` event.
   var lastText = false;
   for (final frame in attachment.frames) {
@@ -56,15 +59,9 @@ List<AssistantEntry> attachEntries(
             if (continuing &&
                 entries.isNotEmpty &&
                 entries.last.role == 'agent') {
-              final first = entries.removeLast();
-              entries.add(
-                AssistantEntry(
-                  role: 'agent',
-                  text: first.text + text,
-                  at: first.at,
-                  data: first.data,
-                ),
-              );
+              (pieces[entries.length - 1] ??= StringBuffer(
+                entries.last.text,
+              )).write(text);
             } else {
               entries.add(entry('agent', text));
             }
@@ -103,6 +100,15 @@ List<AssistantEntry> attachEntries(
       case 'error':
         entries.add(entry('error', 'Refused: ${frame.text('reason')}'));
     }
+  }
+  for (final MapEntry(key: at, value: text) in pieces.entries) {
+    final first = entries[at];
+    entries[at] = AssistantEntry(
+      role: 'agent',
+      text: '$text',
+      at: first.at,
+      data: first.data,
+    );
   }
   return entries;
 }
