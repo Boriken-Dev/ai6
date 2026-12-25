@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show mapEquals;
+
 /// What each Operation is called, as the gateway says it for the signed-in account.
 ///
 /// An Operation is addressed by its ID everywhere; a person reads its name. [of] gives the
@@ -7,9 +9,13 @@ class OperationNames {
 
   static Map<String, String> _names = const {};
 
+  /// The names by Operation ID, the same map until one changes.
+  static Map<String, String> get known => _names;
+
   /// Replaces what is known with [names], by Operation ID.
-  static void use(Map<String, String> names) =>
-      _names = Map.unmodifiable(names);
+  static void use(Map<String, String> names) {
+    if (!mapEquals(_names, names)) _names = Map.unmodifiable(names);
+  }
 
   /// The name of Operation [id], or [id] when it has none.
   static String of(String id) => _names[id] ?? id;

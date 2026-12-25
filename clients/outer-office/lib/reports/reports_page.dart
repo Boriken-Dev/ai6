@@ -9,6 +9,7 @@ import '../routes/oo_route.dart';
 import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
 import '../shell/oo_notices.dart';
+import '../shell/operation_names.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
@@ -313,6 +314,7 @@ class _ReportsPageState extends State<ReportsPage> {
       onOpen: _select,
       noun: 'Reports',
       defaultSort: ('priority', true),
+      beside: [principals.revision, OperationNames.known, listing],
       searchText: (report) =>
           '${report.title ?? ''} ${report.summary ?? ''} ${report.topics.join(' ')} '
           '${report.text ?? ''} ${report.id} '

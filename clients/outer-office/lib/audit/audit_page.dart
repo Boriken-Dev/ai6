@@ -167,6 +167,7 @@ class _AuditLogPageState extends State<AuditLogPage> {
                 onRoute: widget.onRoute,
                 noun: 'records',
                 defaultSort: ('when', false),
+                beside: [principals.revision, OperationNames.known],
                 searchText: (record) =>
                     '${ooPrincipalText(principals, record.actor)} '
                     '${record.actor} ${record.action} '

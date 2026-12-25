@@ -307,8 +307,13 @@ class OoDataTable<T> extends StatefulWidget {
     this.narrowed = false,
     this.cardBuilder,
     this.cardActions,
+    this.beside = const [],
     super.key,
   });
+
+  /// What [searchText], a sort key or a facet reads that is not in the row, such as names that
+  /// load later: the table narrows and sorts again when one of them is no longer equal.
+  final List<Object?> beside;
 
   /// What a row can be asked to do, on a card: drawn together at the card's end, whatever
   /// [cardBuilder] or the columns show above them.
@@ -427,13 +432,14 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
   }
 
   // What the rows were narrowed from, and the result: kept until the rows, the route (the search,
-  // the facets and the sort), the columns or the default sort change. A poll that brings the same
-  // rows as a new list finds it as it was.
+  // the facets and the sort), the columns, the default sort or what is read beside the rows change.
+  // A poll that brings the same rows as a new list finds it as it was.
   List<T>? _from;
   OoRoute? _by;
   List<String>? _byColumns;
   List<String>? _byFacets;
   (String, bool)? _byDefault;
+  List<Object?>? _byBeside;
   List<T> _narrowed = const [];
 
   List<T> get _shown {
@@ -447,6 +453,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
         _byDefault == widget.defaultSort &&
         listEquals(_byColumns, columns) &&
         listEquals(_byFacets, facets) &&
+        listEquals(_byBeside, widget.beside) &&
         _sameRows(from, rows)) {
       return _narrowed;
     }
@@ -455,6 +462,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     _byColumns = columns;
     _byFacets = facets;
     _byDefault = widget.defaultSort;
+    _byBeside = widget.beside;
     return _narrowed = narrowRows(
       rows: rows,
       route: widget.route,

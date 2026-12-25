@@ -100,6 +100,10 @@ class OoPrincipals extends ChangeNotifier {
   final _wanted = <String>{};
   bool _scheduled = false;
   bool _disposed = false;
+  int _revision = 0;
+
+  /// Moves with every name learned: what a list sorted or searched by names is kept by.
+  int get revision => _revision;
 
   /// The name of person [id]; `null` until the gateway has told, or when it has never seen them.
   String? labelOf(String id) => _known[id]?.label;
@@ -117,7 +121,12 @@ class OoPrincipals extends ChangeNotifier {
       }
       _asked.add(person.id);
     }
-    if (changed) notifyListeners();
+    if (changed) _learned();
+  }
+
+  void _learned() {
+    _revision++;
+    notifyListeners();
   }
 
   /// Asks for the names of [ids] not asked for yet, in one request after the frame.
@@ -141,7 +150,7 @@ class OoPrincipals extends ChangeNotifier {
       for (final person in people) {
         _known[person.id] = person;
       }
-      notifyListeners();
+      _learned();
     } on Object {
       // A failed read leaves the IDs shown; a later reload asks again.
       _asked.removeAll(ids);
@@ -227,11 +236,13 @@ class OoPrincipalBadge extends StatelessWidget {
 }
 
 /// The text a principal reads as in a place that cannot hold a widget (a sort key, a filter):
-/// the person's name when known, else the ID.
+/// the person's name when known, else the ID. A name not known yet is asked for, so a row that a
+/// search by name leaves out, and one that is not drawn, get theirs as the drawn ones do.
 String ooPrincipalText(OoPrincipals? principals, String principal) {
   final ref = OoPrincipalRef.parse(principal);
-  if (ref.isPerson) return principals?.labelOf(ref.id) ?? ref.id;
-  return ref.subject;
+  if (!ref.isPerson) return ref.subject;
+  principals?.want([ref.id]);
+  return principals?.labelOf(ref.id) ?? ref.id;
 }
 
 /// A field for a rule's subject that finds a person or a group by name as it is typed, and still

@@ -171,6 +171,47 @@ void main() {
     },
   );
 
+  testWidgets(
+    'what is read beside the rows sorts them again when it changes, and only then',
+    (tester) async {
+      final ranks = <String, int>{'007': 1, '008': 2, '0011': 3, '006': 4};
+      var reads = 0;
+      Widget table(List<Object?> beside) => MaterialApp(
+        home: Scaffold(
+          body: OoDataTable<_Agent>(
+            rows: _agents,
+            rowId: (row) => row.name,
+            columns: [
+              OoColumn(
+                id: 'rank',
+                label: 'Rank',
+                sortKey: (row) {
+                  reads++;
+                  return ranks[row.name];
+                },
+                cell: (context, row) => Text(row.name),
+              ),
+            ],
+            route: const OoRoute(OoPage.agents),
+            onRoute: (_) {},
+            searchText: (row) => row.name,
+            defaultSort: ('rank', true),
+            beside: beside,
+          ),
+        ),
+      );
+      await _show(tester, table(const [1]));
+      expect(_listed(tester), ['007', '008', '0011', '006']);
+
+      ranks['006'] = 0;
+      reads = 0;
+      await tester.pumpWidget(table(const [1]));
+      expect(reads, 0, reason: 'nothing said to have changed');
+      await tester.pumpWidget(table(const [2]));
+      expect(_listed(tester), ['006', '007', '008', '0011']);
+    },
+  );
+
   testWidgets('a table opens on the sort and the filters its link carries', (
     tester,
   ) async {

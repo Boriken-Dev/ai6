@@ -108,6 +108,7 @@ class _RulesEditorState extends State<RulesEditor> {
             route: widget.route,
             onRoute: widget.onRoute,
             defaultSort: ('priority', true),
+            beside: [principals.revision],
             searchText: (row) =>
                 '${ooPrincipalText(principals, row.$2.subject)} ${row.$2.subject} '
                 '${row.$2.scope} ${row.$2.role}',

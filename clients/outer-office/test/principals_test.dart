@@ -9,6 +9,7 @@ import 'package:outer_office/widgets/oo_principals.dart';
 
 import 'shell_navigation.dart';
 import 'widget_test.dart' show userProfileResponse;
+import 'work_views_test.dart' show openAt;
 
 const _sid = 'S-1-5-21-1-2-3-1000';
 
@@ -106,6 +107,19 @@ void main() {
         reason: 'one batch for every id on the page',
       );
       expect(find.textContaining('via key k1'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the audit is searched and sorted by a name the gateway tells later',
+    (tester) async {
+      final asked = <http.Request>[];
+      final board = _board(asked);
+      addTearDown(board.dispose);
+      // The records come first and the names after them; nothing polls the audit again.
+      await openAt(tester, board, '/audit?text=lovelace');
+      expect(find.textContaining('Ada Lovelace'), findsNWidgets(2));
+      expect(find.text('ghost-1'), findsNothing);
     },
   );
 
