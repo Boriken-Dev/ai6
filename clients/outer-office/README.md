@@ -363,7 +363,7 @@ Open `http://127.0.0.1:7357` for the web build.
 | Build define | Effect | Default |
 | --- | --- | --- |
 | `OO_API` | Universal Exports origin for desktop builds | `http://127.0.0.1:7082` |
-| `OO_DEMO` | `true` shows sample data and makes no connection | `false` |
+| `OO_DEMO` | `true` shows sample data (a record of each kind a form opens, a secret provider holding a secret, one empty kind and one very long name, opened for a change the preview does not save) and makes no connection | `false` |
 
 Web uses its own origin: a reverse proxy serves the build and passes `/v1/` to Universal
 Exports on one HTTPS origin, which is the gateway's `public_origin`, so a live web build opened

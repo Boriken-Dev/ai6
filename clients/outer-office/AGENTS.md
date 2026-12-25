@@ -54,6 +54,13 @@ native windows build their app with `boardThemedApp`.
   it: `a.b` for a member of a group, `a[b]` for a map's entry (`keyedPath`), never a dotted guess; `test/form_paths_test.dart`
   holds entries named with a dot, a space and quotes. `test/unreported_provider_test.dart` holds the rule that a provider no
   Station reports keeps its stored settings on save.
+  A refusal is worded in `lib/forms/refusal_words.dart` from its keyword and limit (`OoFormWords.invalid`; the unit is
+  the field's format's), an unknown keyword keeps the library's sentence, and a pattern is not shown where the field has a
+  description (`test/refusal_words_test.dart`). Text another program wrote is drawn by `OoInline` (code between
+  backticks as code, read without them), a form's through `IntakeFormView(prose:)`, and a command to run by
+  `OoCommandLine` (a line to copy); caney's notices cannot, so `OoNotice` leaves the backticks out.
+  The preview's roster (`lib/roster/demo_records.dart`) has a record of each kind a form opens and opens it for a
+  change `saveRosterRecord` refuses (`test/demo_records_test.dart`).
 - `[oo]` is generated from its Rust declaration and the settings form uses the same schema.
   The deployment's public file supplies defaults. Both desktop and web read and save the
   person's record through `/v1/user/oo-preferences`. Conditional saves preserve choices
