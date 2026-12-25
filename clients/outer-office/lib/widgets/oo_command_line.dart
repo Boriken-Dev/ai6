@@ -6,7 +6,8 @@ import '../theme/oo_tokens.dart';
 
 /// A whole command a person is to run, as one line that can be selected and copied: monospace on
 /// the theme's raised colour, with a button that puts it on the clipboard. It wraps rather than
-/// being cut, so a long command stays whole at a narrow width.
+/// being cut, so a long command stays whole at a narrow width, and it wraps between its words: a
+/// flag is never torn after its `--`, and what a person selects is the command as it is written.
 class OoCommandLine extends StatelessWidget {
   const OoCommandLine(this.command, {super.key});
 
@@ -28,13 +29,22 @@ class OoCommandLine extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(10, 6, 0, 6),
-              child: SelectableText(
-                command,
+              child: SelectionArea(
                 key: const ValueKey('command-line'),
-                style: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: (base.fontSize ?? 14) * 0.92,
-                  color: tokens.text,
+                child: Wrap(
+                  children: [
+                    // Each word keeps the spaces after it, so the selection holds the spaces too.
+                    for (final word in _words(command))
+                      Text(
+                        word,
+                        softWrap: false,
+                        style: TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: (base.fontSize ?? 14) * 0.92,
+                          color: tokens.text,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -53,3 +63,10 @@ class OoCommandLine extends StatelessWidget {
     );
   }
 }
+
+/// `command` in the pieces a line may break between: a word with the spaces after it, and
+/// spaces at its start.
+List<String> _words(String command) => [
+  for (final match in RegExp(r'\s*\S+\s*|\s+').allMatches(command))
+    match.group(0)!,
+];
