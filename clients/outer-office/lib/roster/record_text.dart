@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../forms/form_host.dart' show FieldSchema;
+import '../forms/form_host.dart' show FieldSchema, OoFormModel;
 import '../settings/oo_config.dart' show ConfigFormat, writeConfig;
 import '../widgets/oo_segments.dart';
 
@@ -111,10 +111,29 @@ List<String> recordLeftOut({
   _secretsIn(
     definition,
     const [],
-    (steps) => _marked(schema, steps) || (secret?.call(steps) ?? false),
+    (steps) =>
+        _marked(schema, steps) ||
+        _kept(definition, steps) ||
+        (secret?.call(steps) ?? false),
     found,
   );
   return found;
+}
+
+/// Whether the value at the keys `steps` of `definition` is what the gateway shows for a credential
+/// it keeps ([OoFormModel.redacted]): such a value is a secret whatever the schema says, as a
+/// provider's own settings are not in the record's schema.
+bool _kept(Object? definition, List<String> steps) {
+  Object? at = definition;
+  for (final step in steps) {
+    final index = int.tryParse(step);
+    at = switch (at) {
+      Map() => at[step],
+      List() when index != null && index < at.length => at[index],
+      _ => null,
+    };
+  }
+  return at == OoFormModel.redacted;
 }
 
 /// Whether the keys `steps` lead to a field `schema` marks as a secret.
@@ -141,7 +160,10 @@ Map<String, Object?> recordDocument({
       _shown(
             definition,
             const [],
-            (steps) => _marked(schema, steps) || (secret?.call(steps) ?? false),
+            (steps) =>
+                _marked(schema, steps) ||
+                _kept(definition, steps) ||
+                (secret?.call(steps) ?? false),
           )!
           as Map<String, Object?>;
   final table = recordTables[kind];

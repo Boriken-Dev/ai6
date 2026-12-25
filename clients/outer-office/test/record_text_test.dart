@@ -138,6 +138,29 @@ void _leftOutTests() {
     expect(left, ['session', 'nested.token']);
   });
 
+  test(
+    'a value the gateway keeps back is a secret, whatever the schema says',
+    () {
+      final definition = {
+        'provider': 'bitwarden',
+        'client_secret': OoFormModel.redacted,
+        'steps': ['one', OoFormModel.redacted],
+      };
+      expect(recordLeftOut(definition: definition, schema: schema), [
+        'client_secret',
+        'steps.1',
+      ]);
+      final text = recordConfigurationText(
+        kind: 'secret_providers',
+        recordKey: 'bitwarden-main',
+        definition: definition,
+        schema: schema,
+      );
+      expect(text, isNot(contains(OoFormModel.redacted)));
+      expect(text, contains('bitwarden'));
+    },
+  );
+
   testWidgets('the text says under it what was left out, apart from the copy', (
     tester,
   ) async {

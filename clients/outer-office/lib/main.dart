@@ -166,7 +166,7 @@ Future<void> _startWeb() async {
   // The module carries guatiao_serde, which reads `ai6.cfg`, as well as the terminal's and the
   // forms' surfaces, so it is loaded before the configuration is read. A page that cannot load it
   // runs on the defaults, and the board holds the first sign-in with the reason.
-  final runtime = _demoMode ? Future<String?>.value() : _loadTerminalRuntime();
+  final runtime = _loadTerminalRuntime();
   final appearance = AppearancePreferences.browser();
   await runtime;
   final config = await loadWebConfig(Uri.base);
@@ -182,7 +182,9 @@ Future<void> _startWeb() async {
     pollInterval: config.limits.refresh.runs,
     limits: config.limits,
   );
-  board.followRuntime(runtime);
+  // The preview shows its forms with the module when the page has one; without it the preview
+  // goes on, and says nothing of terminals it has none of.
+  board.followRuntime(_demoMode ? Future<String?>.value() : runtime);
   try {
     await appearance.restore(board);
   } on Object {
