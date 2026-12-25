@@ -5475,6 +5475,7 @@ mod tests {
         finish_requires_the_current_station_and_files_the_outcome,
         a_cancel_is_kept_from_its_first_request_until_the_brief_finishes,
         a_filed_brief_is_read_in_any_state,
+        a_finished_brief_is_read_with_the_provenance_it_came_with,
         expired_leases_requeue_or_fail_at_the_run_limit,
         a_brief_filed_lost_is_refiled_only_as_lost,
         an_expired_lease_is_handed_over_once_with_its_claim_and_run,
@@ -6289,6 +6290,54 @@ mod tests {
         assert!(registry.filed_briefs("nowhere", 10).unwrap().is_empty());
         assert_eq!(registry.filed_brief("no-such-key").unwrap(), None);
         assert!(registry.filed_brief("../escape").is_err());
+    }
+
+    fn a_finished_brief_is_read_with_the_provenance_it_came_with(store: &dyn Store) {
+        let registry = store.handle();
+        for (id, ok) in [("done-one", true), ("failed-one", false)] {
+            let mut queued = brief(id);
+            queued.operation = Some("B".to_owned());
+            queued.provenance = Some(Provenance::new(
+                bona_fides::Origin::Operator,
+                &queued,
+                "ue",
+                1,
+            ));
+            registry.submit_brief(&queued).unwrap();
+            let key = queued.key();
+            registry
+                .claim_with_lease(
+                    Some(&key),
+                    "station-a",
+                    Duration::from_secs(60),
+                    crate::LeaseMeta::default(),
+                )
+                .unwrap()
+                .unwrap();
+            let claimed = registry.read_claimed(&key).unwrap().unwrap();
+            assert!(claimed.provenance.is_some(), "{id} claimed");
+            let outcome = if ok {
+                crate::MissionOutcome::Done(crate::Ended::default())
+            } else {
+                crate::MissionOutcome::Failed(crate::Ended::default())
+            };
+            registry
+                .finish(&claimed, &outcome, ok, None, Some("station-a"))
+                .unwrap();
+            let filed = registry.filed_brief(&key).unwrap().unwrap();
+            assert_eq!(filed.state, if ok { "done" } else { "failed" });
+            assert_eq!(
+                filed.brief.provenance.as_ref().map(|found| found.origin),
+                Some(bona_fides::Origin::Operator),
+                "{id} filed by key"
+            );
+        }
+        let listed = registry.filed_briefs("B", 10).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().all(|filed| filed.brief.provenance.is_some()));
+        let found = registry.search_briefs(&BriefSearch::default(), 10).unwrap();
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|filed| filed.brief.provenance.is_some()));
     }
 
     fn a_cancel_is_kept_from_its_first_request_until_the_brief_finishes(store: &dyn Store) {

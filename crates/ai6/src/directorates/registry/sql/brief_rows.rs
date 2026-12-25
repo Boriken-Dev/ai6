@@ -890,6 +890,16 @@ impl BriefRow {
         self.with_provenance(true)
     }
 
+    /// The brief as a reader of the Registry gets it: a done or failed one with the provenance
+    /// it came with, as the file Registry answers it, and any other as [`brief`](Self::brief).
+    pub(super) fn as_filed(&self) -> Brief {
+        if matches!(self.state, BriefState::Done | BriefState::Failed) {
+            self.brief_as_it_came()
+        } else {
+            self.brief()
+        }
+    }
+
     fn with_provenance(&self, with: bool) -> Brief {
         let mut brief = self.record();
         bona_fides::unseal(&mut brief, self.provenance.clone().filter(|_| with));

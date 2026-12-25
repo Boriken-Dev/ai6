@@ -938,7 +938,7 @@ impl BriefStore for SqlRegistry {
     fn filed_brief(&self, key: &str) -> io::Result<Option<FiledBrief>> {
         validate_registry_key(key)?;
         self.read_lone(|tx| brief_in(tx, key))?
-            .map(|row| row.filed(row.brief()))
+            .map(|row| row.filed(row.as_filed()))
             .transpose()
     }
 
@@ -972,7 +972,7 @@ impl BriefStore for SqlRegistry {
         let found = self
             .briefs(&query)?
             .iter()
-            .filter_map(|row| row.filed(row.brief()).ok())
+            .filter_map(|row| row.filed(row.as_filed()).ok())
             .collect();
         Ok(newest_first(found, limit))
     }
@@ -1000,7 +1000,7 @@ impl BriefStore for SqlRegistry {
         let found = self
             .briefs(&query)?
             .iter()
-            .filter_map(|row| row.filed(row.brief()).ok())
+            .filter_map(|row| row.filed(row.as_filed()).ok())
             .filter(|filed| search.matches(filed, named.as_deref()))
             .collect();
         Ok(newest_first(found, limit))

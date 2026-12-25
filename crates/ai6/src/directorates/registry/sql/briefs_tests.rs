@@ -226,7 +226,8 @@ fn each_brief_moves_with_every_field_and_back_as_it_was() {
             assert_eq!(json(&spent), json(&full(id)), "{id}");
             assert_eq!(filed.state, id);
             let came = filed.brief.provenance;
-            assert_eq!(came, (id != "done").then(|| provenance(&spent)), "{id}");
+            // A finished brief answers with the provenance it came with, as the files do.
+            assert_eq!(came, Some(provenance(&spent)), "{id}");
         }
         let queue: Vec<String> = registry
             .list_new()
