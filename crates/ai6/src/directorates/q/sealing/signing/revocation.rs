@@ -175,7 +175,9 @@ impl Trust {
     ///
     /// # Errors
     ///
-    /// The Registry's; the file of kept revocations'.
+    /// The Registry's, a revocation that cannot be read among them: the others are taken first,
+    /// and until every one is read each call reads them again and says so. The file of kept
+    /// revocations'.
     pub fn refresh_revocations(
         &self,
         registry: &dyn RegistryBackend,
@@ -184,7 +186,7 @@ impl Trust {
         if self.ignore_revocations || self.accepts_unsigned() {
             return Ok(0);
         }
-        {
+        let before = {
             let mut known = self.revoked.lock();
             if let Some(at) = known.refreshed
                 && now >= at
@@ -192,11 +194,33 @@ impl Trust {
             {
                 return Ok(0);
             }
-            known.refreshed = Some(now);
+            known.refreshed.replace(now)
+        };
+        let learned = self.learn_revocations(registry);
+        if learned.is_err() {
+            self.revoked.lock().refreshed = before;
         }
+        learned
+    }
+
+    fn learn_revocations(&self, registry: &dyn RegistryBackend) -> Result<usize, VaultError> {
         let mut learned = 0;
+        let mut unread = None;
         // The revocations alone, read together: not every sealed value and then each revocation.
-        for record in registry.sealed_values_with_prefix(REVOKED_PREFIX)? {
+        let records = match registry.sealed_values_with_prefix(REVOKED_PREFIX) {
+            Ok(records) => records,
+            Err(_) => {
+                let mut records = Vec::new();
+                for name in registry.sealed_names_with_prefix(REVOKED_PREFIX)? {
+                    match registry.sealed_value(&name) {
+                        Ok(record) => records.extend(record),
+                        Err(error) => unread = Some(error),
+                    }
+                }
+                records
+            }
+        };
+        for record in records {
             let name = record.name.clone();
             let Some(revocation) = record
                 .copies
@@ -228,7 +252,7 @@ impl Trust {
                 }
             }
         }
-        Ok(learned)
+        unread.map_or(Ok(learned), |error| Err(error.into()))
     }
 }
 impl TrustBuilder {

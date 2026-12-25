@@ -325,6 +325,12 @@ pub(super) fn parse_sealed(bytes: &[u8], limits: &AccountLimits) -> io::Result<S
 }
 
 impl FileRegistry {
+    /// Leaves `name`'s record as text nobody can read.
+    #[cfg(test)]
+    pub(crate) fn break_sealed_value(&self, name: &str) {
+        fs::write(self.sealed_dir().join(file_name(name)), "{").unwrap();
+    }
+
     fn sealed_dir(&self) -> PathBuf {
         self.root.join("sealed")
     }

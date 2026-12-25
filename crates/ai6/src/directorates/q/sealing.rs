@@ -825,7 +825,7 @@ fn published_key_of(
 /// Whether a published key is what a seal may trust: signed by the identity `fingerprint` names
 /// when one is named, and a signature it carries must hold either way.
 #[cfg(feature = "station-tls")]
-fn check_published(
+pub(crate) fn check_published(
     record: &crate::directorates::registry::sealed::StationSealingKey,
     fingerprint: Option<&str>,
 ) -> Result<(), ()> {
@@ -834,7 +834,7 @@ fn check_published(
 
 /// A build with no Station identity cannot check a signature, so it cannot honour a named one.
 #[cfg(not(feature = "station-tls"))]
-fn check_published(
+pub(crate) fn check_published(
     _record: &crate::directorates::registry::sealed::StationSealingKey,
     fingerprint: Option<&str>,
 ) -> Result<(), ()> {

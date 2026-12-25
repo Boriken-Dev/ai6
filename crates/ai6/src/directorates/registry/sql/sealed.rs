@@ -25,9 +25,9 @@ fn like_prefix(prefix: &str) -> String {
     pattern
 }
 
-/// Whether `held` says what `new` says of the Station, its key and the identity that signed it:
-/// the signatures themselves are not compared, since a signature made again differs and proves
-/// the same.
+/// Whether `held` says what `new` says of the Station, its key and the identity that signed it,
+/// and its own signature proves it: a signature made again differs and proves the same, while one
+/// that somebody changed in the database proves nothing and is written over.
 fn same_key_and_identity(held: &StationSealingKey, new: &StationSealingKey) -> bool {
     held.station == new.station
         && held.public_key == new.public_key
@@ -35,6 +35,34 @@ fn same_key_and_identity(held: &StationSealingKey, new: &StationSealingKey) -> b
         && held.scheme == new.scheme
         && held.signature.is_some() == new.signature.is_some()
         && held.succession == new.succession
+        && proves_its_key(held)
+}
+
+#[cfg(test)]
+impl SqlRegistry {
+    /// Leaves `name`'s record as text nobody can read, whether or not it was there.
+    pub(crate) fn break_sealed_value(&self, name: &str) {
+        self.write(|tx, revision| {
+            tx.execute(
+                "INSERT INTO ai6_sealed_values (name, record, revision) VALUES ($1, '{', $2) \
+                 ON CONFLICT (name) DO UPDATE SET record = excluded.record",
+                &[name.into(), revision.into()],
+            )
+        })
+        .unwrap();
+    }
+}
+
+/// Whether the signature `held` carries proves its key.
+#[cfg(feature = "daemon")]
+fn proves_its_key(held: &StationSealingKey) -> bool {
+    crate::directorates::q::sealing::check_published(held, None).is_ok()
+}
+
+/// A build with no Station in it checks no signature, so it takes only a key that carries none.
+#[cfg(not(feature = "daemon"))]
+fn proves_its_key(held: &StationSealingKey) -> bool {
+    held.signature.is_none()
 }
 
 impl SealedStore for SqlRegistry {

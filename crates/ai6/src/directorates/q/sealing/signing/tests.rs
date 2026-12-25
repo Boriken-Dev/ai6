@@ -952,6 +952,51 @@ fn what_a_station_read_of_revocations_outlives_the_record_and_a_restart() {
     );
 }
 
+/// A revocation nobody can read may name the certificate at hand, so nothing is trusted past it:
+/// every read of them says so, not one in each refresh interval, and the others are still taken.
+#[test]
+fn a_revocation_that_cannot_be_read_stops_every_refresh_and_an_unrelated_record_stops_none() {
+    let files = tempfile::tempdir().unwrap();
+    type Breaks = Box<dyn Fn(&str)>;
+    let file = Arc::new(FileRegistry::open(files.path()));
+    let held = file.clone();
+    let mut registries: Vec<(Arc<dyn RegistryBackend>, Breaks)> =
+        vec![(file, Box::new(move |name| held.break_sealed_value(name)))];
+    #[cfg(feature = "sqlite")]
+    {
+        let location = format!("sqlite:{}", files.path().join("registry.db").display());
+        let sql = Arc::new(crate::SqlRegistry::open(&location).unwrap());
+        let held = sql.clone();
+        registries.push((sql, Box::new(move |name| held.break_sealed_value(name))));
+    }
+    for (registry, break_sealed_value) in registries {
+        let authority = Authority::new();
+        revoke(&registry, &authority, "a", 1);
+        revoke(&registry, &authority, "z", 3);
+        break_sealed_value("secret/unrelated");
+        let trust = authority.trust();
+        assert_eq!(
+            trust.refresh_revocations(registry.as_ref(), NOW).unwrap(),
+            2
+        );
+        // The interval over, one more is revoked and the record of another is broken.
+        let later = NOW + 3600.0;
+        revoke(&registry, &authority, "z", 4);
+        let unread = "secret-revoked/m/2".to_owned();
+        break_sealed_value(&unread);
+        for _ in 0..3 {
+            assert!(trust.refresh_revocations(registry.as_ref(), later).is_err());
+        }
+        assert!(trust.is_revoked("a", 1) && trust.is_revoked("z", 3) && trust.is_revoked("z", 4));
+        registry.remove_sealed(&unread).unwrap();
+        revoke(&registry, &authority, "m", 2);
+        assert_eq!(
+            trust.refresh_revocations(registry.as_ref(), later).unwrap(),
+            1
+        );
+    }
+}
+
 #[test]
 fn ignoring_revocations_is_a_fact_the_policy_reads() {
     let dir = tempfile::tempdir().unwrap();

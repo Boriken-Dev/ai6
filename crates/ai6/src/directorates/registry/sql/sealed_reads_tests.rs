@@ -64,37 +64,49 @@ fn the_sealed_values_that_share_a_prefix_are_read_in_one_statement_as_each_is_re
     });
 }
 
+#[cfg(feature = "station-tls")]
 #[test]
 fn a_station_that_publishes_the_key_it_published_before_writes_nothing() {
+    use crate::station::identity::{open_identity, sign_sealing_key};
     on_each_database(|location| {
         let registry = SqlRegistry::open(location).unwrap();
-        let first = StationSealingKey::new("far", "key-one".to_owned()).signed(
-            "cert".to_owned(),
-            1027,
-            "signature-one".to_owned(),
-        );
+        let dir = tempfile::tempdir().unwrap();
+        let identity = open_identity(dir.path()).unwrap();
+        let signed = |key: &str| sign_sealing_key(&identity, "far", key, dir.path()).unwrap();
+        let first = signed("key-one");
         registry.publish_sealing_key(&first).unwrap();
         // The identity signs the key again at each start, and the signatures differ.
-        let again = StationSealingKey::new("far", "key-one".to_owned()).signed(
-            "cert".to_owned(),
-            1027,
-            "signature-two".to_owned(),
-        );
+        let again = signed("key-one");
+        assert_ne!(again.signature, first.signature);
         let revision = clock_revision(&registry);
         let asked = statements_of(&registry, || {
             registry.publish_sealing_key(&again).unwrap();
         });
         assert_eq!(asked, 1, "it was a write in a transaction of its own");
         assert_eq!(clock_revision(&registry), revision);
-        assert_eq!(registry.sealing_key("far").unwrap(), Some(first));
+        assert_eq!(registry.sealing_key("far").unwrap(), Some(first.clone()));
         // A key that differs, or an identity that does, is written.
-        let rotated = StationSealingKey::new("far", "key-two".to_owned()).signed(
-            "cert".to_owned(),
-            1027,
-            "signature-three".to_owned(),
-        );
+        let rotated = signed("key-two");
         registry.publish_sealing_key(&rotated).unwrap();
         assert_eq!(registry.sealing_key("far").unwrap(), Some(rotated.clone()));
+        // A signature somebody changed in the database proves nothing: the next start heals it.
+        let mut changed = rotated.clone();
+        changed.signature = first.signature.clone();
+        registry
+            .write(|tx, _| {
+                tx.execute(
+                    "UPDATE ai6_sealing_keys SET record = $1 WHERE station = $2",
+                    &[
+                        serde_json::to_string(&changed).unwrap().into(),
+                        "far".into(),
+                    ],
+                )
+            })
+            .unwrap();
+        assert_eq!(registry.sealing_key("far").unwrap(), Some(changed));
+        let healed = signed("key-two");
+        registry.publish_sealing_key(&healed).unwrap();
+        assert_eq!(registry.sealing_key("far").unwrap(), Some(healed));
         let other_identity = StationSealingKey::new("far", "key-two".to_owned()).signed(
             "other-cert".to_owned(),
             1027,
