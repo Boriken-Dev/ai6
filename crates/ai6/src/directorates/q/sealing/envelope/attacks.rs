@@ -1125,3 +1125,47 @@ fn a_certified_signed_request_round_holds_on_every_backend(store: &dyn Store) {
         Some("b")
     );
 }
+
+/// A Station far from its database pays a round trip for each read of the record that holds its
+/// certificate: finding the certificate to publish, or to answer with, reads it once, whether the
+/// current or the previous certificate serves and whether it is then compared with what the
+/// Registry holds.
+#[cfg(feature = "sqlite")]
+#[test]
+fn looking_for_a_stations_certificate_reads_the_registrys_record_of_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", dir.path().join("registry.db").display());
+    let sql = Arc::new(crate::SqlRegistry::open(&location).unwrap());
+    let registry: Arc<dyn RegistryBackend> = sql.clone();
+    let authority = Authority::new();
+    let local = dir.path().join("sealing.cert");
+    let key = Arc::new(SealingKey::generate());
+    let answers = Arc::new(SigningKey::generate());
+    let vault = Vault::builder(registry.clone(), "d", key)
+        .trust(authority.trust())
+        .identity(StationIdentity::new(answers.clone(), Some(local.clone())))
+        .clock(|| NOW)
+        .build();
+    let held = certificate_for(&vault, &answers, &authority.root, None, false);
+    std::fs::write(&local, held.to_json()).unwrap();
+    publish_station_certificate(registry.as_ref(), &held, "d", NOW).unwrap();
+    // The first look also reads the revocations, which are read again only after a while.
+    vault.own_certificate(NOW).unwrap();
+    let before = sql.tally().1;
+    assert_eq!(vault.publish_own_certificate(NOW).unwrap(), held);
+    assert_eq!(
+        sql.tally().1 - before,
+        1,
+        "the record was read to find the certificate and again to compare it"
+    );
+    // Past its end no certificate serves, and the previous one is looked for in the same record.
+    let late = NOW + 3.0 * DAY;
+    assert!(vault.own_certificate(late).is_err());
+    let before = sql.tally().1;
+    assert!(vault.own_certificate(late).is_err());
+    assert_eq!(
+        sql.tally().1 - before,
+        1,
+        "the record was read for the current certificate and again for the previous"
+    );
+}

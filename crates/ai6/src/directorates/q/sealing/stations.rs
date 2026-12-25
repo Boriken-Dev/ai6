@@ -414,6 +414,16 @@ impl Vault {
     ///
     /// The words to report.
     pub fn own_certificate(&self, now: f64) -> Result<StationCertificate, String> {
+        self.own_certificate_published(now).map(|(held, _)| held)
+    }
+
+    /// [`own_certificate`](Self::own_certificate) with the certificate the Registry held for this
+    /// Station when it was looked at. The Registry's record, which holds the current and the
+    /// previous certificate, is read once, whether it is the current or the previous that serves.
+    fn own_certificate_published(
+        &self,
+        now: f64,
+    ) -> Result<(StationCertificate, Option<StationCertificate>), String> {
         // A Registry that cannot be read leaves what this Station already knows of revocations.
         let _ = self.trust.refresh_revocations(self.registry.as_ref(), now);
         let identity = self
@@ -429,11 +439,14 @@ impl Vault {
                 Err(error) => why = error,
             }
         }
-        if let Ok(Some(held)) = station_certificate(self.registry.as_ref(), &self.station) {
-            current.push(held);
+        let (published, published_previous) =
+            station_certificate_revision(self.registry.as_ref(), &self.station)
+                .map_or((None, None), |(current, previous, _)| (current, previous));
+        if let Some(held) = &published {
+            current.push(held.clone());
         }
         if let Some(best) = self.best_certificate(identity, &current, now, &mut why, true, true) {
-            return Ok(best);
+            return Ok((best, published));
         }
 
         let mut fallback = Vec::new();
@@ -443,12 +456,11 @@ impl Vault {
         {
             fallback.push(held);
         }
-        if let Ok(Some(held)) = previous_station_certificate(self.registry.as_ref(), &self.station)
-        {
+        if let Some(held) = published_previous {
             fallback.push(held);
         }
         if let Some(best) = self.best_certificate(identity, &fallback, now, &mut why, true, true) {
-            return Ok(best);
+            return Ok((best, published));
         }
         if !why.is_empty() {
             return Err(why);
@@ -629,10 +641,8 @@ impl Vault {
     ///
     /// Why this Station has no certificate, in words to report.
     pub fn publish_own_certificate(&self, now: f64) -> Result<StationCertificate, String> {
-        let held = self.own_certificate(now)?;
-        let published = station_certificate(self.registry.as_ref(), &self.station)
-            .ok()
-            .flatten();
+        // What the Registry holds is what looking for the certificate read: one read, not two.
+        let (held, published) = self.own_certificate_published(now)?;
         if published.as_ref() != Some(&held) {
             publish_station_certificate(self.registry.as_ref(), &held, &self.station, now)
                 .map_err(|error| error.to_string())?;
