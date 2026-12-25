@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show ShellMenuItem, ToolButton;
 import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,8 @@ import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'assistant_panel.dart';
 import 'chat_layout.dart';
+import 'chat_menu.dart';
+import 'export.dart' as exporting;
 import 'chat_scope.dart';
 import 'chat_talk.dart';
 import 'chat_parts.dart' show ChatAvatar;
@@ -181,6 +184,7 @@ class ChatPanel extends StatelessWidget {
     required this.placement,
     this.pageLabel,
     this.inWindow = false,
+    this.framed = false,
     this.onBringBack,
     this.onHide,
     super.key,
@@ -192,6 +196,10 @@ class ChatPanel extends StatelessWidget {
   /// The page "Back to …" returns to, where [placement] is centre.
   final String? pageLabel;
   final bool inWindow;
+
+  /// Whether the frame draws the bar above the chat (its title, menu, work-area and close
+  /// buttons), so the chat draws neither those nor the "Back to" chip of the centre.
+  final bool framed;
 
   /// What Bring back and Hide do in a window that is a second copy of the app (the browser's
   /// pop-out); by default they act on [chat].
@@ -245,12 +253,15 @@ class ChatPanel extends StatelessWidget {
             onCommandMenu: (open) => chat.commandMenuOpen = open,
             followAtOnce: chat.followAtOnce,
             onFollowAtOnce: chat.setFollowAtOnce,
-            onClose: placement == ChatPlacement.fullScreen
+            framed: framed,
+            onClose: !framed && placement == ChatPlacement.fullScreen
                 ? chat.collapse
                 : null,
             closeTooltip: withShortcut('Close Moneypenny', ChatShortcut.toggle),
-            actions: _actions(),
-            menuEntries: _menuEntries(),
+            actions: framed ? const [] : _actions(),
+            menuEntries: framed
+                ? const []
+                : chatHostEntries(chat, placement, inWindow),
             message: chat.message,
             composerFocus: chat.composer,
             label: chat.label,
@@ -278,7 +289,7 @@ class ChatPanel extends StatelessWidget {
       ),
     );
     final body = switch (placement) {
-      ChatPlacement.centre => Column(
+      ChatPlacement.centre when !framed => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
@@ -334,49 +345,10 @@ class ChatPanel extends StatelessWidget {
     );
   }
 
-  /// Where she sits, at the top of the panel's menu.
-  List<PanelMenuEntry> _menuEntries() {
-    if (inWindow ||
-        placement == ChatPlacement.fullScreen ||
-        placement == ChatPlacement.hidden) {
-      return const [];
-    }
-    final left = chat.side == ChatSide.left;
-    return [
-      if (placement == ChatPlacement.side)
-        PanelMenuEntry(
-          label: left ? 'Dock on the right' : 'Dock on the left',
-          icon: left
-              ? Icons.align_horizontal_right
-              : Icons.align_horizontal_left,
-          onTap: () => chat.dock(to: left ? ChatSide.right : ChatSide.left),
-        ),
-      if (placement == ChatPlacement.floating)
-        PanelMenuEntry(
-          label: 'Back beside the page',
-          icon: Icons.dock,
-          onTap: chat.dock,
-        )
-      else
-        PanelMenuEntry(
-          label: 'Float over the page',
-          icon: Icons.filter_none,
-          onTap: chat.toggleFloating,
-        ),
-    ];
-  }
-
+  /// Her own bar's buttons, where the frame draws none (her window, her floating chat).
   List<Widget> _actions() {
-    IconButton button(String tooltip, IconData icon, VoidCallback onPressed) =>
-        IconButton(
-          tooltip: tooltip,
-          visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.all(4),
-          constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-          iconSize: 20,
-          onPressed: onPressed,
-          icon: Icon(icon),
-        );
+    ToolButton button(String tooltip, IconData icon, VoidCallback onPressed) =>
+        ToolButton(icon: icon, tooltip: tooltip, onPressed: onPressed);
     return [
       if (inWindow)
         button(
@@ -412,6 +384,82 @@ class ChatPanel extends StatelessWidget {
         ),
     ];
   }
+}
+
+/// Where she sits, at the top of the panel's menu: dock on the other side, float or come back
+/// beside the page.
+List<PanelMenuEntry> chatHostEntries(
+  MoneypennyChat chat,
+  ChatPlacement placement,
+  bool inWindow,
+) {
+  if (inWindow ||
+      placement == ChatPlacement.fullScreen ||
+      placement == ChatPlacement.hidden) {
+    return const [];
+  }
+  final left = chat.side == ChatSide.left;
+  return [
+    if (placement == ChatPlacement.side)
+      PanelMenuEntry(
+        label: left ? 'Dock on the right' : 'Dock on the left',
+        icon: left ? Icons.align_horizontal_right : Icons.align_horizontal_left,
+        onTap: () => chat.dock(to: left ? ChatSide.right : ChatSide.left),
+      ),
+    if (placement == ChatPlacement.floating)
+      PanelMenuEntry(
+        label: 'Back beside the page',
+        icon: Icons.dock,
+        onTap: chat.dock,
+      )
+    else
+      PanelMenuEntry(
+        label: 'Float over the page',
+        icon: Icons.filter_none,
+        onTap: chat.toggleFloating,
+      ),
+  ];
+}
+
+/// The entries of the menu in the bar the frame draws over her panel (`ShellPanel.menu`):
+/// where she sits, her own window, and what the conversation can do. Read at the press, from
+/// the conversation as it is then; [context] is where the pages she opens are pushed from.
+List<ShellMenuItem> chatFrameMenu(MoneypennyChat chat, BuildContext? context) {
+  context ??= chat.windowContext;
+  if (context == null || !context.mounted) return const [];
+  final width = MediaQuery.sizeOf(context).width;
+  final placement = chatPlacement(chat.layout, width);
+  return assistantMenu(
+    context,
+    controller: chat.controller,
+    saveText: exporting.saveText,
+    host: [
+      for (final entry in chatHostEntries(chat, placement, false))
+        ShellMenuItem(
+          label: entry.label,
+          icon: entry.icon,
+          onPressed: entry.onTap,
+        ),
+      if (chat.canPopOut)
+        ShellMenuItem(
+          label: 'Pop out',
+          icon: Icons.open_in_new,
+          keys: ChatShortcut.popOut.label,
+          onPressed: chat.togglePopOut,
+        ),
+    ],
+    talking: chat.talking != null && chat.talk?.token != null,
+    transcripts: chat.transcripts,
+    onMemory: chat.onMemory == null
+        ? null
+        : () => chat.onMemory?.call(context!),
+    onOwnAgent: chat.onOwnAgent == null
+        ? null
+        : () => chat.onOwnAgent?.call(context!),
+    pageActions: chat.pageActions,
+    followAtOnce: chat.followAtOnce,
+    onFollowAtOnce: chat.setFollowAtOnce,
+  );
 }
 
 /// Says why her window did not open, on the warning note the rest of the app uses.

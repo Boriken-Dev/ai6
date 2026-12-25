@@ -585,8 +585,36 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
   /// The route each page showed last, which a hidden page keeps showing.
   final _lastRoutes = <OoPage, OoRoute>{};
 
+  // The side she is docked on is read when the page builds (the frame puts the panel at the start
+  // or the end), so the page builds again when the person moves her.
+  MoneypennyChat? _watched;
+  ChatSide? _side;
+
+  void _sideChanged() {
+    if (mounted && _watched?.side != _side) setState(() {});
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _watch();
+  }
+
+  @override
+  void didUpdateWidget(MissionBoardPage old) {
+    super.didUpdateWidget(old);
+    _watch();
+  }
+
+  void _watch() {
+    if (identical(_watched, widget.chat)) return;
+    _watched?.removeListener(_sideChanged);
+    _watched = widget.chat?..addListener(_sideChanged);
+  }
+
   @override
   void dispose() {
+    _watched?.removeListener(_sideChanged);
     _layout.dispose();
     super.dispose();
   }
@@ -638,6 +666,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     widget.board.showPage(route.page);
     _lastRoutes[route.page] = route;
     final chat = widget.chat;
+    _side = chat?.side;
     final width = MediaQuery.sizeOf(context).width;
     final phone = width < OoBreakpoints.phone;
     final notice = widget.notice;

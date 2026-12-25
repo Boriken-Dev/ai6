@@ -275,7 +275,7 @@ void main() {
       'text': 'What needs my attention?',
       'route': {'page': 'overview'},
     });
-    await tester.tap(find.byTooltip('Close Moneypenny (Ctrl+Alt+I)'));
+    await tester.tap(find.byTooltip('Hide Moneypenny'));
     await tester.pumpAndSettle();
     expect(find.byType(ChatPanel), findsNothing);
   });

@@ -80,7 +80,7 @@ Finder get _sheetBarrier => find.descendant(
   of: find.byType(ShellFrame),
   matching: find.byWidgetPredicate(
     (widget) =>
-        widget is ModalBarrier && widget.semanticsLabel == 'Close the panel',
+        widget is ModalBarrier && widget.semanticsLabel == 'Hide Moneypenny',
   ),
 );
 
@@ -124,9 +124,12 @@ void main() {
     await atSize(tester, const Size(800, 1600));
     chat.open();
     await tester.pumpAndSettle();
-    // The frame's full-screen panel is a pixel short of the window (its divider line).
+    // The frame's full-screen panel is the window under its own bar (44 and its divider line).
     expect(tester.getSize(find.byType(ChatPanel)).width, 800);
-    expect(tester.getSize(find.byType(ChatPanel)).height, closeTo(1600, 1));
+    expect(
+      tester.getSize(find.byType(ChatPanel)).height,
+      closeTo(1600 - 45, 1),
+    );
     expect(
       find.byType(AppBar).hitTestable(),
       findsNothing,
@@ -276,7 +279,7 @@ void main() {
     );
     expect(tester.getSize(find.byType(ChatPanel)).width, 1400 - 226 - 1);
 
-    await tester.tap(find.widgetWithText(ActionChip, 'Back to Missions'));
+    await tester.tap(find.byTooltip('Back to the side'));
     await tester.pumpAndSettle();
     expect(chat.layout, ChatLayout.docked);
     expect(find.text('Mission mission-1'), findsOneWidget);
@@ -347,22 +350,21 @@ void main() {
     await chord(tester, LogicalKeyboardKey.keyI);
     expect(chat.layout, ChatLayout.expanded);
 
-    // Each header button names its shortcut.
-    for (final tooltip in [
-      'Back to the side (Ctrl+Alt+Shift+I)',
-      'Hide Moneypenny (Ctrl+Alt+I)',
-    ]) {
-      expect(find.byTooltip(tooltip), findsWidgets, reason: tooltip);
+    // The frame's bar has her buttons (it names no shortcut), and Pop out is in her menu with its keys.
+    for (final tooltip in ['Back to the side', 'Hide Moneypenny']) {
+      expect(find.byTooltip(tooltip), findsOneWidget, reason: tooltip);
     }
-    await tester.tap(find.widgetWithIcon(IconButton, Icons.close_fullscreen));
+    await tester.tap(find.byTooltip('Back to the side'));
     await tester.pumpAndSettle();
-    for (final tooltip in [
-      'Expand (Ctrl+Alt+Shift+I)',
-      'Hide Moneypenny (Ctrl+Alt+I)',
-    ]) {
-      expect(find.byTooltip(tooltip), findsWidgets, reason: tooltip);
+    for (final tooltip in ['Expand', 'Hide Moneypenny']) {
+      expect(find.byTooltip(tooltip), findsOneWidget, reason: tooltip);
     }
-    expect(find.byTooltip('Pop out (Ctrl+Alt+O)'), findsWidgets);
+    await tester.tap(find.byTooltip('Moneypenny menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pop out'), findsOneWidget);
+    expect(find.text('Ctrl+Alt+O'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
     // Where no window can open (the test has none), Ctrl+Alt+O leaves her where she is and
     // says why.
     await chord(tester, LogicalKeyboardKey.keyO);
@@ -633,7 +635,10 @@ void main() {
     await tester.pumpAndSettle();
     await connect(tester, channel);
 
-    await tester.tap(find.byTooltip('Pop out (Ctrl+Alt+O)'));
+    // This app has no words of ours: the frame's own name the menu button.
+    await tester.tap(find.byTooltip(const ShellWords().panelMenu));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pop out'));
     await tester.pumpAndSettle();
     expect(opened, hasLength(1));
     expect(chat.layout, ChatLayout.popped);
@@ -726,7 +731,14 @@ void headerTests() {
       chat.resize(width);
       chat.open(focus: false);
       await tester.pumpAndSettle();
-      await expectHeader('beside the page at $width px');
+      // Beside the page the frame's bar has her name and her menu; New conversation is in it.
+      expect(tester.getSize(find.byType(ChatPanel)).width, width);
+      expect(find.byTooltip('New conversation'), findsNothing);
+      await tester.tap(find.byTooltip('Moneypenny menu'));
+      await tester.pumpAndSettle();
+      expect(find.text('New conversation'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
       chat.toggleFloating();
       chat.setFloat(ChatFloat(width: width, height: 600), save: false);
       await tester.pumpAndSettle();
@@ -745,9 +757,12 @@ void headerTests() {
     final chat = await signIn(tester, board, channel);
     chat.open(focus: false);
     await tester.pumpAndSettle();
-    expectWhole(tester, 'on a phone');
-    expect(find.byTooltip('New conversation'), findsOneWidget);
-    expect(find.byTooltip('Close Moneypenny (Ctrl+Alt+I)'), findsOneWidget);
+    // The frame's bar is hers: her name, her menu with New conversation, and the close.
+    expect(find.text('Moneypenny'), findsWidgets);
+    expect(find.byTooltip('Hide Moneypenny'), findsOneWidget);
+    await tester.tap(find.byTooltip('Moneypenny menu'));
+    await tester.pumpAndSettle();
+    expect(find.text('New conversation'), findsOneWidget);
   });
 
   testWidgets('docking and floating are the first entries of her menu, with '
@@ -762,7 +777,6 @@ void headerTests() {
     chat.open(focus: false);
     await tester.pumpAndSettle();
     expect(find.byTooltip('Dock on the left'), findsNothing);
-    expect(find.byTooltip('New conversation'), findsNothing);
     await tester.tap(find.byTooltip('Moneypenny menu'));
     await tester.pumpAndSettle();
     final dock = tester.getTopLeft(find.text('Dock on the left')).dy;
@@ -770,7 +784,6 @@ void headerTests() {
     final export = tester.getTopLeft(find.text('Export conversation')).dy;
     expect(dock, lessThan(float));
     expect(float, lessThan(export));
-    expect(find.byType(PopupMenuDivider), findsOneWidget);
     expect(find.text('New conversation'), findsOneWidget);
     await tester.tap(find.text('Dock on the left'));
     await tester.pumpAndSettle();
@@ -787,10 +800,10 @@ void headerTests() {
     await tester.tap(find.byTooltip('Moneypenny menu'));
     await tester.pumpAndSettle();
     expect(find.text('Back beside the page'), findsOneWidget);
-    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
-    expect(chat.layout, ChatLayout.docked, reason: 'Tab and Enter reach it');
+    expect(chat.layout, ChatLayout.docked, reason: 'the keys reach it');
   });
 }

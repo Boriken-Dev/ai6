@@ -55,6 +55,19 @@ class OoSearchWords extends ShellWords {
   /// Set by the search each time it answers.
   bool actions = false;
 
+  // The one panel of the frame is Moneypenny's: its bar's buttons say so.
+  @override
+  String get panelMenu => 'Moneypenny menu';
+
+  @override
+  String get panelFocus => 'Expand';
+
+  @override
+  String get panelRestore => 'Back to the side';
+
+  @override
+  String get panelClose => 'Hide Moneypenny';
+
   @override
   String get paletteHint => 'Search or type > for actions';
 

@@ -41,8 +41,8 @@ ShellPanel chatShellPanel(
     // why a window did not open and floats her instead.
     windowed: false,
     atStart: chat.side == ChatSide.left,
-    // Her own header is the panel's; its buttons carry the frame's controls.
-    header: (context, controls) => const SizedBox.shrink(),
+    // The frame's bar is hers: her name, her menu, the work area and the close.
+    menu: () => chatFrameMenu(chat, null),
     body: (context) => ChatInFrame(chat: chat, pageLabel: pageLabel),
   );
 }
@@ -69,6 +69,7 @@ class ChatInFrame extends StatelessWidget {
   Widget build(BuildContext context) => ChatPanel(
     chat: chat,
     placement: placementOf(ShellFrame.of(context)),
+    framed: true,
     pageLabel: pageLabel,
   );
 }

@@ -13,6 +13,7 @@ import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
         DiffView,
         MessageBox,
         patchLines;
+import 'package:caney/shell.dart' show ShellMenuItem, ToolButton, ToolMenu;
 import 'package:caney/window_files.dart'
     show
         FileDropArea,
@@ -31,7 +32,6 @@ import '../held/held_briefs_page.dart' show revealInvisible;
 import '../routes/oo_route.dart';
 import '../shell/oo_markdown.dart';
 import '../settings/oo_config.dart' show ControlSettings;
-import '../shell/oo_notices.dart';
 import '../shell/oo_shell.dart' show OoPage;
 import '../settings/settings_status.dart';
 import '../theme/oo_theme.dart';
@@ -41,6 +41,7 @@ import 'chat_commands.dart';
 import 'assistant_view.dart';
 import 'chat_entries.dart';
 import 'chat_look.dart';
+import 'chat_menu.dart';
 import 'chat_parts.dart';
 import 'entry_kind.dart';
 import 'images.dart';
@@ -86,6 +87,7 @@ class AssistantPanel extends StatefulWidget {
     this.followAtOnce = false,
     this.onFollowAtOnce,
     this.onClose,
+    this.framed = false,
     this.closeTooltip = 'Close Moneypenny',
     this.actions = const [],
     this.menuEntries = const [],
@@ -137,7 +139,11 @@ class AssistantPanel extends StatefulWidget {
   final bool followAtOnce;
   final ValueChanged<bool>? onFollowAtOnce;
 
-  /// Closes the chat where it fills the screen (a phone); without it there is no button.
+  /// Whether the frame draws the bar above the panel (its title, menu, work-area and close
+  /// buttons), so the panel draws only the line under it.
+  final bool framed;
+
+  /// Closes the chat where it fills the screen; without it there is no button.
   final VoidCallback? onClose;
   final String closeTooltip;
 
@@ -365,27 +371,8 @@ class _AssistantPanelState extends State<AssistantPanel> {
   }
 
   /// Saves the conversation the app holds as Markdown and says where it went.
-  Future<void> _export() async {
-    final controller = widget.controller;
-    final notices = OoNotice.of(context);
-    final text = exporting.conversationMarkdown(
-      conversationId: controller.conversationId,
-      entries: controller.entries,
-      exportedAt: DateTime.now(),
-    );
-    try {
-      final where = await widget.saveText(
-        context,
-        exporting.exportFileName(controller.conversationId),
-        text,
-      );
-      notices.show(
-        where == null ? 'Conversation exported.' : 'Saved to $where',
-      );
-    } on Object catch (error) {
-      notices.error('The conversation was not exported: $error');
-    }
-  }
+  Future<void> _export() =>
+      exportConversation(context, widget.controller, widget.saveText);
 
   /// Puts a message Universal Exports refused back where it was written: its words, before what
   /// was typed since, and its pictures.
@@ -641,6 +628,153 @@ class _AssistantPanelState extends State<AssistantPanel> {
     };
   }
 
+  /// What the conversation is doing, in the words under her name.
+  String _status(AssistantController controller) => controller.reconnecting
+      ? 'Reconnecting…'
+      : controller.connecting
+      ? 'Connecting…'
+      : !controller.connected
+      ? 'Not connected'
+      : controller.stopping
+      ? 'Stopping…'
+      : controller.busy
+      ? 'Answering…'
+      : 'Ask about AI6, or ask her to propose a change.';
+
+  List<ShellMenuItem> _menu(
+    BuildContext context,
+    AssistantController controller, {
+    required bool startOver,
+  }) => assistantMenu(
+    context,
+    controller: controller,
+    saveText: widget.saveText,
+    host: [
+      for (final entry in widget.menuEntries)
+        ShellMenuItem(
+          label: entry.label,
+          icon: entry.icon,
+          keys: entry.shortcut,
+          onPressed: entry.onTap,
+        ),
+    ],
+    talking: widget.talkingTo != null,
+    startOver: startOver,
+    transcripts: widget.transcripts,
+    onMemory: widget.onMemory,
+    onOwnAgent: widget.onOwnAgent,
+    pageActions: widget.pageActions,
+    followAtOnce: widget.followAtOnce,
+    onFollowAtOnce: widget.onFollowAtOnce,
+  );
+
+  /// Her name and what she is doing. In the frame ([AssistantPanel.framed]) the frame's bar
+  /// above already has the name, the menu, the work area and the close; this is the line under
+  /// it, with the Run's name while the person talks to one. Elsewhere (her floating chat and her
+  /// window) it is her own bar, drawn with caney's tool buttons and menu.
+  Widget _header(
+    BuildContext context,
+    AssistantController controller,
+    ThemeData theme,
+  ) {
+    final talking = widget.talkingTo;
+    if (widget.framed) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+        child: Row(
+          spacing: 10,
+          children: [
+            if (talking != null) ExcludeSemantics(child: talking.avatar),
+            Expanded(
+              child: talking != null
+                  ? Text(
+                      talking.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall,
+                    )
+                  : Text(
+                      _status(controller),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+            ),
+          ],
+        ),
+      );
+    }
+    return LayoutBuilder(
+      // Her name comes first: a panel too narrow for all of it puts New conversation in the
+      // menu, then leaves the portrait out.
+      builder: (context, constraints) {
+        final (:portrait, :startOver) = panelHeaderFits(
+          constraints.maxWidth,
+          actions: widget.actions.length,
+          back: widget.onClose != null,
+        );
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
+          child: Row(
+            children: [
+              if (widget.onClose != null)
+                ToolButton(
+                  icon: Icons.arrow_back,
+                  tooltip: widget.closeTooltip,
+                  onPressed: widget.onClose,
+                )
+              else if (portrait)
+                // The title names her; the portrait beside it is decoration.
+                ExcludeSemantics(
+                  child: talking?.avatar ?? const MoneypennyAvatar(size: 40),
+                ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      talking?.title ?? 'Moneypenny',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontFamily: ooDisplayFamily,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.4,
+                        color: OoTokens.of(context).accent,
+                      ),
+                    ),
+                    if (talking == null)
+                      Text(
+                        _status(controller),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                  ],
+                ),
+              ),
+              if (talking == null && startOver)
+                ToolButton(
+                  icon: Icons.add_comment_outlined,
+                  tooltip: 'New conversation',
+                  onPressed: controller.connected ? controller.startOver : null,
+                ),
+              if (talking == null || widget.menuEntries.isNotEmpty)
+                ToolMenu(
+                  icon: Icons.more_vert,
+                  tooltip: 'Moneypenny menu',
+                  items: () =>
+                      _menu(context, controller, startOver: !startOver),
+                ),
+              ...widget.actions,
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: Listenable.merge([
@@ -660,204 +794,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
       final panel = Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          LayoutBuilder(
-            // Her name comes first: a panel too narrow for all of it puts New conversation in
-            // the menu, then leaves the portrait out.
-            builder: (context, constraints) {
-              final (:portrait, :startOver) = panelHeaderFits(
-                constraints.maxWidth,
-                actions: widget.actions.length,
-                back: widget.onClose != null,
-              );
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
-                child: Row(
-                  children: [
-                    if (widget.onClose != null)
-                      IconButton(
-                        tooltip: widget.closeTooltip,
-                        onPressed: widget.onClose,
-                        icon: const Icon(Icons.arrow_back),
-                      )
-                    else if (portrait)
-                      // The title names her; the portrait beside it is decoration.
-                      ExcludeSemantics(
-                        child:
-                            widget.talkingTo?.avatar ??
-                            const MoneypennyAvatar(size: 40),
-                      ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            widget.talkingTo?.title ?? 'Moneypenny',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontFamily: ooDisplayFamily,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 1.4,
-                              color: OoTokens.of(context).accent,
-                            ),
-                          ),
-                          if (widget.talkingTo == null)
-                            Text(
-                              controller.reconnecting
-                                  ? 'Reconnecting…'
-                                  : controller.connecting
-                                  ? 'Connecting…'
-                                  : !controller.connected
-                                  ? 'Not connected'
-                                  : controller.stopping
-                                  ? 'Stopping…'
-                                  : controller.busy
-                                  ? 'Answering…'
-                                  : 'Ask about AI6, or ask her to propose a change.',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall,
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (widget.talkingTo == null && startOver)
-                      IconButton(
-                        tooltip: 'New conversation',
-                        visualDensity: VisualDensity.compact,
-                        onPressed: controller.connected
-                            ? controller.startOver
-                            : null,
-                        icon: const Icon(Icons.add_comment_outlined),
-                      ),
-                    if (widget.talkingTo == null ||
-                        widget.menuEntries.isNotEmpty)
-                      PopupMenuButton<void>(
-                        tooltip: 'Moneypenny menu',
-                        padding: const EdgeInsets.all(4),
-                        iconSize: 20,
-                        style: const ButtonStyle(
-                          visualDensity: VisualDensity.compact,
-                          minimumSize: WidgetStatePropertyAll(Size(32, 32)),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        itemBuilder: (menuContext) => [
-                          for (final entry in widget.menuEntries)
-                            PopupMenuItem<void>(
-                              onTap: entry.onTap,
-                              child: ListTile(
-                                leading: Icon(entry.icon),
-                                title: Text(entry.label),
-                                trailing: entry.shortcut == null
-                                    ? null
-                                    : Text(
-                                        entry.shortcut!,
-                                        style: theme.textTheme.bodySmall,
-                                      ),
-                              ),
-                            ),
-                          if (widget.talkingTo == null) ...[
-                            if (widget.menuEntries.isNotEmpty)
-                              const PopupMenuDivider(),
-                            if (!startOver)
-                              PopupMenuItem<void>(
-                                enabled: controller.connected,
-                                onTap: controller.startOver,
-                                child: const ListTile(
-                                  leading: Icon(Icons.add_comment_outlined),
-                                  title: Text('New conversation'),
-                                ),
-                              ),
-                            PopupMenuItem(
-                              enabled: controller.entries.isNotEmpty,
-                              onTap: () => unawaited(_export()),
-                              child: const ListTile(
-                                leading: Icon(Icons.download_outlined),
-                                title: Text('Export conversation'),
-                              ),
-                            ),
-                            if ((widget.transcripts, controller.conversationId)
-                                case (final reads?, final conversation?))
-                              PopupMenuItem(
-                                onTap: () => unawaited(
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) => ConversationLogPage(
-                                        reads: reads,
-                                        conversation: conversation,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                child: const ListTile(
-                                  leading: Icon(Icons.receipt_long_outlined),
-                                  title: Text('Conversation log'),
-                                ),
-                              ),
-                            if (widget.transcripts case final reads?)
-                              PopupMenuItem(
-                                onTap: () => unawaited(
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) =>
-                                          ConversationsPage(reads: reads),
-                                    ),
-                                  ),
-                                ),
-                                child: const ListTile(
-                                  leading: Icon(Icons.forum_outlined),
-                                  title: Text('Logged conversations'),
-                                ),
-                              ),
-                            if (widget.onMemory case final onMemory?)
-                              PopupMenuItem(
-                                onTap: onMemory,
-                                child: const ListTile(
-                                  leading: Icon(Icons.psychology_outlined),
-                                  title: Text('Her memory of you'),
-                                ),
-                              ),
-                            if (widget.pageActions case final actions?)
-                              PopupMenuItem(
-                                onTap: () => unawaited(
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute<void>(
-                                      builder: (_) =>
-                                          HerPagesPage(actions: actions),
-                                    ),
-                                  ),
-                                ),
-                                child: const ListTile(
-                                  leading: Icon(Icons.web_outlined),
-                                  title: Text('Her pages'),
-                                ),
-                              ),
-                            if (widget.onOwnAgent case final onOwnAgent?)
-                              PopupMenuItem<void>(
-                                onTap: onOwnAgent,
-                                child: const ListTile(
-                                  leading: Icon(Icons.hub_outlined),
-                                  title: Text('Your agents'),
-                                ),
-                              ),
-                            if (widget.onFollowAtOnce case final onFollow?)
-                              CheckedPopupMenuItem(
-                                checked: widget.followAtOnce,
-                                onTap: () => onFollow(!widget.followAtOnce),
-                                child: const Text(
-                                  "Open Moneypenny's links at once",
-                                ),
-                              ),
-                          ],
-                        ],
-                      ),
-                    ...widget.actions,
-                  ],
-                ),
-              );
-            },
-          ),
+          _header(context, controller, theme),
           const Divider(height: 1),
           if (widget.label case final label?)
             Material(

@@ -311,12 +311,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Moneypenny menu'));
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(
-        CheckedPopupMenuItem<void>,
-        "Open Moneypenny's links at once",
-      ),
-    );
+    await tester.tap(find.text("Open Moneypenny's links at once"));
     await tester.pumpAndSettle();
     expect(chat.followAtOnce, isTrue);
     expect(await fixture.preferences.readFollow('ana'), isTrue);

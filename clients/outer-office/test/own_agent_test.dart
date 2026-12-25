@@ -930,7 +930,6 @@ void ownAgentChatTests() {
             tester.getTopLeft(find.text(entry)).dy,
         ];
         expect(tops, orderedEquals([...tops]..sort()));
-        expect(find.byType(PopupMenuDivider), findsOneWidget);
         await tester.tap(find.text('Float over the page'));
         await tester.pumpAndSettle();
         expect(run.chat.layout, ChatLayout.floating);
