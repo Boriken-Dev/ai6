@@ -13,5 +13,6 @@
 # a held value in every kind of field and keeps the entries after a held one in place: the form only.
 Boriken-Dev/guatiao b9912d1bfac30044ac59ffde5f7a746d3bdf8538 2e2de028905cf9d5d272761a632d1281363987d0
 # coqui-acp: the Registry counts the Runs on an account with coqui-acp-seats, which came between the
-# two. No file of the repository's other crates or of its Dart packages differs.
-Boriken-Dev/coqui-acp 0aff57a9ae2f3663fd0d830245632296e5bcedd5 01bd1218df06b480607951bd9bc43c7aaaa847f7
+# two, and the workspace names the agentic-host whose guardians end with the programs they guard. No
+# file of the other crates or of its Dart packages differs.
+Boriken-Dev/coqui-acp 0aff57a9ae2f3663fd0d830245632296e5bcedd5 8f71537a954fcd60a5d6f65d91620fab3d6a6bc3
