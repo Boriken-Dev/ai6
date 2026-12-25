@@ -61,6 +61,32 @@ impl FactorStore for SqlRegistry {
             .collect()
     }
 
+    fn factor_documents_of(&self, families: &[&str]) -> io::Result<Vec<Vec<(String, String)>>> {
+        for family in families {
+            validate_registry_key(family)?;
+        }
+        if families.is_empty() {
+            return Ok(Vec::new());
+        }
+        let marks: Vec<String> = (1..=families.len()).map(|n| format!("${n}")).collect();
+        let sql = format!(
+            "SELECT family, doc_key, text FROM ai6_factors WHERE family IN ({}) \
+             ORDER BY doc_key",
+            marks.join(", ")
+        );
+        let params: Vec<coqui_db::Value> = families.iter().map(|family| (*family).into()).collect();
+        let mut found = vec![Vec::new(); families.len()];
+        for row in self.read_one(&sql, &params)? {
+            let family = row.text(0)?;
+            for (index, wanted) in families.iter().enumerate() {
+                if *wanted == family {
+                    found[index].push((row.text(1)?, row.text(2)?));
+                }
+            }
+        }
+        Ok(found)
+    }
+
     fn factor_update(&self, family: &str, key: &str, edit: &mut FactorEdit<'_>) -> io::Result<()> {
         update_factor(self, family, key, false, &mut |held, _| edit(held))
     }

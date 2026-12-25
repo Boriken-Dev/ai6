@@ -53,6 +53,20 @@ pub trait FactorStore {
     /// own errors.
     fn factor_documents(&self, family: &str) -> io::Result<Vec<(String, String)>>;
 
+    /// The documents of each of `families`, as [`factor_documents`](Self::factor_documents) reads
+    /// them, in the order the families are named. A Registry in a database reads them all in one
+    /// statement, one snapshot and one round trip; the default asks one family at a time.
+    ///
+    /// # Errors
+    ///
+    /// As [`factor_documents`](Self::factor_documents).
+    fn factor_documents_of(&self, families: &[&str]) -> io::Result<Vec<Vec<(String, String)>>> {
+        families
+            .iter()
+            .map(|family| self.factor_documents(family))
+            .collect()
+    }
+
     /// The document under `key` in `family`, read without a write: no lock is taken for a
     /// writer's turn and the Registry's revision does not move, so a request that only looks
     /// costs the shared store nothing.

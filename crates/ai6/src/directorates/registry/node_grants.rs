@@ -796,26 +796,32 @@ pub trait NodeGrantStore: FactorStore {
     /// The store's own errors.
     fn host_documents(&self) -> io::Result<HostDocuments> {
         let mut found = HostDocuments::default();
-        for (key, text) in self.factor_documents(NODES)? {
+        // One read of the four families: one snapshot, and one round trip on a distant database.
+        let [nodes, grants, keys, answers] =
+            <[_; 4]>::try_from(self.factor_documents_of(&[NODES, GRANTS, KEYS, ANSWERS])?)
+                .map_err(|_| {
+                    io::Error::other("a Registry answered for other families than were asked")
+                })?;
+        for (key, text) in nodes {
             match decode_node(&text) {
                 Ok(node) => found.nodes.push((key, node)),
                 Err(_) => found.unreadable.push(format!("{NODES}/{key}")),
             }
         }
-        for (key, text) in self.factor_documents(GRANTS)? {
+        for (key, text) in grants {
             match read_document(&text) {
                 Ok(Document::Live(grant)) => found.grants.push((key, GrantDoc::Live(grant))),
                 Ok(Document::Deleted(end)) => found.grants.push((key, GrantDoc::Ended(end))),
                 Err(_) => found.unreadable.push(format!("{GRANTS}/{key}")),
             }
         }
-        for (key, text) in self.factor_documents(KEYS)? {
+        for (key, text) in keys {
             match decode_key(&text) {
                 Ok(held) => found.keys.push((key, held)),
                 Err(_) => found.unreadable.push(format!("{KEYS}/{key}")),
             }
         }
-        for (key, text) in self.factor_documents(ANSWERS)? {
+        for (key, text) in answers {
             match serde_json::from_str(&text) {
                 Ok(answer) => found.answers.push((key, answer)),
                 Err(_) => found.unreadable.push(format!("{ANSWERS}/{key}")),
