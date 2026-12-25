@@ -666,6 +666,8 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
           onSelect: _open,
           dividerStep: chat?.settings.widthStep ?? 16,
           layout: _layout,
+          counts: (page) =>
+              attentionCount(widget.board, () => widget.board.attention, page),
           main: (context, page) => _sectionMain(context, page, route, pages),
           right: chat == null
               ? null

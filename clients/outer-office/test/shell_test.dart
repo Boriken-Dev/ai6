@@ -95,7 +95,11 @@ void main() {
           if (data.flagsCollection.isButton &&
               data.hasAction(SemanticsAction.tap)) {
             final name = data.label.isEmpty ? data.tooltip : data.label;
-            buttons.putIfAbsent(name.split('\n').first, () => node);
+            // A section with something waiting says how many after its name.
+            buttons.putIfAbsent(
+              name.split('\n').first.replaceFirst(RegExp(r', \d+ new$'), ''),
+              () => node,
+            );
           }
           node.visitChildren((child) {
             read(child);

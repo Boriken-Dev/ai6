@@ -1,4 +1,5 @@
 import 'package:caney/shell.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 
 import 'oo_notices.dart';
 
@@ -338,6 +339,7 @@ class OoShell extends StatelessWidget {
     required this.main,
     required this.layout,
     this.actions = const [],
+    this.counts,
     this.search,
     this.strips = const [],
     this.right,
@@ -364,6 +366,10 @@ class OoShell extends StatelessWidget {
   /// Top-bar buttons, after the search.
   final List<Widget> actions;
 
+  /// How many things wait for the person in a page's section, drawn on its entry in the rail and
+  /// summed under More in the phone bar; null for none.
+  final ValueListenable<int>? Function(OoPage page)? counts;
+
   /// The search: a field when given `true` (wide windows), else a button that opens it.
   final Widget Function(bool expanded)? search;
 
@@ -389,6 +395,7 @@ class OoShell extends StatelessWidget {
           symbol: each.icon,
           group: SectionGroup(id: group.name, label: group.label),
           keep: each.keep,
+          badge: counts?.call(each),
           main: (context) => main(context, each),
         ),
     for (final each in pages)
