@@ -141,12 +141,18 @@ extension MissionBoardBoardGreenInk on MissionBoard {
     if (demo) {
       throw StateError('Green ink decisions are unavailable in preview.');
     }
-    final response = await _userRequest(
-      'POST',
-      '/v1/user/operations/${Uri.encodeComponent(operationId)}'
-          '/green-ink/${Uri.encodeComponent(requestId)}/$verb',
-      body: body,
-    );
+    final http.Response response;
+    try {
+      response = await _userRequest(
+        'POST',
+        '/v1/user/operations/${Uri.encodeComponent(operationId)}'
+            '/green-ink/${Uri.encodeComponent(requestId)}/$verb',
+        body: body,
+      );
+    } on Object {
+      // The post left and nothing came back: never a second one by itself.
+      throw const GreenInkUnknown();
+    }
     switch (response.statusCode) {
       case 200:
         return response;
@@ -160,6 +166,10 @@ extension MissionBoardBoardGreenInk on MissionBoard {
         final decoded = response.body.isNotEmpty
             ? jsonDecode(response.body)
             : null;
+        final moved = response.statusCode == 409
+            ? GreenInkMoved.tryParse(decoded)
+            : null;
+        if (moved != null) throw moved;
         final detail = decoded is Map ? decoded['error'] as String? : null;
         throw StateError(detail ?? conflictMessage);
       default:
@@ -189,6 +199,7 @@ extension MissionBoardBoardGreenInk on MissionBoard {
   Future<void> decideGreenInk({
     required String operationId,
     required String requestId,
+    required int revision,
     required bool approve,
     int? expiresInSecs,
     String? note,
@@ -201,12 +212,13 @@ extension MissionBoardBoardGreenInk on MissionBoard {
       approve ? 'approve' : 'reject',
       approve
           ? {
+              'revision': revision,
               'expires_in_secs': ?expiresInSecs,
               'note': ?note,
               'option': ?option,
               'answers': ?answers,
             }
-          : {'reason': ?note},
+          : {'revision': revision, 'reason': ?note},
       conflictMessage: 'The request was already decided or has expired.',
       fallbackMessage: 'The gateway refused the green ink decision.',
     );
@@ -217,13 +229,14 @@ extension MissionBoardBoardGreenInk on MissionBoard {
   Future<GreenInkRequestSummary> reworkGreenInk({
     required String operationId,
     required String requestId,
+    required int revision,
     required String note,
   }) async {
     final response = await _postGreenInk(
       operationId,
       requestId,
       'rework',
-      {'note': note},
+      {'revision': revision, 'note': note},
       conflictMessage: 'The request cannot be sent back right now.',
       fallbackMessage: 'The gateway refused to send the request back.',
     );
@@ -238,13 +251,14 @@ extension MissionBoardBoardGreenInk on MissionBoard {
   Future<GreenInkRequestSummary> sayGreenInk({
     required String operationId,
     required String requestId,
+    required int revision,
     required String text,
   }) async {
     final response = await _postGreenInk(
       operationId,
       requestId,
       'say',
-      {'text': text},
+      {'revision': revision, 'text': text},
       conflictMessage: 'The request cannot take a message right now.',
       fallbackMessage: 'The gateway refused the message on the request.',
     );
@@ -259,6 +273,7 @@ extension MissionBoardBoardGreenInk on MissionBoard {
   Future<void> answerGreenInk({
     required String operationId,
     required String requestId,
+    required int revision,
     required Map<String, Object?> answers,
     int? expiresInSecs,
     String? note,
@@ -269,6 +284,7 @@ extension MissionBoardBoardGreenInk on MissionBoard {
       requestId,
       'answer',
       {
+        'revision': revision,
         'answers': answers,
         'expires_in_secs': ?expiresInSecs,
         'note': ?note,

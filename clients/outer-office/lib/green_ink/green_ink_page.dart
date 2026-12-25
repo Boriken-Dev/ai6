@@ -17,6 +17,7 @@ import '../shell/oo_empty.dart';
 import '../shell/oo_link.dart';
 import '../shell/oo_markdown.dart';
 import '../theme/oo_icon.dart';
+import 'green_ink_moved.dart';
 import 'green_ink_reason.dart';
 import 'note_limit.dart';
 import '../widgets/oo_inline.dart';
@@ -387,33 +388,73 @@ class _GreenInkPageState extends State<GreenInkPage> {
     });
   }
 
+  /// The note of a dialog that was closed to read a newer revision, for the next one.
+  (String, String)? _kept;
+
   Future<void> _ask(
     GreenInkRequestSummary request, {
     required bool approve,
     String? option,
     Map<String, Object?>? answers,
   }) async {
-    final decision = await showDialog<_Decision>(
+    // The dialog posts the revision it opened with, whatever the page behind it shows by then.
+    final closed = await showDialog<_Closed>(
       context: context,
       builder: (context) => _DecisionDialog(
         request: request,
         approve: approve,
         option: option,
         noteBytes: widget.board.limits.inputs.noteBytes,
+        initialNote: _kept?.$1 == request.id ? _kept?.$2 : null,
+        post: (decision) => widget.board.decideGreenInk(
+          operationId: request.operationId,
+          requestId: request.id,
+          revision: request.revision,
+          approve: approve,
+          expiresInSecs: approve ? decision.lifetime : null,
+          note: decision.note,
+          option: approve ? option : null,
+          answers: approve ? answers : null,
+        ),
+        check: () => _stillWaiting(request),
       ),
     );
-    if (decision == null || !mounted) return;
-    await _runAction(
-      () => widget.board.decideGreenInk(
-        operationId: request.operationId,
-        requestId: request.id,
-        approve: approve,
-        expiresInSecs: approve ? decision.lifetime : null,
-        note: decision.note,
-        option: approve ? option : null,
-        answers: approve ? answers : null,
-      ),
-      approve ? 'Signed in green ink.' : 'Step rejected.',
+    final note = closed?.note;
+    _kept = closed?.read == null || note == null ? null : (request.id, note);
+    if (closed == null || !mounted) return;
+    _reload();
+    if (closed.signed) {
+      OoNotice.of(context)
+          .show(approve ? 'Signed in green ink.' : 'Step rejected.');
+    }
+  }
+
+  /// Reads the request again, for a post that got no answer.
+  Future<({String text, bool stillWaiting})> _stillWaiting(
+    GreenInkRequestSummary request,
+  ) async {
+    final waiting = (await widget.board.loadGreenInk(request.operationId))
+        .where((found) => found.id == request.id)
+        .firstOrNull;
+    if (waiting == null) {
+      return (
+        text:
+            'It is not waiting any more: it was decided or it expired. '
+            'Its Run says which.',
+        stillWaiting: false,
+      );
+    }
+    if (waiting.revision != request.revision) {
+      return (
+        text:
+            'Revision ${waiting.revision} is waiting now; you read revision '
+            '${request.revision}.',
+        stillWaiting: false,
+      );
+    }
+    return (
+      text: 'It is still waiting at revision ${request.revision}.',
+      stillWaiting: true,
     );
   }
 
@@ -454,6 +495,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
       () => widget.board.reworkGreenInk(
         operationId: request.operationId,
         requestId: request.id,
+        revision: request.revision,
         note: note,
       ),
       'Sent back to Agent for rework.',
@@ -478,6 +520,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
       () => widget.board.sayGreenInk(
         operationId: request.operationId,
         requestId: request.id,
+        revision: request.revision,
         text: text,
       ),
       'Sent message to Agent.',
@@ -491,6 +534,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
     () => widget.board.answerGreenInk(
       operationId: request.operationId,
       requestId: request.id,
+      revision: request.revision,
       answers: answers,
     ),
     'Answers submitted.',
@@ -1041,6 +1085,10 @@ class _RearmDialogState extends State<_RearmDialog> {
 /// What the signer chose: how long an approval lasts, and what to tell the Agent.
 typedef _Decision = ({int lifetime, String? note});
 
+/// How a decision dialog ended: [signed] after one post the gateway recorded, or [read], the
+/// revision the person closed it to read, with their [note] kept for the next dialog.
+typedef _Closed = ({bool signed, int? read, String? note});
+
 class _GreenInkCard extends StatefulWidget {
   const _GreenInkCard({
     super.key,
@@ -1546,12 +1594,25 @@ class _DecisionDialog extends StatefulWidget {
     required this.request,
     required this.approve,
     required this.noteBytes,
+    required this.post,
+    required this.check,
+    this.initialNote,
     this.option,
   });
 
   final GreenInkRequestSummary request;
   final bool approve;
   final String? option;
+
+  /// The note of an earlier dialog on this request, kept when the person went to read what
+  /// changed.
+  final String? initialNote;
+
+  /// Posts the decision of the revision this dialog opened with, once, when asked.
+  final Future<void> Function(_Decision decision) post;
+
+  /// Reads the request again, for a post that got no answer; never posts.
+  final Future<({String text, bool stillWaiting})> Function() check;
 
   /// `[oo.limits] note_bytes`; `0` for no bound.
   final int noteBytes;
@@ -1561,9 +1622,73 @@ class _DecisionDialog extends StatefulWidget {
 }
 
 class _DecisionDialogState extends State<_DecisionDialog> {
-  final _note = TextEditingController();
+  late final _note = TextEditingController(text: widget.initialNote);
   int _lifetime = approvalLifetimes[1].$2;
   String? _error;
+  bool _busy = false;
+  GreenInkMoved? _moved;
+  bool _unknown = false;
+  String? _checked;
+
+  String _timeOfDay(double seconds) {
+    final time = DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round());
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(time.hour)}:${two(time.minute)}';
+  }
+
+  String? get _keptNote {
+    final note = _note.text.trim();
+    return note.isEmpty ? null : note;
+  }
+
+  Future<void> _sign() async {
+    final reason = noteLimitReason(_note.text, widget.noteBytes);
+    if (reason != null) {
+      setState(() => _error = reason);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.post((lifetime: _lifetime, note: _keptNote));
+      if (mounted) {
+        Navigator.of(context)
+            .pop<_Closed>((signed: true, read: null, note: null));
+      }
+    } on GreenInkMoved catch (moved) {
+      if (mounted) setState(() => _moved = moved);
+    } on GreenInkUnknown {
+      if (mounted) setState(() => _unknown = true);
+    } on Object catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _lookAgain() async {
+    setState(() => _busy = true);
+    try {
+      final read = await widget.check();
+      if (mounted) {
+        setState(() {
+          _checked = read.text;
+          // Only a request still waiting at this revision may be signed again, by the person.
+          _unknown = !read.stillWaiting;
+        });
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _checked = error.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _close({int? read}) =>
+      Navigator.of(context)
+          .pop<_Closed>((signed: false, read: read, note: _keptNote));
 
   @override
   void dispose() {
@@ -1573,6 +1698,55 @@ class _DecisionDialogState extends State<_DecisionDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final moved = _moved;
+    if (moved != null) {
+      // OO-05: nothing is signed from here, and the note is kept.
+      return AlertDialog(
+        title: const Text('Nothing was signed'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(moved.words(_timeOfDay)),
+            if (_keptNote != null) ...[
+              const SizedBox(height: 12),
+              Text('Your note is kept: ${_keptNote!}'),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: _close, child: const Text('Close')),
+          if (moved.canReadNext)
+            FilledButton(
+              onPressed: () => _close(read: moved.waiting),
+              child: Text('Read revision ${moved.waiting}'),
+            ),
+        ],
+      );
+    }
+    if (_unknown) {
+      return AlertDialog(
+        title: const Text('No answer'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('It is not known if this was signed.'),
+            if (_checked != null) ...[
+              const SizedBox(height: 12),
+              Text(_checked!),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: _close, child: const Text('Close')),
+          FilledButton(
+            onPressed: _busy ? null : _lookAgain,
+            child: const Text('Check'),
+          ),
+        ],
+      );
+    }
     final request = widget.request;
     final approve = widget.approve;
     final chosen = widget.option == null
@@ -1591,6 +1765,9 @@ class _DecisionDialogState extends State<_DecisionDialog> {
             '${approve ? 'Let' : 'Refuse'} ${request.agent} '
             '${request.kind} $targetText in Mission ${request.missionId}.',
           ),
+          const SizedBox(height: 4),
+          Text('Revision ${request.revision}'),
+          if (_checked != null) ...[const SizedBox(height: 4), Text(_checked!)],
           const SizedBox(height: 12),
           if (approve)
             DropdownButtonFormField<int>(
@@ -1616,22 +1793,11 @@ class _DecisionDialogState extends State<_DecisionDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () {
-            final reason = noteLimitReason(_note.text, widget.noteBytes);
-            if (reason != null) {
-              setState(() => _error = reason);
-              return;
-            }
-            final note = _note.text.trim();
-            Navigator.of(context).pop<_Decision>((
-              lifetime: _lifetime,
-              note: note.isEmpty ? null : note,
-            ));
-          },
+          onPressed: _busy ? null : _sign,
           child: Text(approve ? 'Approve' : 'Reject'),
         ),
       ],

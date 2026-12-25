@@ -47,6 +47,7 @@ import 'assistant/own_agent_page.dart';
 import 'assistant/pages.dart';
 import 'assistant/transcripts.dart';
 import 'controls/mission_actions.dart';
+import 'green_ink/green_ink_moved.dart';
 import 'green_ink/green_ink_page.dart';
 import 'held/held_briefs_page.dart';
 import 'issues/linked_issues.dart';

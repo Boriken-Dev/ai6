@@ -78,6 +78,13 @@ class FakeGreenInk {
   /// Operations whose routes answer 503.
   final failing = <String>{};
 
+  /// When set, a decision is refused with this status and body (a 409 naming the revision that
+  /// waits), and nothing is recorded.
+  http.Response Function()? refuseDecision;
+
+  /// Whether a decision gets no answer at all.
+  bool silent = false;
+
   Map<String, Object?> _current() => customRequest ?? pendingRequest();
 
   http.Response answer(http.Request request) {
@@ -176,6 +183,9 @@ class FakeGreenInk {
     if (path.endsWith('/approve') ||
         path.endsWith('/reject') ||
         path.endsWith('/answer')) {
+      if (silent) throw http.ClientException('connection lost');
+      final refused = refuseDecision;
+      if (refused != null) return refused();
       decided = true;
       return http.Response(jsonEncode({}), 200);
     }
@@ -326,6 +336,7 @@ void main() {
       '/v1/user/operations/G/green-ink/$requestId/approve',
     );
     expect(jsonDecode(signed.body), {
+      'revision': 1,
       'expires_in_secs': 4 * 60 * 60,
       'note': 'push only the tag',
     });
@@ -621,7 +632,10 @@ void main() {
     final refused = gateway.requests.singleWhere(
       (request) => request.url.path.endsWith('/reject'),
     );
-    expect(jsonDecode(refused.body), {'reason': 'not before the audit'});
+    expect(jsonDecode(refused.body), {
+      'revision': 1,
+      'reason': 'not before the audit',
+    });
   });
 
   testWidgets('class authorisations are listed and a live one is revoked', (
@@ -735,7 +749,7 @@ void main() {
     final say = gateway.requests.singleWhere(
       (request) => request.url.path.endsWith('/say'),
     );
-    expect(jsonDecode(say.body), {'text': 'Check CI first.'});
+    expect(jsonDecode(say.body), {'revision': 2, 'text': 'Check CI first.'});
     expect(find.text('Waiting for Agent'), findsOneWidget);
   });
 
@@ -757,7 +771,10 @@ void main() {
     final rework = gateway.requests.singleWhere(
       (request) => request.url.path.endsWith('/rework'),
     );
-    expect(jsonDecode(rework.body), {'note': 'Narrow to staging branch'});
+    expect(jsonDecode(rework.body), {
+      'revision': 1,
+      'note': 'Narrow to staging branch',
+    });
     expect(find.text('Waiting for Agent'), findsOneWidget);
   });
 
@@ -847,6 +864,7 @@ void main() {
       (request) => request.url.path.endsWith('/approve'),
     );
     expect(jsonDecode(signed.body), {
+      'revision': 1,
       'expires_in_secs': 3600,
       'option': 'staging',
     });
@@ -913,6 +931,7 @@ void main() {
         (request) => request.url.path.endsWith('/answer'),
       );
       expect(jsonDecode(answered.body), {
+        'revision': 1,
         'answers': {'env': 'production'},
       });
     },
@@ -949,8 +968,182 @@ void main() {
       (request) => request.url.path.endsWith('/approve'),
     );
     expect(jsonDecode(approved.body), {
+      'revision': 1,
       'expires_in_secs': 3600,
       'answers': {'branch': 'main'},
     });
   });
+
+  testWidgets(
+    'a signature names the revision the dialog opened with, though the page moved on',
+    (tester) async {
+      final gateway = FakeGreenInk();
+      final board = await signedIn(
+        gateway,
+        actions: const ['mission.read', 'approval.decide'],
+      );
+      addTearDown(board.dispose);
+      await openAdministration(tester, board);
+
+      await tester.ensureVisible(find.text('Approve…'));
+      await tester.tap(find.text('Approve…'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.text('Revision 1'),
+        ),
+        findsOneWidget,
+      );
+      // The Agent asks again while the dialog is open, and the page behind it reads revision 2.
+      gateway.customRequest = {
+        ...pendingRequest(),
+        'revision': 2,
+        'scope': {'kind': 'push', 'target': 'origin:refs/heads/staging'},
+      };
+      await board.refresh();
+      await tester.pump();
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      final signed = gateway.requests.singleWhere(
+        (request) => request.url.path.endsWith('/approve'),
+      );
+      expect((jsonDecode(signed.body) as Map)['revision'], 1);
+    },
+  );
+
+  testWidgets(
+    'a decision on a changed request says nothing was signed, keeps the note and signs nothing from there',
+    (tester) async {
+      final gateway = FakeGreenInk()
+        ..refuseDecision = () => http.Response(
+          jsonEncode({
+            'error': 'you read revision 1; revision 2 waits now',
+            'signed': 1,
+            'waiting': 2,
+            'awaiting': 'person',
+            'revised_by': 'quill',
+            'revised_at': 1_798_000_300.0,
+          }),
+          409,
+        );
+      final board = await signedIn(
+        gateway,
+        actions: const ['mission.read', 'approval.decide'],
+      );
+      addTearDown(board.dispose);
+      await openAdministration(tester, board);
+
+      await tester.ensureVisible(find.text('Approve…'));
+      await tester.tap(find.text('Approve…'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'push only the tag');
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(
+          'Nothing was signed. quill changed the request while you were '
+          'reading. You read revision 1; revision 2 is waiting now.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('push only the tag'), findsOneWidget);
+      expect(
+        find.text('Approve'),
+        findsNothing,
+        reason: 'no way to sign from here',
+      );
+      expect(find.text('Read revision 2'), findsOneWidget);
+      expect(
+        gateway.requests.where(
+          (request) => request.url.path.endsWith('/approve'),
+        ),
+        hasLength(1),
+      );
+
+      // The new revision is read, and the note comes with the person to the next dialog.
+      gateway
+        ..refuseDecision = null
+        ..customRequest = {...pendingRequest(), 'revision': 2};
+      await tester.tap(find.text('Read revision 2'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Approve…'));
+      await tester.tap(find.text('Approve…'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(Dialog),
+          matching: find.text('Revision 2'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('push only the tag'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a request someone else decided says who, and a post with no answer is not repeated',
+    (tester) async {
+      final gateway = FakeGreenInk()
+        ..refuseDecision = () => http.Response(
+          jsonEncode({
+            'error': 'the request was already approved by marta',
+            'signed': 1,
+            'waiting': 1,
+            'awaiting': 'person',
+            'revised_by': '007',
+            'revised_at': 1_798_000_000.0,
+            'decided': {
+              'by': 'Marta',
+              'decision': 'rejected',
+              'at': 1_798_000_300.0,
+            },
+          }),
+          409,
+        );
+      final board = await signedIn(
+        gateway,
+        actions: const ['mission.read', 'approval.decide'],
+      );
+      addTearDown(board.dispose);
+      await openAdministration(tester, board);
+      await tester.ensureVisible(find.text('Approve…'));
+      await tester.tap(find.text('Approve…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Nothing was signed by you. Marta refused it at '),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Read revision'), findsNothing);
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+
+      // A post that got no answer: it is not known, the person looks again, and nothing posts.
+      gateway
+        ..refuseDecision = null
+        ..silent = true;
+      await tester.ensureVisible(find.text('Approve…'));
+      await tester.tap(find.text('Approve…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      expect(find.text('It is not known if this was signed.'), findsOneWidget);
+      final posts = gateway.requests
+          .where((request) => request.url.path.endsWith('/approve'))
+          .length;
+      await tester.tap(find.text('Check'));
+      await tester.pumpAndSettle();
+      expect(find.text('It is still waiting at revision 1.'), findsOneWidget);
+      expect(
+        gateway.requests.where(
+          (request) => request.url.path.endsWith('/approve'),
+        ),
+        hasLength(posts),
+        reason: 'looking again never posts',
+      );
+    },
+  );
 }
