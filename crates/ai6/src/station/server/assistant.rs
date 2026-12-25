@@ -1255,6 +1255,13 @@ impl Desk {
             .roster
             .agent(None, &job.agent_id)
             .map_err(|error| format!("the assistant Agent is not on this roster: {error}"))?;
+        // A conversation is of no Operation, so what an Agent may do on one gives it nothing here.
+        if let Some(only) = &agent.posted_only_to {
+            return Err(format!(
+                "Agent {:?} is posted to Operation {only:?} alone and takes no conversation",
+                agent.id
+            ));
+        }
         if medical::is_quarantined(&state, &agent.id, None) {
             return Err(format!("Agent {:?} is quarantined", agent.id));
         }
@@ -5419,6 +5426,28 @@ priority = 1
                 .is_empty(),
             "nothing moved"
         );
+    }
+
+    #[tokio::test]
+    async fn an_agent_posted_to_one_operation_alone_takes_no_conversation() {
+        assert!(HER_ROUTES.contains("[agent.moneypenny]\n"));
+        let posted = HER_ROUTES.replace(
+            "[agent.moneypenny]\n",
+            "[agent.moneypenny]\nposted_only_to = \"G\"\n",
+        );
+        let fixture = routed_fixture(&posted, LITELLM, &["mock-grok", "mock-claude"]);
+        fixture.desk.handle(job("c-posted", "hello")).await;
+        until(|| {
+            fixture
+                .kinds("c-posted")
+                .contains(&AssistantEventKind::Rejected)
+        })
+        .await;
+        let refused = fixture
+            .texts("c-posted", AssistantEventKind::Rejected)
+            .remove(0);
+        assert!(refused.contains("\"G\" alone"), "{refused}");
+        assert!(fixture.harness.asked.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

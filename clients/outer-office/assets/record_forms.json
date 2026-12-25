@@ -2915,6 +2915,16 @@
           "x-advanced": true,
           "default": 60
         },
+        "posted_only_to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "title": "Posted only to",
+          "description": "The Operation this Agent is posted to alone, such as the keeper of an Operation's charge: it resolves there and on the Operations under it, whatever clearance it holds, and on no other Operation. An Agent that extends it is posted there too.",
+          "x-section": "posting",
+          "x-advanced": true
+        },
         "retire_on": {
           "type": [
             "string",
@@ -2987,6 +2997,10 @@
         {
           "id": "cables",
           "title": "Cables"
+        },
+        {
+          "id": "posting",
+          "title": "Posting"
         },
         {
           "id": "retire",

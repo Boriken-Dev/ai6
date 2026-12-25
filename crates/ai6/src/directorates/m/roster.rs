@@ -146,6 +146,9 @@ pub struct Agent {
     pub wake_on_cable: bool,
     /// How many Cables may wake its Runs in an hour, counted across Stations; `0` wakes none.
     pub wakes_per_hour: u32,
+    /// The Operation it is posted to alone: it resolves there and on the Operations under it, and
+    /// on no other. `None` posts it wherever an Operation's roster and ceiling allow.
+    pub posted_only_to: Option<String>,
 }
 
 /// Days before an Agent's `retire_on` date that the Station warns of it, by default.
@@ -559,6 +562,7 @@ impl Agent {
             retire_warning_days: DEFAULT_RETIRE_WARNING_DAYS,
             wake_on_cable: true,
             wakes_per_hour: DEFAULT_WAKES_PER_HOUR,
+            posted_only_to: None,
         }
     }
 
@@ -1207,6 +1211,7 @@ pub(crate) fn lacks_a_name(message: &str) -> bool {
     message.starts_with("no registered Operation")
         || message.starts_with("no configured Agent")
         || message.contains(" is not posted to Operation ")
+        || message.contains(" is posted to Operation ")
 }
 
 impl std::fmt::Display for RosterError {
@@ -1494,6 +1499,18 @@ impl Roster {
                     .judge_charge_keeper(&scope.to_string(), agent, &entry.clearance())
                     .map_err(error)?;
             }
+            // An Agent posted to one Operation keeps no charge but that Operation's, or one under it.
+            if let Ok(keeper) = self.agent(None, agent)
+                && let Some(only) = &keeper.posted_only_to
+                && !charge
+                    .scope
+                    .operation()
+                    .is_some_and(|kept| self.within_operation(kept, only))
+            {
+                return Err(error(format!(
+                    "charge {scope:?}: its Agent {agent:?} is posted to Operation {only:?} alone"
+                )));
+            }
             if let Some(operation) = charge.settings.cable_operation(&charge.scope)
                 && self.operation(operation).is_err()
             {
@@ -1735,6 +1752,14 @@ impl Roster {
                     agent.id, operation.id
                 )));
             }
+            if let Some(only) = &agent.posted_only_to
+                && !self.within_operation(&operation.id, only)
+            {
+                return Err(error(format!(
+                    "Agent {:?} is posted to Operation {:?} alone, not to {:?}",
+                    agent.id, only, operation.id
+                )));
+            }
             if clearance_rank(&agent.clearance)? > clearance_rank(&operation.clearance)? {
                 return Err(error(format!(
                     "Agent {:?} clearance {:?} exceeds Operation {:?} clearance {:?}",
@@ -1972,6 +1997,12 @@ impl Roster {
             .filter(|child| child.parent.as_deref() == Some(operation.id.as_str()))
             .map(|child| child.id.as_str())
             .collect()
+    }
+
+    /// Whether Operation `key` is `only` or sits under it: where an Agent posted to `only` alone
+    /// resolves.
+    pub fn within_operation(&self, key: &str, only: &str) -> bool {
+        key == only || self.lineage(key).contains(&only)
     }
 
     /// The codenames of the Operations `key` is subordinate to, nearest first: its parent,
@@ -3077,6 +3108,7 @@ impl Operation {
     section(id = "duties", label = "Duties"),
     section(id = "limits", label = "Limits and spending"),
     section(id = "cables", label = "Cables"),
+    section(id = "posting", label = "Posting"),
     section(id = "retire", label = "Retirement")
 )]
 pub(crate) struct AgentDefinition {
@@ -3214,6 +3246,11 @@ pub(crate) struct AgentDefinition {
         default = Some(DEFAULT_WAKES_PER_HOUR)
     )]
     wakes_per_hour: Option<u32>,
+    /// The Operation this Agent is posted to alone, such as the keeper of an Operation's charge:
+    /// it resolves there and on the Operations under it, whatever clearance it holds, and on no
+    /// other Operation. An Agent that extends it is posted there too.
+    #[schema(title = "Posted only to", section = "posting", advanced)]
+    posted_only_to: Option<String>,
 
     /// The day its model reaches end of life, as YYYY-MM-DD (UTC).
     #[schema(title = "Retire on", section = "retire", format = "date", advanced)]
@@ -3692,6 +3729,10 @@ fn resolve_agent(
             .wakes_per_hour
             .or_else(|| base.as_ref().map(|agent| agent.wakes_per_hour))
             .unwrap_or(DEFAULT_WAKES_PER_HOUR),
+        posted_only_to: definition
+            .posted_only_to
+            .clone()
+            .or_else(|| base.as_ref().and_then(|agent| agent.posted_only_to.clone())),
     };
     expand_models(&mut agent, &definition.models, !definition.route.is_empty())?;
     validate_clearance(&agent.clearance)?;

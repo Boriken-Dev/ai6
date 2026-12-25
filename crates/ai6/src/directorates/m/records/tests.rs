@@ -238,7 +238,8 @@ fn full_example(record: ConfigRecord) -> Value {
             "on_retire": "retired",
             "retire_warning_days": 3,
             "wake_on_cable": false,
-            "wakes_per_hour": 5
+            "wakes_per_hour": 5,
+            "posted_only_to": "G"
         }),
         ConfigRecord::Role => json!({
             "purpose": "Runs cases",

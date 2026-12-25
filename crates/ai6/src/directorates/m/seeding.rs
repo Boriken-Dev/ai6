@@ -46,12 +46,14 @@ struct SeededAgent {
     clearance: ClearanceLevel,
 }
 
-/// The keys the keeper of an Operation's charge states: the first Agent, at `00`.
+/// The keys the keeper of an Operation's charge states: the first Agent, at `00`, posted to that
+/// Operation alone (and those under it), so its `00` holds nowhere else.
 #[derive(ToValue)]
 struct SeededKeeper {
     description: String,
     extends: String,
     clearance: ClearanceLevel,
+    posted_only_to: String,
 }
 
 /// The keys a seeded charge states: its Agent and its orders; every other setting is the charge's
@@ -301,6 +303,7 @@ pub fn seed_operation_charge(
                 ),
                 extends: base,
                 clearance: ClearanceLevel::DoubleO,
+                posted_only_to: operation.to_owned(),
             })?,
         ));
         absent.push((ConfigRecord::Agent, keeper.clone(), None));
@@ -510,6 +513,66 @@ mod tests {
         // Seeded once: the charge is there now, and deleting it is the way to go without.
         assert!(!operation_charge_wanted(&provider, "G").unwrap());
         assert!(seed_operation_charge(&provider, "G").unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_keeper_does_not_resolve_at_00_on_another_operation_whose_ceiling_is_00() {
+        let directory = tempfile::tempdir().unwrap();
+        let provider = database(&directory);
+        seed_first_start(&provider, &handlers(&["claude"])).unwrap();
+        register(&provider, "G", "00");
+        register(&provider, "K", "00");
+        provider
+            .put(
+                ConfigRecord::Operation,
+                &global(),
+                "G-child",
+                &StoredRecord::new()
+                    .with("clearance", "00")
+                    .with("parent", "G"),
+            )
+            .unwrap();
+        seed_operation_charge(&provider, "G").unwrap();
+
+        let roster = provider.load("").unwrap().roster;
+        assert_eq!(
+            roster.agent(Some("G"), "007-G").unwrap().clearance,
+            "00",
+            "on its own Operation it works"
+        );
+        assert!(
+            roster.agent(Some("G-child"), "007-G").is_ok(),
+            "and on one under it"
+        );
+        let refused = roster.agent(Some("K"), "007-G").unwrap_err().to_string();
+        assert!(refused.contains("alone"), "{refused}");
+        // A roster read before the posting changed says so too, so the source is asked again.
+        assert!(super::super::roster::lacks_a_name(&refused), "{refused}");
+        // Posted by name to the other Operation's roster, it is still refused there.
+        let mut other = roster.operation("K").unwrap().clone();
+        other.roster = vec!["007-G".to_owned()];
+        let posted = crate::directorates::m::roster::Roster::builder()
+            .operation(roster.operation("G").unwrap().clone())
+            .operation(other)
+            .agent(roster.agent(None, "007").unwrap())
+            .agent(roster.agent(None, "007-G").unwrap())
+            .build()
+            .unwrap();
+        assert!(posted.agent(Some("K"), "007-G").is_err());
+        // Nor does it become the keeper of that Operation's charge.
+        let charge = roster.charges()["operation:G"].clone();
+        let mut elsewhere = crate::directorates::m::charges::Charge::new(
+            "operation:K".parse().unwrap(),
+            charge.settings,
+        );
+        elsewhere.settings.agent = "007-G".to_owned();
+        let refused = crate::directorates::m::roster::Roster::builder()
+            .operation(roster.operation("K").unwrap().clone())
+            .agent(roster.agent(None, "007").unwrap())
+            .agent(roster.agent(None, "007-G").unwrap())
+            .charge(elsewhere)
+            .build();
+        assert!(refused.unwrap_err().to_string().contains("alone"));
     }
 
     #[test]

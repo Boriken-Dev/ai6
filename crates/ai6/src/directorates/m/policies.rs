@@ -1582,6 +1582,7 @@ impl EffectivePolicy {
         }
         // The Agent keeping an Operation's charge, judged against this policy with the system
         // file's limits, which the roster's own check, made as it is read, does not have.
+        let mut elsewhere = BTreeMap::<String, Vec<String>>::new();
         for charge in snapshot.roster.charges().values() {
             if charge.scope.operation().is_none() {
                 continue;
@@ -1591,11 +1592,28 @@ impl EffectivePolicy {
             };
             let mut facts = facts::StationFacts::default();
             facts.charge.keeper_clearance = keeper.clearance.clone();
+            if keeper.clearance == "00" && keeper.posted_only_to.is_none() {
+                elsewhere
+                    .entry(keeper.id.clone())
+                    .or_default()
+                    .push(charge.scope.to_string());
+            }
             if let Some(finding) = self.judge_moment("charge.keeper_clearance", &facts) {
                 extend(Findings {
                     found: vec![finding],
                 });
             }
+        }
+        // One finding: an Agent may keep several charges, and is narrowed once.
+        let mut facts = facts::StationFacts::default();
+        facts.charge.keeper_holds_elsewhere = elsewhere
+            .iter()
+            .map(|(keeper, scopes)| format!("{keeper} (keeps {})", scopes.join(", ")))
+            .collect();
+        if let Some(finding) = self.judge_moment("charge.keeper_holds_elsewhere", &facts) {
+            extend(Findings {
+                found: vec![finding],
+            });
         }
         let providers = snapshot.settings.station.limits().providers;
         for id in snapshot.roster.agent_ids() {

@@ -1201,6 +1201,77 @@ fn the_agent_keeping_a_charge_is_judged_with_the_system_files_limits() {
     );
 }
 
+#[test]
+fn a_keeper_not_posted_to_its_operation_alone_is_reported_and_one_that_is_is_not() {
+    let policy = EffectivePolicy::shipped_default();
+    let keeper = |posted: &str| {
+        snapshot_of(&[
+            (
+                "operations.toml",
+                "[operation.G]\npath = \"checkout-g\"\nclearance = \"00\"\n",
+            ),
+            (
+                "agents.toml",
+                &format!("[agent.keeper]\nhandler = \"mock-agent\"\nclearance = \"00\"\n{posted}"),
+            ),
+            (
+                "charges.toml",
+                "[charge.\"operation:G\"]\nagent = \"keeper\"\n",
+            ),
+        ])
+    };
+    let found = policy.judge_snapshot(&keeper(""), None, None).unwrap();
+    let line = found
+        .found
+        .iter()
+        .find(|finding| finding.key.contains("keeper_holds_elsewhere"))
+        .unwrap_or_else(|| panic!("{found:?}"));
+    assert!(
+        format!("{line:?}").contains("keeper (keeps operation:G)"),
+        "{line:?}"
+    );
+    // One that keeps several is one finding, which names them all.
+    let several = snapshot_of(&[
+        (
+            "operations.toml",
+            "[operation.G]\npath = \"checkout-g\"\nclearance = \"00\"\n\
+             [operation.H]\npath = \"checkout-h\"\nclearance = \"00\"\n",
+        ),
+        (
+            "agents.toml",
+            "[agent.keeper]\nhandler = \"mock-agent\"\nclearance = \"00\"\n",
+        ),
+        (
+            "charges.toml",
+            "[charge.\"operation:G\"]\nagent = \"keeper\"\n\
+             [charge.\"operation:H\"]\nagent = \"keeper\"\n",
+        ),
+    ]);
+    let found_there = policy.judge_snapshot(&several, None, None).unwrap().found;
+    let lines: Vec<String> = found_there
+        .iter()
+        .filter(|finding| finding.key.contains("keeper_holds_elsewhere"))
+        .map(|finding| finding.line())
+        .collect();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("keeper (keeps operation:G, operation:H)"),
+        "{lines:?}"
+    );
+    // The line says which command narrows it.
+    assert!(line.line().contains("ai6ctl set agent"), "{}", line.line());
+    let narrowed = policy
+        .judge_snapshot(&keeper("posted_only_to = \"G\"\n"), None, None)
+        .unwrap();
+    assert!(
+        narrowed
+            .found
+            .iter()
+            .all(|finding| !finding.key.contains("keeper_holds_elsewhere")),
+        "{narrowed:?}"
+    );
+}
+
 fn snapshot_of(files: &[(&str, &str)]) -> crate::directorates::m::config::ConfigSnapshot {
     let dir = tempfile::tempdir().unwrap();
     for (name, text) in files {
@@ -1408,6 +1479,7 @@ fn every_rule_of_the_default_policy_is_tripped_by_a_fixture() {
     super::facts_tests::a_repair_of_a_stations_host_runs_waits_or_is_refused_as_the_profile_says();
     super::facts_tests::a_station_charge_act_on_its_host_runs_waits_or_is_refused_as_the_profile_says();
     super::facts_tests::what_the_station_verifies_by_itself_is_what_the_profile_lets_it();
+    a_keeper_not_posted_to_its_operation_alone_is_reported_and_one_that_is_is_not();
     let tripped = super::TRIPPED.with(|set| set.borrow().clone());
     let shipped = Install::shipped().unwrap().policy(DEFAULT_POLICY).unwrap();
     for (section, key) in NOTHING_LOOSER {

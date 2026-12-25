@@ -560,6 +560,10 @@ impl PluginFacts {
 pub struct ChargeFacts {
     /// Effective clearance of the Agent keeping an Operation's charge.
     pub keeper_clearance: String,
+    /// Each Agent that keeps an Operation's charge at `00` without being posted to that Operation
+    /// alone, as `AGENT (keeps operation:CODE, operation:CODE)`: its `00` holds on every Operation
+    /// whose ceiling is `00`.
+    pub keeper_holds_elsewhere: Vec<String>,
     /// The verification the Station takes up without being asked, as the moment names it: a probe
     /// of a Mission's deliverables when it enters `verifying`, the deliverables it derives, the
     /// claims in its report read against the evidence, and M verifying what no Operation charge
@@ -571,6 +575,7 @@ impl Default for ChargeFacts {
     fn default() -> Self {
         Self {
             keeper_clearance: "00".to_owned(),
+            keeper_holds_elsewhere: Vec::new(),
             verifies: Vec::new(),
         }
     }
