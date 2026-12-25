@@ -19,6 +19,7 @@ use crate::node::error::{invalid, provider_error};
 use crate::node::exec::{environment, refuse_unsendable, shell_kind, signal};
 use crate::node::link::Core;
 use crate::node::pump::{Frame, Pump, Source};
+use crate::node::retry::retried;
 
 fn request_of(open: &TerminalOpen, core: &Core) -> Result<Request, ProviderError> {
     let program = match &open.program {
@@ -106,8 +107,10 @@ pub(crate) fn open(
 ) -> Result<Object<dyn Terminal>, ProviderError> {
     let request = request_of(open, core)?;
     let link = core.open()?;
-    let shell = Shell::start(&*link, &request, Some(core.settings.start_timeout.get()))
-        .map_err(|error| provider_error(&error))?;
+    let started = Some(core.settings.start_timeout.get());
+    let shell = retried(&*link, core.settings.open_retry.get(), |link| {
+        Shell::start(link, &request, started)
+    })?;
     let shell = Arc::new(shell);
     let capacity = usize::try_from(core.settings.queue_chunks).unwrap_or(usize::MAX);
     let (pump, thread) = Pump::start(Frames(Arc::clone(&shell)), capacity)

@@ -53,6 +53,8 @@ pub(crate) fn provider_error(error: &Error) -> ProviderError {
             word::DENIED,
             "the node would not open the stream: the peer's grant lacks what this needs",
         ),
+        // The link made no progress: it is up, and nothing says whether the node ran the call, so it is not BUSY.
+        Error::Transport(Failure::NoProgress) => crate::node::retry::no_answer(),
         Error::Transport(Failure::Timeout) | Error::Timeout => {
             failure(word::IO, "the node did not answer in time")
         }
@@ -73,7 +75,7 @@ pub(crate) fn link_lost(error: &Error) -> bool {
     matches!(error, Error::Closed | Error::Link(_))
         || matches!(
             error,
-            Error::Transport(failure) if *failure != Failure::Permission && *failure != Failure::Timeout
+            Error::Transport(failure) if !matches!(failure, Failure::Permission | Failure::Timeout | Failure::NoProgress)
         )
 }
 
@@ -123,6 +125,7 @@ mod tests {
         assert!(link_lost(&Error::Closed));
         assert!(link_lost(&Error::Transport(Failure::PathLost)));
         assert!(!link_lost(&Error::Transport(Failure::Permission)));
+        assert!(!link_lost(&Error::Transport(Failure::NoProgress)));
         assert!(!link_lost(&Error::Timeout));
         assert!(!link_lost(&Error::Remote(ErrorBody::new(
             ErrorCode::NotFound,

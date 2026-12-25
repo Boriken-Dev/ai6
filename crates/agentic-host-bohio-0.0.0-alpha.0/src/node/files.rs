@@ -20,6 +20,7 @@ use bohio_proto::fs::{FileKind, Metadata, ReadRequest, Timestamp, WriteMode, Wri
 
 use crate::node::error::{invalid, provider_error, unsupported};
 use crate::node::link::{Core, lock};
+use crate::node::retry::retried;
 
 fn time_of(time: Timestamp) -> TimeModel {
     TimeModel::new(time.secs, time.nanos)
@@ -360,8 +361,9 @@ impl Remote {
         request.hashes = Some(Vec::new());
         let link = self.link()?;
         let timeout = Some(self.core.settings.transfer_timeout.get());
-        let writer =
-            Writer::start(&*link, &request, timeout).map_err(|error| provider_error(&error))?;
+        let writer = retried(&*link, self.core.settings.open_retry.get(), |link| {
+            Writer::start(link, &request, timeout)
+        })?;
         if !data.is_empty() {
             writer.write(data).map_err(|error| provider_error(&error))?;
         }
@@ -377,8 +379,9 @@ impl Remote {
         request.length = Some(length);
         let link = self.link()?;
         let timeout = Some(self.core.settings.transfer_timeout.get());
-        let reader =
-            Reader::start(&*link, &request, timeout).map_err(|error| provider_error(&error))?;
+        let reader = retried(&*link, self.core.settings.open_retry.get(), |link| {
+            Reader::start(link, &request, timeout)
+        })?;
         reader
             .read_to_end(timeout)
             .map_err(|error| provider_error(&error))

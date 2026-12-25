@@ -84,8 +84,8 @@ pub trait SignInPolicy: Send + Sync {
 /// answer is bound to.
 ///
 /// A separate kind because a challenged sign-in is two calls and
-/// [`Authenticator::authenticate`] is one: appending a method to that kind would refuse every
-/// provider already built. The answer goes through `authenticate` with
+/// [`Authenticator::authenticate`] is one, and because most authenticators issue nothing. The
+/// answer goes through `authenticate` with
 /// [`Attempt::challenge`](crate::Attempt::challenge) set to what [`Challenge::challenge`] said.
 /// A consumer builds one instance per kind, so a challenge issued by one instance must be
 /// found by the other: a provider keeps it in a table both read, never in memory.
@@ -101,8 +101,8 @@ pub trait Challenger: Send + Sync {
 /// more legs and answers a token of its own.
 ///
 /// A separate kind because an exchange is several calls and [`Authenticator::authenticate`] is
-/// one, and because appending a method to that kind would refuse every provider already built. A
-/// provider offering this kind also offers [`Authenticator`], whose `describe` says
+/// one, and because most authenticators take no such token. A provider offering this kind also
+/// offers [`Authenticator`], whose `describe` says
 /// [`takes::NEGOTIATE`](crate::takes::NEGOTIATE) and whose `authenticate` answers
 /// [`Verdict::Unknown`]. A consumer builds one instance per kind, so a pending exchange is kept
 /// by the provider, in a form the next call finds, never by the consumer.

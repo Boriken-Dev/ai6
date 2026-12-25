@@ -83,6 +83,24 @@ Any admitted peer may open `link/1`. The other side answers with one JSON messag
 
 A key is one entry in one store, so a new capability is a grant on that entry and never another pairing. Each open is decided against the grants, and each running stream again at an interval the host sets. A grant taken away ends its stream with `revoked`. A store that cannot be read refuses, so nothing fails open.
 
+## Joining two links
+
+A host that holds two links, a gateway, can join a stream of one to a stream of the other with `cabuya::link::join`, so that what one peer sends the other receives, message by message and in order, both ways. The two ends run their own protocol over it and the host only moves the bytes. Nothing changes on either link's wire.
+
+```rust
+let incoming = near.accept(wait)?.ok_or(Failure::Cancelled)?;
+let Some(route) = routes.get(&incoming.protocol).filter(|_| may(&peer, &incoming.protocol)) else {
+    incoming.stream.close_with(CloseReason::Refused, "not routed");
+    return Ok(());
+};
+let onward = far.open_with(route, &incoming.metadata)?;
+let joined = join(&incoming.stream, &onward);
+```
+
+A message is never split, joined or dropped, and at most one per direction is held outside the streams' own windows, so a reader that stops reading stops the far writer. A `finish` crosses once what the peer sent has been delivered, and the other direction goes on. A stream that ends any other way closes the other with the same reason and text, and what had not yet been delivered is dropped, so a cut-short transfer is never read as a finished one; a lost link closes the other `broken`. The host can end a join by closing either stream, or set a time with no message (`idle`) or a total time (`lasts`), either of which closes both with `revoked` and a text that says which.
+
+The host in the middle sees every byte, unless the two ends prove each other and encrypt end to end over the joined streams, which needs no key in the middle. The protocol name a peer asks for is an address, never a permission: the host decides who may be joined to what before it opens the other stream. Joining is Rust only; Dart and JavaScript have no equivalent.
+
 ## Forwarding TCP
 
 `tcp/1` carries one TCP connection per stream. The opener puts the target in the stream's metadata as `HOST:PORT` in UTF-8, with an IPv6 address in brackets. The answering side compares it, spelled one way (a lowercase name, a shortened IPv6 address), against what this peer was granted: it needs `tcp/1` and a grant token `tcp/1:RULE` that matches the target. A rule is `HOST:PORT`: HOST is an exact name, `*.suffix` (any name under it, not the suffix itself), `*` (any target), an address or a CIDR network (`10.0.0.0/8`, `[fd00::]/8`), and PORT is `N`, `A-B` or `*`, so a token naming one target is a rule that matches only that target. Nothing is resolved when a rule is checked: an address or network rule matches only an address target, a name rule only a name target, and `*` both, so `localhost:80` and `127.0.0.1:80` are different targets and a grant on addresses has to name addresses. An IPv4-mapped IPv6 address is the IPv4 address it maps. and a name is resolved by the side that connects, so a grant on a name trusts that name's DNS. A host that ends in a number has to be a plain dotted quad, since resolvers read `010.0.0.1` and `2130706433` as addresses other than they look, and an unspecified address is refused.
@@ -93,7 +111,7 @@ A stream's data frames are the connection's bytes in order, with no framing of t
 
 ## Flow control
 
-Each direction of each stream starts with a window of credit, 1 MiB by default. Sending a message costs its size in credit. A sender MAY start a message only while its credit is above zero, so a message larger than the window still passes, one at a time. A receiver returns credit as the application reads, not as the link delivers.
+Each direction of each stream starts with a window of credit, 1 MiB by default. Sending a message costs its size in credit. A sender MAY start a message only while its credit is above zero, so a message larger than the window still passes, one at a time. A receiver returns credit as the application reads, not as the link delivers. It MAY hold credit for bytes read back, as QUIC and HTTP/2 do, as long as it owes less than the stream's window: a sender then always has some credit once everything it sent has been read, which is all it needs to start a message. The Rust mux gives back what it owes once that reaches half the stream's window, or once the oldest of it has been owed for 2 ms while its reader calls `receive`. So a quick request answered on the same stream costs two frames, not four, a sender on a long path hears of room at most 2 ms later than with a frame for each message, and a peer whose streams start with a smaller window is never left waiting. Dart and JavaScript give it back at each message. A sender needs no change either way.
 
 The initial window is not negotiated: both sides start a stream from it, so it is one setting for a deployment. A receiver that wants a stream wider grants credit beyond what it has read, as one `credit` frame, and raises the window it holds that stream to by the same amount, so the check below uses it. A sender counts credit without a cap below 2^32 - 1, so every implementation already accepts it and the peer needs no change. How far a stream may grow is the receiver's own `max_window`, since the receiver pays the memory. A receiver may also grow a stream by itself: while data arrives with none outstanding it sends a `ping`, counts the bytes that arrive until the `pong`, and if that is over two thirds of the stream's window doubles it, up to `max_window`. One stream moves at most its window per round trip, so on a long path this is what lifts it.
 

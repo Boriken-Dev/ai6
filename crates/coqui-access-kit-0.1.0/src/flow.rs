@@ -14,8 +14,8 @@ use crate::secret;
 pub use crate::session::{Marks, SignedIn};
 use crate::table::{Keyed, SourceError, Table, unix_now};
 use crate::ticket::{
-    CLOCK_SKEW_S, Clock, SWEEP_INTERVAL_S, add_secs, check_nonzero_limits, table_error_message,
-    turn,
+    CLOCK_SKEW_S, Clock, SWEEP_INTERVAL_S, add_secs, check_nonzero_limits, order_stamp,
+    table_error_message, turn,
 };
 
 /// How long a waiting sign-in lasts from its first step by default, in seconds: 5 minutes.
@@ -105,6 +105,9 @@ pub struct WaitingRecord {
     ends: i64,
     #[map(default, skip_serializing_if = core::ops::Not::not)]
     closed: bool,
+    /// Orders waiting sign-ins begun in one second: the later begun has the greater. Absent in
+    /// a record written before it was, which comes before any that has it.
+    order: Option<i64>,
 }
 
 impl fmt::Debug for WaitingRecord {
@@ -1039,6 +1042,7 @@ impl Flow {
             begun,
             ends,
             closed: false,
+            order: Some(order_stamp()),
         };
         // Store the new waiting sign-in before trimming older ones so a write failure drops
         // nobody's sign-in.
@@ -1060,7 +1064,7 @@ impl Flow {
         let existing = self.table.of_account(&new.signed_in.person)?;
         let mut gone = Vec::new();
         let mut live_count = 0usize;
-        let mut evictable: Vec<(i64, String)> = Vec::new();
+        let mut evictable: Vec<(i64, Option<i64>, String)> = Vec::new();
         for held in existing
             .into_iter()
             .filter(|held| held.digest != new.digest)
@@ -1070,13 +1074,18 @@ impl Flow {
             } else if !held.closed {
                 live_count += 1;
                 if Some(held.digest.as_str()) != exclude_keep {
-                    evictable.push((held.begun, held.digest));
+                    evictable.push((held.begun, held.order, held.digest));
                 }
             }
         }
         evictable.sort();
         let over = (live_count + 1).saturating_sub(max);
-        gone.extend(evictable.into_iter().take(over).map(|(_, digest)| digest));
+        gone.extend(
+            evictable
+                .into_iter()
+                .take(over)
+                .map(|(_, _, digest)| digest),
+        );
         for digest in gone {
             self.table.remove(&digest)?;
         }
@@ -1130,7 +1139,8 @@ fn merge_marks(
     if let Some(password_at) = new_marks.password_at {
         base.password_at = Some(password_at);
     }
-    // A certificate step's mark stays its own unless another certificate step replaces it.
+    // A certificate step's mark stays its own unless another certificate step replaces it, and
+    // how that certificate was accepted goes with it.
     let had_cert_step = earlier_steps
         .iter()
         .any(|step| step.method == methods::CERTIFICATE);
@@ -1139,6 +1149,7 @@ fn merge_marks(
         && let Some(certificate) = new_marks.certificate
     {
         base.certificate = Some(certificate);
+        base.certificate_pinned = new_marks.certificate_pinned;
     }
     if let Some(passkey) = new_marks.passkey {
         base.passkey = Some(passkey);

@@ -65,6 +65,12 @@ pub struct NodeSettings {
     /// How long a program or a terminal takes to start, or to be refused. Not zero. Default `30s`.
     #[map(default = Interval::from_secs(30))]
     pub start_timeout: Interval,
+    /// How long a program, a terminal or a file stream that the link or the node had no room for is asked for again
+    /// (the link holds as many streams as it allows, or the node is over a limit on streams opened at once or in a
+    /// minute), with a pause that grows from 50 ms to 1 s. A refusal for any other reason is final at once. `0s` asks
+    /// once. Default `10s`.
+    #[map(default = Interval::from_secs(10))]
+    pub open_retry: Interval,
     /// How long `kill` and `signal` wait for the node to answer. Default `5s`.
     #[map(default = Interval::from_secs(5))]
     pub kill_wait: Interval,
@@ -101,6 +107,7 @@ impl Default for NodeSettings {
             call_timeout: Interval::from_secs(30),
             transfer_timeout: Interval::from_secs(300),
             start_timeout: Interval::from_secs(30),
+            open_retry: Interval::from_secs(10),
             kill_wait: Interval::from_secs(5),
             queue_chunks: 16,
             read_ahead: 65_536,

@@ -24,6 +24,28 @@ pub(crate) fn turn(last: &AtomicI64, now: i64, every: i64) -> bool {
             .is_ok()
 }
 
+/// The last [`order_stamp`] this process gave.
+static LAST_ORDER: AtomicI64 = AtomicI64::new(i64::MIN);
+
+/// What orders records written in one second: the system clock in nanoseconds since the Unix
+/// epoch, never less than one more than the last stamp this process gave, so a record written
+/// after another in this process always has the greater stamp, whatever the injected clock says.
+pub(crate) fn order_stamp() -> i64 {
+    let wall = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|since| i64::try_from(since.as_nanos()).ok())
+        .unwrap_or(0);
+    let mut last = LAST_ORDER.load(Ordering::SeqCst);
+    loop {
+        let next = wall.max(last.saturating_add(1));
+        match LAST_ORDER.compare_exchange_weak(last, next, Ordering::SeqCst, Ordering::SeqCst) {
+            Ok(_) => return next,
+            Err(seen) => last = seen,
+        }
+    }
+}
+
 /// Adds `secs` to `base`, saturating at `i64::MAX`.
 pub(crate) fn add_secs(base: i64, secs: u64) -> i64 {
     base.saturating_add(i64::try_from(secs).unwrap_or(i64::MAX))

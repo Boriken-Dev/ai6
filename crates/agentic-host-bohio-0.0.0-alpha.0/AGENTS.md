@@ -180,6 +180,7 @@ pub use bohio_client;                    // agentic_host_bohio::node::bohio_clie
 | `call_timeout` | `30s` | a control call, a directory call, a listing; not zero |
 | `transfer_timeout` | `5m` | a file read or write; not zero |
 | `start_timeout` | `30s` | a program or terminal starting or being refused; not zero |
+| `open_retry` | `10s` | how long a program, terminal or file stream that the link or the node had no room for (the link holds as many streams as it allows; the node is over `max_pending_opens`, `max_streams`, `max_per_protocol` or `max_opens_per_minute`) is asked for again, the pause growing from 50 ms to 1 s; a refusal for any other reason, a grant included, is final at once, and so is `NoProgress` after a stream opened (a program may already run: "the node did not answer", not `BUSY`); `0s` asks once. What stays is `BUSY`, "no room for another stream", never `denied` or "the link is down" |
 | `kill_wait` | `5s` | `kill` and `signal` waiting for the node's answer |
 | `queue_chunks` | `16` | output chunks held ahead of the reader; at least 1 |
 | `read_ahead` | `65536` | bytes a read asks for beyond what the caller wants; `0` asks for exactly that |

@@ -18,8 +18,8 @@ use coqui_builder::Describe;
 use crate::secret;
 use crate::table::{Keyed, SourceError, Table, unix_now};
 use crate::ticket::{
-    CLOCK_SKEW_S, Clock, SWEEP_INTERVAL_S, add_secs, check_nonzero_limits, table_error_message,
-    turn,
+    CLOCK_SKEW_S, Clock, SWEEP_INTERVAL_S, add_secs, check_nonzero_limits, order_stamp,
+    table_error_message, turn,
 };
 
 /// How long a session lasts from sign-in by default, in seconds: 12 hours.
@@ -114,6 +114,13 @@ pub struct Marks {
     /// Fingerprint (`sha256:<hex>`) of the client certificate the request carried, whether or
     /// not it was a sign-in step.
     pub certificate: Option<String>,
+    /// Whether the `certificate` step was accepted by a pin of this very fingerprint, as the
+    /// host found at sign-in: `Some(true)` when it was, `Some(false)` when it was accepted
+    /// otherwise (a pin of its public key, a certificate authority), `None` when the host did
+    /// not say, as in every record written before this mark was. A host that checks a session
+    /// again by the fingerprint alone does so only when this is `Some(true)`. It goes with
+    /// `certificate`: when a step's certificate replaces the one held, its mark does too.
+    pub certificate_pinned: Option<bool>,
     /// Credential id of the passkey that signed in.
     pub passkey: Option<String>,
     /// Creation timestamp (Unix seconds) of the one-time-code enrolment that passed.
@@ -134,6 +141,13 @@ impl Marks {
     #[must_use]
     pub fn certificate(mut self, fingerprint: impl Into<String>) -> Self {
         self.certificate = Some(fingerprint.into());
+        self
+    }
+
+    /// These marks with `certificate_pinned`.
+    #[must_use]
+    pub fn certificate_pinned(mut self, pinned: bool) -> Self {
+        self.certificate_pinned = Some(pinned);
         self
     }
 
@@ -242,6 +256,9 @@ pub struct SessionRecord {
     issued: i64,
     seen: i64,
     until: Option<i64>,
+    /// Orders sessions issued in one second: the later issued has the greater. Absent in a
+    /// record written before it was, which comes before any that has it.
+    order: Option<i64>,
 }
 
 impl SessionRecord {
@@ -579,6 +596,7 @@ impl Sessions {
             issued: now,
             seen: now,
             until,
+            order: Some(order_stamp()),
         };
 
         // Store the new session before removing older ones so a write failure costs nobody a
@@ -604,14 +622,15 @@ impl Sessions {
     }
 
     /// Removes what has run out of the person `new` belongs to, and their sessions of its kind past
-    /// `per_person`, the one unused longest first.
+    /// `per_person`, the one unused longest first and, of those last used in one second, the
+    /// first issued.
     fn trim(&self, new: &SessionRecord, now: i64) -> Result<(), SourceError> {
         let Some(limit) = self.limits.per_person else {
             return Ok(());
         };
         let max = usize::try_from(limit).unwrap_or(usize::MAX);
         let mut gone = Vec::new();
-        let mut same_kind: Vec<(i64, i64, String)> = Vec::new();
+        let mut same_kind: Vec<(i64, i64, Option<i64>, String)> = Vec::new();
         let existing = self.table.of_account(&new.signed_in.person)?;
         {
             let map = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -621,13 +640,13 @@ impl Sessions {
                     gone.push(held.id);
                 } else if held.signed_in.program == new.signed_in.program {
                     let used = mem_used.map_or(held.seen, |used| used.max(held.seen));
-                    same_kind.push((used, held.issued, held.id));
+                    same_kind.push((used, held.issued, held.order, held.id));
                 }
             }
         }
         same_kind.sort();
         let over = (same_kind.len() + 1).saturating_sub(max);
-        gone.extend(same_kind.into_iter().take(over).map(|(_, _, id)| id));
+        gone.extend(same_kind.into_iter().take(over).map(|(_, _, _, id)| id));
         for id in gone {
             self.table.remove(&id)?;
             self.state

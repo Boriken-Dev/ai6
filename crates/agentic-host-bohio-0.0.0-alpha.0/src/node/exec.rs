@@ -23,6 +23,7 @@ use bohio_proto::signal::Signal;
 use crate::node::error::{invalid, provider_error, unsupported};
 use crate::node::link::Core;
 use crate::node::pump::{Frame, Pump, Source};
+use crate::node::retry::retried;
 
 /// The kind of shell a word names, as the node's `info` spells them.
 pub(crate) fn shell_kind(word: &str) -> Option<ShellKind> {
@@ -154,21 +155,23 @@ pub(crate) fn start(
 ) -> Result<Object<dyn Process>, ProviderError> {
     let request = request_of(start, core)?;
     let link = core.open()?;
-    let exec = Exec::start(&*link, &request).map_err(|error| provider_error(&error))?;
-    let exec = Arc::new(exec);
     let started = core.settings.start_timeout.get();
-    let pid = loop {
-        match exec.next(Some(started)) {
-            Ok(Some(Event::Started { pid })) => break pid,
-            Ok(Some(_)) => {}
-            Ok(None) => {
-                return Err(unavailable(
-                    "the node ended the stream before the program started",
-                ));
+    // A refusal for want of room can come with the answer to the start, so the wait for it is part of the attempt.
+    let (exec, pid) = retried(&*link, core.settings.open_retry.get(), |link| {
+        let exec = Exec::start(link, &request)?;
+        loop {
+            match exec.next(Some(started)) {
+                Ok(Some(Event::Started { pid })) => return Ok(Ok((Arc::new(exec), pid))),
+                Ok(Some(_)) => {}
+                Ok(None) => {
+                    return Ok(Err(unavailable(
+                        "the node ended the stream before the program started",
+                    )));
+                }
+                Err(error) => return Err(error),
             }
-            Err(error) => return Err(provider_error(&error)),
         }
-    };
+    })??;
     let capacity = usize::try_from(core.settings.queue_chunks).unwrap_or(usize::MAX);
     let (pump, thread) = Pump::start(Frames(Arc::clone(&exec)), capacity)
         .map_err(|_| unavailable("the thread that reads the program's output did not start"))?;

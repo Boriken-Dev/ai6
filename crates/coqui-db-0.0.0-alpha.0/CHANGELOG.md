@@ -9,6 +9,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Records: `records::Claims`, claims on the rows of a record table: a holder and an end in two columns
+  of the record (the end a `TimeSpec` or a `Timestamp`), taken, renewed, released and taken over
+  through the layer that reads the rows, so a claim stamps the revision, moves the table's counter and
+  obeys `require_hold`. `claim`, `claim_within` and `claim_keys` take up to a limit of the ready rows
+  that are not live, in an order, in one statement, with their caps counted in it: `Cap::per` (at most
+  `max` live claims for each value of a column; `group(column, max)` keeps one on every claim) and
+  `Cap::total` (at most `max` among the rows a filter answers together, with `except` and
+  `counting_lapsed`), which a short claim names through `Claimed::full` and `Claimed::left`. `renew` and
+  `release` go by the holder; `take_over` and `release_lapsed` act on a lapsed claim only as the caller
+  read it (its holder and its end), so two takers of one claim have one winner. `holds` and `live`
+  read. A claim is 4 statements however many rows or caps, 3 when it takes nothing; a claim of one row, or
+  under total caps only, walks the order's index and stops at its limit, and `Claims::explain` shows the
+  database's plan for it. `update_held` writes a result only while the claimant still holds the row,
+  in the one statement that checks it. `Claimed::left` and `Claimed::full` are filled only by
+  `Claims::explaining`.
+- Records: `records::Leases`, the `Lease::next` rule over a record table of the store (`acquire`,
+  `renew`, which only keeps what the holder holds, `current` and `release`), on the database's
+  clock, with a term to fence a stale holder: `Leases::fence` says whether a writer still holds the
+  lease at the term it was given, locking that lease's row for share and not the table's counter.
+- Records: a claim over a long queue reads about as many index entries as it takes rows. A `ready` with
+  `Filter::in_list` conditions (a list of states, a list of lanes a claimer serves) is read as one
+  ordered branch per combination of their values, each stopped at the limit, the best taken
+  (`Claims::branch_limit`, default 16); `Table::index_ordered(columns, descending)` declares the index a
+  branch reads in the claim's order and directions, and `Claims::lanes` answers the distinct values of a
+  text column among the rows a claim could take by jumping from value to value in that index.
+  A value named twice in a list is one branch (a list the database might read as one value, as `1` and
+  `1.0` or two spellings of an instant, is not split); SQLite never gets more than its 500 terms of a
+  compound SELECT, so more branches read as one query; `Claims::explain` says when a claim is not split and
+  the log says so once, with the number needed.
 - An open of a database that already is as declared asks one question, takes no lock and ends there,
   whatever the number of tables: a record store keeps a digest of each schema beside its version
   (`coqui_db_schema.digest`, a new column, filled by the first open of an existing store, which checks
@@ -233,6 +262,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- `guatiao` (feature `guatiao`, so `records`) at db837c57; the kinds' own changes (a kind that grew, the wire compared at the handshake) touch no API of this crate.
 - Records: a `copy` drops, with its old table, everything the old table's declaration makes (every
   index and partial index, unique, text, bounds and hash index), found under the name the store
   gives it, never read from the database, so a copy that changes a table's indexes needs no
@@ -268,6 +298,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Location redaction (`Location` `Display`, `Debug`, `redacted`, `location::redact`) showed any password a
+  parameter spelled otherwise than `password` carried (`sslpassword`, `%70assword`, `passfile`, `options`).
+  It now shows only what is known to be harmless: the values of a short list of parameters (`sslmode`,
+  `application_name`, `connect_timeout`, `host`, `port`, `dbname`, ...), compared on the decoded name;
+  every other value, a fragment, and a user info the URL cannot tell from its path are `***`. A refused
+  `sslmode` no longer quotes its value.
 - Records: an index (`index`, `index_where`) or a unique constraint may name `REVISION`, alone or
   with other columns, so a page ordered by revision past a cursor reads the index on both stores
   instead of scanning and sorting the table. It is made with the table, by `Step::add_index`, at

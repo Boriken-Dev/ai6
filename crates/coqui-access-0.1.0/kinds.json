@@ -177,7 +177,7 @@
       "name": "coqui_challenger",
       "floor_hash": 2325826137,
       "object": false,
-      "doc": "Issues what a method needs before it can be answered: for a passkey, a challenge the signed\nanswer is bound to.\n\nA separate kind because a challenged sign-in is two calls and\n[`Authenticator::authenticate`] is one: appending a method to that kind would refuse every\nprovider already built. The answer goes through `authenticate` with\n[`Attempt::challenge`](crate::Attempt::challenge) set to what [`Challenge::challenge`] said.\nA consumer builds one instance per kind, so a challenge issued by one instance must be\nfound by the other: a provider keeps it in a table both read, never in memory.",
+      "doc": "Issues what a method needs before it can be answered: for a passkey, a challenge the signed\nanswer is bound to.\n\nA separate kind because a challenged sign-in is two calls and\n[`Authenticator::authenticate`] is one, and because most authenticators issue nothing. The\nanswer goes through `authenticate` with\n[`Attempt::challenge`](crate::Attempt::challenge) set to what [`Challenge::challenge`] said.\nA consumer builds one instance per kind, so a challenge issued by one instance must be\nfound by the other: a provider keeps it in a table both read, never in memory.",
       "slots": [
         {
           "name": "challenge",
@@ -201,7 +201,7 @@
       "name": "coqui_negotiator",
       "floor_hash": 3503062249,
       "object": false,
-      "doc": "Checks a Kerberos or SPNEGO token, the HTTP `Negotiate` scheme's credential, which takes one or\nmore legs and answers a token of its own.\n\nA separate kind because an exchange is several calls and [`Authenticator::authenticate`] is\none, and because appending a method to that kind would refuse every provider already built. A\nprovider offering this kind also offers [`Authenticator`], whose `describe` says\n[`takes::NEGOTIATE`](crate::takes::NEGOTIATE) and whose `authenticate` answers\n[`Verdict::Unknown`]. A consumer builds one instance per kind, so a pending exchange is kept\nby the provider, in a form the next call finds, never by the consumer.",
+      "doc": "Checks a Kerberos or SPNEGO token, the HTTP `Negotiate` scheme's credential, which takes one or\nmore legs and answers a token of its own.\n\nA separate kind because an exchange is several calls and [`Authenticator::authenticate`] is\none, and because most authenticators take no such token. A provider offering this kind also\noffers [`Authenticator`], whose `describe` says\n[`takes::NEGOTIATE`](crate::takes::NEGOTIATE) and whose `authenticate` answers\n[`Verdict::Unknown`]. A consumer builds one instance per kind, so a pending exchange is kept\nby the provider, in a form the next call finds, never by the consumer.",
       "slots": [
         {
           "name": "negotiate",

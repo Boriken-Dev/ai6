@@ -12,10 +12,10 @@ feature and on `coqui-builder` (for `Limit`). The crate holds no `unsafe` code. 
 ## Kinds
 
 All methods are synchronous; a host calls them from a blocking thread. A kind grows by
-appending methods with default bodies after the required ones. The floor hash of a kind covers
-every method, optional ones too, so appending to a kind that exists changes its hash and
-providers built before are refused: a kind is extended by a new kind, and a model by an
-`Option` field.
+a method after its last one, marked `#[guatiao(since = N)]` with a default body: its floor hash
+stays, and a provider built before still loads, that method answering the default. Any other
+change to a method changes the hash, and providers built before are refused. A model grows by
+an `Option` field.
 
 ```rust
 #[guatiao::kind(name = "coqui_authenticator")]   // floor hash 0xc9379b44

@@ -13,6 +13,7 @@ mod exec;
 mod files;
 mod link;
 mod pump;
+mod retry;
 mod settings;
 mod terminal;
 

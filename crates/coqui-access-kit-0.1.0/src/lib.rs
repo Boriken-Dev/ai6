@@ -9,7 +9,7 @@
 //! | [`mod@pick`] | [`pick::pick`]: which account a credential's named fields (a certificate's SANs, subject, fingerprint) name. |
 //! | [`mod@seal`] | [`Sealer`]: a record's secrets sealed with AES-256-GCM for their place, under keys that can be changed. |
 //! | [`mod@secret`] | Generate a prefixed 256-bit secret, hash it with optional domain separation, compare in constant time. |
-//! | `db` | Feature `db`: `AccessTables` and `DbTable`, every kind's records in one database through coqui-db's records, with `remove_account`. |
+//! | `db` | Feature `db` (SQLite and PostgreSQL) or `db-sqlite` (SQLite alone): `AccessTables` and `DbTable`, every kind's records in one database through coqui-db's records, with `remove_account`. |
 //! | [`mod@throttle`] | [`Throttle`]: how often a sign-in may be tried, by address, network, account, known device and person, in this process or on a shared table; [`Devices`] marks a device that signed in. |
 //! | [`mod@flow`] | [`flow::Flow`]: a sign-in waiting between its steps, with try limits, concurrent step merging, and handover. |
 //! | [`mod@session`] | [`session::Sessions`]: sessions a sign-in leaves behind, checked by reading one record, ended by time, sign-out or cause. |
@@ -32,8 +32,8 @@
 #[cfg_attr(docsrs, doc(cfg(feature = "cache")))]
 pub mod cache;
 pub mod cookie;
-#[cfg(feature = "db")]
-#[cfg_attr(docsrs, doc(cfg(feature = "db")))]
+#[cfg(feature = "db-sqlite")]
+#[cfg_attr(docsrs, doc(cfg(feature = "db-sqlite")))]
 pub mod db;
 #[cfg(feature = "file")]
 #[cfg_attr(docsrs, doc(cfg(feature = "file")))]
