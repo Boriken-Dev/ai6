@@ -199,5 +199,59 @@ void main() {
       expect(after.panelSize(PanelSlot.right), 560);
       expect(find.byType(ShellFrame), findsOneWidget);
     });
+
+    testWidgets('a width one person dragged is not the next one\'s on the same '
+        'page: he gets the first width', (tester) async {
+      final fixture = ChatSettingsFixture({
+        'ana': {
+          'chat': {'layout': 'docked', 'width': 400},
+        },
+        'ben': {
+          'chat': {'layout': 'docked', 'width': 400},
+        },
+      });
+      await atSize(tester, const Size(1400, 900));
+      final ana = signedIn(FakeChannel(), chatPreferences: fixture.preferences);
+      addTearDown(ana.dispose);
+      await tester.pumpWidget(
+        OuterOfficeApp(board: ana, desktopWindows: false),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(ChatPanel)).width, 400);
+
+      // Ana drags the divider wider and lets go.
+      final handle = find.byWidgetPredicate(
+        (widget) =>
+            widget is Semantics &&
+            widget.properties.label == 'Resize Moneypenny',
+      );
+      await tester.drag(handle, const Offset(-100, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(ChatPanel)).width, 500);
+
+      // Ben signs in on the same page: his record says 400, and the panel is 400 wide.
+      final ben = signedIn(FakeChannel(), chatPreferences: fixture.preferences)
+        ..userSession = const UserSessionSummary(
+          personId: 'ben',
+          moneypenny: true,
+          name: 'ben',
+          displayName: 'Ben Lee',
+          groups: [],
+          expiresAt: 1_900_000_000,
+          operations: [],
+        );
+      addTearDown(ben.dispose);
+      await tester.pumpWidget(
+        OuterOfficeApp(board: ben, desktopWindows: false),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byType(ChatPanel)).width,
+        400,
+        reason: 'what Ana dragged is not his',
+      );
+      final layout = tester.widget<OoShell>(find.byType(OoShell)).layout;
+      expect(layout.panelSize(PanelSlot.right), 400);
+    });
   });
 }
