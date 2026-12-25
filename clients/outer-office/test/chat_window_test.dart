@@ -244,7 +244,7 @@ void main() {
     chat.syncWindow(context);
     expect(chat.layout, ChatLayout.docked);
     expect(chat.windowNotice, contains(const ShellWords().windowRefused(null)));
-    expect(chat.windowNotice, contains(chatWindowUnavailable(null)));
+    expect(chat.windowNotice, const ShellWords().windowRefused(null));
   });
 
   group('the floating panel\'s place', () {
@@ -341,10 +341,10 @@ void main() {
 void _reasonsTest() {
   test('every reason a page has no windows has its own plain words', () {
     final said = {
-      for (final why in [...WebWindowFallback.values, null])
-        chatWindowUnavailable(why),
+      for (final why in WebWindowFallback.values) chatWindowUnavailable(why),
     };
-    expect(said.length, WebWindowFallback.values.length);
+    // Two of them, the start and the missing windowing, are one thing to a person.
+    expect(said.length, WebWindowFallback.values.length - 1);
     expect(
       chatWindowUnavailable(WebWindowFallback.app),
       contains('keeps the app in one window'),
