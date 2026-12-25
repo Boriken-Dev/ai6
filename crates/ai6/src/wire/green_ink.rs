@@ -45,7 +45,7 @@ pub struct RejectRequest {
 /// The sentence a gateway answers a decision that names no revision with, from a client that
 /// predates the revision a signature names.
 pub const REVISION_MISSING: &str = "this client does not say which revision of the request it read, \
-so nothing was signed; update Outer Office or ai6ctl and try again";
+so nothing was signed; reload Outer Office's page, or update the app or ai6ctl, and try again";
 
 /// The body of a `409` on a decision: the revision that waits now, who asked it and when, and, for
 /// a request already decided, who decided and how. Nothing was signed.

@@ -2314,7 +2314,7 @@ mod tests {
             assert_eq!(response.status(), 400, "{verb}");
             let said = response.text().await.unwrap();
             assert!(
-                said.contains("update Outer Office or ai6ctl"),
+                said.contains("reload Outer Office's page, or update the app or ai6ctl"),
                 "{verb}: {said}"
             );
             assert!(said.contains("nothing was signed"), "{verb}: {said}");
