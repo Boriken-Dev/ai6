@@ -736,7 +736,7 @@ void main() {
     });
 
     testWidgets('the mode chosen goes to the agent as session/set_mode, '
-        'never as a laxer mode, and nothing is sent when none is strict '
+        'never as a mode that asks less, and nothing is sent when none asks '
         'enough', (tester) async {
       final agent = _Agent(modes: const ['manual', 'full_access']);
       final run = await _pump(tester, behind: {'agent-a': agent});
@@ -754,15 +754,15 @@ void main() {
       await _flush(tester);
       expect(sentModes(), ['manual', 'full_access', 'manual']);
 
-      // Plan has no stricter mode to ride on: nothing is sent, the page still refuses.
+      // Plan has no mode that asks more to ride on: nothing is sent, the page still refuses.
       run.controller.setPermissionMode(PermissionMode.plan);
       await _flush(tester);
       expect(sentModes(), ['manual', 'full_access', 'manual']);
       expect(run.controller.permissionMode, PermissionMode.plan);
     });
 
-    test('agentModeFor rides on the agent\'s own id, else the strictest '
-        'stricter mode', () {
+    test('agentModeFor rides on the agent\'s own id, else the mode that asks the most '
+        'of those that ask at least as much', () {
       expect(agentModeFor(PermissionMode.auto, ['auto', 'plan']), 'auto');
       expect(agentModeFor(PermissionMode.auto, ['manual', 'plan']), 'plan');
       expect(agentModeFor(PermissionMode.manual, ['auto']), isNull);

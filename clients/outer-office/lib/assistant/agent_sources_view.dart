@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'agent_connector.dart';
 import 'agent_sources.dart';
 import 'hand_agents.dart';
+import '../settings/settings_status.dart';
 import '../theme/oo_theme.dart';
 
 const _mono = TextStyle(fontFamily: 'monospace');
@@ -30,8 +31,8 @@ const webMcpNote =
     'while a WebMCP registration would offer them to any agent this browser '
     'runs, outside that token.';
 
-/// The agents a browser provider offers, the agents added by hand, and what the deployment
-/// loosened. Everything it connects is only tried here: an agent is given AI6's tools when a
+/// The agents a browser provider offers, the agents added by hand, and the `oo` settings outside
+/// policy `default`. Everything it connects is only tried here: an agent is given AI6's tools when a
 /// conversation uses it.
 class AgentSourcesView extends StatelessWidget {
   const AgentSourcesView({
@@ -49,8 +50,8 @@ class AgentSourcesView extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 16,
       children: [
-        if (sources.settings.weakenings.isNotEmpty)
-          _WeakenedCard(lines: sources.settings.weakenings),
+        if (sources.settings.findings.isNotEmpty)
+          _OutsidePolicyCard(findings: sources.settings.findings),
         if (sources.browser != null && sources.connector != null)
           _ProviderCard(
             browser: sources.browser!,
@@ -63,39 +64,24 @@ class AgentSourcesView extends StatelessWidget {
   }
 }
 
-class _WeakenedCard extends StatelessWidget {
-  const _WeakenedCard({required this.lines});
+class _OutsidePolicyCard extends StatelessWidget {
+  const _OutsidePolicyCard({required this.findings});
 
-  final List<String> lines;
+  final List<SettingFinding> findings;
 
   @override
   Widget build(BuildContext context) {
-    final tokens = OoTokens.of(context);
     return Semantics(
       container: true,
-      label: 'Settings your deployment loosened',
+      label: 'Settings outside policy ${findings.first.policy}',
       child: Card(
-        key: const ValueKey('agent-weakenings'),
+        key: const ValueKey('agent-findings'),
         margin: EdgeInsets.zero,
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 6,
-            children: [
-              Row(
-                spacing: 8,
-                children: [
-                  Icon(Icons.warning_amber, color: tokens.warning),
-                  Text(
-                    'Loosened by your deployment',
-                    style: Theme.of(context).textTheme.titleSmall
-                        ?.copyWith(color: tokens.warning),
-                  ),
-                ],
-              ),
-              for (final line in lines) Text('• $line'),
-            ],
+          child: SettingsFindings(
+            policy: findings.first.policy,
+            findings: findings,
           ),
         ),
       ),

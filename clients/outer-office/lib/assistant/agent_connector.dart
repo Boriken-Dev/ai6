@@ -22,7 +22,7 @@ class AgentRefused implements Exception {
 }
 
 /// The reason an agent whose identity the provider did not verify is refused, or null when it may
-/// connect: `[oo.agents] unverified` allows it, and the page reports that as a weakening.
+/// connect: `[oo.agents] unverified` allows it, and the page lists that value outside policy `default`.
 String? unverifiedReason(SourceAgent agent, AgentSettings settings) =>
     agent.verified || settings.unverified
     ? null

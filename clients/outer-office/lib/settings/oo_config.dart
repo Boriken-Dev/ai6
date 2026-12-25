@@ -8,6 +8,7 @@ import '../theme/oo_art.dart';
 import '../theme/oo_tokens.dart';
 import 'oo_schema.dart';
 import 'oo_settings.g.dart';
+import 'settings_status.dart';
 
 /// The formats a configuration document can be written in.
 typedef ConfigFormat = serde.Format;
@@ -860,18 +861,58 @@ class AgentSettings {
     return false;
   }
 
-  /// One line for each choice that is looser than the default, for a page to report.
-  List<String> get weakenings => [
+  /// The values of `[oo.agents]` that the policy `default` reports, one finding each, for a page
+  /// to show. The rules are the shipped `default`'s own (each expects the setting's default) and
+  /// the note says what the value does; the rule file is not yet generated into the app, so these
+  /// three stand where its `oo` section will.
+  List<SettingFinding> get findings => [
     for (final origin in origins)
       if (origin == 'wss:' || origin == 'ws:')
-        'oo.agents.origins allows every host over $origin'
+        _ooFinding(
+          'agents.origins',
+          origin,
+          'none',
+          'A bare `$origin` lets a web page dial an agent at every host over $origin.',
+        )
       else if (origin.startsWith('ws:'))
-        'oo.agents.origins allows an unencrypted connection to $origin',
+        _ooFinding(
+          'agents.origins',
+          origin,
+          'none',
+          'A web page dials `$origin` and the connection is not encrypted.',
+        ),
     if (unverified)
-      'oo.agents.unverified allows agents that cannot prove who they are',
-    if (ai6ctlFromPath) 'oo.agents.ai6ctl_from_path lets the app run the first ai6ctl found on PATH',
+      _ooFinding(
+        'agents.unverified',
+        'true',
+        'false',
+        'An agent that cannot prove who it is may connect.',
+      ),
+    if (ai6ctlFromPath)
+      _ooFinding(
+        'agents.ai6ctl_from_path',
+        'true',
+        'false',
+        'The app runs the first `ai6ctl` found on `PATH` when `AI6CTL` names none.',
+      ),
   ];
 }
+
+/// A finding of the `oo` section against the shipped `default` policy: its rule expects [expected].
+SettingFinding _ooFinding(
+  String key,
+  String value,
+  String expected,
+  String note,
+) => SettingFinding(
+  policy: 'default',
+  layer: 'install',
+  section: 'oo',
+  key: key,
+  value: value,
+  rule: SettingRule(expect: 'equal_to', value: expected),
+  note: note,
+);
 
 /// `[oo.notices]`: each kind of notice is off until the person turns it on.
 class NoticeChoices {

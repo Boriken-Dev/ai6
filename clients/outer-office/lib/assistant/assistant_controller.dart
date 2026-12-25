@@ -227,8 +227,8 @@ class AgentOptions {
   final List<AgentConfigOption> configOptions;
   final List<String> modeIds;
 
-  /// The mode the agent says it is in; a stricter choice of the person's is carried
-  /// by the most restrictive mode it offers when it has none of that name.
+  /// The mode the agent says it is in; a choice of the person's that lets the agent do less
+  /// unasked is carried by the mode it offers that asks most when it has none of that name.
   final String? currentMode;
 
   factory AgentOptions.fromJson(Object? raw) {
@@ -742,8 +742,8 @@ class AssistantController extends ChangeNotifier {
 
   /// Tells the agent of a provider conversation the mode the person chose, through
   /// `session/set_mode`, as the gateway does for a relay: the agent's own id for it, else the
-  /// strictest of the modes it offers that is at least as strict, and nothing when none is. The
-  /// page keeps answering its requests by [mode] either way.
+  /// mode it offers that asks at least as much before acting and asks the most, and nothing when
+  /// none does. The page keeps answering its requests by [mode] either way.
   Future<void> _sendProviderMode(_ProviderRun? run, PermissionMode mode) async {
     if (run == null || run.lost) return;
     final id = agentModeFor(mode, run.session.session.modeIds);
@@ -1214,20 +1214,21 @@ enum PermissionVerdict { allow, refuse, ask }
 /// permanent one; the gateway says the same on a relay.
 const permanentAllowanceNote = 'This allows it permanently in your agent.';
 
-/// The agent's mode that carries [mode]: its own id when it offers it, else the strictest of the
-/// offered modes that are at least as strict (plan, manual, auto, full access). Never a laxer
-/// one; null when none is strict enough, and nothing is then sent.
+/// The agent's mode that carries [mode]: its own id when it offers it, else, of the offered modes
+/// that ask at least as much before acting (in the order plan, manual, auto, full access), the one
+/// that asks the most. Never one that asks less; null when none asks enough, and nothing is then
+/// sent.
 String? agentModeFor(PermissionMode mode, List<String> offered) {
   if (offered.contains(mode.wire)) return mode.wire;
-  const strictestFirst = [
+  const mostAskingFirst = [
     PermissionMode.plan,
     PermissionMode.manual,
     PermissionMode.auto,
     PermissionMode.fullAccess,
   ];
-  final wanted = strictestFirst.indexOf(mode);
-  for (final stricter in strictestFirst.take(wanted)) {
-    if (offered.contains(stricter.wire)) return stricter.wire;
+  final wanted = mostAskingFirst.indexOf(mode);
+  for (final asking in mostAskingFirst.take(wanted)) {
+    if (offered.contains(asking.wire)) return asking.wire;
   }
   return null;
 }

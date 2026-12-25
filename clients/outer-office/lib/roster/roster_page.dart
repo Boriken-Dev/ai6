@@ -567,7 +567,7 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
   }
 }
 
-/// The settings the stored record leaves looser than their defaults, one line each, after an
+/// The settings the stored record leaves different from their defaults, one line each, after an
 /// accepted edit.
 class _SettingsDiffer extends StatelessWidget {
   const _SettingsDiffer(this.lines);

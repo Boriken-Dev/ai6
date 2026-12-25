@@ -382,34 +382,37 @@ void main() {
       expect(third.calls('session/new'), hasLength(1));
     });
 
-    test('an agent whose identity is not verified is refused unless the '
-        'deployment allows it, and says so as a weakening', () async {
-      final browser = _Browser(behind: {'agent-b': _Agent()});
-      final tokens = _Tokens();
-      await expectLater(
-        _connector(browser, tokens).open(_anonymous, conversation: 'c'),
-        throwsA(
-          isA<AgentRefused>().having(
-            (refused) => refused.reason,
-            'reason',
-            contains('oo.agents.unverified'),
+    test(
+      'an agent whose identity is not verified is refused unless the '
+      'deployment allows it, and reports it outside policy default',
+      () async {
+        final browser = _Browser(behind: {'agent-b': _Agent()});
+        final tokens = _Tokens();
+        await expectLater(
+          _connector(browser, tokens).open(_anonymous, conversation: 'c'),
+          throwsA(
+            isA<AgentRefused>().having(
+              (refused) => refused.reason,
+              'reason',
+              contains('oo.agents.unverified'),
+            ),
           ),
-        ),
-      );
-      expect(browser.connects, isEmpty, reason: 'nothing was connected');
-      expect(tokens.minted, isEmpty);
+        );
+        expect(browser.connects, isEmpty, reason: 'nothing was connected');
+        expect(tokens.minted, isEmpty);
 
-      const allowed = AgentSettings(unverified: true);
-      final session = await _connector(
-        browser,
-        tokens,
-        settings: allowed,
-      ).open(_anonymous, conversation: 'c');
-      expect(session.session.sessionId, 'sess-1');
-      expect(allowed.weakenings, [
-        'oo.agents.unverified allows agents that cannot prove who they are',
-      ]);
-    });
+        const allowed = AgentSettings(unverified: true);
+        final session = await _connector(
+          browser,
+          tokens,
+          settings: allowed,
+        ).open(_anonymous, conversation: 'c');
+        expect(session.session.sessionId, 'sess-1');
+        expect(allowed.findings.map((f) => '${f.key}=${f.value}'), [
+          'agents.unverified=true',
+        ]);
+      },
+    );
 
     test('Ask for my agents calls request with the contract\'s options', () {
       expect(
@@ -530,19 +533,20 @@ void main() {
     });
 
     test(
-      'a wide wss: and an unencrypted origin are reported as weakenings',
+      'a wide wss: and an unencrypted origin are outside policy default',
       () {
         const wide = AgentSettings(origins: ['wss:', 'ws://dev.example:8080']);
-        expect(wide.weakenings, [
-          'oo.agents.origins allows every host over wss:',
-          'oo.agents.origins allows an unencrypted connection to '
-              'ws://dev.example:8080',
+        expect(wide.findings.map((f) => '${f.key}=${f.value}'), [
+          'agents.origins=wss:',
+          'agents.origins=ws://dev.example:8080',
         ]);
+        expect(wide.findings.first.note, contains('every host'));
+        expect(wide.findings.last.note, contains('not encrypted'));
         expect(
           wide.allowsOrigin(Uri.parse('wss://whatever.example/acp')),
           isTrue,
         );
-        expect(const AgentSettings().weakenings, isEmpty);
+        expect(const AgentSettings().findings, isEmpty);
       },
     );
 
@@ -826,21 +830,30 @@ void main() {
       );
     });
 
-    testWidgets('the page reports what the deployment loosened', (
-      tester,
-    ) async {
-      await pump(
-        tester,
-        sourcesOf(
-          null,
-          web: false,
-          settings: const AgentSettings(origins: ['wss:'], unverified: true),
-        ),
-      );
-      expect(find.byKey(const ValueKey('agent-weakenings')), findsOneWidget);
-      expect(find.textContaining('every host over wss:'), findsOneWidget);
-      expect(find.textContaining('cannot prove who they are'), findsOneWidget);
-    });
+    testWidgets(
+      'an oo value outside policy default shows its key, value, rule and note',
+      (tester) async {
+        await pump(
+          tester,
+          sourcesOf(
+            null,
+            web: false,
+            settings: const AgentSettings(origins: ['wss:'], unverified: true),
+          ),
+        );
+        expect(find.byKey(const ValueKey('agent-findings')), findsOneWidget);
+        expect(find.text('Outside policy default'), findsOneWidget);
+        expect(find.text('oo agents.origins'), findsOneWidget);
+        expect(find.text('= wss:'), findsOneWidget);
+        expect(find.text('oo agents.unverified'), findsOneWidget);
+        expect(find.text('= true'), findsOneWidget);
+        expect(find.textContaining('expects equal to none'), findsOneWidget);
+        expect(find.textContaining('expects equal to false'), findsOneWidget);
+        expect(find.textContaining('every host'), findsOneWidget);
+        expect(find.textContaining('cannot prove who it is'), findsOneWidget);
+        expect(find.textContaining('loosened'), findsNothing);
+      },
+    );
   });
 
   group('what a profile keeps of agents is one person\'s', () {

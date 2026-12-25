@@ -3605,7 +3605,7 @@ class MissionBoard extends ChangeNotifier
   }
 
   /// The path of a roster record or kind, with the Station whose own records are meant
-  /// (`station`; the global ones when null) and a confirmation of a loosening.
+  /// (`station`; the global ones when null) and a confirmation of a change that goes past what is in force.
   static String _rosterPath(
     String kind, {
     String? key,
@@ -3822,8 +3822,8 @@ class MissionBoard extends ChangeNotifier
     switch (response.statusCode) {
       case 200:
         final answer = jsonDecode(response.body) as Map<String, dynamic>;
-        // A trust-root family holds back what loosens what is in force until it is sent again
-        // with the confirmation.
+        // A trust-root family holds back a change that goes past what is in force until it is
+        // sent again with the confirmation.
         if (answer['applied'] == false) {
           throw RosterHeld(
             findings: SettingFinding.listFromJson(answer['findings']),

@@ -174,8 +174,8 @@ class OperationCeiling {
       ? '$key: must be on, locked by $ancestor'
       : '$key: at most $shown, locked by $ancestor';
 
-  /// Why `value`, the one a record is about to carry for [key], is looser than the ceiling, or
-  /// `null`. A value left out is the inherited one when the record [inherits], and the loosest
+  /// Why `value`, the one a record is about to carry for [key], is past the ceiling, or
+  /// `null`. A value left out is the inherited one when the record [inherits], and the widest
   /// there is otherwise. For `web` only the level is judged here: the hosts and what is denied
   /// are judged by the gateway.
   String? refuses(Object? value, {required bool inherits}) {

@@ -375,7 +375,7 @@ class StationCard extends StatelessWidget {
 
 /// What a Station says about its configuration and its posture: the roster revision it runs, a
 /// revision it refused (with the reason), files that wait for a restart, and the Theaters that
-/// report a setting looser than its default.
+/// report a setting outside the policy.
 class _StationStatus extends StatelessWidget {
   const _StationStatus({required this.station});
 

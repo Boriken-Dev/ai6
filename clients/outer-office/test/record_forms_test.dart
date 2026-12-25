@@ -1900,90 +1900,87 @@ void main() {
       expect(roster.records['theaters/lab'], {'workdir': '/global'});
     });
 
-    testWidgets(
-      'a child shows the ceilings its parent locks and refuses a looser '
-      'value before sending',
-      (tester) async {
-        final roster = FakeRoster(
-          records: {
-            'operations/P': {
-              'locked': ['clearance', 'max_concurrent'],
-              'clearance': 'field',
-              'max_concurrent': 4,
-            },
-            'operations/C': {'parent': 'P', 'max_concurrent': 2},
+    testWidgets('a child shows the ceilings its parent locks and refuses a value past them '
+        'before sending', (tester) async {
+      final roster = FakeRoster(
+        records: {
+          'operations/P': {
+            'locked': ['clearance', 'max_concurrent'],
+            'clearance': 'field',
+            'max_concurrent': 4,
           },
-        );
-        roster.effective['P'] = {
-          'operation_id': 'P',
-          'lineage': <String>[],
-          'inherit': true,
-          'definition': {'clearance': 'field', 'max_concurrent': 4},
-          'origins': {'clearance': 'P', 'max_concurrent': 'P'},
-          'locks_below': [
-            {
-              'key': 'clearance',
-              'ancestor': 'P',
-              'shown': 'field',
-              'bound': {
-                'kind': 'one_of',
-                'allowed': ['desk', 'field'],
-              },
+          'operations/C': {'parent': 'P', 'max_concurrent': 2},
+        },
+      );
+      roster.effective['P'] = {
+        'operation_id': 'P',
+        'lineage': <String>[],
+        'inherit': true,
+        'definition': {'clearance': 'field', 'max_concurrent': 4},
+        'origins': {'clearance': 'P', 'max_concurrent': 'P'},
+        'locks_below': [
+          {
+            'key': 'clearance',
+            'ancestor': 'P',
+            'shown': 'field',
+            'bound': {
+              'kind': 'one_of',
+              'allowed': ['desk', 'field'],
             },
-            {
-              'key': 'max_concurrent',
-              'ancestor': 'P',
-              'shown': '4',
-              'bound': {'kind': 'at_most', 'most': 4, 'usd': false},
-            },
-          ],
-          'revision': '12',
-        };
-        final board = _signedIn(roster);
-        await _open(
-          tester,
-          board,
-          OoRecordHome.operation,
-          size: const Size(1000, 6000),
-        );
-        await tester.tap(find.byTooltip('Edit C'));
-        await tester.pumpAndSettle();
-        expect(
-          find.text('clearance: at most field, locked by P'),
-          findsOneWidget,
-        );
-        expect(
-          find.text('max_concurrent: at most 4, locked by P'),
-          findsOneWidget,
-        );
-        await tester.ensureVisible(_field('clearance'));
-        await tester.tap(_menu('clearance'));
-        await tester.pumpAndSettle();
-        expect(find.text('Locked by P at field'), findsOneWidget);
-        await tester.tap(find.text('Desk: reads and reports').last);
-        await tester.pumpAndSettle();
-        // The limits are behind the section's "more".
-        final more = find.byKey(const Key('form-more-limits-false'));
-        await tester.ensureVisible(more);
-        await tester.tap(more);
-        await tester.pumpAndSettle();
-        await _type(tester, 'max_concurrent', '9');
-        await tester.tap(find.text('Save'));
-        await tester.pumpAndSettle();
-        expect(
-          find.descendant(
-            of: _field('max_concurrent'),
-            matching: find.text('max_concurrent: at most 4, locked by P'),
-          ),
-          findsOneWidget,
-        );
-        expect(
-          roster.requests.where((request) => request.method == 'PUT'),
-          isEmpty,
-          reason: 'nothing is sent',
-        );
-      },
-    );
+          },
+          {
+            'key': 'max_concurrent',
+            'ancestor': 'P',
+            'shown': '4',
+            'bound': {'kind': 'at_most', 'most': 4, 'usd': false},
+          },
+        ],
+        'revision': '12',
+      };
+      final board = _signedIn(roster);
+      await _open(
+        tester,
+        board,
+        OoRecordHome.operation,
+        size: const Size(1000, 6000),
+      );
+      await tester.tap(find.byTooltip('Edit C'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('clearance: at most field, locked by P'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('max_concurrent: at most 4, locked by P'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(_field('clearance'));
+      await tester.tap(_menu('clearance'));
+      await tester.pumpAndSettle();
+      expect(find.text('Locked by P at field'), findsOneWidget);
+      await tester.tap(find.text('Desk: reads and reports').last);
+      await tester.pumpAndSettle();
+      // The limits are behind the section's "more".
+      final more = find.byKey(const Key('form-more-limits-false'));
+      await tester.ensureVisible(more);
+      await tester.tap(more);
+      await tester.pumpAndSettle();
+      await _type(tester, 'max_concurrent', '9');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: _field('max_concurrent'),
+          matching: find.text('max_concurrent: at most 4, locked by P'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        roster.requests.where((request) => request.method == 'PUT'),
+        isEmpty,
+        reason: 'nothing is sent',
+      );
+    });
 
     testWidgets('a refused revision shows on the card and in the editor', (
       tester,

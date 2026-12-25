@@ -409,7 +409,7 @@ class _RecordEditorState extends State<_RecordEditor> {
         found = (await widget.board.effectiveOperation(name)).locksBelow;
       } on Object {
         // Preview, a refusal or an answer this form cannot read: no ceilings are shown, and the
-        // gateway still refuses a looser value on save.
+        // gateway still refuses a value past the ceiling on save.
         found = const [];
       }
       if (mounted && _ceilingParent == name) {
