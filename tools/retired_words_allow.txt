@@ -1,5 +1,5 @@
 # What may remain of the retired words, per file: the count of tools/retired_words.sh --counts.
-# A branch of the profiles_not_weakenings sweep lowers its files' counts first (the test
+# A change that takes some of them out lowers its files' counts first (the test
 # retired_words_do_not_grow fails on any file that holds more or less than its line).
 clients/outer-office/assets/record_forms.json 14
 clients/outer-office/lib/access/access_api.dart 4

@@ -1,4 +1,4 @@
-//! The retired words of the profiles plan (decision D64) only go down.
+//! The words that judge a setting, where the policy a person chose does that, only go down.
 //!
 //! `tools/retired_words_allow.txt` names, per file, how many lines may still hold one of them;
 //! `sh tools/retired_words.sh --counts` counts what the files hold. A file that holds more than its

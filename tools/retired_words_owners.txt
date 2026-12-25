@@ -1,4 +1,4 @@
-# Which branch of the profiles_not_weakenings sweep owns the retired words of a path.
+# Which part of the sweep (S1 to S17) owns the retired words of a path.
 # A line is a path prefix (a folder ends in /) or a file, and a branch; the longest match wins.
 # Any AGENTS.md or README.md is S16's. tools/retired_words.sh Sn lists the words in the paths of one branch.
 clients/outer-office/ S7

@@ -1,11 +1,12 @@
 #!/bin/sh
-# The retired words of profiles_not_weakenings (decision D64), found in the tracked files.
+# The retired words, found in the tracked files: those that judge a setting. AI6 compares a setting against the
+# policy the person chose and says what the value does; it has no opinion of its own to put into a word.
 #
 #   sh tools/retired_words.sh           every occurrence, as path:line:text; empty when none is left
 #   sh tools/retired_words.sh S1        the occurrences in the paths branch S1 owns
 #   sh tools/retired_words.sh --counts  one "path count" line per file that holds any
 #
-# Two searches, as the plan's done-when states them: the verb, its forms and the comparatives
+# Two searches: the verb, its forms and the comparatives
 # without regard to case, and the bare word and its prefix form as a word. The owners of the paths
 # are in tools/retired_words_owners.txt, what may remain per file in tools/retired_words_allow.txt
 # (the test `retired_words_do_not_grow` holds the two to the counts). The changelog and the

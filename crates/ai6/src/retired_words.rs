@@ -1,4 +1,5 @@
-//! The retired words of the profiles plan (decision D64) as a check on text a person reads.
+//! The words AI6 no longer uses of a setting, which judge it where a policy the person chose does, as a check on
+//! text a person reads.
 //!
 //! A test that shows a message, a log line or a command's output holds none of them calls
 //! [`found_in`]. The words are spelled in pieces so that the search of the repository for them
