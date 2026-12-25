@@ -78,6 +78,21 @@ kinds that are Outer Office's own (views, proposals, cards, her avatar and Markd
 renderer in each of the two files. `chat_look.dart` makes the `ChatLook` of each theme from `OoTokens`.
 A widget the package provides is not kept here; a gap is a change in coqui-acp.
 
+The transcript draws again only what changed, so what a renderer reads has to reach it:
+- An entry of the chat carries a key (its role and ID, else its place) and a version (`OoVersion`: role, text, time and the
+  whole tree of the entry's `data`, maps and lists compared by what they hold), so `ooChatEntries` can make them again at each
+  build. A row of sources is versioned by its tools or reads and whether the turn still runs. A renderer that reads a new part
+  of an entry puts it in the version, and a test in `test/chat_entry_versions_test.dart` changes it in the controller and
+  looks at what is drawn.
+- What a renderer reads beside the entry is in the renderers object, which is another object when it changes
+  (`_renderersNow` in `assistant_panel.dart`: the panel's `onOpen`, `imageLoader`, `missions`, `pageActions`, `proposalWait`,
+  the controller, `runner.isOwnAgent` and `viewLimits`; `_renderersFor` in `charges/attach_view.dart`: the Agent's name, the
+  attachment and whether it is attached). The theme reaches a drawn entry through the widgets that read it, and `ooChatLook`
+  gives one `ChatLook` for the same tokens, width and centring, since a new one at each build changes the theme under every
+  entry. A card keeps its own state (a timer, a form) because the same widget stays in the tree.
+- `test/chat_stream_cost_test.dart` counts what one streamed piece costs in a conversation of 500 entries, for Moneypenny's chat
+  and an attached Run.
+
 The app's `Theme` and `Material` are `material_ui`'s, the package's are Flutter's own: `OoChatTheme`
 (`chat_look.dart`) wraps the chat in Flutter's theme made from the app's tokens, as `OoFormView` does
 for forms. The app must carry `flutterMaterialLocalizations` (a test that pumps the chat does too), and the
