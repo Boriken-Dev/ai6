@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import '../main.dart' show MissionBoard;
+import '../main.dart' show MissionBoard, MissionBoardBoardRoster;
 import 'chain.dart';
 import 'device_store.dart';
 import 'service.dart';
