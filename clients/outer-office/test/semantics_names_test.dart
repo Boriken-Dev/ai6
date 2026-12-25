@@ -14,7 +14,7 @@ import 'work_views_test.dart' show openAt;
 /// What a screen reader would find that can be pressed and has no name, on the screen now.
 List<String> unnamedControls(WidgetTester tester) {
   final found = <String>[];
-  void read(SemanticsNode node, String path) {
+  void read(SemanticsNode node, String path, {bool inNamed = false}) {
     final data = node.getSemanticsData();
     final pressable =
         data.hasAction(SemanticsAction.tap) ||
@@ -31,11 +31,17 @@ List<String> unnamedControls(WidgetTester tester) {
         data.label.trim().isNotEmpty ||
         data.value.trim().isNotEmpty ||
         data.tooltip.trim().isNotEmpty;
-    if (!data.flagsCollection.isHidden && pressable && !named) {
+    // caney's CommandLine leaves the copy button's own node inside the named one that says the same
+    // (finding for caney); a screen reader lands on the named one (only a direct child of it is let pass).
+    if (!data.flagsCollection.isHidden && pressable && !named && !inNamed) {
       found.add('$path (node ${node.id}, rect ${node.rect})');
     }
     node.visitChildren((child) {
-      read(child, '$path/${data.label.split('\n').first}');
+      read(
+        child,
+        '$path/${data.label.split('\n').first}',
+        inNamed: pressable && named,
+      );
       return true;
     });
   }

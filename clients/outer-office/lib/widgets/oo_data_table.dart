@@ -881,6 +881,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     return ItemTable<T>(
       rows: shown,
       rowId: widget.rowId,
+      rowName: widget.searchText,
       columns: [
         for (final (at, column) in _visible.indexed)
           ItemColumn<T>(
