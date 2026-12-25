@@ -398,8 +398,9 @@ async fn a_green_ink_proposal_is_signed_only_while_the_request_is_what_the_perso
     let served = served(AssistantConfig::default()).await;
     let steady = waiting(&served, "steady", Vec::new());
     let moved = waiting(&served, "moved", Vec::new());
+    let revised = waiting(&served, "revised", Vec::new());
     let (mut app, job) = accepted(&served, &served.operator, "Decide.").await;
-    for request in [&steady, &moved] {
+    for request in [&steady, &moved, &revised] {
         let proposed = call_tool(
             &served,
             &job.mcp_token,
@@ -418,12 +419,49 @@ async fn a_green_ink_proposal_is_signed_only_while_the_request_is_what_the_perso
             served.base, moved.id
         ))
         .bearer_auth(&served.operator)
-        .json(&json!({"reason": "no"}))
+        .json(&json!({"reason": "no", "revision": 1}))
         .send()
         .await
         .unwrap();
     assert_eq!(rejected.status(), StatusCode::OK);
-    for (proposal, outcome) in [(&proposals[1], "failed"), (&proposals[0], "done")] {
+    // Another person sends a third back and its Agent asks again: revision 2 is not what was
+    // proposed, and revision 1 is not what is signed.
+    let now = crate::unix_timestamp().ok().unwrap();
+    served
+        .registry
+        .amend_approval(
+            "G",
+            &revised.id,
+            &ai6::Amendment::Rework {
+                by: "operator-007".into(),
+                revision: 1,
+                note: "change it".into(),
+                at: now,
+            },
+            now,
+        )
+        .unwrap();
+    served
+        .registry
+        .amend_approval(
+            "G",
+            &revised.id,
+            &ai6::Amendment::Revise(ai6::Revising::new(
+                ai6::RunId::try_new("run-g").unwrap(),
+                "Ship the fix.",
+                "origin/next",
+                Vec::new(),
+                now + 1.0,
+                now + 3600.0,
+            )),
+            now + 1.0,
+        )
+        .unwrap();
+    for (proposal, outcome) in [
+        (&proposals[1], "failed"),
+        (&proposals[2], "failed"),
+        (&proposals[0], "done"),
+    ] {
         app.send(WsMessage::Text(
             json!({"type": "confirm", "proposal": proposal["id"]})
                 .to_string()
@@ -1131,7 +1169,7 @@ async fn fixed_cards_of_green_ink_decisions_and_their_digest() {
         format!(
             "Sign in green ink: let 007 push Push the reviewed branch (origin/review) in \
              Mission mission-g. The approval lasts 600 seconds. The request expires at Unix \
-             time {at} (request {}, Operation G; approve: \
+             time {at} (request {} revision 1, Operation G; approve: \
              {{\"expires_in_secs\":600,\"note\":\"ok\",\"option\":\"safe\"}})",
             request.id
         )
@@ -1140,7 +1178,7 @@ async fn fixed_cards_of_green_ink_decisions_and_their_digest() {
         made[1]["summary"],
         format!(
             "Refuse 007 push origin/main in Mission mission-g. The request expires at Unix \
-             time {at} (request {}, Operation G; reject: {{}})",
+             time {at} (request {} revision 1, Operation G; reject: {{}})",
             request.id
         )
     );

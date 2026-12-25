@@ -1056,7 +1056,7 @@ mod tests {
             reqwest::Method::POST,
             approve,
             &served.operator,
-            Some(serde_json::json!({})),
+            Some(serde_json::json!({"revision": 1})),
         )
         .await;
         assert_eq!(signed.status(), StatusCode::OK);
@@ -1417,7 +1417,7 @@ mod tests {
                 reqwest::Method::POST,
                 approve,
                 &served.operator,
-                Some(serde_json::json!({}))
+                Some(serde_json::json!({"revision": 1}))
             )
             .await
             .status(),

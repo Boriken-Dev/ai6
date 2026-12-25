@@ -517,7 +517,6 @@ pub(crate) async fn approve(
     Json(request): Json<ApproveRequest>,
 ) -> Result<Json<Approval>, Refusal> {
     valid_id(&request_id)?;
-    let revision = revision_named(request.revision)?;
     let given = request
         .expires_in_secs
         .map(|seconds| grant(seconds, gateway.config.unex().text.green_ink_max_grant))
@@ -557,6 +556,7 @@ pub(crate) async fn approve(
                 .map_err(|error| ApiError::invalid(error.to_string()))?;
         }
     }
+    let revision = revision_named(request.revision)?;
     let mut ruling = Ruling::approve(person.id.clone(), revision, now, now + lasts);
     if let Some(note) = note {
         ruling = ruling.note(note);
@@ -589,7 +589,6 @@ pub(crate) async fn answer(
     Json(request): Json<AnswerRequest>,
 ) -> Result<Json<Approval>, Refusal> {
     valid_id(&request_id)?;
-    let revision = revision_named(request.revision)?;
     let given = request
         .expires_in_secs
         .map(|seconds| grant(seconds, gateway.config.unex().text.green_ink_max_grant))
@@ -612,11 +611,12 @@ pub(crate) async fn answer(
         .map_err(registry_error)?;
     let current = match status {
         Some(ApprovalStatus::Pending(req)) => req,
-        Some(decided) => return Err(decided_conflict(Some(decided), revision)),
+        Some(decided) => {
+            let revision = revision_named(request.revision)?;
+            return Err(decided_conflict(Some(decided), revision));
+        }
         None => return Err(ApiError::not_found().into()),
     };
-    // Before the answers are checked against a form the person did not read.
-    StaleRevision::unless_read(&current, revision)?;
     if !current.question {
         authorize_operation_action(&gateway, person.clone(), &operation, "approval.decide").await?;
         if matches!(current.scope.kind.as_str(), CLEARANCE_KIND | ai6::HOLD_KIND) {
@@ -624,6 +624,9 @@ pub(crate) async fn answer(
                 .await?;
         }
     }
+    let revision = revision_named(request.revision)?;
+    // Before the answers are checked against a form the person did not read.
+    StaleRevision::unless_read(&current, revision)?;
     let schema = current
         .form
         .as_ref()
@@ -691,13 +694,13 @@ pub(crate) async fn reject(
     Json(request): Json<RejectRequest>,
 ) -> Result<Json<Approval>, Refusal> {
     valid_id(&request_id)?;
-    let revision = revision_named(request.revision)?;
     let reason = note(
         request.reason,
         gateway.config.unex().text.green_ink_note_bytes,
     )?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
+    let revision = revision_named(request.revision)?;
     let now = unix_timestamp()?;
     let ruling = Ruling::reject(person.id.clone(), revision, now, reason);
     decide(
@@ -725,7 +728,7 @@ pub(crate) async fn rework(
         headers,
         operation_id,
         request_id,
-        revision_named(request.revision)?,
+        request.revision,
         request.note,
         ThreadKind::Rework,
     )
@@ -746,7 +749,7 @@ pub(crate) async fn say(
         headers,
         operation_id,
         request_id,
-        revision_named(request.revision)?,
+        request.revision,
         request.text,
         ThreadKind::Say,
     )
@@ -758,7 +761,7 @@ async fn speak(
     headers: HeaderMap,
     operation_id: String,
     request_id: String,
-    revision: u32,
+    revision: Option<u32>,
     text: String,
     kind: ThreadKind,
 ) -> Result<Json<ApprovalRequest>, Refusal> {
@@ -767,6 +770,7 @@ async fn speak(
         .ok_or_else(ApiError::bad_request)?;
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
+    let revision = revision_named(revision)?;
     let now = unix_timestamp()?;
     let (store, key, id) = (registry.clone(), operation.to_string(), request_id.clone());
     let status = tokio::task::spawn_blocking(move || store.approval(&key, &id, now))
@@ -1816,13 +1820,46 @@ mod tests {
             assert!(record.target.starts_with(&request.id), "{}", record.target);
             assert!(!record.target.contains("docs") && !record.target.contains("split"));
         }
-        // Approving after the talk signs the request as it stands; a decided request is closed to both.
+        // A request sent back has nothing to sign until its Agent asks again; then the new revision is
+        // what is signed, and a decided request is closed to both.
+        let waiting = refused(
+            call(
+                &served,
+                &served.operator,
+                reqwest::Method::POST,
+                &format!("G/green-ink/{}/approve", request.id),
+                Some(serde_json::json!({})),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(
+            (waiting.waiting, waiting.awaiting),
+            (1, ai6::Awaiting::Agent)
+        );
+        let now = request.requested_at + 5.0;
+        served
+            .registry
+            .amend_approval(
+                "G",
+                &request.id,
+                &ai6::Amendment::Revise(ai6::Revising::new(
+                    RunId::try_new("run-g").unwrap(),
+                    "the release is green, in two",
+                    "origin:refs/heads/release",
+                    Vec::new(),
+                    now,
+                    now + 3600.0,
+                )),
+                now,
+            )
+            .unwrap();
         let approved = call(
             &served,
             &served.operator,
             reqwest::Method::POST,
             &format!("G/green-ink/{}/approve", request.id),
-            Some(serde_json::json!({})),
+            Some(serde_json::json!({ "revision": 2 })),
         )
         .await;
         assert_eq!(approved.status(), 200);
@@ -2280,6 +2317,26 @@ mod tests {
                 "{verb}: {said}"
             );
             assert!(said.contains("nothing was signed"), "{verb}: {said}");
+        }
+        // Whoever may not decide is told so, not what their client lacks.
+        for (verb, body) in [
+            ("approve", r#"{}"#),
+            ("reject", r#"{"reason":"no"}"#),
+            ("rework", r#"{"note":"change it"}"#),
+            ("say", r#"{"text":"why"}"#),
+        ] {
+            let refused = reqwest::Client::new()
+                .post(format!(
+                    "{}/v1/user/operations/G/green-ink/{}/{verb}",
+                    served.base, request.id
+                ))
+                .bearer_auth(&served.viewer)
+                .header("content-type", "application/json")
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(refused.status(), 403, "{verb}");
         }
         assert!(matches!(
             served.registry.approval("G", &request.id, 0.0).unwrap(),
