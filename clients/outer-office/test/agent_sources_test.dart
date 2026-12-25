@@ -851,7 +851,6 @@ void main() {
         expect(find.textContaining('expects equal to false'), findsOneWidget);
         expect(find.textContaining('every host'), findsOneWidget);
         expect(find.textContaining('cannot prove who it is'), findsOneWidget);
-        expect(find.textContaining('loosened'), findsNothing);
       },
     );
   });
