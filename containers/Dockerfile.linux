@@ -66,7 +66,7 @@ RUN set -eu; umask 0; \
 # deps' pub/ is the pub cache, its cdn/ is what tool/cdn_files.dart fill --deps reads, and its
 # crates/ is the vendor directory that `crates.py use "$AI6_SDK_DEPS"` points cargo at.
 ARG DEPS_GIT_URL=https://github.com/Boriken-Dev/ai6.git
-ARG DEPS_REF=4aa82f06e2df5ca1cba6f8fcd46c6ff7d043b8d3
+ARG DEPS_REF=a074d5fd685104d161a4da75000cb0dd76ff3bb3
 RUN set -eu; umask 0; \
     git init -q /tmp/deps; \
     git -C /tmp/deps fetch -q --depth 1 "$DEPS_GIT_URL" "$DEPS_REF" || { \
