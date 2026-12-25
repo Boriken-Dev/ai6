@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:ui' show Size;
 
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:material_ui/material_ui.dart' show Tab, TextField;
+import 'package:material_ui/material_ui.dart' show TextField;
 import 'package:outer_office/held/held_briefs_page.dart' show revealInvisible;
 import 'package:outer_office/main.dart';
 
@@ -133,7 +135,7 @@ Future<void> openHeldBriefs(WidgetTester tester, MissionBoard board) async {
   addTearDown(tester.view.resetDevicePixelRatio);
   await tester.pumpWidget(OuterOfficeApp(board: board, desktopWindows: false));
   await openPage(tester, 'Briefings');
-  await tester.tap(find.widgetWithText(Tab, 'Held briefs'));
+  await tester.tap(tabOf('Held briefs'));
   await tester.pumpAndSettle();
 }
 
@@ -222,7 +224,7 @@ void main() {
       OuterOfficeApp(board: board, desktopWindows: false),
     );
     await openPage(tester, 'Briefings');
-    await tester.tap(find.widgetWithText(Tab, 'Mission proposals'));
+    await tester.tap(tabOf('Mission proposals'));
     await tester.pumpAndSettle();
 
     expect(find.text('Vetting: not finished'), findsOneWidget);

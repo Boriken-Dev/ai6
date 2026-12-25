@@ -1,3 +1,4 @@
+import 'package:caney/shell.dart' show KeptAlive, ShellTab, TabStrip;
 import 'package:material_ui/material_ui.dart';
 
 import 'oo_route.dart';
@@ -135,13 +136,20 @@ class OoSortMenu extends StatelessWidget {
 
 /// A page made of [tabs], each an id, a label and its body, showing the tab whose id is
 /// [selected] (the first when it is `null` or not among them) and telling [onSelect] when
-/// the person picks another. One tab is shown without a tab bar; none says [empty].
+/// the person picks another. One tab is shown without a strip; none says [empty].
+///
+/// The strip is caney's [TabStrip] (sized by the person's density, never scrolling: what does
+/// not fit goes to a menu at its end, and Left, Right, Home and End move along it). With [keep]
+/// a tab's body is built when first shown and stays built while another is shown, as a live
+/// terminal needs; otherwise only the shown one is built.
 class OoTabs extends StatefulWidget {
   const OoTabs({
     required this.tabs,
     required this.empty,
     this.selected,
     this.onSelect,
+    this.keep = false,
+    this.label = 'Tabs',
     super.key,
   });
 
@@ -149,78 +157,72 @@ class OoTabs extends StatefulWidget {
   final String empty;
   final String? selected;
   final ValueChanged<String>? onSelect;
+  final bool keep;
+
+  /// What a screen reader calls the strip.
+  final String label;
 
   @override
   State<OoTabs> createState() => _OoTabsState();
 }
 
-class _OoTabsState extends State<OoTabs> with TickerProviderStateMixin {
-  TabController? _controller;
+class _OoTabsState extends State<OoTabs> {
+  /// What the person picked, while the page does not hold the choice itself.
+  String? _picked;
 
-  int get _index {
-    final index = widget.tabs.indexWhere((tab) => tab.$1 == widget.selected);
-    return index < 0 ? 0 : index;
+  String get _shown {
+    // A page that hears the pick holds the choice (its route does); null there is the first.
+    final wanted = widget.onSelect == null
+        ? widget.selected ?? _picked
+        : widget.selected;
+    return widget.tabs.any((tab) => tab.$1 == wanted)
+        ? wanted!
+        : widget.tabs.first.$1;
   }
 
-  void _sync() {
-    final controller = _controller;
-    if (controller == null || controller.length != widget.tabs.length) {
-      controller?.dispose();
-      _controller = widget.tabs.length < 2
-          ? null
-          : (TabController(
-              length: widget.tabs.length,
-              initialIndex: _index,
-              vsync: this,
-            )..addListener(_picked));
-    } else if (controller.index != _index && !controller.indexIsChanging) {
-      controller.index = _index;
-    }
-  }
-
-  void _picked() {
-    final controller = _controller!;
-    if (controller.indexIsChanging || controller.index == _index) return;
-    widget.onSelect?.call(widget.tabs[controller.index].$1);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(OoTabs oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _sync();
-  }
-
-  @override
-  void dispose() {
-    _controller?.dispose();
-    super.dispose();
+  void _pick(String id) {
+    if (id == _shown) return;
+    setState(() => _picked = id);
+    widget.onSelect?.call(id);
   }
 
   @override
   Widget build(BuildContext context) {
     final tabs = widget.tabs;
     if (tabs.isEmpty) return Center(child: Text(widget.empty));
-    final controller = _controller;
-    if (controller == null) return tabs.single.$3;
+    if (tabs.length < 2) return tabs.single.$3;
+    final shown = _shown;
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TabBar(
-          controller: controller,
-          isScrollable: true,
-          tabAlignment: TabAlignment.start,
-          tabs: [for (final (_, label, _) in tabs) Tab(text: label)],
+        TabStrip(
+          label: widget.label,
+          tabs: [
+            for (final (id, label, _) in tabs)
+              ShellTab(id: id, label: label, closable: false),
+          ],
+          selected: shown,
+          onSelect: _pick,
         ),
+        // The strip draws no line under itself.
+        const Divider(height: 1),
         Expanded(
-          child: TabBarView(
-            controller: controller,
-            children: [for (final (_, _, body) in tabs) body],
-          ),
+          child: widget.keep
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    for (final (id, _, body) in tabs)
+                      KeptAlive(
+                        key: ValueKey(id),
+                        shown: id == shown,
+                        child: body,
+                      ),
+                  ],
+                )
+              : KeyedSubtree(
+                  key: ValueKey(shown),
+                  child: tabs.firstWhere((tab) => tab.$1 == shown).$3,
+                ),
         ),
       ],
     );

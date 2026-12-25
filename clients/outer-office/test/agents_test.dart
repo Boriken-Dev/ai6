@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:ui' show Size;
 
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
-    show ActionChip, AlertDialog, DropdownButton, Tab, TextField;
+    show ActionChip, AlertDialog, DropdownButton, TextField;
 import 'package:outer_office/agents/agents_page.dart' show AgentSummary;
 import 'package:outer_office/main.dart';
 
@@ -235,7 +237,7 @@ Future<void> openAgents(WidgetTester tester, MissionBoard board) async {
   addTearDown(board.dispose);
   await tester.pumpWidget(OuterOfficeApp(board: board, desktopWindows: false));
   await openPage(tester, 'Agents');
-  await tester.tap(find.widgetWithText(Tab, 'Agents'));
+  await tester.tap(tabOf('Agents'));
   await tester.pumpAndSettle();
 }
 

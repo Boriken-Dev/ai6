@@ -1,4 +1,7 @@
 import 'package:flutter/services.dart';
+
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
@@ -44,10 +47,7 @@ Future<List<MethodCall>> _open(WidgetTester tester, String location) async {
   return reported;
 }
 
-String _shown(WidgetTester tester) {
-  final bar = tester.widget<TabBar>(find.byType(TabBar).first);
-  return (bar.tabs[bar.controller!.index] as Tab).text!;
-}
+String _shown(WidgetTester tester) => shownTab(tester);
 
 MissionRunSummary _run(
   int number, {
@@ -129,7 +129,7 @@ void main() {
       '/missions?operation_id=G&mission_id=mission-007',
     );
     expect(_shown(tester), 'Brief');
-    await tester.tap(find.widgetWithText(Tab, 'Runs'));
+    await tester.tap(tabOf('Runs'));
     await tester.pumpAndSettle();
     expect(locations(reported).last, (
       '/missions?operation_id=G&mission_id=mission-007&tab=runs',

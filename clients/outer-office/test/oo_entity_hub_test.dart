@@ -2,6 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/routes/oo_route.dart';
@@ -115,17 +118,16 @@ void main() {
         '/stations?station_id=station-control-01',
       );
       expect(find.text('Theater local'), findsWidgets);
-      await tester.tap(find.widgetWithText(Tab, 'Theaters'));
+      await tester.tap(tabOf('Theaters'));
       await tester.pumpAndSettle();
       expect(locations(reported).last, (
         '/stations?station_id=station-control-01&tab=theaters',
         false,
       ), reason: 'a pick of a tab pushes');
       await browserBackTo(tester, '/stations?station_id=station-control-01');
-      expect(find.widgetWithText(Tab, 'Overview'), findsOneWidget);
       expect(
-        tester.widget<TabBar>(find.byType(TabBar)).controller!.index,
-        0,
+        shownTab(tester),
+        'Overview',
         reason: 'Back lands on the first tab again',
       );
     },

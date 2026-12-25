@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:ui' show Size;
 
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -12,7 +14,6 @@ import 'package:material_ui/material_ui.dart'
         MaterialApp,
         Scaffold,
         SizedBox,
-        Tab,
         TextField,
         ValueKey;
 import 'package:outer_office/green_ink/green_ink_page.dart';
@@ -306,7 +307,7 @@ void main() {
     final board = await signedIn(gateway);
     addTearDown(board.dispose);
     await openAdministration(tester, board);
-    await tester.tap(find.widgetWithText(Tab, 'Inbox'));
+    await tester.tap(tabOf('Inbox'));
     await tester.pumpAndSettle();
 
     expect(find.text('push · origin:refs/heads/main'), findsOneWidget);
@@ -420,7 +421,7 @@ void main() {
     final board = await signedIn(gateway);
     addTearDown(board.dispose);
     await openAdministration(tester, board);
-    await tester.tap(find.widgetWithText(Tab, 'Expired'));
+    await tester.tap(tabOf('Expired'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Re-arm…'));
     await tester.pumpAndSettle();
@@ -439,7 +440,7 @@ void main() {
     final board = await signedIn(gateway);
     addTearDown(board.dispose);
     await openAdministration(tester, board);
-    await tester.tap(find.widgetWithText(Tab, 'Expired'));
+    await tester.tap(tabOf('Expired'));
     await tester.pumpAndSettle();
     expect(find.byType(ExpiredGreenInkPage), findsOneWidget);
   }
@@ -494,7 +495,7 @@ void main() {
     final board = await signedIn(gateway);
     addTearDown(board.dispose);
     await openAdministration(tester, board);
-    await tester.tap(find.widgetWithText(Tab, 'Expired'));
+    await tester.tap(tabOf('Expired'));
     await tester.pumpAndSettle();
 
     expect(find.byType(ExpiredGreenInkPage), findsOneWidget);
@@ -541,7 +542,7 @@ void main() {
     final board = await signedIn(gateway);
     addTearDown(board.dispose);
     await openAdministration(tester, board);
-    await tester.tap(find.widgetWithText(Tab, 'Expired'));
+    await tester.tap(tabOf('Expired'));
     await tester.pumpAndSettle();
 
     expect(find.textContaining('A rejection stands'), findsOneWidget);
@@ -569,7 +570,7 @@ void main() {
     final board = await signedIn(gateway, operations: const ['G', 'L']);
     addTearDown(board.dispose);
     await openAdministration(tester, board);
-    await tester.tap(find.widgetWithText(Tab, 'Inbox'));
+    await tester.tap(tabOf('Inbox'));
     await tester.pumpAndSettle();
 
     expect(find.text('All Operations'), findsOneWidget);
@@ -596,7 +597,7 @@ void main() {
     final board = await signedIn(gateway);
     addTearDown(board.dispose);
     await openAdministration(tester, board);
-    await tester.tap(find.widgetWithText(Tab, 'Inbox'));
+    await tester.tap(tabOf('Inbox'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Add filter'));

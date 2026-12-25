@@ -3,11 +3,13 @@ import 'attention_fake.dart';
 import 'dart:convert';
 import 'dart:ui' show Size;
 
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
-    show FilledButton, Key, Tab, SwitchListTile, TextField;
+    show FilledButton, Key, SwitchListTile, TextField;
 import 'package:outer_office/main.dart';
 
 import 'shell_navigation.dart';
@@ -245,7 +247,7 @@ void main() {
       OuterOfficeApp(board: board, desktopWindows: false),
     );
     await openPage(tester, 'Agents');
-    await tester.tap(find.widgetWithText(Tab, 'Roles'));
+    await tester.tap(tabOf('Roles'));
     await tester.pumpAndSettle();
 
     expect(find.text('case-officer'), findsOneWidget);
@@ -377,7 +379,7 @@ void main() {
     board.stationBoard = _alphaOnly;
     await openPage(tester, 'Stations');
     await openStationHub(tester, 'station-alpha');
-    await tester.tap(find.widgetWithText(Tab, 'Runtime settings'));
+    await tester.tap(tabOf('Runtime settings'));
     await tester.pumpAndSettle();
     expect(find.text('Maximum concurrent Missions'), findsOneWidget);
     expect(find.textContaining('Current Station value.'), findsOneWidget);
@@ -465,7 +467,7 @@ void main() {
     board.stationBoard = _alphaOnly;
     await openPage(tester, 'Stations');
     await openStationHub(tester, 'station-alpha');
-    await tester.tap(find.widgetWithText(Tab, 'Runtime settings'));
+    await tester.tap(tabOf('Runtime settings'));
     await tester.pumpAndSettle();
 
     for (final (key, value, message) in [
@@ -1139,8 +1141,8 @@ void main() {
       findsOneWidget,
     );
     await openStationHub(tester, 'station-alpha');
-    await tester.ensureVisible(find.widgetWithText(Tab, 'Runs and placement'));
-    await tester.tap(find.widgetWithText(Tab, 'Runs and placement'));
+    await tester.ensureVisible(tabOf('Runs and placement'));
+    await tester.tap(tabOf('Runs and placement'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Preview placement'));
     await tester.pumpAndSettle();

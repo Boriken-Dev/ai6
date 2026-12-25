@@ -1,3 +1,5 @@
+import '../routes/oo_filters.dart' show OoTabs;
+
 import 'dart:async';
 import 'dart:convert';
 
@@ -344,20 +346,15 @@ class ConversationLogPage extends StatelessWidget {
   final String conversation;
 
   @override
-  Widget build(BuildContext context) => DefaultTabController(
-    length: 2,
-    child: Scaffold(
-      appBar: AppBar(
-        title: const Text('Conversation log'),
-        bottom: const TabBar(
-          tabs: [
-            Tab(text: 'Log'),
-            Tab(text: 'Context'),
-          ],
-        ),
-      ),
-      body: TabBarView(
-        children: [
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Conversation log')),
+    body: OoTabs(
+      label: 'Conversation log',
+      empty: 'Nothing to show.',
+      tabs: [
+        (
+          'log',
+          'Log',
           _Loaded<Map<String, Object?>>(
             load: () => reads.conversationLog(conversation),
             builder: (context, log) {
@@ -373,6 +370,10 @@ class ConversationLogPage extends StatelessWidget {
               );
             },
           ),
+        ),
+        (
+          'context',
+          'Context',
           _Loaded<Map<String, Object?>>(
             load: () => reads.conversationContext(conversation),
             builder: (context, loaded) {
@@ -397,8 +398,8 @@ class ConversationLogPage extends StatelessWidget {
               );
             },
           ),
-        ],
-      ),
+        ),
+      ],
     ),
   );
 }

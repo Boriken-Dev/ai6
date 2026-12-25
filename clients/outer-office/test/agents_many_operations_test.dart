@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:ui' show Size;
 
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:material_ui/material_ui.dart' show Card, Tab;
+import 'package:material_ui/material_ui.dart' show Card;
 import 'package:outer_office/main.dart';
 
 import 'shell_navigation.dart';
@@ -75,7 +77,7 @@ Future<void> _open(WidgetTester tester, MissionBoard board, Size size) async {
   addTearDown(board.dispose);
   await tester.pumpWidget(OuterOfficeApp(board: board, desktopWindows: false));
   await openPage(tester, 'Agents');
-  await tester.tap(find.widgetWithText(Tab, 'Agents'));
+  await tester.tap(tabOf('Agents'));
   await tester.pumpAndSettle();
 }
 

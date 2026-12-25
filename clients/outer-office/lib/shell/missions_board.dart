@@ -1,3 +1,4 @@
+import '../routes/oo_filters.dart' show OoTabs;
 import '../widgets/oo_menu_name.dart';
 import 'operation_names.dart';
 
@@ -949,46 +950,41 @@ class _RunDetailContent extends StatelessWidget {
                 ),
               ),
             Expanded(
-              child: DefaultTabController(
-                length: 2,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const TabBar(
-                      tabs: [
-                        Tab(text: 'Terminal'),
-                        Tab(text: 'Context'),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: TabBarView(
-                        children: [
-                          board.demo
-                              ? const _RunPreviewPanel(
-                                  message: 'Demo Runs are sample data. No terminal connection is available.',
-                                )
-                              : board.accessToken == null
-                              ? const _RunPreviewPanel(
-                                  message: 'Sign in to Universal Exports to attach to this Run.',
-                                )
-                              : _LiveRunTerminal(run: current, board: board),
-                          board.demo || board.accessToken == null
-                              ? const _RunPreviewPanel(
-                                  message:
-                                      "A Run's context is read from Universal Exports "
-                                      'once you are signed in.',
-                                )
-                              : RunContextPanel(
-                                  reads: board,
-                                  operation: current.operationId,
-                                  run: current.runId,
-                                ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+              // A live terminal stays connected while the Context tab is shown (`keep`).
+              child: OoTabs(
+                label: 'Run',
+                keep: true,
+                empty: 'Nothing to show.',
+                tabs: [
+                  (
+                    'terminal',
+                    'Terminal',
+                    board.demo
+                        ? const _RunPreviewPanel(
+                            message: 'Demo Runs are sample data. No terminal connection is available.',
+                          )
+                        : board.accessToken == null
+                        ? const _RunPreviewPanel(
+                            message: 'Sign in to Universal Exports to attach to this Run.',
+                          )
+                        : _LiveRunTerminal(run: current, board: board),
+                  ),
+                  (
+                    'context',
+                    'Context',
+                    board.demo || board.accessToken == null
+                        ? const _RunPreviewPanel(
+                            message:
+                                "A Run's context is read from Universal Exports "
+                                'once you are signed in.',
+                          )
+                        : RunContextPanel(
+                            reads: board,
+                            operation: current.operationId,
+                            run: current.runId,
+                          ),
+                  ),
+                ],
               ),
             ),
           ],

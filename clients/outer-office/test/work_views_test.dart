@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
+
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -416,7 +419,7 @@ void main() {
         findsNWidgets(2),
       );
       expect(find.text('State from · Run 2 · preview-run-007'), findsOneWidget);
-      expect(find.widgetWithText(Tab, 'Brief'), findsOneWidget);
+      expect(tabOf('Brief'), findsOneWidget);
       expect(find.text('Open Run preview-run-007'), findsOneWidget);
       expect(find.text('Open Run preview-run-008'), findsOneWidget);
       expect(

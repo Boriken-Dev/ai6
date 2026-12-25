@@ -1,6 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
+
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -52,10 +55,7 @@ MissionBoard _demo() => MissionBoard(
 );
 
 /// The label of the tab the hub shows.
-String _shown(WidgetTester tester) {
-  final bar = tester.widget<TabBar>(find.byType(TabBar).first);
-  return (bar.tabs[bar.controller!.index] as Tab).text!;
-}
+String _shown(WidgetTester tester) => shownTab(tester);
 
 http.Response _json(Object body) => http.Response(
   jsonEncode(body),

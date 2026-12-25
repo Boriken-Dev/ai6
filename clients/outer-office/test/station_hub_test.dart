@@ -1,6 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
+
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -60,11 +63,7 @@ Future<List<MethodCall>> _open(
 }
 
 /// The label of the tab the hub shows.
-String _shown(WidgetTester tester) {
-  final bar = tester.widget<TabBar>(find.byType(TabBar));
-  final tab = bar.tabs[bar.controller!.index] as Tab;
-  return tab.text!;
-}
+String _shown(WidgetTester tester) => shownTab(tester);
 
 StationSummary _station(Map<String, dynamic> config, {bool healthy = true}) =>
     StationSummary.fromJson({
@@ -127,14 +126,14 @@ void main() {
   ) async {
     final reported = await _open(tester, '/stations?station_id=$_hq');
     expect(_shown(tester), 'Overview');
-    await tester.tap(find.widgetWithText(Tab, 'Charge'));
+    await tester.tap(tabOf('Charge'));
     await tester.pumpAndSettle();
     expect(locations(reported).last, (
       '/stations?station_id=$_hq&tab=charge',
       false,
     ));
-    await tester.ensureVisible(find.widgetWithText(Tab, 'Audit'));
-    await tester.tap(find.widgetWithText(Tab, 'Audit'));
+    await tester.ensureVisible(tabOf('Audit'));
+    await tester.tap(tabOf('Audit'));
     await tester.pumpAndSettle();
     expect(locations(reported).last, (
       '/stations?station_id=$_hq&tab=audit',

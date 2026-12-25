@@ -2,9 +2,12 @@ import 'dart:ui' show SemanticsAction, Size;
 
 import 'package:caney/shell.dart' show CommandPalette, SectionRail;
 import 'package:flutter/semantics.dart' show SemanticsNode;
+
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart'
-    show Drawer, ListTile, Tab, ValueKey;
+    show Drawer, ListTile, ValueKey;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/widgets/oo_data_table.dart';
 import 'package:outer_office/shell/missions_board.dart';
@@ -296,7 +299,7 @@ void main() {
     await demoAt(tester, const Size(1400, 1550));
     await openPage(tester, 'Stations');
     await openStationHub(tester, 'station-control-01');
-    await tester.tap(find.widgetWithText(Tab, 'Theaters'));
+    await tester.tap(tabOf('Theaters'));
     await tester.pumpAndSettle();
     // The Theaters tab lists them as rows; the Station's card beside it has them as chips.
     expect(

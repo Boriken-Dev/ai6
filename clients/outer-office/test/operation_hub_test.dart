@@ -1,6 +1,9 @@
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
+
+import 'tab_finders.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -56,10 +59,7 @@ MissionBoard _demo() => MissionBoard(
 );
 
 /// The label of the tab the hub shows.
-String _shown(WidgetTester tester) {
-  final bar = tester.widget<TabBar>(find.byType(TabBar).first);
-  return (bar.tabs[bar.controller!.index] as Tab).text!;
-}
+String _shown(WidgetTester tester) => shownTab(tester);
 
 /// A signed-in board of a person who reads the roster and has [actions] in Operation C, a
 /// child of P; the gateway answers the effective policy of C.
@@ -184,7 +184,7 @@ void main() {
     tester,
   ) async {
     final reported = await _open(tester, _demo(), '/operations?operation_id=G');
-    await tester.tap(find.widgetWithText(Tab, 'Missions'));
+    await tester.tap(tabOf('Missions'));
     await tester.pumpAndSettle();
     expect(locations(reported).last, (
       '/operations?operation_id=G&tab=missions',
