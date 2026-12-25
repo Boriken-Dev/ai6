@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:coqui_acp/coqui_acp.dart' show AcpPermissionOption;
+import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart'
+    show PermissionCard, PermissionLayout, PermissionWords;
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_freshness.dart';
@@ -635,7 +638,6 @@ class PermissionRequestCard extends StatefulWidget {
 
 class _PermissionRequestCardState extends State<PermissionRequestCard> {
   Timer? _tick;
-  bool _answered = false;
 
   Map<String, Object?> get _data => widget.entry.data ?? const {};
   String get _status => _data['status'] as String? ?? 'pending';
@@ -695,6 +697,63 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
     final allow = data['allow_label'] as String? ?? 'Allow once';
     final refuse = data['refuse_label'] as String? ?? 'Refuse';
     final note = (data['note'] as String?) ?? (data['reason'] as String?);
+    if (status == 'pending') {
+      // The package's card with allow once first; what it sends is what the buttons sent: the
+      // request's ID and whether to allow. It switches its own answers off once one is pressed,
+      // which the old buttons did by hand.
+      return KeyedSubtree(
+        key: ValueKey('permission-$id'),
+        child: PermissionCard(
+          layout: PermissionLayout.onceFirst,
+          request: id,
+          agent: 'Your agent',
+          title: title,
+          detail: input.isEmpty ? null : input,
+          host: 'Outer Office',
+          words: PermissionWords(
+            needsInput: 'Your agent asks to use a tool',
+            question: (agent, title) => title,
+            allowOnce: allow,
+            deny: refuse,
+          ),
+          denyLabel: refuse,
+          notes: [
+            if (kind != null)
+              Chip(label: Text(kind), visualDensity: VisualDensity.compact),
+            if (data['note'] case final String pendingNote)
+              Text(pendingNote, style: theme.textTheme.bodySmall),
+            if (left != null)
+              Semantics(
+                container: true,
+                label: 'Time left to answer: ${timeLeftLabel(left)}',
+                child: ExcludeSemantics(
+                  child: Text(
+                    left.isNegative || left == Duration.zero
+                        ? 'Time is up; it is refused when the gateway hears so.'
+                        : 'Time left: ${timeLeftLabel(left)}. It is refused when this runs out.',
+                    key: const ValueKey('permission-time-left'),
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              ),
+          ],
+          options: [
+            AcpPermissionOption(
+              optionId: 'allow',
+              name: allow,
+              kind: 'allow_once',
+            ),
+            AcpPermissionOption(
+              optionId: 'refuse',
+              name: refuse,
+              kind: 'reject_once',
+            ),
+          ],
+          onChoose: (option) =>
+              widget.onAnswer(id, allow: option.kind == 'allow_once'),
+        ),
+      );
+    }
     return Card(
       key: ValueKey('permission-$id'),
       margin: EdgeInsets.zero,
@@ -725,53 +784,11 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
                 maxLines: 8,
                 style: const TextStyle(fontFamily: 'monospace'),
               ),
-            if (status == 'pending') ...[
-              if (data['note'] case final String pendingNote)
-                Text(pendingNote, style: theme.textTheme.bodySmall),
-              if (left != null)
-                Semantics(
-                  container: true,
-                  label: 'Time left to answer: ${timeLeftLabel(left)}',
-                  child: ExcludeSemantics(
-                    child: Text(
-                      left.isNegative || left == Duration.zero
-                          ? 'Time is up; it is refused when the gateway hears so.'
-                          : 'Time left: ${timeLeftLabel(left)}. It is refused when this runs out.',
-                      key: const ValueKey('permission-time-left'),
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                spacing: 8,
-                children: [
-                  TextButton(
-                    onPressed: _answered
-                        ? null
-                        : () {
-                            setState(() => _answered = true);
-                            widget.onAnswer(id, allow: false);
-                          },
-                    child: Text(refuse),
-                  ),
-                  FilledButton(
-                    onPressed: _answered
-                        ? null
-                        : () {
-                            setState(() => _answered = true);
-                            widget.onAnswer(id, allow: true);
-                          },
-                    child: Text(allow),
-                  ),
-                ],
-              ),
-            ] else
-              Text(
-                '${_statusWord(status)}${note == null ? '' : ': $note'}',
-                key: const ValueKey('permission-status'),
-                style: theme.textTheme.bodySmall,
-              ),
+            Text(
+              '${_statusWord(status)}${note == null ? '' : ': $note'}',
+              key: const ValueKey('permission-status'),
+              style: theme.textTheme.bodySmall,
+            ),
           ],
         ),
       ),
