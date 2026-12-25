@@ -1,0 +1,15 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - example/build/**
+    # An app of its own, with packages this one has not: test/create_app_test.dart analyzes the app made of it.
+    - tool/new_app/**
+
+linter:
+  rules:
+    - prefer_single_quotes
+    - unawaited_futures
+    - directives_ordering
+    - always_declare_return_types

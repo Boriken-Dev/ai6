@@ -1,0 +1,311 @@
+import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../look.dart';
+import 'tool_button.dart';
+
+/// Rows that belong together, in a card with a line between two, under a title.
+class SettingsGroup extends StatelessWidget {
+  const SettingsGroup({
+    super.key,
+    this.title,
+    this.description,
+    this.trailing,
+    required this.children,
+  });
+
+  final String? title;
+  final String? description;
+
+  /// At the end of the title's line.
+  final Widget? trailing;
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final look = LookTokens.of(context);
+    final text = Theme.of(context).textTheme;
+    final corner = BorderRadius.circular(look.radius);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (title != null || description != null || trailing != null)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (title case final title?)
+                        Semantics(
+                          header: true,
+                          child: Text(
+                            title,
+                            style: text.titleSmall?.copyWith(color: look.text),
+                          ),
+                        ),
+                      if (description case final description?)
+                        Text(
+                          description,
+                          style: text.bodySmall?.copyWith(color: look.muted),
+                        ),
+                    ],
+                  ),
+                ),
+                ?trailing,
+              ],
+            ),
+          ),
+        DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: Border.all(color: look.border),
+            borderRadius: corner,
+          ),
+          child: Material(
+            color: look.surface,
+            borderRadius: corner,
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final (index, child) in children.indexed) ...[
+                  if (index > 0)
+                    Divider(height: 1, thickness: 1, color: look.border),
+                  child,
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One setting: a title and what it does at the start, its control at the end, or under them where the row is narrow.
+class SettingsRow extends StatelessWidget {
+  const SettingsRow({
+    super.key,
+    required this.title,
+    this.description,
+    this.content,
+    this.leading,
+    this.note,
+    this.control,
+    this.below,
+    this.indented = false,
+    this.enabled = true,
+    this.controlEnabled = true,
+    this.controlSaysTitle = false,
+  }) : _onTap = null,
+       _merged = false;
+
+  const SettingsRow._switch({
+    required this.title,
+    this.description,
+    this.leading,
+    this.note,
+    this.control,
+    this.indented = false,
+    this.enabled = true,
+    this._onTap,
+  }) : content = null,
+       below = null,
+       controlEnabled = true,
+       controlSaysTitle = false,
+       _merged = true;
+
+  final String title;
+  final String? description;
+
+  /// Drawn in place of [description]: prose with a link in it.
+  final Widget? content;
+
+  final Widget? leading;
+
+  /// Beside the title: that the value is kept on this computer only, or who fixed it.
+  final Widget? note;
+
+  /// It gets at most 6 tenths of the row, so a `SegmentedChoice` is a menu where it is too wide for that.
+  final Widget? control;
+
+  /// In the whole width under the title and the control.
+  final Widget? below;
+
+  /// A setting of the one above it.
+  final bool indented;
+
+  /// False: all of it is faint, and nothing in it can be used.
+  final bool enabled;
+
+  /// False: the control alone is, as for a value that is fixed elsewhere.
+  final bool controlEnabled;
+
+  /// The control says the title to a screen reader itself, as a `SegmentedChoice` with this title as its label does.
+  final bool controlSaysTitle;
+
+  final VoidCallback? _onTap;
+  final bool _merged;
+
+  static Widget _off(Widget child, double opacity) => Opacity(
+    opacity: opacity,
+    child: IgnorePointer(child: ExcludeFocus(child: child)),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final look = LookTokens.of(context);
+    final text = Theme.of(context).textTheme;
+    final compact = compactnessOf(context);
+    Widget held(Widget child) =>
+        controlEnabled || !enabled ? child : _off(child, 0.55);
+    final said =
+        content ??
+        switch (description) {
+          final words? => Text(
+            words,
+            style: text.bodySmall?.copyWith(color: look.muted),
+          ),
+          null => null,
+        };
+    Widget words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 2,
+          children: [
+            Text(
+              title,
+              style: (compact > 0.5 ? text.bodyMedium : text.bodyLarge)
+                  ?.copyWith(color: look.text),
+            ),
+            if (note case final note?)
+              DefaultTextStyle.merge(
+                style: text.bodySmall?.copyWith(color: look.muted),
+                child: note,
+              ),
+          ],
+        ),
+        if (said != null)
+          Padding(padding: const EdgeInsets.only(top: 2), child: said),
+      ],
+    );
+    if (controlSaysTitle) words = ExcludeSemantics(child: words);
+    if (leading case final leading?) {
+      words = Row(
+        children: [
+          leading,
+          const SizedBox(width: 12),
+          Expanded(child: words),
+        ],
+      );
+    }
+    Widget row = Padding(
+      padding: EdgeInsetsDirectional.fromSTEB(
+        indented ? 40 : 16,
+        12 - 3 * compact,
+        16,
+        12 - 3 * compact,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (control case final control?)
+            LayoutBuilder(
+              builder: (context, room) {
+                final narrow =
+                    !_merged &&
+                    room.maxWidth <
+                        MediaQuery.textScalerOf(context).scale(1) * 380;
+                // One shape for both, so that a field in the control keeps its state as the row gets narrow.
+                return Flex(
+                  direction: narrow ? Axis.vertical : Axis.horizontal,
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: narrow
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      flex: narrow ? 0 : 1,
+                      fit: narrow ? FlexFit.loose : FlexFit.tight,
+                      child: words,
+                    ),
+                    SizedBox(width: narrow ? 0 : 16, height: narrow ? 8 : 0),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: narrow
+                            ? room.maxWidth
+                            : math.max(0, room.maxWidth * 0.6),
+                      ),
+                      child: held(control),
+                    ),
+                  ],
+                );
+              },
+            )
+          else
+            words,
+          if (below case final below?)
+            Padding(padding: const EdgeInsets.only(top: 8), child: held(below)),
+        ],
+      ),
+    );
+    if (_merged) row = MergeSemantics(child: row);
+    if (_onTap case final onTap?) {
+      row = InkWell(onTap: onTap, canRequestFocus: false, child: row);
+    }
+    return enabled ? row : _off(row, 0.45);
+  }
+}
+
+/// A [SettingsRow] that is on or off: a press anywhere on it changes it, and a screen reader hears one switch.
+class SettingsSwitch extends StatelessWidget {
+  const SettingsSwitch({
+    super.key,
+    required this.title,
+    this.description,
+    this.leading,
+    this.note,
+    required this.value,
+    required this.onChanged,
+    this.indented = false,
+  });
+
+  final String title;
+  final String? description;
+  final Widget? leading, note;
+  final bool value;
+
+  /// Null: the row is faint and cannot be changed.
+  final ValueChanged<bool>? onChanged;
+
+  final bool indented;
+
+  @override
+  Widget build(BuildContext context) => SettingsRow._switch(
+    title: title,
+    description: description,
+    leading: leading,
+    note: note,
+    indented: indented,
+    enabled: onChanged != null,
+    onTap: onChanged == null ? null : () => onChanged!(!value),
+    // The whole row takes the press, so the switch needs no room around it for a finger.
+    control: Switch(
+      value: value,
+      onChanged: onChanged,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+  );
+}
