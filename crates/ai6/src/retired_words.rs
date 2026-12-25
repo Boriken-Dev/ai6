@@ -26,9 +26,10 @@ pub(crate) fn found_in(text: &str) -> Option<String> {
 #[test]
 fn text_without_the_words_passes_and_text_with_one_is_named() {
     assert_eq!(found_in("the value differs from its default"), None);
+    let [verb, _, comparative, _] = stems();
     assert_eq!(
-        found_in("a Reported WEAKENING"),
-        Some(["we", "ak"].concat())
+        found_in(&format!("a Reported {}ening", verb.to_uppercase())),
+        Some(verb)
     );
-    assert_eq!(found_in("looser"), Some(["loo", "ser"].concat()));
+    assert_eq!(found_in(&comparative), Some(comparative));
 }

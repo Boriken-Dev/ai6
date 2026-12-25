@@ -23,8 +23,8 @@ search() {
             ':!CHANGELOG.md' ':!tools/public-api' ':!tools/retired_words*' || true
     else
         grep -r -n -I --exclude-dir=.git --exclude-dir=target --exclude-dir=public-api \
-            --exclude=CHANGELOG.md --exclude='retired_words*' "$@" "$root" \
-            | sed "s|^$root/||" || true
+            --exclude=CHANGELOG.md "$@" "$root" \
+            | sed "s|^$root/||" | grep -v '^tools/retired_words' || true
     fi
 }
 
