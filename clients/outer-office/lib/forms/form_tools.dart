@@ -5,16 +5,22 @@ library;
 import 'package:guatiao/guatiao.dart' as guatiao;
 import 'package:guatiao_flutter/guatiao_flutter.dart';
 
-/// The words of the app's forms: the unit of a number the gateway's schema gives by its `format`.
+import 'refusal_words.dart';
+
+/// The words of the app's forms: the unit of a number the gateway's schema gives by its `format`,
+/// and a refusal worded from the keyword that refused and its limit ([refusalWords]).
 class OoFormWords extends FormWords {
   const OoFormWords();
 
   @override
-  FieldText? textOf(String path, FieldSchema field) => switch (field.format) {
-    'seconds' => const FieldText(unit: 'seconds'),
-    'bytes' => const FieldText(unit: 'bytes'),
-    _ => null,
-  };
+  FieldText? textOf(String path, FieldSchema field) {
+    final unit = unitOfFormat(field.format);
+    return unit == null ? null : FieldText(unit: unit);
+  }
+
+  @override
+  String invalid(FieldSchema field, FormRefusal refusal) =>
+      refusalWords(field, refusal);
 }
 
 /// A [FormModel] that can be narrowed: to the settings whose name or help holds a text, to those
