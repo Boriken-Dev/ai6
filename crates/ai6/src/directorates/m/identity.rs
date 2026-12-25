@@ -52,6 +52,10 @@ pub struct SignInFactor {
     /// The person the step named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     person: Option<String>,
+    /// The credential the step used, when the method has more than one to tell apart: a
+    /// passkey's ID. Absent for a step recorded before this was kept, and for a method with one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential: Option<String>,
 }
 
 impl SignInFactor {
@@ -75,7 +79,36 @@ impl SignInFactor {
             method,
             provider,
             person,
+            credential: None,
         })
+    }
+
+    /// The same step, naming the credential it used.
+    pub fn with_credential(
+        mut self,
+        credential: impl Into<String>,
+    ) -> Result<Self, InvalidIdentity> {
+        let credential = credential.into();
+        if credential.is_empty()
+            || credential.len() > MAX_ID_BYTES
+            || credential.chars().any(char::is_control)
+        {
+            return Err(InvalidIdentity);
+        }
+        self.credential = Some(credential);
+        Ok(self)
+    }
+
+    /// The same step, naming no credential.
+    #[cfg(any(feature = "sqlite", feature = "postgres"))]
+    pub(crate) fn without_credential(mut self) -> Self {
+        self.credential = None;
+        self
+    }
+
+    /// The credential the step used, when it is known.
+    pub fn credential(&self) -> Option<&str> {
+        self.credential.as_deref()
     }
 
     /// The method word the step was presented as.

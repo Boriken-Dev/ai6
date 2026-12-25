@@ -3,7 +3,8 @@
 use std::io;
 
 use super::moves_tests::{
-    columns, has_table, insert, int, make_earlier, make_version_4, raw, statements_of, text,
+    columns, has_table, insert, int, make_earlier, make_version_4, make_version_5, raw,
+    statements_of, text,
 };
 use super::tests::on_each_database;
 use super::{SqlOptions, SqlRegistry};
@@ -158,6 +159,64 @@ fn a_token_is_accepted_after_the_move_as_it_was_before_and_after_the_way_back() 
         let again = SqlRegistry::open(location).unwrap();
         assert_accepted_as_before(&again, &tokens, now);
     });
+}
+
+/// The build before refuses a step that names a passkey, and answers an error for the whole token.
+#[test]
+fn the_way_back_leaves_no_token_that_names_a_passkey() {
+    on_each_database(|location| no_passkey_is_named_after_the_way_back(location, make_version_4));
+    on_each_database(|location| no_passkey_is_named_after_the_way_back(location, make_version_5));
+}
+
+fn no_passkey_is_named_after_the_way_back(location: &str, make: fn(&str)) {
+    make(location);
+    let registry = SqlRegistry::open(location).unwrap();
+    let now = unix_time().unwrap();
+    let passkey = SignInFactor::try_new("passkey", None, Some("ada".into())).unwrap();
+    let named = passkey.clone().with_credential("the-key").unwrap();
+    let password = SignInFactor::try_new("password", None, Some("ada".into())).unwrap();
+    let token = |number: usize, steps: Vec<SignInFactor>| {
+        AccessTokenRecord::try_builder(
+            format!("00000000-0000-4000-8000-0000000000{number:02}"),
+            format!("{number:064x}"),
+            "ada",
+            now,
+            now + 3600.0,
+            None,
+        )
+        .unwrap()
+        .factors(steps)
+        .build()
+    };
+    let made = [
+        token(1, vec![password.clone(), named.clone()]),
+        token(2, vec![password.clone()]),
+        token(3, Vec::new()),
+    ];
+    for token in &made {
+        registry.store_access_token(token).unwrap();
+    }
+    drop(registry);
+    SqlOptions::default().move_back(location).unwrap();
+    if has_table(&raw(location), "ai6_access_tokens") {
+        let held = text(
+            location,
+            &format!(
+                "SELECT record FROM ai6_access_tokens WHERE token_id = '{}'",
+                made[0].token_id()
+            ),
+        );
+        assert!(!held.contains("credential"), "{held}");
+    }
+    // The rows as they are, whichever table holds them: the passkey is named nowhere.
+    let registry = SqlRegistry::open(location).unwrap();
+    let steps = |token: &AccessTokenRecord| {
+        let found = registry.find_access_token(token.digest()).unwrap();
+        found.expect("still signed in").factors().to_vec()
+    };
+    assert_eq!(steps(&made[0]), [password.clone(), passkey]);
+    assert_eq!(steps(&made[1]), [password]);
+    assert_eq!(steps(&made[2]), []);
 }
 
 #[test]

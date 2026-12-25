@@ -164,6 +164,10 @@ pub struct PasskeyView {
     pub disabled: bool,
     /// Whether the platform syncs it between devices, when known.
     pub synced: Option<bool>,
+    /// Whether this sign-in was opened with it, or with a passkey nothing names, which may be this
+    /// one: removing it ends this sign-in too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub opened_this_sign_in: bool,
 }
 
 /// What `GET /v1/user/passkeys` says of the signed-in person.
@@ -175,4 +179,20 @@ pub struct PasskeyList {
     pub passkeys: Vec<PasskeyView>,
     /// Whether the sign-in policy lets this sign-in register one.
     pub may_register: bool,
+    /// What removing a passkey ended; present only in the answer to a removal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<PasskeyEnded>,
+}
+
+/// The sign-ins a removed passkey ended, on every gateway, as `DELETE /v1/user/passkeys/{id}`
+/// says. API keys and sign-ins that used no passkey stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PasskeyEnded {
+    /// Sign-ins that the passkey opened.
+    pub opened: usize,
+    /// Sign-ins that used a passkey of which nothing says which (made before it was kept), ended
+    /// because they may be this one.
+    pub unknown: usize,
+    /// Whether the sign-in that asked was among them: it is over now.
+    pub this_sign_in: bool,
 }

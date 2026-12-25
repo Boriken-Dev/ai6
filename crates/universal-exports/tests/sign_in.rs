@@ -44,6 +44,15 @@ struct Counts {
     /// Passkey answers the gateway took to the passkey provider: counted by the test as it
     /// posts one the gateway did not refuse before asking.
     passkeys: AtomicUsize,
+    /// What the directory waits for, once, before it says who a person's ID is: the test is told
+    /// that it was asked, and lets it go on.
+    held: Mutex<Option<Held>>,
+}
+
+/// The two ends of [`Counts::held`] that the directory has.
+struct Held {
+    asked: std::sync::mpsc::Sender<()>,
+    go_on: std::sync::mpsc::Receiver<()>,
 }
 
 /// The second-factor stand-in of the shared vectors: `123456` for the person already named, and
@@ -123,6 +132,12 @@ struct People(Arc<Counts>);
 
 impl Directory for People {
     fn lookup(&self, lookup: Lookup) -> Result<Option<Person>, ProviderError> {
+        if lookup.by == "id"
+            && let Some(held) = self.0.held.lock().unwrap().take()
+        {
+            held.asked.send(()).unwrap();
+            held.go_on.recv_timeout(Duration::from_secs(60)).unwrap();
+        }
         let name = match lookup.by.as_str() {
             "proxy" => {
                 self.0.proxied.fetch_add(1, Ordering::SeqCst);
@@ -2607,6 +2622,17 @@ async fn serve_passkeys_under(
 ) -> Served {
     let dir = tempfile::tempdir().unwrap();
     let registry = FileRegistry::open(dir.path());
+    serve_passkeys_on(registry, dir, policy, with_ldap, login).await
+}
+
+/// [`serve_passkeys_under`] over `registry`, which another gateway may share.
+async fn serve_passkeys_on(
+    registry: FileRegistry,
+    dir: tempfile::TempDir,
+    policy: Option<Value>,
+    with_ldap: bool,
+    login: LoginLimits,
+) -> Served {
     let shared: Arc<dyn ai6::RegistryBackend> = Arc::new(registry.clone());
     let sealer = Arc::new(universal_exports::FactorSealer::new(Some(SEALING_KEY), 32).unwrap());
     let passkeys =
@@ -2817,6 +2843,266 @@ async fn a_passkey_alone_signs_in_from_outside_ten_slash_eight() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// A passkey sign-in from outside the office with `device`: the token it opened.
+async fn signed_in_by_passkey(h: &Served, device: &mut Device) -> String {
+    let body = passkey_body(h, "203.0.113.7", device, None).await;
+    let (status, issued) = login_as_browser(h, Some("203.0.113.7"), &[], &body).await;
+    assert_eq!(status, StatusCode::CREATED, "{issued}");
+    issued["token"].as_str().unwrap().to_owned()
+}
+
+/// Whether `token` still signs somebody in.
+async fn signs_in(h: &Served, token: &str) -> bool {
+    let (status, _) = send_json(h, Method::GET, "/v1/auth/session", None, Some(token), None).await;
+    status == StatusCode::OK
+}
+
+/// The ID of the passkey called `label` in a list the gateway gave.
+fn passkey_id_of(list: &Value, label: &str) -> String {
+    list["passkeys"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|passkey| passkey["label"] == label)
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+/// Two gateways on one Registry, and alice's laptop registered as a passkey from a password
+/// sign-in at the first: the gateways, that sign-in, the device and the passkey's ID.
+async fn two_gateways() -> (Served, Served, String, Device, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().to_path_buf();
+    let one = |dir| {
+        serve_passkeys_on(
+            FileRegistry::open(&path),
+            dir,
+            Some(passkey_rule()),
+            false,
+            limits(500),
+        )
+    };
+    let first = one(dir).await;
+    let other = one(tempfile::tempdir().unwrap()).await;
+    let mut laptop = Device::new();
+    let by_password = signed_in_by_password(&first, "10.1.2.3", "alice").await;
+    let list = register_passkey(&first, "10.1.2.3", &by_password, &mut laptop, "laptop").await;
+    let id = passkey_id_of(&list, "laptop");
+    (first, other, by_password, laptop, id)
+}
+
+async fn remove_passkey(h: &Served, token: &str, id: &str) -> Value {
+    let path = format!("/v1/user/passkeys/{id}");
+    let from = Some("10.1.2.3");
+    let (status, left) = send_json(h, Method::DELETE, &path, from, Some(token), None).await;
+    assert_eq!(status, StatusCode::OK, "{left}");
+    left
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_passkey_removed_at_one_gateway_ends_its_sign_ins_at_the_other_while_they_renew() {
+    let (first, other, by_password, mut laptop, id) = two_gateways().await;
+    let body = passkey_body(&other, "203.0.113.7", &mut laptop, None).await;
+    let signed_in = browser(
+        reqwest::Client::new()
+            .post(format!("{}/v1/auth/login", other.base))
+            .json(&body),
+        Some("203.0.113.7"),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(signed_in.status(), StatusCode::CREATED);
+    let cookie = signed_in
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .find_map(|value| {
+            let value = value.to_str().unwrap();
+            value.strip_prefix("__Secure-ai6_session=")
+        })
+        .map(|rest| rest.split(';').next().unwrap().to_owned())
+        .expect("a session cookie");
+    let issued: Value = signed_in.json().await.unwrap();
+    let token = issued["token"].as_str().unwrap().to_owned();
+    let resume = |cookie: &str| {
+        browser(
+            reqwest::Client::new()
+                .post(format!("{}/v1/auth/resume", other.base))
+                .header("cookie", format!("__Secure-ai6_session={cookie}")),
+            Some("203.0.113.7"),
+        )
+        .send()
+    };
+    // A token the cookie gave belongs to the sign-in as much as the first.
+    let resumed: Value = resume(&cookie).await.unwrap().json().await.unwrap();
+    let resumed = resumed["token"].as_str().unwrap().to_owned();
+    assert!(signs_in(&other, &token).await && signs_in(&other, &resumed).await);
+
+    // The other gateway renews and resumes without a pause while the passkey is removed here.
+    let removed = std::sync::atomic::AtomicBool::new(false);
+    let busy = async {
+        let mut given = vec![token.clone(), resumed.clone()];
+        while !removed.load(Ordering::SeqCst) {
+            renewal(&other, &token).await;
+            let answer = resume(&cookie).await.unwrap();
+            if answer.status() == StatusCode::CREATED {
+                let answer: Value = answer.json().await.unwrap();
+                given.push(answer["token"].as_str().unwrap().to_owned());
+            }
+        }
+        given
+    };
+    let remove = async {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let left = remove_passkey(&first, &by_password, &id).await;
+        removed.store(true, Ordering::SeqCst);
+        left
+    };
+    let (given, left) = tokio::join!(busy, remove);
+    assert_eq!(left["ended"]["opened"], 1, "{left}");
+    for token in &given {
+        for h in [&other, &first] {
+            assert!(!signs_in(h, token).await, "one of {} tokens", given.len());
+            assert_eq!(renewal(h, token).await.status(), StatusCode::UNAUTHORIZED);
+        }
+    }
+    assert_eq!(
+        resume(&cookie).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(signs_in(&other, &by_password).await);
+}
+
+/// The passkey is right, and removed before the sign-in it opens is kept: the removal finds
+/// nothing to end, so the sign-in ends itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_sign_in_that_finishes_after_its_passkey_was_removed_is_refused_and_leaves_nothing() {
+    let (first, other, by_password, mut laptop, id) = two_gateways().await;
+    let body = passkey_body(&other, "203.0.113.7", &mut laptop, None).await;
+    let (asked, was_asked) = std::sync::mpsc::channel();
+    let (go_on, may_go_on) = std::sync::mpsc::channel();
+    *other.counts.held.lock().unwrap() = Some(Held {
+        asked,
+        go_on: may_go_on,
+    });
+    let sign_in = login_as_browser(&other, Some("203.0.113.7"), &[], &body);
+    let meanwhile = async {
+        tokio::task::spawn_blocking(move || was_asked.recv_timeout(Duration::from_secs(30)))
+            .await
+            .unwrap()
+            .expect("the passkey was accepted");
+        let left = remove_passkey(&first, &by_password, &id).await;
+        go_on.send(()).unwrap();
+        left
+    };
+    let ((status, body), left) = tokio::join!(sign_in, meanwhile);
+    assert_eq!(left["ended"]["opened"], 0, "it was not kept yet: {left}");
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    let ended = first
+        .registry
+        .revoke_person_logins("id-alice", &[])
+        .unwrap();
+    assert_eq!(
+        ended, 2,
+        "only the password sign-in stood: its cookie and token"
+    );
+}
+
+#[tokio::test]
+async fn removing_a_passkey_ends_the_sign_ins_it_opened_and_no_others() {
+    let h = serve_passkeys(passkey_rule()).await;
+    let (mut laptop, mut phone) = (Device::new(), Device::new());
+    let by_password = signed_in_by_password(&h, "10.1.2.3", "alice").await;
+    register_passkey(&h, "10.1.2.3", &by_password, &mut laptop, "laptop").await;
+    let list = register_passkey(&h, "10.1.2.3", &by_password, &mut phone, "phone").await;
+    let id_of = |list: &Value, label: &str| {
+        list["passkeys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|passkey| passkey["label"] == label)
+            .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (laptop_id, phone_id) = (id_of(&list, "laptop"), id_of(&list, "phone"));
+    let by_laptop = signed_in_by_passkey(&h, &mut laptop).await;
+    let by_laptop_again = signed_in_by_passkey(&h, &mut laptop).await;
+    let by_phone = signed_in_by_passkey(&h, &mut phone).await;
+
+    // The page is told, before the person removes one, which passkey opened this sign-in.
+    let (status, own) = send_json(
+        &h,
+        Method::GET,
+        "/v1/user/passkeys",
+        Some("203.0.113.7"),
+        Some(&by_laptop),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    let marked = |list: &Value, id: &str| {
+        list["passkeys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|passkey| passkey["id"] == id)
+            .unwrap()
+            .get("opened_this_sign_in")
+            .is_some_and(|marked| marked == true)
+    };
+    assert!(
+        marked(&own, &laptop_id) && !marked(&own, &phone_id),
+        "{own}"
+    );
+
+    // Removed from a password sign-in: both laptop sign-ins end, nothing else does.
+    let path = format!("/v1/user/passkeys/{laptop_id}");
+    let (status, left) = send_json(
+        &h,
+        Method::DELETE,
+        &path,
+        Some("10.1.2.3"),
+        Some(&by_password),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{left}");
+    assert_eq!(
+        left["ended"],
+        json!({"opened": 2, "unknown": 0, "this_sign_in": false}),
+        "{left}"
+    );
+    assert!(!signs_in(&h, &by_laptop).await);
+    assert!(!signs_in(&h, &by_laptop_again).await);
+    assert!(signs_in(&h, &by_phone).await, "another passkey's sign-in");
+    assert!(signs_in(&h, &by_password).await, "a sign-in by password");
+
+    // Removed from the sign-in it opened: that one ends too, and the page is told so.
+    let path = format!("/v1/user/passkeys/{phone_id}");
+    let (status, left) = send_json(
+        &h,
+        Method::DELETE,
+        &path,
+        Some("203.0.113.7"),
+        Some(&by_phone),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{left}");
+    assert_eq!(
+        left["ended"],
+        json!({"opened": 1, "unknown": 0, "this_sign_in": true}),
+        "{left}"
+    );
+    assert!(!signs_in(&h, &by_phone).await);
+    assert!(signs_in(&h, &by_password).await);
 }
 
 #[tokio::test]

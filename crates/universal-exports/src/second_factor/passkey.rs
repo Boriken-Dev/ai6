@@ -19,8 +19,8 @@ use ai6::directorates::m::access::{SignInContext, methods, purposes};
 use ai6::guatiao::Status;
 use ai6::guatiao::library::ProviderError;
 use ai6::wire::login::{
-    LoginRequest, PasskeyBegun, PasskeyChallenge, PasskeyChallengeRequest, PasskeyFinish,
-    PasskeyLabel, PasskeyList, PasskeyView,
+    LoginRequest, PasskeyBegun, PasskeyChallenge, PasskeyChallengeRequest, PasskeyEnded,
+    PasskeyFinish, PasskeyLabel, PasskeyList, PasskeyView,
 };
 use ai6::{
     AccountPut, Accounts, Attempt, CONFIG_ACCOUNTS, Directory, Person, RegistryBackend,
@@ -319,7 +319,7 @@ async fn named_by(
     challenge: Option<String>,
     answer: String,
     source: IpAddr,
-) -> Result<Person, ApiError> {
+) -> Result<(Person, Option<String>), ApiError> {
     let challenge = challenge
         .filter(|challenge| !challenge.is_empty())
         .ok_or_else(ApiError::bad_request)?;
@@ -335,20 +335,47 @@ async fn named_by(
         ..Attempt::default()
     };
     let provider = passkeys.clone();
-    let kept = tokio::task::spawn_blocking(move || -> Result<Option<Person>, ProviderError> {
-        let Verdict::Valid(lookup) = provider.authenticate(attempt)? else {
-            return Ok(None);
-        };
-        provider.lookup(lookup)
-    })
+    let (kept, credential) = tokio::task::spawn_blocking(
+        move || -> Result<Option<(Person, Option<String>)>, ProviderError> {
+            let Verdict::Valid(lookup) = provider.authenticate(attempt)? else {
+                return Ok(None);
+            };
+            // The passkey the answer was made with, as the provider says it.
+            let credential = lookup
+                .claims
+                .as_ref()
+                .and_then(|claims| claims.values.get(CREDENTIAL_CLAIM))
+                .and_then(|values| values.first().cloned());
+            Ok(provider.lookup(lookup)?.map(|person| (person, credential)))
+        },
+    )
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(|error: ProviderError| failed(&error))?
     .ok_or_else(ApiError::unauthorized)?;
     // The provider's account is named by the person's ID.
-    person_by_id(providers, kept.name)
+    let person = person_by_id(providers, kept.name)
         .await?
-        .ok_or_else(ApiError::unauthorized)
+        .ok_or_else(ApiError::unauthorized)?;
+    Ok((person, credential))
+}
+
+/// The claim in which a passkey sign-in carries the ID of the passkey it used.
+const CREDENTIAL_CLAIM: &str = "passkey.credential";
+
+/// The step a passkey made, naming the passkey where the provider said which.
+fn passkey_step(
+    id: &str,
+    person: &Person,
+    credential: Option<String>,
+) -> Result<SignInFactor, ApiError> {
+    let step = sign_in::step(methods::PASSKEY, Some(id), person)?;
+    match credential {
+        Some(credential) => step
+            .with_credential(credential)
+            .map_err(|_| ApiError::internal()),
+        None => Ok(step),
+    }
 }
 
 /// The step a passkey makes after an earlier step named `person`: the answer must be theirs.
@@ -362,11 +389,11 @@ pub(super) async fn step(
 ) -> Result<SignInFactor, ApiError> {
     let (id, passkeys) = passkeys_of(providers)?;
     listed(&id, allowed)?;
-    let named = named_by(providers, &passkeys, challenge, answer, source).await?;
+    let (named, credential) = named_by(providers, &passkeys, challenge, answer, source).await?;
     if named.id != person.id {
         return Err(ApiError::unauthorized());
     }
-    sign_in::step(methods::PASSKEY, Some(&id), &named)
+    passkey_step(&id, &named, credential)
 }
 
 /// `POST /v1/auth/login` with `method: "passkey"` and no sign-in under way: the passkey is the
@@ -408,8 +435,8 @@ pub(crate) async fn first_step(
     .await;
     // A right passkey is no failure, whatever the policy still asks for after it.
     counted.settle(&named).await;
-    let person = named?;
-    let factors = vec![sign_in::step(methods::PASSKEY, Some(&id), &person)?];
+    let (person, credential) = named?;
+    let factors = vec![passkey_step(&id, &person, credential)?];
     let decision = gateway
         .decide_sign_in(
             &providers,
@@ -530,7 +557,17 @@ async fn put(passkeys: Arc<Passkeys>, put: AccountPut) -> Result<Option<String>,
         .map_err(|_| ProviderError::internal("a passkey call did not finish"))?
 }
 
-fn view(passkeys: &Passkeys, person: &Person) -> Result<Vec<PasskeyView>, ApiError> {
+fn view(
+    passkeys: &Passkeys,
+    person: &Person,
+    current: &[SignInFactor],
+) -> Result<Vec<PasskeyView>, ApiError> {
+    // A step that names no passkey may have been any of them, and ends with any.
+    let opened = |id: &str| {
+        current.iter().any(|step| {
+            step.method() == methods::PASSKEY && step.credential().is_none_or(|used| used == id)
+        })
+    };
     let accounts = passkeys.accounts().map_err(|_| ApiError::unavailable())?;
     Ok(accounts
         .into_iter()
@@ -539,6 +576,7 @@ fn view(passkeys: &Passkeys, person: &Person) -> Result<Vec<PasskeyView>, ApiErr
         .unwrap_or_default()
         .into_iter()
         .map(|credential| PasskeyView {
+            opened_this_sign_in: opened(&credential.id),
             id: credential.id,
             label: credential.label,
             made_unix: credential.made_unix,
@@ -552,9 +590,11 @@ fn view(passkeys: &Passkeys, person: &Person) -> Result<Vec<PasskeyView>, ApiErr
 async fn listing(
     passkeys: Arc<Passkeys>,
     person: Person,
+    current: Vec<SignInFactor>,
     may_register: bool,
+    ended: Option<PasskeyEnded>,
 ) -> Result<Response, ApiError> {
-    let list = tokio::task::spawn_blocking(move || view(&passkeys, &person))
+    let list = tokio::task::spawn_blocking(move || view(&passkeys, &person, &current))
         .await
         .map_err(|_| ApiError::internal())??;
     Ok(no_store(
@@ -562,6 +602,7 @@ async fn listing(
             configured: true,
             passkeys: list,
             may_register,
+            ended,
         })
         .into_response(),
     ))
@@ -583,7 +624,7 @@ fn passkey_id(id: &str) -> Result<(), AdminError> {
 
 /// Whether `id` is one of `person`'s own passkeys: another person's, or none, is not found.
 async fn owned(passkeys: Arc<Passkeys>, person: Person, id: &str) -> Result<(), AdminError> {
-    let own = tokio::task::spawn_blocking(move || view(&passkeys, &person))
+    let own = tokio::task::spawn_blocking(move || view(&passkeys, &person, &[]))
         .await
         .map_err(|_| AdminError::Api(ApiError::internal()))??;
     if own.iter().any(|passkey| passkey.id == id) {
@@ -620,13 +661,14 @@ pub(crate) async fn list(
                 configured: false,
                 passkeys: Vec::new(),
                 may_register: false,
+                ended: None,
             })
             .into_response(),
         ));
     };
     let signed = bearer_steps(&gateway, &headers).await?;
     let may_register = may_add(&gateway, &headers, address, &signed).await?;
-    listing(passkeys, signed.person, may_register).await
+    listing(passkeys, signed.person, signed.factors, may_register, None).await
 }
 
 /// `POST /v1/user/passkeys/begin`: the options for `navigator.credentials.create`. The person
@@ -695,7 +737,7 @@ pub(crate) async fn finish(
         put(passkeys.clone(), confirmed)
             .await
             .map_err(|error| refusal(&error))?;
-        Ok(listing(passkeys, person, true).await?)
+        Ok(listing(passkeys, person, signed.factors, true, None).await?)
     }
     .await;
     counted.settle(&done).await;
@@ -727,7 +769,7 @@ pub(crate) async fn relabel(
         put(passkeys.clone(), changed)
             .await
             .map_err(|error| refusal(&error))?;
-        Ok(listing(passkeys, person, may_register).await?)
+        Ok(listing(passkeys, person, signed.factors, may_register, None).await?)
     }
     .await;
     counted.settle(&done).await;
@@ -748,6 +790,11 @@ pub(crate) async fn remove(
         managing(Doing::Keeping, &gateway, connection, &headers).await?;
     let may_register = may_add(&gateway, &headers, address, &signed).await?;
     let person = signed.person;
+    // This sign-in goes with the passkey when it was opened with it, or with one nothing names.
+    let this_sign_in = signed.factors.iter().any(|step| {
+        step.method() == methods::PASSKEY && step.credential().is_none_or(|used| used == id)
+    });
+    let current = signed.factors;
     let done: Result<Response, AdminError> = async {
         owned(passkeys.clone(), person.clone(), &id).await?;
         audit(
@@ -767,9 +814,72 @@ pub(crate) async fn remove(
         put(passkeys.clone(), removed)
             .await
             .map_err(|error| refusal(&error))?;
-        Ok(listing(passkeys, person, may_register).await?)
+        // After the passkey is gone, so a sign-in that finishes meanwhile is stopped by
+        // `still_held` or caught here. Every gateway reads the same Registry.
+        let (store, person_id, credential) =
+            (super::registry(&gateway)?, person.id.clone(), id.clone());
+        let ended =
+            super::blocking(move || store.revoke_passkey_logins(&person_id, &credential)).await?;
+        audit(
+            &gateway,
+            &person,
+            "passkey.sign_ins_ended",
+            None,
+            CONFIG_ACCOUNTS,
+            &format!(
+                "{}: {} opened with it, {} of an unknown passkey",
+                person.id, ended.opened, ended.unknown
+            ),
+        )
+        .await?;
+        let ended = PasskeyEnded {
+            opened: ended.opened,
+            unknown: ended.unknown,
+            this_sign_in,
+        };
+        Ok(listing(passkeys, person, current, may_register, Some(ended)).await?)
     }
     .await;
     counted.settle(&done).await;
     done
+}
+
+/// Refuses a sign-in, already kept, that a passkey which is gone or disabled opened: one that passed
+/// the passkey before it was removed and finished after. It is ended with the rest that passkey
+/// opened, and refused. A step that names no passkey is not asked. Checked after the records are
+/// kept, so a removal either sweeps them or is seen here.
+pub(crate) async fn still_held(
+    gateway: &Gateway,
+    person: &Person,
+    factors: &[SignInFactor],
+) -> Result<(), ApiError> {
+    let used: Vec<&str> = factors
+        .iter()
+        .filter(|step| step.method() == methods::PASSKEY)
+        .filter_map(SignInFactor::credential)
+        .collect();
+    if used.is_empty() {
+        return Ok(());
+    }
+    let providers = gateway.access.clone().ok_or_else(ApiError::unavailable)?;
+    let (_, passkeys) = passkeys_of(&providers)?;
+    let owner = person.clone();
+    let held = tokio::task::spawn_blocking(move || view(&passkeys, &owner, &[]))
+        .await
+        .map_err(|_| ApiError::internal())??;
+    let Some(gone) = used.iter().find(|id| {
+        !held
+            .iter()
+            .any(|passkey| passkey.id == **id && !passkey.disabled)
+    }) else {
+        return Ok(());
+    };
+    // The sign-in is kept already: end it with the rest the passkey opened.
+    let (store, person_id, gone) = (
+        super::registry(gateway)?,
+        person.id.clone(),
+        (*gone).to_owned(),
+    );
+    super::blocking(move || store.revoke_passkey_logins(&person_id, &gone)).await?;
+    Err(ApiError::unauthorized())
 }

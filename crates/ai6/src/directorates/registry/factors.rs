@@ -382,6 +382,7 @@ mod tests {
         a_document_is_changed_from_what_is_held_and_removed,
         documents_are_kept_per_family_and_swept_by_what_they_say,
         a_persons_other_logins_end_and_the_one_kept_goes_on,
+        a_removed_passkey_ends_the_sign_ins_it_opened_and_those_nothing_names_and_no_others,
         several_documents_change_in_one_step_from_what_is_held,
         a_change_of_several_documents_that_is_refused_changes_none
     );
@@ -421,6 +422,82 @@ mod tests {
         assert_eq!(ended, 2, "the cookie and its token");
         assert!(registry.find_access_token(&digest('b')).unwrap().is_none());
         assert!(registry.find_access_token(&digest('d')).unwrap().is_some());
+    }
+
+    fn a_removed_passkey_ends_the_sign_ins_it_opened_and_those_nothing_names_and_no_others(
+        store: &dyn Store,
+    ) {
+        use crate::SignInFactor;
+        let registry = store.handle();
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64();
+        let id = |number: u8| format!("00000000-0000-4000-8000-0000000000{number:02}");
+        let digest = |number: u8| format!("{number:x}").repeat(64);
+        let passkey = |credential: Option<&str>| {
+            let step = SignInFactor::try_new("passkey", Some("p".into()), Some("person-1".into()))
+                .unwrap();
+            match credential {
+                Some(credential) => step.with_credential(credential).unwrap(),
+                None => step,
+            }
+        };
+        let password = SignInFactor::try_new("password", None, Some("person-1".into())).unwrap();
+        let record = |number: u8, person: &str, steps: Vec<SignInFactor>| {
+            crate::AccessTokenRecord::try_builder(
+                id(number),
+                digest(number),
+                person,
+                now,
+                now + 3600.0,
+                None,
+            )
+            .unwrap()
+            .factors(steps)
+            .build()
+        };
+        // 0 and 1: a sign-in that the removed passkey opened, its cookie and its token.
+        let opened = record(0, "person-1", vec![passkey(Some("gone"))]).into_session_cookie();
+        let opened_token = record(1, "person-1", vec![passkey(Some("gone"))])
+            .in_sign_in(id(0))
+            .unwrap();
+        // 2: opened by another passkey. 3: a passkey nothing names. 4: a password.
+        // 5: a token of no sign-in, as an API key is. 6: password then the removed passkey.
+        // 7: the removed passkey's ID on another person's sign-in.
+        let others = [
+            record(2, "person-1", vec![passkey(Some("kept"))]),
+            record(3, "person-1", vec![passkey(None)]),
+            record(4, "person-1", vec![password.clone()]),
+            record(5, "person-1", Vec::new()),
+            record(6, "person-1", vec![password, passkey(Some("gone"))]),
+            record(7, "person-2", vec![passkey(Some("gone"))]),
+        ];
+        registry.store_access_token(&opened).unwrap();
+        registry.store_access_token(&opened_token).unwrap();
+        for other in &others {
+            registry.store_access_token(other).unwrap();
+        }
+        let ended = registry.revoke_passkey_logins("person-1", "gone").unwrap();
+        assert_eq!((ended.opened, ended.unknown), (2, 1), "{ended:?}");
+        let stands = |number: u8| {
+            registry
+                .find_access_token(&digest(number))
+                .unwrap()
+                .is_some()
+        };
+        assert!(!stands(1), "the token of the sign-in the passkey opened");
+        assert!(
+            !stands(6),
+            "a passkey step after another step still opened it"
+        );
+        assert!(!stands(3), "nothing says which passkey: it may be this one");
+        assert!(stands(2), "another passkey's sign-in");
+        assert!(stands(4), "a password sign-in");
+        assert!(stands(5), "a token of no sign-in");
+        assert!(stands(7), "another person's");
+        let again = registry.revoke_passkey_logins("person-1", "gone").unwrap();
+        assert_eq!((again.opened, again.unknown), (0, 0));
     }
 
     fn put(registry: &dyn FactorStore, family: &str, key: &str, text: &str) {

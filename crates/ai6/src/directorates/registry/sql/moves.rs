@@ -93,6 +93,9 @@ pub(super) struct Family {
     pub(super) give_back: fn(&mut Tx<'_>, revision: i64) -> io::Result<()>,
 }
 
+/// The schema version that moved the access tokens.
+const TOKENS_VERSION: i64 = 5;
+
 /// The families each schema version moved, in the order they move.
 const MOVES: &[(i64, &[Family])] = &[
     (3, &[audit::FAMILY, logbook::FAMILY, runs::FAMILY]),
@@ -844,8 +847,13 @@ pub(super) fn move_back(database: &Database) -> io::Result<()> {
             return Ok(());
         }
         let to = came_from(tx, postgres)?;
-        let tables: Vec<&dyn AnyTable> = families_after(to).flat_map(Family::tables).collect();
+        let mut tables: Vec<&dyn AnyTable> = families_after(to).flat_map(Family::tables).collect();
+        // The tokens keep their table on the way back to a schema that had it.
+        if to >= TOKENS_VERSION {
+            tables.push(&*access_tokens::TABLE);
+        }
         tx.records()?.hold(&tables)?;
+        access_tokens::forget_passkeys(tx)?;
         for family in families_after(to) {
             (family.give_back)(tx, revision)?;
             tx.execute(

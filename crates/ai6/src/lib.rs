@@ -340,7 +340,8 @@ pub use directorates::registry::stops::{StationStop, StationStopStore};
 pub use directorates::registry::store::{
     AuditCursor, AuditPage, AuditQuery, AuditRecord, Brief, BriefSearch, DEFAULT_LEASE,
     FileRegistry, FileRegistryBuilder, FiledBrief, HeadquartersLease, Lease, LeaseRecovery,
-    MissionProposal, Reentry, StationRecord, StationSettings, StationSettingsBuilder,
+    MissionProposal, PasskeySignIns, Reentry, StationRecord, StationSettings,
+    StationSettingsBuilder,
 };
 pub use directorates::registry::sweeps::{SweepDelta, SweepEntry, sweep_cursor};
 pub use directorates::registry::timeline::{

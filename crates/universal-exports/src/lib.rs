@@ -5962,10 +5962,12 @@ async fn complete_login(
         },
         session_max,
         sign_in.clone(),
-        factors,
+        factors.clone(),
         None,
     )
     .await?;
+    // Checked after the records are kept: a passkey removed while this sign-in finished ends it.
+    second_factor::passkey::still_held(gateway, &named, &factors).await?;
     let page_cookie = from_browser
         .then(|| page_cookie_for(gateway, &issued, sign_in.as_deref()))
         .flatten();

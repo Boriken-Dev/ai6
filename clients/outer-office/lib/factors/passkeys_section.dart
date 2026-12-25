@@ -18,6 +18,7 @@ class PasskeyEntry {
     required this.usedUnix,
     required this.disabled,
     required this.synced,
+    this.openedThisSignIn = false,
   });
 
   final String id;
@@ -27,6 +28,9 @@ class PasskeyEntry {
   final bool disabled;
   final bool? synced;
 
+  /// Whether this sign-in was opened with it: removing it ends this sign-in too.
+  final bool openedThisSignIn;
+
   factory PasskeyEntry.fromJson(Map<String, dynamic> json) => PasskeyEntry(
     id: json['id'] as String,
     label: json['label'] as String?,
@@ -34,7 +38,40 @@ class PasskeyEntry {
     usedUnix: (json['used_unix'] as num?)?.toInt(),
     disabled: json['disabled'] == true,
     synced: json['synced'] as bool?,
+    openedThisSignIn: json['opened_this_sign_in'] == true,
   );
+}
+
+/// The sign-ins a removed passkey ended, as the gateway counted them.
+class PasskeyEnded {
+  const PasskeyEnded({
+    required this.opened,
+    required this.unknown,
+    required this.thisSignIn,
+  });
+
+  final int opened;
+
+  /// Sign-ins of a passkey nothing says which, ended because they may be this one.
+  final int unknown;
+  final bool thisSignIn;
+
+  factory PasskeyEnded.fromJson(Map<String, dynamic> json) => PasskeyEnded(
+    opened: (json['opened'] as num?)?.toInt() ?? 0,
+    unknown: (json['unknown'] as num?)?.toInt() ?? 0,
+    thisSignIn: json['this_sign_in'] == true,
+  );
+
+  /// What the person is told after the removal.
+  String get words {
+    final total = opened + unknown;
+    final signIns = total == 1 ? '1 sign-in' : '$total sign-ins';
+    final unsure = unknown == 0
+        ? ''
+        : ' $unknown of them used a passkey the gateway could not tell apart, so they ended too.';
+    final here = thisSignIn ? ' This sign-in ended: sign in again.' : '';
+    return 'Removed. $signIns ended.$unsure$here';
+  }
 }
 
 /// What the gateway says of the signed-in person's passkeys.
@@ -43,11 +80,15 @@ class PasskeyState {
     required this.configured,
     required this.passkeys,
     required this.mayRegister,
+    this.ended,
   });
 
   final bool configured;
   final List<PasskeyEntry> passkeys;
   final bool mayRegister;
+
+  /// Set in the answer to a removal: the sign-ins it ended.
+  final PasskeyEnded? ended;
 
   factory PasskeyState.fromJson(Map<String, dynamic> json) => PasskeyState(
     configured: json['configured'] == true,
@@ -56,6 +97,9 @@ class PasskeyState {
         PasskeyEntry.fromJson(entry as Map<String, dynamic>),
     ],
     mayRegister: json['may_register'] == true,
+    ended: json['ended'] is Map<String, dynamic>
+        ? PasskeyEnded.fromJson(json['ended'] as Map<String, dynamic>)
+        : null,
   );
 }
 
@@ -154,6 +198,7 @@ class PasskeysSection extends StatefulWidget {
 class _PasskeysSectionState extends State<PasskeysSection> {
   PasskeyState? _state;
   String? _error;
+  String? _note;
   bool _busy = false;
 
   PasskeysApi get _api => PasskeysApi(widget.board);
@@ -175,6 +220,7 @@ class _PasskeysSectionState extends State<PasskeysSection> {
     setState(() {
       _busy = true;
       _error = null;
+      _note = null;
     });
     try {
       final state = await change();
@@ -220,7 +266,13 @@ class _PasskeysSectionState extends State<PasskeysSection> {
       builder: (context) => AlertDialog(
         title: const Text('Remove this passkey?'),
         content: Text(
-          '${entry.label ?? 'This passkey'} will no longer sign you in.',
+          key: const ValueKey('passkey-remove-warning'),
+          '${entry.label ?? 'This passkey'} will no longer sign you in, and '
+          'every sign-in it opened ends, on every device and gateway'
+          '${entry.openedThisSignIn ? ', this one included: you will have to sign in again' : ''}. '
+          'A sign-in by a passkey the gateway cannot tell apart (one made '
+          'before it kept which) ends too. '
+          'Sign-ins made another way, and API keys you made, stay.',
         ),
         actions: [
           TextButton(
@@ -236,6 +288,10 @@ class _PasskeysSectionState extends State<PasskeysSection> {
     );
     if (sure != true) return;
     await _run(() => _api.remove(entry.id));
+    final ended = _state?.ended;
+    if (mounted && ended != null && _error == null) {
+      setState(() => _note = ended.words);
+    }
   }
 
   @override
@@ -270,6 +326,15 @@ class _PasskeysSectionState extends State<PasskeysSection> {
             Semantics(
               liveRegion: true,
               child: Text(_error!, style: TextStyle(color: tokens.danger)),
+            ),
+          if (_note != null)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _note!,
+                key: const ValueKey('passkeys-ended'),
+                style: muted,
+              ),
             ),
           if (state == null && _error == null)
             const Padding(

@@ -88,6 +88,7 @@ class Gateway {
       'used_unix': 1700000500,
       'disabled': false,
       'synced': true,
+      'opened_this_sign_in': true,
     },
   ];
 
@@ -140,6 +141,10 @@ class Gateway {
       final id = path.split('/').last;
       if (request.method == 'DELETE') {
         passkeys.removeWhere((passkey) => passkey['id'] == id);
+        return _reply(200, {
+          ..._list,
+          'ended': {'opened': 1, 'unknown': 1, 'this_sign_in': id == 'pk-2'},
+        });
       }
       if (request.method == 'PATCH') {
         final body = jsonDecode(request.body) as Map<String, dynamic>;
@@ -335,8 +340,27 @@ void main() {
 
       expect(gateway.sent('DELETE', '/v1/user/passkeys/pk-1'), hasLength(1));
       expect(find.text('Laptop'), findsNothing);
+      expect(find.byKey(const ValueKey('passkeys-ended')), findsOneWidget);
+      expect(find.textContaining('2 sign-ins ended'), findsOneWidget);
+      expect(find.textContaining('could not tell apart'), findsOneWidget);
+      expect(find.textContaining('This sign-in ended'), findsNothing);
       expect(find.text('Phone'), findsOneWidget);
     });
+
+    testWidgets(
+      'removing_the_passkey_that_opened_this_sign_in_says_so_before_and_after',
+      (tester) async {
+        final gateway = Gateway();
+        await _account(tester, gateway, FakePasskeys());
+        await tester.tap(find.byTooltip('Remove Phone'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('this one included'), findsOneWidget);
+        expect(find.textContaining('API keys you made, stay'), findsOneWidget);
+        await tester.tap(find.widgetWithText(FilledButton, 'Remove'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('This sign-in ended'), findsOneWidget);
+      },
+    );
 
     testWidgets('renaming sends the new label', (tester) async {
       final gateway = Gateway();

@@ -6,9 +6,10 @@
 use std::io;
 use std::sync::LazyLock;
 
-use coqui_db::records::{Expr, Filter, Order, Table};
+use coqui_db::records::{Expr, Filter, Order, Query, Table};
 use guatiao::Timestamp;
 
+use super::brief_rows::is_unread;
 use super::db::{Row, Tx};
 use super::moves::{Family, GiveBack};
 use super::rows::{bounded, end, exact, seconds, unread};
@@ -18,8 +19,9 @@ use crate::AccessTokenRecord;
 use crate::bounds::Limit;
 use crate::directorates::m::identity::{RunId, SignInFactor};
 use crate::directorates::registry::store::{
-    AccessTokenStore, extended_token, invalid_data, revoked_token, sign_in_stands, unix_time,
-    validate_access_token_record, validate_token_digest, validate_token_id,
+    AccessTokenStore, PasskeySignIns, extended_token, invalid_data, passkey_sign_ins,
+    revoked_token, sign_in_stands, unix_time, validate_access_token_record, validate_token_digest,
+    validate_token_id,
 };
 
 /// An [`AccessTokenRecord`] as the database keeps it.
@@ -89,6 +91,33 @@ pub(super) const FAMILY: Family = Family {
         .run(tx)
     },
 };
+
+/// Takes out of every token which passkey opened it, for the builds up to schema 5's: a step that
+/// names one does not read there, and the person would be answered an error instead of being asked
+/// to sign in again. The caller holds the table.
+pub(super) fn forget_passkeys(tx: &mut Tx<'_>) -> io::Result<()> {
+    let ids: Vec<(String,)> = tx
+        .records()?
+        .select(&Query::table(&TABLE).columns(&["token_id"]))?;
+    for (token_id,) in ids {
+        let row = match tx.records()?.get(&TABLE, &[token_id.as_str().into()]) {
+            Ok(Some(stored)) => stored.row,
+            Ok(None) => continue,
+            Err(error) if is_unread(&error) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if !row.factors.iter().any(|step| step.credential().is_some()) {
+            continue;
+        }
+        let factors = row
+            .factors
+            .into_iter()
+            .map(SignInFactor::without_credential)
+            .collect();
+        tx.records()?.put(&TABLE, &TokenRow { factors, ..row })?;
+    }
+    Ok(())
+}
 
 fn old_token(text: &str) -> io::Result<AccessTokenRecord> {
     let token: AccessTokenRecord =
@@ -257,6 +286,35 @@ impl AccessTokenStore for SqlRegistry {
                 .update_where(&TABLE, &revoked, &[("revoked_at", now)])?)
         })?;
         Ok(usize::try_from(count).unwrap_or(usize::MAX))
+    }
+
+    fn revoke_passkey_logins(
+        &self,
+        person_id: &str,
+        credential: &str,
+    ) -> io::Result<PasskeySignIns> {
+        let standing = Filter::eq("person_id", person_id).and(Filter::is_null("revoked_at"));
+        self.write_tokens(|tx, limit| {
+            let found = tx
+                .records()?
+                .find(&TABLE, &standing, &Order::by_key(), usize::MAX)?;
+            let now = unix_time()?;
+            let records: Vec<_> = found
+                .into_iter()
+                .filter_map(|stored| accepted(stored.row, limit).transpose())
+                .collect::<io::Result<_>>()?;
+            let (named, unknown) = passkey_sign_ins(&records, credential, now);
+            for record in &records {
+                let root = record.sign_in().unwrap_or(record.token_id());
+                if named.contains(root) || unknown.contains(root) {
+                    put(tx, &revoked_token(record, now)?)?;
+                }
+            }
+            Ok(PasskeySignIns {
+                opened: named.len(),
+                unknown: unknown.len(),
+            })
+        })
     }
 
     fn store_access_token(&self, record: &AccessTokenRecord) -> io::Result<()> {

@@ -3491,6 +3491,58 @@ pub trait AccessTokenStore {
     /// or session cookie IDs) and the tokens of a sign-in named there; answers how many it
     /// revoked. A person's other sign-ins end, and the one that asked for it goes on.
     fn revoke_person_logins(&self, person_id: &str, keep: &[String]) -> io::Result<usize>;
+
+    /// Ends the sign-ins of `person_id` that a removed passkey opened: each standing one that
+    /// passed a passkey step naming `credential`, and each that passed a passkey step naming
+    /// none (made before the credential was kept, so nothing says which passkey it was). A
+    /// sign-in is its session cookie and the tokens it issued: all of them end. Tokens of no
+    /// sign-in, and sign-ins with no passkey step, stay. Answers how many of each ended.
+    fn revoke_passkey_logins(
+        &self,
+        person_id: &str,
+        credential: &str,
+    ) -> io::Result<PasskeySignIns>;
+}
+
+/// The sign-ins a removed passkey ended.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PasskeySignIns {
+    /// Sign-ins whose passkey step named the removed passkey.
+    pub opened: usize,
+    /// Sign-ins that used a passkey of which nothing says which, ended because they might be it.
+    pub unknown: usize,
+}
+
+/// The sign-ins among `records` (all of one person) that a removed passkey `credential` ends:
+/// their root IDs, the ones it named and the ones that name none. Only a standing record counts.
+pub(crate) fn passkey_sign_ins(
+    records: &[crate::AccessTokenRecord],
+    credential: &str,
+    now: f64,
+) -> (BTreeSet<String>, BTreeSet<String>) {
+    use crate::directorates::m::access::methods;
+    let (mut named, mut unknown) = (BTreeSet::new(), BTreeSet::new());
+    for record in records.iter().filter(|record| record.active_at(now)) {
+        let root = record.sign_in().unwrap_or(record.token_id()).to_owned();
+        for step in record
+            .factors()
+            .iter()
+            .filter(|step| step.method() == methods::PASSKEY)
+        {
+            match step.credential() {
+                Some(used) if used == credential => {
+                    named.insert(root.clone());
+                }
+                Some(_) => {}
+                None => {
+                    unknown.insert(root.clone());
+                }
+            }
+        }
+    }
+    unknown.retain(|root| !named.contains(root));
+    (named, unknown)
 }
 
 impl AccessTokenStore for FileRegistry {
@@ -3531,6 +3583,14 @@ impl AccessTokenStore for FileRegistry {
 
     fn revoke_person_logins(&self, person_id: &str, keep: &[String]) -> io::Result<usize> {
         self.revoke_logins_of(person_id, keep)
+    }
+
+    fn revoke_passkey_logins(
+        &self,
+        person_id: &str,
+        credential: &str,
+    ) -> io::Result<PasskeySignIns> {
+        self.revoke_passkey_logins_of(person_id, credential)
     }
 
     fn store_access_token(&self, record: &crate::AccessTokenRecord) -> io::Result<()> {
@@ -3654,6 +3714,53 @@ impl AccessTokenStore for FileRegistry {
 }
 
 impl FileRegistry {
+    fn revoke_passkey_logins_of(
+        &self,
+        person_id: &str,
+        credential: &str,
+    ) -> io::Result<PasskeySignIns> {
+        let _registry_lock = self.lock()?;
+        let entries = match fs::read_dir(self.root.join("access-tokens")) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(PasskeySignIns::default());
+            }
+            Err(error) => return Err(error),
+        };
+        let mut standing = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            let Some(token_id) = path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .map(str::to_owned)
+            else {
+                continue;
+            };
+            let Some(record) = self.stored_access_token(&path, &token_id)? else {
+                continue;
+            };
+            if record.person_id() == person_id && record.revoked_at().is_none() {
+                standing.push((path, record));
+            }
+        }
+        let now = unix_time()?;
+        let records: Vec<_> = standing.iter().map(|(_, record)| record.clone()).collect();
+        let (named, unknown) = passkey_sign_ins(&records, credential, now);
+        for (path, record) in &standing {
+            let root = record.sign_in().unwrap_or(record.token_id());
+            if named.contains(root) || unknown.contains(root) {
+                let bytes =
+                    serde_json::to_vec(&revoked_token(record, now)?).map_err(io::Error::other)?;
+                self.write_atomic(path, &bytes)?;
+            }
+        }
+        Ok(PasskeySignIns {
+            opened: named.len(),
+            unknown: unknown.len(),
+        })
+    }
+
     fn revoke_logins_of(&self, person_id: &str, keep: &[String]) -> io::Result<usize> {
         let _registry_lock = self.lock()?;
         let entries = match fs::read_dir(self.root.join("access-tokens")) {
