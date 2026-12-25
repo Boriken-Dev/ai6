@@ -312,3 +312,52 @@ fn an_inbox_reads_the_recipients_index_and_only_its_cables() {
         "{plan}"
     );
 }
+
+fn aged(n: usize, expires: f64, reply_to: Option<&str>) -> Cable {
+    let mut made = draft(n, vec![recipient("008", None, CableState::Queued)]);
+    made.created_at = expires - 900.0;
+    made.expires_at = expires;
+    made.reply_to = reply_to.map(str::to_owned);
+    cable(made)
+}
+
+#[test]
+fn an_expired_cable_goes_with_its_recipients_and_its_kept_copy_and_two_writers_agree() {
+    on_each_database(|location| {
+        make_version_4(location);
+        let old = [aged(1, AT - 864_000.0, None), aged(2, AT - 864_000.0, None)];
+        for cable in &old {
+            insert_cable(&raw(location), cable);
+        }
+        let registry = SqlRegistry::open(location).unwrap();
+        let other = SqlRegistry::open(location).unwrap();
+        let count = |sql: &str| int(&raw(location), sql);
+        assert_eq!(count("SELECT count(*) FROM ai6_rec_cables"), 2);
+        assert_eq!(count("SELECT count(*) FROM ai6_kept_cables"), 2);
+        let recipients = "SELECT count(*) FROM ai6_rec_cable_recipients";
+        assert_eq!(count(recipients), 2);
+
+        // Two Stations send at once: each removes what has aged out, and each Cable is sent.
+        let (first, second) = (aged(3, AT, None), aged(4, AT, None));
+        std::thread::scope(|scope| {
+            let one = scope.spawn(|| registry.submit_cable(&first));
+            let two = scope.spawn(|| other.submit_cable(&second));
+            one.join().unwrap().unwrap();
+            two.join().unwrap().unwrap();
+        });
+        assert_eq!(count("SELECT count(*) FROM ai6_rec_cables"), 2);
+        assert_eq!(count(recipients), 2, "a recipient goes with its Cable");
+        assert_eq!(
+            count("SELECT count(*) FROM ai6_kept_cables"),
+            0,
+            "the copy kept for the way back goes too"
+        );
+        assert_eq!(registry.get_cable("cable-001").unwrap(), None);
+        assert!(other.get_cable("cable-003").unwrap().is_some());
+
+        // The build before sees the same database as it was left: what is gone is gone.
+        drop((registry, other));
+        SqlOptions::default().move_back(location).unwrap();
+        assert_eq!(count("SELECT count(*) FROM ai6_cables"), 2);
+    });
+}

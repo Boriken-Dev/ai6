@@ -24,7 +24,7 @@ use crate::directorates::m::placement::ResourceLimits;
 use crate::directorates::m::roster::AgentRole;
 use crate::directorates::m::vetting::{Vetting, is_invisible};
 use crate::directorates::registry::bona_fides::{self, Provenance, proposal_provenance};
-use crate::directorates::registry::cables::{Cable, CableError, CableState};
+use crate::directorates::registry::cables::{Cable, CableError, CableState, say_removed};
 use crate::directorates::registry::limits::{
     LiveLimits, ProposalLimits, RegistryLimits, StationLimits,
 };
@@ -1095,6 +1095,34 @@ impl FileRegistry {
             }
         }
         Ok(cables)
+    }
+
+    /// Removes the Cables that expired longer ago than `[registry.limits.cables] keep_expired`
+    /// before `at`, but for those a Cable that did not expire before it replies to. A Cable is
+    /// one file with its recipients, so each goes whole, and one that stops half way leaves the
+    /// rest for the next. Best effort, as the audit log's: a failed removal leaves the Cable.
+    fn remove_expired_cables_locked(&self, at: f64) {
+        let Some(keep) = self.current_limits().cables.keep_expired.get() else {
+            return;
+        };
+        let before = at - keep.as_secs_f64();
+        let Ok(cables) = self.scan_cables() else {
+            return;
+        };
+        let replied_to: std::collections::BTreeSet<&str> = cables
+            .iter()
+            .filter(|cable| cable.expires_at() >= before)
+            .filter_map(Cable::reply_to)
+            .collect();
+        let mut removed = 0;
+        for cable in cables
+            .iter()
+            .filter(|cable| cable.expires_at() < before && !replied_to.contains(cable.id()))
+        {
+            let file = format!("{}.json", cable.id());
+            removed += u64::from(fs::remove_file(self.root.join("cables").join(file)).is_ok());
+        }
+        say_removed(removed, &self.current_limits().cables);
     }
 }
 
@@ -3971,6 +3999,7 @@ impl CableStore for FileRegistry {
         self.write_atomic(&path, &bytes)?;
         // The Cable is sent either way; its timeline entry is a record, not a condition.
         let _ = record_event_locked(self, &cable_sent_event(cable));
+        self.remove_expired_cables_locked(cable.created_at());
         Ok(cable.clone())
     }
 
@@ -5475,6 +5504,7 @@ mod tests {
         finish_requires_the_current_station_and_files_the_outcome,
         a_cancel_is_kept_from_its_first_request_until_the_brief_finishes,
         a_filed_brief_is_read_in_any_state,
+        an_expired_cable_goes_after_its_retention_unless_a_kept_cable_replies_to_it,
         a_finished_brief_is_read_with_the_provenance_it_came_with,
         expired_leases_requeue_or_fail_at_the_run_limit,
         a_brief_filed_lost_is_refiled_only_as_lost,
@@ -6641,6 +6671,80 @@ mod tests {
                 .kind(),
             io::ErrorKind::InvalidInput
         );
+    }
+
+    /// A Cable that expired `ago` seconds before `CABLE_NOW`, sent a quarter hour earlier.
+    fn cable_expired_ago(id: &str, ago: f64, reply_to: Option<&str>) -> Cable {
+        const CABLE_NOW: f64 = 1_800_000_000.0;
+        let now = CABLE_NOW;
+        let mut draft = CableDraft::new(
+            "007".into(),
+            "operation-a".into(),
+            "station-a".into(),
+            CableTarget::try_new(CableScope::Agent, Some("008".into())).unwrap(),
+            "Body".into(),
+            vec![CableRecipient::try_new("008".into(), None, CableState::Queued).unwrap()],
+            format!("send-{id}"),
+            id.into(),
+            now - ago - 900.0,
+            now - ago,
+        );
+        if let Some(parent) = reply_to {
+            draft = draft.reply_to(parent);
+        }
+        Cable::try_new(draft, &Default::default()).unwrap()
+    }
+
+    fn an_expired_cable_goes_after_its_retention_unless_a_kept_cable_replies_to_it(
+        store: &dyn Store,
+    ) {
+        let days = |n: f64| n * 86_400.0;
+        let mut limits = RegistryLimits::default();
+        limits.cables.keep_expired = TimeLimit::UNBOUNDED;
+        let registry = store.handle_with(limits.clone());
+        let alone = cable_expired_ago("c-alone", days(10.0), None);
+        let parent = cable_expired_ago("c-parent", days(10.0), None);
+        let old_chain = cable_expired_ago("c-chain-a", days(10.0), None);
+        let old_reply = cable_expired_ago("c-chain-b", days(9.0), Some("c-chain-a"));
+        let recent = cable_expired_ago("c-recent", 7_200.0, None);
+        let live_reply = cable_expired_ago("c-live", -3_600.0, Some("c-parent"));
+        for cable in [
+            &alone,
+            &parent,
+            &old_chain,
+            &old_reply,
+            &recent,
+            &live_reply,
+        ] {
+            registry.submit_cable(cable).unwrap();
+        }
+        limits.cables.keep_expired = TimeLimit::secs(86_400);
+        registry.set_limits(limits.clone());
+        // Writing the next Cable removes what has aged out.
+        registry
+            .submit_cable(&cable_expired_ago("c-next", -900.0, None))
+            .unwrap();
+        let held = |id: &str| registry.get_cable(id).unwrap().is_some();
+        assert!(!held("c-alone"), "expired ten days ago, nothing replies");
+        assert!(held("c-parent"), "a live Cable replies to it");
+        assert!(held("c-recent"), "expired inside the retention");
+        assert!(held("c-live") && held("c-next"));
+        assert!(
+            !held("c-chain-a") && !held("c-chain-b"),
+            "a reply that is itself past the retention keeps nothing"
+        );
+        // Its idempotency key is free again.
+        assert_eq!(registry.find_cable("007", "send-c-alone").unwrap(), None);
+
+        // With no retention nothing is removed.
+        limits.cables.keep_expired = TimeLimit::UNBOUNDED;
+        registry.set_limits(limits);
+        let old = cable_expired_ago("c-ancient", days(100.0), None);
+        registry.submit_cable(&old).unwrap();
+        registry
+            .submit_cable(&cable_expired_ago("c-after", -900.0, None))
+            .unwrap();
+        assert!(held("c-ancient") && held("c-parent"));
     }
 
     fn cable_store_is_idempotent_and_rejects_conflicting_retries(store: &dyn Store) {

@@ -18451,6 +18451,29 @@
                   "default": 86400.0,
                   "x-null-reads-as": "none"
                 },
+                "keep_expired": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "format": "seconds"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "none"
+                      ],
+                      "x-enum-labels": {
+                        "none": "No limit"
+                      }
+                    }
+                  ],
+                  "format": "seconds",
+                  "title": "Keep expired Cables for",
+                  "description": "Seconds an expired Cable is kept: storing a Cable removes, with its recipients, each one that expired more than this before the new Cable was sent, but not one that a Cable still kept replies to. A Cable removed is no longer found by its sender's retry key. Null keeps every expired Cable.",
+                  "default": 604800.0,
+                  "x-null-reads-as": "none"
+                },
                 "page": {
                   "anyOf": [
                     {
@@ -18481,6 +18504,7 @@
                 "records": 10000,
                 "body_bytes": 16384,
                 "max_ttl": 86400.0,
+                "keep_expired": 604800.0,
                 "page": 1000
               }
             },
@@ -21238,6 +21262,7 @@
               "records": 10000,
               "body_bytes": 16384,
               "max_ttl": 86400.0,
+              "keep_expired": 604800.0,
               "page": 1000
             },
             "clearance": {

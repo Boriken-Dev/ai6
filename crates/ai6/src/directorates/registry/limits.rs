@@ -620,6 +620,14 @@ pub struct CableLimits {
     #[map(default = CableLimits::default().max_ttl)]
     #[builder(rank = "descending")]
     pub max_ttl: TimeLimit,
+    /// Seconds an expired Cable is kept: storing a Cable removes, with its recipients, each one
+    /// that expired more than this before the new Cable was sent, but not one that a Cable still
+    /// kept replies to. A Cable removed is no longer found by its sender's retry key. Null keeps
+    /// every expired Cable.
+    #[schema(title = "Keep expired Cables for")]
+    #[map(default = CableLimits::default().keep_expired)]
+    #[builder(rank = "descending")]
+    pub keep_expired: TimeLimit,
     /// Cables one read of an inbox or of the held Cables takes.
     #[schema(title = "Cables in one read")]
     #[map(default = CableLimits::default().page)]
@@ -634,6 +642,7 @@ impl Default for CableLimits {
             records: Limit::at(10_000),
             body_bytes: Limit::at(16 * KIB),
             max_ttl: TimeLimit::secs(24 * 60 * 60),
+            keep_expired: TimeLimit::secs(7 * 24 * 3_600),
             page: Limit::at(1_000),
         }
     }

@@ -852,6 +852,30 @@ where
     Option::deserialize(deserializer)
 }
 
+/// Says in the log that sending a Cable removed `removed` expired ones; nothing when there were none.
+pub(super) fn say_removed(removed: u64, limits: &CableLimits) {
+    if removed > 0 {
+        tracing::info!("{}", removed_words(removed, limits));
+    }
+}
+
+fn removed_words(removed: u64, limits: &CableLimits) -> String {
+    let kept = limits.keep_expired.get().unwrap_or_default().as_secs();
+    let kept = if kept > 0 && kept.is_multiple_of(86_400) {
+        format!("{} days", kept / 86_400)
+    } else {
+        format!("{kept} seconds")
+    };
+    let (cables, went) = if removed == 1 {
+        ("Cable", "was")
+    } else {
+        ("Cables", "were")
+    };
+    format!(
+        "{removed} {cables} that expired more than {kept} ago {went} removed ([registry.limits.cables] keep_expired)"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -876,6 +900,20 @@ mod tests {
         .mission("mission-1")
         .run("run-7")
         .conversation("conversation-1")
+    }
+
+    #[test]
+    fn what_a_retention_removed_is_said_with_its_span() {
+        let mut limits = CableLimits::default();
+        assert_eq!(
+            removed_words(12, &limits),
+            "12 Cables that expired more than 7 days ago were removed ([registry.limits.cables] keep_expired)"
+        );
+        limits.keep_expired = crate::bounds::TimeLimit::secs(90);
+        assert_eq!(
+            removed_words(1, &limits),
+            "1 Cable that expired more than 90 seconds ago was removed ([registry.limits.cables] keep_expired)"
+        );
     }
 
     #[test]

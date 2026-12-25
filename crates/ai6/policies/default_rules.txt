@@ -276,6 +276,7 @@ registry limits.briefs.provenance_bytes
 registry limits.briefs.record_bytes
 registry limits.briefs.records
 registry limits.cables.body_bytes
+registry limits.cables.keep_expired
 registry limits.cables.max_ttl
 registry limits.cables.page
 registry limits.cables.record_bytes

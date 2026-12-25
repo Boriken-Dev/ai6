@@ -531,6 +531,7 @@ much, is `[assistant.gateway] log_age` and `log_bytes` ([Moneypenny](assistant.m
 | `records` | 10,000 | **Cable records kept.** Cable records the Registry holds. |
 | `body_bytes` | 16 KiB | **Longest Cable body.** UTF-8 bytes of a Cable's body the Registry stores. |
 | `max_ttl` | 86,400 (a day) | **Longest a Cable lives.** Seconds a Cable the Registry stores may live. |
+| `keep_expired` | 604,800 (7 days) | **Keep expired Cables for.** Seconds an expired Cable is kept: storing a Cable removes, with its recipients, each one that expired more than this before the new Cable was sent, but not one that a Cable still kept replies to. A Cable removed is no longer found by its sender's retry key. Null keeps every expired Cable. |
 | `page` | 1,000 | **Cables in one read.** Cables one read of an inbox or of the held Cables takes. |
 <!-- schema:record.registry.limits.cables:end -->
 

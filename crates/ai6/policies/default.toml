@@ -190,6 +190,7 @@ description = "AI6's own defaults: a setting outside them is listed, and the set
 "limits.cables.records" = { expect = "at_least", value = "10000", note = "Cable records kept: a value above 10000, or no bound, lets more through than the default does" }
 "limits.cables.body_bytes" = { expect = "at_least", value = "16384", note = "Longest Cable body: a value above 16384, or no bound, lets more through than the default does" }
 "limits.cables.max_ttl" = { expect = "at_least", value = "86400s", note = "Longest a Cable lives: a value above 86400s, or no bound, lets more through than the default does" }
+"limits.cables.keep_expired" = { expect = "at_least", value = "604800s", note = "Keep expired Cables for: a value above 604800s, or no bound, lets more through than the default does" }
 "limits.cables.page" = { expect = "at_least", value = "1000", note = "Cables in one read: a value above 1000, or no bound, lets more through than the default does" }
 "limits.clearance.record_bytes" = { expect = "at_least", value = "16384", note = "Largest clearance grant: a value above 16384, or no bound, lets more through than the default does" }
 "limits.clearance.grants" = { expect = "at_least", value = "10000", note = "Clearance grants: a value above 10000, or no bound, lets more through than the default does" }

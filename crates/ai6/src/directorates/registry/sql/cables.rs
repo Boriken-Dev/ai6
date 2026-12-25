@@ -16,7 +16,8 @@ use super::rows::{bounded, end, exact, place, seconds, unread};
 use super::runs::AT_ONCE;
 use super::{SqlRegistry, timeline, to_json};
 use crate::directorates::registry::cables::{
-    Cable, CableDraft, CableRecipient, CableScope, CableState, CableTarget, stored_limits,
+    Cable, CableDraft, CableRecipient, CableScope, CableState, CableTarget, say_removed,
+    stored_limits,
 };
 use crate::directorates::registry::limits::CableLimits;
 use crate::directorates::registry::store::{
@@ -156,6 +157,11 @@ pub(super) const QUOTAS: Family = Family {
 
 /// Cables read at a time on the way back.
 const PAGE: usize = 64;
+
+/// Most Cable IDs one statement names: a statement carries a bound number of values, the least of
+/// them SQLite's 32,766. With more Cables kept replied to than this, nothing is removed until
+/// fewer are.
+const MOST_NAMED: usize = 10_000;
 
 fn old_text(text: &str) -> io::Result<Cable> {
     serde_json::from_str(text).map_err(|error| unread("a Cable", &error))
@@ -371,6 +377,35 @@ impl SqlRegistry {
     fn page_allows(&self, limit: usize) -> bool {
         limit > 0 && self.current_limits().cables.page.allows(limit)
     }
+
+    /// Removes the Cables that expired before `before`, and their recipients, but for those a
+    /// Cable that did not expire before it replies to; the caller holds the tables. Both
+    /// statements name the same Cables, for nothing else writes between them.
+    fn remove_expired_cables(&self, tx: &mut Tx<'_>, before: Timestamp) -> io::Result<u64> {
+        // What the Cables that stay reply to. The store compares a column that may be empty only
+        // against a list, so those few are read first.
+        let replies = Query::table(&TABLE)
+            .columns(&["reply_to"])
+            .filter(Filter::not_null("reply_to").and(Filter::ge("expires_at", before)));
+        let records = tx.records()?;
+        let replied_to: Vec<(Option<String>,)> = records.select(&replies)?;
+        let replied_to: Vec<String> = replied_to.into_iter().filter_map(|(id,)| id).collect();
+        if replied_to.len() > MOST_NAMED {
+            // Too many to name in one statement; the next Cable sent asks again.
+            return Ok(0);
+        }
+        let mut gone = Filter::lt("expires_at", before);
+        if !replied_to.is_empty() {
+            gone = gone.and(Filter::in_list("id", replied_to.iter().map(String::as_str)).not());
+        }
+        let recipients = Query::table(&TABLE).columns(&["id"]).filter(gone.clone());
+        records.delete_where(&RECIPIENTS, &Filter::in_query("cable", recipients))?;
+        let removed = records.delete_where(&TABLE, &gone)?;
+        if removed > 0 && self.db.keeps(FAMILY.kept) {
+            forget_gone(tx, &FAMILY)?;
+        }
+        Ok(removed)
+    }
 }
 
 impl CableStore for SqlRegistry {
@@ -379,7 +414,9 @@ impl CableStore for SqlRegistry {
         if !bounded(cable, limits.cables.record_bytes)? {
             return Err(invalid_data("Cable record exceeds the size limit"));
         }
-        self.db.write_records(|tx| {
+        let mut removed = 0;
+        let stored = self.db.write_records(|tx| {
+            removed = 0;
             tx.records()?
                 .hold(&[&*TABLE, &*RECIPIENTS, &*timeline::TABLE])?;
             let sent = request(cable.sender_agent(), cable.idempotency_key());
@@ -399,9 +436,15 @@ impl CableStore for SqlRegistry {
                 ));
             }
             insert(tx, cable)?;
+            if let Some(keep) = limits.cables.keep_expired.get() {
+                let before = place(cable.created_at() - keep.as_secs_f64());
+                removed = self.remove_expired_cables(tx, before)?;
+            }
             self.note_event(tx, &cable_sent_event(cable))?;
             Ok(cable.clone())
-        })
+        })?;
+        say_removed(removed, &limits.cables);
+        Ok(stored)
     }
 
     fn find_cable(&self, sender_agent: &str, idempotency_key: &str) -> io::Result<Option<Cable>> {
