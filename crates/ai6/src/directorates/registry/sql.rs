@@ -98,6 +98,8 @@ mod runs;
 #[cfg(test)]
 mod runs_tests;
 mod sealed;
+#[cfg(test)]
+mod sealed_reads_tests;
 mod sleepers;
 #[cfg(all(test, feature = "postgres"))]
 mod slow_link;

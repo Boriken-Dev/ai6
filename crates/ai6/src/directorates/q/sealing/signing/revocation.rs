@@ -195,13 +195,9 @@ impl Trust {
             known.refreshed = Some(now);
         }
         let mut learned = 0;
-        for name in registry.sealed_revisions()?.into_keys() {
-            if !name.starts_with(REVOKED_PREFIX) {
-                continue;
-            }
-            let Some(record) = registry.sealed_value(&name)? else {
-                continue;
-            };
+        // The revocations alone, read together: not every sealed value and then each revocation.
+        for record in registry.sealed_values_with_prefix(REVOKED_PREFIX)? {
+            let name = record.name.clone();
             let Some(revocation) = record
                 .copies
                 .get(COPY)

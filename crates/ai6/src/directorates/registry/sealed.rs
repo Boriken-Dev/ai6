@@ -208,6 +208,23 @@ pub trait SealedStore {
     /// Returns an error when the Registry cannot be read.
     fn sealed_names_with_prefix(&self, prefix: &str) -> io::Result<Vec<String>>;
 
+    /// The sealed values whose names begin with `prefix`, by name. A Registry in a database reads
+    /// them in one statement, however many there are; the default reads each by itself. A value
+    /// removed while they are read is not among them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Registry cannot be read, or one of the values cannot be.
+    fn sealed_values_with_prefix(&self, prefix: &str) -> io::Result<Vec<SealedRecord>> {
+        let mut found = Vec::new();
+        for name in self.sealed_names_with_prefix(prefix)? {
+            if let Some(record) = self.sealed_value(&name)? {
+                found.push(record);
+            }
+        }
+        Ok(found)
+    }
+
     /// Writes `copies` as the next revision of `name` and returns that revision. `now` is Unix
     /// seconds.
     ///
