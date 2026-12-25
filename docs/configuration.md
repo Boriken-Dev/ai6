@@ -308,7 +308,7 @@ directory, the Operations whose Missions reach the web, whether Moneypenny's all
 elevated Station). A fact that is a list is judged with `items_equal`; `default` expects none.
 `default` holds the rules the lists of settings outside their defaults were made from.
 A fact only a moment knows is judged when it comes: `facts.address.has_login`,
-`facts.peer.*` and `facts.charge.keeper_clearance` (refused by `default`), and `facts.runner.other_build`
+`facts.peer.*` and `facts.charge.keeper_clearance` (refused by `default`), `facts.charge.keeper_holds_elsewhere` (an Agent that keeps an Operation's charge at `00` without being posted to that Operation alone, reported by `default`), and `facts.runner.other_build`
 ([a runner of another build](theaters.md#the-field-runner), reported by `default`) and
 `facts.route.ambient_login` ([a route with no account](agents.md#routes) that runs on the login its
 harness keeps for the Station's user, reported by `default`). A policy refuses either by `on_unmet =

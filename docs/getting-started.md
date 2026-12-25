@@ -227,8 +227,13 @@ no harness process of a Run that ended.
   configuration provider; a roster or a charge you write yourself is never overwritten. Deleting the
   charge record is how to go without one.
 - Registering an Operation that has no charge of its own writes `operation:<code>`, kept by an Agent
-  of its own that holds `00` on that Operation alone and cannot be posted to one whose clearance
-  ceiling is below `00`. A new root Operation that sets no `clearance` ceiling is given `00`, which
+  of its own that holds `00` on that Operation and the Operations under it, and on no other: its record
+  says `posted_only_to` that Operation, so a roster that names it, or another Operation whose ceiling is `00`, does not
+  make it theirs, and no other Operation's charge can name it. It cannot be posted to one whose clearance ceiling is
+  below `00` either. A keeper written before `posted_only_to` existed holds `00` wherever a ceiling allows; no
+  record is changed for it. `ai6 config check` and the Station's check-in say which, as `facts.charge.keeper_holds_elsewhere`
+  (outside the `default` profile), and `ai6ctl set agent AGENT posted_only_to=OPERATION` narrows it (a keeper of several Operations is
+  first split: an Agent for each, which extends it and is posted to that Operation, named by its charge). A new root Operation that sets no `clearance` ceiling is given `00`, which
   its keeper needs; one that sets a lower ceiling keeps it and is told it has no charge. A child that
   sets none keeps its parent's ceiling, which may be locked, and is given a charge only when that
   ceiling is `00`.

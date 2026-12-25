@@ -1139,7 +1139,15 @@ its own check: `sealing.marks`, beside its sealing key, holds the newest revisio
 scope key record and each value, and the key IDs a scope has retired. A record older than that, or a key
 put back that was replaced, is refused as a rollback; a removed value leaves a tombstone, so its
 revisions never start again. Restoring the Registry from a backup makes every Station refuse until its
-marks file is removed. A `pins` field (Station to certificate fingerprint) is kept in the key record
+marks are forgotten: on each Station whose marks are ahead of the restored Registry, stop the Station, run
+`ai6 secret-trust forget-marks` (it asks for a yes at a terminal; a script gives `--yes`), and start it.
+The command refuses while the Registry shows the Station checking in (within `[registry.limits.stations]
+gone_dark_after`) or something listens on `[station] listen` (a Station that cannot reach its Registry
+still runs; one started with `--listen` is not seen), says what goes (the Station refuses no rollback, a put-back key record or an answered
+request, until it has read each record again after its next start, which makes new marks) and writes
+`station.sealing_marks.forget.intent` to the Registry's audit log before it removes `sealing.marks` and
+`sealing.marks.lock`, and `station.sealing_marks.forgotten` after. Where the Registry cannot be written to,
+it says so and leaves the marks. A Station with no marks file has nothing to forget. A `pins` field (Station to certificate fingerprint) is kept in the key record
 and checked each time the key is wrapped again: a rotation wraps to the key the Station's certificate
 names now, only after it verifies, and a wrap whose public key is not the opening Station's own is refused. A
 write that overlaps a rotation is encrypted again under the new key before it returns; a rotation that
