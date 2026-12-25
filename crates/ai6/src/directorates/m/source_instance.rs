@@ -248,6 +248,12 @@ pub struct Decisions {
     /// given in the app when unset.
     #[schema(title = "An approval lasts", format = "seconds")]
     pub approval_secs: Option<u64>,
+    /// Seconds the tracker's clock may be ahead of the Station's. A comment decides the
+    /// revision that waited when it was made, by the tracker's own time, so one made less than
+    /// this long after the Agent asked again may have been written before it: it decides
+    /// nothing, and its author comments again.
+    #[schema(title = "Tracker clock skew", format = "seconds")]
+    pub clock_skew_secs: Option<u64>,
 }
 
 /// The keys of an instance that the desk reads itself; the others belong to the provider.

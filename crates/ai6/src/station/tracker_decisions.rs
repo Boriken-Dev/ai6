@@ -40,7 +40,16 @@ impl Decisions {
     pub(crate) fn enabled(&self) -> bool {
         !self.approvers.is_empty()
     }
+
+    /// How far the tracker's clock may be ahead of the Station's.
+    pub(crate) fn clock_skew(&self) -> Duration {
+        self.clock_skew_secs
+            .map_or(DEFAULT_CLOCK_SKEW, Duration::from_secs)
+    }
 }
+
+/// How far a tracker's clock may be ahead of the Station's when the instance says nothing.
+pub(crate) const DEFAULT_CLOCK_SKEW: Duration = Duration::from_secs(30);
 
 /// What a comment asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,11 +72,18 @@ pub(crate) fn command_of(body: &str) -> Option<Command> {
     Some(Command::Reject(reason.trim().to_owned()))
 }
 
-/// The revision of `request` that was asked at `made`, which a comment made then read; `None`
-/// before the first was asked.
-fn revision_read(request: &ApprovalRequest, made: f64) -> Option<u32> {
-    if request.requested_at <= made {
-        return Some(request.revision);
+/// The revision of `request` that a comment made at `made` read, by the tracker's clock, which may
+/// be `skew` seconds ahead of the Station's: only one made that long after the revision was
+/// asked can be sure to have read it. The text is why not.
+fn revision_read(request: &ApprovalRequest, made: f64, skew: f64) -> Result<u32, String> {
+    if made >= request.requested_at + skew {
+        return Ok(request.revision);
+    }
+    if made >= request.requested_at {
+        return Err(format!(
+            "the comment was made less than {skew:.0} s after revision {} was asked, so it may have read the one before; comment again",
+            request.revision
+        ));
     }
     request
         .earlier
@@ -75,6 +91,9 @@ fn revision_read(request: &ApprovalRequest, made: f64) -> Option<u32> {
         .rev()
         .find(|revision| revision.at <= made)
         .map(|revision| revision.revision)
+        .ok_or_else(|| {
+            "the comment was made before the request was asked, so it read nothing of it".to_owned()
+        })
 }
 
 /// Why a command decided nothing.
@@ -163,11 +182,16 @@ pub(crate) fn settle(
         refuse("that request needs a person with agent.configure");
         return;
     }
-    let Some(read) = unix_of(&reply.created).and_then(|made| revision_read(request, made)) else {
-        refuse(
-            "the comment has no time before the request was asked, so it cannot say which revision it read",
-        );
+    let Some(made) = unix_of(&reply.created) else {
+        refuse("the comment has no time, so it cannot say which revision it read");
         return;
+    };
+    let read = match revision_read(request, made, decisions.clock_skew().as_secs_f64()) {
+        Ok(read) => read,
+        Err(why) => {
+            refuse(&why);
+            return;
+        }
     };
     // Refused here, before the audit says it was decided, and again by the Registry when the
     // Agent revises in the moment between.

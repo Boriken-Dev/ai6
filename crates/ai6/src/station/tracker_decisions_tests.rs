@@ -95,7 +95,8 @@ impl World {
 
     /// Green ink the Mission's Agent waits for.
     fn ask(&self, kind: &str, target: &str) -> String {
-        self.ask_at(kind, target, unix_now())
+        // Long enough ago for a comment made now to be past the tracker's clock skew.
+        self.ask_at(kind, target, unix_now() - 120.0)
     }
 
     /// As [`ask`](Self::ask), asked at `now`.
@@ -167,6 +168,13 @@ impl World {
                 at,
             )
             .unwrap();
+    }
+
+    /// The comment `id` as its author edited it afterwards: its creation time stays, its text is new.
+    fn edit(&self, id: &str, body: &str) {
+        let mut said = self.said.0.lock().unwrap();
+        let reply = said.iter_mut().find(|reply| reply.id == id).unwrap();
+        body.clone_into(&mut reply.body);
     }
 
     fn poll(&self) {
@@ -433,4 +441,72 @@ fn a_comment_on_a_request_sent_back_to_its_agent_decides_nothing() {
             .target
             .contains("sent back")
     );
+}
+
+#[test]
+fn a_comment_edited_after_the_agent_asked_again_still_read_the_revision_it_was_made_on() {
+    let world = World::new(LISTED);
+    let now = unix_now();
+    let id = world.ask_at("merge", "PR 42", now - 300.0);
+    // Made while revision 1 (PR 42) waited, and said nothing that decides.
+    world.comment_at("c-1", "alice-id", "looks fine to me", now - 250.0);
+    world.poll();
+    world.revise(&id, "PR 43", now - 200.0, now - 190.0);
+    // Edited into a command after revision 2 (PR 43) was asked: its creation time is old, its
+    // text is new, and its author never read PR 43. The Station saw it as a comment first, so it
+    // is not read again as a command.
+    world.edit("c-1", "/approve");
+    world.poll();
+    assert!(matches!(world.status(&id), ApprovalStatus::Pending(_)));
+    assert!(world.audited("green_ink.approved").is_empty());
+    // One the Station sees for the first time already edited (it was down when it was made) is
+    // refused for the revision its creation time names, not read as one for PR 43.
+    world.comment_at("c-2", "alice-id", "/approve", now - 250.0);
+    world.poll();
+    assert!(matches!(world.status(&id), ApprovalStatus::Pending(_)));
+    assert!(world.audited("green_ink.approved").is_empty());
+    let refused = world.audited("green_ink.refused");
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].target.contains("revision 2 waits now"),
+        "{}",
+        refused[0].target
+    );
+}
+
+#[test]
+fn a_tracker_clock_ahead_of_the_station_s_cannot_sign_the_revision_it_was_not_made_on() {
+    let now = unix_now();
+    for (skew, comment_at, signed) in [
+        // The default allows 30 s: a comment 10 s after revision 2 was asked may have been
+        // written before it, by a clock that runs ahead, and decides nothing.
+        ("", now - 40.0, false),
+        ("", now - 15.0, true),
+        // The instance says how far its tracker's clock can be ahead.
+        (", clock_skew_secs = 0", now - 40.0, true),
+        (", clock_skew_secs = 120", now - 15.0, false),
+    ] {
+        let world = World::new(&format!(
+            "decisions = {{ approvers = [\"alice-id\"]{skew} }}"
+        ));
+        let id = world.ask_at("merge", "PR 42", now - 300.0);
+        world.revise(&id, "PR 43", now - 100.0, now - 50.0);
+        world.comment_at("c-1", "alice-id", "/approve", comment_at);
+        world.poll();
+        match (world.status(&id), signed) {
+            (ApprovalStatus::Decided(approval), true) => {
+                assert_eq!(approval.request.revision, 2, "{skew} {comment_at}");
+            }
+            (ApprovalStatus::Pending(_), false) => {
+                let refused = world.audited("green_ink.refused");
+                assert_eq!(refused.len(), 1, "{refused:?}");
+                assert!(
+                    refused[0].target.contains("comment again"),
+                    "{}",
+                    refused[0].target
+                );
+            }
+            _ => panic!("{skew:?} {comment_at}: signed {signed} did not hold"),
+        }
+    }
 }
