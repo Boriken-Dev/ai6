@@ -1745,7 +1745,8 @@ no comment that names one, so the comment's own time does. A request its Agent r
 since refuses the comment (`decision_refused`, "revision N waits now"), and a comment made before the
 request was asked, or with no time, decides nothing. The tracker's clock may run ahead of the
 Station's, so a comment made less than `clock_skew_secs` after the revision was asked (30 when
-unset) may have been written before it: it decides nothing (`comment again`). A comment edited
+unset) may have been written before it: it decides nothing, and the
+Mission's timeline says to comment again; AI6 posts nothing on the tracker about it. A comment edited
 after it was made keeps the time it was made, so an edit into a command after the Agent asked again
 is refused, and one the Station already saw as another comment is not read again as a command. It is made as `tracker:INSTANCE:ACCOUNT` and shown on the request as
 its signer. Before anything is decided an audit record is written (`green_ink.approved` or

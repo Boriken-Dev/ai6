@@ -4438,8 +4438,9 @@ pub trait ApprovalStore {
 
 Every read that takes `now` first records pending requests past their expiry as `Expired`.
 `decide_approval` returns `NotFound` for an unknown request, `AlreadyExists` when it was
-decided otherwise or expired, and `InvalidInput` for an approval without a later expiry or
-a refusal with one; the same decision again returns the record. `approve_by_class` counts
+decided otherwise or by somebody else, at another revision or expired, and `InvalidInput` for an
+approval without a later expiry or a refusal with one; the same person's same decision again
+returns the record. `approve_by_class` counts
 one use of the first live covering class authorisation (oldest first) and stores the
 approval as already told; it returns `None` for a request already stored. Two things hold a
 step taken without green ink: the harness gate (below) and leased credentials (Station

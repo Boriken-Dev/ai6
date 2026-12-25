@@ -548,15 +548,18 @@ pub(crate) async fn approve(
             authorize_operation_action(&gateway, person.clone(), &operation, "agent.configure")
                 .await?;
         }
-        if let Some(answers) = &request.answers {
-            let schema = req.form.as_ref().ok_or_else(|| {
-                ApiError::invalid("this request has no form to answer".to_owned())
-            })?;
-            ai6::validate_form_answers(schema, answers)
-                .map_err(|error| ApiError::invalid(error.to_string()))?;
-        }
     }
     let revision = revision_named(request.revision)?;
+    if let (Some(ApprovalStatus::Pending(waiting)), Some(answers)) = (&status, &request.answers) {
+        // Before the answers are checked against a form the person did not read.
+        StaleRevision::unless_read(waiting, revision)?;
+        let schema = waiting
+            .form
+            .as_ref()
+            .ok_or_else(|| ApiError::invalid("this request has no form to answer".to_owned()))?;
+        ai6::validate_form_answers(schema, answers)
+            .map_err(|error| ApiError::invalid(error.to_string()))?;
+    }
     let mut ruling = Ruling::approve(person.id.clone(), revision, now, now + lasts);
     if let Some(note) = note {
         ruling = ruling.note(note);
@@ -609,22 +612,20 @@ pub(crate) async fn answer(
         .await
         .map_err(|_| ApiError::internal())?
         .map_err(registry_error)?;
-    let current = match status {
-        Some(ApprovalStatus::Pending(req)) => req,
-        Some(decided) => {
-            let revision = revision_named(request.revision)?;
-            return Err(decided_conflict(Some(decided), revision));
-        }
-        None => return Err(ApiError::not_found().into()),
-    };
-    if !current.question {
+    let status = status.ok_or_else(ApiError::not_found)?;
+    let asked = status.request();
+    if !asked.question {
         authorize_operation_action(&gateway, person.clone(), &operation, "approval.decide").await?;
-        if matches!(current.scope.kind.as_str(), CLEARANCE_KIND | ai6::HOLD_KIND) {
+        if matches!(asked.scope.kind.as_str(), CLEARANCE_KIND | ai6::HOLD_KIND) {
             authorize_operation_action(&gateway, person.clone(), &operation, "agent.configure")
                 .await?;
         }
     }
     let revision = revision_named(request.revision)?;
+    let current = match status {
+        ApprovalStatus::Pending(current) => current,
+        decided => return Err(decided_conflict(Some(decided), revision)),
+    };
     // Before the answers are checked against a form the person did not read.
     StaleRevision::unless_read(&current, revision)?;
     let schema = current
@@ -2349,9 +2350,12 @@ mod tests {
         let served = served_with(ROLES).await;
         let request = asked(&served, "moved-on", 3600);
         revised(&served, &request, 1, "origin:refs/heads/release");
-        // A person read revision 1 while somebody else sent it back and the Agent asked again.
+        // A person read revision 1 while somebody else sent it back and the Agent asked again;
+        // answers to the form of revision 1 are not judged by what revision 2 asks.
         for (verb, body) in [
             ("approve", serde_json::json!({ "note": "ship it" })),
+            ("approve", serde_json::json!({ "answers": {} })),
+            ("answer", serde_json::json!({ "answers": {} })),
             ("reject", serde_json::json!({ "reason": "no" })),
             ("rework", serde_json::json!({ "note": "change it" })),
             ("say", serde_json::json!({ "text": "why" })),
@@ -2461,5 +2465,49 @@ mod tests {
             assert_eq!(decided.by, "operator-007", "{verb}");
             assert_eq!(decided.decision, ai6::Decision::Approved, "{verb}");
         }
+        // Who decided it is not said to a person who may not decide.
+        let viewer = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/answer", other.id),
+            Some(serde_json::json!({ "answers": {} })),
+        )
+        .await;
+        assert_eq!(viewer.status(), 403);
+    }
+
+    #[tokio::test]
+    async fn a_second_person_s_approval_is_told_who_approved_and_is_not_audited_as_an_approval() {
+        let two = ROLES.replace(r#"role = "viewer""#, r#"role = "signer""#);
+        let served = served_with(&two).await;
+        let request = asked(&served, "approved-twice", 3600);
+        let path = format!("G/green-ink/{}/approve", request.id);
+        let approve = async |token: &str| {
+            let body = Some(serde_json::json!({}));
+            call(&served, token, reqwest::Method::POST, &path, body).await
+        };
+        assert_eq!(approve(&served.operator).await.status(), 200);
+        // The same person's approval sent again answers with the record.
+        assert_eq!(approve(&served.operator).await.status(), 200);
+        let conflict = refused(approve(&served.viewer).await).await;
+        assert_eq!(
+            conflict.error,
+            "the request was already approved by operator-007"
+        );
+        assert_eq!(conflict.decided.expect("who approved").by, "operator-007");
+        let approvers: Vec<_> = served
+            .registry
+            .audit_records()
+            .unwrap()
+            .into_iter()
+            .filter(|record| record.action == "green_ink.approved")
+            .map(|record| record.actor)
+            .collect();
+        assert!(!approvers.is_empty());
+        assert!(
+            approvers.iter().all(|actor| actor == "operator-007"),
+            "{approvers:?}"
+        );
     }
 }

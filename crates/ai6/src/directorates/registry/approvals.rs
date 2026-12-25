@@ -963,14 +963,20 @@ impl StaleRevision {
 impl std::fmt::Display for StaleRevision {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(decided) = &self.decided {
-            return write!(
+            write!(
                 formatter,
-                "the request was already {} by {} (revision {} was decided; you read revision {})",
+                "the request was already {} by {}",
                 ai6_diptel::word_of(&decided.decision),
                 decided.by,
-                self.waiting,
-                self.signed
-            );
+            )?;
+            if self.waiting != self.signed {
+                write!(
+                    formatter,
+                    " (revision {} was decided; you read revision {})",
+                    self.waiting, self.signed
+                )?;
+            }
+            return Ok(());
         }
         if self.awaiting == Awaiting::Agent {
             return write!(
@@ -1943,13 +1949,14 @@ pub trait ApprovalStore {
         now: f64,
     ) -> io::Result<Option<Approval>>;
 
-    /// Decides a pending request. Repeating the same decision returns the record.
+    /// Decides a pending request. The same person repeating the same decision gets the record.
     ///
     /// # Errors
     ///
-    /// `NotFound` for an unknown request; `AlreadyExists` when it was decided otherwise or
-    /// expired before `ruling.at`; `InvalidInput` for an approval without an expiry after
-    /// `ruling.at`, a ruling that is not approve or reject, or an oversized note or signer.
+    /// `NotFound` for an unknown request; `AlreadyExists` when somebody else decided it, it was
+    /// decided otherwise, another revision waits, or it expired before `ruling.at`;
+    /// `InvalidInput` for an approval without an expiry after `ruling.at`, a ruling that is not
+    /// approve or reject, or an oversized note or signer.
     fn decide_approval(&self, operation: &str, id: &str, ruling: &Ruling) -> io::Result<Approval>;
 
     /// Withdraws an approval before it expires. Revoking again returns the record as it was
@@ -2346,6 +2353,7 @@ impl ApprovalStore for FileRegistry {
             )),
             Some(ApprovalStatus::Decided(approval))
                 if approval.decision == ruling.decision
+                    && approval.signer == ruling.signer
                     && approval.request.revision == ruling.revision
                     && (ruling.option.is_none() || approval.option == ruling.option) =>
             {

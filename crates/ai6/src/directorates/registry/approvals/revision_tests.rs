@@ -270,11 +270,18 @@ fn a_decided_request_names_who_decided_it_to_a_late_signer(store: &dyn Store) {
     registry
         .decide_approval("G", &asked.id, &Ruling::reject("ana", 1, NOW + 1.0, None))
         .unwrap();
-    // The same decision of the same revision returns the record; another is refused with who
-    // decided and how.
+    // The same person's same decision of the same revision returns the record; another is refused
+    // with who decided and how.
     registry
         .decide_approval("G", &asked.id, &Ruling::reject("ana", 1, NOW + 2.0, None))
         .unwrap();
+    let second = registry
+        .decide_approval("G", &asked.id, &Ruling::reject("bo", 1, NOW + 2.5, None))
+        .unwrap_err();
+    assert_eq!(
+        stale(&second).to_string(),
+        "the request was already rejected by ana"
+    );
     let late = registry
         .decide_approval(
             "G",

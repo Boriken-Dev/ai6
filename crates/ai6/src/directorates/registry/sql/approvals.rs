@@ -1091,6 +1091,7 @@ impl ApprovalStore for SqlRegistry {
                 )),
                 Some((_, ApprovalStatus::Decided(approval)))
                     if approval.decision == ruling.decision
+                        && approval.signer == ruling.signer
                         && approval.request.revision == ruling.revision
                         && (ruling.option.is_none() || approval.option == ruling.option) =>
                 {
