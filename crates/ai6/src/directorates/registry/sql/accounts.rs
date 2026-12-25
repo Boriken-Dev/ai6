@@ -402,9 +402,12 @@ fn rows_in(records: &mut RecordTx<'_>, which: &Filter) -> io::Result<Vec<Account
     Ok(found.into_iter().map(|stored| stored.row).collect())
 }
 
+/// The claims on each account, by its name.
+type Claims = BTreeMap<String, Vec<AccountClaim>>;
+
 /// Every account with the seats that have not lapsed as its claims.
 fn states_in(records: &mut RecordTx<'_>) -> io::Result<Vec<AccountState>> {
-    let mut claims = BTreeMap::<String, Vec<AccountClaim>>::new();
+    let mut claims = Claims::new();
     for seat in SEATS.live(records).map_err(refused)? {
         let Seat {
             account,
@@ -423,8 +426,11 @@ fn states_in(records: &mut RecordTx<'_>) -> io::Result<Vec<AccountState>> {
             operation: project,
         });
     }
-    Ok(rows_in(records, &Filter::all())?
-        .into_iter()
+    Ok(with_claims(rows_in(records, &Filter::all())?, claims))
+}
+
+fn with_claims(rows: Vec<AccountRow>, mut claims: Claims) -> Vec<AccountState> {
+    rows.into_iter()
         .map(|row| {
             let mut state = AccountState::from(row);
             if let Some(on_it) = claims.remove(&state.account.to_string()) {
@@ -432,7 +438,46 @@ fn states_in(records: &mut RecordTx<'_>) -> io::Result<Vec<AccountState>> {
             }
             state
         })
-        .collect())
+        .collect()
+}
+
+/// The database's clock, which `now` is the expression of, and the claims that have not lapsed by
+/// it, in the order [`Seats::live`] answers them: one statement, where that asks for the clock in
+/// one of its own.
+fn live_claims(tx: &mut Tx<'_>, now: &str) -> io::Result<(f64, Claims)> {
+    let sql = format!(
+        "SELECT clock.now, run, account, holder, project, since, since_nsec, expires, expires_nsec \
+         FROM (SELECT {now} AS now) AS clock LEFT JOIN seats \
+         ON CAST(expires AS DOUBLE PRECISION) + CAST(expires_nsec AS DOUBLE PRECISION) / 1e9 \
+         >= clock.now ORDER BY account, since, since_nsec, run"
+    );
+    let rows = tx.query(&sql, &[])?;
+    let now = match rows.first() {
+        Some(row) => row.real(0)?,
+        None => return Err(invalid_data("the database does not tell its time")),
+    };
+    let mut claims = Claims::new();
+    for row in &rows {
+        // The one row of a database with no claim holds the clock alone.
+        let Some(mission) = row.opt_text(1)? else {
+            continue;
+        };
+        let at = |column: usize| -> io::Result<f64> {
+            let nanos = u32::try_from(row.int(column + 1)?).unwrap_or_default();
+            Timestamp::from_unix(row.int(column)?, nanos)
+                .map(seconds)
+                .map_err(|_| invalid_data("a claim has an invalid time"))
+        };
+        let claim = AccountClaim {
+            station: row.text(3)?,
+            mission,
+            since: at(5)?,
+            expires: at(7)?,
+            operation: row.opt_text(4)?,
+        };
+        claims.entry(row.text(2)?).or_default().push(claim);
+    }
+    Ok((now, claims))
 }
 
 fn put_account(
@@ -674,13 +719,23 @@ impl AccountStore for SqlRegistry {
         self.update_account(account, |state| add_tokens(state, tokens, now, limits))
     }
 
+    /// Two questions with no transaction around them, asked at once on two connections: a Station
+    /// asks before each Run, and one far from its database waits as long as for a single question.
+    /// Only a claim decides, under a hold of both tables, so what is written between the two costs a
+    /// claim that is refused.
     fn account_book(&self, _now: f64) -> io::Result<AccountBook> {
-        self.db.read(|tx| {
-            let now = tx.now()?;
-            Ok(AccountBook {
-                now,
-                accounts: states_in(tx.records()?)?,
-            })
+        let now = self.db.dialect().now_expr();
+        let (claims, accounts) = std::thread::scope(|scope| {
+            let claims = scope.spawn(|| self.db.read_lone(|tx| live_claims(tx, now)));
+            let accounts = self
+                .db
+                .read_lone(|tx| rows_in(tx.records()?, &Filter::all()));
+            (claims.join(), accounts)
+        });
+        let (now, claims) = claims.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        Ok(AccountBook {
+            now,
+            accounts: with_claims(accounts?, claims),
         })
     }
 

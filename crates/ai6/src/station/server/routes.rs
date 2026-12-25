@@ -20,6 +20,7 @@ use crate::directorates::m::placement::AgentFacts;
 use crate::directorates::m::roster::{Agent, AgentRoute, RouteRef};
 use crate::directorates::q::{Account, AccountKind, AccountPool, RouteStanding, choose_route};
 use crate::directorates::registry::accounts::AccountBook;
+use crate::directorates::registry::holds::RosterHold;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::station::overlays::{Store, required_closure};
 
@@ -204,13 +205,12 @@ fn standing_of(
     agent: &Agent,
     route: &AgentRoute,
     place: &Place<'_>,
-    book: &AccountBook,
+    now_on: &NowOn,
 ) -> Result<(OnRoute, RouteStanding), String> {
     if let Some(reason) = (place.refuses)(route) {
         return Err(reason);
     }
-    if let Some(hold) = super::stewardship::hold_on(state, operation, &agent.id, &route.reference())
-    {
+    if let Some(hold) = super::stewardship::covering(&now_on.holds, &agent.id, &route.reference()) {
         return Err(format!("held by {}: {}", hold.by, hold.reason));
     }
     if let Some(clearance) = place.clearance {
@@ -251,7 +251,7 @@ fn standing_of(
         return Err(format!("its model is not available: {reason}"));
     }
     let routed = agent.on_route(route);
-    let (now, states) = (book.now, book.accounts.as_slice());
+    let (now, states) = (now_on.book.now, now_on.book.accounts.as_slice());
     let unknown_use = state.station.limits().accounts.unknown_use_permille;
     let (best, implicit) = match accounts::source_of(state, operation, &routed) {
         accounts::Source::Refused(reason) => return Err(reason),
@@ -309,13 +309,45 @@ pub(super) fn survey(
     agent: &Agent,
     place: &Place<'_>,
 ) -> Survey {
-    let book = accounts::book(state);
+    survey_at(
+        state,
+        operation,
+        agent,
+        place,
+        &NowOn::read(state, operation),
+    )
+}
+
+/// What the Registry says of the accounts and of an Operation's holds, read once for all the Agents
+/// and routes a choice compares: from a Station far from its database each reading is half a second.
+struct NowOn {
+    book: AccountBook,
+    holds: Vec<RosterHold>,
+}
+
+impl NowOn {
+    fn read(state: &DaemonState, operation: Option<&str>) -> Self {
+        Self {
+            book: accounts::book(state),
+            holds: super::stewardship::holds(state, operation),
+        }
+    }
+}
+
+/// [`survey`] by what was already read.
+fn survey_at(
+    state: &DaemonState,
+    operation: Option<&str>,
+    agent: &Agent,
+    place: &Place<'_>,
+    now_on: &NowOn,
+) -> Survey {
     let mut survey = Survey {
         open: Vec::new(),
         closed: Vec::new(),
     };
     for route in agent.route_list() {
-        match standing_of(state, operation, agent, &route, place, &book) {
+        match standing_of(state, operation, agent, &route, place, now_on) {
             Ok(open) => survey.open.push(open),
             Err(reason) => survey.closed.push((route.reference(), reason)),
         }
@@ -352,11 +384,12 @@ pub(super) fn spread_facts(state: &DaemonState, operation: &str, agents: &mut [A
         loadouts: &[],
         private: None,
     };
+    let now_on = NowOn::read(state, Some(operation));
     for facts in agents {
         let Ok(agent) = state.roster.agent(Some(operation), &facts.id) else {
             continue;
         };
-        let found = survey(state, Some(operation), &agent, &place);
+        let found = survey_at(state, Some(operation), &agent, &place, &now_on);
         let standings: Vec<RouteStanding> =
             found.open.iter().map(|(_, standing)| *standing).collect();
         let Some(chosen) = choose_route(&agent.strategies(), &standings, unknown_use) else {

@@ -49,18 +49,21 @@ pub(super) fn held_agents(state: &DaemonState, operation: Option<&str>) -> Vec<S
         .collect()
 }
 
-/// The hold that keeps `route` of `agent` out of use in `operation`, if one does.
-pub(super) fn hold_on(
-    state: &DaemonState,
-    operation: Option<&str>,
+/// The holds on `operation`'s Agents; none when there is no Operation or the Registry cannot be read.
+pub(super) fn holds(state: &DaemonState, operation: Option<&str>) -> Vec<RosterHold> {
+    operation
+        .and_then(|operation| state.intake.holds(operation).ok())
+        .unwrap_or_default()
+}
+
+/// The one of `holds` that covers `route` of `agent`.
+pub(super) fn covering<'a>(
+    holds: &'a [RosterHold],
     agent: &str,
     route: &RouteRef,
-) -> Option<RosterHold> {
-    state
-        .intake
-        .holds(operation?)
-        .ok()?
-        .into_iter()
+) -> Option<&'a RosterHold> {
+    holds
+        .iter()
         .find(|hold| hold.agent == agent && hold.covers(route))
 }
 

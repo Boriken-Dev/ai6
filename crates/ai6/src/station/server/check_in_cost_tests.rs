@@ -63,3 +63,20 @@ fn a_check_in_asks_the_registry_for_a_count_that_does_not_grow_with_the_roster()
     assert!(transactions <= 3, "{transactions} transactions");
     assert!(statements <= 8, "{statements} statements");
 }
+
+#[test]
+fn a_placement_reads_the_accounts_once_however_many_agents_it_compares() {
+    let root = tempfile::tempdir().unwrap();
+    let (state, registry) = station_on_sqlite(root.path());
+    let policy = OperationPolicy::from_roster(&state.roster, "O1").unwrap();
+    assert!(policy.agents.len() > 1);
+    let asked = |agents: usize| {
+        let before = registry.tally().1;
+        let mut compared: Vec<_> = policy.agents.iter().take(agents).cloned().collect();
+        routes::spread_facts(&state, "O1", &mut compared);
+        registry.tally().1 - before
+    };
+    let one = asked(1);
+    assert!(one > 0);
+    assert_eq!(asked(policy.agents.len()), one);
+}

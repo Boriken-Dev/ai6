@@ -354,6 +354,55 @@ fn a_stations_own_clock_decides_nothing() {
     });
 }
 
+/// A Station asks before each Run, and one far from its database waits for each question.
+#[test]
+fn the_account_book_is_two_questions() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        let empty = registry.account_book(0.0).unwrap();
+        assert_eq!(empty.accounts, []);
+        assert!((empty.now - clock()).abs() < 60.0, "the database's clock");
+
+        let pool = pool(&[("a", Some(3)), ("b", None), ("idle", None)]);
+        for (account, mission, operation) in [
+            ("a", "m2", Some("G")),
+            ("a", "m1", None),
+            ("b", "m3", None),
+            ("a", "slept", None),
+        ] {
+            let request = AccountClaimRequest::new(&pool, "s", mission, TTL)
+                .operation(operation.map(str::to_owned))
+                .only(account);
+            assert!(registry.claim_account(&request, 0.0).unwrap().is_some());
+        }
+        registry
+            .limit_account(&AccountRef::new("team", "idle"), clock() + 600.0)
+            .unwrap();
+        registry.age_claims(&["slept"], TTL * 2);
+
+        let mut book = None;
+        let sent = statements_of(&registry, || {
+            book = Some(registry.account_book(0.0).unwrap());
+        });
+        assert_eq!(sent, 2);
+        let book = book.unwrap();
+        let names: Vec<&str> = book
+            .accounts
+            .iter()
+            .map(|state| state.account.account.as_str())
+            .collect();
+        assert_eq!(names, ["a", "b", "idle"]);
+        assert!(book.accounts[2].is_limited(book.now));
+        let on_a: Vec<&str> = book.accounts[0]
+            .active
+            .iter()
+            .map(|claim| claim.mission.as_str())
+            .collect();
+        assert_eq!(on_a, ["m2", "m1"], "one that lapsed is not on it");
+        assert_eq!(book.accounts[0].active[0].operation.as_deref(), Some("G"));
+    });
+}
+
 #[test]
 fn a_claim_waits_for_no_other_write_of_the_registry() {
     on_each_database(|location| {
