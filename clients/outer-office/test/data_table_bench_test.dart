@@ -201,11 +201,17 @@ void main() {
       // ignore: avoid_print
       print(out.join('\n'));
       // Each row is read once to be sorted, and a search reads each row's text once.
-      expect(first, (0, count));
-      expect(poll, (0, 0), reason: 'the same rows narrow nothing again');
-      expect(typed.$1, count, reason: 'a search reads each row once');
-      expect(scrolled, (0, 0), reason: 'a scroll narrows nothing');
-      expect(keys, (0, 0), reason: 'a key on the list narrows nothing');
+      // A row in view is also named for a screen reader from its search text, so a drawn row adds a
+      // read; what is never read again is the whole list (at most 30 rows are in view).
+      expect(first.$1, lessThanOrEqualTo(30));
+      expect(first.$2, count);
+      expect(poll.$2, 0, reason: 'the same rows sort nothing again');
+      expect(poll.$1, lessThanOrEqualTo(30 * 5), reason: 'only rows in view');
+      expect(typed.$1, inInclusiveRange(count, count + 60));
+      expect(scrolled.$2, 0, reason: 'a scroll sorts nothing');
+      expect(scrolled.$1, lessThanOrEqualTo(30 * 11));
+      expect(keys.$2, 0, reason: 'a key on the list sorts nothing');
+      expect(keys.$1, lessThanOrEqualTo(30 * 11));
     });
   }
 
