@@ -779,8 +779,22 @@ If the Agent's turn ends meanwhile, the Run closes and the Mission stays blocked
 An operator with `approval.decide` on the Operation sees the waiting steps on Outer Office's
 Green Ink page, or from `GET /v1/user/operations/{operation_id}/green-ink`,
 and approves one for a chosen time (one hour unless chosen), rejects it with a reason,
-sends it back for **rework** (`POST .../green-ink/{request_id}/rework` with `{"note"}`), or
-talks it over (`POST .../green-ink/{request_id}/say` with `{"text"}`).
+sends it back for **rework** (`POST .../green-ink/{request_id}/rework` with `{"revision", "note"}`), or
+talks it over (`POST .../green-ink/{request_id}/say` with `{"revision", "text"}`).
+
+**A signature names what was read.** A request keeps its ID when its Agent asks again, so every
+way to decide it says which revision the person read: `revision` is a required member of
+`approve`, `reject`, `answer`, `rework` and `say`. The Registry compares it with the pending
+revision in the transaction that settles it, and refuses with `409` and
+`{error, signed, waiting, awaiting, revised_by, revised_at, decided?}` when another revision
+waits, when the request waits for its Agent (sent back, not asked again yet: nobody can have read
+the next revision), or when it was decided already (`decided` says who, how and when). Nothing is
+signed or audited as made. Every change to what a person sees (the target, the reason, the links,
+the options, the form, the recommendation, what happens on expiry) is a new revision; re-arming an
+expired or rejected request changes only its deadline, so it keeps its revision. A class
+authorisation is matched when a request is filed, never again on a revision: a revised request
+waits for a person. A client that sends no `revision` is refused with a sentence that says to
+update it. Records stored before this read as revision 1.
 The signer is always the signed-in person. The Station holding the Mission tells the Agent
 the outcome, the step and the expiry (in a message to its live Run, or by resuming the
 Run with it), and the Mission is `working` again once nothing it asked for is pending.
@@ -815,7 +829,7 @@ first.
 curl -f -X POST "$UNEX_URL/v1/user/operations/G/green-ink/$REQUEST_ID/approve" \
   -H "authorization: Bearer $UNEX_ACCESS_TOKEN" \
   -H 'content-type: application/json' \
-  -d '{"expires_in_secs": 1800, "note": "Push the release branch only."}'
+  -d '{"revision": 1, "expires_in_secs": 1800, "note": "Push the release branch only."}'
 ```
 
 A **class authorisation** approves a kind of step in advance: step kinds, a target glob
@@ -853,6 +867,7 @@ against it is revoked. Without the app, `ai6ctl` signs the same way:
 ```bash
 ai6ctl green-ink list --operation G
 ai6ctl green-ink approve "$REQUEST_ID" --operation G --expires-in 1800 --note "main only"
+ai6ctl green-ink approve "$REQUEST_ID" --operation G --revision 2   # a script names the revision it read
 ai6ctl green-ink approve "$REQUEST_ID" --operation G --option staging
 ai6ctl green-ink rework "$REQUEST_ID" --operation G --note "narrow to the staging branch"
 ai6ctl green-ink say "$REQUEST_ID" --operation G "Why main instead of staging?"
@@ -1725,7 +1740,10 @@ decisions = { approvers = ["alice-id"] }
 ```
 
 A comment that is exactly `/approve`, or `/reject` followed by a reason, decides the request the
-Mission's Agent is waiting for. It is made as `tracker:INSTANCE:ACCOUNT` and shown on the request as
+Mission's Agent is waiting for, at the revision that was asked when the comment was made: AI6 posts
+no comment that names one, so the comment's own time does. A request its Agent revised or sent back
+since refuses the comment (`decision_refused`, "revision N waits now"), and a comment made before the
+request was asked, or with no time, decides nothing. It is made as `tracker:INSTANCE:ACCOUNT` and shown on the request as
 its signer. Before anything is decided an audit record is written (`green_ink.approved` or
 `green_ink.rejected`, whose target names the request and the comment's ID), and if it cannot be
 written nothing is decided. The approval covers its step for `approval_secs` (`decisions = {

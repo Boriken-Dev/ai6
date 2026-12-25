@@ -507,9 +507,10 @@ None has a floor; `none` lifts each bound that is a count or a time limit.
 
 ## Tools
 
-- **Deciding green ink**, on an Operation's charge: `decide_green_ink { request, decision, reason, option }`
+- **Deciding green ink**, on an Operation's charge: `decide_green_ink { request, revision, decision, reason, option }`
   approves or rejects a request of a kind the Operation's settings give to its charge (a `green_ink` event names
-  it). It is audited as the charge's, and a person's decision replaces it. See
+  it, with the `revision` it read; a revised request is told again, and a decision on another revision, or
+  on a request sent back to its Agent, is refused). It is audited as the charge's, and a person's decision replaces it. See
   [Green ink](missions.md#green-ink).
 - **Held briefs**, on an Operation's charge: `held_briefs` shows each held brief with the proof of every finding and
   whether it is the charge's; `release_held_brief` and `settle_held_brief` (a landed hold, as already
