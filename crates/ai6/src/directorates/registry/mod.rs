@@ -35,6 +35,7 @@ pub mod leases;
 pub mod ledgers;
 pub mod limits;
 pub mod logbook;
+pub mod mend;
 pub mod mission_ids;
 pub mod mission_issues;
 pub mod node_grants;

@@ -7099,7 +7099,10 @@ denied_tools = [\"Bash(rm *)\"]
         assert_eq!(handler.read_only_refusal().unwrap(), None);
         assert_eq!(handler.assistant_tool_limit().unwrap(), None);
         for clearance in ["read", "desk", "field", "00"] {
-            assert_eq!(handler.clearance_refusal(clearance.to_owned()).unwrap(), None);
+            assert_eq!(
+                handler.clearance_refusal(clearance.to_owned()).unwrap(),
+                None
+            );
         }
     }
 

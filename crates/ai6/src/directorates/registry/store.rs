@@ -3043,7 +3043,7 @@ pub(crate) fn run_answers_window(
 }
 
 /// Where a claimed brief's cancel request is kept.
-fn cancel_path(root: &Path, key: &str) -> PathBuf {
+pub(super) fn cancel_path(root: &Path, key: &str) -> PathBuf {
     root.join("cancels").join(format!("{key}.json"))
 }
 
@@ -4450,10 +4450,9 @@ impl FileRegistry {
     }
 }
 
-impl AuditStore for FileRegistry {
-    fn record_audit(&self, entry: &AuditRecord) -> io::Result<()> {
-        entry.validate()?;
-        let _registry_lock = self.lock()?;
+impl FileRegistry {
+    /// Writes an audit entry; the caller holds the Registry lock.
+    pub(super) fn record_audit_locked(&self, entry: &AuditRecord) -> io::Result<()> {
         let directory = self.root.join("audit");
         fs::create_dir_all(&directory)?;
         let path = directory.join(format!("{}.json", entry.id));
@@ -4470,6 +4469,14 @@ impl AuditStore for FileRegistry {
         self.write_atomic(&path, &bytes)?;
         self.prune_audit_due(entry.at);
         Ok(())
+    }
+}
+
+impl AuditStore for FileRegistry {
+    fn record_audit(&self, entry: &AuditRecord) -> io::Result<()> {
+        entry.validate()?;
+        let _registry_lock = self.lock()?;
+        self.record_audit_locked(entry)
     }
 
     fn list_audit(&self, limit: usize) -> io::Result<Vec<AuditRecord>> {

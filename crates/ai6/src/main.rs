@@ -154,7 +154,7 @@ enum Command {
 }
 
 /// An act on the database the Registry is kept in.
-#[derive(Debug, Clone, Copy, Subcommand)]
+#[derive(Debug, Clone, Subcommand)]
 enum RegistryCommand {
     /// Move the rows an earlier build kept as text into this build's tables, now and from here. A
     /// start does it by itself; one far from its database waits for a process beside it instead.
@@ -162,6 +162,29 @@ enum RegistryCommand {
     /// Give the database back to the build before this one, with what was written since. Stop
     /// every Station and the gateway first; the next start of this build moves the rows again.
     MoveBack,
+    /// Show a stored Mission record that this build cannot read, and settle it. With no key,
+    /// lists the briefs that do not read (`ai6 config check` names them too). With a key, shows
+    /// what the parts of that record that read say of it. With `--settle` it files the Mission
+    /// as ended by hand, as failed unless it had ended, keeping the columns it has that read,
+    /// after writing every stored value of the record to `--keep`; the Mission's Runs, ledgers,
+    /// reviews and handles stay, and the audit log names who did it. One key at a time; nothing
+    /// settles by itself.
+    Brief {
+        /// The Mission's key, as `ai6 config check` names it.
+        key: Option<String>,
+        /// Settle the record.
+        #[arg(long, requires_all = ["key", "keep"])]
+        settle: bool,
+        /// A file to write the record's stored values to before it is settled; it must not exist.
+        #[arg(long, value_name = "FILE", requires = "settle")]
+        keep: Option<PathBuf>,
+        /// Why, for the Mission's outcome.
+        #[arg(long, requires = "settle")]
+        reason: Option<String>,
+        /// Who settles it, for the Mission's outcome and the audit log (default: the user).
+        #[arg(long, requires = "settle")]
+        by: Option<String>,
+    },
 }
 
 /// Where the bootstrap file is.
@@ -1708,6 +1731,16 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
         for id in found.unreadable {
             println!("unreadable green ink record {id}");
             keys.push(format!("green ink {id}"));
+        }
+    }
+    // A Mission record that does not read is named by its key: `ai6 registry brief` shows and
+    // settles it.
+    if let Ok(found) =
+        ai6::directorates::registry::backend::BriefMendStore::unreadable_briefs(&*registry, 200)
+    {
+        for key in found {
+            println!("unreadable brief {key} (`ai6 registry brief {key}` shows it)");
+            keys.push(format!("brief {key}"));
         }
     }
     let unreadable = ai6::unreadable_notice(&keys);
@@ -3983,6 +4016,13 @@ fn registry_command(bootstrap: &BootstrapArg, command: RegistryCommand) -> Resul
             }
             Ok(said.join("\n"))
         }
+        RegistryCommand::Brief {
+            key,
+            settle,
+            keep,
+            reason,
+            by,
+        } => mend_brief(&located, key, settle, keep, reason, by),
         RegistryCommand::MoveBack => {
             let mut said = Vec::new();
             for NamedDatabase {
@@ -4013,6 +4053,101 @@ fn registry_command(bootstrap: &BootstrapArg, command: RegistryCommand) -> Resul
             Ok(said.join("\n"))
         }
     }
+}
+
+/// Runs `ai6 registry brief`: lists the stored briefs that do not read, shows one by the parts of
+/// it that read, or settles it after writing its stored values to a file the person names.
+fn mend_brief(
+    located: &Located<Bootstrap>,
+    key: Option<String>,
+    settle: bool,
+    keep: Option<PathBuf>,
+    reason: Option<String>,
+    by: Option<String>,
+) -> Result<String, String> {
+    use std::io::Write as _;
+
+    let registry = open_registry(located).map_err(|failure| failure.message)?;
+    let Some(key) = key else {
+        let keys = registry
+            .unreadable_briefs(200)
+            .map_err(|error| format!("the briefs cannot be read: {error}"))?;
+        if keys.is_empty() {
+            return Ok("every stored brief reads".to_owned());
+        }
+        let mut said: Vec<String> = keys
+            .iter()
+            .map(|key| format!("unreadable brief {key}"))
+            .collect();
+        said.push("`ai6 registry brief KEY` shows one".to_owned());
+        return Ok(said.join("\n"));
+    };
+    let glance = registry
+        .glance_at_brief(&key)
+        .map_err(|error| error.to_string())?
+        .ok_or_else(|| format!("no brief is stored under {key}"))?;
+    let mut said = vec![format!("brief {}", glance.key)];
+    let shown = |label: &str, value: Option<String>| {
+        value.map(|value| format!("  {label}: {}", value.chars().take(200).collect::<String>()))
+    };
+    said.extend(shown("state", glance.state.clone()));
+    said.extend(shown("title", glance.title.clone()));
+    said.extend(shown("operation", glance.operation.clone()));
+    said.extend(shown("agent", glance.agent.clone()));
+    said.extend(shown("source", glance.source.clone()));
+    said.extend(shown("created", glance.created.clone()));
+    said.extend(shown(
+        "claims",
+        glance.claims.map(|claims| claims.to_string()),
+    ));
+    said.extend(shown("claimed by", glance.claimed_by.clone()));
+    match &glance.reason {
+        None => said.push("  it reads whole: there is nothing to settle".to_owned()),
+        Some(reason) => said.push(format!("  it does not read: {reason}")),
+    }
+    if !settle {
+        if glance.reason.is_some() {
+            said.push(
+                "`--settle --keep FILE` files it as ended by hand, after keeping every stored value of it in FILE"
+                    .to_owned(),
+            );
+        }
+        return Ok(said.join("\n"));
+    }
+    let keep = keep.ok_or("--settle needs --keep FILE")?;
+    let by = by
+        .or_else(|| std::env::var("USER").ok())
+        .or_else(|| std::env::var("USERNAME").ok())
+        .unwrap_or_else(|| "operator".to_owned());
+    let reason = reason.unwrap_or_else(|| {
+        "its stored record did not read, and was settled by hand with `ai6 registry brief`"
+            .to_owned()
+    });
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_secs_f64());
+    let settled = registry
+        .settle_unreadable_brief(&key, &by, &reason, at, &mut |kept| {
+            let named = |error: std::io::Error| {
+                std::io::Error::new(error.kind(), format!("{}: {error}", keep.display()))
+            };
+            let text = serde_json::to_vec_pretty(kept).map_err(std::io::Error::other)?;
+            let mut options = std::fs::OpenOptions::new();
+            options.create_new(true).write(true);
+            // The record may hold what only its Registry's readers may see.
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.open(&keep).map_err(named)?;
+            file.write_all(&text).map_err(named)?;
+            file.sync_all().map_err(named)?;
+            Ok(())
+        })
+        .map_err(|error| format!("brief {key} was not settled: {error}"))?;
+    said.push(format!(
+        "{settled}; its stored values are in {}",
+        keep.display()
+    ));
+    Ok(said.join("\n"))
 }
 
 fn pools_command(bootstrap: &BootstrapArg, command: PoolsCommand) -> Result<String, String> {

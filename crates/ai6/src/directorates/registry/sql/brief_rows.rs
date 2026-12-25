@@ -989,3 +989,90 @@ pub(super) fn one_by_one(tx: &mut Tx<'_>, query: &Query) -> io::Result<Vec<Brief
     }
     Ok(rows)
 }
+
+/// What a stored brief still says in its plain columns, each as stored or absent.
+#[derive(Debug, Default)]
+pub(super) struct Plain {
+    pub(super) title: Option<String>,
+    pub(super) body: Option<String>,
+    pub(super) id: Option<String>,
+    pub(super) mission_id: Option<String>,
+    pub(super) handle: Option<String>,
+    pub(super) name: Option<String>,
+    pub(super) source: Option<String>,
+    pub(super) operation: Option<String>,
+    pub(super) agent: Option<String>,
+    pub(super) role: Option<String>,
+    pub(super) priority: Option<i64>,
+    pub(super) url: Option<String>,
+    pub(super) created: Option<String>,
+    pub(super) claims: Option<i64>,
+}
+
+impl BriefRow {
+    /// The brief `key` as a settle files it: what read of it in `plain`, in `state`, with
+    /// `outcome`, holding no lease, no hold and no clearance, and owing nobody a report.
+    pub(super) fn settled(
+        key: &str,
+        state: BriefState,
+        plain: Plain,
+        outcome: MissionOutcome,
+        changed: i64,
+    ) -> io::Result<Self> {
+        let made = |plain: &Plain, named: bool| BriefRow {
+            key: key.to_owned(),
+            state,
+            brief: AskRow {
+                title: plain
+                    .title
+                    .clone()
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or_else(|| "(a record that did not read)".to_owned()),
+                body: plain.body.clone().unwrap_or_default(),
+                id: plain
+                    .id
+                    .clone()
+                    .filter(|id| !id.is_empty())
+                    .unwrap_or_else(|| key.to_owned()),
+                mission_id: plain.mission_id.clone(),
+                handle: plain.handle.clone().filter(|_| named),
+                name: plain.name.clone(),
+                source: plain
+                    .source
+                    .clone()
+                    .filter(|source| !source.is_empty())
+                    .unwrap_or_else(|| "unknown".to_owned()),
+                operation: plain.operation.clone(),
+                agent: plain.agent.clone(),
+                role: plain.role.clone(),
+                tags: Vec::new(),
+                stations: Vec::new(),
+                web: None,
+                priority: plain.priority.unwrap_or_default(),
+                url: plain.url.clone(),
+                data: DataRow::from(BriefData::default()),
+                created: plain.created.clone().unwrap_or_default(),
+                version: 1,
+            },
+            provenance: None,
+            provenance_spent: false,
+            claims: plain.claims.unwrap_or_default(),
+            lease: None,
+            cancel_requested_at: None,
+            held: None,
+            clearance: None,
+            outcome: Some(Serde::new(outcome.clone())),
+            reported: true,
+            report_attempts: 0,
+            changed,
+        };
+        // A handle that no longer reads as one is left out; the Mission keeps its key.
+        let row = made(&plain, true);
+        if row.brief.clone().brief().validate().is_ok() {
+            return Ok(row);
+        }
+        let row = made(&plain, false);
+        row.brief.clone().brief().validate()?;
+        Ok(row)
+    }
+}

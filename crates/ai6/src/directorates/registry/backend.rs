@@ -38,6 +38,7 @@ pub use super::knowledge::KnowledgeStore;
 pub use super::leases::LeaseStore;
 pub use super::ledgers::RunLedgerStore;
 pub use super::logbook::LogbookStore;
+pub use super::mend::BriefMendStore;
 pub use super::mission_issues::MissionIssueStore;
 pub use super::oo_preferences::OoPreferenceStore;
 pub use super::principals::PrincipalStore;
@@ -90,6 +91,7 @@ pub trait RegistryBackend:
     + PrincipalStore
     + PurgeStore
     + BriefStore
+    + BriefMendStore
     + StationStore
     + AccessTokenStore
     + CableStore
@@ -191,6 +193,7 @@ impl<T> RegistryBackend for T where
         + AgentLinkStore
         + AgentRecordStore
         + BriefStore
+        + BriefMendStore
         + StationStore
         + AccessTokenStore
         + CableStore

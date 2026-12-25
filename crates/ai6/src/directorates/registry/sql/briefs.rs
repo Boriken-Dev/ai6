@@ -50,6 +50,16 @@ fn hold_briefs(tx: &mut Tx<'_>) -> io::Result<()> {
     Ok(tx.records()?.hold(&[&*brief_rows::TABLE])?)
 }
 
+/// As [`hold_briefs`], with `also` held beside them.
+pub(super) fn hold_briefs_and(
+    tx: &mut Tx<'_>,
+    also: &[&dyn coqui_db::records::AnyTable],
+) -> io::Result<()> {
+    let mut tables: Vec<&dyn coqui_db::records::AnyTable> = vec![&*brief_rows::TABLE];
+    tables.extend_from_slice(also);
+    Ok(tx.records()?.hold(&tables)?)
+}
+
 /// As [`hold_briefs`], for a write that ends a Mission or starts it over: the transcripts too.
 fn hold_filed(tx: &mut Tx<'_>) -> io::Result<()> {
     Ok(tx

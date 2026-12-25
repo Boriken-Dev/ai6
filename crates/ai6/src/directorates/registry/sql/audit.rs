@@ -93,7 +93,7 @@ fn old_row(row: &Row) -> io::Result<AuditRow> {
 }
 
 impl AuditRow {
-    fn of(entry: &AuditRecord) -> io::Result<Self> {
+    pub(super) fn of(entry: &AuditRecord) -> io::Result<Self> {
         Ok(Self {
             id: entry.id.clone(),
             actor: entry.actor.clone(),

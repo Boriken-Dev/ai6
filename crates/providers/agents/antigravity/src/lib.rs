@@ -1173,7 +1173,10 @@ mod record_tests {
     fn this_handler_holds_a_run_to_every_clearance_but_reading() {
         let handler = AntigravityHandler::try_from(AntigravityConfig::default()).unwrap();
         for clearance in ["desk", "field", "00", "developer"] {
-            assert_eq!(handler.clearance_refusal(clearance.to_owned()).unwrap(), None);
+            assert_eq!(
+                handler.clearance_refusal(clearance.to_owned()).unwrap(),
+                None
+            );
         }
         let refused = handler.clearance_refusal("read".to_owned()).unwrap();
         assert!(refused.unwrap().contains("edit tools at every clearance"));

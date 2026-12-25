@@ -66,6 +66,9 @@ mod ledgers;
 mod logbook;
 #[cfg(test)]
 mod logbook_tests;
+mod mend;
+#[cfg(test)]
+mod mend_tests;
 mod mission_book;
 mod mission_issues;
 mod moves;
