@@ -23,6 +23,43 @@ void main() {
     },
   );
 
+  testWidgets(
+    'what another program wrote stays its own text, whatever it holds',
+    (tester) async {
+      for (final text in [
+        'never closed `rm -rf and ` twice` and `',
+        '`' * 20000,
+        '${'`a` ' * 5000}${'x' * 20000}',
+        '<b>bold</b> <script>alert(1)</script> [a](javascript:alert(1)) **b**',
+        'code `\u202Etxt.exe\u202C` and \u200Fright to left\u200E, \u0000 and \u001B[31m',
+        'line `one\ntwo` three\r\nfour',
+      ]) {
+        // Nothing is lost or added but the backticks that mark code.
+        final parts = inlineParts(text);
+        final written = [
+          for (final (part, code) in parts) code ? '`$part`' : part,
+        ].join();
+        expect(written, text);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(body: SingleChildScrollView(child: OoInline(text))),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        final drawn = tester.widget<Text>(find.byType(Text));
+        final shown =
+            drawn.data ??
+            drawn.textSpan!.toPlainText(includeSemanticsLabels: false);
+        expect(shown, withoutBackticks(text));
+        // Plain words: no part of it is a link or anything else a person can press.
+        drawn.textSpan?.visitChildren((span) {
+          expect((span as TextSpan).recognizer, isNull);
+          return true;
+        });
+      }
+    },
+  );
+
   testWidgets('code is drawn as code and a screen reader hears no backticks', (
     tester,
   ) async {

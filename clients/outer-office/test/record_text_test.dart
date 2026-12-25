@@ -145,10 +145,23 @@ void _leftOutTests() {
         'provider': 'bitwarden',
         'client_secret': OoFormModel.redacted,
         'steps': ['one', OoFormModel.redacted],
+        'servers': {
+          'main': {
+            'url': 'https://a.example',
+            'pass phrase': OoFormModel.redacted,
+          },
+        },
+        'env': {'0': OoFormModel.redacted},
+        'accounts': [
+          {'name': 'one', 'key': OoFormModel.redacted},
+        ],
       };
       expect(recordLeftOut(definition: definition, schema: schema), [
         'client_secret',
         'steps.1',
+        'servers.main.pass phrase',
+        'env.0',
+        'accounts.0.key',
       ]);
       final text = recordConfigurationText(
         kind: 'secret_providers',
