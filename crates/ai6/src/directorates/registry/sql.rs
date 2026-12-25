@@ -55,6 +55,8 @@ mod charges;
 mod charges_tests;
 mod contexts;
 mod controls;
+#[cfg(test)]
+mod cursor_reads_tests;
 pub(crate) mod db;
 #[cfg(test)]
 mod declare_tests;

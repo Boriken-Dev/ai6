@@ -1189,6 +1189,14 @@ impl SourceStore for SqlRegistry {
         self.cursor_of(operation, provider)
     }
 
+    fn source_cursors_of(
+        &self,
+        operation: &str,
+        providers: &[&str],
+    ) -> io::Result<Vec<Option<String>>> {
+        self.cursors_of(operation, providers)
+    }
+
     fn source_cursor_updated(&self, operation: &str, provider: &str) -> io::Result<Option<f64>> {
         self.cursor_set_at(operation, provider)
     }

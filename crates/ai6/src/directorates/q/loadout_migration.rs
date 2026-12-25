@@ -240,14 +240,15 @@ fn station_part(station: &str) -> String {
     format!("{SHARED_PART}@{station}")
 }
 
-/// Whether the part `part` of the step is marked done. A Registry that cannot say is taken as
-/// done, so a failing read never runs a step that already ran; it is logged.
-fn is_done(registry: &dyn SourceStore, part: &str) -> bool {
-    match registry.source_cursor(MARKER_OPERATION, part) {
-        Ok(marker) => marker.is_some(),
+/// Whether each of `parts` of the step is marked done, from one read of the markers. A Registry
+/// that cannot say is taken as done, so a failing read never runs a step that already ran; it is
+/// logged.
+fn are_done(registry: &dyn SourceStore, parts: &[&str]) -> Vec<bool> {
+    match registry.source_cursors_of(MARKER_OPERATION, parts) {
+        Ok(markers) => markers.iter().map(Option::is_some).collect(),
         Err(error) => {
             tracing::warn!("the loadout step's marker could not be read: {error}");
-            true
+            vec![true; parts.len()]
         }
     }
 }
@@ -272,7 +273,9 @@ pub(crate) fn migrate(
 ) -> Migrated {
     let keyed = agent_keyed(catalog);
     let mut done = Migrated::default();
-    if !is_done(registry, SHARED_PART) {
+    let part = station_part(station);
+    let marked = are_done(registry, &[SHARED_PART, &part]);
+    if !marked[0] {
         match shared_keyed(config, &keyed) {
             Ok(shared) => migrate_shared(registry, config, &shared, &mut done),
             Err(error) => {
@@ -280,8 +283,7 @@ pub(crate) fn migrate(
             }
         }
     }
-    let part = station_part(station);
-    if !is_done(registry, &part) {
+    if !marked[1] {
         match migrate_missions(registry, missions, &keyed) {
             Ok(count) => {
                 done.missions = count;

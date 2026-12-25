@@ -430,6 +430,23 @@ pub trait SourceStore {
     /// Returns an error when the cursor file exists but cannot be read.
     fn source_cursor(&self, operation: &str, provider: &str) -> io::Result<Option<String>>;
 
+    /// [`source_cursor`](Self::source_cursor) of each of `providers` for `operation`, in the order
+    /// named. A Registry in a database reads them in one statement; the default reads one by one.
+    ///
+    /// # Errors
+    ///
+    /// As [`source_cursor`](Self::source_cursor).
+    fn source_cursors_of(
+        &self,
+        operation: &str,
+        providers: &[&str],
+    ) -> io::Result<Vec<Option<String>>> {
+        providers
+            .iter()
+            .map(|provider| self.source_cursor(operation, provider))
+            .collect()
+    }
+
     /// Records where a poll stopped so any Station holding the Headquarters lease can resume.
     ///
     /// # Errors

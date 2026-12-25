@@ -3,7 +3,7 @@
 use std::io;
 use std::sync::LazyLock;
 
-use coqui_db::records::Table;
+use coqui_db::records::{Filter, Order, Table};
 use guatiao::Timestamp;
 
 use super::SqlRegistry;
@@ -105,6 +105,33 @@ impl SqlRegistry {
     pub(super) fn cursor_of(&self, operation: &str, provider: &str) -> io::Result<Option<String>> {
         let found = self.read_lone(|tx| cursor_in(tx, operation, provider))?;
         Ok(found.map(|row| row.cursor))
+    }
+
+    /// The cursors of `providers` for `operation`, in the order named, read in one statement.
+    pub(super) fn cursors_of(
+        &self,
+        operation: &str,
+        providers: &[&str],
+    ) -> io::Result<Vec<Option<String>>> {
+        if providers.is_empty() {
+            return Ok(Vec::new());
+        }
+        let wanted = Filter::eq("operation", operation)
+            .and(Filter::in_list("provider", providers.iter().copied()));
+        let found = self.read_lone(|tx| -> io::Result<_> {
+            Ok(tx
+                .records()?
+                .find(&TABLE, &wanted, &Order::by_key(), usize::MAX)?)
+        })?;
+        Ok(providers
+            .iter()
+            .map(|provider| {
+                found
+                    .iter()
+                    .find(|stored| stored.row.provider == *provider)
+                    .map(|stored| stored.row.cursor.clone())
+            })
+            .collect())
     }
 
     /// When the cursor was set, `None` when there is none or nobody kept the time.
