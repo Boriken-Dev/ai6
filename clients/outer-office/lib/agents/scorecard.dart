@@ -247,30 +247,33 @@ class ScorecardsArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (operations.isEmpty) return const SizedBox.shrink();
-    return Card(
-      child: ExpansionTile(
-        title: const Text('Scorecards'),
-        subtitle: Text(
-          operations.length == 1
-              ? operations.single
-              : '${operations.length} Operations',
-        ),
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 280),
-            child: ListView(
-              shrinkWrap: true,
-              children: [
-                for (final operation in operations)
-                  ScorecardSection(
-                    key: ValueKey(operation),
-                    board: board,
-                    operation: operation,
-                  ),
-              ],
-            ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Card(
+        child: ExpansionTile(
+          title: const Text('Scorecards'),
+          subtitle: Text(
+            operations.length == 1
+                ? operations.single
+                : '${operations.length} Operations',
           ),
-        ],
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 280),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final operation in operations)
+                    ScorecardSection(
+                      key: ValueKey(operation),
+                      board: board,
+                      operation: operation,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

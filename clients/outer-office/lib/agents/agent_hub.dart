@@ -780,13 +780,11 @@ class _AgentRoutesState extends State<AgentRoutes> {
                 key: ValueKey('limit-${account.pool}-${account.account}'),
                 children: [
                   Icon(
-                    account.limitedUntil == null
+                    !account.isLimited
                         ? Icons.check_circle_outline
                         : Icons.hourglass_bottom,
                     size: 18,
-                    color: account.limitedUntil == null
-                        ? tokens.success
-                        : tokens.danger,
+                    color: !account.isLimited ? tokens.success : tokens.danger,
                   ),
                   const SizedBox(width: 6),
                   Flexible(child: Text(poolAccountLine(account))),

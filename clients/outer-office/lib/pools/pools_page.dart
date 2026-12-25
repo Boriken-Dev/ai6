@@ -354,11 +354,22 @@ class PoolAccountSummary {
     return used.reduce((a, b) => a > b ? a : b) / 1000;
   }
 
-  /// When it comes back.
+  /// Whether it is limited now: it has a time it comes back, and that time has not passed.
+  bool get isLimited => switch (limitedUntil) {
+    final until? => until > _now(),
+    null => false,
+  };
+
+  /// When it comes back, or that the limit ended: a time that has passed is not "back in" any
+  /// more.
   String? get limitedLabel => switch (limitedUntil) {
-    final until? => 'Limited, back ${ooRelativeTime(until.toDouble())}',
+    final until? when isLimited =>
+      'Limited, back ${ooRelativeTime(until.toDouble())}',
+    final until? => 'Limit ended ${ooRelativeTime(until.toDouble())}',
     null => null,
   };
+
+  static double _now() => ooClock().millisecondsSinceEpoch / 1000;
 }
 
 /// The pool accounts an Operation may draw from.
@@ -815,7 +826,7 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
           Icon(
             row.row.login?.needsPerson != null
                 ? Icons.warning_amber
-                : row.row.limitedLabel == null
+                : !row.row.isLimited
                 ? Icons.vpn_key_outlined
                 : Icons.hourglass_bottom,
             size: 18,

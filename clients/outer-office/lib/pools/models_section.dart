@@ -363,38 +363,41 @@ class _ModelsSectionState extends State<ModelsSection> {
   Widget build(BuildContext context) {
     final found = _found;
     final theme = Theme.of(context);
-    return Card(
-      child: ExpansionTile(
-        title: const Text('Models by account'),
-        subtitle: Text(
-          found == null
-              ? (_error ?? 'Asking the Stations…')
-              : 'What each account or route can start with, as its handler says. '
-                    'Unknown means it could not say; not supported means the handler cannot be asked.',
-        ),
-        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        expandedCrossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (found != null && found.isEmpty)
-            const Text('No Station has reported any yet.'),
-          for (final entry in found ?? const <DiscoveredModels>[])
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '${entry.source} · ${entry.handler} · ${entry.station}',
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  StartOptionsDetails(
-                    entry: entry,
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Card(
+        child: ExpansionTile(
+          title: const Text('Models by account'),
+          subtitle: Text(
+            found == null
+                ? (_error ?? 'Asking the Stations…')
+                : 'What each account or route can start with, as its handler says. '
+                      'Unknown means it could not say; not supported means the handler cannot be asked.',
+          ),
+          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          expandedCrossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (found != null && found.isEmpty)
+              const Text('No Station has reported any yet.'),
+            for (final entry in found ?? const <DiscoveredModels>[])
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${entry.source} · ${entry.handler} · ${entry.station}',
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    StartOptionsDetails(
+                      entry: entry,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

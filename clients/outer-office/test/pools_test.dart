@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
-    show DropdownButton, LinearProgressIndicator;
+    show Card, DropdownButton, LinearProgressIndicator;
 import 'package:outer_office/main.dart';
 
 import 'shell_navigation.dart';
@@ -262,6 +262,19 @@ void main() {
       );
       await openPage(tester, 'Account Pools');
       await tester.pumpAndSettle();
+      final panel = tester.getRect(
+        find.ancestor(
+          of: find.text('Models by account'),
+          matching: find.byType(Card),
+        ),
+      );
+      final page = tester.getRect(
+        find.byWidgetPredicate(
+          (widget) => widget.runtimeType.toString().startsWith('OoDataTable'),
+        ),
+      );
+      expect(panel.left, page.left + 16, reason: 'the page\'s side margin');
+      expect(panel.right, page.right - 16);
       await tester.tap(find.text('Models by account'));
       await tester.pumpAndSettle();
       expect(find.text('team/alpha · claude · station-alpha'), findsOneWidget);

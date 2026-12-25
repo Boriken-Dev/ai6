@@ -16,6 +16,9 @@ import '../theme/oo_icon.dart';
 import '../widgets/oo_data_table.dart';
 import '../widgets/oo_principals.dart';
 
+/// The width of the scope row below which the Mission filter has a row of its own.
+const _scopeRowFits = 440.0;
+
 /// One entry of an Operation's activity timeline: metadata only.
 @immutable
 class TimelineItemSummary {
@@ -306,58 +309,83 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Row(
-            children: [
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 240),
-                  child: DropdownButton<String>(
-                    isExpanded: true,
-                    value: operation,
-                    hint: const Text('Operation'),
-                    items: [
-                      for (final operation in operations)
-                        DropdownMenuItem(
-                          value: operation,
-                          child: Text(OperationNames.of(operation)),
-                        ),
-                    ],
-                    onChanged: (chosen) {
-                      if (chosen == null || chosen == operation) return;
-                      widget.onRoute(
-                        widget.route
-                            .without('mission_id')
-                            .withField('operation_id', chosen),
-                      );
-                    },
-                  ),
-                ),
-              ),
-              const SizedBox(width: 16),
-              Flexible(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 260),
-                  child: TextField(
-                    controller: _missionFilter,
-                    decoration: InputDecoration(
-                      labelText: 'Filter by Mission',
-                      suffixIcon: IconButton(
-                        tooltip: 'Apply Mission filter',
-                        icon: const Icon(Icons.filter_alt_outlined),
-                        onPressed: _applyMission,
-                      ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              // Where the Mission filter would get less than its label and its button need, it
+              // has a row of its own.
+              final narrow = constraints.maxWidth < _scopeRowFits;
+              final picker = DropdownButton<String>(
+                isExpanded: true,
+                value: operation,
+                hint: const Text('Operation'),
+                items: [
+                  for (final operation in operations)
+                    DropdownMenuItem(
+                      value: operation,
+                      child: Text(OperationNames.of(operation)),
                     ),
-                    onSubmitted: (_) => _applyMission(),
+                ],
+                onChanged: (chosen) {
+                  if (chosen == null || chosen == operation) return;
+                  widget.onRoute(
+                    widget.route
+                        .without('mission_id')
+                        .withField('operation_id', chosen),
+                  );
+                },
+              );
+              final mission = TextField(
+                controller: _missionFilter,
+                decoration: InputDecoration(
+                  labelText: 'Filter by Mission',
+                  suffixIcon: IconButton(
+                    tooltip: 'Apply Mission filter',
+                    icon: const Icon(Icons.filter_alt_outlined),
+                    onPressed: _applyMission,
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              IconButton(
+                onSubmitted: (_) => _applyMission(),
+              );
+              final refresh = IconButton(
                 tooltip: 'Refresh timeline',
                 onPressed: () => unawaited(_refresh()),
                 icon: const Icon(Icons.refresh),
-              ),
-            ],
+              );
+              if (narrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(child: picker),
+                        const SizedBox(width: 8),
+                        refresh,
+                      ],
+                    ),
+                    mission,
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 240),
+                      child: picker,
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 260),
+                      child: mission,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  refresh,
+                ],
+              );
+            },
           ),
         ),
         OoFilterBar(

@@ -166,6 +166,34 @@ void main() {
     );
   });
 
+  for (final width in [360.0, 420.0]) {
+    testWidgets('the Mission filter keeps its whole label at $width wide', (
+      tester,
+    ) async {
+      final board = await signedIn(FakeTimeline());
+      addTearDown(board.dispose);
+      tester.view.physicalSize = Size(width, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        OuterOfficeApp(board: board, desktopWindows: false),
+      );
+      await openPage(tester, 'Timeline');
+      await tester.pumpAndSettle();
+      final field = tester.getRect(
+        find.widgetWithText(TextField, 'Filter by Mission'),
+      );
+      // The label and the button are 120 and 48 wide: the field has room for both.
+      expect(field.width, greaterThanOrEqualTo(220));
+      expect(
+        tester.getRect(find.byTooltip('Refresh timeline')).right,
+        lessThanOrEqualTo(width),
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('the timeline filters by Mission and by Operation', (
     tester,
   ) async {

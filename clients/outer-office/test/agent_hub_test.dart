@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/agents/agent_hub.dart';
 import 'package:outer_office/main.dart';
+import 'package:outer_office/shell/oo_freshness.dart';
 
 import 'routes_test.dart' show browserBackTo, locations;
 
@@ -204,6 +205,9 @@ MissionBoard _signedIn(
 }
 
 void main() {
+  // The demo's limit ends at a fixed time: the clock stands just before it.
+  setUp(() => ooClock = () => DateTime.utc(2026, 12, 23));
+  tearDown(() => ooClock = DateTime.now);
   testWidgets(
     'assigned loadouts link to the catalog and show effective tools',
     (tester) async {

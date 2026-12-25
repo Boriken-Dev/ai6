@@ -4,7 +4,7 @@ import 'dart:ui' show Size;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:material_ui/material_ui.dart' show Tab;
+import 'package:material_ui/material_ui.dart' show Card, Tab;
 import 'package:outer_office/main.dart';
 
 import 'shell_navigation.dart';
@@ -88,6 +88,16 @@ void main() {
     ) async {
       await _open(tester, _board(many), size);
       expect(find.text('Scorecards'), findsOneWidget);
+      final panel = tester.getRect(
+        find.ancestor(of: find.text('Scorecards'), matching: find.byType(Card)),
+      );
+      final page = tester.getRect(
+        find.byWidgetPredicate(
+          (widget) => widget.runtimeType.toString().startsWith('OoDataTable'),
+        ),
+      );
+      expect(panel.left, page.left + 16, reason: 'the page\'s side margin');
+      expect(panel.right, page.right - 16);
       if (size.width > 1000) {
         for (final operation in many.keys) {
           expect(find.text('agent-$operation'), findsOneWidget);

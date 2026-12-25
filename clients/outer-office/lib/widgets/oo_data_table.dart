@@ -1038,19 +1038,23 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                   style: Theme.of(context).textTheme.titleSmall,
                   child: fields.first.cell(context, row),
                 ),
+              // A field with nothing to show keeps no label: a label with nothing under it says
+              // nothing.
               for (final column in fields.skip(1))
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 2,
-                  children: [
-                    Text(
-                      column.label,
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: tokens.muted),
-                    ),
-                    column.cell(context, row),
-                  ],
-                ),
+                if (column.cell(context, row) case final cell
+                    when !_isNothing(cell))
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 2,
+                    children: [
+                      Text(
+                        column.label,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: tokens.muted),
+                      ),
+                      cell,
+                    ],
+                  ),
             ],
           );
     final own = widget.cardActions?.call(context, row);
@@ -1116,3 +1120,11 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
 /// How a route field reads as a chip, for pages that show the table's state elsewhere.
 String ooTableFieldLabel(OoRoute route, String key) =>
     routeFieldLabel(route, key);
+
+/// Whether a cell shows nothing: an empty box or an empty text.
+bool _isNothing(Widget cell) => switch (cell) {
+  SizedBox(child: null, :final width, :final height) =>
+    (width ?? 0) == 0 && (height ?? 0) == 0,
+  Text(data: final text?, textSpan: null) => text.trim().isEmpty,
+  _ => false,
+};

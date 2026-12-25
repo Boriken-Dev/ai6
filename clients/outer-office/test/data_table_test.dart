@@ -650,6 +650,58 @@ void _narrowCardTests() {
     },
   );
 
+  testWidgets('a card draws no label for a field with nothing in it', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view
+      ..physicalSize = const Size(420, 1600)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: OoDataTable<_Agent>(
+            rows: _agents,
+            rowId: (row) => row.name,
+            columns: [
+              _columns.first,
+              OoColumn(
+                id: 'handler',
+                label: 'Handler',
+                cell: (context, row) => row.handler == 'acp'
+                    ? const SizedBox.shrink()
+                    : Text(row.handler),
+              ),
+              OoColumn(
+                id: 'roles',
+                label: 'Roles',
+                cell: (context, row) => Text(row.roles.join(' ')),
+              ),
+            ],
+            route: const OoRoute(OoPage.agents),
+            onRoute: (_) {},
+            searchText: (row) => row.name,
+            noun: 'agents',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Finder label(String card, String text) => find.descendant(
+      of: find.byKey(ValueKey('card-$card')),
+      matching: find.text(text),
+    );
+    expect(label('007', 'Handler'), findsOneWidget);
+    expect(label('006', 'Handler'), findsNothing);
+    expect(
+      label('006', 'Roles'),
+      findsNothing,
+      reason: 'an empty text is nothing too',
+    );
+    expect(label('008', 'Roles'), findsOneWidget);
+  });
+
   testWidgets(
     'at 420 the search and Add filter share a row, the count the next',
     (tester) async {
