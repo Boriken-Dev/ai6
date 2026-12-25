@@ -94,7 +94,6 @@ fn record(
     }
 }
 
-/// Lists, for the operator, each way an Operation's harness policy is looser than the
 #[cfg(test)]
 mod tests {
     use std::path::Path;

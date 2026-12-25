@@ -587,7 +587,7 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             vec!["this Mission until an operator lifts the quarantine".to_owned()],
         ));
     }
-    // An operator asked for a link (`gateway_link = "on"`): its absence is a fault, not a weakening.
+    // An operator asked for a link (`gateway_link = "on"`): its absence is a fault, not a notice.
     #[cfg(feature = "publisher")]
     {
         let fault = state

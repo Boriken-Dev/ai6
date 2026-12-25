@@ -462,7 +462,7 @@ class WireStationBoardStationsTheatersReport {
   /// Requirements the Theater does not meet.
   final List<WireStationBoardStationsTheatersReportUnmet> unmet;
 
-  /// Credentials already on the Theater outside AI6's leases (a credential helper, a login, an agent socket): a weakening, not an error.
+  /// Credentials already on the Theater outside AI6's leases (a credential helper, a login, an agent socket): a notice, not an error.
   final List<String> ambient;
 
   /// Why the probe could not finish; the other fields are then empty.

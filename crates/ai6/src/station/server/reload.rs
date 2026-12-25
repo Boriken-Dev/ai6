@@ -971,8 +971,7 @@ fn applied_station(
     Ok(Some(parts))
 }
 
-/// Gives the Station's Registry the limits of `record` when they are not the ones it applies,
-/// and logs each one looser than its default. A lower limit refuses new writes past it and
+/// Gives the Station's Registry the limits of `record` when they are not the ones it applies. A lower limit refuses new writes past it and
 /// removes nothing stored.
 fn apply_registry(
     state: &DaemonState,
@@ -1043,8 +1042,8 @@ fn apply_tls(
 }
 
 /// Makes the Station's peer listener follow `[peers]` of the `station` record when it changes,
-/// restarting the listener loop when pairing options or `max_connections` changed, and logging any
-/// weakenings.
+/// restarting the listener loop when pairing options or `max_connections` changed. A listener
+/// that refuses them keeps the ones it runs, and the refusal is logged.
 fn apply_peers(state: &DaemonState, live: &mut Live, limits: &crate::station::limits::PeerLimits) {
     if &live.station.peers == limits {
         return;

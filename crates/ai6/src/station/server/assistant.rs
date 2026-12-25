@@ -1425,7 +1425,7 @@ impl Desk {
             *failing = on.as_ref().map(|on| on.route.reference());
             return Err(format!(
                 "Moneypenny does not start on handler {handler:?}: {reason}; an operator who \
-                 accepts that sets assistant.network = \"open\" (a reported weakening)"
+                 accepts that sets assistant.network = \"open\" (it reaches everything the Station does)"
             ));
         }
         // An agent whose own settings do not hold it to her tools is reported against the
@@ -1858,7 +1858,7 @@ impl Desk {
 
     /// Gives `mode` what `reach` lets her run and reach: the network policy, and the
     /// interpreters when `handler`'s harness can sandbox them here, or without a sandbox when
-    /// `reach.unsandboxed_scripts` allows it (a weakening logged, and loud: every page she
+    /// `reach.unsandboxed_scripts` allows it (loud: every page she
     /// fetches and every person she serves effectively gets a shell as the Station user).
     /// Answers the line that tells her scripts are unavailable, when they are, which the
     /// Station's log also gets with the reason.
@@ -8375,7 +8375,7 @@ event_bytes = 7
         );
         plain.desk.handle(job("c-e", "hello")).await;
         until(|| kinds(&plain, "c-e").contains(&AssistantEventKind::Completed)).await;
-        assert!(plain.logged.lock().unwrap().is_empty(), "nothing weakened");
+        assert!(plain.logged.lock().unwrap().is_empty(), "nothing is logged");
         plain.desk.close_all();
     }
 
@@ -8512,7 +8512,15 @@ event_bytes = 7
             "{logged:?}"
         );
         assert!(
-            !logged.iter().any(|line| line.contains("weakening")),
+            !logged
+                .iter()
+                .any(|line| line.contains("scripts run unsandboxed")),
+            "{logged:?}"
+        );
+        assert!(
+            logged
+                .iter()
+                .all(|line| crate::retired_words::found_in(line).is_none()),
             "{logged:?}"
         );
         fixture.desk.close_all();

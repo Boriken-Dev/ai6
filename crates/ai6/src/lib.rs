@@ -27,6 +27,8 @@ pub(crate) mod mcp_client;
 pub mod private_file;
 pub mod provider_settings;
 pub mod providers;
+#[cfg(test)]
+pub(crate) mod retired_words;
 pub mod settings;
 #[cfg(test)]
 pub(crate) mod test_binaries;

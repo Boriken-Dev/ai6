@@ -612,8 +612,8 @@ fi
 /// not there, and the caller refuses to continue the Run; the gate fails closed meanwhile.
 /// Blocks.
 ///
-/// A Run with no Cable endpoint has no gate channel to check. `tries == 0` skips the check, a
-/// weakening the timeline reports. A Theater that cannot make the probe (`gate-unprobeable`)
+/// A Run with no Cable endpoint has no gate channel to check. `tries == 0` skips the check, which the timeline
+/// reports. A Theater that cannot make the probe (`gate-unprobeable`)
 /// is refused like a gate that is down, since the gate was not seen to answer: the operator
 /// relaxes it with `gate_check_tries = 0`, which is reported. The tries stop once the budget
 /// would be passed; a wrapped Run's attempt makes two round trips and is counted as two.

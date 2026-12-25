@@ -42,7 +42,7 @@ fn definitions(view: &Layer, record: ConfigRecord) -> Vec<(String, StoredRecord)
 }
 
 /// The families whose record is never left out when it cannot be read: leaving one out would
-/// loosen a check, so the configuration is refused whole instead. Each is the prefix its error
+/// drop a check, so the configuration is refused whole instead. Each is the prefix its error
 /// carries, and what leaving it out would do.
 pub(super) const FAIL_CLOSED: [(&str, &str); 7] = [
     (

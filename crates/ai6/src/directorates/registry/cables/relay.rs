@@ -147,8 +147,8 @@ pub enum CrossOperation {
     /// A compartment giving the sender `cable.send` there, as well as the Cable grants.
     #[default]
     Compartments,
-    /// The Cable grants alone, so a Station grant crosses every Operation on the Station. A
-    /// weakening: it is logged and reported at check-in.
+    /// The Cable grants alone, so a Station grant crosses every Operation on the Station. It is
+    /// logged and reported at check-in.
     StationGrants,
 }
 

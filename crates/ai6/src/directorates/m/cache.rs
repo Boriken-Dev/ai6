@@ -120,10 +120,10 @@ impl CacheRecord {
         }
     }
 
-    /// One line per key set looser than its built-in default, for the log when a record is
+    /// One line per key set beyond its built-in default, for the log when a record is
     /// applied: a longer lifetime than the kind's default costs more per write, and `off`
-    /// loses the cache's saving. Nothing here reaches what a Run may do, so none is a trust
-    /// weakening ([`TRUST_ROOT`](super::config::TRUST_ROOT) does not list this family).
+    /// loses the cache's saving. Nothing here reaches what a Run may do, so the family is
+    /// not a trust root ([`TRUST_ROOT`](super::config::TRUST_ROOT) does not list it).
     pub fn costlier_than_default(&self) -> Vec<String> {
         let mut lines = Vec::new();
         for (kind, set, default) in [

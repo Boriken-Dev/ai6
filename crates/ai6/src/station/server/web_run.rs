@@ -3,7 +3,7 @@
 //!
 //! The Operation's `web` is the value. A Mission's brief may narrow it and never widen it, and the
 //! Mission's timeline says when a brief asked for more and did not get it. `open` is reported at
-//! each launch, a weakening of the strict default (`denied`).
+//! each launch: the default is `denied`.
 
 use super::{DaemonState, egress};
 use crate::TimelineDetailKey;

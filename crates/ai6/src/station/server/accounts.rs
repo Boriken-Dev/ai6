@@ -587,7 +587,7 @@ fn claim_and_hand_over(
         .ok_or("the claimed account is not configured")?;
     let lease = hand_over(state, broker, pool, account, mission_id, site, environment)?;
     if let Some((_, notices)) = super::provided::view(state, account) {
-        // What using the kind weakens, as its provider says it.
+        // What using the kind brings with it, as its provider says it.
         for notice in notices {
             tracing::info!("account {}/{}: {notice}", pool.id(), account.name());
         }
@@ -908,8 +908,7 @@ fn private(dir: &Path) -> std::io::Result<()> {
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
 }
 
-/// Windows keeps the inherited access list of the state directory; [`declare`] logs that as a
-/// weakening.
+/// Windows keeps the inherited access list of the state directory; [`declare`] logs that.
 #[cfg(not(unix))]
 fn private(_dir: &Path) -> std::io::Result<()> {
     Ok(())
@@ -5005,8 +5004,8 @@ api_key = "sk-inline-canary-7"
 "#;
 
     #[test]
-    fn a_credential_written_in_the_record_is_refused_unless_the_pool_allows_it_and_is_then_a_weakening()
-     {
+    fn a_credential_written_in_the_record_is_refused_unless_the_pool_allows_it_and_is_then_listed()
+    {
         let root = tempfile::tempdir().unwrap();
         let strict = gateway_pool("claude", false, GATEWAY_INLINE);
         let (state, _now, _logins) = pooled_state(root.path(), "", "", &strict);
@@ -5062,7 +5061,7 @@ api_key = "sk-inline-canary-7"
     }
 
     #[test]
-    fn an_http_address_beyond_this_machine_is_a_reported_weakening() {
+    fn an_http_address_beyond_this_machine_is_a_finding_of_the_default_policy() {
         let root = tempfile::tempdir().unwrap();
         let loadouts = gateway_pool(
             "claude",

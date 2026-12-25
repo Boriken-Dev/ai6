@@ -856,7 +856,7 @@ env = \"DAVE_KEY\"
     }
 
     #[test]
-    fn a_record_that_would_loosen_a_check_if_left_out_fails_the_load_and_says_so() {
+    fn a_record_whose_absence_would_drop_a_check_fails_the_load_and_says_so() {
         let mut cases = vec![
             ("access", "access.toml", "mystery = 1\n"),
             ("station", "station.toml", "mystery = 1\n"),

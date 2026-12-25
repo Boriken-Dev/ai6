@@ -659,7 +659,7 @@ pub mod builtin {
     #[derive(ToValue, FromValue, Schema)]
     #[map(crate = ::guatiao, deny_unknown_fields)]
     pub struct InlineFields {
-        /// The value itself, kept in the configuration: a weakening.
+        /// The value itself, kept in the configuration rather than named by a reference.
         #[schema(title = "Value")]
         pub value: Secret<String>,
     }

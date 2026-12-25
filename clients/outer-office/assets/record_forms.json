@@ -749,7 +749,7 @@
                 "null"
               ],
               "title": "Refuse issues the Mission is not linked to",
-              "description": "Refuse an `issue-close`, `issue-assign` or `issue-comment` request for an issue the Mission is not linked to. Off, any well-formed issue is filed. A weakening.",
+              "description": "Refuse an `issue-close`, `issue-assign` or `issue-comment` request for an issue the Mission is not linked to. Off, any well-formed issue is filed, linked or not.",
               "default": true
             },
             "deny": {
@@ -1177,7 +1177,7 @@
               "maximum": 18446744073709551615,
               "format": "seconds",
               "title": "A title stays a duplicate for",
-              "description": "Seconds a title stays a duplicate of an issue AI6 created, and a comment stays a duplicate of an identical one on the same issue. Shorter is looser; 0 allows repeats.",
+              "description": "Seconds a title stays a duplicate of an issue AI6 created, and a comment stays a duplicate of an identical one on the same issue. Shorter: a repeat is filed again sooner; 0 allows repeats.",
               "default": 2592000
             },
             "creation_approval_secs": {
@@ -1186,7 +1186,7 @@
               "maximum": 18446744073709551615,
               "format": "seconds",
               "title": "A creation's approval lasts",
-              "description": "Seconds the approval a class authorisation gives an issue creation lasts. Longer is looser.",
+              "description": "Seconds the approval a class authorisation gives an issue creation lasts. Longer: a creation can be made that much later on the same approval.",
               "default": 3600
             }
           },
@@ -2038,7 +2038,7 @@
                       "null"
                     ],
                     "title": "Settle without verification",
-                    "description": "Settle a brief the tracker proves already implemented without a person's verification. A reported weakening."
+                    "description": "Settle a brief the tracker proves already implemented without a person's verification."
                   }
                 },
                 "additionalProperties": false,
@@ -3259,7 +3259,7 @@
               "write": {
                 "type": "boolean",
                 "title": "Change without confirming",
-                "description": "Let a member's change through without a proposal to confirm. A weakening.",
+                "description": "Let a member's change through without a proposal to confirm: it is applied as asked.",
                 "default": false
               }
             },
@@ -3288,7 +3288,7 @@
             "write": {
               "type": "boolean",
               "title": "Change without confirming",
-              "description": "Let a member's change through without a proposal to confirm. A weakening.",
+              "description": "Let a member's change through without a proposal to confirm: it is applied as asked.",
               "default": false
             }
           },
@@ -3311,7 +3311,7 @@
         "allow_elevated": {
           "type": "boolean",
           "title": "Run on an elevated Station",
-          "description": "Let her run on a Station that runs as an administrator. A weakening.",
+          "description": "Let her run on a Station that runs as an administrator (root, or an elevated Windows token): her scripts and harness then hold that account's reach.",
           "x-section": "reach",
           "x-advanced": true,
           "default": false
@@ -3380,7 +3380,7 @@
         "unsandboxed_scripts": {
           "type": "boolean",
           "title": "Run scripts without the sandbox",
-          "description": "Run her scripts outside the harness's sandbox. A weakening.",
+          "description": "Run her scripts outside the harness's sandbox, so they reach whatever the Station's account reaches.",
           "x-section": "reach",
           "x-advanced": true,
           "default": false
@@ -3399,7 +3399,7 @@
         "skills_allow_tools": {
           "type": "boolean",
           "title": "Let skills ask for tools",
-          "description": "Let a skill ask for tools of its own. A weakening.",
+          "description": "Let a skill ask for tools of its own: a skill whose front matter grants tools or runs commands then loads.",
           "x-section": "skills",
           "x-advanced": true,
           "default": false
@@ -3440,7 +3440,7 @@
                   }
                 ],
                 "title": "Network",
-                "description": "A network setting no looser than the general one."
+                "description": "A network setting that reaches no more than the general one."
               },
               "allowed_hosts": {
                 "type": [
@@ -3528,7 +3528,7 @@
                   }
                 ],
                 "title": "Network",
-                "description": "A network setting no looser than the general one."
+                "description": "A network setting that reaches no more than the general one."
               },
               "allowed_hosts": {
                 "type": [
@@ -7777,7 +7777,7 @@
                 "trust_on_first_use": {
                   "type": "boolean",
                   "title": "Trust the key at first contact",
-                  "description": "Accept the host's key at first contact when none is pinned. Weaker than pinning.",
+                  "description": "Accept the host's key at first contact when none is pinned: whoever answers first is taken as the host.",
                   "default": false
                 }
               },
@@ -8104,7 +8104,7 @@
           ],
           "x-enum-labels": {
             "required": "Required",
-            "optional": "Optional: a reported weakening"
+            "optional": "Optional"
           },
           "title": "Cable endpoint",
           "description": "Whether a Run here must reach its Cable endpoint.",
@@ -8187,8 +8187,8 @@
           "items": {
             "type": "string"
           },
-          "title": "Accepted weakenings",
-          "description": "What a handler that cannot apply it may leave unenforced, each reported as a weakening: `mcp_deny_unenforced`, `sandbox_write_unenforced`, `sandbox_network_unenforced`.",
+          "title": "Accepted as unenforced",
+          "description": "What a handler that cannot apply it may leave unenforced: `mcp_deny_unenforced`, `sandbox_write_unenforced`, `sandbox_network_unenforced`.",
           "x-advanced": true,
           "default": []
         },
@@ -8601,7 +8601,7 @@
         "allow_inline_credentials": {
           "type": "boolean",
           "title": "Allow credentials in the record",
-          "description": "Lets its accounts of a provider's kind hold a credential written in the record instead of naming a secret. Each account that does is a reported weakening.",
+          "description": "Lets its accounts of a provider's kind hold a credential written in the record instead of naming a secret. Each account that does holds its credential in the record.",
           "default": false
         },
         "credential_scope": {
@@ -8633,7 +8633,7 @@
             }
           ],
           "title": "Moneypenny's network",
-          "description": "What Moneypenny's runs on this pool's accounts reach, in place of the `assistant` record's network: `limited` and `open` are reported weakenings. Unset: the `assistant` record's."
+          "description": "What Moneypenny's runs on this pool's accounts reach, in place of the `assistant` record's network: `limited` reaches the hosts listed, `open` all the Station reaches. Unset: the `assistant` record's."
         },
         "assistant_allowed_hosts": {
           "type": "array",
@@ -8977,7 +8977,7 @@
             "type": "string"
           },
           "title": "Credential fields of the provider configurations",
-          "description": "Names of fields in the provider configurations above (and in `authenticators` and `sign_in_policy`) that hold a credential, besides those a provider's own schema marks sensitive. Such a field takes a secret reference (`{ provider = \"file\", key = \"...\" }` or `{ secret = \"name\" }`) read when the provider is built; a literal still works, is reported as a weakening, and is shown as `<redacted>` wherever the record is shown. Default: none; no name is assumed.",
+          "description": "Names of fields in the provider configurations above (and in `authenticators` and `sign_in_policy`) that hold a credential, besides those a provider's own schema marks sensitive. Such a field takes a secret reference (`{ provider = \"file\", key = \"...\" }` or `{ secret = \"name\" }`) read when the provider is built; a literal still works, is listed by name (never its value), and is shown as `<redacted>` wherever the record is shown. Default: none; no name is assumed.",
           "default": []
         },
         "login_tries_per_address": {
@@ -12736,7 +12736,7 @@
               "minimum": 0,
               "maximum": 4294967295,
               "title": "Tries to check a re-attached Run's gate",
-              "description": "Tries at a `check_approval` round trip on the gate of a re-attached Run before it goes on; each failed try waits the first re-attach delay. `0` skips the check, which weakens it and is reported on the Mission's timeline at each re-attach.",
+              "description": "Tries at a `check_approval` round trip on the gate of a re-attached Run before it goes on; each failed try waits the first re-attach delay. `0` skips the check, which is reported on the Mission's timeline at each re-attach.",
               "default": 3
             }
           },
@@ -13354,7 +13354,7 @@
               ],
               "format": "bytes",
               "title": "Longest request and answer of a provider's fetch",
-              "description": "Bytes an account provider written in a script may send in one request through the egress the Station lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither. A weakening past 1 MiB.",
+              "description": "Bytes an account provider written in a script may send in one request through the egress the Station lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither.",
               "default": 1048576,
               "x-null-reads-as": "none"
             },
@@ -13377,7 +13377,7 @@
               ],
               "format": "seconds",
               "title": "Longest fetch of a provider",
-              "description": "Seconds one request an account provider written in a script makes through the egress the Station lends it may take, connecting and reading the answer included. `null` waits without end. A weakening past 30 seconds.",
+              "description": "Seconds one request an account provider written in a script makes through the egress the Station lends it may take, connecting and reading the answer included. `null` waits without end.",
               "default": 30.0,
               "x-null-reads-as": "none"
             },
@@ -13392,7 +13392,7 @@
                 "any": "Any address"
               },
               "title": "Addresses a provider's fetch may reach",
-              "description": "Where an account provider written in a script may send a request: `account` (the default) only to the scheme, host and port of the account's own address settings and of its kind's endpoint defaults, or `any` to every address but link-local and cloud metadata ones, which are never reached. `any` is a weakening: the account's credential can be sent anywhere the Station can reach.",
+              "description": "Where an account provider written in a script may send a request: `account` (the default) only to the scheme, host and port of the account's own address settings and of its kind's endpoint defaults, or `any` to every address but link-local and cloud metadata ones, which are never reached. With `any` the account's credential can be sent anywhere the Station can reach.",
               "default": "account"
             },
             "host_secret_lookups": {
@@ -13412,7 +13412,7 @@
                 }
               ],
               "title": "Secret lookups of one provider call",
-              "description": "Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers busy. `null` bounds it. A weakening past 8. 0 gives a provider no secret.",
+              "description": "Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers busy. `null` bounds it. 0 gives a provider no secret.",
               "default": 8,
               "x-null-reads-as": "none"
             },
@@ -13433,7 +13433,7 @@
                 }
               ],
               "title": "Fetches of one provider call",
-              "description": "Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null` bounds it. A weakening past 16. 0 turns fetches off.",
+              "description": "Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null` bounds it. 0 turns fetches off.",
               "default": 16,
               "x-null-reads-as": "none"
             },
@@ -13454,7 +13454,7 @@
                 }
               ],
               "title": "Refusals of one provider call audited one by one",
-              "description": "Refused lookups of one call that are audited one by one; the rest are counted in one `account.host.refused.capped` record. `null` audits them all. A weakening past 4.",
+              "description": "Refused lookups of one call that are audited one by one; the rest are counted in one `account.host.refused.capped` record. `null` audits them all.",
               "default": 4,
               "x-null-reads-as": "none"
             },
@@ -13647,7 +13647,7 @@
             "validate_targets": {
               "type": "boolean",
               "title": "Refuse step targets that name no decidable object",
-              "description": "Whether a step's target must name what a person can decide on (a pull request as `PR N`, a tag or ref name, an issue as `TRACKER:ITEM`), so a request that echoes garbage is refused when it is filed rather than signed blind. Off, any target without control characters is filed. A weakening.",
+              "description": "Whether a step's target must name what a person can decide on (a pull request as `PR N`, a tag or ref name, an issue as `TRACKER:ITEM`), so a request that echoes garbage is refused when it is filed rather than signed blind. Off, any target without control characters is filed.",
               "default": true
             },
             "enact_on_expiry_for_green_ink": {
@@ -14044,7 +14044,7 @@
             "unpinned": {
               "type": "boolean",
               "title": "Issue overlays without a pin",
-              "description": "Issue an overlay whose `[overlay.<name>]` has no pin, reporting it as `unpinned` each time; without this such an overlay is refused. A weakening.",
+              "description": "Issue an overlay whose `[overlay.<name>]` has no pin, reporting it as `unpinned` each time; without this such an overlay is refused.",
               "default": false
             },
             "context_bytes": {
@@ -14433,13 +14433,13 @@
               "maximum": 18446744073709551615,
               "format": "bytes",
               "title": "Shortest secret looked for",
-              "description": "Secrets shorter than this are not looked for in what an Agent writes outward: a short one would refuse ordinary words. Smaller is looser.",
+              "description": "Secrets shorter than this are not looked for in what an Agent writes outward: a short one would refuse ordinary words. Smaller: more of what an Agent writes is held for a match.",
               "default": 6
             },
             "redact_retained": {
               "type": "boolean",
               "title": "Mask credentials in retained text",
-              "description": "Mask the values a Run was given, and anything shaped like a credential, in the words the Station keeps of it: a charge's logbook, a Mission's reason and report. Off keeps them as the Run said them, a weakening the startup log names.",
+              "description": "Mask the values a Run was given, and anything shaped like a credential, in the words the Station keeps of it: a charge's logbook, a Mission's reason and report. Off keeps them as the Run said them: a value it was given stays readable there.",
               "default": true
             }
           },
@@ -14469,7 +14469,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "A claimant counts as present for",
-              "description": "Seconds after the claimant's last read of a Run's prompts during which they still count as at their device; past it a request is answered `no_one_present`, more than 0. Longer is looser: an Agent keeps asking a device nobody watches.",
+              "description": "Seconds after the claimant's last read of a Run's prompts during which they still count as at their device; past it a request is answered `no_one_present`, more than 0. Longer: an Agent keeps asking a device nobody watches.",
               "default": 60.0
             },
             "longest_wait": {
@@ -14477,7 +14477,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "A prompt waits at most",
-              "description": "The longest a prompt waits for its answer, in seconds, more than 0. Longer is looser: a Run waits that long on a person, and a request stays open to be answered from a device that is lost in the meantime.",
+              "description": "The longest a prompt waits for its answer, in seconds, more than 0. Longer: a Run waits that long on a person, and a request stays open to be answered from a device that is lost in the meantime.",
               "default": 180.0
             },
             "message_bytes": {
@@ -14498,7 +14498,7 @@
               ],
               "format": "bytes",
               "title": "Largest prompt message",
-              "description": "Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.",
+              "description": "Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none`: a larger message can be posted.",
               "default": 81920,
               "x-null-reads-as": "none"
             },
@@ -14519,7 +14519,7 @@
                 }
               ],
               "title": "Prompts waiting per Run",
-              "description": "Prompts of one Run waiting at once, at least 1. More or `none` is looser.",
+              "description": "Prompts of one Run waiting at once, at least 1. More or `none`: more requests can wait at once.",
               "default": 8,
               "x-null-reads-as": "none"
             }
@@ -15087,7 +15087,7 @@
             "audit_reads": {
               "type": "boolean",
               "title": "Audit reads of Mission data on the Station API",
-              "description": "Whether a read of a Mission's data through the Station's own API (the Mission, and its Cable inbox and held list) is written to the audit log before it is answered. Off, such a read leaves no record. A weakening.",
+              "description": "Whether a read of a Mission's data through the Station's own API (the Mission, and its Cable inbox and held list) is written to the audit log before it is answered. Off, such a read leaves no record.",
               "default": true
             },
             "ready_answer_life": {
@@ -15997,7 +15997,7 @@
             "redact_issued_secrets": {
               "type": "boolean",
               "title": "Redact issued secrets in ledgers",
-              "description": "Whether the values of the secrets the Station issued to a Run (its environment, at least `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many it replaced. Off keeps them as the Run saw them, a weakening: anyone who can read the ledger can read them.",
+              "description": "Whether the values of the secrets the Station issued to a Run (its environment, at least `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many it replaced. Off keeps them as the Run saw them: anyone who can read the ledger can read them.",
               "default": true
             },
             "seed_bytes": {
@@ -16120,7 +16120,7 @@
             "pin": {
               "type": "boolean",
               "title": "Pair by PIN",
-              "description": "Whether a Station may join with a Station-shown PIN (`ai6 peer pin`) or a joiner-shown PIN. A weakening: the PIN is a short secret, with `pin_attempts` as its only guard.",
+              "description": "Whether a Station may join with a Station-shown PIN (`ai6 peer pin`) or a joiner-shown PIN. The PIN is a short secret, with `pin_attempts` as its only guard.",
               "default": false
             },
             "pin_ttl": {
@@ -16142,7 +16142,7 @@
               ],
               "format": "seconds",
               "title": "A PIN lasts",
-              "description": "Seconds a shown PIN lasts; `none` lasts until replaced, a weakening.",
+              "description": "Seconds a shown PIN lasts; `none` lasts until replaced.",
               "default": 600.0,
               "x-null-reads-as": "none"
             },
@@ -16165,7 +16165,7 @@
               ],
               "format": "seconds",
               "title": "A device code waits",
-              "description": "Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening.",
+              "description": "Seconds a device-flow code waits for the operator; `none` waits for ever.",
               "default": 600.0,
               "x-null-reads-as": "none"
             },
@@ -16174,7 +16174,7 @@
               "minimum": 0,
               "maximum": 4294967295,
               "title": "Tries for a PIN",
-              "description": "Tries one shown PIN allows before it is spent; more than 1 is a weakening.",
+              "description": "Tries one shown PIN allows before it is spent; with more than 1, a guess has that many chances.",
               "default": 1
             },
             "invitation_uses": {
@@ -16194,7 +16194,7 @@
                 }
               ],
               "title": "Uses an invitation allows",
-              "description": "Maximum uses one invitation may allow; `none` sets no upper bound, a weakening.",
+              "description": "Maximum uses one invitation may allow; `none` sets no upper bound.",
               "default": 1,
               "x-null-reads-as": "none"
             },
@@ -16217,7 +16217,7 @@
               ],
               "format": "seconds",
               "title": "Longest invitation lifetime",
-              "description": "Seconds an invitation may remain valid at most; `none` sets no upper bound, a weakening.",
+              "description": "Seconds an invitation may remain valid at most; `none` sets no upper bound.",
               "default": 86400.0,
               "x-null-reads-as": "none"
             },
@@ -16258,7 +16258,7 @@
               "minimum": 0,
               "format": "seconds",
               "title": "Old certificate stays accepted",
-              "description": "Seconds a peer's old certificate stays accepted here after its successor is promoted. A longer window is a weakening: a leaked old key works that much longer.",
+              "description": "Seconds a peer's old certificate stays accepted here after its successor is promoted. Longer: a leaked old key works that much longer.",
               "default": 604800.0
             },
             "require_approval": {
@@ -16270,7 +16270,7 @@
             "switch_without_peers": {
               "type": "boolean",
               "title": "Switch without unreached peers",
-              "description": "Whether a Station switches to its successor certificate while a peer it has no address for (and that has not connected to it) has not been handed it. A weakening: that peer then refuses the Station until an operator pairs it again.",
+              "description": "Whether a Station switches to its successor certificate while a peer it has no address for (and that has not connected to it) has not been handed it. That peer then refuses the Station until an operator pairs it again.",
               "default": false
             },
             "join_timeout": {
@@ -16647,7 +16647,7 @@
             "null"
           ],
           "title": "Pinned to",
-          "description": "The digest its bytes must have, as `sha256:HEX`. A SHA-1 pin is a reported weakening."
+          "description": "The digest its bytes must have, as `sha256:HEX`. A `sha1:HEX` digest is accepted too."
         },
         "publisher": {
           "type": [
@@ -16655,7 +16655,7 @@
             "null"
           ],
           "title": "Signed by",
-          "description": "The key whose signature it must carry, as `ed25519:HEX`; `FILE.sig` beside the library signs its SHA-256. A publisher alone admits anything it signed, a reported weakening."
+          "description": "The key whose signature it must carry, as `ed25519:HEX`; `FILE.sig` beside the library signs its SHA-256. A publisher alone admits anything it signed."
         },
         "require": {
           "anyOf": [
@@ -17109,7 +17109,7 @@
               ],
               "x-enum-labels": {
                 "compartments": "A compartment as well as a grant",
-                "station_grants": "A grant alone: a reported weakening"
+                "station_grants": "A grant alone"
               }
             },
             {

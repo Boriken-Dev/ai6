@@ -1221,7 +1221,7 @@ pub struct UnexRecord {
     /// `sign_in_policy`) that hold a credential, besides those a provider's own schema marks
     /// sensitive. Such a field takes a secret reference (`{ provider = "file", key = "..." }`
     /// or `{ secret = "name" }`) read when the provider is built; a literal still works, is
-    /// reported as a weakening, and is shown as `<redacted>` wherever the record is shown. Default:
+    /// listed by name (never its value), and is shown as `<redacted>` wherever the record is shown. Default:
     /// none; no name is assumed.
     #[schema(title = "Credential fields of the provider configurations")]
     #[map(default)]
@@ -2223,8 +2223,9 @@ pub fn document_tables(
     StoredRecord::from_value(&tables.into()).unwrap_or_default()
 }
 
-/// The families that decide whom a Station or the gateway trusts: a record that loosens one of
-/// them is confirmed by a person before it is stored.
+/// The families that decide whom a Station or the gateway trusts: a record of one of
+/// them that brings a new finding outside the chosen policy is held for a person to confirm
+/// before it is stored.
 pub const TRUST_ROOT: [ConfigRecord; 5] = [
     ConfigRecord::Plugin,
     ConfigRecord::Tls,

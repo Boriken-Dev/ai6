@@ -18,7 +18,7 @@
 //! names the key the Station signs its answers to requests with.
 //!
 //! The pinned roots live in [`TrustFile`], a file in the Station's own directory: a Registry writer
-//! cannot reach it, so it cannot weaken it.
+//! cannot reach it, so it cannot change it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -562,7 +562,7 @@ impl Trust {
     }
 
     /// Accepts records and requests unsigned, signs none, and takes a Station's published sealing
-    /// key with no certificate. The weakening the operator chooses.
+    /// key with no certificate. The operator chooses it.
     pub fn unsigned() -> Self {
         Self {
             unsigned: true,
@@ -875,8 +875,7 @@ pub struct TrustFile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation_refresh: Option<f64>,
     /// The longest a device certificate may be valid for this host to take it, in seconds, besides
-    /// the clock skew; [`DEFAULT_DEVICE_LIFETIME_MAX`] when none. A larger value is reported as a
-    /// weakening.
+    /// the clock skew; [`DEFAULT_DEVICE_LIFETIME_MAX`] when none. A larger value lets a stolen device certificate work that much longer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub device_lifetime_max: Option<f64>,
 }
@@ -1440,7 +1439,7 @@ impl TrustBuilder {
     }
 
     /// Also takes a Station's published sealing key when no certificate vouches for it (a pin, when
-    /// one is named, is still checked): the weakening a fleet without Station certificates needs.
+    /// one is named, is still checked): what a fleet without Station certificates needs.
     pub fn uncertified_stations(mut self) -> Self {
         self.0.uncertified_stations = true;
         self
@@ -1458,7 +1457,7 @@ impl TrustBuilder {
         self
     }
 
-    /// Does not refuse a certificate a root revoked: the weakening an operator chooses when no
+    /// Does not refuse a certificate a root revoked: what an operator chooses when no
     /// root revokes anything, or a Registry's revocations cannot be trusted to arrive.
     pub fn revocations_ignored(mut self) -> Self {
         self.0.ignore_revocations = true;
@@ -1553,7 +1552,7 @@ pub enum EpochStore {
 impl super::Vault {
     /// Seals M's key to the Headquarters-eligible Stations `eligible` in the Registry, with its
     /// certificate and M's epoch beside it. This is the fallback when no vault or HSM holds the
-    /// key: every Station named can sign, so any of them leaking it is the weakening, and removing
+    /// key: every Station named can sign, so any of them leaking it leaks it for all, and removing
     /// one means sealing it again to the rest under a key the root certifies next. Each Station
     /// is sealed to only on the strength of a certificate that makes it Headquarters-eligible.
     ///

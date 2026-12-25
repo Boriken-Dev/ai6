@@ -3501,11 +3501,11 @@ mod tests {
             .unwrap();
         assert_eq!(setup.interval, limits.min_poll.0);
         assert!(!setup.settings.contains_key("interval_secs"));
-        let looser = SourceLimits {
+        let no_minimum = SourceLimits {
             min_poll: crate::Seconds::new(0),
             ..SourceLimits::default()
         };
-        let setup = source_setups(roster.operation("G").unwrap(), &looser)
+        let setup = source_setups(roster.operation("G").unwrap(), &no_minimum)
             .remove(0)
             .unwrap();
         assert_eq!(setup.interval, Duration::from_secs(1));
@@ -5338,7 +5338,7 @@ Branch: `agent/br-1`"
     }
 
     #[test]
-    fn a_looser_issues_setting_is_outside_default_policy() {
+    fn an_issues_setting_beyond_the_default_is_outside_default_policy() {
         let (_dir, roster) = roster_issues(
             "{ fake = { ids = [] } }",
             "posts_per_hour = 600\ncreate = \"direct\"",

@@ -113,7 +113,7 @@ pub struct AssistantSettings {
     #[schema(title = "Keep conversations private", section = "work")]
     #[map(default = AssistantSettings::default().conversations_private)]
     conversations_private: bool,
-    /// Let her run on a Station that runs as an administrator. A weakening.
+    /// Let her run on a Station that runs as an administrator (root, or an elevated Windows token): her scripts and harness then hold that account's reach.
     #[schema(title = "Run on an elevated Station", section = "reach", advanced)]
     #[map(default)]
     allow_elevated: bool,
@@ -148,7 +148,7 @@ pub struct AssistantSettings {
     #[map(default)]
     #[form(visible_when(field = "network", equals = "open"))]
     denied_networks: Vec<String>,
-    /// Run her scripts outside the harness's sandbox. A weakening.
+    /// Run her scripts outside the harness's sandbox, so they reach whatever the Station's account reaches.
     #[schema(title = "Run scripts without the sandbox", section = "reach", advanced)]
     #[map(default)]
     unsandboxed_scripts: bool,
@@ -157,7 +157,7 @@ pub struct AssistantSettings {
     #[schema(title = "Skill catalog", section = "skills", advanced)]
     #[map(default)]
     skills: Vec<String>,
-    /// Let a skill ask for tools of its own. A weakening.
+    /// Let a skill ask for tools of its own: a skill whose front matter grants tools or runs commands then loads.
     #[schema(title = "Let skills ask for tools", section = "skills", advanced)]
     #[map(default)]
     skills_allow_tools: bool,
@@ -423,11 +423,11 @@ pub enum NetworkPolicy {
     #[default]
     #[schema(label = "None: no web tools, and scripts reach no host")]
     Denied,
-    /// Only the hosts in `allowed_hosts`; with none, nothing. A weakening when it lists hosts.
+    /// Only the hosts in `allowed_hosts`; with none, nothing.
     #[schema(label = "Limited: only the hosts listed")]
     Limited,
     /// Everything the Station reaches, the Station itself and its network included, less
-    /// `denied_networks`; and web search. A weakening.
+    /// `denied_networks`; and web search.
     #[schema(label = "Open: all the Station reaches, and web search")]
     Open,
 }
@@ -442,7 +442,7 @@ pub struct AssistantNarrowing {
     /// Only these of the programs her scripts may run.
     #[schema(title = "Script programs")]
     interpreters: Option<Vec<String>>,
-    /// A network setting no looser than the general one.
+    /// A network setting that reaches no more than the general one.
     #[schema(title = "Network")]
     network: Option<NetworkPolicy>,
     /// Only these of the hosts she may reach.
@@ -547,7 +547,7 @@ impl AssistantNarrowing {
             && network > settings.network
         {
             return Err(format!(
-                "{prefix}.network: {:?} is looser than assistant.network ({:?}); a table may \
+                "{prefix}.network: {:?} reaches more than assistant.network ({:?}); a table may \
                  only narrow it",
                 ai6_diptel::word_of(&network),
                 ai6_diptel::word_of(&settings.network)
@@ -620,7 +620,7 @@ impl AssistantNarrowingBuilder {
         self
     }
 
-    /// A network policy no looser than the deployment's.
+    /// A network policy that reaches no more than the deployment's.
     pub fn network(mut self, network: NetworkPolicy) -> Self {
         self.0.network = Some(network);
         self
@@ -690,7 +690,7 @@ pub struct SharedRepo {
     /// The repository's address: a URL, user@host:path or a local path.
     #[schema(title = "Repository")]
     repo: String,
-    /// Let a member's change through without a proposal to confirm. A weakening.
+    /// Let a member's change through without a proposal to confirm: it is applied as asked.
     #[schema(title = "Change without confirming")]
     #[map(default)]
     write: bool,
@@ -706,7 +706,7 @@ impl SharedRepo {
         }
     }
 
-    /// Lets a member's change through without a proposal; a weakening.
+    /// Lets a member's change through without a proposal, applied as asked.
     #[must_use]
     pub fn writable(mut self, write: bool) -> Self {
         self.write = write;
@@ -1350,7 +1350,7 @@ impl AssistantSettingsBuilder {
     }
 
     /// Lets a Station running elevated (root, or a Windows administrator's elevated token)
-    /// run Moneypenny's harness; a weakening.
+    /// run Moneypenny's harness, with that account's reach.
     pub fn allow_elevated(mut self, allow: bool) -> Self {
         self.0.allow_elevated = allow;
         self
@@ -1370,7 +1370,7 @@ impl AssistantSettingsBuilder {
 
     /// What her web tools and scripts may reach: `policy`, and under
     /// [`NetworkPolicy::Limited`] the hosts in `allowed_hosts` (`example.com`, or
-    /// `*.example.com` for every name under it). `Open` is a weakening.
+    /// `*.example.com` for every name under it). `Open` reaches everything the Station does.
     pub fn network(mut self, policy: NetworkPolicy, allowed_hosts: Vec<String>) -> Self {
         self.0.network = policy;
         self.0.allowed_hosts = allowed_hosts;
@@ -1378,7 +1378,7 @@ impl AssistantSettingsBuilder {
     }
 
     /// Lets her scripts run without a sandbox on a Station whose harness has none (native
-    /// Windows for Claude Code); a weakening. Off, such a Station starts her without scripts.
+    /// Windows for Claude Code), so they reach whatever the Station's account reaches. Off, such a Station starts her without scripts.
     pub fn unsandboxed_scripts(mut self, allow: bool) -> Self {
         self.0.unsandboxed_scripts = allow;
         self
@@ -1412,7 +1412,7 @@ impl AssistantSettingsBuilder {
     }
 
     /// Lets a catalog skill whose front matter can grant tools or run commands, or that
-    /// injects commands, load ([`check_skill`](crate::directorates::q::overlays::check_skill)); a weakening.
+    /// injects commands, load ([`check_skill`](crate::directorates::q::overlays::check_skill)).
     pub fn skills_allow_tools(mut self, allow: bool) -> Self {
         self.0.skills_allow_tools = allow;
         self

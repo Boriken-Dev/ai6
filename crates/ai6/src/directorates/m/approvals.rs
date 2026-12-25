@@ -752,7 +752,7 @@ pub struct GreenInkDefinition {
     #[schema(title = "Pause the Mission route", default = Some(true))]
     pause_lane: Option<bool>,
     /// Refuse an `issue-close`, `issue-assign` or `issue-comment` request for an issue the
-    /// Mission is not linked to. Off, any well-formed issue is filed. A weakening.
+    /// Mission is not linked to. Off, any well-formed issue is filed, linked or not.
     #[schema(title = "Refuse issues the Mission is not linked to", default = Some(true))]
     check_issue_links: Option<bool>,
     /// Steps refused outright, each as `KIND PATTERN` (a glob on the target; a pushed or

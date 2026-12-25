@@ -77,7 +77,7 @@ pub struct Cover {
 
 impl Cover {
     /// A cover that hides everything: no Agent author, no attribution trailer, no model
-    /// name, no footer and no announcement. The `with_*` methods loosen or add to it.
+    /// name, no footer and no announcement. The `with_*` methods reveal or add to it.
     pub fn new(name: impl Into<String>, description: impl Into<String>) -> Self {
         Self {
             name: name.into(),

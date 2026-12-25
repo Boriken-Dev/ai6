@@ -588,7 +588,7 @@ fn the_crates_non_default_settings_are_named_for_the_check_in() {
     let line = named[0].line();
     assert!(line.contains("secret_prompts.max_handles"), "{line}");
     assert!(line.contains("64") && line.contains("32"), "{line}");
-    assert!(!line.to_lowercase().contains("weak"), "{line}");
+    assert_eq!(crate::retired_words::found_in(&line), None, "{line}");
 }
 
 #[test]

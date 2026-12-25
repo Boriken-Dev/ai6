@@ -233,7 +233,7 @@ pub struct AssistantReach {
     pub interpreters: Vec<String>,
     /// What her web tools and scripts may reach.
     pub network: RunNetwork,
-    /// Whether her scripts may run without a sandbox where the harness has none; a weakening.
+    /// Whether her scripts may run without a sandbox where the harness has none.
     pub unsandboxed_scripts: bool,
 }
 

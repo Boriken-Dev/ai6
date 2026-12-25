@@ -716,7 +716,7 @@ impl AccountPool {
 
     /// Lets the pool's accounts of a provided kind hold a credential written in the record (or an inline
     /// `{ provider, key }` reference) instead of naming a loadout secret. Off by default: the broker leases and
-    /// audits a secret by name. Each account that uses it is a reported weakening
+    /// audits a secret by name. Each account that uses it is listed
     /// (`pool.<id>.account.<name>.inline_credential`).
     #[must_use]
     pub fn inline_credentials(mut self, allowed: bool) -> Self {
@@ -751,8 +751,8 @@ impl AccountPool {
     }
 
     /// Sets what Moneypenny's runs on this pool's accounts reach, in place of the `assistant`
-    /// record's network: `policy` and, for [`NetworkPolicy::Limited`], `hosts`. Looser than
-    /// `denied` is reported by a policy (the `pool` section).
+    /// record's network: `policy` and, for [`NetworkPolicy::Limited`], `hosts`. Beyond
+    /// `denied` can be reported by a policy (the `pool` section).
     #[must_use]
     pub fn assistant_network(
         mut self,
@@ -1315,7 +1315,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pools_looser_limit_is_outside_default_policy() {
+    fn a_pools_network_beyond_denied_is_outside_default_policy() {
         let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         assert!(
             policy

@@ -127,8 +127,7 @@ pub struct Preflight {
     pub decide_tokens: Option<u64>,
     /// Settle a brief the tracker proves already implemented at once, without a person's
     /// verification. By default such a brief is held for a person, who confirms that it is done
-    /// or releases it to be placed, as a finished Mission waits for verification. Reported as a
-    /// weakening.
+    /// or releases it to be placed, as a finished Mission waits for verification.
     #[schema(title = "Settle without verification")]
     #[map(default)]
     pub settle_unverified: bool,
@@ -229,7 +228,7 @@ pub enum Reopen {
     #[schema(label = "A label added again")]
     Label,
     /// As `label`, and also a comment that AI6 did not write, by anyone the tracker lets answer
-    /// for the item. Reported as a weakening: such a person can then start work again.
+    /// for the item: such a person can then start work again.
     #[schema(label = "A label or a comment")]
     Comment,
     /// Nothing: a settled item stays settled.

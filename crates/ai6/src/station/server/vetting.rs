@@ -1699,11 +1699,7 @@ mod tests {
              env = { PATH = \"/usr/bin\", OPENAI_API_KEY = \"key\" }\n",
         )
         .unwrap();
-        assert_eq!(
-            reviewer(&state),
-            Ok(()),
-            "a local model alone is no weakening"
-        );
+        assert_eq!(reviewer(&state), Ok(()), "a local model alone is accepted");
 
         fs::write(
             local.join("agents.toml"),

@@ -528,7 +528,8 @@ fn a_refused_audit_refuses_the_act() {
 }
 
 #[test]
-fn add_login_add_station_and_requests_seal_only_to_certified_stations_unless_weakened() {
+fn add_login_add_station_and_requests_seal_only_to_certified_stations_unless_uncertified_are_trusted()
+ {
     let root_dir = tempfile::tempdir().unwrap();
     let registry: Arc<dyn RegistryBackend> = Arc::new(
         crate::directorates::registry::store::FileRegistry::open(root_dir.path().join("registry")),
@@ -637,8 +638,8 @@ fn add_login_add_station_and_requests_seal_only_to_certified_stations_unless_wea
     );
     assert!(uncertified.open(&sealed_name(&reference())).is_err());
 
-    // Under the uncertified_stations weakening, the uncertified Station is sealed to and reads it back.
-    let weak_a = Vault::builder(registry.clone(), "w", Arc::new(SealingKey::generate()))
+    // With `uncertified_stations` on, the uncertified Station is sealed to and reads it back.
+    let trusting_a = Vault::builder(registry.clone(), "w", Arc::new(SealingKey::generate()))
         .trust(
             Trust::builder(vec![authority.public_key()])
                 .uncertified_stations()
@@ -646,20 +647,20 @@ fn add_login_add_station_and_requests_seal_only_to_certified_stations_unless_wea
         )
         .clock(|| NOW)
         .build();
-    let weak_ref = AccountRef::new("fake", "weak");
-    let weak_named = [Recipient::named("u")];
+    let trusting_ref = AccountRef::new("fake", "trusting");
+    let trusting_named = [Recipient::named("u")];
     add_login(
-        &weak_a,
+        &trusting_a,
         "person",
-        &weak_ref,
+        &trusting_ref,
         &declared(true),
         Source {
             from: &dir,
-            stations: &weak_named,
+            stations: &trusting_named,
             replace: false,
         },
         NOW,
     )
     .unwrap();
-    assert!(uncertified.open(&sealed_name(&weak_ref)).is_ok());
+    assert!(uncertified.open(&sealed_name(&trusting_ref)).is_ok());
 }

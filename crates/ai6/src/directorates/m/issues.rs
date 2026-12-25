@@ -1,8 +1,7 @@
 //! M's policy for linked issues: what AI6 writes on a Mission's issues on its own, how much,
 //! and the rules the Agent tools and creation follow (`[operation.ID.issues]`).
 //!
-//! Strict unless configured. Every value looser than `strict` is a weakening the Station
-//! prints at start.
+//! Every key starts from the `strict` preset unless configured.
 
 use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
@@ -259,12 +258,12 @@ pub struct IssuePolicy {
     #[builder(rank = "descending")]
     pub max_split_children: Limit,
     /// Seconds a title stays a duplicate of an issue AI6 created, and a comment stays a duplicate of an
-    /// identical one on the same issue. Shorter is looser; 0 allows repeats.
+    /// identical one on the same issue. Shorter: a repeat is filed again sooner; 0 allows repeats.
     #[schema(title = "A title stays a duplicate for", format = "seconds")]
     #[map(default = IssuePolicy::default().duplicate_window_secs)]
     #[builder(rank = "ascending")]
     pub duplicate_window_secs: u64,
-    /// Seconds the approval a class authorisation gives an issue creation lasts. Longer is looser.
+    /// Seconds the approval a class authorisation gives an issue creation lasts. Longer: a creation can be made that much later on the same approval.
     #[schema(title = "A creation's approval lasts", format = "seconds")]
     #[map(default = IssuePolicy::default().creation_approval_secs)]
     #[builder(rank = "descending")]

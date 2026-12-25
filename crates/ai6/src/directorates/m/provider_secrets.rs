@@ -8,7 +8,7 @@
 //! A field is secret-bearing when the provider's own schema marks it `x-sensitive` or the record's
 //! `secret_fields` names it; no name is assumed. Such a field holds a **reference**,
 //! `{ provider = "file", key = "..." }` or `{ secret = "name" }`, read when the provider is
-//! built and used in memory only. A literal there still works and is reported as a weakening.
+//! built and used in memory only. A literal there still works and is listed by name.
 //! Anything that shows the record shows a reference as it is and a literal as [`REDACTED`], and a
 //! write that sends [`REDACTED`] back leaves the stored literal as it was.
 
@@ -159,7 +159,7 @@ impl<'a> SecretBearing<'a> {
         }
     }
 
-    /// The credential fields of `config` written as a literal, by name, for a weakening.
+    /// The credential fields of `config` written as a literal, by name, so the report can list them.
     pub fn literals(&self, config: &Map) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
         let mut copy = config.clone();
@@ -337,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn literals_are_named_for_a_weakening_and_never_shown() {
+    fn literals_are_named_for_the_report_and_never_shown() {
         let list = listed();
         let bearing = SecretBearing {
             schema: None,

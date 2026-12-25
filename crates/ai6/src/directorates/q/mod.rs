@@ -313,7 +313,7 @@ impl Loadout {
         &self.overlays
     }
 
-    /// The parts of its Runs' loadout a handler may leave unenforced, as a reported weakening:
+    /// The parts of its Runs' loadout a handler may leave unenforced:
     /// values of [`ACCEPTABLE`](crate::directorates::section_00::loadout::ACCEPTABLE).
     pub fn accepted(&self) -> &[String] {
         &self.accept
@@ -519,7 +519,7 @@ impl SecretDefinition {
     }
 
     /// Globs an approval's target must match to unlock a green ink secret (as a class
-    /// authorisation's `target_pattern` matches); empty means any target, a weakening.
+    /// authorisation's `target_pattern` matches); empty means any target.
     pub fn targets(&self) -> &[String] {
         &self.targets
     }

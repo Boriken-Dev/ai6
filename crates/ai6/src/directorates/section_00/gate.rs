@@ -19,7 +19,7 @@ use crate::directorates::m::approvals::{ActionScope, GitContext, Repository};
 /// The variable, in an Agent's roster environment, naming the program a harness hook runs as
 /// the gate with `green-ink gate`. Unset, a handler names the `ai6` program hosting it: the
 /// Station, or the field runner on the Theater. A Station drops it from a start or resume
-/// request's environment and reports a roster value as a weakening.
+/// request's environment and reports a roster value.
 pub const GATE_PROGRAM_ENV: &str = "AI6_GREEN_INK_GATE";
 /// The variable carrying the Run's Cable endpoint URL.
 pub const CABLE_URL_ENV: &str = "AI6_CABLE_MCP_URL";

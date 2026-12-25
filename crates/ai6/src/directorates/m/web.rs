@@ -1,7 +1,7 @@
 //! What a Mission Run's web tools may reach: the Operation's `web`, narrowed by the Mission.
 //!
 //! An Operation's `web` is `denied` (the default: no `WebFetch`, no `WebSearch`), `limited`
-//! (`WebFetch` to `web_hosts` only) or `open` (`WebFetch` anywhere and `WebSearch`, a weakening).
+//! (`WebFetch` to `web_hosts` only) or `open` (`WebFetch` anywhere and `WebSearch`).
 //! `web_denied` names what even those may not reach; its default keeps a fetch off the Station's
 //! own machine, its network and the cloud metadata services. The Run's web proxy
 //! (`station::egress`) checks the address each request connects to, redirect hops included, so it
@@ -21,7 +21,7 @@ use crate::directorates::section_00::agent::RunNetwork;
 /// are shared, so `metadata` is the same list for her.
 pub const DEFAULT_WEB_DENIED: [&str; 4] = ["loopback", "link-local", "metadata", "private"];
 
-/// What a Mission's brief asks of the Operation's `web`: a policy no looser than the
+/// What a Mission's brief asks of the Operation's `web`: a policy that reaches no more than the
 /// Operation's, with the hosts a `limited` one reaches.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -71,7 +71,7 @@ pub struct Resolved {
 }
 
 /// The narrower of the Operation's `own` policy and what the brief `asked`. A brief that asks for
-/// a looser policy, a host the Operation does not reach, or names a host that is not a host name
+/// a policy that reaches more, a host the Operation does not reach, or names a host that is not a host name
 /// (a brief is data, and its hosts become permission rules), gets `own`.
 pub fn narrowed(own: &RunNetwork, asked: Option<&BriefWeb>) -> Resolved {
     let Some(asked) = asked else {

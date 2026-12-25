@@ -612,7 +612,7 @@ fn plugins_check_refuses_another_key_a_missing_signature_and_a_library_with_no_e
 }
 
 #[test]
-fn plugins_check_under_require_both_wants_the_exact_bytes_and_lists_no_weakening() {
+fn plugins_check_under_require_both_wants_the_exact_bytes_and_prints_no_publisher_alone_notice() {
     let signed = Signed::new();
     signed.sign();
     let original = std::fs::read(&signed.library).unwrap();
@@ -1866,7 +1866,7 @@ mystery = \"hunter2\"
     after.sort();
     assert_eq!(before, after, "the check reads and writes nothing");
 
-    // A record that would loosen a check if left out fails the load, and the answer says so.
+    // A record whose absence would drop a check fails the load, and the answer says so.
     std::fs::write(
         dir.path().join("access.toml"),
         "mystery = 1
@@ -2385,11 +2385,14 @@ fn a_login_is_added_from_a_host_shared_with_a_station_and_forgotten_and_never_pr
     assert!(!ok && text.contains("not certified"), "{text}");
     pin("state", &["--uncertified-stations"]);
     let (ok, text) = run(&host_a, &["add-station", "free", "good", "host-c"]);
-    assert!(ok, "weakening accepts uncertified host-c: {text}");
+    assert!(
+        ok,
+        "--uncertified-stations accepts uncertified host-c: {text}"
+    );
     let (ok, text) = run(&host_c, &["remove-station", "free", "good", "host-c"]);
     assert!(
         ok,
-        "host-c reads back what was sealed under the weakening: {text}"
+        "host-c reads back what was sealed under --uncertified-stations: {text}"
     );
     pin("state", &[]);
     let (ok, text) = run(&host_a, &["remove-station", "free", "good", "host-b"]);

@@ -738,8 +738,8 @@ pub struct RecoveryLimits {
     #[map(default = RecoveryLimits::default().probe_timeout)]
     pub probe_timeout: Seconds,
     /// Tries at a `check_approval` round trip on the gate of a re-attached Run before it goes on;
-    /// each failed try waits the first re-attach delay. `0` skips the check, which weakens it and
-    /// is reported on the Mission's timeline at each re-attach.
+    /// each failed try waits the first re-attach delay. `0` skips the check, which is
+    /// reported on the Mission's timeline at each re-attach.
     #[schema(title = "Tries to check a re-attached Run's gate")]
     #[map(default = RecoveryLimits::default().gate_check_tries)]
     pub gate_check_tries: u32,
@@ -975,8 +975,7 @@ pub struct AccountLimits {
     #[map(default = AccountLimits::default().renew_attempts)]
     pub renew_attempts: Limit,
     /// Bytes an account provider written in a script may send in one request through the egress the Station
-    /// lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither. A
-    /// weakening past 1 MiB.
+    /// lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither.
     #[schema(
         title = "Longest request and answer of a provider's fetch",
         format = "bytes"
@@ -985,33 +984,32 @@ pub struct AccountLimits {
     #[builder(rank = "descending")]
     pub host_fetch_bytes: Limit,
     /// Seconds one request an account provider written in a script makes through the egress the Station lends
-    /// it may take, connecting and reading the answer included. `null` waits without end. A weakening past 30
-    /// seconds.
+    /// it may take, connecting and reading the answer included. `null` waits without end.
     #[schema(title = "Longest fetch of a provider")]
     #[map(default = AccountLimits::default().host_fetch_timeout)]
     #[builder(rank = "descending")]
     pub host_fetch_timeout: TimeLimit,
     /// Where an account provider written in a script may send a request: `account` (the default) only to the
     /// scheme, host and port of the account's own address settings and of its kind's endpoint defaults, or `any` to
-    /// every address but link-local and cloud metadata ones, which are never reached. `any` is a weakening: the
+    /// every address but link-local and cloud metadata ones, which are never reached. With `any` the
     /// account's credential can be sent anywhere the Station can reach.
     #[schema(title = "Addresses a provider's fetch may reach")]
     #[map(default = AccountLimits::default().host_fetch_origins)]
     pub host_fetch_origins: FetchOrigins,
     /// Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers
-    /// busy. `null` bounds it. A weakening past 8. 0 gives a provider no secret.
+    /// busy. `null` bounds it. 0 gives a provider no secret.
     #[schema(title = "Secret lookups of one provider call")]
     #[map(default = AccountLimits::default().host_secret_lookups)]
     #[builder(rank = "descending")]
     pub host_secret_lookups: Limit,
     /// Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null`
-    /// bounds it. A weakening past 16. 0 turns fetches off.
+    /// bounds it. 0 turns fetches off.
     #[schema(title = "Fetches of one provider call")]
     #[map(default = AccountLimits::default().host_fetches)]
     #[builder(rank = "descending")]
     pub host_fetches: Limit,
     /// Refused lookups of one call that are audited one by one; the rest are counted in one
-    /// `account.host.refused.capped` record. `null` audits them all. A weakening past 4.
+    /// `account.host.refused.capped` record. `null` audits them all.
     #[schema(title = "Refusals of one provider call audited one by one")]
     #[map(default = AccountLimits::default().host_refusals_audited)]
     #[builder(rank = "descending")]
@@ -1130,7 +1128,7 @@ pub struct ApprovalLimits {
     /// Whether a step's target must name what a person can decide on (a pull request as `PR N`,
     /// a tag or ref name, an issue as `TRACKER:ITEM`), so a request that echoes garbage is
     /// refused when it is filed rather than signed blind. Off, any target without control
-    /// characters is filed. A weakening.
+    /// characters is filed.
     #[schema(title = "Refuse step targets that name no decidable object")]
     #[map(default = ApprovalLimits::default().validate_targets)]
     pub validate_targets: bool,
@@ -1306,7 +1304,7 @@ pub struct OverlayLimits {
     #[builder(rank = "descending")]
     pub file_bytes: Limit,
     /// Issue an overlay whose `[overlay.<name>]` has no pin, reporting it as `unpinned` each
-    /// time; without this such an overlay is refused. A weakening.
+    /// time; without this such an overlay is refused.
     #[schema(title = "Issue overlays without a pin")]
     #[map(default)]
     pub unpinned: bool,
@@ -1484,13 +1482,13 @@ pub struct SecretLimits {
     #[map(default = SecretLimits::default().max_lease_ttl)]
     pub max_lease_ttl: TimeLimit,
     /// Secrets shorter than this are not looked for in what an Agent writes outward: a short
-    /// one would refuse ordinary words. Smaller is looser.
+    /// one would refuse ordinary words. Smaller: more of what an Agent writes is held for a match.
     #[schema(title = "Shortest secret looked for", format = "bytes")]
     #[map(default = SecretLimits::default().min_matched_bytes)]
     pub min_matched_bytes: u64,
     /// Mask the values a Run was given, and anything shaped like a credential, in the words the
     /// Station keeps of it: a charge's logbook, a Mission's reason and report. Off keeps them as
-    /// the Run said them, a weakening the startup log names.
+    /// the Run said them: a value it was given stays readable there.
     #[schema(title = "Mask credentials in retained text")]
     #[map(default = SecretLimits::default().redact_retained)]
     pub redact_retained: bool,
@@ -1518,13 +1516,13 @@ pub struct SecretPromptLimits {
     #[map(default = SecretPromptLimits::default().poll)]
     pub poll: Seconds,
     /// Seconds after the claimant's last read of a Run's prompts during which they still count as
-    /// at their device; past it a request is answered `no_one_present`, more than 0. Longer is
-    /// looser: an Agent keeps asking a device nobody watches.
+    /// at their device; past it a request is answered `no_one_present`, more than 0. Longer: an
+    /// Agent keeps asking a device nobody watches.
     #[schema(title = "A claimant counts as present for")]
     #[map(default = SecretPromptLimits::default().presence)]
     #[builder(rank = "descending")]
     pub presence: Seconds,
-    /// The longest a prompt waits for its answer, in seconds, more than 0. Longer is looser: a
+    /// The longest a prompt waits for its answer, in seconds, more than 0. Longer: a
     /// Run waits that long on a person, and a request stays open to be answered from a device
     /// that is lost in the meantime.
     #[schema(title = "A prompt waits at most")]
@@ -1532,12 +1530,12 @@ pub struct SecretPromptLimits {
     #[builder(rank = "descending")]
     pub longest_wait: Seconds,
     /// Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at
-    /// most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.
+    /// most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none`: a larger message can be posted.
     #[schema(title = "Largest prompt message", format = "bytes")]
     #[map(default = SecretPromptLimits::default().message_bytes)]
     #[builder(rank = "descending")]
     pub message_bytes: Limit,
-    /// Prompts of one Run waiting at once, at least 1. More or `none` is looser.
+    /// Prompts of one Run waiting at once, at least 1. More or `none`: more requests can wait at once.
     #[schema(title = "Prompts waiting per Run")]
     #[map(default = SecretPromptLimits::default().pending_per_run)]
     #[builder(rank = "descending")]
@@ -1852,7 +1850,7 @@ pub struct ApiLimits {
     pub refused_body_drain_bytes: Limit,
     /// Whether a read of a Mission's data through the Station's own API (the Mission, and its
     /// Cable inbox and held list) is written to the audit log before it is answered. Off, such a
-    /// read leaves no record. A weakening.
+    /// read leaves no record.
     #[schema(title = "Audit reads of Mission data on the Station API")]
     #[map(default = ApiLimits::default().audit_reads)]
     pub audit_reads: bool,
@@ -2143,7 +2141,7 @@ pub struct LedgerSettings {
     pub batch_wait: Seconds,
     /// Whether the values of the secrets the Station issued to a Run (its environment, at least
     /// `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many
-    /// it replaced. Off keeps them as the Run saw them, a weakening: anyone who can read the
+    /// it replaced. Off keeps them as the Run saw them: anyone who can read the
     /// ledger can read them.
     #[schema(title = "Redact issued secrets in ledgers")]
     #[map(default = LedgerSettings::default().redact_issued_secrets)]
@@ -2360,31 +2358,31 @@ pub struct PeerLimits {
     #[map(default = PeerLimits::default().device)]
     pub device: bool,
     /// Whether a Station may join with a Station-shown PIN (`ai6 peer pin`) or a joiner-shown
-    /// PIN. A weakening: the PIN is a short secret, with `pin_attempts` as its only guard.
+    /// PIN. The PIN is a short secret, with `pin_attempts` as its only guard.
     #[schema(title = "Pair by PIN")]
     #[map(default = PeerLimits::default().pin)]
     pub pin: bool,
-    /// Seconds a shown PIN lasts; `none` lasts until replaced, a weakening.
+    /// Seconds a shown PIN lasts; `none` lasts until replaced.
     #[schema(title = "A PIN lasts")]
     #[map(default = PeerLimits::default().pin_ttl)]
     #[builder(rank = "descending")]
     pub pin_ttl: TimeLimit,
-    /// Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening.
+    /// Seconds a device-flow code waits for the operator; `none` waits for ever.
     #[schema(title = "A device code waits")]
     #[map(default = PeerLimits::default().device_ttl)]
     #[builder(rank = "descending")]
     pub device_ttl: TimeLimit,
-    /// Tries one shown PIN allows before it is spent; more than 1 is a weakening.
+    /// Tries one shown PIN allows before it is spent; with more than 1, a guess has that many chances.
     #[schema(title = "Tries for a PIN")]
     #[map(default = PeerLimits::default().pin_attempts)]
     #[builder(rank = "descending")]
     pub pin_attempts: u32,
-    /// Maximum uses one invitation may allow; `none` sets no upper bound, a weakening.
+    /// Maximum uses one invitation may allow; `none` sets no upper bound.
     #[schema(title = "Uses an invitation allows")]
     #[map(default = PeerLimits::default().invitation_uses)]
     #[builder(rank = "descending")]
     pub invitation_uses: Limit,
-    /// Seconds an invitation may remain valid at most; `none` sets no upper bound, a weakening.
+    /// Seconds an invitation may remain valid at most; `none` sets no upper bound.
     #[schema(title = "Longest invitation lifetime")]
     #[map(default = PeerLimits::default().invitation_ttl)]
     #[builder(rank = "descending")]
@@ -2407,8 +2405,8 @@ pub struct PeerLimits {
     #[schema(title = "Identity check interval", format = "seconds")]
     #[map(default = PeerLimits::default().rotate_check)]
     pub rotate_check: Seconds,
-    /// Seconds a peer's old certificate stays accepted here after its successor is promoted. A
-    /// longer window is a weakening: a leaked old key works that much longer.
+    /// Seconds a peer's old certificate stays accepted here after its successor is promoted. Longer: a
+    /// leaked old key works that much longer.
     #[schema(title = "Old certificate stays accepted", format = "seconds")]
     #[map(default = PeerLimits::default().retire_after)]
     #[builder(rank = "descending")]
@@ -2419,7 +2417,7 @@ pub struct PeerLimits {
     #[map(default = PeerLimits::default().require_approval)]
     pub require_approval: bool,
     /// Whether a Station switches to its successor certificate while a peer it has no address for
-    /// (and that has not connected to it) has not been handed it. A weakening: that peer then
+    /// (and that has not connected to it) has not been handed it. That peer then
     /// refuses the Station until an operator pairs it again.
     #[schema(title = "Switch without unreached peers")]
     #[map(default = PeerLimits::default().switch_without_peers)]
@@ -3210,7 +3208,7 @@ mod account_fetch_limit_tests {
     }
 
     #[test]
-    fn the_calls_caps_and_the_origins_are_strict_by_default_and_looser_ones_are_reported() {
+    fn the_calls_caps_and_the_origins_default_to_the_account_and_values_beyond_them_are_findings() {
         let policy = crate::directorates::m::policies::EffectivePolicy::shipped_default();
         let defaults = AccountLimits::default();
         assert_eq!(defaults.host_fetch_origins, FetchOrigins::Account);

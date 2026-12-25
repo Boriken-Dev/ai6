@@ -185,7 +185,7 @@ pub struct AccountProfile {
     /// The kind's settings that name no credential, for a kind a provider defines: what the board shows of it.
     #[serde(default, skip_serializing_if = "ChosenSettings::is_empty")]
     pub settings: ChosenSettings,
-    /// What using the kind weakens, as its provider says it.
+    /// What using the kind brings with it, as its provider says it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<String>,
     /// The Operations that may draw from the pool.

@@ -7,7 +7,7 @@
 //! scripts kept elsewhere in the checkout. In a Mission driven by an issue, whoever wrote the
 //! branch could write all of that. An Operation's [`HarnessPolicy`] decides: `ignore` (the
 //! default) loads none of it, `pinned` loads it only while its [`ProjectManifest`] has the
-//! Operation's pin, and `load` loads whatever is there, a reported weakening. AI6's own
+//! Operation's pin, and `load` loads whatever is there, whoever wrote it. AI6's own
 //! settings (the green ink hook, the Station's MCP servers) are passed on the command line and
 //! apply either way.
 //!

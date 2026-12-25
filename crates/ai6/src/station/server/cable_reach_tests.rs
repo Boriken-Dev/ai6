@@ -549,7 +549,7 @@ async fn a_wrapped_harness_on_another_host_sends_and_reads_cables_through_a_forw
 
 /// A Theater with neither a runner nor a forward cannot take the wrapped harness to its Cable
 /// endpoint: field mode there is refused with the reason, and only `cables = "optional"` starts
-/// a Run without Cables, which the Theater reports as weakened.
+/// a Run without Cables, which the Theater reports as a notice.
 #[cfg(all(unix, feature = "cables-mcp"))]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_theater_with_no_way_to_the_cable_endpoint_refuses_field_mode_unless_it_accepts() {

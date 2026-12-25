@@ -431,7 +431,7 @@ pub struct ProbeReport {
     #[map(default)]
     pub unmet: Vec<Unmet>,
     /// Credentials already on the Theater outside AI6's leases (a credential helper, a login,
-    /// an agent socket): a weakening, not an error.
+    /// an agent socket): a notice, not an error.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default)]
     pub ambient: Vec<String>,

@@ -148,8 +148,8 @@ pub(crate) fn open_existing_vault(
 /// Opens this Station's sealing key in `dir`, making it on first use, and publishes its public
 /// half, vouched for by the identity in the same directory where this build has one. The key it
 /// signs its answers to secret requests with is made beside it, and the certificate an operator
-/// left there is published. What its sealing trust gives up goes to standard error here and to the
-/// check-in and the audit log once the Station serves ([`Vault::weakenings`]).
+/// left there is published. What its sealing trust reports goes to standard error here and to the
+/// check-in and the audit log once the Station serves.
 ///
 /// # Errors
 ///

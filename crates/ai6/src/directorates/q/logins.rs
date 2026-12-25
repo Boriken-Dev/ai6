@@ -444,7 +444,7 @@ fn private_dirs(home: &Path, leaf: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Windows keeps the directories' inherited access list, logged as a weakening where the account
+/// Windows keeps the directories' inherited access list, logged where the account
 /// is declared; the files in them have an access list of their own.
 #[cfg(not(unix))]
 fn private_dirs(_home: &Path, _leaf: &Path) -> io::Result<()> {

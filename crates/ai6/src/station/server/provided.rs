@@ -632,7 +632,7 @@ pub(super) fn host_for(
 }
 
 /// What the pool view shows of `account`: its settings that name no credential (a value the kind marks as a
-/// credential is never among them, whatever the record holds there) and what using its kind weakens, as the provider
+/// credential is never among them, whatever the record holds there) and what using its kind brings with it, as the provider
 /// says it. `None` for an account of a kind the harness keeps, and for one whose provider is not loaded here.
 pub(super) fn view(
     state: &DaemonState,

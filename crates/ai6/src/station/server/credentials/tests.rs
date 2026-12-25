@@ -392,7 +392,7 @@ fn a_run_is_leased_only_the_secrets_its_operation_lists_and_no_os_variable_outsi
     let (gh, shared) = (catalog.secret("gh"), catalog.secret("shared"));
     let lineage = |list: &[&str]| list.iter().map(|o| (*o).to_owned()).collect::<Vec<_>>();
     // A secret is for the Operations it lists and their descendants; one that lists none is
-    // every Operation's, and says so as a weakening.
+    // every Operation's, and says so.
     assert!(gh.serves(Some("G"), &[]) && gh.serves(Some("G2"), &lineage(&["G"])));
     assert!(!gh.serves(Some("H"), &[]) && !gh.serves(None, &[]));
     let facts = crate::directorates::m::policies::facts::SecretFacts::of(&catalog, None);

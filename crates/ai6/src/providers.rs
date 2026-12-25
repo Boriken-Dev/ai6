@@ -78,7 +78,7 @@ pub struct AccountKindEntry {
     /// Whether the provider renews its credentials with no model turn.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub renews: bool,
-    /// What using the kind weakens, shown when an account is added and logged at Run start.
+    /// What using the kind brings with it, shown when an account is added and logged at Run start.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notices: Vec<String>,
     /// The ways to sign in to make an account of the kind.

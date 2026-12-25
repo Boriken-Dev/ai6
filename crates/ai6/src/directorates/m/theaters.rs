@@ -196,8 +196,8 @@ pub struct SshAccess {
     /// whose key differs is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host_key: Option<String>,
-    /// Accept the host's key at first contact when none is pinned. Weaker than pinning, so
-    /// it is reported; the key seen is published so it can be pinned afterwards.
+    /// Accept the host's key at first contact when none is pinned. Whoever answers
+    /// first is taken as the host; the key seen is published so it can be pinned afterwards.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub trust_on_first_use: bool,
     /// Seconds to wait for the connection and login; 15 when absent.
@@ -348,7 +348,7 @@ pub enum CableReach {
     /// is ruled out, with the reason.
     #[default]
     Required,
-    /// A Run that has no way to its endpoint starts without one, a reported weakening.
+    /// A Run that has no way to its endpoint starts without one.
     Optional,
 }
 

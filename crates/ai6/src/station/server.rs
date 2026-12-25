@@ -376,7 +376,7 @@ impl StationConfigBuilder {
     }
 
     /// Reports `notices`, the private files the Station could not make owner-only at start
-    /// (`station::private_files::Kept::weakenings`), at check-in.
+    /// (`station::private_files::Kept`), at check-in.
     pub fn key_file_notices(
         mut self,
         notices: Vec<crate::station::settings_status::SettingsNotice>,
@@ -12072,12 +12072,12 @@ queue = 1
         let forged = harness_start_line(
             "Mission \"m\"",
             "runner Run \"k\" runs",
-            "claude\nai6: weakening: none",
+            "claude\nai6: notice: none",
             "pty\r",
         );
         assert!(!forged.contains(['\n', '\r']), "{forged}");
         assert!(
-            forged.contains(r#"the "claude\nai6: weakening: none" harness in the "pty\r""#),
+            forged.contains(r#"the "claude\nai6: notice: none" harness in the "pty\r""#),
             "{forged}"
         );
     }
@@ -12560,7 +12560,7 @@ queue = 1
     }
 
     /// A provider whose harness refuses calls of `Write` and `Bash` in a turn that then completes,
-    /// and which reports each line of its settings as a weakening.
+    /// and which reports each line of its settings as a notice.
     #[derive(Provider)]
     #[provider(
         AgentHandler,
@@ -19519,7 +19519,8 @@ handler = \"mock-recorder\"
     }
 
     #[test]
-    fn green_ink_secrets_without_targets_or_from_the_stations_own_files_are_weakenings() {
+    fn green_ink_secrets_without_targets_or_from_the_stations_own_files_are_outside_the_default_policy()
+     {
         let loose = crate::directorates::q::LoadoutCatalog::from_text(
             crate::bootstrap::format::Format::Toml,
             "[loadout.007]\nsecrets = [\"release\"]\n[secret.release]\ngreen_ink = true\n",

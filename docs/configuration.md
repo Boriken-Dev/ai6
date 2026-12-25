@@ -1306,7 +1306,7 @@ in a provider's configuration is reported as a weakening: name a file there inst
 | `proxy_lookup_by` | `name` | **Directory attribute of the proxy's user.** The Directory attribute that resolves the reverse proxy's user. |
 | `page_authenticator` | none | **Page viewers' authenticator.** The Authenticator provider ID that names the person asking for one of Moneypenny's pages from the request itself: `coqui_access_mtls` on the gateway's own TLS, `coqui_access_proxy` behind a front door. It answers only under the pages' base, never for `/v1`. Pages know a person by the page cookie alone. |
 | `page_authenticator_config` | none | **Page viewers' authenticator's configuration.** The page authenticator's configuration. |
-| `secret_fields` | none | **Credential fields of the provider configurations.** Names of fields in the provider configurations above (and in `authenticators` and `sign_in_policy`) that hold a credential, besides those a provider's own schema marks sensitive. Such a field takes a secret reference (`{ provider = "file", key = "..." }` or `{ secret = "name" }`) read when the provider is built; a literal still works, is reported as a weakening, and is shown as `<redacted>` wherever the record is shown. Default: none; no name is assumed. |
+| `secret_fields` | none | **Credential fields of the provider configurations.** Names of fields in the provider configurations above (and in `authenticators` and `sign_in_policy`) that hold a credential, besides those a provider's own schema marks sensitive. Such a field takes a secret reference (`{ provider = "file", key = "..." }` or `{ secret = "name" }`) read when the provider is built; a literal still works, is listed by name (never its value), and is shown as `<redacted>` wherever the record is shown. Default: none; no name is assumed. |
 | `login_tries_per_address` | 10 | **Failed tries per client address.** Failed password or key tries one client address may make in `[login] window`. |
 | `login_tries_per_name` | none | **Tries per account name (no longer used).** No longer used: read, ignored and named in a notice at start. A name's tries from everywhere are `[login] per_account_all`. |
 | `client_address_header` | none | **Reverse proxy's client address header.** The header a trusted proxy sets to the client address. |
@@ -1801,7 +1801,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `give_up_tries` | 10 | **Tries to give a lease up.** Tries at a Registry step a concurrent renewal can refuse, when the Station gives a lease up. |
 | `notes_every` | 15 | **Write a Run's recent events every.** Seconds between writes of a Run's recent events to its record. |
 | `probe_timeout` | 30 | **Longest look at a Theater.** Seconds the look at whether a Run's Theater still answers may take. |
-| `gate_check_tries` | 3 | **Tries to check a re-attached Run's gate.** Tries at a `check_approval` round trip on the gate of a re-attached Run before it goes on; each failed try waits the first re-attach delay. `0` skips the check, which weakens it and is reported on the Mission's timeline at each re-attach. |
+| `gate_check_tries` | 3 | **Tries to check a re-attached Run's gate.** Tries at a `check_approval` round trip on the gate of a re-attached Run before it goes on; each failed try waits the first re-attach delay. `0` skips the check, which is reported on the Mission's timeline at each re-attach. |
 <!-- schema:record.station.recovery:end -->
 
 `[vetting]`
@@ -1860,12 +1860,12 @@ provider applied before it was a key; the provider's API header lists them with 
 | `renew_backoff` | 300 | **First wait after a failed renewal.** Seconds before the first retry of a failed renewal; each failure doubles it. |
 | `renew_backoff_max` | 21,600 | **Longest wait after a failed renewal.** The longest wait between retries of a failed renewal, in seconds. |
 | `renew_attempts` | 5 | **Failed renewals before a person is needed.** Failed renewals in a row before an account is marked as needing a person; `null` never marks one. |
-| `host_fetch_bytes` | 1 MiB | **Longest request and answer of a provider's fetch.** Bytes an account provider written in a script may send in one request through the egress the Station lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither. A weakening past 1 MiB. |
-| `host_fetch_timeout` | 30 | **Longest fetch of a provider.** Seconds one request an account provider written in a script makes through the egress the Station lends it may take, connecting and reading the answer included. `null` waits without end. A weakening past 30 seconds. |
-| `host_fetch_origins` | `account` | **Addresses a provider's fetch may reach.** Where an account provider written in a script may send a request: `account` (the default) only to the scheme, host and port of the account's own address settings and of its kind's endpoint defaults, or `any` to every address but link-local and cloud metadata ones, which are never reached. `any` is a weakening: the account's credential can be sent anywhere the Station can reach. |
-| `host_secret_lookups` | 8 | **Secret lookups of one provider call.** Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers busy. `null` bounds it. A weakening past 8. 0 gives a provider no secret. |
-| `host_fetches` | 16 | **Fetches of one provider call.** Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null` bounds it. A weakening past 16. 0 turns fetches off. |
-| `host_refusals_audited` | 4 | **Refusals of one provider call audited one by one.** Refused lookups of one call that are audited one by one; the rest are counted in one `account.host.refused.capped` record. `null` audits them all. A weakening past 4. |
+| `host_fetch_bytes` | 1 MiB | **Longest request and answer of a provider's fetch.** Bytes an account provider written in a script may send in one request through the egress the Station lends it, and read of one answer; a request or an answer past it is refused. `null` bounds neither. |
+| `host_fetch_timeout` | 30 | **Longest fetch of a provider.** Seconds one request an account provider written in a script makes through the egress the Station lends it may take, connecting and reading the answer included. `null` waits without end. |
+| `host_fetch_origins` | `account` | **Addresses a provider's fetch may reach.** Where an account provider written in a script may send a request: `account` (the default) only to the scheme, host and port of the account's own address settings and of its kind's endpoint defaults, or `any` to every address but link-local and cloud metadata ones, which are never reached. With `any` the account's credential can be sent anywhere the Station can reach. |
+| `host_secret_lookups` | 8 | **Secret lookups of one provider call.** Secrets one call of an account provider written in a script may ask the host for; past it a lookup answers busy. `null` bounds it. 0 gives a provider no secret. |
+| `host_fetches` | 16 | **Fetches of one provider call.** Requests one call of an account provider written in a script may make; past it a fetch answers busy. `null` bounds it. 0 turns fetches off. |
+| `host_refusals_audited` | 4 | **Refusals of one provider call audited one by one.** Refused lookups of one call that are audited one by one; the rest are counted in one `account.host.refused.capped` record. `null` audits them all. |
 | `script_operations` | 5,000,000 | **Operations of one provider call.** Operations one call of an account provider written in a script may run, at least 1. A provider's call reads a plan's usage, not a computation. Read as the Station starts. |
 | `script_time` | 120 | **Longest provider call.** Seconds one call of an account provider written in a script may run, more than 0. Read as the Station starts. |
 | `error_bytes` | 512 | **Longest provider error kept.** Bytes of a provider's error that are kept and shown; a longer one is cut and ends in `...`. `none` keeps it whole. |
@@ -1883,7 +1883,7 @@ provider applied before it was a key; the provider's API header lists them with 
 | `target_bytes` | 256 | **Longest green ink step target.** Bytes of the target of a step an Agent asks about. |
 | `classify_nesting` | 4 | **Nesting followed when classifying a command.** How deep nested shells (`sh -c "sh -c ..."`) and git aliases are followed when a command is read; the harness gate gets it in `AI6_GREEN_INK_NESTING`. |
 | `checked_steps` | 64 | **Steps checked at once.** Steps one `check_approval` call may ask about. |
-| `validate_targets` | `true` | **Refuse step targets that name no decidable object.** Whether a step's target must name what a person can decide on (a pull request as `PR N`, a tag or ref name, an issue as `TRACKER:ITEM`), so a request that echoes garbage is refused when it is filed rather than signed blind. Off, any target without control characters is filed. A weakening. |
+| `validate_targets` | `true` | **Refuse step targets that name no decidable object.** Whether a step's target must name what a person can decide on (a pull request as `PR N`, a tag or ref name, an issue as `TRACKER:ITEM`), so a request that echoes garbage is refused when it is filed rather than signed blind. Off, any target without control characters is filed. |
 | `enact_on_expiry_for_green_ink` | `false` | **Enact a recommendation when a green ink request expires.** Whether a request for a step that needs green ink may ask, with its `on_expiry` of `enact_recommendation`, to have its recommended option taken as approved when it expires undecided. The expiry then signs it, never a person. The shipped `default` profile asks for `false`; `open` accepts `true`. Checked when the request is filed and again when it expires. |
 | `re_asks` | 3 | **Times an expired request is asked again before it parks.** How many times a request with `on_expiry` of `re_ask` is asked again by its expiry before it parks for a person to re-arm. The shipped `default` profile accepts up to 3; `open` accepts any value. |
 <!-- schema:record.station.approvals:end -->
@@ -1919,7 +1919,7 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | `files` | 4,096 | **Files in an overlay.** Files and directories in one overlay, the excluded names (`.git`, `node_modules`, ...) not counted. |
 | `bytes` | 64 MiB | **Largest overlay.** Bytes of one overlay's files together. |
 | `file_bytes` | 16 MiB | **Largest overlay file.** Bytes of one file of an overlay. |
-| `unpinned` | `false` | **Issue overlays without a pin.** Issue an overlay whose `[overlay.<name>]` has no pin, reporting it as `unpinned` each time; without this such an overlay is refused. A weakening. |
+| `unpinned` | `false` | **Issue overlays without a pin.** Issue an overlay whose `[overlay.<name>]` has no pin, reporting it as `unpinned` each time; without this such an overlay is refused. |
 | `context_bytes` | 24 KiB | **Largest overlay context.** Bytes of the rules, routing and context a Run's overlays add to its initial context together. Past it the Run is refused, naming this setting, rather than its text cut. |
 | `fetch_timeout` | 300 | **Longest overlay fetch.** Seconds a fetch of one overlay's Git source may take. |
 | `deps_timeout` | 600 | **Longest dependency install.** Seconds installing one overlay's dependency file may take. |
@@ -1954,8 +1954,8 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | --- | --- | --- |
 | `lease_ttl` | 3,600 | **A secret's lease lasts.** Seconds the leases of a Run's loadout and pool account secrets last. |
 | `max_lease_ttl` | 3,600 | **Longest secret lease.** The longest lease, in seconds; a green ink secret's lease lasts as long as its approval, up to it. |
-| `min_matched_bytes` | 6 | **Shortest secret looked for.** Secrets shorter than this are not looked for in what an Agent writes outward: a short one would refuse ordinary words. Smaller is looser. |
-| `redact_retained` | `true` | **Mask credentials in retained text.** Mask the values a Run was given, and anything shaped like a credential, in the words the Station keeps of it: a charge's logbook, a Mission's reason and report. Off keeps them as the Run said them, a weakening the startup log names. |
+| `min_matched_bytes` | 6 | **Shortest secret looked for.** Secrets shorter than this are not looked for in what an Agent writes outward: a short one would refuse ordinary words. Smaller: more of what an Agent writes is held for a match. |
+| `redact_retained` | `true` | **Mask credentials in retained text.** Mask the values a Run was given, and anything shaped like a credential, in the words the Station keeps of it: a charge's logbook, a Mission's reason and report. Off keeps them as the Run said them: a value it was given stays readable there. |
 <!-- schema:record.station.secrets:end -->
 
 `[secret_prompts]`
@@ -1964,10 +1964,10 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `poll` | 1 | **Between reads for an answer.** Seconds between the Station's reads of the Registry for the answer to a prompt that waits; more than 0. A pace, not a bound. |
-| `presence` | 60 | **A claimant counts as present for.** Seconds after the claimant's last read of a Run's prompts during which they still count as at their device; past it a request is answered `no_one_present`, more than 0. Longer is looser: an Agent keeps asking a device nobody watches. |
-| `longest_wait` | 180 | **A prompt waits at most.** The longest a prompt waits for its answer, in seconds, more than 0. Longer is looser: a Run waits that long on a person, and a request stays open to be answered from a device that is lost in the meantime. |
-| `message_bytes` | 80 KiB | **Largest prompt message.** Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser. |
-| `pending_per_run` | 8 | **Prompts waiting per Run.** Prompts of one Run waiting at once, at least 1. More or `none` is looser. |
+| `presence` | 60 | **A claimant counts as present for.** Seconds after the claimant's last read of a Run's prompts during which they still count as at their device; past it a request is answered `no_one_present`, more than 0. Longer: an Agent keeps asking a device nobody watches. |
+| `longest_wait` | 180 | **A prompt waits at most.** The longest a prompt waits for its answer, in seconds, more than 0. Longer: a Run waits that long on a person, and a request stays open to be answered from a device that is lost in the meantime. |
+| `message_bytes` | 80 KiB | **Largest prompt message.** Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none`: a larger message can be posted. |
+| `pending_per_run` | 8 | **Prompts waiting per Run.** Prompts of one Run waiting at once, at least 1. More or `none`: more requests can wait at once. |
 <!-- schema:record.station.secret_prompts:end -->
 
 `[terminal_output]`
@@ -2048,7 +2048,7 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `refused_body_drain_bytes` | 64 KiB | **Refused request body read.** Bytes of a refused request's body the Station's own API reads before it answers. |
-| `audit_reads` | `true` | **Audit reads of Mission data on the Station API.** Whether a read of a Mission's data through the Station's own API (the Mission, and its Cable inbox and held list) is written to the audit log before it is answered. Off, such a read leaves no record. A weakening. |
+| `audit_reads` | `true` | **Audit reads of Mission data on the Station API.** Whether a read of a Mission's data through the Station's own API (the Mission, and its Cable inbox and held list) is written to the audit log before it is answered. Off, such a read leaves no record. |
 | `ready_answer_life` | 5 | **Ready answer kept.** How long the Station keeps its answer to `GET /ready`, so a probe asks the Registry no more often than that; 0 asks on every probe. |
 <!-- schema:record.station.api:end -->
 
@@ -2150,7 +2150,7 @@ Turning `redact_issued_secrets` off is reported as a weakening when the Station 
 | `keep` | `true` | **Keep Run ledgers.** Whether the Station keeps each Mission's Runs' prompts and answers in the Registry as the Runs go, in the standard history format. |
 | `batch_lines` | 32 | **Ledger lines per write.** Lines gathered before they are written to the Registry; a Station killed mid-turn loses at most this many, and the seconds below. |
 | `batch_wait` | 2 | **Longest wait before a ledger write.** Seconds the oldest gathered line waits before the batch is written. |
-| `redact_issued_secrets` | `true` | **Redact issued secrets in ledgers.** Whether the values of the secrets the Station issued to a Run (its environment, at least `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many it replaced. Off keeps them as the Run saw them, a weakening: anyone who can read the ledger can read them. |
+| `redact_issued_secrets` | `true` | **Redact issued secrets in ledgers.** Whether the values of the secrets the Station issued to a Run (its environment, at least `[secrets] min_matched_bytes` long) are replaced in the ledger, which records how many it replaced. Off keeps them as the Run saw them: anyone who can read the ledger can read them. |
 | `seed_bytes` | 384 KiB | **Ledger given to a new Run.** Bytes of a Mission's ledger a new Run is given, its newest whole turns after the latest compaction summary; the rest is left out, said so in the loss report, and the Run is asked to compact first. `none` gives it the whole current context. |
 | `seed_new_runs` | `true` | **Start new Runs from the ledger.** Whether a Run that continues a lost one, moves to another route or is moved by a person starts from the Mission's ledger. Off, it gets the hand-off note alone. |
 | `compact_first` | `true` | **Compact a seeded Run first.** Whether a Run started from a ledger larger than `seed_bytes` is asked to compact as its first turn, with the harness's own command, before it takes its brief. Off, it starts with the newest turns and the brief at once, and its context says the rest was left out. |
@@ -2172,19 +2172,19 @@ Station's peer listener loop itself without restarting the Station.
 | --- | --- | --- |
 | `invitation` | `true` | **Pair by invitation.** Whether a Station may join with an invitation (`ai6 peer invite`). |
 | `device` | `true` | **Pair by device flow.** Whether a Station may join by the device flow, waiting for an operator here to approve the code it shows. |
-| `pin` | `false` | **Pair by PIN.** Whether a Station may join with a Station-shown PIN (`ai6 peer pin`) or a joiner-shown PIN. A weakening: the PIN is a short secret, with `pin_attempts` as its only guard. |
-| `pin_ttl` | 600 | **A PIN lasts.** Seconds a shown PIN lasts; `none` lasts until replaced, a weakening. |
-| `device_ttl` | 600 | **A device code waits.** Seconds a device-flow code waits for the operator; `none` waits for ever, a weakening. |
-| `pin_attempts` | 1 | **Tries for a PIN.** Tries one shown PIN allows before it is spent; more than 1 is a weakening. |
-| `invitation_uses` | 1 | **Uses an invitation allows.** Maximum uses one invitation may allow; `none` sets no upper bound, a weakening. |
-| `invitation_ttl` | 86,400 (a day) | **Longest invitation lifetime.** Seconds an invitation may remain valid at most; `none` sets no upper bound, a weakening. |
+| `pin` | `false` | **Pair by PIN.** Whether a Station may join with a Station-shown PIN (`ai6 peer pin`) or a joiner-shown PIN. The PIN is a short secret, with `pin_attempts` as its only guard. |
+| `pin_ttl` | 600 | **A PIN lasts.** Seconds a shown PIN lasts; `none` lasts until replaced. |
+| `device_ttl` | 600 | **A device code waits.** Seconds a device-flow code waits for the operator; `none` waits for ever. |
+| `pin_attempts` | 1 | **Tries for a PIN.** Tries one shown PIN allows before it is spent; with more than 1, a guess has that many chances. |
+| `invitation_uses` | 1 | **Uses an invitation allows.** Maximum uses one invitation may allow; `none` sets no upper bound. |
+| `invitation_ttl` | 86,400 (a day) | **Longest invitation lifetime.** Seconds an invitation may remain valid at most; `none` sets no upper bound. |
 | `max_connections` | 256 | **Connections at once.** Connections served at once on the listener; more are closed unanswered. |
 | `handshake_timeout` | 10 | **Handshake time.** Seconds a connection has to finish its TLS handshake. |
 | `rotate_margin` | 2,592,000 (30 days) | **Renew identity before expiry.** Seconds before its certificate ends that this Station makes a successor and announces it to the Stations that accepted it. |
 | `rotate_check` | 3,600 | **Identity check interval.** Seconds between this Station's looks at whether its certificate is due and its peers have the successor. |
-| `retire_after` | 604,800 (7 days) | **Old certificate stays accepted.** Seconds a peer's old certificate stays accepted here after its successor is promoted. A longer window is a weakening: a leaked old key works that much longer. |
+| `retire_after` | 604,800 (7 days) | **Old certificate stays accepted.** Seconds a peer's old certificate stays accepted here after its successor is promoted. Longer: a leaked old key works that much longer. |
 | `require_approval` | `false` | **Approve successor certificates.** Whether a peer's successor certificate waits for an operator here before it is accepted, instead of being promoted by the first handshake that proves it. |
-| `switch_without_peers` | `false` | **Switch without unreached peers.** Whether a Station switches to its successor certificate while a peer it has no address for (and that has not connected to it) has not been handed it. A weakening: that peer then refuses the Station until an operator pairs it again. |
+| `switch_without_peers` | `false` | **Switch without unreached peers.** Whether a Station switches to its successor certificate while a peer it has no address for (and that has not connected to it) has not been handed it. That peer then refuses the Station until an operator pairs it again. |
 | `join_timeout` | 900 | **A pairing may take.** Seconds a pairing may take as a whole, a joiner's wait for an operator's approval included, more than 0. A longer wait keeps a join open that much longer. |
 <!-- schema:record.station.peers:end -->
 

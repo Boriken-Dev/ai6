@@ -560,7 +560,7 @@ impl Default for AssistantGatewayLimits {
 )]
 pub enum PageNetwork {
     /// Anything: the page loads and fetches from any host, so its script may send what its
-    /// feeds read to any host. A weakening of the default.
+    /// feeds read to any host. The default is its own files and feeds only.
     #[map(rename = "open")]
     #[schema(label = "Anywhere")]
     Open,
@@ -599,7 +599,7 @@ impl PageNetwork {
 /// `[assistant.pages]`: the pages she publishes and how Universal Exports serves them. Pages
 /// run scripts and read feeds by default, reaching only their own files and feeds; an
 /// administrator may restrict any of it, and raise or lower any quota, which is a plain change.
-/// Only `network` looser than the default is a weakening, which is reported.
+/// Only `network` beyond the default gives a page more reach than its own files and feeds.
 #[non_exhaustive]
 #[derive(
     Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
@@ -788,7 +788,7 @@ impl AssistantPageLimits {
 }
 
 /// `[assistant.own_agent]`: how a person's own agent links to Universal Exports. Every default is
-/// strict; an operator may raise each, and a raised bound is reported as a weakening.
+/// bounded; an operator may raise each, and a raised bound lets the person's own agent do that much more.
 #[non_exhaustive]
 #[derive(
     Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,
@@ -1039,8 +1039,8 @@ impl AssistantOwnAgentLimits {
 }
 
 /// `[assistant.external]`: how an assistant outside AI6 uses the person's MCP endpoint
-/// (`/v1/mcp`). Every default is strict; an operator may raise each, and a raised bound is
-/// reported as a weakening.
+/// (`/v1/mcp`). Every default is a bound; an operator may raise each, and a raised bound lets that
+/// assistant do that much more.
 #[non_exhaustive]
 #[derive(
     Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema, coqui_builder::Describe, Form,

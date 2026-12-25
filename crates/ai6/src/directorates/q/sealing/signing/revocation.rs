@@ -125,7 +125,7 @@ impl Trust {
         self.revoked.lock().held.values().cloned().collect()
     }
 
-    /// Whether this Trust passes over revocations (the operator's weakening).
+    /// Whether this Trust passes over revocations (the operator's choice).
     pub fn ignores_revocations(&self) -> bool {
         self.ignore_revocations
     }

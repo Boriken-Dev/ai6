@@ -238,7 +238,7 @@ fn the_gateway_seals_a_value_only_to_a_holder_s_certified_key() {
 
 /// A login is sealed only to the key a Station's certificate names: not to a key another writer
 /// published under its name, and not to a Station no certificate vouches for, unless the operator
-/// takes that weakening. What a certified Station was sealed to is read back by it.
+/// sets `uncertified_stations`. What a certified Station was sealed to is read back by it.
 #[test]
 fn a_login_is_sealed_only_to_a_certified_key() {
     let dir = tempfile::tempdir().unwrap();
@@ -292,8 +292,8 @@ fn a_login_is_sealed_only_to_a_certified_key() {
     a.add_station(name, &Recipient::named("c"), NOW).unwrap();
     assert_eq!(c.open(name).unwrap().value.as_str(), PLANTED);
 
-    // The weakening takes the published key, and says so.
-    let (weak, _) = bare(
+    // With `uncertified_stations` the published key is taken, and the vault says so.
+    let (trusting, _) = bare(
         &registry,
         "w",
         authority
@@ -302,23 +302,27 @@ fn a_login_is_sealed_only_to_a_certified_key() {
             .uncertified_stations()
             .build(),
     );
-    weak.seal_to(
-        "login/pool/weak",
-        PLANTED,
-        &named(&["u"]),
-        SealedExpect::Absent,
-        NOW,
-    )
-    .unwrap();
-    assert_eq!(u.open("login/pool/weak").unwrap().value.as_str(), PLANTED);
+    trusting
+        .seal_to(
+            "login/pool/trusting",
+            PLANTED,
+            &named(&["u"]),
+            SealedExpect::Absent,
+            NOW,
+        )
+        .unwrap();
+    assert_eq!(
+        u.open("login/pool/trusting").unwrap().value.as_str(),
+        PLANTED
+    );
 
     // An existing sealed login stays readable and replaceable without re-sealing, even under strict
     // trust when a holder's published key has since changed or has no certificate.
-    let opened = u.open("login/pool/weak").unwrap();
-    u.replace("login/pool/weak", "renewed-token", opened.revision, NOW)
+    let opened = u.open("login/pool/trusting").unwrap();
+    u.replace("login/pool/trusting", "renewed-token", opened.revision, NOW)
         .unwrap();
     assert_eq!(
-        u.open("login/pool/weak").unwrap().value.as_str(),
+        u.open("login/pool/trusting").unwrap().value.as_str(),
         "renewed-token"
     );
     let opened_b = b.open(name).unwrap();
@@ -410,13 +414,13 @@ fn a_grant_to_an_uncertified_station_is_refused_and_a_pin_still_checks() {
         Err(VaultError::Unverified(_))
     ));
     a.grant_station(&op(), &Recipient::named("c"), NOW).unwrap();
-    // The weakening that takes published keys says so.
-    let weak = authority
+    // `uncertified_stations`, which takes published keys, is a fact the policy reads.
+    let trusting = authority
         .trust()
         .into_builder()
         .uncertified_stations()
         .build();
-    let facts = crate::directorates::m::policies::facts::SealingFacts::of_trust(&weak);
+    let facts = crate::directorates::m::policies::facts::SealingFacts::of_trust(&trusting);
     assert!(facts.uncertified_stations);
 }
 
@@ -805,7 +809,7 @@ fn a_request_a_moment_ahead_is_served_one_far_ahead_waits_and_a_long_one_is_refu
 }
 
 /// A Station picks its certificate up from its sealing directory and puts it in the Registry for
-/// the others; one for keys it does not hold is not taken, and what is missing is a weakening.
+/// the others; one for keys it does not hold is not taken, and what is missing is reported.
 #[test]
 fn a_station_picks_its_certificate_up_and_reports_when_it_has_none() {
     let dir = tempfile::tempdir().unwrap();

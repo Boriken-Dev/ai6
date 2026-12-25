@@ -953,13 +953,13 @@ fn what_a_station_read_of_revocations_outlives_the_record_and_a_restart() {
 }
 
 #[test]
-fn ignoring_revocations_is_the_weakening_an_operator_chooses_and_is_reported() {
+fn ignoring_revocations_is_a_fact_the_policy_reads() {
     let dir = tempfile::tempdir().unwrap();
     let authority = Authority::new();
     let (registry, _a, b, _c) = fleet(dir.path(), &authority);
     revoke(&registry, &authority, "m", 1);
     assert!(b.read_value("forge").is_err());
-    let weak = authority
+    let ignoring = authority
         .trust()
         .into_builder()
         .revocations_ignored()
@@ -973,7 +973,7 @@ fn ignoring_revocations_is_the_weakening_an_operator_chooses_and_is_reported() {
         policy.judge_facts(&facts).unwrap()
     };
     assert!(
-        judge_trust(&weak)
+        judge_trust(&ignoring)
             .iter()
             .any(|f| f.key == "sealing.ignore_revocations")
     );
@@ -983,7 +983,7 @@ fn ignoring_revocations_is_the_weakening_an_operator_chooses_and_is_reported() {
             .all(|f| f.key != "sealing.ignore_revocations")
     );
     let lenient = Vault::builder(registry.clone(), "b", b.key.clone())
-        .trust(weak)
+        .trust(ignoring)
         .marks(Arc::new(Marks::in_memory()))
         .clock(|| NOW)
         .build();

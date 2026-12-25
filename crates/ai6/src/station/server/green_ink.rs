@@ -4908,7 +4908,8 @@ mod tests {
     }
 
     #[test]
-    fn a_malformed_merge_or_release_target_is_refused_at_filing_unless_the_operator_weakens_it() {
+    fn a_malformed_merge_or_release_target_is_refused_at_filing_unless_the_operator_turns_the_check_off()
+     {
         let root = tempfile::tempdir().unwrap();
         let (mut state, mission_id) = station(root.path(), "targets");
         let desk = Desk::new(state.clone());
@@ -4951,7 +4952,7 @@ mod tests {
             )
             .unwrap();
 
-        // The operator may weaken it: the same garbage is then filed.
+        // The operator may turn the check off: the same garbage is then filed.
         let mut limits = state.station.limits().clone();
         limits.approvals.validate_targets = false;
         let runtime = crate::directorates::m::config::StationRuntime {

@@ -1612,8 +1612,8 @@ mod tests {
     }
 
     /// A theater, a loadout-family record and the gateway's sign-in a release cannot read are
-    /// left out and named, and one that would loosen a check when left out is not.
-    fn a_stale_record_of_a_family_read_apart_is_left_out_and_one_that_loosens_is_not(
+    /// left out and named, and one whose absence would drop a check is not.
+    fn a_stale_record_of_a_family_read_apart_is_left_out_and_one_that_drops_a_check_is_not(
         location: &str,
     ) {
         let provider = SqlProvider::open(location).unwrap();
@@ -1693,8 +1693,8 @@ mod tests {
     }
 
     #[test]
-    fn a_sql_stale_record_of_a_family_read_apart_is_left_out_and_one_that_loosens_is_not() {
-        run(a_stale_record_of_a_family_read_apart_is_left_out_and_one_that_loosens_is_not);
+    fn a_sql_stale_record_of_a_family_read_apart_is_left_out_and_one_that_drops_a_check_is_not() {
+        run(a_stale_record_of_a_family_read_apart_is_left_out_and_one_that_drops_a_check_is_not);
     }
 
     /// A pool stores the account kinds the release declares; a kind it does not declare, as an

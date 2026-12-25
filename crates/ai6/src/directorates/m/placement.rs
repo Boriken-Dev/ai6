@@ -2192,7 +2192,7 @@ mod tests {
         );
         assert!(
             placement.choices.iter().all(|c| c.station == "loose"),
-            "a Station's own limits can be loosened"
+            "a Station's own limits can be raised"
         );
     }
 

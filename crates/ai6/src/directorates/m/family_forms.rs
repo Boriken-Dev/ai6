@@ -63,7 +63,7 @@ pub(crate) struct SshForm {
     /// The host's key as `sha256:HEX`; a connection whose key differs is refused.
     #[schema(title = "Host key")]
     host_key: Option<String>,
-    /// Accept the host's key at first contact when none is pinned. Weaker than pinning.
+    /// Accept the host's key at first contact when none is pinned: whoever answers first is taken as the host.
     #[schema(title = "Trust the key at first contact")]
     #[map(default)]
     trust_on_first_use: bool,
@@ -114,9 +114,9 @@ pub(crate) enum CableReachForm {
     #[map(rename = "required")]
     #[schema(label = "Required")]
     Required,
-    /// A Run with no way to its endpoint starts without one, a reported weakening.
+    /// A Run with no way to its endpoint starts without one.
     #[map(rename = "optional")]
-    #[schema(label = "Optional: a reported weakening")]
+    #[schema(label = "Optional")]
     Optional,
 }
 
@@ -264,9 +264,9 @@ pub(crate) struct LoadoutForm {
     #[schema(title = "Secrets", format = "record:secrets")]
     #[map(default)]
     secrets: Vec<String>,
-    /// What a handler that cannot apply it may leave unenforced, each reported as a weakening:
+    /// What a handler that cannot apply it may leave unenforced:
     /// `mcp_deny_unenforced`, `sandbox_write_unenforced`, `sandbox_network_unenforced`.
-    #[schema(title = "Accepted weakenings", advanced)]
+    #[schema(title = "Accepted as unenforced", advanced)]
     #[map(default)]
     accept: Vec<String>,
     /// Values its Runs get in their environment; no secret.
@@ -515,7 +515,7 @@ pub(crate) struct PoolForm {
     #[map(default)]
     named_only: bool,
     /// Lets its accounts of a provider's kind hold a credential written in the record instead of naming a secret.
-    /// Each account that does is a reported weakening.
+    /// Each account that does holds its credential in the record.
     #[schema(title = "Allow credentials in the record")]
     #[map(default)]
     allow_inline_credentials: bool,
@@ -525,7 +525,7 @@ pub(crate) struct PoolForm {
     #[schema(title = "Scope of moved credentials", advanced)]
     credential_scope: Option<String>,
     /// What Moneypenny's runs on this pool's accounts reach, in place of the `assistant` record's
-    /// network: `limited` and `open` are reported weakenings. Unset: the `assistant` record's.
+    /// network: `limited` reaches the hosts listed, `open` all the Station reaches. Unset: the `assistant` record's.
     #[schema(title = "Moneypenny's network")]
     assistant_network: Option<NetworkPolicy>,
     /// The hosts a `limited` Moneypenny network reaches.
@@ -558,11 +558,11 @@ pub(crate) enum PluginRequireForm {
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
 pub(crate) struct PluginForm {
-    /// The digest its bytes must have, as `sha256:HEX`. A SHA-1 pin is a reported weakening.
+    /// The digest its bytes must have, as `sha256:HEX`. A `sha1:HEX` digest is accepted too.
     #[schema(title = "Pinned to")]
     pin: Option<String>,
     /// The key whose signature it must carry, as `ed25519:HEX`; `FILE.sig` beside the library
-    /// signs its SHA-256. A publisher alone admits anything it signed, a reported weakening.
+    /// signs its SHA-256. A publisher alone admits anything it signed.
     #[schema(title = "Signed by")]
     publisher: Option<String>,
     /// Whether the pin and the publisher are each enough, or both are needed.
@@ -801,9 +801,9 @@ pub(crate) enum CrossOperationForm {
     #[map(rename = "compartments")]
     #[schema(label = "A compartment as well as a grant")]
     Compartments,
-    /// A grant alone, so a Station grant crosses every Operation. A reported weakening.
+    /// A grant alone, so a Station grant crosses every Operation.
     #[map(rename = "station_grants")]
-    #[schema(label = "A grant alone: a reported weakening")]
+    #[schema(label = "A grant alone")]
     StationGrants,
 }
 
@@ -883,7 +883,7 @@ pub(crate) enum SourceReopenForm {
     #[map(rename = "label")]
     #[schema(label = "A label added again")]
     Label,
-    /// A label, or a comment AI6 did not write. A reported weakening.
+    /// A label, or a comment AI6 did not write: anyone who comments on a settled item reopens it.
     #[map(rename = "comment")]
     #[schema(label = "A label or a comment")]
     Comment,
@@ -911,8 +911,7 @@ pub(crate) struct SourcePreflightForm {
     /// Tokens the deciding turn may spend.
     #[schema(title = "The deciding turn may spend")]
     decide_tokens: Option<u64>,
-    /// Settle a brief the tracker proves already implemented without a person's verification. A
-    /// reported weakening.
+    /// Settle a brief the tracker proves already implemented without a person's verification.
     #[schema(title = "Settle without verification")]
     settle_unverified: Option<bool>,
 }
