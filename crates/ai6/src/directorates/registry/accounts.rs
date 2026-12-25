@@ -940,6 +940,24 @@ pub trait AccountStore {
         profile: &AccountProfile,
     ) -> io::Result<()>;
 
+    /// [`declare_account`](Self::declare_account) for each of `declared`, with one answer for each,
+    /// in order: an account that cannot be declared (an invalid name, a record past the size limit)
+    /// is its own error and does not stop the others. A Registry in a database writes them in one
+    /// transaction and writes nothing for an account whose profile from `station` it already
+    /// holds, so a Station that starts again with the same configuration changes nothing.
+    ///
+    /// The default declares them one by one.
+    fn declare_accounts(
+        &self,
+        station: &str,
+        declared: &[(AccountRef, AccountProfile)],
+    ) -> Vec<io::Result<()>> {
+        declared
+            .iter()
+            .map(|(account, profile)| self.declare_account(account, station, profile))
+            .collect()
+    }
+
     /// Drops `station`'s profile of an account its configuration no longer declares, keeping
     /// other Stations' profiles and what Runs recorded.
     ///

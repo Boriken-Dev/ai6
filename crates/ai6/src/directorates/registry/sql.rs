@@ -54,6 +54,8 @@ mod charges_tests;
 mod contexts;
 mod controls;
 pub(crate) mod db;
+#[cfg(test)]
+mod declare_tests;
 mod factors;
 mod final_reports;
 #[cfg(test)]

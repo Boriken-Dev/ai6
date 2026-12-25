@@ -33,6 +33,8 @@ use coqui_acp_api::{Bucket, Coverage, Refill, Status as BucketStatus, UsageRepor
 
 use super::DaemonState;
 
+mod declaring;
+
 /// What holds an account: a Mission, or an assistant conversation under the Run name it
 /// starts its harness with, which belongs to no Operation.
 #[derive(Debug, Clone, Copy)]
@@ -1175,6 +1177,7 @@ fn lineage(state: &DaemonState, operation: Option<&str>) -> Vec<String> {
 /// declares. Run when the Station starts and whenever its roster or loadouts change.
 pub(super) fn declare(state: &DaemonState) {
     let mut declared = std::collections::BTreeSet::new();
+    let mut batch = Vec::new();
     let pools = state.station.credentials.catalog().into_iter();
     for pool in pools.flat_map(|catalog| catalog.pools()) {
         let operations: Vec<String> = state
@@ -1199,17 +1202,8 @@ pub(super) fn declare(state: &DaemonState) {
                 profile.notices = notices;
             }
             let reference = AccountRef::new(pool.id(), account.name());
-            let declaring = state
-                .intake
-                .declare_account(&reference, &state.station_id, &profile);
-            declared.insert(reference);
-            if let Err(error) = declaring {
-                tracing::warn!(
-                    "account {}/{} not declared: {error}",
-                    pool.id(),
-                    account.name()
-                );
-            }
+            declared.insert(reference.clone());
+            batch.push((reference, profile));
             if cfg!(windows)
                 && (harness_accounts::logs_in_to_a_home(account.kind())
                     || (account.kind() == AccountKind::Provided
@@ -1234,6 +1228,18 @@ pub(super) fn declare(state: &DaemonState) {
             }
         }
     }
+    declaring::declare_together(
+        &*state.intake,
+        &state.station_id,
+        &batch,
+        |account, error| {
+            format!(
+                "account {}/{} not declared: {error}",
+                account.pool, account.account
+            )
+        },
+    );
+    let mut routed = Vec::new();
     for (pool, operations) in super::routes::implicit_accounts(state).into_values() {
         for account in pool.accounts() {
             let Some(profile) = AccountProfile::of(&pool, account.name(), operations.clone())
@@ -1241,16 +1247,16 @@ pub(super) fn declare(state: &DaemonState) {
                 continue;
             };
             let reference = AccountRef::new(pool.id(), account.name());
-            if let Err(error) =
-                state
-                    .intake
-                    .declare_account(&reference, &state.station_id, &profile)
-            {
-                tracing::warn!(%error, "route account {reference} not declared");
-            }
-            declared.insert(reference);
+            declared.insert(reference.clone());
+            routed.push((reference, profile));
         }
     }
+    declaring::declare_together(
+        &*state.intake,
+        &state.station_id,
+        &routed,
+        |account, error| format!("route account {account} not declared: {error}"),
+    );
     let stale = match state.intake.accounts() {
         Ok(accounts) => accounts
             .into_iter()

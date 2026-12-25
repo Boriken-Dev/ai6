@@ -506,6 +506,69 @@ impl From<io::Error> for Unclaimed {
 }
 
 impl SqlRegistry {
+    /// [`AccountStore::declare_accounts`] in one write: the rows of the pools named are read in one
+    /// statement, and only an account whose profile from `station` differs is written.
+    fn declare_in_one_write(
+        &self,
+        station: &str,
+        declared: &[(AccountRef, AccountProfile)],
+    ) -> Vec<io::Result<()>> {
+        let limits = &self.current_limits().accounts;
+        let mut answers: Vec<io::Result<()>> = declared
+            .iter()
+            .map(|(account, _)| validate_ref(account))
+            .collect();
+        let wanted: Vec<usize> = (0..declared.len())
+            .filter(|index| answers[*index].is_ok())
+            .collect();
+        if wanted.is_empty() {
+            return answers;
+        }
+        let written = self.db.write_records(|tx| {
+            let records = tx.records()?;
+            records.hold(&[&*TABLE])?;
+            let pools: BTreeSet<&str> = wanted
+                .iter()
+                .map(|index| declared[*index].0.pool.as_str())
+                .collect();
+            let mut held: BTreeMap<(String, String), AccountRow> =
+                rows_in(records, &Filter::in_list("pool", pools))?
+                    .into_iter()
+                    .map(|row| ((row.pool.clone(), row.account.clone()), row))
+                    .collect();
+            let mut refused = Vec::new();
+            for index in &wanted {
+                let (account, profile) = &declared[*index];
+                let mut state = held
+                    .remove(&(account.pool.clone(), account.account.clone()))
+                    .map_or_else(|| AccountState::new(account.clone()), Into::into);
+                if state.profiles.get(station) == Some(profile) {
+                    continue;
+                }
+                state.profiles.insert(station.to_owned(), profile.clone());
+                if bounded(&state, limits.record_bytes)? {
+                    put_account(records, &state, limits)?;
+                } else {
+                    refused.push(*index);
+                }
+            }
+            Ok::<_, io::Error>(refused)
+        });
+        match written {
+            Ok(refused) => {
+                for index in refused {
+                    answers[index] = Err(invalid_data("account record exceeds the size limit"));
+                }
+            }
+            Err(error) => {
+                for index in wanted {
+                    answers[index] = Err(io::Error::new(error.kind(), error.to_string()));
+                }
+            }
+        }
+        answers
+    }
+
     /// Changes the record of `account`, which has no claim in it, and answers what `change` does.
     fn update_account<T>(
         &self,
@@ -616,6 +679,14 @@ impl AccountStore for SqlRegistry {
         self.update_account(account, |state| {
             state.profiles.insert(station.to_owned(), profile.clone());
         })
+    }
+
+    fn declare_accounts(
+        &self,
+        station: &str,
+        declared: &[(AccountRef, AccountProfile)],
+    ) -> Vec<io::Result<()>> {
+        self.declare_in_one_write(station, declared)
     }
 
     fn withdraw_account(&self, account: &AccountRef, station: &str) -> io::Result<()> {
