@@ -1435,11 +1435,21 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
         "{rejected:?}"
     );
 
-    let again = run(decide("reject", &main.id, &[])).await;
-    assert_eq!(again.status.code(), Some(1));
+    // A decided request is not waiting, so a client that did not say what it read is told so; one that
+    // names the revision it read is told who decided it.
+    let unnamed = run(decide("reject", &main.id, &[])).await;
+    assert_eq!(unnamed.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&again.stderr).contains("409"),
-        "a decided request stays decided"
+        String::from_utf8_lossy(&unnamed.stderr).contains("is not waiting"),
+        "{}",
+        String::from_utf8_lossy(&unnamed.stderr)
+    );
+    let again = run(decide("reject", &main.id, &["--revision", "1"])).await;
+    assert_eq!(again.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&again.stderr);
+    assert!(
+        said.contains("409") && said.contains("already approved by viewer-007"),
+        "a decided request stays decided: {said}"
     );
 
     let empty = lines(&run(words("green-ink list --operation operation-01")).await);
@@ -1612,6 +1622,58 @@ async fn green_ink_rework_say_options_and_answer_work_through_ai6ctl() {
         )
         .unwrap();
 
+    // Revision 2 waits. Without a terminal, a script that did not say it read it signs nothing, and
+    // one that read revision 1 is told which waits.
+    let unread = ai6ctl(
+        server.clone(),
+        Some(token.clone()),
+        &[
+            "green-ink",
+            "approve",
+            with_options.id.as_str(),
+            "--operation",
+            "operation-01",
+            "--option",
+            "staging",
+        ],
+    )
+    .await;
+    assert_eq!(unread.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&unread.stderr);
+    assert!(
+        stderr.contains("Revision 2 of") && stderr.contains("pass --revision 2"),
+        "{stderr}"
+    );
+    let stale = ai6ctl(
+        server.clone(),
+        Some(token.clone()),
+        &[
+            "green-ink",
+            "approve",
+            with_options.id.as_str(),
+            "--operation",
+            "operation-01",
+            "--option",
+            "staging",
+            "--revision",
+            "1",
+        ],
+    )
+    .await;
+    assert_eq!(stale.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&stale.stderr);
+    assert!(
+        stderr.contains("HTTP 409") && stderr.contains("revision 2 waits now"),
+        "{stderr}"
+    );
+    assert!(
+        registry
+            .audit_records()
+            .unwrap()
+            .iter()
+            .all(|record| record.action != "green_ink.approved"),
+        "nothing was signed"
+    );
     let approved = lines(
         &ai6ctl(
             server.clone(),
@@ -1624,6 +1686,8 @@ async fn green_ink_rework_say_options_and_answer_work_through_ai6ctl() {
                 "operation-01",
                 "--option",
                 "staging",
+                "--revision",
+                "2",
             ],
         )
         .await,

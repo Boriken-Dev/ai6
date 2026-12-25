@@ -287,7 +287,15 @@ async fn operator_decisions_send_and_print_what_the_fixture_records() {
             ),
         ],
         vec![
-            case(&["green-ink", "approve", "req-1", "--operation", "G"]),
+            case(&[
+                "green-ink",
+                "approve",
+                "req-1",
+                "--operation",
+                "G",
+                "--revision",
+                "1",
+            ]),
             case(&[
                 "green-ink",
                 "approve",
@@ -300,8 +308,18 @@ async fn operator_decisions_send_and_print_what_the_fixture_records() {
                 "go ahead",
                 "--option",
                 "allow",
+                "--revision",
+                "1",
             ]),
-            case(&["green-ink", "reject", "req-1", "--operation", "G"]),
+            case(&[
+                "green-ink",
+                "reject",
+                "req-1",
+                "--operation",
+                "G",
+                "--revision",
+                "1",
+            ]),
             case(&[
                 "green-ink",
                 "reject",
@@ -310,6 +328,8 @@ async fn operator_decisions_send_and_print_what_the_fixture_records() {
                 "G",
                 "--reason",
                 "no",
+                "--revision",
+                "1",
             ]),
             case(&["green-ink", "revoke", "req-1", "--operation", "G"]),
             case(&[

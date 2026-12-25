@@ -16,14 +16,14 @@ ok: true
 stdout: "MISSION\tSTATE\tREASON\nM1\tfailed\twithdrawn\n"
 stderr: ""
 
-$ green-ink rework R1 --operation G --note use the other path
-sent: POST /v1/user/operations/G/green-ink/R1/rework {"note":"use the other path"}
+$ green-ink rework R1 --operation G --note use the other path --revision 1
+sent: POST /v1/user/operations/G/green-ink/R1/rework {"note":"use the other path","revision":1}
 ok: false
 stdout: ""
 stderr: "ai6ctl: Universal Exports returned HTTP 403 Forbidden (approval.decide on the Operation is required)\n"
 
-$ green-ink say --operation G R1 is this safe?
-sent: POST /v1/user/operations/G/green-ink/R1/say {"text":"is this safe?"}
+$ green-ink say --operation G R1 is this safe? --revision 1
+sent: POST /v1/user/operations/G/green-ink/R1/say {"text":"is this safe?","revision":1}
 ok: false
 stdout: ""
 stderr: "ai6ctl: Universal Exports returned HTTP 403 Forbidden (approval.decide on the Operation is required)\n"

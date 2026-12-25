@@ -1,23 +1,23 @@
-$ green-ink approve req-1 --operation G
-sent: POST /v1/user/operations/G/green-ink/req-1/approve {}
+$ green-ink approve req-1 --operation G --revision 1
+sent: POST /v1/user/operations/G/green-ink/req-1/approve {"revision":1}
 ok: true
 stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
 stderr: ""
 
-$ green-ink approve req-1 --operation G --expires-in 60 --note go ahead --option allow
-sent: POST /v1/user/operations/G/green-ink/req-1/approve {"expires_in_secs":60,"note":"go ahead","option":"allow"}
+$ green-ink approve req-1 --operation G --expires-in 60 --note go ahead --option allow --revision 1
+sent: POST /v1/user/operations/G/green-ink/req-1/approve {"expires_in_secs":60,"note":"go ahead","option":"allow","revision":1}
 ok: true
 stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
 stderr: ""
 
-$ green-ink reject req-1 --operation G
-sent: POST /v1/user/operations/G/green-ink/req-1/reject {}
+$ green-ink reject req-1 --operation G --revision 1
+sent: POST /v1/user/operations/G/green-ink/req-1/reject {"revision":1}
 ok: true
 stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
 stderr: ""
 
-$ green-ink reject req-1 --operation G --reason no
-sent: POST /v1/user/operations/G/green-ink/req-1/reject {"reason":"no"}
+$ green-ink reject req-1 --operation G --reason no --revision 1
+sent: POST /v1/user/operations/G/green-ink/req-1/reject {"reason":"no","revision":1}
 ok: true
 stdout: "REQUEST\tSTEP\tTARGET\tDECISION\tSIGNER\tEXPIRES_UNIX\tREVOKED_BY\nreq-1\tpush\torigin:main\tapproved\toperator-007\t9\t-\n"
 stderr: ""

@@ -102,6 +102,8 @@ async fn each_command_sends_and_prints_what_the_fixture_records() {
             "G",
             "--note",
             "use the other path",
+            "--revision",
+            "1",
         ],
         &[
             "green-ink",
@@ -110,6 +112,8 @@ async fn each_command_sends_and_prints_what_the_fixture_records() {
             "G",
             "R1",
             "is this safe?",
+            "--revision",
+            "1",
         ],
         &[
             "quarantine",
