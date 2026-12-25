@@ -58,6 +58,10 @@ class MissionsTable extends StatelessWidget {
       onRoute: onRoute,
       defaultSort: ('updated', false),
       searchText: (mission) => mission.missionId,
+      address: (mission) => route
+          .withField('operation_id', mission.operationId)
+          .withField('mission_id', mission.missionId)
+          .addressAt(board.apiOrigin),
       onOpen: onDetails,
       bulkActions: [
         for (final (action, label, icon) in const [

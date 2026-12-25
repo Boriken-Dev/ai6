@@ -1,15 +1,17 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart'
+    show ItemColumn, ItemTable, SegmentOption, SegmentedChoice;
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../assistant/pages.dart' show openLink;
 import '../routes/oo_filters.dart'
     show OoFilterChoice, addFilterEntries, routeFieldLabel;
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
 import '../theme/oo_tokens.dart';
-import 'oo_segments.dart';
 
 /// How tall a table's rows are.
 enum OoDensity {
@@ -98,7 +100,10 @@ class OoColumn<T> {
   /// Whether the column holds what can be done to a row: on a card it has no label and is drawn
   /// with the others of its kind at the card's end.
   final bool actions;
-  final Widget Function(BuildContext context, T row) cell;
+
+  /// A row's cell; null (or an empty box or text) for a row with nothing in this column, which
+  /// is then drawn with no label on a card.
+  final Widget? Function(BuildContext context, T row) cell;
 
   bool get sortable => sortKey != null;
 }
@@ -308,8 +313,13 @@ class OoDataTable<T> extends StatefulWidget {
     this.cardBuilder,
     this.cardActions,
     this.beside = const [],
+    this.address,
     super.key,
   });
+
+  /// The web address a row opens at, for a press with the middle button or with Ctrl (Cmd): the
+  /// page opens it in another tab, inside the click. Null for a row that has none.
+  final Uri? Function(T row)? address;
 
   /// What [searchText], a sort key or a facet reads that is not in the row, such as names that
   /// load later: the table narrows and sorts again when one of them is no longer equal.
@@ -372,9 +382,7 @@ class OoDataTable<T> extends StatefulWidget {
 class _OoDataTableState<T> extends State<OoDataTable<T>> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
-  final _bodyFocus = FocusNode(debugLabel: 'table body');
   Timer? _debounce;
-  int _cursor = -1;
   final _selected = <String>{};
   final _hidden = <String>{};
   bool? _cards;
@@ -398,7 +406,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     _debounce?.cancel();
     _search.dispose();
     _searchFocus.dispose();
-    _bodyFocus.dispose();
     super.dispose();
   }
 
@@ -529,42 +536,10 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       if (_selected.contains(widget.rowId(row))) row,
   ];
 
-  KeyEventResult _key(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
-      return KeyEventResult.ignored;
-    }
-    final shown = _shown;
-    if (shown.isEmpty) return KeyEventResult.ignored;
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.arrowDown || key == LogicalKeyboardKey.keyJ) {
-      setState(() => _cursor = (_cursor + 1).clamp(0, shown.length - 1));
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.keyK) {
-      setState(() => _cursor = (_cursor - 1).clamp(0, shown.length - 1));
-      return KeyEventResult.handled;
-    }
-    if (_cursor < 0 || _cursor >= shown.length) return KeyEventResult.ignored;
-    if (key == LogicalKeyboardKey.space && widget.bulkActions.isNotEmpty) {
-      _toggle(widget.rowId(shown[_cursor]));
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.enter && widget.onOpen != null) {
-      widget.onOpen!(shown[_cursor]);
-      return KeyEventResult.handled;
-    }
-    return KeyEventResult.ignored;
-  }
-
-  void _toggle(String id) => setState(() {
-    if (!_selected.remove(id)) _selected.add(id);
-  });
-
   @override
   Widget build(BuildContext context) {
     if (widget.rows.isEmpty && widget.empty != null) return widget.empty!;
     final shown = _shown;
-    if (_cursor >= shown.length) _cursor = shown.length - 1;
     final tokens = OoTokens.of(context);
     return LayoutBuilder(
       builder: (context, box) {
@@ -576,32 +551,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
             if (widget.presets.isNotEmpty) _presets(),
             if (_selected.isNotEmpty && widget.bulkActions.isNotEmpty)
               _bulkBar(tokens),
-            if (!cards) _header(context, tokens, shown),
-            Expanded(
-              child: shown.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          widget.route.filtered
-                              ? 'No ${widget.noun} match these filters.'
-                              : 'No ${widget.noun}.',
-                        ),
-                      ),
-                    )
-                  : Focus(
-                      focusNode: _bodyFocus,
-                      onKeyEvent: _key,
-                      child: ListView.builder(
-                        key: PageStorageKey('table-${widget.noun}'),
-                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                        itemCount: shown.length,
-                        itemBuilder: (context, index) => cards
-                            ? _card(context, tokens, shown, index)
-                            : _row(context, tokens, shown, index),
-                      ),
-                    ),
-            ),
+            Expanded(child: _table(context, shown, cards)),
           ],
         );
       },
@@ -747,15 +697,13 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
           ?addFilter,
           ?clear,
           countText,
-          OoSegments<OoDensity>(
+          SegmentedChoice<OoDensity>(
             key: const ValueKey('density'),
             label: 'Row density',
-            segments: const [
-              ButtonSegment(value: OoDensity.compact, label: Text('Compact')),
-              ButtonSegment(
-                value: OoDensity.comfortable,
-                label: Text('Comfortable'),
-              ),
+            compact: true,
+            options: const [
+              SegmentOption(value: OoDensity.compact, label: 'Compact'),
+              SegmentOption(value: OoDensity.comfortable, label: 'Comfortable'),
             ],
             selected: density,
             onChanged: (chosen) => unawaited(OoTablePreferences.choose(chosen)),
@@ -919,243 +867,104 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     );
   }
 
-  static const _checkWidth = 40.0;
-
-  Widget _header(BuildContext context, OoTokens tokens, List<T> shown) {
+  /// The rows under their header, or as cards: caney's [ItemTable] draws them, keeps the
+  /// keyboard's place by the row's id and builds what is in view. What a cell shows is ours.
+  Widget _table(BuildContext context, List<T> shown, bool cards) {
     final route = widget.route;
     final sort = route['sort'] ?? widget.defaultSort?.$1;
     final ascending = route['order'] != null
         ? route['order'] == 'asc'
         : (route['sort'] != null || (widget.defaultSort?.$2 ?? true));
-    final all =
-        shown.isNotEmpty &&
-        shown.every((row) => _selected.contains(widget.rowId(row)));
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: tokens.muted.withAlpha(80))),
-      ),
-      child: Row(
-        children: [
-          if (widget.bulkActions.isNotEmpty)
-            SizedBox(
-              width: _checkWidth,
-              child: Checkbox(
-                key: const ValueKey('select-all'),
-                value: all,
-                onChanged: (on) => setState(() {
-                  for (final row in shown) {
-                    final id = widget.rowId(row);
-                    if (on ?? false) {
-                      _selected.add(id);
-                    } else {
-                      _selected.remove(id);
-                    }
-                  }
-                }),
-              ),
-            ),
-          for (final column in _visible)
-            _sized(
-              column,
-              InkWell(
-                key: ValueKey('header-${column.id}'),
-                onTap: column.sortable ? () => _sort(column) : null,
-                child: Semantics(
-                  sortKey: null,
-                  label: column.sortable ? 'Sort by ${column.label}' : null,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            column.label,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.labelLarge,
-                          ),
-                        ),
-                        if (sort == column.id)
-                          Icon(
-                            ascending
-                                ? Icons.arrow_upward
-                                : Icons.arrow_downward,
-                            size: 14,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _sized(OoColumn<T> column, Widget child) => column.width != null
-      ? SizedBox(width: column.width, child: child)
-      : Expanded(flex: column.flex, child: child);
-
-  Widget _row(BuildContext context, OoTokens tokens, List<T> shown, int index) {
-    final row = shown[index];
-    final id = widget.rowId(row);
-    final chosen = _selected.contains(id);
     final compact = OoTablePreferences.density.value == OoDensity.compact;
-    final visible = _visible;
-    return Material(
-      key: ValueKey('row-$id'),
-      color: index == _cursor
-          ? tokens.accent.withAlpha(36)
-          : chosen
-          ? tokens.surface
-          : Colors.transparent,
-      child: InkWell(
-        onTap: () {
-          setState(() => _cursor = index);
-          _bodyFocus.requestFocus();
-          widget.onOpen?.call(row);
-        },
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: compact ? 36 : 56),
-          child: Row(
-            children: [
-              if (widget.bulkActions.isNotEmpty)
-                SizedBox(
-                  width: _checkWidth,
-                  child: Checkbox(
-                    key: ValueKey('select-$id'),
-                    value: chosen,
-                    onChanged: (_) => _toggle(id),
-                  ),
-                ),
-              for (final (at, column) in visible.indexed)
-                _sized(
-                  column,
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: at == 0 && !compact && widget.detail != null
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              column.cell(context, row),
-                              DefaultTextStyle.merge(
-                                style: TextStyle(color: tokens.muted),
-                                child: widget.detail!(context, row),
-                              ),
-                            ],
-                          )
-                        : column.cell(context, row),
-                  ),
-                ),
-            ],
+    final bulk = widget.bulkActions.isNotEmpty;
+    final address = widget.address;
+    return ItemTable<T>(
+      rows: shown,
+      rowId: widget.rowId,
+      columns: [
+        for (final (at, column) in _visible.indexed)
+          ItemColumn<T>(
+            id: column.id,
+            label: column.label,
+            width: column.width,
+            flex: column.flex,
+            sortable: column.sortable,
+            actions: column.actions,
+            cell: (context, row) => _cell(
+              context,
+              column,
+              row,
+              detail: at == 0 && !cards && !compact,
+            ),
+          ),
+        if (cards && widget.cardActions != null)
+          ItemColumn<T>(
+            id: '-actions',
+            label: '',
+            actions: true,
+            cell: (context, row) => widget.cardActions!(context, row),
+          ),
+      ],
+      sort: sort == null ? null : (column: sort, ascending: ascending),
+      onSort: (id) => _sort(widget.columns.firstWhere((each) => each.id == id)),
+      onOpen: widget.onOpen,
+      onOpenAside: address == null
+          ? null
+          : (row) {
+              // Called by the click itself: openLink asks the launcher before anything is awaited.
+              final Uri? url;
+              try {
+                url = address(row);
+              } on FormatException {
+                return; // an id the route refuses has no address
+              }
+              if (url != null) unawaited(openLink(context, url));
+            },
+      selected: bulk ? _selected : null,
+      onSelected: bulk
+          ? (ids) => setState(() {
+              _selected
+                ..clear()
+                ..addAll(ids);
+            })
+          : null,
+      card: widget.cardBuilder,
+      cardsBelow: cards ? double.infinity : 0,
+      minRowHeight: compact ? 36 : 56,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      empty: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            widget.route.filtered
+                ? 'No ${widget.noun} match these filters.'
+                : 'No ${widget.noun}.',
           ),
         ),
       ),
     );
   }
 
-  /// One entry of a narrow list: the kit's card, one per entry, its parts an even 8 px apart and
-  /// its actions together at its end.
-  Widget _card(
+  /// A cell, null where it shows nothing; the first column's of a comfortable row has the
+  /// [OoDataTable.detail] line under it.
+  Widget? _cell(
     BuildContext context,
-    OoTokens tokens,
-    List<T> shown,
-    int index,
-  ) {
-    final row = shown[index];
-    final id = widget.rowId(row);
-    final fields = [
-      for (final column in _visible)
-        if (!column.actions) column,
-    ];
-    final Widget body = widget.cardBuilder != null
-        ? widget.cardBuilder!(context, row)
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 8,
-            children: [
-              if (fields.isNotEmpty)
-                DefaultTextStyle.merge(
-                  style: Theme.of(context).textTheme.titleSmall,
-                  child: fields.first.cell(context, row),
-                ),
-              // A field with nothing to show keeps no label: a label with nothing under it says
-              // nothing.
-              for (final column in fields.skip(1))
-                if (column.cell(context, row) case final cell
-                    when !_isNothing(cell))
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 2,
-                    children: [
-                      Text(
-                        column.label,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: tokens.muted),
-                      ),
-                      cell,
-                    ],
-                  ),
-            ],
-          );
-    final own = widget.cardActions?.call(context, row);
-    final shownActions = [
-      for (final column in _visible)
-        if (column.actions) column.cell(context, row),
-      ?own,
-    ];
-    final Widget? actions = shownActions.isEmpty
-        ? null
-        : Wrap(
-            alignment: WrapAlignment.end,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 4,
-            children: shownActions,
-          );
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Card(
-        key: ValueKey('card-$id'),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: widget.onOpen == null
-              ? null
-              : () {
-                  setState(() => _cursor = index);
-                  _bodyFocus.requestFocus();
-                  widget.onOpen!(row);
-                },
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 8,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (widget.bulkActions.isNotEmpty)
-                      Checkbox(
-                        key: ValueKey('select-$id'),
-                        value: _selected.contains(id),
-                        onChanged: (_) => _toggle(id),
-                      ),
-                    Expanded(child: body),
-                  ],
-                ),
-                if (actions != null)
-                  Align(
-                    key: ValueKey('card-actions-$id'),
-                    alignment: AlignmentDirectional.centerEnd,
-                    child: actions,
-                  ),
-              ],
-            ),
-          ),
+    OoColumn<T> column,
+    T row, {
+    required bool detail,
+  }) {
+    final cell = column.cell(context, row);
+    final line = detail ? widget.detail : null;
+    if (line == null) return cell == null || _isNothing(cell) ? null : cell;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ?cell,
+        DefaultTextStyle.merge(
+          style: TextStyle(color: OoTokens.of(context).muted),
+          child: line(context, row),
         ),
-      ),
+      ],
     );
   }
 }

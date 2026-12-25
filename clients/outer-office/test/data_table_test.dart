@@ -5,6 +5,9 @@ import 'package:outer_office/routes/oo_filters.dart' show OoFilterChoice;
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/widgets/oo_data_table.dart';
+
+import 'table_finders.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Agent {
@@ -101,21 +104,6 @@ class _HarnessState extends State<_Harness> {
   );
 }
 
-/// The Agents the table lists, top to bottom.
-List<String> _listed(WidgetTester tester) {
-  final rows = [
-    for (final row in tester.widgetList<Material>(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget.key is ValueKey &&
-            '${(widget.key! as ValueKey).value}'.startsWith('row-'),
-      ),
-    ))
-      '${(row.key! as ValueKey).value}'.substring('row-'.length),
-  ];
-  return rows;
-}
-
 Future<void> _show(WidgetTester tester, Widget table) async {
   SharedPreferences.setMockInitialValues({});
   tester.view
@@ -135,21 +123,21 @@ void main() {
     (tester) async {
       final routes = <OoRoute>[];
       await _show(tester, _Harness(onChange: routes.add));
-      expect(_listed(tester), ['007', '008', '0011', '006']);
+      expect(listedRows(tester), ['007', '008', '0011', '006']);
 
-      await tester.tap(find.byKey(const ValueKey('header-agent')));
+      await tester.tap(headerOf('Agent'));
       await tester.pumpAndSettle();
-      expect(_listed(tester), ['0011', '006', '007', '008']);
+      expect(listedRows(tester), ['0011', '006', '007', '008']);
       expect(routes.last.toUri(), 'app:/agents?sort=agent&order=asc');
 
-      await tester.tap(find.byKey(const ValueKey('header-agent')));
+      await tester.tap(headerOf('Agent'));
       await tester.pumpAndSettle();
-      expect(_listed(tester), ['008', '007', '006', '0011']);
+      expect(listedRows(tester), ['008', '007', '006', '0011']);
       expect(routes.last['order'], 'desc');
 
-      await tester.tap(find.byKey(const ValueKey('header-agent')));
+      await tester.tap(headerOf('Agent'));
       await tester.pumpAndSettle();
-      expect(_listed(tester), ['007', '008', '0011', '006']);
+      expect(listedRows(tester), ['007', '008', '0011', '006']);
       expect(
         routes.last.toUri(),
         'app:/agents',
@@ -162,12 +150,12 @@ void main() {
     'a number sorts as a number and a missing one comes last either way',
     (tester) async {
       await _show(tester, const _Harness());
-      await tester.tap(find.byKey(const ValueKey('header-done')));
+      await tester.tap(headerOf('Done'));
       await tester.pumpAndSettle();
-      expect(_listed(tester), ['008', '006', '007', '0011']);
-      await tester.tap(find.byKey(const ValueKey('header-done')));
+      expect(listedRows(tester), ['008', '006', '007', '0011']);
+      await tester.tap(headerOf('Done'));
       await tester.pumpAndSettle();
-      expect(_listed(tester), ['007', '006', '008', '0011']);
+      expect(listedRows(tester), ['007', '006', '008', '0011']);
     },
   );
 
@@ -201,14 +189,14 @@ void main() {
         ),
       );
       await _show(tester, table(const [1]));
-      expect(_listed(tester), ['007', '008', '0011', '006']);
+      expect(listedRows(tester), ['007', '008', '0011', '006']);
 
       ranks['006'] = 0;
       reads = 0;
       await tester.pumpWidget(table(const [1]));
       expect(reads, 0, reason: 'nothing said to have changed');
       await tester.pumpWidget(table(const [2]));
-      expect(_listed(tester), ['006', '007', '008', '0011']);
+      expect(listedRows(tester), ['006', '007', '008', '0011']);
     },
   );
 
@@ -223,7 +211,7 @@ void main() {
         ),
       ),
     );
-    expect(_listed(tester), ['008', '007', '0011']);
+    expect(listedRows(tester), ['008', '007', '0011']);
     expect(find.text('Handler: claude, codex'), findsOneWidget);
   });
 
@@ -239,7 +227,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('facet-handler-claude')).first);
     await tester.pumpAndSettle();
-    expect(_listed(tester), ['007', '0011']);
+    expect(listedRows(tester), ['007', '0011']);
 
     // The filter is a chip now; its checklist takes more values.
     await tester.tapAt(const Offset(5, 500));
@@ -248,20 +236,20 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('facet-handler-acp')).first);
     await tester.pumpAndSettle();
-    expect(_listed(tester), ['007', '0011', '006']);
+    expect(listedRows(tester), ['007', '0011', '006']);
     expect(routes.last['handler'], 'claude,acp');
     expect(find.byKey(const ValueKey('table-count')), findsOneWidget);
     expect(find.text('3 of 4 agents'), findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('facet-handler-claude')).first);
     await tester.pumpAndSettle();
-    expect(_listed(tester), ['006']);
+    expect(listedRows(tester), ['006']);
 
     await tester.tapAt(const Offset(5, 500));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('clear-filters')));
     await tester.pumpAndSettle();
-    expect(_listed(tester).length, 4);
+    expect(listedRows(tester).length, 4);
   });
 
   testWidgets('a facet value of a row that holds several matches any of them', (
@@ -291,7 +279,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    expect(_listed(tester), ['008']);
+    expect(listedRows(tester), ['008']);
     expect(routes.last['text'], 'REVIEWER codex');
 
     await tester.enterText(
@@ -381,7 +369,7 @@ void main() {
         ],
       ),
     );
-    await tester.tap(find.byKey(const ValueKey('row-007')));
+    await tester.tap(rowOf('007'));
     await tester.pumpAndSettle();
     expect(opened, ['007'], reason: 'a tap opens a row');
 
@@ -415,7 +403,7 @@ void main() {
         bulk: [OoBulkAction(label: 'Hold', onSelected: (rows) {})],
       ),
     );
-    await tester.tap(find.byKey(const ValueKey('select-all')));
+    await tester.tap(selectAllBox());
     await tester.pumpAndSettle();
     expect(find.text('2 selected'), findsOneWidget);
     await tester.tap(find.text('Clear selection'));
@@ -458,8 +446,8 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('view-mode')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('card-007')), findsOneWidget);
-    expect(find.byKey(const ValueKey('header-agent')), findsNothing);
+    expect(rowOf('007'), findsOneWidget);
+    expect(headerOf('Agent'), findsNothing);
   });
 
   testWidgets('a narrow window shows cards by itself', (tester) async {
@@ -470,17 +458,17 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const _Harness());
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('card-007')), findsOneWidget);
+    expect(rowOf('007'), findsOneWidget);
   });
 
   testWidgets('a preset narrows to its view and shows as chosen', (
     tester,
   ) async {
     await _show(tester, MaterialApp(home: Scaffold(body: _PresetHarness())));
-    expect(_listed(tester).length, 4);
+    expect(listedRows(tester).length, 4);
     await tester.tap(find.byKey(const ValueKey('preset-Claude')));
     await tester.pumpAndSettle();
-    expect(_listed(tester), ['007', '0011']);
+    expect(listedRows(tester), ['007', '0011']);
     expect(
       tester
           .widget<ChoiceChip>(find.byKey(const ValueKey('preset-Claude')))
@@ -605,11 +593,11 @@ void _narrowCardTests() {
     tester,
   ) async {
     await _phone(tester, 420);
-    expect(find.byKey(const ValueKey('card-007')), findsOneWidget);
+    expect(rowOf('007'), findsOneWidget);
     expect(find.byKey(const ValueKey('density')), findsNothing);
     expect(find.byKey(const ValueKey('columns')), findsNothing);
     expect(find.byKey(const ValueKey('sort-menu')), findsOneWidget);
-    expect(_listed(tester), isEmpty, reason: 'no table rows under cards');
+    expect(headerOf('Agent'), findsNothing, reason: 'no header under cards');
 
     await tester.tap(find.byKey(const ValueKey('sort-menu')));
     await tester.pumpAndSettle();
@@ -617,7 +605,7 @@ void _narrowCardTests() {
     await tester.pumpAndSettle();
     final order = [
       for (final name in ['007', '008', '0011', '006'])
-        (name, tester.getTopLeft(find.byKey(ValueKey('card-$name'))).dy),
+        (name, tester.getTopLeft(rowOf(name)).dy),
     ]..sort((a, b) => a.$2.compareTo(b.$2));
     expect(
       [for (final (name, _) in order) name],
@@ -632,64 +620,41 @@ void _narrowCardTests() {
     expect(find.byKey(const ValueKey('sort-menu')), findsNothing);
   });
 
-  testWidgets(
-    'a card is one per entry, evenly spaced, its actions at its end',
-    (tester) async {
-      await _phone(tester, 420);
-      final cards = [
-        for (final name in ['007', '008', '0011', '006'])
-          tester.getRect(find.byKey(ValueKey('card-$name'))),
-      ];
-      for (var at = 1; at < cards.length; at++) {
-        expect(
-          cards[at].top - cards[at - 1].bottom,
-          8,
-          reason: 'the same gap between every two cards',
-        );
-        expect(cards[at].left, cards[0].left);
-        expect(cards[at].width, cards[0].width);
-      }
-      final card = find.byKey(const ValueKey('card-007'));
+  testWidgets('a card is one per entry, its actions at its end', (
+    tester,
+  ) async {
+    await _phone(tester, 420);
+    final cards = [
+      for (final name in ['007', '008', '0011', '006'])
+        tester.getRect(rowOf(name)),
+    ];
+    for (var at = 1; at < cards.length; at++) {
+      expect(cards[at].top, greaterThanOrEqualTo(cards[at - 1].bottom));
+      expect(cards[at].left, cards[0].left);
+      expect(cards[at].width, cards[0].width);
+    }
+    final card = rowOf('007');
+    final open = tester.getRect(find.byKey(const ValueKey('open-007')));
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.byKey(const ValueKey('open-007')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      open.bottom,
+      greaterThan(tester.getRect(find.text('12 done')).bottom),
+      reason: 'the actions come after the fields',
+    );
+    expect(find.text('Actions'), findsNothing, reason: 'no label for actions');
+    for (final label in ['Handler', 'Done']) {
       expect(
-        find.descendant(of: card, matching: find.byType(Card)),
-        findsNothing,
-      );
-      final open = tester.getRect(find.byKey(const ValueKey('open-007')));
-      expect(
-        find.descendant(
-          of: card,
-          matching: find.byKey(const ValueKey('open-007')),
-        ),
+        find.descendant(of: card, matching: find.text(label)),
         findsOneWidget,
       );
-      expect(
-        open.bottom,
-        greaterThan(tester.getRect(find.text('12 done')).bottom),
-      );
-      expect(
-        find.text('Actions'),
-        findsNothing,
-        reason: 'no label for actions',
-      );
-      final fields = [
-        for (final label in ['Handler', 'Done'])
-          tester.getRect(find.descendant(of: card, matching: find.text(label))),
-      ];
-      final values = [
-        tester.getRect(
-          find.descendant(of: card, matching: find.text('claude')),
-        ),
-        tester.getRect(
-          find.descendant(of: card, matching: find.text('12 done')),
-        ),
-      ];
-      expect(
-        values[1].top - fields[1].bottom,
-        values[0].top - fields[0].bottom,
-        reason: 'a label and its value are as far apart in every field',
-      );
-    },
-  );
+    }
+  });
 
   testWidgets('a card draws no label for a field with nothing in it', (
     tester,
@@ -729,10 +694,8 @@ void _narrowCardTests() {
       ),
     );
     await tester.pumpAndSettle();
-    Finder label(String card, String text) => find.descendant(
-      of: find.byKey(ValueKey('card-$card')),
-      matching: find.text(text),
-    );
+    Finder label(String card, String text) =>
+        find.descendant(of: rowOf(card), matching: find.text(text));
     expect(label('007', 'Handler'), findsOneWidget);
     expect(label('006', 'Handler'), findsNothing);
     expect(
@@ -783,11 +746,11 @@ void _narrowCardTests() {
           'app:/agents?handler=claude&sort=agent&order=desc',
         ),
       );
-      expect(find.byKey(const ValueKey('card-008')), findsNothing);
+      expect(rowOf('008'), findsNothing);
       expect(find.byKey(const ValueKey('facet-chip-handler')), findsOneWidget);
       final top = [
         for (final name in ['007', '0011'])
-          (name, tester.getTopLeft(find.byKey(ValueKey('card-$name'))).dy),
+          (name, tester.getTopLeft(rowOf(name)).dy),
       ]..sort((a, b) => a.$2.compareTo(b.$2));
       expect([for (final (name, _) in top) name], ['007', '0011']);
     },

@@ -503,6 +503,9 @@ class OoRoute {
   /// The web location: the link form without `app:`.
   String get location => toUri().substring('app:'.length);
 
+  /// The web address of this route in the app the gateway at [origin] serves: `<origin>/#<route>`.
+  Uri addressAt(Uri origin) => Uri.parse('${origin.origin}/#$location');
+
   /// This route with [key] set to [value], a `String` or, for a Missions `state`, a
   /// `List<String>`; `null` or an empty list removes it. Throws a [FormatException] when the
   /// result is not a route.

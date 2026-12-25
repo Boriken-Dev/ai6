@@ -6,6 +6,8 @@ import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/widgets/oo_data_table.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'table_finders.dart';
+
 /// What the data table costs at 200, 2,000 and 10,000 rows, and how often it narrows and sorts:
 /// a key press in the search, a key on the list, a scroll, and a rebuild by a poll that brought
 /// the same rows. Prints the numbers; asserts how many times the rows were narrowed.
@@ -169,7 +171,10 @@ void main() {
         counts,
         () async {
           for (var i = 0; i < 10; i++) {
-            await tester.drag(find.byType(ListView), const Offset(0, -300));
+            await tester.drag(
+              find.byType(CustomScrollView),
+              const Offset(0, -300),
+            );
             await tester.pump();
           }
         },
@@ -177,7 +182,7 @@ void main() {
       await tester.tap(
         find
             .descendant(
-              of: find.byType(ListView),
+              of: find.byType(CustomScrollView),
               matching: find.byType(InkWell),
             )
             .first,
@@ -219,24 +224,13 @@ void main() {
       const _Row('b', 'Alpha', 'codex', 2),
     ];
     await tester.pumpWidget(_Bench(key: key, counts: counts, rows: rows));
-    String first() => tester
-        .widget<Material>(
-          find
-              .byWidgetPredicate(
-                (widget) =>
-                    widget.key is ValueKey &&
-                    '${(widget.key! as ValueKey).value}'.startsWith('row-'),
-              )
-              .first,
-        )
-        .key
-        .toString();
-    expect(first(), contains('row-b'));
+    String first() => listedRows(tester).first;
+    expect(first(), 'b');
     key.currentState!.change(1, const _Row('b', 'Zulu', 'codex', 2));
     await tester.pump();
-    expect(first(), contains('row-a'), reason: 'b now sorts after a');
+    expect(first(), 'a', reason: 'b now sorts after a');
     key.currentState!.change(0, const _Row('c', 'Aardvark', 'acp', 3));
     await tester.pump();
-    expect(first(), contains('row-c'));
+    expect(first(), 'c');
   });
 }

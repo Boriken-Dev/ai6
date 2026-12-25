@@ -10,20 +10,8 @@ import 'package:outer_office/widgets/oo_data_table.dart';
 import 'access_test.dart' as access;
 import 'pools_test.dart' as pools;
 import 'timeline_test.dart' as timeline;
+import 'table_finders.dart';
 import 'work_views_test.dart' show demoBoard, openAt;
-
-/// The ids of the rows the table shows, top to bottom.
-List<String> _rows(WidgetTester tester) => [
-  for (final material in tester.widgetList<Material>(
-    find.byWidgetPredicate(
-      (widget) =>
-          widget is Material &&
-          widget.key is ValueKey &&
-          '${(widget.key! as ValueKey).value}'.startsWith('row-'),
-    ),
-  ))
-    '${(material.key! as ValueKey).value}'.substring('row-'.length),
-];
 
 http.Response _json(Object? body) => http.Response(
   jsonEncode(body),
@@ -98,19 +86,19 @@ void main() {
     ];
     await openAt(tester, board, '/missions', size: const Size(1800, 1200));
     expect(
-      _rows(tester),
+      listedRows(tester),
       unorderedEquals(['G/mission-007', 'L/mission-021']),
       reason: 'the reviewer turn is not a Mission of its own on the board',
     );
 
-    await tester.tap(find.byKey(const ValueKey('header-operation')));
+    await tester.tap(headerOf('Operation'));
     await tester.pumpAndSettle();
-    expect(_rows(tester), ['G/mission-007', 'L/mission-021']);
-    await tester.tap(find.byKey(const ValueKey('header-operation')));
+    expect(listedRows(tester), ['G/mission-007', 'L/mission-021']);
+    await tester.tap(headerOf('Operation'));
     await tester.pumpAndSettle();
-    expect(_rows(tester), ['L/mission-021', 'G/mission-007']);
+    expect(listedRows(tester), ['L/mission-021', 'G/mission-007']);
 
-    await tester.tap(find.byKey(const ValueKey('select-all')));
+    await tester.tap(selectAllBox());
     await tester.pumpAndSettle();
     expect(find.text('2 selected'), findsOneWidget);
     for (final label in ['Cancel', 'Retry', 'Resume']) {
@@ -158,7 +146,7 @@ void main() {
       '/missions?reviews=show',
       size: const Size(1800, 1200),
     );
-    expect(_rows(tester), contains('G/mission-review'));
+    expect(listedRows(tester), contains('G/mission-review'));
   });
 
   testWidgets('Runs: search narrows the table and goes to the link', (
@@ -170,14 +158,14 @@ void main() {
       '/runs',
       size: const Size(1800, 1200),
     );
-    expect(_rows(tester).length, 3);
+    expect(listedRows(tester).length, 3);
     await tester.enterText(
       find.byKey(const ValueKey('table-search')),
       'run-021',
     );
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    expect(_rows(tester), ['preview-run-021']);
+    expect(listedRows(tester), ['preview-run-021']);
     expect(
       reported.any((call) => '${call.arguments}'.contains('text=run-021')),
       isTrue,
@@ -208,7 +196,7 @@ void main() {
       return http.Response('[]', 200);
     }, actions: ['agent.read']);
     await openAt(tester, board, '/agents', size: const Size(1800, 1200));
-    expect(_rows(tester), ['007'], reason: 'once, not once per Operation');
+    expect(listedRows(tester), ['007'], reason: 'once, not once per Operation');
     expect(find.text('field'), findsOneWidget);
     expect(find.text('desk'), findsOneWidget);
     expect(find.text('G'), findsWidgets);
@@ -231,10 +219,10 @@ void main() {
       return http.Response('[]', 200);
     }, actions: ['pool.read']);
     await openAt(tester, board, '/pools', size: const Size(1800, 1200));
-    expect(_rows(tester), unorderedEquals(['team/alpha', 'team/beta']));
-    await tester.tap(find.byKey(const ValueKey('header-pool')));
+    expect(listedRows(tester), unorderedEquals(['team/alpha', 'team/beta']));
+    await tester.tap(headerOf('Pool and account'));
     await tester.pumpAndSettle();
-    expect(_rows(tester), ['team/beta', 'team/alpha']);
+    expect(listedRows(tester), ['team/beta', 'team/alpha']);
   });
 
   testWidgets('Timeline: events sort by time and narrow by search', (
@@ -244,17 +232,20 @@ void main() {
     final board = await timeline.signedIn(fake);
     addTearDown(board.dispose);
     await openAt(tester, board, '/timeline', size: const Size(1800, 1200));
-    expect(_rows(tester), ['event:e5', 'event:e4'], reason: 'newest first');
-    await tester.tap(find.byKey(const ValueKey('header-when')));
+    expect(listedRows(tester), [
+      'event:e5',
+      'event:e4',
+    ], reason: 'newest first');
+    await tester.tap(headerOf('When'));
     await tester.pumpAndSettle();
-    expect(_rows(tester), ['event:e4', 'event:e5']);
+    expect(listedRows(tester), ['event:e4', 'event:e5']);
     await tester.enterText(
       find.byKey(const ValueKey('table-search')),
       'resume',
     );
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    expect(_rows(tester), ['event:e5']);
+    expect(listedRows(tester), ['event:e5']);
   });
 
   testWidgets('Access: rules sort by priority and accounts list people seen', (
@@ -304,8 +295,8 @@ void main() {
       },
     );
     await openAt(tester, board, '/access?tab=rules');
-    expect(_rows(tester), ['0', '1']);
-    await tester.tap(find.byKey(const ValueKey('header-subject')));
+    expect(listedRows(tester), ['0', '1']);
+    await tester.tap(headerOf('Subject'));
     await tester.pumpAndSettle();
     expect(find.text('group:ops'), findsOneWidget);
     expect(find.text('1000'), findsOneWidget, reason: 'never seen: the id');
@@ -344,7 +335,7 @@ void main() {
       );
       await openAt(tester, board, '/access?tab=accounts');
       expect(
-        _rows(tester),
+        listedRows(tester),
         unorderedEquals(['account:svc', 'person:person:1000']),
       );
       expect(find.text('Ada Lovelace'), findsOneWidget);

@@ -208,6 +208,8 @@ class _RunsPageState extends State<RunsPage> {
         onRoute: onRoute,
         onOpen: onOpen,
         searchText: (run) => run.runId,
+        address: (run) =>
+            route.withField('run_id', run.runId).addressAt(board.apiOrigin),
         defaultSort: ('operation', true),
         cardsBelow: OoBreakpoints.phone,
         columns: [

@@ -312,6 +312,9 @@ class _ReportsPageState extends State<ReportsPage> {
       route: widget.route,
       onRoute: widget.onRoute,
       onOpen: _select,
+      address: (report) => widget.route
+          .withField('report_id', report.id)
+          .addressAt(widget.board.apiOrigin),
       noun: 'Reports',
       defaultSort: ('priority', true),
       beside: [principals.revision, OperationNames.known, listing],
