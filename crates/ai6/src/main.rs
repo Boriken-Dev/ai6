@@ -5525,4 +5525,40 @@ mod tests {
         // Other subjects keep their serials.
         assert!(revoke("station:a".to_owned(), 3).is_ok());
     }
+
+    /// What `ai6 config check` asks of the database. A check from a host far from it pays a round
+    /// trip for each statement, so the count must not grow with the number of families, records or
+    /// pools; the statements are counted on SQLite, which sends what PostgreSQL does but for the
+    /// catalog reads.
+    #[test]
+    fn a_config_check_asks_the_database_for_a_count_that_does_not_grow_with_the_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", dir.path().join("ai6.db").display());
+        let file = dir.path().join("ai6.cfg");
+        std::fs::write(
+            &file,
+            format!(
+                "[station]\nid = 'check-station'\nstate_dir = '{}'\n[provider]\nlocation = '{location}'\n",
+                dir.path().join("state").display()
+            ),
+        )
+        .unwrap();
+        // A Station has made the tables: a check reads and changes nothing.
+        ai6::SqlProvider::open(&location).unwrap();
+        ai6::SqlRegistry::open(&location).unwrap();
+        let bootstrap = super::BootstrapArg { config: Some(file) };
+        // The first check opens the database for this process.
+        let _ = super::config_check(None, &bootstrap);
+        let before = super::databases().statements_at(&location);
+        let _ = super::config_check(None, &bootstrap);
+        let asked = super::databases().statements_at(&location) - before;
+        eprintln!("a config check: {asked} statements");
+        assert!(asked <= CHECK_STATEMENTS, "{asked} statements");
+    }
+
+    /// What a check may ask once the database is open: 24 were measured on SQLite with the
+    /// configuration read as one statement and the nodes' documents as one; four more are room for
+    /// what PostgreSQL reads from its catalog. A check that asks more has gone back to one question
+    /// after another.
+    const CHECK_STATEMENTS: u64 = 28;
 }
