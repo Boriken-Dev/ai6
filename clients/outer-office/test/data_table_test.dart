@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/routes/oo_filters.dart' show OoFilterChoice;
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/widgets/oo_data_table.dart';
@@ -60,12 +61,14 @@ class _Harness extends StatefulWidget {
     this.bulk = const [],
     this.route = const OoRoute(OoPage.agents),
     this.onChange,
+    this.fieldChoices = const [],
   });
 
   final void Function(_Agent)? opened;
   final List<OoBulkAction<_Agent>> bulk;
   final OoRoute route;
   final ValueChanged<OoRoute>? onChange;
+  final List<OoFilterChoice> fieldChoices;
 
   @override
   State<_Harness> createState() => _HarnessState();
@@ -82,6 +85,7 @@ class _HarnessState extends State<_Harness> {
         rowId: (row) => row.name,
         columns: _columns,
         facets: _facets,
+        fieldChoices: widget.fieldChoices,
         route: route,
         onRoute: (next) {
           widget.onChange?.call(next);
@@ -124,6 +128,7 @@ Future<void> _show(WidgetTester tester, Widget table) async {
 }
 
 void main() {
+  _filterTests();
   testWidgets(
     'a header sorts ascending, then descending, then back to the default',
     (tester) async {
@@ -468,4 +473,38 @@ class _PresetHarnessState extends State<_PresetHarness> {
       ),
     ],
   );
+}
+
+void _filterTests() {
+  const names = [
+    (field: 'agent', values: ['007', '008']),
+  ];
+
+  testWidgets('a page\'s own fields are in the table\'s one Add filter', (
+    tester,
+  ) async {
+    final routes = <OoRoute>[];
+    await _show(tester, _Harness(onChange: routes.add, fieldChoices: names));
+    expect(find.text('Add filter'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('add-filter')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SubmenuButton, 'Handler'), findsOneWidget);
+    await tester.tap(find.widgetWithText(SubmenuButton, 'Agent'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, '008'));
+    await tester.pumpAndSettle();
+    expect(routes.last.toUri(), 'app:/agents?agent=008');
+  });
+
+  testWidgets('a field a saved link already holds is not offered again', (
+    tester,
+  ) async {
+    final route = const OoRoute(OoPage.agents).withField('agent', '007');
+    await _show(tester, _Harness(route: route, fieldChoices: names));
+    await tester.tap(find.byKey(const ValueKey('add-filter')));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SubmenuButton, 'Agent'), findsNothing);
+    expect(find.widgetWithText(SubmenuButton, 'Handler'), findsOneWidget);
+  });
 }

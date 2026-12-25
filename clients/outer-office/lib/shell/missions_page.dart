@@ -13,6 +13,7 @@ import 'missions_board.dart';
 import 'missions_search.dart';
 import 'missions_table.dart';
 import '../widgets/oo_data_table.dart' show OoTablePreferences;
+import '../widgets/oo_segments.dart';
 import 'oo_empty.dart';
 import 'oo_freshness.dart';
 import 'oo_shell.dart';
@@ -410,21 +411,16 @@ class _MissionsPageState extends State<MissionsPage> {
                 alignment: Alignment.centerLeft,
                 child: ValueListenableBuilder<bool>(
                   valueListenable: OoTablePreferences.missionsAsTable,
-                  builder: (context, asTable, _) => SegmentedButton<bool>(
+                  builder: (context, asTable, _) => OoSegments<bool>(
                     key: const ValueKey('missions-view'),
-                    showSelectedIcon: false,
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
-                    ),
+                    label: 'Show Missions as',
                     segments: const [
                       ButtonSegment(value: false, label: Text('Cards')),
                       ButtonSegment(value: true, label: Text('Table')),
                     ],
-                    selected: {asTable},
-                    onSelectionChanged: (chosen) => unawaited(
-                      OoTablePreferences.chooseMissionsView(
-                        table: chosen.first,
-                      ),
+                    selected: asTable,
+                    onChanged: (table) => unawaited(
+                      OoTablePreferences.chooseMissionsView(table: table),
                     ),
                   ),
                 ),

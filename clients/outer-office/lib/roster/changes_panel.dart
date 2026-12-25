@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_tools.dart';
+import '../widgets/oo_segments.dart';
 import 'record_text.dart';
 
 /// What a save would change in the record, key by key against the record as stored, or the
@@ -9,6 +10,7 @@ class ChangesPanel extends StatefulWidget {
   const ChangesPanel({
     required this.changes,
     required this.configuration,
+    this.leftOut = const [],
     super.key,
   });
 
@@ -16,6 +18,9 @@ class ChangesPanel extends StatefulWidget {
 
   /// The record as configuration text in a format; asked only while the raw view is open.
   final String Function(RecordTextFormat format) configuration;
+
+  /// What the configuration text leaves out (the secrets), named under it.
+  final List<String> leftOut;
 
   @override
   State<ChangesPanel> createState() => _ChangesPanelState();
@@ -38,22 +43,26 @@ class _ChangesPanelState extends State<ChangesPanel> {
         childrenPadding: const EdgeInsets.only(bottom: 8),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              TextButton(
-                key: const Key('record-changes-diff'),
-                onPressed: _raw ? () => setState(() => _raw = false) : null,
-                child: const Text('Changes'),
-              ),
-              TextButton(
-                key: const Key('record-changes-raw'),
-                onPressed: _raw ? null : () => setState(() => _raw = true),
-                child: const Text('As configuration'),
-              ),
-            ],
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OoSegments<bool>(
+              key: const Key('record-changes-view'),
+              label: 'Show the review as',
+              segments: const [
+                ButtonSegment(value: false, label: Text('Changes')),
+                ButtonSegment(value: true, label: Text('As configuration')),
+              ],
+              selected: _raw,
+              onChanged: (raw) => setState(() => _raw = raw),
+            ),
           ),
+          const SizedBox(height: 8),
           if (_raw)
-            RecordTextView(text: widget.configuration, style: mono)
+            RecordTextView(
+              text: widget.configuration,
+              style: mono,
+              leftOut: widget.leftOut,
+            )
           else if (count == 0)
             Text('Nothing differs from the stored record.', style: mono)
           else

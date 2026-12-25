@@ -208,16 +208,6 @@ class _SleepersPageState extends State<SleepersPage> {
                 onPressed: () => unawaited(_load()),
                 icon: const Icon(Icons.refresh),
               ),
-              OoAddFilter(
-                route: widget.route,
-                onRoute: widget.onRoute,
-                choices: [
-                  (
-                    field: 'sleeper',
-                    values: [for (final (_, sleeper) in _rows) sleeper.name],
-                  ),
-                ],
-              ),
             ],
           ),
         ),
@@ -260,6 +250,12 @@ class _SleepersPageState extends State<SleepersPage> {
                   rowId: (row) => '${row.$1}/${row.$2.name}',
                   noun: 'Sleepers',
                   route: widget.route,
+                  fieldChoices: [
+                    (
+                      field: 'sleeper',
+                      values: [for (final (_, sleeper) in _rows) sleeper.name],
+                    ),
+                  ],
                   onRoute: widget.onRoute,
                   defaultSort: ('sleeper', true),
                   searchText: (row) =>

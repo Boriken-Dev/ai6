@@ -230,6 +230,29 @@ class _OoTabsState extends State<OoTabs> with TickerProviderStateMixin {
 /// One field a page can narrow by, with the values its rows hold.
 typedef OoFilterChoice = ({String field, List<String> values});
 
+/// The fields of [choices] the page can still narrow by (the route holds no value for them, and the
+/// shown rows hold some), each as a menu entry listing its values; choosing one writes it to the
+/// route. Empty when there is nothing to offer. The one "Add filter" menu of a page is made of
+/// these, whether it is [OoAddFilter] or a table's own (`OoDataTable.fieldChoices`).
+List<Widget> addFilterEntries({
+  required OoRoute route,
+  required ValueChanged<OoRoute> onRoute,
+  required List<OoFilterChoice> choices,
+}) => [
+  for (final choice in choices)
+    if (route[choice.field] == null && choice.values.isNotEmpty)
+      SubmenuButton(
+        menuChildren: [
+          for (final value in ({...choice.values}.toList()..sort()))
+            MenuItemButton(
+              onPressed: () => onRoute(route.withField(choice.field, value)),
+              child: Text(value),
+            ),
+        ],
+        child: Text(_labels[choice.field] ?? choice.field),
+      ),
+];
+
 /// "Add filter": each field the page can narrow by and is not narrowed by yet, with the values
 /// the shown rows hold; choosing one writes it to the route, where [OoFilterBar] shows it as a
 /// chip. Nothing when there is nothing to offer.
@@ -247,11 +270,12 @@ class OoAddFilter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final offered = [
-      for (final choice in choices)
-        if (route[choice.field] == null && choice.values.isNotEmpty) choice,
-    ];
-    if (offered.isEmpty) return const SizedBox.shrink();
+    final entries = addFilterEntries(
+      route: route,
+      onRoute: onRoute,
+      choices: choices,
+    );
+    if (entries.isEmpty) return const SizedBox.shrink();
     return MenuAnchor(
       builder: (context, controller, _) => TextButton.icon(
         onPressed: () =>
@@ -259,20 +283,7 @@ class OoAddFilter extends StatelessWidget {
         icon: const Icon(Icons.filter_list),
         label: const Text('Add filter'),
       ),
-      menuChildren: [
-        for (final choice in offered)
-          SubmenuButton(
-            menuChildren: [
-              for (final value in ({...choice.values}.toList()..sort()))
-                MenuItemButton(
-                  onPressed: () =>
-                      onRoute(route.withField(choice.field, value)),
-                  child: Text(value),
-                ),
-            ],
-            child: Text(_labels[choice.field] ?? choice.field),
-          ),
-      ],
+      menuChildren: entries,
     );
   }
 }

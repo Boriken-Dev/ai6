@@ -474,24 +474,6 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                 onPressed: () => unawaited(_load()),
                 icon: const Icon(Icons.refresh),
               ),
-              OoAddFilter(
-                route: widget.route,
-                onRoute: widget.onRoute,
-                choices: [
-                  (
-                    field: 'pool',
-                    values: [
-                      for (final (_, account) in _accounts) account.pool,
-                    ],
-                  ),
-                  (
-                    field: 'mission_id',
-                    values: [
-                      for (final (_, account) in _accounts) ...account.active,
-                    ],
-                  ),
-                ],
-              ),
             ],
           ),
         ),
@@ -559,6 +541,22 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                           rowId: (row) => '${row.row.pool}/${row.row.account}',
                           noun: 'pool accounts',
                           route: widget.route,
+                          fieldChoices: [
+                            (
+                              field: 'pool',
+                              values: [
+                                for (final (_, account) in _accounts)
+                                  account.pool,
+                              ],
+                            ),
+                            (
+                              field: 'mission_id',
+                              values: [
+                                for (final (_, account) in _accounts)
+                                  ...account.active,
+                              ],
+                            ),
+                          ],
                           onRoute: widget.onRoute,
                           defaultSort: ('pool', true),
                           searchText: (row) =>

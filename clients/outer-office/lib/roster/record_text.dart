@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart' show FieldSchema;
 import '../settings/oo_config.dart' show ConfigFormat, writeConfig;
+import '../widgets/oo_segments.dart';
 
 /// A way to read a record as configuration text. `cfg` is what a `.cfg` file holds, which is TOML
 /// unless its first line names another format, as `ai6ctl get -o cfg` writes it.
@@ -66,6 +67,55 @@ Object? _shown(
   ],
   _ => value,
 };
+
+/// The secrets `value` holds that [_shown] leaves out, each as the keys down to it, `a.b`.
+void _secretsIn(
+  Object? value,
+  List<String> steps,
+  bool Function(List<String> steps) secret,
+  List<String> found,
+) {
+  switch (value) {
+    case Map():
+      for (final MapEntry(:key, value: held) in value.entries) {
+        if (held == null) continue;
+        final here = [...steps, key as String];
+        if (secret(here)) {
+          found.add(here.join('.'));
+        } else {
+          _secretsIn(held, here, secret, found);
+        }
+      }
+    case List():
+      for (final (at, item) in value.indexed) {
+        final here = [...steps, '$at'];
+        if (secret(here)) {
+          found.add(here.join('.'));
+        } else {
+          _secretsIn(item, here, secret, found);
+        }
+      }
+    default:
+  }
+}
+
+/// What [recordDocument] leaves out of `definition` because it is a secret, named by its keys
+/// (`session`, `account.password`): a key with no value is not named, a document leaves those out
+/// as a matter of course.
+List<String> recordLeftOut({
+  required Map<String, Object?> definition,
+  required FieldSchema schema,
+  bool Function(List<String> steps)? secret,
+}) {
+  final found = <String>[];
+  _secretsIn(
+    definition,
+    const [],
+    (steps) => _marked(schema, steps) || (secret?.call(steps) ?? false),
+    found,
+  );
+  return found;
+}
 
 /// Whether the keys `steps` lead to a field `schema` marks as a secret.
 bool _marked(FieldSchema schema, List<String> steps) {
@@ -140,6 +190,7 @@ class RecordTextView extends StatefulWidget {
   const RecordTextView({
     required this.text,
     this.style,
+    this.leftOut = const [],
     this.initial = RecordTextFormat.cfg,
     super.key,
   });
@@ -147,6 +198,9 @@ class RecordTextView extends StatefulWidget {
   /// The record in a format; asked again whenever the person picks another.
   final String Function(RecordTextFormat format) text;
   final TextStyle? style;
+
+  /// What the text leaves out, said under it and not part of what is copied.
+  final List<String> leftOut;
   final RecordTextFormat initial;
 
   @override
@@ -163,9 +217,10 @@ class _RecordTextViewState extends State<RecordTextView> {
       mainAxisSize: MainAxisSize.min,
       spacing: 8,
       children: [
-        SegmentedButton<RecordTextFormat>(
+        OoSegments<RecordTextFormat>(
           key: const Key('record-text-formats'),
-          showSelectedIcon: false,
+          label: 'Format',
+          compact: false,
           segments: [
             for (final format in RecordTextFormat.values)
               ButtonSegment(
@@ -176,15 +231,20 @@ class _RecordTextViewState extends State<RecordTextView> {
                     : null,
               ),
           ],
-          selected: {_format},
-          onSelectionChanged: (chosen) =>
-              setState(() => _format = chosen.single),
+          selected: _format,
+          onChanged: (chosen) => setState(() => _format = chosen),
         ),
         SelectableText(
           widget.text(_format),
           key: const Key('record-text'),
           style: widget.style,
         ),
+        if (widget.leftOut.isNotEmpty)
+          Text(
+            'Left out: ${widget.leftOut.map((name) => '$name (hidden)').join(', ')}',
+            key: const Key('record-left-out'),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
       ],
     );
   }

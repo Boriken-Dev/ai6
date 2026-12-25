@@ -117,6 +117,7 @@ import 'theme/oo_art.dart';
 import 'theme/oo_icon.dart';
 import 'theme/oo_theme.dart';
 import 'timeline/timeline_page.dart';
+import 'widgets/oo_inline.dart';
 import 'widgets/oo_principals.dart';
 
 const _apiOverride = String.fromEnvironment('OO_API');
@@ -9555,7 +9556,7 @@ class _MissionProposalsPageState extends State<MissionProposalsPage> {
                                     final findings => [
                                       const Text('Vetting found:'),
                                       for (final finding in findings)
-                                        Text('• ${finding.line}'),
+                                        OoInline('• ${finding.line}'),
                                     ],
                                   },
                                   const SizedBox(height: 12),

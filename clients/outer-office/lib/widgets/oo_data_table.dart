@@ -3,10 +3,12 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../routes/oo_filters.dart' show routeFieldLabel;
+import '../routes/oo_filters.dart'
+    show OoFilterChoice, addFilterEntries, routeFieldLabel;
 import '../routes/oo_route.dart';
 import '../shell/oo_shell.dart' show OoBreakpoints;
 import '../theme/oo_tokens.dart';
+import 'oo_segments.dart';
 
 /// How tall a table's rows are.
 enum OoDensity {
@@ -288,6 +290,7 @@ class OoDataTable<T> extends StatefulWidget {
     required this.onRoute,
     required this.searchText,
     this.facets = const [],
+    this.fieldChoices = const [],
     this.presets = const [],
     this.bulkActions = const [],
     this.defaultSort,
@@ -320,6 +323,10 @@ class OoDataTable<T> extends StatefulWidget {
   /// What quick search looks in: the words of the row's own text.
   final String Function(T row) searchText;
   final List<OoFacet<T>> facets;
+
+  /// Fields of the route the page narrows by itself, one value each (the page applies them to
+  /// [rows]); offered in the same "Add filter" menu as the [facets], so a page has one.
+  final List<OoFilterChoice> fieldChoices;
   final List<OoPreset> presets;
   final List<OoBulkAction<T>> bulkActions;
 
@@ -558,6 +565,11 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       for (final facet in widget.facets)
         if (route.listOf(facet.id).isEmpty) facet,
     ];
+    final fields = addFilterEntries(
+      route: route,
+      onRoute: _route,
+      choices: widget.fieldChoices,
+    );
     final density = OoTablePreferences.density.value;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
@@ -593,7 +605,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
             ),
           ),
           for (final facet in active) _facetChip(facet, selected: true),
-          if (idle.isNotEmpty)
+          if (idle.isNotEmpty || fields.isNotEmpty)
             MenuAnchor(
               builder: (context, controller, _) => TextButton.icon(
                 key: const ValueKey('add-filter'),
@@ -608,6 +620,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                     menuChildren: _checklist(facet),
                     child: Text(facet.label),
                   ),
+                ...fields,
               ],
             ),
           if (route.filtered && !widget.narrowed)
@@ -623,13 +636,9 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
             key: const ValueKey('table-count'),
             style: Theme.of(context).textTheme.labelMedium,
           ),
-          SegmentedButton<OoDensity>(
+          OoSegments<OoDensity>(
             key: const ValueKey('density'),
-            showSelectedIcon: false,
-            style: const ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
+            label: 'Row density',
             segments: const [
               ButtonSegment(value: OoDensity.compact, label: Text('Compact')),
               ButtonSegment(
@@ -637,9 +646,8 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                 label: Text('Comfortable'),
               ),
             ],
-            selected: {density},
-            onSelectionChanged: (chosen) =>
-                unawaited(OoTablePreferences.choose(chosen.first)),
+            selected: density,
+            onChanged: (chosen) => unawaited(OoTablePreferences.choose(chosen)),
           ),
           IconButton(
             key: const ValueKey('view-mode'),

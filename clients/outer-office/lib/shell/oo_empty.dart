@@ -9,6 +9,7 @@ import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import 'oo_freshness.dart';
 import 'oo_link.dart';
+import '../widgets/oo_inline.dart';
 
 /// Why [source] has nothing to show when that is not because it is empty: the person may not
 /// read it, or the read failed. Null while it can be taken at its word.
@@ -96,7 +97,7 @@ class OoEmptyState extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            Text(
+            OoInline(
               body,
               textAlign: TextAlign.center,
               style: text.bodyMedium?.copyWith(color: tokens.muted),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/oo_tokens.dart';
 import '../wire/station.g.dart';
+import '../widgets/oo_inline.dart';
 
 /// What a rule of the policy in force expects of a value.
 class SettingRule {
@@ -249,7 +250,7 @@ class SettingsFindings extends StatelessWidget {
           Text('Outside policy $policy', style: theme.textTheme.titleSmall),
           for (final finding in findings) SettingFindingRow(finding),
         ],
-        for (final notice in notices) Text(notice.line),
+        for (final notice in notices) OoInline(notice.line),
       ],
     );
   }

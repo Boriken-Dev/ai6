@@ -780,6 +780,11 @@ class _RecordEditorState extends State<_RecordEditor> {
                         builder: (context, _) => ChangesPanel(
                           changes: _changes(),
                           configuration: _configurationText,
+                          leftOut: recordLeftOut(
+                            definition: _pending() ?? const {},
+                            schema: model.schema,
+                            secret: _isSecret,
+                          ),
                         ),
                       ),
                     ],
@@ -1007,7 +1012,16 @@ Future<void> showRecordConfiguration(
       title: const Text('As configuration'),
       content: SizedBox(
         width: 560,
-        child: SingleChildScrollView(child: RecordTextView(text: text)),
+        child: SingleChildScrollView(
+          child: RecordTextView(
+            text: text,
+            leftOut: recordLeftOut(
+              definition: definition,
+              schema: schema,
+              secret: secret,
+            ),
+          ),
+        ),
       ),
       actions: [
         TextButton(

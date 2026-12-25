@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/roster/record_text.dart';
 import 'package:outer_office/settings/oo_config.dart';
@@ -27,6 +28,7 @@ RecordFormSpec _spec(String kind) =>
     RecordFormSpec.fromJson(_forms[kind] as Map<String, dynamic>);
 
 void main() {
+  _leftOutTests();
   test(
     'every kind of record has the table its configuration files file it under',
     () {
@@ -110,5 +112,58 @@ void main() {
       format: RecordTextFormat.yaml,
     );
     expect(text, startsWith('This record has no YAML form'));
+  });
+}
+
+void _leftOutTests() {
+  final schema = FieldSchema({
+    'type': 'object',
+    'properties': {
+      'session': {'type': 'string', 'writeOnly': true, 'x-sensitive': true},
+      'server': {'type': 'string'},
+    },
+  });
+
+  test('what the document leaves out for being a secret is named', () {
+    final left = recordLeftOut(
+      definition: {
+        'session': 'abc',
+        'server': 'https://vault.example',
+        'empty': null,
+        'nested': {'token': 'x', 'plain': 1},
+      },
+      schema: schema,
+      secret: (steps) => steps.last == 'token' || steps.last == 'session',
+    );
+    expect(left, ['session', 'nested.token']);
+  });
+
+  testWidgets('the text says under it what was left out, apart from the copy', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: RecordTextView(
+            text: (format) => 'server = "a"',
+            leftOut: const ['session'],
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Left out: session (hidden)'), findsOneWidget);
+    final copied = tester.widget<SelectableText>(
+      find.byKey(const Key('record-text')),
+    );
+    expect(copied.data, 'server = "a"');
+  });
+
+  testWidgets('nothing is said when nothing was left out', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: RecordTextView(text: (format) => 'a = 1')),
+      ),
+    );
+    expect(find.byKey(const Key('record-left-out')), findsNothing);
   });
 }

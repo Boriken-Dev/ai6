@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:ui' show Size;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:outer_office/main.dart';
@@ -186,6 +187,18 @@ void main() {
       findsWidgets,
       reason: "the row's last window opens its Mission",
     );
+  });
+
+  testWidgets('the page has one Add filter, the table\'s, with the Sleeper field', (
+    tester,
+  ) async {
+    final board = await signedIn(<Uri>[]);
+    addTearDown(board.dispose);
+    await open(tester, board);
+    expect(find.text('Add filter'), findsOneWidget);
+    await tester.tap(find.text('Add filter'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(SubmenuButton, 'sleeper'), findsOneWidget);
   });
 
   testWidgets('Authorize, Revoke, Disable and Run now need mission.control', (

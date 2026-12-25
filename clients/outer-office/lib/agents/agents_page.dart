@@ -556,25 +556,6 @@ class _AgentsPageState extends State<AgentsPage>
                 onPressed: () => unawaited(_load()),
                 icon: const Icon(Icons.refresh),
               ),
-              OoAddFilter(
-                route: widget.route,
-                onRoute: widget.onRoute,
-                choices: [
-                  (
-                    field: 'agent',
-                    values: [for (final (_, agent) in _agents) agent.agent],
-                  ),
-                  (
-                    field: 'mission_id',
-                    values: [
-                      for (final run in widget.board.runs)
-                        if (run.agent case final agent?
-                            when shownAgents.contains((run.operationId, agent)))
-                          run.missionId,
-                    ],
-                  ),
-                ],
-              ),
               if (canChangeRecords)
                 FilledButton.icon(
                   onPressed: () => unawaited(editRecord()),
@@ -644,6 +625,26 @@ class _AgentsPageState extends State<AgentsPage>
                         rowId: (row) => row.row.agent,
                         noun: 'agents',
                         route: widget.route,
+                        fieldChoices: [
+                          (
+                            field: 'agent',
+                            values: [
+                              for (final (_, agent) in _agents) agent.agent,
+                            ],
+                          ),
+                          (
+                            field: 'mission_id',
+                            values: [
+                              for (final run in widget.board.runs)
+                                if (run.agent case final agent?
+                                    when shownAgents.contains((
+                                      run.operationId,
+                                      agent,
+                                    )))
+                                  run.missionId,
+                            ],
+                          ),
+                        ],
                         onRoute: widget.onRoute,
                         defaultSort: ('agent', true),
                         searchText: (row) => [

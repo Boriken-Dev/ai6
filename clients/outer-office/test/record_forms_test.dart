@@ -2129,9 +2129,18 @@ void main() {
       await tester.tap(find.text('Review changes (1)'));
       await tester.pumpAndSettle();
       expect(find.text('+ description = "x"'), findsOneWidget);
-      await tester.ensureVisible(find.byKey(const Key('record-changes-raw')));
-      await tester.tap(find.byKey(const Key('record-changes-raw')));
+      // Which of the two is shown is the chosen segment, not a disabled button.
+      final view = find.byKey(const Key('record-changes-view'));
+      SegmentedButton<bool> segments() => tester.widget<SegmentedButton<bool>>(
+        find.descendant(of: view, matching: find.byType(SegmentedButton<bool>)),
+      );
+      expect(segments().selected, {false});
+      await tester.ensureVisible(view);
+      await tester.tap(
+        find.descendant(of: view, matching: find.text('As configuration')),
+      );
       await tester.pumpAndSettle();
+      expect(segments().selected, {true});
       // The review reads as configuration in any of the formats.
       String shown() => tester
           .widget<SelectableText>(find.byKey(const Key('record-text')))
