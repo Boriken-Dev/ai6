@@ -18,6 +18,7 @@ backend_tests!(
     every_change_a_person_sees_makes_a_new_revision,
     a_decided_request_names_who_decided_it_to_a_late_signer,
     a_rearmed_request_keeps_its_revision,
+    a_rearmed_request_is_what_the_person_read_but_for_its_deadline,
     two_people_signing_at_once_have_one_winner,
     an_agent_revising_while_a_person_signs_is_never_signed_over,
 );
@@ -324,6 +325,56 @@ fn a_rearmed_request_keeps_its_revision(store: &dyn Store) {
         )
         .unwrap();
     assert_eq!(signed.request.revision, 2);
+}
+
+fn a_rearmed_request_is_what_the_person_read_but_for_its_deadline(store: &dyn Store) {
+    let registry = store.handle();
+    let option = |id: &str, target: &str| ApprovalOption::new(id, id, "", target);
+    let asked = request("revs-5b", "push", "origin:refs/heads/main")
+        .options(vec![
+            option("a", "origin:refs/heads/main"),
+            option("b", "origin:refs/heads/next"),
+        ])
+        .recommending(Some("b".to_owned()), OnExpiry::ReAsk);
+    registry.request_approval(&asked).unwrap();
+    send_back(&*registry, &asked.id, 1, NOW + 1.0).unwrap();
+    let revised = revise(
+        &*registry,
+        &asked.id,
+        next("origin:refs/heads/main", NOW + 2.0)
+            .options(vec![option("a", "origin:refs/heads/main")])
+            .recommending(Some("a".to_owned()), OnExpiry::Park),
+        NOW + 2.0,
+    );
+    let later = revised.expires_at + 10.0;
+    let Some(ApprovalStatus::Decided(expired)) = registry.approval("G", &asked.id, later).unwrap()
+    else {
+        panic!("the request expired");
+    };
+    let reopened = registry
+        .rearm_approval(
+            "G",
+            &asked.id,
+            &Rearming::new("person-m", later, None),
+            later + 3600.0,
+        )
+        .unwrap();
+    // Every field a person sees stays: the options, the recommendation, what happens on expiry,
+    // the form, the target, the thread and the revision. Only the deadline and the mark of the
+    // re-arming differ.
+    let shown = |request: &ApprovalRequest| {
+        let mut shown = serde_json::to_value(request).unwrap();
+        let fields = shown.as_object_mut().unwrap();
+        for moved in ["expires_at", "rearmed", "re_asks"] {
+            fields.remove(moved);
+        }
+        shown
+    };
+    assert_eq!(shown(&reopened), shown(&expired.request));
+    assert_eq!(reopened.revision, 2);
+    assert_eq!(reopened.options.len(), 1);
+    assert_eq!(reopened.on_expiry, OnExpiry::Park);
+    assert!(reopened.expires_at > expired.request.expires_at);
 }
 
 fn two_people_signing_at_once_have_one_winner(store: &dyn Store) {

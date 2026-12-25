@@ -3003,7 +3003,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-m", 1, now(&state), now(&state) + 600.0),
+                &Ruling::approve("operator-m", 2, now(&state), now(&state) + 600.0),
             )
             .unwrap();
         let first_step = ActionScope::try_new("push", "origin:refs/heads/main").unwrap();
