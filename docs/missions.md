@@ -1743,11 +1743,15 @@ A comment that is exactly `/approve`, or `/reject` followed by a reason, decides
 Mission's Agent is waiting for, at the revision that was asked when the comment was made: AI6 posts
 no comment that names one, so the comment's own time does. A request its Agent revised or sent back
 since refuses the comment (`decision_refused`, "revision N waits now"), and a comment made before the
-request was asked, or with no time, decides nothing. It is made as `tracker:INSTANCE:ACCOUNT` and shown on the request as
+request was asked, or with no time, decides nothing. The tracker's clock may run ahead of the
+Station's, so a comment made less than `clock_skew_secs` after the revision was asked (30 when
+unset) may have been written before it: it decides nothing (`comment again`). A comment edited
+after it was made keeps the time it was made, so an edit into a command after the Agent asked again
+is refused, and one the Station already saw as another comment is not read again as a command. It is made as `tracker:INSTANCE:ACCOUNT` and shown on the request as
 its signer. Before anything is decided an audit record is written (`green_ink.approved` or
 `green_ink.rejected`, whose target names the request and the comment's ID), and if it cannot be
 written nothing is decided. The approval covers its step for `approval_secs` (`decisions = {
-approvers = [...], approval_secs = 600 }`), by default as long as an approval given in the app.
+approvers = [...], approval_secs = 600, clock_skew_secs = 30 }`), by default as long as an approval given in the app.
 
 - A command from an account that is not listed decides nothing. It is audited as `green_ink.refused`
   with its author and comment, and shows on the Mission's timeline as `decision_refused`.

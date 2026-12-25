@@ -4855,7 +4855,7 @@ Run, with the real brief; a `done` answer instead lets the Mission finish as any
 its final message, so a review and a person verifying see it), and `terminal_outcome` files
 `AlreadyImplemented { by: agent }`. `Mission::{reopen, execute, redispatch}` forget `deciding`.
 
-`decisions = { approvers = [ACCOUNT_ID...], approval_secs? }` (off with no approvers) lets
+`decisions = { approvers = [ACCOUNT_ID...], approval_secs?, clock_skew_secs? }` (off with no approvers) lets
 `station::tracker_decisions` read a comment on a Mission's linked item that is exactly `/approve`, or
 `/reject REASON`, as a decision on the green ink its Agent waits for. `issues::poll_replies` stores the
 comment as an ignored reply (never given to the Agent), then settles it: an author not in `approvers`
