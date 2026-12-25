@@ -5,6 +5,7 @@ import 'package:outer_office/shell/oo_freshness.dart' show ooClock;
 import 'package:outer_office/shell/runs_page.dart';
 import 'package:outer_office/shell/sign_in_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:outer_office/main.dart' show MissionBoardBoardSignIn;
 
 import 'session_renewal_test.dart' show FakeGateway, close, settle, signedIn;
 import 'shell_navigation.dart';
