@@ -152,7 +152,12 @@ void main() {
         findsOneWidget,
       );
       expect(
-        tester.widget<SelectableText>(command).data,
+        [
+          for (final word in tester.widgetList<Text>(
+            find.descendant(of: command, matching: find.byType(Text)),
+          ))
+            word.data,
+        ].join(),
         'ai6 pools add-login team beta --handler claude',
       );
       expect(find.textContaining('`', findRichText: true), findsNothing);
