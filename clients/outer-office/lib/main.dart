@@ -69,6 +69,7 @@ import 'charges/charges_page.dart';
 import 'reports/reports_model.dart';
 import 'reports/reports_page.dart';
 import 'roster/found_libraries.dart';
+import 'roster/demo_records.dart' show demoProviders;
 import 'roster/record_editor.dart';
 import 'forms/form_host.dart';
 import 'roster/reported_providers.dart';
@@ -3456,7 +3457,7 @@ class MissionBoard extends ChangeNotifier
 
   /// Whether the person may edit it.
   bool get canManageRoster =>
-      !demo && (userSession?.roster.contains('roster.manage') ?? false);
+      demo || (userSession?.roster.contains('roster.manage') ?? false);
 
   /// Whether the person may list the records of the roster route kind [kind]: a configuration
   /// family (`charges`) by `config.read` on it, any other kind by `roster.read`.
@@ -3466,7 +3467,7 @@ class MissionBoard extends ChangeNotifier
 
   /// Whether the person may edit the records of [kind].
   bool canManageRecords(String kind) => rosterConfigKinds.contains(kind)
-      ? !demo && (userSession?.config[kind]?.contains('config.manage') ?? false)
+      ? demo || (userSession?.config[kind]?.contains('config.manage') ?? false)
       : canManageRoster;
 
   /// Whether the person may approve a provider library a Station found: the `plugin.manage`
@@ -3743,7 +3744,7 @@ class MissionBoard extends ChangeNotifier
   /// configuration. A person who may read no host's providers gets an empty report, and a form
   /// then lets provider choices be typed.
   Future<ProvidersReport> loadProviders() async {
-    if (demo) return const ProvidersReport();
+    if (demo) return demoProviders();
     try {
       final response = await _userRequest('GET', '/v1/user/providers');
       if (response.statusCode != 200) return const ProvidersReport();
@@ -3930,7 +3931,7 @@ class MissionBoard extends ChangeNotifier
   /// The pool accounts an Operation may draw from.
   Future<List<PoolAccountSummary>> loadPools(String operationId) async {
     if (demo) {
-      return const [
+      return [
         PoolAccountSummary(
           pool: 'claude-team',
           account: 'alpha',
@@ -3964,7 +3965,7 @@ class MissionBoard extends ChangeNotifier
               status: 'rejected',
             ),
           ],
-          limitedUntil: 1_798_003_600,
+          limitedUntil: _demoNow() + 10800,
           tokensToday: 951_020,
           login: PoolLogin(
             needsPerson: 'the login was refused as expired',
@@ -3999,7 +4000,7 @@ class MissionBoard extends ChangeNotifier
   /// on her own configuration); a refusal is a [ReadForbidden].
   Future<List<PoolAccountSummary>> loadAssistantPools() async {
     if (demo) {
-      return const [
+      return [
         PoolAccountSummary(
           pool: 'grok-free',
           account: 'free',
@@ -4007,7 +4008,7 @@ class MissionBoard extends ChangeNotifier
           kind: 'harness-login',
           active: [],
           windows: [QuotaWindowSummary(name: 'tokens', usedPermille: 910)],
-          limitedUntil: 1_798_003_600,
+          limitedUntil: _demoNow() + 10800,
           tokensToday: 540_000,
         ),
       ];

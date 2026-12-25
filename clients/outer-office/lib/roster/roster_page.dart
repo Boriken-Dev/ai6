@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../forms/form_host.dart';
 import '../shell/oo_notices.dart';
 import 'config_status.dart';
+import 'demo_records.dart';
 import 'record_summary.dart';
 import '../main.dart';
 import '../settings/settings_status.dart';
@@ -89,74 +90,12 @@ class RosterRecords {
     ],
   );
 
-  /// Sample records for the preview build.
+  /// Sample records for the preview build, which refuses every change ([demoRecords]).
   factory RosterRecords.demo(String kind) => RosterRecords(
     kind: kind,
     revision: '12',
-    writable: false,
-    records: switch (kind) {
-      'agents' => const [
-        RosterRecord(
-          key: '007',
-          definition: {
-            'handler': 'claude',
-            'model': 'opus',
-            'roles': ['case-officer'],
-            'priority': 5,
-          },
-        ),
-        RosterRecord(
-          key: 'moneypenny',
-          definition: {
-            'clearance': 'field',
-            'balance': 'priority',
-            'route': [
-              {'handler': 'acp', 'model': 'grok-4.7', 'pool': 'grok-free'},
-              {'handler': 'claude', 'model': 'gemini-free', 'effort': 'low'},
-            ],
-          },
-        ),
-      ],
-      'operations' => const [
-        RosterRecord(
-          key: 'operation-alpha',
-          definition: {
-            'roster': ['007'],
-          },
-        ),
-      ],
-      'loadouts' => const [
-        RosterRecord(
-          key: 'review-tools',
-          definition: {
-            'sandbox': 'tight',
-            'mcp': ['docs', 'filesystem'],
-            'overlays': ['engineering'],
-            'secrets': ['litellm', 'registry-token'],
-            'env': {'LANG': 'en'},
-          },
-        ),
-      ],
-      'mcps' => const [
-        RosterRecord(
-          key: 'filesystem',
-          definition: {
-            'command': ['mcp-server-filesystem', r'$WORKTREE'],
-            'deny': ['delete_file'],
-          },
-        ),
-      ],
-      'overlays' => const [
-        RosterRecord(
-          key: 'engineering',
-          definition: {
-            'source': 'git+https://example.invalid/engineering@main',
-            'pin': 'sha256:0123abcd',
-          },
-        ),
-      ],
-      _ => const [],
-    },
+    writable: true,
+    records: demoRecords(kind),
   );
 }
 

@@ -2225,7 +2225,7 @@ void main() {
   });
 
   testWidgets(
-    'the preview summarizes its sample records and offers no change',
+    'the preview summarizes its sample records, opens them for a change and saves none',
     (tester) async {
       final board = MissionBoard(
         apiOrigin: Uri.parse('https://oo.example'),
@@ -2237,8 +2237,13 @@ void main() {
       await _open(tester, board, OoRecordHome.agent);
       await tester.pumpAndSettle();
       expect(find.textContaining('Handler: claude'), findsOneWidget);
-      expect(find.text('Add'), findsNothing);
-      expect(find.byTooltip('Edit 007'), findsNothing);
+      expect(find.text('Add'), findsOneWidget);
+      expect(find.byTooltip('Edit 007'), findsOneWidget);
+      expect(
+        () => board.saveRosterRecord('agents', '007', {'handler': 'codex'}),
+        throwsStateError,
+        reason: 'the preview keeps nothing',
+      );
     },
   );
 
