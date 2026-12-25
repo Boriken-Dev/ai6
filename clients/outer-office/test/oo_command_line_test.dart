@@ -90,9 +90,12 @@ void main() {
           .state<SelectableRegionState>(find.byType(SelectableRegion))
           .selectAll();
       await tester.pump();
-      tester
-          .state<SelectableRegionState>(find.byType(SelectableRegion))
-          .copySelection(SelectionChangedCause.toolbar);
+      final region = tester.state<SelectableRegionState>(
+        find.byType(SelectableRegion),
+      );
+      // What a person's Ctrl+C does; the deprecation is of the toolbar's own way in.
+      // ignore: deprecated_member_use
+      region.copySelection(SelectionChangedCause.toolbar);
       await tester.pump();
       expect(copied, command);
     },
