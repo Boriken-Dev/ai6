@@ -208,3 +208,19 @@ in?" (`lib/shell/stay_signed_in.dart`), counting down to the answer's `idle_ends
 end when null), and signs out when the countdown ends, keeping the route. Every time comes from
 the gateway's `expires_in` and `idle_ends_at` on `ooClock`, never the device clock. A non-null
 `ends_at` keeps the old "Your sign-in ends at" strip.
+
+Copying, counts and a refused window (caney `624a63d`):
+- A copy goes through `copyToClipboard` (`lib/widgets/oo_copy.dart`), never `Clipboard.setData`: it asks caney's `copyText`
+  whether the text is on the clipboard. `done` and `what` are the words of the notice and never hold the text, except for a value
+  that is no secret (`textInNotice`). A value the person is to copy is drawn by `OoShownValue` with an `OoCopyTarget` that the
+  button is given too: on a refusal the value becomes a selected, focused, read-only field and `OoNotCopied` says so under it.
+  `OoShownOnceDialog` is the dialog of a secret shown once (a key, a new password). A test in `test/not_copied_test.dart` refuses
+  the clipboard and looks at what is drawn and that the secret is in no notice or its semantics.
+- `OoShell.counts` gives a section's entry its `badge` (`attentionCount` in `lib/shell/attention_counts.dart`): the open items of the
+  attention summary that route to the page. Caney sums the badges of the sections under More. A page that waits on something
+  else gets its count the same way, by a `ValueListenable<int>`.
+- A refused window of Moneypenny's (`ChatWindowRefused`) keeps her in her layout and says `ShellWords.windowRefused(why)` and, for a
+  blocked browser window, `tryAgain`, which asks again from the click. The reason of a page that cannot open windows
+  (`chatWindowUnavailable`) is added only where caney's words do not give it.
+- `OoBreakpoints.frame` leaves `ShellBreakpoints.short` at 480: a window lower than that and as wide as the labelled rail has the icon
+  rail; a phone on its side, 844 by 390, is below `compact` and has the drawer with the page under the top bar.
