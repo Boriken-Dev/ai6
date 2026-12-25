@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/oo_tokens.dart';
+
 /// One choice out of a few that all stay in view: the segmented control, the chosen segment drawn
 /// as chosen and the others as choices. It is reached by the keyboard (Tab to it, arrows between
 /// segments, Space to choose) and named for a screen reader by [label], which says what is being
@@ -25,20 +27,34 @@ class OoSegments<T> extends StatelessWidget {
   final bool compact;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    container: true,
-    label: label,
-    child: SegmentedButton<T>(
-      showSelectedIcon: false,
-      style: compact
-          ? const ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            )
-          : null,
-      segments: segments,
-      selected: {selected},
-      onSelectionChanged: (chosen) => onChanged(chosen.first),
-    ),
-  );
+  Widget build(BuildContext context) {
+    final tokens = OoTokens.of(context);
+    return Semantics(
+      container: true,
+      label: label,
+      child: SegmentedButton<T>(
+        showSelectedIcon: false,
+        style: ButtonStyle(
+          visualDensity: compact ? VisualDensity.compact : null,
+          tapTargetSize: compact ? MaterialTapTargetSize.shrinkWrap : null,
+          // The chosen segment is the accent's tint with bold text, not only a paler fill.
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? tokens.accent.withValues(alpha: 0.28)
+                : null,
+          ),
+          textStyle: WidgetStateProperty.resolveWith(
+            (states) => TextStyle(
+              fontWeight: states.contains(WidgetState.selected)
+                  ? FontWeight.w700
+                  : FontWeight.w400,
+            ),
+          ),
+        ),
+        segments: segments,
+        selected: {selected},
+        onSelectionChanged: (chosen) => onChanged(chosen.first),
+      ),
+    );
+  }
 }

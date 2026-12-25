@@ -834,6 +834,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                         Flexible(
                           child: Text(
                             column.label,
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.labelLarge,
                           ),
