@@ -128,7 +128,7 @@ async fn a_refused_finding_stops_the_start_naming_policy_layer_and_rule() {
     let message = error.to_string();
     assert!(
         message.contains("strict-test")
-            && message.contains("(record)")
+            && message.contains("in the record layer")
             && message.contains("peers.pin"),
         "start refusal must name policy, layer, and rule: {message}"
     );
@@ -213,7 +213,7 @@ fn a_refused_revision_keeps_the_previous_one() {
     let refused = &status.refused[0];
     assert!(
         refused.contains("strict-test")
-            && refused.contains("(record)")
+            && refused.contains("in the record layer")
             && refused.contains("peers.pin"),
         "revision refusal must name policy, layer, and rule: {refused}"
     );
@@ -262,7 +262,7 @@ fn a_charge_kept_by_a_non_00_agent_is_refused_by_default() {
             && refused.contains("chief")
             && refused.contains("field")
             && refused.contains("default")
-            && refused.contains("(install)")
+            && refused.contains("in the install layer")
             && refused.contains("charge.keeper_clearance"),
         "expected default charge refusal naming policy, layer, and rule: {refused}"
     );

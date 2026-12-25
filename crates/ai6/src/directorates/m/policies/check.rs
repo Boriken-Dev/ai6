@@ -164,11 +164,7 @@ impl PolicyCheck {
                 refused += 1;
                 lines.push(format!("refuse {}", finding.refusal_line()));
             } else {
-                lines.push(format!(
-                    "report {} (layer {})",
-                    finding.line(),
-                    finding.layer
-                ));
+                lines.push(format!("report {}", finding.line()));
             }
         }
         let reported = self.findings.len() - refused;

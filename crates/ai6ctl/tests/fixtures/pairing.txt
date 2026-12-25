@@ -37,7 +37,7 @@ stderr: ""
 $ stations pair pending
 sent: GET /v1/user/stations/pairing 
 ok: true
-stdout: "Station hq (sha256:bb) pairs by: invitation on, device flow off, PIN on, listening on 0.0.0.0:7000.\nA PIN is currently active (expires at 50).\nPIN slot 1: Station sha256:cc from 203.0.113.9:4001\n  finding\treport\toutside policy \"default\": station peers.pin is Bool(true); \"default\" expects equal false\n"
+stdout: "Station hq (sha256:bb) pairs by: invitation on, device flow off, PIN on, listening on 0.0.0.0:7000.\nA PIN is currently active (expires at 50).\nPIN slot 1: Station sha256:cc from 203.0.113.9:4001\n  finding\treport\toutside policy \"default\": station peers.pin is Bool(true). The policy default expects false. Set in the install layer.\n"
 stderr: ""
 
 $ stations pair pending

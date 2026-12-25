@@ -2063,7 +2063,7 @@ fn config_check_judges_the_policy_and_fails_only_on_a_refusal() {
     assert!(reported.status.success(), "{said}");
     assert!(
         said.contains("report outside policy \"default\": station peers.pin is")
-            && said.contains("(layer install)"),
+            && said.contains("The policy default expects false. Set in the install layer."),
         "{said}"
     );
 
@@ -2077,7 +2077,8 @@ fn config_check_judges_the_policy_and_fails_only_on_a_refusal() {
     let said = String::from_utf8_lossy(&refused.stdout).into_owned();
     assert_eq!(refused.status.code(), Some(1), "{said}");
     assert!(
-        said.contains("refuse refused by policy \"default\" (system): station peers.pin is")
+        said.contains("refuse refused by policy \"default\": station peers.pin is")
+            && said.contains("Set in the system layer.")
             && said.contains("1 refused"),
         "{said}"
     );

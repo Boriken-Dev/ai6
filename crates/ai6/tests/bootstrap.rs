@@ -421,7 +421,7 @@ fn a_station_reports_a_configured_ca_file_at_info() {
         "{said}"
     );
     assert!(
-        lines[0].contains("chain.pem") && lines[0].contains("expects absent"),
+        lines[0].contains("chain.pem") && lines[0].contains("expects no value to be set"),
         "{said}"
     );
 }

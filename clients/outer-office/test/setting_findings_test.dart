@@ -45,7 +45,7 @@ void main() {
     expect(find.text('= direct'), findsOneWidget);
     expect(
       find.text(
-        'The policy lab expects one of propose. Set in the install layer.',
+        'The policy lab expects propose. Set in the install layer.',
       ),
       findsOneWidget,
     );

@@ -698,7 +698,7 @@ type LeftHeld = Arc<Mutex<BTreeMap<String, Arc<AssistantEndpoint>>>>;
 
 /// Why a Station that also runs Missions on its own host refuses her jobs when the policy is
 /// unavailable.
-const BESIDE_MISSIONS: &str = "this Station also runs Missions on its own host, as the same OS user \
+const BESIDE_MISSIONS: &str = "This Station also runs Missions on its own host, as the same OS user \
      as Moneypenny's harness: a command in one can read her tokens from her harness's environment \
      and act as the person she serves. Run her on a Station with no local Theater, one without \
      the `execution` role, or configure the effective policy for facts.assistant.beside_local_missions";
@@ -929,7 +929,7 @@ impl Desk {
             return Ok(());
         };
         if finding.response == crate::directorates::m::policies::OnUnmet::Refuse {
-            return Err(format!("{}; {BESIDE_MISSIONS}", finding.refusal_line()));
+            return Err(format!("{} {BESIDE_MISSIONS}", finding.refusal_line()));
         }
         (self.log)(&finding.line());
         Ok(())
@@ -6036,7 +6036,7 @@ auth_token = { secret = "gateway-key" }
             refused.contains("read her tokens")
                 && refused.contains("assistant.beside_local_missions")
                 && refused.contains("\"attended\"")
-                && refused.contains("(install)"),
+                && refused.contains("in the install layer"),
             "{refused}"
         );
         let (answer, logged) = placed_beside_under(&fixture, Some("use = \"open\"\n"));

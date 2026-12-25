@@ -452,7 +452,8 @@ fn a_start_is_refused_by_the_system_policy_file_naming_its_layer_and_rule() {
     let (code, error) = stopped(gateway().arg("--config").arg(&config));
     assert_eq!(code, Some(1), "{error}");
     assert!(
-        error.contains("refused by policy \"default\" (system)")
+        error.contains("refused by policy \"default\": ")
+            && error.contains("Set in the system layer.")
             && error.contains("unex_bootstrap unex.station_token")
             && error.contains("this machine takes its Station token by name"),
         "{error}"
@@ -511,7 +512,7 @@ fn config_check_judges_the_gateways_policy_and_fails_only_on_a_refusal() {
     let said = String::from_utf8_lossy(&refused.stdout).into_owned();
     assert_eq!(refused.status.code(), Some(1), "{said}");
     assert!(
-        said.contains("refuse refused by policy \"default\" (system): unex gateway.runs is")
+        said.contains("refuse refused by policy \"default\": unex gateway.runs is")
             && said.contains("1 refused"),
         "{said}"
     );

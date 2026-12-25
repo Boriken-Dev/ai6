@@ -184,6 +184,116 @@ pub struct RuleView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default, skip_serializing_if = Vec::is_empty)]
     pub values: Vec<String>,
+    /// Which way the setting's values rank, for `at_least` and `at_most`: `ascending` when a larger
+    /// value ranks higher, `descending` when a smaller one does. Absent for every other rule.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rank: Option<String>,
+}
+
+/// `a`, `a or b`, `a, b or c`.
+fn either(values: &[String]) -> String {
+    match values {
+        [first @ .., last] if !first.is_empty() => format!("{} or {last}", first.join(", ")),
+        _ => values.concat(),
+    }
+}
+
+/// `at most 24h`; a bound that is the largest a number can be asks for a limit and not for its size.
+fn at_most(bound: &str) -> String {
+    if bound.starts_with("18446744073709551615") {
+        "a limit of any size".to_owned()
+    } else {
+        format!("at most {bound}")
+    }
+}
+
+/// `at least 8`; the smallest step above nothing (a nanosecond, a millionth) is `more than 0`.
+fn at_least(bound: &str) -> String {
+    if matches!(bound, "1ns" | "0.000001") {
+        "more than 0".to_owned()
+    } else {
+        format!("at least {bound}")
+    }
+}
+
+impl RuleView {
+    /// What the rule expects, in a clause that follows "the policy expects": `none`, `at most 24h`,
+    /// `one of a, b or c`. A rule along a rank is worded by the size of the value: `at_least = "24h"`
+    /// of a time where the shorter ranks higher reads `at most 24h`.
+    #[must_use]
+    pub fn expectation(&self) -> String {
+        let value = self.value.as_deref().unwrap_or("");
+        // A list rule names its entries in `values`; one with a single entry may name it in `value`.
+        let single = [value.to_owned()];
+        let entries: &[String] = if self.values.is_empty() && !value.is_empty() {
+            &single
+        } else {
+            &self.values
+        };
+        match self.expect.as_str() {
+            "equal" if value.is_empty() => "an empty value".to_owned(),
+            "equal" => value.to_owned(),
+            "within" => match value.split_once("..").unwrap_or((value, "")) {
+                ("", "") => "any value".to_owned(),
+                (low, "") => at_least(low),
+                ("", high) => at_most(high),
+                (low, high) => format!("a value from {low} to {high}"),
+            },
+            "one_of" if entries.is_empty() => "no value".to_owned(),
+            "one_of" if entries.len() == 1 => entries.concat(),
+            "one_of" => format!("one of {}", either(entries)),
+            "at_least" => match self.rank.as_deref() {
+                Some("ascending") => at_least(value),
+                Some("descending") => at_most(value),
+                _ => format!("{value} or what ranks above it"),
+            },
+            "at_most" => match self.rank.as_deref() {
+                Some("ascending") => format!("{}, or nothing set", at_most(value)),
+                Some("descending") => format!("{}, or nothing set", at_least(value)),
+                _ => format!("{value} or what ranks below it"),
+            },
+            "subset_of" | "items_equal" if entries.is_empty() => "an empty list".to_owned(),
+            "subset_of" => format!("only entries from {}", either(entries)),
+            "items_equal" => format!("exactly these entries: {}", entries.join(", ")),
+            "required" => "a value to be set".to_owned(),
+            "absent" => "no value to be set".to_owned(),
+            "arms" if entries.is_empty() => "no form".to_owned(),
+            "arms" if entries.len() == 1 => format!("the form to be {}", entries.concat()),
+            "arms" => format!("the form to be one of {}", either(entries)),
+            // An operator a newer Station has: its own name, as words.
+            other => {
+                let shown = if value.is_empty() {
+                    self.values.join(", ")
+                } else {
+                    value.to_owned()
+                };
+                format!("{} {shown}", other.replace('_', " "))
+                    .trim_end()
+                    .to_owned()
+            }
+        }
+    }
+
+    /// What a person reads of the rule: `The policy default expects none. Set in the install layer.`
+    /// Outer Office words it the same; `tests/vectors/rule_sentences.txt` holds both to one text.
+    #[must_use]
+    pub fn sentence(&self, policy: &str, layer: &str) -> String {
+        let whose = if policy.is_empty() {
+            "The policy".to_owned()
+        } else {
+            format!("The policy {policy}")
+        };
+        let head = if self.expect == "any" {
+            format!("{whose} accepts any value.")
+        } else {
+            format!("{whose} expects {}.", self.expectation())
+        };
+        if layer.is_empty() {
+            head
+        } else {
+            format!("{head} Set in the {layer} layer.")
+        }
+    }
 }
 
 /// One setting outside the Station's effective policy.
@@ -213,38 +323,40 @@ pub struct SettingFinding {
 }
 
 impl SettingFinding {
-    fn expected_and_note(&self) -> (String, String) {
-        let expected = match (&self.rule.value, self.rule.values.is_empty()) {
-            (Some(value), _) => format!("{} {value}", self.rule.expect),
-            (None, false) => format!("{} {}", self.rule.expect, self.rule.values.join(", ")),
-            (None, true) => self.rule.expect.clone(),
-        };
+    /// Where the value is, what the policy expects ([`RuleView::sentence`]) and the rule's note.
+    fn place_and_rule(&self) -> String {
         let note = self
             .note
             .as_deref()
-            .map(|note| format!(" ({note})"))
+            .map(|note| format!(" Note: {note}"))
             .unwrap_or_default();
-        (expected, note)
-    }
-
-    /// The finding as a sentence, built from the data and never parsed back.
-    #[must_use]
-    pub fn line(&self) -> String {
-        let (expected, note) = self.expected_and_note();
         format!(
-            "outside policy {:?}: {} {} is {}; {:?} expects {expected}{note}",
-            self.policy, self.section, self.key, self.value, self.policy
+            "{} {} is {}. {}{note}",
+            self.section,
+            self.key,
+            self.value,
+            self.rule.sentence(&self.policy, &self.layer)
         )
     }
 
-    /// The sentence for a finding whose rule refuses, naming the policy, layer, section, key and
-    /// rule.
+    /// The finding as sentences, built from the data and never parsed back.
+    #[must_use]
+    pub fn line(&self) -> String {
+        format!(
+            "outside policy {:?}: {}",
+            self.policy,
+            self.place_and_rule()
+        )
+    }
+
+    /// The sentences for a finding whose rule refuses, naming the policy, section, key, rule and
+    /// layer.
     #[must_use]
     pub fn refusal_line(&self) -> String {
-        let (expected, note) = self.expected_and_note();
         format!(
-            "refused by policy {:?} ({}): {} {} is {}; {:?} expects {expected}{note}",
-            self.policy, self.layer, self.section, self.key, self.value, self.policy
+            "refused by policy {:?}: {}",
+            self.policy,
+            self.place_and_rule()
         )
     }
 }
@@ -670,6 +782,35 @@ mod tests {
         );
         let older: PublishedSource = serde_json::from_str(r#"{"provider":"jira"}"#).unwrap();
         assert_eq!(older, PublishedSource::new("jira"));
+    }
+
+    #[test]
+    fn a_rule_reads_as_the_sentence_both_sides_are_held_to() {
+        let mut seen = 0;
+        for line in include_str!("../tests/vectors/rule_sentences.txt").lines() {
+            if line.starts_with('#') {
+                continue;
+            }
+            let [expect, value, values, rank, policy, layer, sentence] =
+                line.splitn(7, '|').collect::<Vec<_>>()[..]
+            else {
+                panic!("seven parts: {line}")
+            };
+            let text = |part: &str| (!part.is_empty()).then(|| part.to_owned());
+            let rule = RuleView {
+                expect: expect.to_owned(),
+                value: text(value),
+                values: values
+                    .split(',')
+                    .filter(|entry| !entry.is_empty())
+                    .map(str::to_owned)
+                    .collect(),
+                rank: text(rank),
+            };
+            assert_eq!(rule.sentence(policy, layer), sentence, "{line}");
+            seen += 1;
+        }
+        assert_eq!(seen, 35);
     }
 
     #[test]

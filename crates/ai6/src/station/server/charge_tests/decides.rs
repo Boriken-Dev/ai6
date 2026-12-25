@@ -886,7 +886,7 @@ fn a_charge_agent_without_00_is_refused_at_configuration() {
                 && refused.contains(clearance)
                 && refused.contains("holds 00")
                 && refused.contains("charge.keeper_clearance")
-                && refused.contains("(install)"),
+                && refused.contains("in the install layer"),
             "{clearance}: {refused}"
         );
     }

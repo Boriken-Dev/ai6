@@ -488,11 +488,13 @@ fn a_finding_says_where_the_value_the_rule_and_its_note() {
     assert_eq!(found.value, "TimeLimit(172800s)");
     assert_eq!(found.rule.expect, "at_least");
     assert_eq!(found.rule.value.as_deref(), Some("24h"));
+    assert_eq!(found.rule.rank.as_deref(), Some("descending"));
     assert_eq!(found.reason, "below_rank");
     assert_eq!(
         found.line(),
-        "outside policy \"default\": station peers.invitation_ttl is TimeLimit(172800s); \
-         \"default\" expects at_least 24h (a pairing offer should not outlive a day)"
+        "outside policy \"default\": station peers.invitation_ttl is TimeLimit(172800s). \
+         The policy default expects at most 24h. Set in the install layer. \
+         Note: a pairing offer should not outlive a day"
     );
 }
 
@@ -1462,7 +1464,7 @@ const NOTHING_LOOSER: [(&str, &str); 4] = [
 ];
 
 #[test]
-fn every_rule_of_the_default_policy_is_tripped_by_a_fixture() {
+fn every_rule_of_the_default_policy_is_tripped_by_a_fixture_and_reads_as_it_judges() {
     super::TRIPPED.with(|set| set.borrow_mut().clear());
     // The fixtures of every family: the golden table, the facts, and the moment facts.
     default_reports_what_the_producers_listed();
@@ -1490,19 +1492,59 @@ fn every_rule_of_the_default_policy_is_tripped_by_a_fixture() {
             "{section} {key} is not a rule nothing can trip"
         );
         assert!(
-            !tripped.contains(&(section.to_owned(), key.to_owned())),
+            !tripped.contains_key(&(section.to_owned(), key.to_owned())),
             "{section} {key} was tripped: it is not a rule nothing can trip"
         );
     }
     let mut untripped = Vec::new();
+    let mut compared = 0;
     for (section, keys) in &shipped.rules {
         for key in keys.keys() {
             let path: KeyPath = key.parse().unwrap();
             if NOTHING_LOOSER.contains(&(section.as_str(), key.as_str())) {
                 continue;
             }
-            if !tripped.contains(&(section.clone(), path.to_string())) {
+            let Some(finding) = tripped.get(&(section.clone(), path.to_string())) else {
                 untripped.push(format!("{section} {key}"));
+                continue;
+            };
+            let line = finding.line();
+            println!("{line}");
+            assert!(
+                !line.contains("or what ranks"),
+                "which way it ranks is not known: {line}"
+            );
+            // The value is outside what the sentence says, by its size: a number, a time with its unit, or no
+            // bound at all, which is past every one.
+            let size = |text: &str| {
+                if text == "none" {
+                    return Some(f64::INFINITY);
+                }
+                let digits = text.trim_end_matches(|letter: char| letter.is_ascii_alphabetic());
+                let unit = match &text[digits.len()..] {
+                    "h" => 3_600.0,
+                    "m" => 60.0,
+                    "ns" => 1e-9,
+                    "" | "s" => 1.0,
+                    _ => return None,
+                };
+                digits.parse::<f64>().ok().map(|number| number * unit)
+            };
+            let found = finding
+                .value
+                .split_once('(')
+                .and_then(|(_, value)| size(value.trim_end_matches(')')));
+            let bound = finding.rule.value.as_deref().and_then(size);
+            if let (Some(found), Some(bound)) = (found, bound)
+                && finding.rule.expect.starts_with("at_")
+            {
+                compared += 1;
+                let holds = if line.contains(" at most ") || line.contains(" a limit of ") {
+                    found <= bound
+                } else {
+                    found >= bound
+                };
+                assert!(!holds, "the value is what the sentence expects: {line}");
             }
         }
     }
@@ -1510,6 +1552,10 @@ fn every_rule_of_the_default_policy_is_tripped_by_a_fixture() {
         untripped.is_empty(),
         "{} rules of default.toml that no fixture trips: {untripped:#?}",
         untripped.len()
+    );
+    assert!(
+        compared > 300,
+        "{compared} sentences compared with their value"
     );
 }
 

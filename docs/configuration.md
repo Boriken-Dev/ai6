@@ -236,7 +236,7 @@ size is a whole number; `null`, or the string `"none"` in TOML, which has no
 null, takes the bound away. A number of seconds may be fractional. Only nonsense is refused:
 a negative number, or a word other than `none`. A value above its default (larger, or
 no bound) is reported when the record is applied, as a finding of the policy in force:
-`outside policy "default": registry limits.runs.records is ...; "default" expects at_least 100000 (Run records: ...)`.
+`outside policy "default": registry limits.runs.records is .... The policy default expects at most 100000. Set in the install layer. Note: Run records: ...`
 
 A document that sets the record (`ai6ctl apply -f limits.toml`), with only the keys it changes:
 

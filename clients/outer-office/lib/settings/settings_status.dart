@@ -6,20 +6,32 @@ import '../widgets/oo_inline.dart';
 
 /// What a rule of the policy in force expects of a value.
 class SettingRule {
-  const SettingRule({required this.expect, this.value, this.values = const []});
+  const SettingRule({
+    required this.expect,
+    this.value,
+    this.values = const [],
+    this.rank,
+  });
 
   final String expect;
   final String? value;
   final List<String> values;
 
+  /// Which way the setting's values rank, for `at_least` and `at_most`: `ascending` when a larger
+  /// value ranks higher, `descending` when a smaller one does.
+  final String? rank;
+
   factory SettingRule.fromJson(Map<String, dynamic> json) => SettingRule(
     expect: json['expect'] as String? ?? '',
     value: json['value'] as String?,
     values: ((json['values'] as List<dynamic>?) ?? const []).cast<String>(),
+    rank: json['rank'] as String?,
   );
 
   /// What the rule expects, in a clause that follows "the policy expects": `none`, `one of a, b
-  /// or c`, `at least 2`. [expect] is the policy's operator, spelled as the Station reports it.
+  /// or c`, `at most 24h`. [expect] is the policy's operator, spelled as the Station reports it;
+  /// one along a [rank] is worded by the size of the value. The Station words it the same
+  /// (`RuleView::expectation` of `ai6-diptel`), and `rule_sentences.txt` there holds both.
   String get expectation {
     final operand = value ?? '';
     // A list rule names its entries in `values`; one that names a single entry may send it as
@@ -37,15 +49,27 @@ class SettingRule {
         if (low.isNotEmpty && high.isNotEmpty) {
           return 'a value from $low to $high';
         }
-        if (low.isNotEmpty) return 'at least $low';
-        if (high.isNotEmpty) return 'at most $high';
+        if (low.isNotEmpty) return _atLeast(low);
+        if (high.isNotEmpty) return _atMost(high);
         return 'any value';
       case 'one_of':
-        return entries.isEmpty ? 'no value' : 'one of ${_either(entries)}';
+        return switch (entries) {
+          [] => 'no value',
+          [final only] => only,
+          _ => 'one of ${_either(entries)}',
+        };
       case 'at_least':
-        return 'at least $operand';
+        return switch (rank) {
+          'ascending' => _atLeast(operand),
+          'descending' => _atMost(operand),
+          _ => '$operand or what ranks above it',
+        };
       case 'at_most':
-        return 'at most $operand';
+        return switch (rank) {
+          'ascending' => '${_atMost(operand)}, or nothing set',
+          'descending' => '${_atLeast(operand)}, or nothing set',
+          _ => '$operand or what ranks below it',
+        };
       case 'subset_of':
         return entries.isEmpty
             ? 'an empty list'
@@ -59,9 +83,11 @@ class SettingRule {
       case 'absent':
         return 'no value to be set';
       case 'arms':
-        return entries.isEmpty
-            ? 'no form'
-            : 'the form to be one of ${_either(entries)}';
+        return switch (entries) {
+          [] => 'no form',
+          [final only] => 'the form to be $only',
+          _ => 'the form to be one of ${_either(entries)}',
+        };
       default:
         // An operator a newer Station has: its own name, as words.
         final words = expect.replaceAll('_', ' ');
@@ -73,6 +99,15 @@ class SettingRule {
   /// Whether the rule takes any value: nothing is expected, so nothing is outside it.
   bool get acceptsAny => expect == 'any';
 }
+
+/// `at most 24h`; a bound that is the largest a number can be asks for a limit and not for its size.
+String _atMost(String bound) => bound.startsWith('18446744073709551615')
+    ? 'a limit of any size'
+    : 'at most $bound';
+
+/// `at least 8`; the smallest step above nothing (a nanosecond, a millionth) is `more than 0`.
+String _atLeast(String bound) =>
+    bound == '1ns' || bound == '0.000001' ? 'more than 0' : 'at least $bound';
 
 /// `a`, `a or b`, `a, b or c`.
 String _either(List<String> values) => values.length < 2
@@ -155,6 +190,7 @@ class SettingFinding {
       expect: wire.rule.expect,
       value: wire.rule.value,
       values: wire.rule.values,
+      rank: wire.rule.rank,
     ),
     note: wire.note,
     reason: wire.reason,

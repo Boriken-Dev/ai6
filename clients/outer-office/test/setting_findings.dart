@@ -7,6 +7,7 @@ Map<String, Object?> settingFinding({
   required String value,
   String expect = 'equal',
   String? ruleValue,
+  String? rank,
   String? note,
   String response = 'report',
 }) => {
@@ -15,7 +16,12 @@ Map<String, Object?> settingFinding({
   'section': section,
   'key': key,
   'value': value,
-  'rule': {'expect': expect, 'value': ?ruleValue, 'values': <String>[]},
+  'rule': {
+    'expect': expect,
+    'value': ?ruleValue,
+    'values': <String>[],
+    'rank': ?rank,
+  },
   'note': ?note,
   'reason': 'differs',
   'response': response,

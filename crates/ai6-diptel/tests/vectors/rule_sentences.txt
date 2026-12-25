@@ -1,0 +1,37 @@
+# What a person reads of a rule of the policy: expect|value|values|rank|policy|layer|sentence.
+# ai6-diptel (RuleView::sentence) and Outer Office (ruleSentence) are both held to these lines.
+equal|none|||default|install|The policy default expects none. Set in the install layer.
+equal||||default|install|The policy default expects an empty value. Set in the install layer.
+within|1..10|||default|install|The policy default expects a value from 1 to 10. Set in the install layer.
+within|1..|||default|install|The policy default expects at least 1. Set in the install layer.
+within|..10|||default|install|The policy default expects at most 10. Set in the install layer.
+within|..|||default|install|The policy default expects any value. Set in the install layer.
+one_of||a||default|install|The policy default expects a. Set in the install layer.
+one_of||a,b||default|install|The policy default expects one of a or b. Set in the install layer.
+one_of||a,b,c||lab|record|The policy lab expects one of a, b or c. Set in the record layer.
+one_of|propose|||default|install|The policy default expects propose. Set in the install layer.
+one_of||||default|install|The policy default expects no value. Set in the install layer.
+at_least|8||ascending|default|install|The policy default expects at least 8. Set in the install layer.
+at_least|24h||descending|default|install|The policy default expects at most 24h. Set in the install layer.
+at_least|8|||default|install|The policy default expects 8 or what ranks above it. Set in the install layer.
+at_most|8||ascending|default|install|The policy default expects at most 8, or nothing set. Set in the install layer.
+at_most|24h||descending|default|install|The policy default expects at least 24h, or nothing set. Set in the install layer.
+at_most|8|||default|install|The policy default expects 8 or what ranks below it. Set in the install layer.
+subset_of||a,b||default|install|The policy default expects only entries from a or b. Set in the install layer.
+subset_of||||default|install|The policy default expects an empty list. Set in the install layer.
+items_equal||a,b||default|install|The policy default expects exactly these entries: a, b. Set in the install layer.
+items_equal||||default|install|The policy default expects an empty list. Set in the install layer.
+required||||default|install|The policy default expects a value to be set. Set in the install layer.
+absent||||default|install|The policy default expects no value to be set. Set in the install layer.
+arms||key,oauth||default|install|The policy default expects the form to be one of key or oauth. Set in the install layer.
+arms||||default|install|The policy default expects no form. Set in the install layer.
+any||||default|install|The policy default accepts any value. Set in the install layer.
+divisible_by|4|||default|install|The policy default expects divisible by 4. Set in the install layer.
+prime||||default|install|The policy default expects prime. Set in the install layer.
+equal|x|||lab|system|The policy lab expects x. Set in the system layer.
+equal|x|||||The policy expects x.
+within|..18446744073709551615s||||install|The policy expects a limit of any size. Set in the install layer.
+within|1ns..||||install|The policy expects more than 0. Set in the install layer.
+at_most|0.000001||descending||install|The policy expects more than 0, or nothing set. Set in the install layer.
+at_most|18446744073709551615s||ascending||install|The policy expects a limit of any size, or nothing set. Set in the install layer.
+arms||key||||The policy expects the form to be key.

@@ -8302,8 +8302,8 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   `ai6.cfg`, or `policies_file`) and the `policies` record. One line per finding:
   `policy "NAME": layers install, system PATH|no system file, record`, `note ...` (a rule of the record that a
   limit holds is set aside), `error ...` (what would stop the start: no policy can be built, the system file
-  does not read), `refuse refused by policy "P" (LAYER): SECTION KEY is V; "P" expects R`,
-  `report outside policy "P": SECTION KEY is V; "P" expects R (layer LAYER)`, and a count line
+  does not read), `refuse refused by policy "P": SECTION KEY is V. The policy P expects R. Set in the LAYER layer.
+  Note: N`, `report outside policy "P": ` with the same sentences, and a count line
   `N refused, M reported, K errors`. Exit 1 on an unreadable record, a refusal or an error, else
   `every record reads and the policy refuses nothing` and 0; nothing is changed. It also judges the charge
   rule (`station::config_check::check_charge_coverage`): an `error charge: M has no charge`, and an `error charge:

@@ -315,7 +315,7 @@ async fn reads_and_writes_keep_the_config_editor_wire_format() {
                 file.path().to_str().unwrap(),
                 "--dry-run",
             ],
-            "charge/operation:G would be changed\nfinding\treport\toutside policy \"default\": charge limit is Number(9); \"default\" expects at_most 4\ndry run: nothing stored\n",
+            "charge/operation:G would be changed\nfinding\treport\toutside policy \"default\": charge limit is Number(9). The policy default expects 4 or what ranks below it. Set in the install layer.\ndry run: nothing stored\n",
             vec![expect(
                 Method::POST,
                 "resources/apply",

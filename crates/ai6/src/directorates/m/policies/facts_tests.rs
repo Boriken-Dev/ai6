@@ -329,7 +329,7 @@ pub(super) fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
     let refused = finding.refusal_line();
     assert!(
         refused.contains("\"attended\"")
-            && refused.contains("(install)")
+            && refused.contains("in the install layer")
             && refused.contains("assistant.beside_local_missions"),
         "{refused}"
     );
@@ -341,7 +341,7 @@ pub(super) fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
         .unwrap_err();
     assert!(
         charge_err.contains("\"default\"")
-            && charge_err.contains("(install)")
+            && charge_err.contains("in the install layer")
             && charge_err.contains("charge.keeper_clearance"),
         "{charge_err}"
     );
@@ -358,7 +358,7 @@ pub(super) fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
         .unwrap_err();
     assert!(
         addr_err.contains("\"default\"")
-            && addr_err.contains("(install)")
+            && addr_err.contains("in the install layer")
             && addr_err.contains("address.has_login"),
         "{addr_err}"
     );
@@ -372,14 +372,14 @@ pub(super) fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
     // peer.pin_digest and peer.certificate_in_dates
     let md5_err = default.judge_peer("md5", true).unwrap_err();
     assert!(
-        md5_err.contains("peer.pin_digest") && md5_err.contains("(install)"),
+        md5_err.contains("peer.pin_digest") && md5_err.contains("in the install layer"),
         "{md5_err}"
     );
     assert!(default.judge_peer("sha1", true).unwrap().is_empty());
     assert!(default.judge_peer("sha256", true).unwrap().is_empty());
     let cert_err = default.judge_peer("sha256", false).unwrap_err();
     assert!(
-        cert_err.contains("peer.certificate_in_dates") && cert_err.contains("(install)"),
+        cert_err.contains("peer.certificate_in_dates") && cert_err.contains("in the install layer"),
         "{cert_err}"
     );
 }
@@ -447,7 +447,9 @@ pub(super) fn a_runner_of_another_build_and_an_ambient_login_are_reported_and_a_
             .unwrap();
         let refused = judged(&profile).unwrap_err();
         assert!(
-            refused.contains(key) && refused.contains("\"strict\"") && refused.contains("(record)"),
+            refused.contains(key)
+                && refused.contains("\"strict\"")
+                && refused.contains("in the record layer"),
             "{refused}"
         );
     }

@@ -340,6 +340,7 @@ class WireStationBoardStationsTheatersFindingsRule {
     required this.expect,
     this.value,
     this.values = const [],
+    this.rank,
   });
 
   /// Expectation kind (`equal`, `at_least`, `at_most`, `within`, `one_of`, `subset_of`, `items_equal`, `required`, `absent`, `arms`, `any`).
@@ -351,10 +352,14 @@ class WireStationBoardStationsTheatersFindingsRule {
   /// Allowed or expected items for list rules.
   final List<String> values;
 
+  /// Which way the setting's values rank, for `at_least` and `at_most`: `ascending` when a larger value ranks higher, `descending` when a smaller one does. Absent for every other rule.
+  final String? rank;
+
   factory WireStationBoardStationsTheatersFindingsRule.fromJson(Map<String, dynamic> json) => WireStationBoardStationsTheatersFindingsRule(
     expect: json['expect'] as String,
     value: json['value'] == null ? null : json['value'] as String,
     values: json['values'] == null ? const [] : [for (final item0 in json['values'] as List<dynamic>) item0 as String],
+    rank: json['rank'] == null ? null : json['rank'] as String,
   );
 }
 

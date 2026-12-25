@@ -236,7 +236,7 @@ impl Leaves {
             .map(ai6::directorates::m::policies::SettingFinding::refusal_line)
             .collect();
         reasons.extend(self.unreadable.clone());
-        (!reasons.is_empty()).then(|| reasons.join("; "))
+        (!reasons.is_empty()).then(|| reasons.join(" "))
     }
 }
 
@@ -6396,7 +6396,9 @@ mod tests {
         let refused: serde_json::Value = refused.json().await.unwrap();
         let reason = refused["refused"].as_str().unwrap();
         assert!(
-            reason.contains("refused by policy \"lab\" (record)") && reason.contains("peers.pin"),
+            reason.contains("refused by policy \"lab\": ")
+                && reason.contains("Set in the record layer")
+                && reason.contains("peers.pin"),
             "{refused}"
         );
         assert_eq!(refused["findings"][0]["response"], "refuse", "{refused}");
@@ -6429,7 +6431,7 @@ mod tests {
                 applied["refused"]
                     .as_str()
                     .unwrap()
-                    .contains("refused by policy \"lab\" (record)"),
+                    .contains("refused by policy \"lab\": "),
                 "{applied}"
             );
         }
@@ -6600,7 +6602,7 @@ mod tests {
             put["refused"]
                 .as_str()
                 .unwrap()
-                .contains("refused by policy \"default\" (install)")
+                .contains("refused by policy \"default\": ")
                 && put["refused"].as_str().unwrap().contains("peers.pin"),
             "{put}"
         );
@@ -6718,7 +6720,10 @@ mod tests {
         assert_eq!(pin.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let pin: serde_json::Value = pin.json().await.unwrap();
         assert!(
-            pin["refused"].as_str().unwrap().contains("(system)"),
+            pin["refused"]
+                .as_str()
+                .unwrap()
+                .contains("in the system layer"),
             "{pin}"
         );
     }

@@ -1263,10 +1263,10 @@ impl PolicyHandle {
 
 #[cfg(test)]
 thread_local! {
-    /// `(section, key)` of every finding the policy named `default` made on this thread, which a
-    /// test reads to say which rules a set of fixtures tripped.
-    static TRIPPED: std::cell::RefCell<BTreeSet<(String, String)>> =
-        const { std::cell::RefCell::new(BTreeSet::new()) };
+    /// The last finding the policy named `default` made on this thread for each `(section, key)`,
+    /// which a test reads to say which rules a set of fixtures tripped and how each reads.
+    static TRIPPED: std::cell::RefCell<BTreeMap<(String, String), SettingFinding>> =
+        const { std::cell::RefCell::new(BTreeMap::new()) };
 }
 
 /// The policy the application is judged against: its name and its sections.
@@ -1304,12 +1304,13 @@ impl EffectivePolicy {
                             .iter()
                             .map(|(path, rule)| {
                                 let key = path.to_string();
-                                let view = RuleView::of(rule.expect());
+                                let view = RuleView::of(rule.expect(), None);
                                 RuleLine {
                                     rule: ai6_diptel::station::RuleView {
                                         expect: view.expect,
                                         value: view.value,
                                         values: view.values,
+                                        rank: view.rank,
                                     },
                                     response: if rule.on_unmet() == coqui_builder::Response::Refuse
                                     {
@@ -1389,7 +1390,7 @@ impl EffectivePolicy {
         Findings {
             found: report
                 .unmet()
-                .map(|finding| self.finding(label, section, finding))
+                .map(|finding| self.finding(label, section, description, finding))
                 .collect(),
         }
     }
@@ -2329,16 +2330,18 @@ impl EffectivePolicy {
         }))
     }
 
-    fn finding(&self, label: &str, section: &Section, found: &Finding) -> SettingFinding {
+    fn finding(
+        &self,
+        label: &str,
+        section: &Section,
+        description: &coqui_builder::Description,
+        found: &Finding,
+    ) -> SettingFinding {
         let key = found.key().to_string();
-        #[cfg(test)]
-        if self.name == DEFAULT_POLICY {
-            TRIPPED.with(|set| {
-                set.borrow_mut()
-                    .insert((section_key(label).to_owned(), key.clone()));
-            });
-        }
-        SettingFinding {
+        let rank = description
+            .resolve(found.key().segments())
+            .and_then(|resolved| resolved.description().notes().rank);
+        let finding = SettingFinding {
             policy: self.name.clone(),
             layer: section
                 .layer(&key)
@@ -2347,7 +2350,7 @@ impl EffectivePolicy {
                 .to_owned(),
             section: label.to_owned(),
             value: found.value().to_string(),
-            rule: RuleView::of(found.expected()),
+            rule: RuleView::of(found.expected(), rank),
             note: section.note(&key).map(str::to_owned),
             reason: reason_name(found.reason()),
             response: if found.response() == coqui_builder::Response::Refuse {
@@ -2356,7 +2359,17 @@ impl EffectivePolicy {
                 OnUnmet::Report
             },
             key,
+        };
+        #[cfg(test)]
+        if self.name == DEFAULT_POLICY {
+            TRIPPED.with(|made| {
+                made.borrow_mut().insert(
+                    (section_key(label).to_owned(), finding.key.clone()),
+                    finding.clone(),
+                );
+            });
         }
+        finding
     }
 }
 
@@ -2403,10 +2416,13 @@ pub struct RuleView {
     pub value: Option<String>,
     /// The texts of a list rule.
     pub values: Vec<String>,
+    /// Which way the setting's values rank, for `at_least` and `at_most` of a finding:
+    /// `ascending` or `descending`.
+    pub rank: Option<String>,
 }
 
 impl RuleView {
-    fn of(expect: &Expect) -> Self {
+    fn of(expect: &Expect, rank: Option<coqui_builder::describe::Rank>) -> Self {
         let (name, value, values): (&str, Option<String>, Vec<String>) = match expect {
             Expect::Equal(value) => ("equal", Some(value.clone()), Vec::new()),
             Expect::Within { min, max } => (
@@ -2428,7 +2444,15 @@ impl RuleView {
             Expect::Arms(values) => ("arms", None, values.clone()),
             _ => ("any", None, Vec::new()),
         };
+        let rank = matches!(expect, Expect::AtLeast(_) | Expect::AtMost(_))
+            .then_some(rank)
+            .flatten()
+            .map(|rank| match rank {
+                coqui_builder::describe::Rank::Ascending => "ascending".to_owned(),
+                _ => "descending".to_owned(),
+            });
         Self {
+            rank,
             expect: name.to_owned(),
             value,
             values,
@@ -2485,6 +2509,7 @@ impl SettingFinding {
                 expect: self.rule.expect.clone(),
                 value: self.rule.value.clone(),
                 values: self.rule.values.clone(),
+                rank: self.rule.rank.clone(),
             },
             note: self.note.clone(),
             reason: self.reason.clone(),

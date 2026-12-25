@@ -603,8 +603,9 @@ void main() {
                       policy: 'lab',
                       key: 'peers.invitation_uses',
                       value: '8',
-                      expect: 'at_most',
+                      expect: 'at_least',
                       ruleValue: '1',
+                      rank: 'descending',
                     ),
                     settingFinding(
                       policy: 'lab',
