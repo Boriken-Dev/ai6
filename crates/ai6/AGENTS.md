@@ -703,6 +703,7 @@ pub struct Agent {
     pub retire_warning_days: u32,                 // DEFAULT_RETIRE_WARNING_DAYS = 14; 0 = no warning
     pub wake_on_cable: bool,                      // true; false: a Cable waits for the Agent's own read_cables
     pub wakes_per_hour: u32,                      // DEFAULT_WAKES_PER_HOUR = 60; 0 = no wake
+    pub posted_only_to: Option<String>,           // resolves on this Operation and those under it alone (Roster::within_operation), and in no conversation
 }
 #[non_exhaustive] pub struct AgentRoute {        // one way to its model; ToValue, FromValue, Schema, Form
     pub handler: String,                          // required
@@ -1419,7 +1420,8 @@ impl Bootstrap {
 }
 impl Located<Bootstrap> {
     pub fn state_dir(&self) -> Result<PathBuf, BootstrapError>;          // [station] state_dir, else platform_state_dir()
-    pub fn provider_location(&self) -> Result<String, BootstrapError>;   // [provider] location, else the file's dir, else platform_config_dir()
+    pub fn provider_location(&self) -> Result<String, BootstrapError>;   // [provider] location, else sqlite:<file's dir>/ai6.db, or that dir when it holds records or what may be one, else as with no file
+    pub fn provider_note(&self) -> Option<String>;                       // what a start says when a file beside ai6.cfg leaves that in doubt or unread
     pub fn registry_location(&self) -> Result<String, BootstrapError>;   // [registry] location, else a SQL provider, else <state_dir>/registry
     pub fn registry_password(&self) -> Option<&SecretRef>;               // the provider's when the Registry is its database
     pub fn identity_dir(&self) -> Result<PathBuf, BootstrapError>;       // [station.identity] dir, else state_dir
@@ -5604,13 +5606,16 @@ canonical UUID revocation ID, SHA-256 digest, authoritative Directory person ID,
 expiry and optional revocation times; its debug output redacts the digest. `into_session_cookie()`
 marks a record as a sign-in's session cookie (`is_session_cookie()`) and `in_sign_in(token_id)` a
 bearer token as belonging to that sign-in (`sign_in()`). `factors(Vec<SignInFactor>)` and `factors()` keep the
-steps a sign-in passed (`SignInFactor`: `try_new(method, provider?, person?)`, `method()`, `provider()`, `person()`),
+steps a sign-in passed (`SignInFactor`: `try_new(method, provider?, person?)`, `method()`, `provider()`, `person()`;
+`with_credential(id)` and `credential()`, the passkey a passkey step used, `None` where nothing said which),
 so a renewal is decided again by them; a token no sign-in made has none.
 `AccessTokenStore` (`store_access_token`; `find_access_token`, which never answers with a session
 cookie, nor with a token whose sign-in was revoked; `find_session_cookie`, the converse;
 `login_by_id`, an active session cookie or bearer record (whose sign-in stands) by its ID;
 `revoke_access_token`, where a token of a sign-in takes the sign-in with it;
-`extend_access_token`, which moves an active bearer record's expiry later and never earlier);
+`extend_access_token`, which moves an active bearer record's expiry later and never earlier;
+`revoke_passkey_logins(person, credential)`, which ends each sign-in a removed passkey opened and each that
+names none, cookie and tokens, and answers `PasskeySignIns { opened, unknown }`);
 `FileRegistry` stores and validates records in the `access-tokens/` and `access-token-digests/`
 directories, returns only active records, and serializes revocation and extension under the
 shared Registry lock.
