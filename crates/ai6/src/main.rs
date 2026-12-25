@@ -257,6 +257,16 @@ enum SecretTrustCommand {
         #[arg(long)]
         publish: bool,
     },
+    /// Remove this Station's `sealing.marks` after the Registry was restored from a backup, which
+    /// makes the Station refuse every sealed record. Refused while the Station runs; says what
+    /// protection goes and until when; asks for a yes at a terminal and needs `--yes` without
+    /// one; writes the audit line to the Registry first, and where that cannot be written leaves
+    /// the marks.
+    ForgetMarks {
+        /// Confirm without asking, as a script must.
+        #[arg(long)]
+        yes: bool,
+    },
     /// Verify a replacement Station certificate with Universal Exports and activate it live.
     RotateStation {
         /// Certificate issued by certify-station for this Station's existing keys.
@@ -3561,6 +3571,35 @@ fn secret_trust_command(
                 (now, now + days * 86_400.0),
             );
             Ok(format!("{}\n", certificate.to_json()))
+        }
+        SecretTrustCommand::ForgetMarks { yes } => {
+            use std::io::IsTerminal as _;
+            let located = load_bootstrap(bootstrap)?;
+            let opened = open_station(&located)?;
+            let station = station_of(&located, &opened);
+            let mut ask = |costs: &str| -> Result<bool, String> {
+                if !std::io::stdin().is_terminal() {
+                    return Err(format!(
+                        "{costs}\n\nThere is no terminal to ask at: run it again with --yes to \
+                         confirm; the marks are left"
+                    ));
+                }
+                eprintln!("{costs}\n\nType yes to remove them:");
+                let mut line = String::new();
+                std::io::stdin()
+                    .read_line(&mut line)
+                    .map_err(|error| error.to_string())?;
+                Ok(line.trim() == "yes")
+            };
+            station_rotation::forget_marks(
+                opened.registry.as_ref(),
+                &opened.identity_dir,
+                &station,
+                located.listen(),
+                yes,
+                &mut ask,
+                now,
+            )
         }
         SecretTrustCommand::StationKeys => {
             let located = load_bootstrap(bootstrap)?;

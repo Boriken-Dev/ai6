@@ -14,7 +14,8 @@
 //!
 //! The marks are the Station's own, in its state directory beside its sealing key. Without the file
 //! (a new Station, a wiped state directory) a Station accepts what it first reads; restoring the
-//! Registry from a backup makes every Station refuse until its marks are removed. The daemon and an
+//! Registry from a backup makes every Station refuse until its marks are forgotten with
+//! `ai6 secret-trust forget-marks`. The daemon and an
 //! `ai6 secret-trust` command on the same host share the file: each write takes a lock on
 //! `sealing.marks.lock`, merges what the file holds and replaces it whole.
 

@@ -6,6 +6,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io;
+use std::net::{SocketAddr, TcpListener};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -284,6 +285,114 @@ fn write_audit(
     })
 }
 
+/// What forgetting a Station's sealing marks costs, in the words a person confirms.
+fn forgetting_costs(station: &str, path: &Path) -> String {
+    format!(
+        "{} holds the newest revision Station {station} accepted of every scope key record and \
+         value, the certificate serial floors and the requests it acted on. Without it Station \
+         {station} refuses no rollback: a Registry restored from a backup, a key record a revoked \
+         Station puts back and a request already answered are taken as new. That protection is \
+         gone until the Station has read each record again after its next start, which makes new \
+         marks from what it then reads; a record it accepts before that is not checked against \
+         anything older.",
+        path.display()
+    )
+}
+
+/// Removes this Station's `sealing.marks` and its lock file, after a restored Registry made it
+/// refuse every sealed record: refused while the Station is running, as its check-ins or its own
+/// address `listen` show, told what protection goes and until when, and confirmed (`yes`, or `ask` answering for a person at a terminal; with
+/// neither, refused). The intent is written to the Registry's audit log first, and where that
+/// cannot be written nothing is removed.
+pub(crate) fn forget_marks(
+    registry: &dyn RegistryBackend,
+    identity_dir: &Path,
+    station: &str,
+    listen: SocketAddr,
+    yes: bool,
+    ask: &mut dyn FnMut(&str) -> Result<bool, String>,
+    now: f64,
+) -> Result<String, String> {
+    use ai6::directorates::q::sealing::MARKS_FILE;
+    if station.is_empty() {
+        return Err("this Station has no ID: set [station] id in the bootstrap file".to_owned());
+    }
+    let marks = identity_dir.join(MARKS_FILE);
+    let lock = identity_dir.join(format!("{MARKS_FILE}.lock"));
+    // A Station that checks in within the Registry's window is running: its marks are in use.
+    let window = registry.limits().stations.gone_dark_after.0;
+    let running = registry
+        .stations(window)
+        .map_err(|error| format!("the Registry cannot be read: {error}; the marks are left"))?
+        .iter()
+        .any(|record| record.station() == station);
+    if running {
+        return Err(format!(
+            "Station {station} checked in to the Registry within the last {}s, so it is running: \
+             stop it, wait that long, and run this again; the marks are left",
+            window.as_secs()
+        ));
+    }
+    // One cut off from its Registry checks in nowhere and still answers at its own address.
+    if TcpListener::bind(listen).is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse) {
+        return Err(format!(
+            "something listens on {listen}, the address of Station {station}, so the Station may \
+             be running without reaching its Registry: stop it and run this again; the marks are \
+             left"
+        ));
+    }
+    if !marks.exists() && !lock.exists() {
+        return Ok(format!(
+            "{} does not exist: Station {station} holds no marks, so there is nothing to forget\n",
+            marks.display()
+        ));
+    }
+    let costs = forgetting_costs(station, &marks);
+    if !yes {
+        let confirmed = ask(&costs)?;
+        if !confirmed {
+            return Err("not confirmed; the marks are left".to_owned());
+        }
+    }
+    let resource = format!("station:{station}");
+    let target = format!("{MARKS_FILE} of station {station}");
+    // Nothing is removed without a record of it, and the Registry that cannot be written to says so.
+    write_audit(
+        registry,
+        Some(&resource),
+        "station.sealing_marks.forget.intent",
+        &target,
+        now,
+    )
+    .map_err(|error| {
+        format!(
+            "the Registry cannot be written to, so the audit line cannot be: {error}; the marks \
+             are left"
+        )
+    })?;
+    for path in [&marks, &lock] {
+        match fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        }
+    }
+    write_audit(
+        registry,
+        Some(&resource),
+        "station.sealing_marks.forgotten",
+        &target,
+        now,
+    )
+    .map_err(|error| {
+        format!("the marks were removed but the audit line was not written: {error}")
+    })?;
+    Ok(format!(
+        "Removed {} and its lock; audited as station.sealing_marks.forgotten.\n{costs}\nStart Station {station} again.\n",
+        marks.display()
+    ))
+}
+
 fn audit_intent(
     registry: &dyn RegistryBackend,
     resource: Option<&str>,
@@ -340,6 +449,201 @@ mod tests {
         .save(&identity_dir.join(TRUST_FILE))
         .unwrap();
         (registry, identity_dir, root, key, answers)
+    }
+
+    fn marks_in(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let marks = dir.join(ai6::directorates::q::sealing::MARKS_FILE);
+        let lock = dir.join("sealing.marks.lock");
+        fs::write(&marks, b"marks").unwrap();
+        fs::write(&lock, b"").unwrap();
+        (marks, lock)
+    }
+
+    /// Port 0, which nothing listens on.
+    const NOWHERE: SocketAddr =
+        SocketAddr::new(std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST), 0);
+
+    fn never(_: &str) -> Result<bool, String> {
+        panic!("a confirmation was asked for")
+    }
+
+    #[test]
+    fn forgetting_marks_removes_them_and_audits_the_intent_and_the_outcome() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, identity_dir, ..) = setup_station(dir.path(), "a");
+        let (marks, lock) = marks_in(&identity_dir);
+        let said = forget_marks(
+            registry.as_ref(),
+            &identity_dir,
+            "a",
+            NOWHERE,
+            true,
+            &mut never,
+            5.0,
+        )
+        .unwrap();
+        assert!(!marks.exists() && !lock.exists());
+        assert!(said.contains("until"), "{said}");
+        assert!(said.contains("refuses no rollback"), "{said}");
+        let actions: Vec<String> = registry
+            .list_audit(50)
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.action)
+            .collect();
+        for wanted in [
+            "station.sealing_marks.forget.intent",
+            "station.sealing_marks.forgotten",
+        ] {
+            assert!(actions.iter().any(|action| action == wanted), "{actions:?}");
+        }
+    }
+
+    #[test]
+    fn marks_of_a_running_station_are_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, identity_dir, ..) = setup_station(dir.path(), "a");
+        let (marks, _) = marks_in(&identity_dir);
+        registry.check_in("a", Default::default()).unwrap();
+        let refused = forget_marks(
+            registry.as_ref(),
+            &identity_dir,
+            "a",
+            NOWHERE,
+            true,
+            &mut never,
+            5.0,
+        )
+        .unwrap_err();
+        assert!(refused.contains("running"), "{refused}");
+        assert!(marks.exists());
+        assert!(
+            registry.list_audit(10).unwrap().is_empty(),
+            "nothing audited"
+        );
+        // Another Station's check-in does not stop this one's.
+        let other = tempfile::tempdir().unwrap();
+        let (registry, identity_dir, ..) = setup_station(other.path(), "a");
+        marks_in(&identity_dir);
+        registry.check_in("b", Default::default()).unwrap();
+        forget_marks(
+            registry.as_ref(),
+            &identity_dir,
+            "a",
+            NOWHERE,
+            true,
+            &mut never,
+            5.0,
+        )
+        .unwrap();
+    }
+
+    /// It has checked in nowhere for as long as the Registry can tell, and runs.
+    #[test]
+    fn marks_of_a_station_that_listens_and_reaches_no_registry_are_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, identity_dir, ..) = setup_station(dir.path(), "a");
+        let (marks, _) = marks_in(&identity_dir);
+        let station = TcpListener::bind(NOWHERE).unwrap();
+        let listen = station.local_addr().unwrap();
+        let forget = || {
+            let registry = registry.as_ref();
+            forget_marks(registry, &identity_dir, "a", listen, true, &mut never, 5.0)
+        };
+        let refused = forget().unwrap_err();
+        assert!(refused.contains(&listen.to_string()), "{refused}");
+        assert!(marks.exists());
+        assert!(registry.list_audit(10).unwrap().is_empty());
+        drop(station);
+        forget().unwrap();
+        assert!(!marks.exists());
+    }
+
+    #[test]
+    fn without_a_yes_a_person_confirms_and_no_terminal_means_no() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, identity_dir, ..) = setup_station(dir.path(), "a");
+        let (marks, _) = marks_in(&identity_dir);
+        let mut asked = Vec::new();
+        let mut decline = |costs: &str| -> Result<bool, String> {
+            asked.push(costs.to_owned());
+            Ok(false)
+        };
+        let refused = forget_marks(
+            registry.as_ref(),
+            &identity_dir,
+            "a",
+            NOWHERE,
+            false,
+            &mut decline,
+            5.0,
+        )
+        .unwrap_err();
+        assert!(refused.contains("left"), "{refused}");
+        assert!(
+            asked[0].contains("until"),
+            "what goes and until when is said first"
+        );
+        assert!(marks.exists());
+        let mut no_terminal =
+            |_: &str| -> Result<bool, String> { Err("run it again with --yes".to_owned()) };
+        let refused = forget_marks(
+            registry.as_ref(),
+            &identity_dir,
+            "a",
+            NOWHERE,
+            false,
+            &mut no_terminal,
+            5.0,
+        )
+        .unwrap_err();
+        assert!(refused.contains("--yes"), "{refused}");
+        assert!(marks.exists());
+        assert!(registry.list_audit(10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn where_the_audit_line_cannot_be_written_the_marks_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, identity_dir, ..) = setup_station(dir.path(), "a");
+        let (marks, lock) = marks_in(&identity_dir);
+        // A file where the audit directory goes: the Registry cannot be written to.
+        fs::create_dir_all(dir.path().join("registry")).unwrap();
+        fs::write(
+            dir.path().join("registry").join("audit"),
+            b"not a directory",
+        )
+        .unwrap();
+        let refused = forget_marks(
+            registry.as_ref(),
+            &identity_dir,
+            "a",
+            NOWHERE,
+            true,
+            &mut never,
+            5.0,
+        )
+        .unwrap_err();
+        assert!(refused.contains("audit line cannot be"), "{refused}");
+        assert!(marks.exists() && lock.exists());
+    }
+
+    #[test]
+    fn a_station_with_no_marks_has_nothing_to_forget() {
+        let dir = tempfile::tempdir().unwrap();
+        let (registry, identity_dir, ..) = setup_station(dir.path(), "a");
+        let said = forget_marks(
+            registry.as_ref(),
+            &identity_dir,
+            "a",
+            NOWHERE,
+            true,
+            &mut never,
+            5.0,
+        )
+        .unwrap();
+        assert!(said.contains("nothing to forget"), "{said}");
+        assert!(registry.list_audit(10).unwrap().is_empty());
     }
 
     fn issue(
