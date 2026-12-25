@@ -1,0 +1,419 @@
+import 'dart:math' as math;
+
+import 'package:flutter/semantics.dart' show SemanticsRole;
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../look.dart';
+import 'shell_words.dart';
+
+/// What asks a dialog to close, other than the app itself.
+enum ShellDismissal {
+  /// A press on the ground around it.
+  outside,
+
+  /// The Escape key, when nothing in the dialog took it.
+  escape,
+
+  /// Back: the key, the gesture, the browser's button.
+  back,
+
+  /// The sheet pulled down, or its handle pressed.
+  drag,
+}
+
+/// Shows a dialog in the middle of the window, or a sheet at the bottom of one narrower than [sheetBelow],
+/// changing between the two with the window while [builder]'s widget keeps its state. Completes with what
+/// `Navigator.pop` was given, or null.
+///
+/// It opens in the window of [context]: a panel out in a window has it there. [builder] gives a
+/// [ShellDialog], or content of its own; it sees the theme and the [ShellWords] of [context].
+///
+/// [dismissible] is asked before a dismissal, with what caused it; false leaves the dialog open. It may show
+/// a dialog of its own first ("Discard?"), answer false, and pop this one later. Null: always. The app's own
+/// `Navigator.pop` is not asked about.
+///
+/// [label] is what a screen reader calls it; a [ShellDialog] says its title.
+Future<T?> showShellDialog<T>(
+  BuildContext context, {
+  required WidgetBuilder builder,
+  double maxWidth = 560,
+  double sheetBelow = 600,
+  bool Function(ShellDismissal cause)? dismissible,
+  String? label,
+}) {
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final words = ShellWords.of(context);
+  return navigator.push(
+    _ShellDialogRoute<T>(
+      builder: builder,
+      maxWidth: maxWidth,
+      sheetBelow: sheetBelow,
+      dismissible: dismissible,
+      label: label,
+      words: words,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
+      still: MediaQuery.maybeDisableAnimationsOf(context) ?? false,
+    ),
+  );
+}
+
+class _ShellDialogRoute<T> extends PopupRoute<T> {
+  _ShellDialogRoute({
+    required this.builder,
+    required this.maxWidth,
+    required this.sheetBelow,
+    required this.dismissible,
+    required this.label,
+    required this.words,
+    required this.themes,
+    required this.still,
+  }) : super(requestFocus: true);
+
+  final WidgetBuilder builder;
+  final double maxWidth, sheetBelow;
+  final bool Function(ShellDismissal cause)? dismissible;
+  final String? label;
+  final ShellWords words;
+  final CapturedThemes themes;
+  final bool still;
+
+  @override
+  Color get barrierColor => Colors.black54;
+
+  // The framework's own dismissal does not say what asked: the barrier, Escape and back are answered here.
+  @override
+  bool get barrierDismissible => false;
+
+  @override
+  String get barrierLabel => words.closeDialog;
+
+  @override
+  Duration get transitionDuration =>
+      still ? Duration.zero : const Duration(milliseconds: 200);
+
+  void dismiss(ShellDismissal cause) {
+    if (!isCurrent || !(dismissible?.call(cause) ?? true)) return;
+    if (isCurrent) navigator?.pop();
+  }
+
+  @override
+  Widget buildModalBarrier() => AnimatedModalBarrier(
+    color: animation!.drive(
+      ColorTween(begin: barrierColor.withValues(alpha: 0), end: barrierColor),
+    ),
+    semanticsLabel: barrierLabel,
+    barrierSemanticsDismissible: true,
+    onDismiss: () => dismiss(ShellDismissal.outside),
+  );
+
+  @override
+  Widget buildPage(BuildContext context, Animation<double> _, _) =>
+      PopScope<Object?>(
+        canPop: false,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped) dismiss(ShellDismissal.back);
+        },
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                dismiss(ShellDismissal.escape),
+          },
+          // Escape comes from the focus, which is in here from the start.
+          child: FocusScope(
+            autofocus: true,
+            child: themes.wrap(
+              ShellWordsScope(
+                words: words,
+                child: _Place(
+                  route: this,
+                  content: Builder(builder: builder),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  @override
+  Widget buildTransitions(_, _, _, Widget child) => child;
+}
+
+/// Where the dialog is: in the middle, or along the bottom.
+class _Place extends StatefulWidget {
+  const _Place({required this.route, required this.content});
+
+  final _ShellDialogRoute<Object?> route;
+  final Widget content;
+
+  @override
+  State<_Place> createState() => _PlaceState();
+}
+
+class _PlaceState extends State<_Place> with SingleTickerProviderStateMixin {
+  final _content = GlobalKey();
+
+  /// How far the sheet is pulled down, in its own height.
+  late final _pulled = AnimationController(vsync: this);
+
+  late final _shown = CurvedAnimation(
+    parent: widget.route.animation!,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+
+  @override
+  void dispose() {
+    _shown.dispose();
+    _pulled.dispose();
+    super.dispose();
+  }
+
+  double get _height => math.max(1, _content.currentContext?.size?.height ?? 1);
+
+  void _pull(DragUpdateDetails drag) =>
+      _pulled.value += drag.primaryDelta! / _height;
+
+  void _letGo(DragEndDetails drag) {
+    if (_pulled.value > .3 || drag.primaryVelocity! > 700) {
+      widget.route.dismiss(ShellDismissal.drag);
+    }
+    if (widget.route.isCurrent) _back();
+  }
+
+  void _back() => _pulled.animateTo(
+    0,
+    duration: const Duration(milliseconds: 150),
+    curve: Curves.easeOut,
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final route = widget.route;
+    final look = LookTokens.of(context);
+    final media = MediaQuery.of(context);
+    final sheet = media.size.width < route.sheetBelow;
+    final keyboard = media.viewInsets.bottom;
+    final corner = Radius.circular(look.radius + 4);
+    final edge = media.size.height < 480 ? 12.0 : 24.0;
+    final dialog = KeyedSubtree(
+      key: _content,
+      child: Semantics(
+        role: SemanticsRole.dialog,
+        container: true,
+        scopesRoute: true,
+        namesRoute: route.label != null,
+        label: route.label,
+        explicitChildNodes: true,
+        child: Material(
+          color: look.raised,
+          elevation: 6,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+            side: BorderSide(color: look.border),
+            borderRadius: sheet
+                ? BorderRadius.vertical(top: corner)
+                : BorderRadius.all(corner),
+          ),
+          child: _Sheet(
+            state: sheet ? this : null,
+            child: SafeArea(
+              top: false,
+              left: sheet,
+              right: sheet,
+              bottom: sheet && keyboard == 0,
+              child: widget.content,
+            ),
+          ),
+        ),
+      ),
+    );
+    // The room the keyboard and the window's edges leave.
+    return Padding(
+      padding: sheet
+          ? EdgeInsets.only(top: media.padding.top + 24, bottom: keyboard)
+          : media.padding.copyWith(
+                  bottom: math.max(media.padding.bottom, keyboard),
+                ) +
+                EdgeInsets.all(edge),
+      child: Align(
+        alignment: sheet ? Alignment.bottomCenter : Alignment.center,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: sheet ? double.infinity : route.maxWidth,
+            minWidth: sheet ? double.infinity : 0,
+          ),
+          child: AnimatedBuilder(
+            animation: Listenable.merge([_shown, _pulled]),
+            child: dialog,
+            builder: (context, child) => Opacity(
+              opacity: sheet ? 1 : _shown.value,
+              child: FractionalTranslation(
+                translation: Offset(
+                  0,
+                  sheet ? 1 - _shown.value + _pulled.value : 0,
+                ),
+                child: child,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tells a [ShellDialog] the sheet it is in, or null in the middle of the window.
+class _Sheet extends InheritedWidget {
+  const _Sheet({required this.state, required super.child});
+
+  final _PlaceState? state;
+
+  static _PlaceState? of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_Sheet>()?.state;
+
+  @override
+  bool updateShouldNotify(_Sheet old) => state != old.state;
+}
+
+/// A dialog's content for [showShellDialog]: a title, a body that scrolls, and the actions, in view however
+/// long the body is.
+///
+/// To follow something that changes while it is open, build it again: put a `ListenableBuilder` around it in
+/// the dialog's builder.
+class ShellDialog extends StatelessWidget {
+  const ShellDialog({
+    super.key,
+    required this.title,
+    required this.body,
+    this.leading,
+    this.actions = const [],
+    this.scrolls = true,
+  });
+
+  final String title;
+
+  /// Before the title: an icon.
+  final Widget? leading;
+  final Widget body;
+
+  /// At the end, the main one last; where they do not fit beside each other, on lines of their own with the
+  /// main one first.
+  final List<Widget> actions;
+
+  /// Whether the dialog scrolls [body]. False for one that scrolls itself (a list): it gets the height
+  /// that is left.
+  final bool scrolls;
+
+  @override
+  Widget build(BuildContext context) {
+    final sheet = _Sheet.of(context);
+    final look = LookTokens.of(context);
+    final head = Padding(
+      padding: EdgeInsets.fromLTRB(20, sheet == null ? 20 : 4, 20, 12),
+      child: Row(
+        children: [
+          if (leading case final leading?) ...[
+            ExcludeSemantics(child: leading),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: Semantics(
+              container: true,
+              header: true,
+              namesRoute: true,
+              child: Text(title, style: Theme.of(context).textTheme.titleLarge),
+            ),
+          ),
+        ],
+      ),
+    );
+    const sides = EdgeInsets.symmetric(horizontal: 20);
+    return LayoutBuilder(
+      builder: (context, box) {
+        // In a very low window the title and the actions give way too, each scrolling in its part.
+        BoxConstraints part(double share) =>
+            BoxConstraints(maxHeight: box.maxHeight * share);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onVerticalDragUpdate: sheet?._pull,
+              onVerticalDragEnd: sheet?._letGo,
+              onVerticalDragCancel: sheet?._back,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (sheet != null) _Handle(sheet: sheet),
+                  ConstrainedBox(
+                    constraints: part(.35),
+                    child: SingleChildScrollView(primary: false, child: head),
+                  ),
+                ],
+              ),
+            ),
+            Flexible(
+              child: scrolls
+                  ? SingleChildScrollView(
+                      primary: false,
+                      padding: sides + const EdgeInsets.only(bottom: 16),
+                      child: DefaultTextStyle.merge(
+                        style: Theme.of(context).textTheme.bodyMedium
+                            ?.copyWith(color: look.text),
+                        child: body,
+                      ),
+                    )
+                  : body,
+            ),
+            if (actions.isNotEmpty)
+              ConstrainedBox(
+                constraints: part(.4),
+                child: SingleChildScrollView(
+                  primary: false,
+                  padding: sides + const EdgeInsets.only(top: 4, bottom: 16),
+                  child: OverflowBar(
+                    alignment: MainAxisAlignment.end,
+                    overflowAlignment: OverflowBarAlignment.end,
+                    spacing: 8,
+                    // On lines of their own the main one is first, in view in a low window too.
+                    overflowDirection: VerticalDirection.up,
+                    overflowSpacing: 4,
+                    children: actions,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _Handle extends StatelessWidget {
+  const _Handle({required this.sheet});
+
+  final _PlaceState sheet;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    button: true,
+    label: ShellWords.of(context).closeDialog,
+    onTap: () => sheet.widget.route.dismiss(ShellDismissal.drag),
+    child: SizedBox(
+      height: 20,
+      child: Center(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.outline,
+            borderRadius: BorderRadius.circular(2),
+          ),
+          child: const SizedBox(width: 32, height: 4),
+        ),
+      ),
+    ),
+  );
+}
