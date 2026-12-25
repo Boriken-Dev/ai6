@@ -3,12 +3,14 @@
 # two revisions agree, so each line is a fact about the tree and not a standing exemption.
 #
 #   <repository> <revision of the Dart package> <revision of the Rust crates>
-# guatiao: guatiao_flutter a186ddb3 draws form parts (a provider's settings by the provider chosen, a part beside its field in a map's entry, held paths in either spelling)
-# and the crates the workspace shares name 2e2de028. Between the two guatiao_serde, guatiao_intake
-# and guatiao_channel do not differ at all; the core crate gained records for Rust and C only, and
-# the Dart package gained validate and a strict wire reader: additions, no byte of a value on the
-# wire is written differently.
-Boriken-Dev/guatiao a186ddb31c7eece662c076e12700b11ca738dd13 2e2de028905cf9d5d272761a632d1281363987d0
+# guatiao: guatiao_flutter b2762747 draws form parts and a refusal in the person's words (the
+# keyword that refused and its limit), and the crates the workspace shares name 2e2de028. Between
+# the two guatiao_serde and guatiao_channel do not differ at all. guatiao_intake and the schema
+# check gained the refusal's keyword and limit, which is one more pair in the refusal's map and
+# one more pair in the wire's "invalid" detail map (the frame's bytes are the same); the core crate
+# gained records for Rust and C only, and the Dart package gained validate and a strict wire reader:
+# additions, no byte of a value on the wire is written differently.
+Boriken-Dev/guatiao b276274746b70de843d4ce3886f7b2ff47bc2596 2e2de028905cf9d5d272761a632d1281363987d0
 # coqui-acp: the Registry counts the Runs on an account with coqui-acp-seats, which came between the
 # two. No file of the repository's other crates or of its Dart packages differs.
 Boriken-Dev/coqui-acp 0aff57a9ae2f3663fd0d830245632296e5bcedd5 01bd1218df06b480607951bd9bc43c7aaaa847f7
