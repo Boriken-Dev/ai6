@@ -60,21 +60,19 @@ const imageAccept = [
 
 /// Asks the person for files from the window [context] is in: caney's `pickFiles`, which a test
 /// replaces.
-typedef FilePicker =
-    Future<PickAnswer> Function(
-      BuildContext context, {
-      bool multiple,
-      List<String> accept,
-    });
+typedef FilePicker = Future<PickAnswer> Function(
+  BuildContext context, {
+  bool multiple,
+  List<String> accept,
+});
 
 /// The files and picture a paste would give now, read in the click that asks: caney's
 /// `clipboardFiles`, which a test replaces. It is alsoWithText for the chat's own paste, so the
 /// button gives what the key would.
-typedef ClipboardReader =
-    Future<List<WindowFile>> Function(
-      BuildContext context, {
-      bool alsoWithText,
-    });
+typedef ClipboardReader = Future<List<WindowFile>> Function(
+  BuildContext context, {
+  bool alsoWithText,
+});
 
 /// What [imagesAmong] made of the files the person gave: the pictures, and the names of those
 /// that were none.

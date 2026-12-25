@@ -1084,9 +1084,8 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                     children: [
                       Text(
                         column.label,
-                        style: Theme.of(
-                          context,
-                        ).textTheme.bodySmall?.copyWith(color: tokens.muted),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: tokens.muted),
                       ),
                       cell,
                     ],
