@@ -54,9 +54,19 @@ class _BenchState extends State<_Bench> {
   /// What a poll does when a row changed.
   void change(int at, _Row row) => setState(() => rows = [...rows]..[at] = row);
 
+  // Methods, as a page's own are: the same function at every build.
+  Comparable<Object>? _sortName(_Row row) {
+    widget.counts.sort++;
+    return row.name;
+  }
+
+  String _searchOf(_Row row) {
+    widget.counts.search++;
+    return '${row.name} ${row.handler}';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final counts = widget.counts;
     return MaterialApp(
       home: Scaffold(
         body: OoDataTable<_Row>(
@@ -66,10 +76,7 @@ class _BenchState extends State<_Bench> {
             OoColumn(
               id: 'name',
               label: 'Name',
-              sortKey: (row) {
-                counts.sort++;
-                return row.name;
-              },
+              sortKey: _sortName,
               cell: (context, row) => Text(row.name),
             ),
             OoColumn(
@@ -87,10 +94,7 @@ class _BenchState extends State<_Bench> {
           ],
           route: route,
           onRoute: (next) => setState(() => route = next),
-          searchText: (row) {
-            counts.search++;
-            return '${row.name} ${row.handler}';
-          },
+          searchText: _searchOf,
           defaultSort: ('name', true),
           onOpen: (_) {},
           noun: 'agents',
