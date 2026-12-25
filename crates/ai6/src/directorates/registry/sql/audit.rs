@@ -193,30 +193,47 @@ impl SqlRegistry {
 
 impl AuditStore for SqlRegistry {
     fn record_audit(&self, entry: &AuditRecord) -> io::Result<()> {
-        entry.validate()?;
-        let limits = &self.current_limits().audit;
-        if !bounded(entry, limits.record_bytes)? {
-            return Err(invalid_data("audit entry exceeds the size limit"));
+        self.record_audits(std::slice::from_ref(entry))
+    }
+
+    fn record_audits(&self, entries: &[AuditRecord]) -> io::Result<()> {
+        if entries.is_empty() {
+            return Ok(());
         }
-        let row = AuditRow::of(entry)?;
-        // An instant before the year 0 has nothing before it to remove.
+        let limits = &self.current_limits().audit;
+        let mut rows = Vec::with_capacity(entries.len());
+        for entry in entries {
+            entry.validate()?;
+            if !bounded(entry, limits.record_bytes)? {
+                return Err(invalid_data("audit entry exceeds the size limit"));
+            }
+            rows.push(AuditRow::of(entry)?);
+        }
+        // The retention is counted from the newest entry; an instant before the year 0 has
+        // nothing before it to remove.
+        let newest_at = entries
+            .iter()
+            .map(|entry| entry.at)
+            .fold(f64::NEG_INFINITY, f64::max);
         let kept_from = limits
             .retention
             .get()
-            .and_then(|keep| moment(entry.at - keep.as_secs_f64()).ok());
+            .and_then(|keep| moment(newest_at - keep.as_secs_f64()).ok());
         self.db.write_records(|tx| {
             let records = tx.records()?;
             records.hold(&[&*TABLE])?;
-            records.insert(&TABLE, &row).map_err(|error| {
-                if error.kind() == coqui_db::ErrorKind::Conflict {
-                    io::Error::new(
-                        io::ErrorKind::AlreadyExists,
-                        "audit entry ID already exists",
-                    )
-                } else {
-                    error.into()
-                }
-            })?;
+            for row in &rows {
+                records.insert(&TABLE, row).map_err(|error| {
+                    if error.kind() == coqui_db::ErrorKind::Conflict {
+                        io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            "audit entry ID already exists",
+                        )
+                    } else {
+                        error.into()
+                    }
+                })?;
+            }
             if let Some(before) = kept_from {
                 self.remove_audit_before(tx, before)?;
             }

@@ -39,6 +39,8 @@ mod approvals;
 mod approvals_tests;
 mod assistant_log;
 mod audit;
+#[cfg(test)]
+mod audit_batch_tests;
 mod brief_rows;
 mod briefs;
 #[cfg(test)]

@@ -4331,6 +4331,19 @@ pub trait AuditStore {
     /// records older than `[registry.limits.audit] retention` before it.
     fn record_audit(&self, entry: &AuditRecord) -> io::Result<()>;
 
+    /// [`record_audit`](Self::record_audit) for each of `entries`. A Registry in a database writes
+    /// them in one transaction: all are stored or none, and the older records are removed once. The
+    /// default stores them one by one and stops at the first that is refused.
+    ///
+    /// # Errors
+    ///
+    /// As [`record_audit`](Self::record_audit), for the first entry refused.
+    fn record_audits(&self, entries: &[AuditRecord]) -> io::Result<()> {
+        entries
+            .iter()
+            .try_for_each(|entry| self.record_audit(entry))
+    }
+
     /// Returns the newest audit events, bounded to 500 metadata-only entries.
     fn list_audit(&self, limit: usize) -> io::Result<Vec<AuditRecord>>;
 

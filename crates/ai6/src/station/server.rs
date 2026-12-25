@@ -1317,12 +1317,13 @@ where
         &initial_findings,
         settings_report::sealing_is_unset(&config.station),
     );
-    for finding in initial_findings
+    // Each finding is an audit record, and all are written together: a Registry far away is asked
+    // once, not once for each.
+    let outside_policy: Vec<AuditRecord> = initial_findings
         .found
         .iter()
         .filter(|finding| finding.section == "facts" && finding.key.starts_with("sealing."))
-    {
-        let record = AuditRecord {
+        .map(|finding| AuditRecord {
             id: format!("secret-trust-outside-{}", uuid::Uuid::new_v4().simple()),
             actor: station_id.clone(),
             action: "secret.trust.outside_policy".to_owned(),
@@ -1330,10 +1331,10 @@ where
             resource: Some(format!("station:{station_id}")),
             target: finding.line(),
             at: unix_now(),
-        };
-        if let Err(error) = intake.record_audit(&record) {
-            tracing::error!(%error, "audit record secret.trust.outside_policy was not written");
-        }
+        })
+        .collect();
+    if let Err(error) = intake.record_audits(&outside_policy) {
+        tracing::error!(%error, "audit records secret.trust.outside_policy were not written");
     }
     let startup_recovery = recover_startup_missions(&mut missions)?;
     trials::remove_orphans(&state_dir);
