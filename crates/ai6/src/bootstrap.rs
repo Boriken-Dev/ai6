@@ -1049,9 +1049,12 @@ impl Located<Bootstrap> {
     /// As [`unex_state_dir`](Self::unex_state_dir) and
     /// [`provider_location`](Self::provider_location).
     pub fn unex_registry_location(&self) -> Result<String, BootstrapError> {
-        registry_location(&self.value.registry, self.provider_location()?, || {
-            self.unex_state_dir()
-        })
+        registry_location(
+            &self.value.registry,
+            self.provider_location()?,
+            made_for_the_file(&self.value.provider, self.dir()),
+            || self.unex_state_dir(),
+        )
     }
 
     /// The gateway's listener: `[unex] listen`, else [`DEFAULT_UNEX_LISTEN`].
@@ -1086,9 +1089,33 @@ fn provider_location(
         return Ok(location.clone());
     }
     match dir {
-        Some(dir) => Ok(dir.display().to_string()),
+        Some(dir) => Ok(file_location(dir)),
         None => platform_config_dir().map(|dir| fresh_location(&dir)),
     }
+}
+
+/// Where the provider is for a bootstrap file that names none: the directory holding the file
+/// when it holds records of the directory provider (a person keeps those by hand), else the
+/// database of a fresh install ([`fresh_location`] would not do: the file itself is in the
+/// directory), which a first start can write its seeded records to.
+#[cfg(feature = "sqlite")]
+fn file_location(dir: &Path) -> String {
+    if crate::directorates::m::config::FileProvider::holds_records(dir) {
+        dir.display().to_string()
+    } else {
+        format!("sqlite:{}", dir.join(FRESH_DATABASE).display())
+    }
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn file_location(dir: &Path) -> String {
+    dir.display().to_string()
+}
+
+/// Whether the provider's location is the one [`file_location`] made, no `[provider] location`
+/// naming it.
+fn made_for_the_file(provider: &ProviderSettings, dir: Option<&Path>) -> bool {
+    provider.location.is_none() && dir.is_some_and(|dir| file_location(dir).starts_with("sqlite:"))
 }
 
 /// The file of a SQLite provider in the configuration directory of an install that has no
@@ -1118,12 +1145,21 @@ fn fresh_location(dir: &Path) -> String {
 fn registry_location(
     registry: &RegistrySettings,
     provider: String,
+    made_for_the_file: bool,
     state_dir: impl FnOnce() -> Result<PathBuf, BootstrapError>,
 ) -> Result<String, BootstrapError> {
     if let Some(location) = &registry.location {
         return Ok(location.clone());
     }
     if is_sql_location(&provider) {
+        // An install that had a file Registry before the provider became a database keeps it.
+        if made_for_the_file {
+            if let Ok(kept) = state_dir().map(|dir| dir.join("registry")) {
+                if kept.is_dir() {
+                    return Ok(kept.display().to_string());
+                }
+            }
+        }
         return Ok(provider);
     }
     Ok(state_dir()?.join("registry").display().to_string())
@@ -1767,9 +1803,12 @@ impl Located<Bootstrap> {
     ///
     /// As [`state_dir`](Self::state_dir) and [`provider_location`](Self::provider_location).
     pub fn registry_location(&self) -> Result<String, BootstrapError> {
-        registry_location(&self.value.registry, self.provider_location()?, || {
-            self.state_dir()
-        })
+        registry_location(
+            &self.value.registry,
+            self.provider_location()?,
+            made_for_the_file(&self.value.provider, self.dir()),
+            || self.state_dir(),
+        )
     }
 
     /// The Registry's password: `[registry] password`, else the provider's when the Registry
@@ -1917,6 +1956,75 @@ mod tests {
         assert_eq!(fresh_location(&kept), kept.display().to_string());
     }
 
+    #[cfg(feature = "sqlite")]
+    fn located_file(dir: &Path, text: &str) -> Located<Bootstrap> {
+        let file = dir.join(FILE_NAME);
+        std::fs::write(&file, text).unwrap();
+        Bootstrap::find_in(&SearchPath {
+            explicit: Some(file),
+            variable: None,
+            candidates: Vec::new(),
+        })
+        .unwrap()
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_file_that_sets_only_the_listener_leaves_the_fresh_install_s_database() {
+        let root = tempfile::tempdir().unwrap();
+        let located = located_file(root.path(), "[unex]\nlisten = '127.0.0.1:0'\n");
+        let want = format!("sqlite:{}", root.path().join(FRESH_DATABASE).display());
+        assert_eq!(located.provider_location().unwrap(), want);
+        assert_eq!(located.registry_location().unwrap(), want);
+        assert_eq!(located.unex_registry_location().unwrap(), want);
+        // The gateway's listener is the Station's origin: both read the one setting.
+        assert_eq!(located.unex_listen(), "127.0.0.1:0".parse().unwrap());
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_directory_with_records_in_it_stays_the_provider_with_a_file_beside_them() {
+        for (what, name) in [
+            ("a family file", "agents.toml"),
+            ("a family file in yaml", "operations.yaml"),
+            ("a Station's own records", "stations/one/theaters.json"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let record = root.path().join(name);
+            std::fs::create_dir_all(record.parent().unwrap()).unwrap();
+            std::fs::write(&record, "").unwrap();
+            let located = located_file(root.path(), "[unex]\nlisten = '127.0.0.1:0'\n");
+            assert_eq!(
+                located.provider_location().unwrap(),
+                root.path().display().to_string(),
+                "{what}"
+            );
+        }
+        // The machine's system limits file and other files are not records.
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("policies.cfg"), "").unwrap();
+        std::fs::write(root.path().join("notes.txt"), "").unwrap();
+        let located = located_file(root.path(), "[unex]\nlisten = '127.0.0.1:0'\n");
+        assert!(located.provider_location().unwrap().starts_with("sqlite:"));
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_file_that_names_a_provider_keeps_it_and_a_file_registry_already_there_is_kept() {
+        let root = tempfile::tempdir().unwrap();
+        let located = located_file(root.path(), "[provider]\nlocation = 'sqlite:other.db'\n");
+        assert!(located.provider_location().unwrap().ends_with("other.db"));
+        let state = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(state.path().join("registry")).unwrap();
+        let text = format!(
+            "[station]\nstate_dir = '{0}'\n[unex]\nstate_dir = '{0}'\n",
+            state.path().display().to_string().replace('\\', "/")
+        );
+        let located = located_file(root.path(), &text);
+        let kept = state.path().join("registry").display().to_string();
+        assert_eq!(located.registry_location().unwrap(), kept);
+        assert_eq!(located.unex_registry_location().unwrap(), kept);
+    }
     #[test]
     fn with_no_paths_the_programs_own_directories_are_scanned_and_a_set_path_replaces_them() {
         let root = tempfile::tempdir().unwrap();

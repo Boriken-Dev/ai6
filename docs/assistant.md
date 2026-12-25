@@ -1629,32 +1629,39 @@ own key unless they share one: set `[unex] agent_link_identity` in `ai6.cfg` to 
 (a reference to the key in a secret provider, or to one file kept owner-only on each gateway), or have each
 relay pin the gateway it dials (`--peer`). A relay that pins one gateway's ID will refuse another's.
 
-| Setting | Default | `[assistant.own_agent]` |
+The bounds are settings, `[assistant.own_agent]` in the `assistant` record:
+
+<!-- schema:record.assistant.own_agent:begin -->
+| Key | Default | Meaning |
 | --- | --- | --- |
-| A code lasts | 300 seconds, once | `code_ttl` |
-| Links a person holds at once (a revoked one frees its place) | 4 | `links_per_person` |
-| Live connections a person's links hold between them | 4 | `connections_per_person` |
-| The longest message on a link | 1 MiB | `frame_bytes` |
-| A connection says hello within | 30 seconds | `hello_timeout` |
-| A key is proved within | 5 seconds | `proof_timeout` |
-| A key without a link presents its code within, after its proof; later it is closed and counted as a refusal from its address | 5 seconds | `code_timeout` |
-| Sockets proving a key, per address and in all | 32 and 256 | `sockets_per_address`, `sockets` |
-| Connections of keys without a link, in all and per address (an IPv6 address counts as its /48) | 64 and 2 | `unlinked`, `unlinked_per_address` |
-| Refused codes of an address are audited as one record per | 60 seconds | `refusal_window` |
-| A permission request their agent forwards waits | 120 seconds, then it is refused | `permission_timeout` (read by the conversation that runs on the link) |
-| A quiet link is checked every | 30 seconds; three silent ones close it | `idle_ping`, `idle_misses` (3) |
-| A running link and its person are looked at again every | 1 second: a revoked link ends within it | `recheck` |
-| Messages queued each way on a link | 256; an agent that fills its queue is cut off | `stream_queue` |
-| A message waits for room on a full queue for | 30 seconds, then the link is closed | `send_wait` |
-| Tool calls of one turn that get a card | 1,024; a later call gets none, and the turn says how many were left out | `tool_cards_per_turn` |
-| Slash commands kept of an agent's announcement | 256; the event says how many were left out | `commands` |
-| A conversation with no turn keeps the link for | 600 seconds, or until its last socket closes; its next message opens the session again | `idle_release` |
-| Permission requests of one conversation waiting for the person | 2; the next is refused | `pending_permissions` |
-| Log rows one conversation on a link writes in a minute | 120; the rest of the minute is shown, not logged | `log_rows_per_minute` |
-| Seconds the tool token of an agent on a link is accepted; each message of the person renews it | 900 | `token_ttl` |
-| Seconds a tool token a page gives an agent a browser provider offers is accepted | 300 | `page_token_ttl` |
-| Page tokens one conversation holds at once | 4; the oldest is withdrawn | `page_tokens` |
-| Bytes of a tool's title and input a permission request shows | 2048, cut after | `card_input_bytes` |
+| `code_ttl` | 300 | **A link code lasts.** Seconds a code a person asks for stays good. It is single use as well. |
+| `links_per_person` | 4 | **Links per person.** Links to their own agents one person may hold at once; a revoked link frees its place. |
+| `frame_bytes` | 1 MiB | **Longest message on a link.** Bytes of one message on a link. |
+| `hello_timeout` | 30 | **A link says hello within.** Seconds a connection has to finish its proof and, when its key is not known, to present its code. |
+| `permission_timeout` | 120 | **A permission request waits.** Seconds the person has to answer a permission request their agent forwards before it is refused. |
+| `idle_ping` | 30 | **Check a quiet link every.** Seconds between two checks that a quiet link is still there; a link that stays silent for three of them is closed. |
+| `idle_release` | 600 | **A quiet conversation keeps the link for.** Seconds an agent's conversation may sit with no turn before it lets go of the link, so another conversation can use it; the next message opens the session again. |
+| `unlinked` | 64 | **Connections not yet linked.** Connections held at once, from all addresses, that are not yet a person's link: proving, or presenting a code. It is well above the per-address bound, so one address cannot fill it. |
+| `pending_permissions` | 2 | **Permission requests waiting.** Permission requests of one conversation's agent that wait for the person at once; the next is refused. |
+| `log_rows_per_minute` | 120 | **Log rows a minute.** Log rows one own-agent conversation writes in a minute; what comes after is shown and not logged until the minute is over. |
+| `token_ttl` | 900 | **An agent's tool token lasts.** Seconds the tool token an own agent holds is accepted; each of the person's messages renews it, and a link that drops loses it. |
+| `page_token_ttl` | 300 | **A page token lasts.** Seconds a tool token a page hands an agent it speaks to itself (one a browser provider offers) is accepted. It is not renewed: the page asks for another. |
+| `page_tokens` | 4 | **Page tokens per conversation.** Page tokens one conversation holds at once; the oldest is withdrawn to make room. |
+| `card_input_bytes` | 2 KiB | **Longest title and input on a permission request.** Bytes of a tool's title and of its input a permission request shows the person; longer text is cut. |
+| `unlinked_per_address` | 2 | **Connections not yet linked, per address.** Connections from one address that are not yet a person's link and whose key is unknown: presenting a code. A linked key does not use one. |
+| `sockets_per_address` | 32 | **Sockets proving a key, per address.** Sockets from one address that have not finished proving a key; waiting for the first message costs no thread. |
+| `sockets` | 256 | **Sockets proving a key, in all.** Sockets from all addresses together that have not finished proving a key; one more is turned away with 429. Each holds a thread once it has sent its first message. |
+| `proof_timeout` | 5 | **A key is proved within.** Seconds a socket has to finish proving its key; kept under `hello_timeout`, which also covers the code. |
+| `code_timeout` | 5 | **A key without a link presents its code within.** Seconds a key with no link has, after its proof, to present its code; the connection then ends and counts as a refusal from its address. Kept under `hello_timeout`, which bounds the whole connection. |
+| `connections_per_person` | 4 | **Live links per person.** Live connections one person's links may hold in all; a link holds one, and a new one replaces its old. |
+| `refusal_window` | 60 | **Refused codes are audited once per.** Seconds over which refused codes from one address are written to the audit log as one record with a count. |
+| `idle_misses` | 3 | **Quiet checks before a link is closed.** Quiet intervals (of `idle_ping` seconds each) after which a link that stays silent is closed. |
+| `recheck` | 1 | **A running link is rechecked every.** Seconds between two looks at whether a running link and its person still stand; a longer wait delays the end of a revoked link. |
+| `stream_queue` | 256 | **Messages queued each way on a link.** Messages each way an attached conversation queues; an agent that fills its queue is cut off, a conversation that fills its own waits `send_wait`. |
+| `send_wait` | 30 | **A message waits for room on a link for.** Seconds an outbound message waits on a full queue before the link is closed. |
+| `tool_cards_per_turn` | 1,024 | **Tool cards per turn.** Tool calls of one turn that get a card; a later call gets none, and the turn says how many were left out. |
+| `commands` | 256 | **Commands kept of an announcement.** Slash commands of an agent's announcement that are kept; the event says how many were left out. |
+<!-- schema:record.assistant.own_agent:end -->
 
 Revoked links are kept for the person to see for `[registry.limits.agent_links] revoked_keep` (90 days), and a link never confirmed lapses after `pending_ttl` (a day), and
 removed by the next bind after that; only links that stand count against `links`. A row of the Registry

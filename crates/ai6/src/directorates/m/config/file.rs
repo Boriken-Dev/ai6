@@ -45,6 +45,24 @@ impl FileProvider {
         Self { root: root.into() }
     }
 
+    /// Whether `dir` holds records of this provider: a family file there or in a Station's own
+    /// directory under it. A directory that cannot be read, or whose files this provider would
+    /// refuse, counts as holding them: it is kept as it is and the provider says what is wrong.
+    pub(crate) fn holds_records(dir: &Path) -> bool {
+        if !dir.is_dir() {
+            return false;
+        }
+        if Self::found(dir).map_or(true, |found| !found.is_empty()) {
+            return true;
+        }
+        let Ok(stations) = fs::read_dir(dir.join(STATIONS_DIR)) else {
+            return false;
+        };
+        stations
+            .flatten()
+            .any(|entry| Self::found(&entry.path()).map_or(true, |found| !found.is_empty()))
+    }
+
     /// The configuration directory.
     pub fn root(&self) -> &Path {
         &self.root

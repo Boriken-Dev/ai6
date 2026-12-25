@@ -535,6 +535,114 @@ mod tests {
         );
     }
 
+    /// The sections that have settings of their own and no generated table in any doc yet: their
+    /// keys are narrated in the prose of `docs/` or reached by the record forms, and a table for each
+    /// is owed (`works_by_default`). A new settings struct is not on it: the test below fails until
+    /// it has a table in a doc (a `<!-- schema:SECTION:begin -->` pair, written by this program) or is
+    /// named here.
+    const UNTABLED: &[&str] = &[
+        "record.station.probes",
+        "record.station.denials",
+        "record.station.placement",
+        "record.station.ops",
+        "record.unex.passkey",
+        "record.assistant",
+        "record.assistant.org",
+        "record.assistant.external",
+        "record.operation",
+        "record.operation.workspace",
+        "record.operation.cover_identity",
+        "record.operation.budget",
+        "record.operation.subtree",
+        "record.operation.exposure",
+        "record.operation.quarantine",
+        "record.operation.green_ink",
+        "record.operation.review",
+        "record.operation.harness",
+        "record.operation.promotion.field",
+        "record.operation.promotion.00",
+        "record.operation.scorecard",
+        "record.operation.retention",
+        "record.agent",
+        "record.agent.limits",
+        "record.agent.budget",
+        "record.role",
+        "record.role.review",
+        "record.cover",
+        "record.roster",
+        "record.roster.reports",
+        "record.roster.usage",
+        "record.roster.model_check",
+        "record.compartment",
+        "record.review.arbiter",
+        "record.registry.limits.agent_links",
+        "record.registry.limits.api_keys",
+        "record.registry.limits.holds",
+        "record.registry.limits.mail",
+        "record.registry.limits.principals",
+        "record.cache",
+        "record.source.status_labels",
+        "record.source.status_transitions",
+        "record.source.decisions",
+        "record.source.preflight",
+        "unex",
+        "unex.plugins",
+        "unex.access",
+        "unex.pages",
+        "unex.tls",
+        "unex.link",
+        "unex.liaison",
+        "station",
+        "station.plugins",
+        "station.identity",
+        "station.secrets",
+        "station.peers",
+        "station.node",
+        "oo.agents",
+        "oo.secret_prompts",
+    ];
+
+    /// What a doc says of the sections that have a generated table.
+    fn tabled_sections() -> std::collections::BTreeSet<String> {
+        let mut found = std::collections::BTreeSet::new();
+        for doc in DOCS {
+            let text = std::fs::read_to_string(repository().join(doc)).unwrap();
+            for line in text.lines() {
+                if let Some(name) = line
+                    .strip_prefix("<!-- schema:")
+                    .and_then(|rest| rest.strip_suffix(":begin -->"))
+                {
+                    found.insert(name.to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn every_table_of_settings_has_a_generated_table_in_a_doc_or_a_reason_it_has_none() {
+        let tabled = tabled_sections();
+        let mut missing = Vec::new();
+        for (section, _) in super::super::sections() {
+            let has_settings = table(&section).is_ok_and(|text| text.lines().count() > 2);
+            if has_settings && !tabled.contains(&section) && !UNTABLED.contains(&section.as_str()) {
+                missing.push(section);
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "settings with no generated table: put `<!-- schema:SECTION:begin -->` and \
+             `<!-- schema:SECTION:end -->` in a doc of `DOCS` and run settings_reference, or name \
+             the section in UNTABLED with a reason:\n{}",
+            missing.join("\n")
+        );
+        for named in UNTABLED {
+            assert!(
+                !tabled.contains(*named),
+                "{named} has a table now: take it off UNTABLED"
+            );
+        }
+    }
     #[test]
     fn a_marker_naming_no_section_is_refused() {
         let copy = copied("docs/operations.md", |text| {

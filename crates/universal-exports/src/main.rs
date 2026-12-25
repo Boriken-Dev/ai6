@@ -482,11 +482,16 @@ async fn run(cli: Cli) -> Result<(), String> {
             ),
         }
     }
-    if sign_in_default && let Some(notice) = host_pam_notice() {
-        eprintln!("universal-exports: {notice}");
-    }
+    let pam = if sign_in_default {
+        host_pam()
+    } else {
+        HostPam::default()
+    };
     if sign_in_default {
-        default_sign_in(&mut snapshot.settings.unex, listen);
+        if let Some(notice) = &pam.notice {
+            eprintln!("universal-exports: {notice}");
+        }
+        default_sign_in_on(&mut snapshot.settings.unex, listen, &pam);
     }
     let record = snapshot.settings.unex.clone();
     if let Some(notice) = loopback_proxies_notice(&record) {
@@ -553,7 +558,7 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .load_degraded("")
                 .map_err(|error| format!("the configuration provider: {error}"))?;
             if sign_in_default {
-                default_sign_in(&mut snapshot.settings.unex, listen);
+                default_sign_in_on(&mut snapshot.settings.unex, listen, &pam);
             }
         }
     }
@@ -2334,9 +2339,39 @@ const PAM_SERVICE: &str = "coqui-access";
 #[cfg(unix)]
 const PAM_DIRECTORIES: [&str; 3] = ["/etc/pam.d", "/usr/lib/pam.d", "/usr/etc/pam.d"];
 
-/// What a start says, before anybody signs in, when `directories` hold no file for `service`:
-/// PAM then checks every password under `other`, which refuses everyone on most hosts. `None`
-/// when the service has a file in one of them.
+/// The PAM services a host has that check a password as its login does, tried in this order when
+/// it has no file for [`PAM_SERVICE`]: the gateway then checks under the first of them instead of
+/// `other`, which refuses everyone on most hosts. Both only name an `auth` and an `account` stack
+/// of the host's own.
+#[cfg(unix)]
+const PAM_FALLBACK_SERVICES: [&str; 2] = ["login", "system-auth"];
+
+/// The first of `fallbacks` that has a file in one of `directories`, when none has one for
+/// `service`. `None` when `service` has its file, or no fallback has.
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "only a Unix host checks through PAM")
+)]
+fn pam_fallback<'a>(
+    service: &str,
+    fallbacks: &[&'a str],
+    directories: &[std::path::PathBuf],
+) -> Option<&'a str> {
+    let has = |name: &str| {
+        directories
+            .iter()
+            .any(|directory| directory.join(name).is_file())
+    };
+    if has(service) {
+        return None;
+    }
+    fallbacks.iter().copied().find(|name| has(name))
+}
+
+/// What a start says, before anybody signs in, when `directories` hold no file for `service`
+/// and no service of the host can stand in for it: PAM then checks every password under `other`,
+/// which refuses everyone on most hosts. `None` when the service has a file in one of them. The
+/// notice is one command for the host's administrator.
 #[cfg_attr(
     not(unix),
     allow(dead_code, reason = "only a Unix host checks through PAM")
@@ -2352,33 +2387,102 @@ fn pam_service_notice(service: &str, directories: &[std::path::PathBuf]) -> Opti
         .iter()
         .map(|directory| directory.display().to_string())
         .collect();
+    let first = directories.first()?;
+    let base = if directories
+        .iter()
+        .any(|directory| directory.join("common-auth").is_file())
+    {
+        "common-auth"
+    } else {
+        "system-auth"
+    };
+    let (auth, account) = if base == "common-auth" {
+        ("@include common-auth", "@include common-account")
+    } else {
+        ("auth include system-auth", "account include system-auth")
+    };
     Some(format!(
         "the host has no PAM service `{service}` (looked in {}), so PAM checks passwords under \
          `other`, which refuses every account on most hosts and nobody can sign in with a password. \
-         As the host's administrator, make the file `{service}` in the first of those directories: \
-         on Fedora and Red Hat `auth include system-auth` and `account include system-auth`, on \
-         Debian and Ubuntu `@include common-auth` and `@include common-account`",
-        looked.join(", ")
+         As root, run: printf '{auth}\\n{account}\\n' > {}/{service}",
+        looked.join(", "),
+        first.display()
     ))
 }
 
-/// [`pam_service_notice`] for this host: only a Unix host checks passwords through PAM.
-fn host_pam_notice() -> Option<String> {
+/// What a gateway does about its PAM service on this host: the service it checks under when it
+/// is not the default (a service of the host's that stands in for it), and what it tells the
+/// person, if anything.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct HostPam {
+    service: Option<String>,
+    notice: Option<String>,
+}
+
+/// [`HostPam`] for `directories`.
+#[cfg_attr(
+    not(unix),
+    allow(dead_code, reason = "only a Unix host checks through PAM")
+)]
+fn pam_for(fallbacks: &[&str], directories: &[std::path::PathBuf]) -> HostPam {
+    match pam_fallback(PAM_SERVICE, fallbacks, directories) {
+        Some(name) => HostPam {
+            service: Some(name.to_owned()),
+            notice: Some(format!(
+                "the host has no PAM service `{PAM_SERVICE}`, so passwords are checked under the \
+                 host's `{name}`; make `{PAM_SERVICE}` in {} for a service of its own",
+                directories
+                    .first()
+                    .map_or_else(String::new, |first| first.display().to_string())
+            )),
+        },
+        None => HostPam {
+            service: None,
+            notice: pam_service_notice(PAM_SERVICE, directories),
+        },
+    }
+}
+
+/// [`pam_for`] this host: only a Unix host checks passwords through PAM.
+fn host_pam() -> HostPam {
     #[cfg(unix)]
     {
         let directories: Vec<std::path::PathBuf> = PAM_DIRECTORIES
             .iter()
             .map(std::path::PathBuf::from)
             .collect();
-        pam_service_notice(PAM_SERVICE, &directories)
+        pam_for(&PAM_FALLBACK_SERVICES, &directories)
     }
     #[cfg(not(unix))]
     {
         let _ = PAM_SERVICE;
-        None
+        HostPam::default()
     }
 }
 
+/// [`default_sign_in`] with the PAM service `pam` chose.
+fn default_sign_in_on(record: &mut UnexRecord, listen: std::net::SocketAddr, pam: &HostPam) {
+    if default_sign_in(record, listen)
+        && let Some(service) = &pam.service
+    {
+        use_pam_service(record, service);
+    }
+}
+
+/// Has the host's accounts check passwords under `service`, the one setting of that provider the
+/// gateway chooses for itself.
+fn use_pam_service(record: &mut UnexRecord, service: &str) {
+    let mut settings = ai6::guatiao::Map::new();
+    settings.set("pam_service", service.to_owned());
+    let Ok(config) = ai6::ProviderConfig::from_value(&settings.into()) else {
+        return;
+    };
+    for provider in &mut record.authenticators {
+        if provider.provider == SYSTEM_PROVIDER && provider.config.is_none() {
+            provider.config = Some(config.clone());
+        }
+    }
+}
 /// The name of the account this process runs as, as the other `ai6` commands take it.
 fn os_account() -> Option<String> {
     std::env::var("USER")
@@ -2532,6 +2636,41 @@ mod tests {
         assert_eq!(pam_service_notice("coqui-access", &directories), None);
     }
 
+    #[test]
+    fn a_host_with_no_file_for_the_service_checks_under_one_of_its_own_and_says_so() {
+        let pam = tempfile::tempdir().unwrap();
+        let directories = vec![pam.path().to_path_buf()];
+        let fallbacks = ["login", "system-auth"];
+        // Nothing to stand in: one command for the administrator, exact.
+        let bare = pam_for(&fallbacks, &directories);
+        assert_eq!(bare.service, None);
+        let notice = bare.notice.expect("a notice");
+        assert!(
+            notice.contains(&format!(
+                "As root, run: printf 'auth include system-auth\\naccount include system-auth\\n' > {}/coqui-access",
+                pam.path().display()
+            )),
+            "{notice}"
+        );
+        // A host with a login service of its own is checked under it.
+        std::fs::write(pam.path().join("login"), "auth include system-auth\n").unwrap();
+        let stood_in = pam_for(&fallbacks, &directories);
+        assert_eq!(stood_in.service.as_deref(), Some("login"));
+        assert!(stood_in.notice.unwrap().contains("`login`"));
+        let mut record = UnexRecord::default();
+        assert!(default_sign_in(&mut record, loopback()));
+        use_pam_service(&mut record, "login");
+        let config = record.authenticators[0].config.as_ref().expect("a setting");
+        let value = serde_json::to_string(config).unwrap();
+        assert!(value == r#"{"pam_service":"login"}"#, "{value}");
+        // The service's own file wins, and says nothing.
+        std::fs::write(
+            pam.path().join("coqui-access"),
+            "auth include system-auth\n",
+        )
+        .unwrap();
+        assert_eq!(pam_for(&fallbacks, &directories), HostPam::default());
+    }
     #[test]
     fn a_stored_record_the_gateway_cannot_read_is_left_out_and_reported_degraded() {
         let root = tempfile::tempdir().unwrap();
