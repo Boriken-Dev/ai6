@@ -1,0 +1,358 @@
+# guatiao_flutter — API header
+
+Flutter widgets for guatiao values: https://github.com/Boriken-Dev/guatiao/
+Self-contained — this file ships with the package, so it names no repo path.
+Depends on Flutter's SDK (3.47 or later), `package:material_ui`, whose
+widgets it draws with (an app on `package:flutter/material.dart` has another
+`Theme`: give the view one of material_ui's, and its `Material`), package:guatiao
+and package:guatiao_intake at the same version; needs their native library
+(see package:guatiao_intake's header) or, on the web, the module the page
+loaded with `loadModule`.
+
+Import `package:guatiao_flutter/guatiao_flutter.dart`.
+
+## Forms
+
+### `IntakeFormView`
+
+`IntakeFormView({required model, choicesFor, problems = {}, notes = {},
+prose, enabled = true, unavailable = {}, unavailableChoices = {}, onPickBytes,
+onSaveBytes, fieldBuilder, entryBuilder, newEntry, frame, unsetChoice =
+false, onSubmitted})` draws a `FormModel`; put it in a scrollable.
+
+- `choicesFor(slot)` answers `FieldChoices?` for the field a `FormFieldSlot`
+  describes (its `format`, `widget`, `holder`, `root`), asked for every
+  field and again whenever anything in the record changes. A held value
+  no longer offered (by the app or the schema's `enum`) stays, shown with
+  `FormWords.notOffered`, and `value()` keeps it.
+- `problems`: path to message, shown before the model's own `issues`.
+- `notes`: path to text shown with the field (`form-note-<path>`); it
+  refuses nothing.
+- `fieldBuilder(context, slot, standard)` draws each field: answer
+  `standard` (the form's own control, which changes nothing), wrap it, or
+  draw another.
+- `entryBuilder(context, entry, standard)` draws each entry of a list or a
+  map of groups: answer `standard` (the form's own entry, which changes
+  nothing), wrap it, or draw another from the `FormEntrySlot`. An entry
+  keeps its controls' state and focus when it moves or one before it is
+  taken out, drawn either way; a builder that keys what it draws by the
+  entry's path loses that.
+- `FormEntrySlot`: `model`, `path` (the entry's), `ownerPath`, `schema`
+  (each entry's), `position` (a list's) or `entryKey` (a map's), `title`,
+  `enabled`, `reason` (why it may not be changed) and `lock` (why it may
+  not be taken out); `members`, the shown members' controls by key in the
+  order the form lays them out (a part's members beside its field among
+  them, the field itself left out), each drawn as anywhere else
+  (`fieldBuilder` and `frame` apply), and `advanced`, those folded behind
+  "more settings", which `members` leaves out; `moveUp`, `moveDown`,
+  `remove`, `null` where the form's own button is disabled or absent; and
+  `buttons`, those buttons as the form draws them, keys and tooltips
+  included. It holds no value: a secret is read only through its member's
+  control.
+- `newEntry(field)` answers the map an entry the person adds to a list or a
+  map of groups begins with, given the list's or map's `FormFieldSlot`, or
+  `null` for an empty one (the default without it). A key not given takes
+  its default, as in an empty entry; a key given is written, and stays
+  even when it is the default. An answer that is not a map with text keys
+  is an `ArgumentError` naming no value. What it answers is not a change by
+  the person: a secret in it is held, drawn as set and never shown.
+- `frame(context, slot, control)`: when given, each control is drawn bare
+  (no title, help, note or problem text of its own; a problem still marks
+  its border) and the frame draws them from the slot. A screen reader hears
+  the title, help, problem and note from the control: put what the frame
+  draws of them in an `ExcludeSemantics`, or they are heard twice.
+- `prose(context, text, style)` draws the helps (a section's too), notes and
+  reasons, dialogs included, in place of `FormProse`, which draws the code
+  between backticks as code (`` The `bw` program ``) and tells a screen
+  reader the text without them. The code has the font around it on a tint: a page
+  has no other font than the app brings, and an app that brings one draws
+  `FormProse(text, style: style, codeStyle: ...)`. `FormProse(text, {style,
+  codeStyle, maxLines, overflow})` is also there for an app's own `frame`, whose `slot.help` and
+  `slot.note` keep the backticks; `FormProse.plain(text)` leaves them out,
+  `FormProse.partsOf(text)` splits. Only code spans are read, no other
+  mark-up. A problem is drawn as it is written, since a backtick may be part
+  of what it names, and so are titles.
+- `unsetChoice: true` draws an optional boolean as a choice of not set, on
+  and off (`FormWords.notSet`, `trueChoice`, `falseChoice`), for when a
+  value not given means something of its own.
+- `onSubmitted(path)` hears Enter in a one-line field (text, number,
+  number-or-word, a map entry's value, an open choice); a text area takes
+  Enter as a new line, and the box adding an entry adds it.
+- `unavailable`: path to reason. The field is disabled and greyed with its
+  reason, its value kept. Everything under it is disabled too, and an entry
+  of a list or map can be named (`tags[1]`, `env[PATH]`). A container whose
+  entry, or something in it, is unavailable cannot take that entry out, and
+  an arm of a union or variant cannot be switched while a field under it is
+  unavailable (the switch would drop it).
+- `unavailableChoices`: path, then choice, to reason. An unavailable choice
+  is listed greyed with its reason and is never newly chosen, typed in
+  included; a field holding one is locked, and keeps it.
+- `onPickBytes(path, field)` answers `Uint8List?`; `onSaveBytes(path, bytes,
+  field)`. Without them a bytes field cannot be filled or saved. A sensitive
+  bytes field shows `Set`, never a length.
+- `FieldChoices(values, {open = false, labels = {}, details = {}})`: what a
+  field that names something may hold; `open` takes a typed value too;
+  `details` a second line under a value's label (a chip's tooltip in a
+  list).
+- `FormFieldSlot`: `model`, `path`, `schema`, `hints`, `required`,
+  `enabled`, `title` and `help` (`FormWords.textOf`, else the schema's),
+  `problem`, `note`, `sensitive`; `format` (its entries' for a list),
+  `widget`, `isHeld`, `value` and `text` (`null` when `sensitive`: a secret,
+  or a field with one in it, says only that something is held), `setValue`,
+  `setText`, `remove`; `holder` (the object or list the field is in) and
+  `root` (the record), read-only views of the value as it stands now, its
+  secrets included, not copies. A field held by a host (`held`) is
+  `sensitive`, its `isHeld` true.
+- A list of groups with two entries or more has up and down buttons on each
+  (`form-up-<path>-<i>`, `form-down-<path>-<i>`, `model.moveInList`),
+  disabled while either entry holds something unavailable; every entry of a
+  list or map of groups has a remove button (`form-remove-<path>-<i>`,
+  `form-remove-<path>-<key>`).
+- A number-or-word field holding `null` shows the word chosen where the
+  schema's `default` is that word, and otherwise an empty box with the
+  default; nothing is written until it is touched.
+- Typedefs `FormProseBuilder`, `ChoicesFor`, `EntryBuilder`, `FieldBuilder`, `FieldFrame`,
+  `FieldSubmitted`, `NewEntry`, `PickBytes`, `SaveBytes`.
+
+### `FormWords`
+
+Every text the package draws or answers: titles' marks, defaults, buttons,
+tooltips, semantics labels, dialog buttons and the texts of `issues` and
+`check()`. English by default; an app subclasses it and gives it to
+`FormModel(words:)`, which the view reads.
+
+- `textOf(path, field)` answers a `FieldText({title, help, unit,
+  placeholder, unset})` in place of the schema's and the form's, or `null`;
+  it is the one place a field's words are given. `unset` is what the field
+  is called wherever the form says it holds nothing: a choice's and a
+  picker's empty entry (`notSet`, `none`, or `defaultIs` with a default),
+  an optional boolean drawn as a choice, a union's arm or a variant not
+  chosen (`byDefault`, `notSet`), an empty list or one-or-many field, empty
+  bytes (`empty`), a read-only secret holding nothing, and the hint of an
+  empty box with a default, in place of the default's text (`Default: 5`).
+  `null` keeps the form's words.
+- `invalid(field, refusal)` words what the library refused, given the
+  field's schema and a `FormRefusal({keyword, limit, expected,
+  message})`: the JSON Schema keyword that refused as the schema spells it
+  and its limit copied from the schema (the missing member's name for
+  `required`, the arms' names for `x-variant-tag`, `null` for a keyword
+  whose limit is a subschema; both `null` where no keyword refused), what
+  the field expects when the refusal is of the field itself (`null` for an
+  entry or a member in it), and the library's English sentence, which
+  never quotes the value. English answers `Expects <expected>.`, else the
+  sentence. `needed(field)` words a required field with no value.
+- The rest: `requiredTitle`, `defaultIs`, `switchedOn`, `switchedOff`,
+  `number`, `several`, `notSet`, `trueChoice`, `falseChoice`,
+  `notOffered`, `none`, `byDefault`, `custom`, `moreSettings`,
+  `secretHeld`, `reveal`, `conceal`, `copy`, `clearSecret`, `keepSecret`,
+  `empty`, `held`, `bytes`, `choose`, `save`, `clear`, `edit`, `view`,
+  `close`, `entry`, `addTo`, `add`, `remove`, `removeEntry`, `moveUp`,
+  `moveDown`, `newKey`, `valueOf`, `notBoolean`, `notWhole`, `notNumber`,
+  `notBase64`, `atLeast`, `atMost`, `keyTaken`, `partPending`.
+
+### `FormModel` (a `ChangeNotifier`)
+
+`FormModel({required schema, form, value, words = const FormWords(), held
+= [], partFor})`: `schema` and `form` plain maps;
+`form == null` uses guatiao_intake's `forSchema`. `value` is a map or a
+`Ref`, copied. A schema with an `x-sensitive` or `writeOnly` field, a
+`held` path or a `partFor` keeps the whole value in the wiping allocator.
+Throws `StateError` when the form does not fit the schema,
+`ArgumentError` when the value is not a map, `FormatException` for a held
+path off the path grammar. A held path may name a map's entry either way
+(`env.KEY`, `env[KEY]`); every other path given to the model or the view is
+matched as the form spells it, `env[KEY]` for a map's entry and `tls.ca` for
+a member. `partFor` is under "Parts" below.
+`FormModel.forProvider({required schema, meta, value, words, held,
+partFor})` takes the form `providerForm` answers for a provider's
+configuration.
+
+- Held: `held` names paths whose values exist (a host keeps them) and may
+  not be shown. Each is drawn as a held secret (`FormWords.secretHeld`),
+  `holds(path)` is true and `read(path)` absent; it is not checked, takes a
+  new value, and is cleared with `clearSecret` and put back with
+  `keepSecret` (the buttons a held secret has; emptying its box puts it
+  back too). What `value` holds at a held path is taken out.
+  `value(placeholder:)` and `shownValue(placeholder:)` write the placeholder
+  at every held path left untouched, hidden or not, which `unredact` puts
+  back where the schema marks it secret; with no placeholder each throws a
+  `StateError` naming the first such path (never a value), since leaving it
+  out would remove it. Held paths move and go with list entries. An app
+  that names none sees no change.
+
+- Properties: `schema` (`FieldSchema`), `tree` (the `guatiao.Value` being
+  filled in; change it through the model), `form` (plain Dart), `issues`
+  (path to text that did not read as its kind or that its schema
+  refuses).
+- Checking: `check({placeholder, except = {}})` answers path to problem
+  for every shown field, at the paths `issues`, `problems` and
+  `fieldNamedIn` use: a draft that did not read, a required field with no
+  value and no default, and the field's own schema through
+  `guatiao.validate`. Hidden fields are not checked (a hidden group's
+  members neither), nor those in `except` (fields the app fills itself),
+  nor keys the form does not draw; a secret holding `placeholder` is held,
+  not checked, nor is an entry of a list or map of secrets holding it (what
+  is typed beside it is). A `pattern` is checked only by a library built with core's
+  `regex` feature; elsewhere it is carried and not checked.
+- Reading: `value({issues, placeholder})` the whole value as plain Dart (a
+  map), hidden fields and keys the form does not draw included;
+  `shownValue({issues, placeholder})`
+  the same without hidden fields at any depth (a hidden secret held since
+  the start and untouched stays, as leaving it out would remove it);
+  `read(path)`
+  one field as plain Dart, `guatiao.absent` when unset; `holds(path)`;
+  `text(path)` what a text box shows; `copyOf(path)` an independent
+  `guatiao.Value` the caller closes (a secret's copy is in the wiping
+  allocator); `lengthOf`, `positions`, `entryIds` for lists; `mapKeys` for
+  open maps; `usesMemberArm`, `variantName` for unions.
+- Writing: `setText(path, text, {at})` reads text as the field's kind (an
+  integer past 2^53 stays exact, bounds compare exactly, `0x1F` is not a
+  number) and keeps text that does not read in a draft named in `issues`;
+  `setValue`, `remove`; `addToList(path, value)`, `addTextToList(path, text,
+  {at})` (answers why it refused, or `null`), `moveInList(path, from, to)`
+  (drafts, issues, cleared secrets and entry ids move along),
+  `removeFromList` (for an
+  `anyOf` of one single-value arm and an `array` arm over that kind, an
+  untouched held `["a"]` stays a list until edited, an edited one-entry
+  list becomes the value itself, two or more become a list, and an emptied
+  list stays `[]`);
+  `addToMap(path, key, [value])` (answers why it refused, or `null`: an
+  existing key is refused), `removeFromMap`; `chooseArm(path, word)` and
+  `chooseVariant(path, schema, name)` pick an arm and drop what the new
+  arm does not declare. A plain text or number field is checked against
+  its own schema as it is typed.
+- Secrets: `clearSecret(path)` removes a held secret, `keepSecret(path)`
+  takes that back (answers whether there was one to keep),
+  `isSecretCleared(path)`, `holdsSecret(path, key, field, [schema])` (it is
+  one or has one in it, by the schema or the form's `password` widget);
+  emptying a secret's box keeps what is held. A
+  held secret never reaches a text controller, a semantics label, an issue
+  or a `toString`.
+- Layout: `layout([path, schema])` the sections of a group (`FormGroup`: `id`,
+  `title`, `help`, `fields`), `field(path)` a field's schema, `hints(path,
+  key, [schema])` (`FieldHints`: `widget`, `placeholder`, `unit`, `form`,
+  `node`), `isVisible(path, key, [schema])`.
+- `fieldNamedIn(reason)` the longest field path a refusal's text names.
+- `partsChanged()` asks for every shown field's part again.
+- `close()` releases the value, the schemas, and what parts compiled and
+  kept (wiping what was typed for an `id` not chosen); `dispose()` closes
+  and disposes.
+
+### Parts: a field whose schema depends on another
+
+A record names a provider in one field and holds that provider's settings in
+another; which settings those are is known once the provider is chosen.
+`FormModel(partFor:)` asks the app for them.
+
+- `typedef PartFor = FormPart? Function(FormFieldSlot field)`: `null` for
+  an ordinary field, drawn by its own schema, and for one whose part is not
+  chosen. **Never `null` for a part chosen and not known yet: that is
+  `FormPartPending`.** What a field holds while it is answered `null` is no
+  part's, so a part named later shows empty and the stored value is left
+  out of `value()`. It is asked for each field, hidden ones too (what they
+  hold leaves with their part), but not for what is inside a hidden one,
+  when the model opens, after every change to the record, and at
+  `model.partsChanged()`; the slot's `schema` is the field's own, its
+  `holder` and `root` the record as it stands. The slot it is given
+  is the model's own: `problem` is the model's issue, `note` is `null`, it
+  is `enabled` unless `readOnly`.
+- `FormPartReady(id, {required schema, form, beside = false, held = []})`:
+  the part's fields are drawn from `schema` and `form` (`forSchema` when
+  `null`), as the field's own value, under its title. Its schema is compiled
+  once per place and `id`: an answer with the same `id` rebuilds no schema,
+  no control and no focus, and a provider whose schema changed must answer
+  another `id`. A form that does not fit is a `StateError` naming the `id`.
+  A ready part's required fields are checked while it holds nothing yet.
+- `beside: true`: its members stand next to the field, in the object that
+  holds it (`layout` lists them after the field; they are hidden with it),
+  and the field draws nothing. A member the holder's schema declares too is
+  a `StateError` naming it, thrown from the call that asked. A key neither
+  declares belongs to the `id` stored with it: kept while that `id` is
+  chosen, left out when another is (with two such parts in one holder, it
+  goes with the first that switches).
+- `FormPartPending(id, {beside = false})`: being asked for. The field says so
+  (`FormWords.partPending`, `form-part-pending-<path>`) and takes no input;
+  what it holds stays in `value()` as it was, and `check()` reports the
+  field, so a form is not saved over what nobody has seen.
+- `FormPartUnknown(id, why, {beside = false})`: cannot be had. The field shows `why`
+  (`form-part-unknown-<path>`) and takes no input; `check()` lets it pass,
+  so what is stored is written back untouched.
+- `beside` on a part not ready: say it wherever the settings stand flat, or
+  what is stored beside the field cannot be told from the holder's own and
+  stays when another `id` is chosen.
+- Values belong to their `id`. What the record held when the form opened
+  belongs to the `id` chosen then (or to no part, for a field answered
+  `null`). Choosing another moves what the field holds aside, with what was
+  typed, refused, cleared or kept for it, in the wiping allocator, and shows
+  the other `id` empty or as the person left it earlier; choosing the first
+  again shows what is stored and typed. Nothing passes between ids, not
+  under the same name, not a secret, not through `keepSecret` and not in a
+  text box (each `id` draws new controls). `value()` holds the chosen part
+  alone; what was kept for the others is wiped at `close`.
+- `held`: paths within the part of values that exist for this `id` and may
+  not be shown (name none for an `id` nothing is stored for: `unredact`
+  would put another's value in the placeholder's place),
+  as `FormModel(held:)` names them for the record (beside the field, from
+  the holder), taken in the first time the `id` is ready.
+- Every path inside a part reads, checks and writes as anywhere else:
+  `field`, `hints`, `layout`, `isVisible`, `holdsSecret`, `fieldNamedIn`,
+  `issues`, `check`, `shownValue`, `moveInList`, `clearSecret`,
+  `keepSecret`.
+- Lists and maps of groups have a part per entry, moving with the entry,
+  removed with it; a value replaced or cleared above a part (`setValue`,
+  `remove`) takes what that part kept with it, so an entry that comes to
+  the same path finds nothing of another's.
+- A part may hold a part: `partFor` is asked for its fields too, eight parts
+  deep at most; a field deeper than that is drawn by its own schema.
+- A field switches `id` at most once per change: an answer that follows
+  what its own part holds (choosing a version inside it names another `id`,
+  shown empty, whose answer is the first again) is taken at the next
+  change, not in a loop.
+- A model with `partFor` keeps its whole value in the wiping allocator from
+  the start, since a secret may come with a part.
+- `debugPartsCompiled` and `debugPartMemory` (`@visibleForTesting`): how
+  many part schemas were compiled, and the native values the parts hold.
+
+### Schemas and paths
+
+- `FieldSchema(node)` reads a JSON Schema node: `node`, `isBool`,
+  `isInteger`, `isNumber`, `isText`, `isList`, `isObject`, `isBytes`,
+  `isAny`, `hasMembers`, `isOpenMap`, `title`, `description`, `format`,
+  `section`, `order`, `advanced`, `sensitive`, `readOnly`, `defaultValue`,
+  `hasDefault`, `minimum` and `maximum` (a `num` or a `BigInt`), `hasRange`,
+  `contentEncoding`, `contentMediaType`, `isBase64`, `requiredKeys`,
+  `choices`, `suggestions`, `labelOf(value)`, `arms`, `numberArm`,
+  `wordArm`, `memberArm`, `oneOrManyArm`, `variantTag`, `variantArms`,
+  `variantArm(name)`, `member(key)`, `memberKeys`, `items`, `values`.
+- `VariantArm`: `tag`, `name`, `schema`, `label`, `memberKeys`.
+- Path helpers (guatiao_intake's grammar, `agent[1].name`, `env["a b"]`):
+  `memberPath(owner, key)`, `entryPath(owner, position)`, `keyedPath(owner,
+  key)`, `isBareName`, `needsQuoting`.
+
+### What it reads
+
+- From the schema: `type`, `format`, `enum`, `const`, `oneOf` and
+  `x-enum-labels`, `examples` (suggestions for text), `x-variant-tag` (with
+  `oneOf` arms each holding the tag's `const`), `anyOf` (object/word unions,
+  number/word unions, one-or-many single/array pairs drawn as the list
+  control over `items` where an edited one-entry list becomes the value
+  itself, and read-only chip display when another `anyOf` with an array arm
+  holds a list), `minimum`, `maximum`, `exclusiveMinimum`,
+  `exclusiveMaximum`, `multipleOf`, `minLength`, `maxLength`, `pattern`,
+  `minItems`, `maxItems`, `uniqueItems`, `default`, `title`, `description`,
+  `required`, `items`, `properties`, `additionalProperties`,
+  `x-sensitive`/`writeOnly`, `readOnly`, `contentEncoding`,
+  `contentMediaType`, `x-section`, `x-order`, `x-advanced`.
+- From the form: `widget` (`radio`, `checkbox`, `slider`, `textarea`,
+  `password`, `dialog`), `placeholder`, `unit`, `visibleWhen`, sections.
+- A sensitive writable field is a password field, never pre-filled, with a
+  reveal toggle that shows only what is typed in the box; a
+  sensitive read-only one is masked, with a reveal toggle and a copy action;
+  a sensitive list or one-or-many field masks every held entry and obscures
+  the entry box with a reveal toggle for newly typed input.
+- Widget keys: `form-field-<path>` on each control (a part's group too);
+  `form-clear-<path>` and `form-keep-<path>` on a held secret's buttons;
+  `form-part-pending-<path>` and `form-part-unknown-<path>` on a part's
+  message. A key naming a path is found by `find.byKey(Key('form-...'))`,
+  and follows the entry it is in as it moves, so it is not a `ValueKey`: a
+  `ValueKey` compared with it is not equal; find the widget by it instead.

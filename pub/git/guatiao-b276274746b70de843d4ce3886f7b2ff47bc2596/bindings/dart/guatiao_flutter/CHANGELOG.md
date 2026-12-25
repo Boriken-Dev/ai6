@@ -1,0 +1,106 @@
+# Changelog
+
+All notable changes to this package will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- Code between backticks in a help, a note or a reason is drawn as code, and
+  told to a screen reader without them: `FormProse`, or the app's own with
+  `IntakeFormView(prose:)`.
+- `IntakeFormView(entryBuilder:)` draws each entry of a list or a map of
+  groups from a `FormEntrySlot`: its shown members' controls by key (those
+  folded behind "more settings" in `advanced`), its reason and lock, its
+  move and remove callbacks and the form's own buttons. An entry keeps its
+  controls' state and focus when it moves or one before it is removed,
+  with a builder or without. Each entry's remove button has a key,
+  `form-remove-<path>-<i>` or `form-remove-<path>-<key>`.
+- `IntakeFormView(newEntry:)` answers the map an entry the person adds to
+  a list or a map of groups begins with; an empty one without it.
+- `FieldText.unset`: what a field holding nothing is called wherever the
+  form says so, the hint naming its default included.
+
+### Changed
+
+- `FormWords.invalid(field, refusal)` takes a `FormRefusal` in place of
+  `expected` and `message`: the keyword that refused (`minLength`,
+  `maximum`, `pattern`...) and its limit, copied from the schema, beside
+  the library's `expected` and `message`, so another language can word
+  each refusal by its keyword. The English words are unchanged.
+- A widget key naming a path (`form-field-<path>` and the others) is still
+  found by `find.byKey(Key(...))`, but is not a `ValueKey`: a `ValueKey`
+  compared with it is not equal to it.
+
+- Parts: `FormModel(partFor:)` asks the app, for each shown field, for the
+  part drawn there when its schema depends on another field:
+  `FormPartReady(id, schema:, form:, beside:, held:)`, drawn as the field's
+  value or with its members beside it, `FormPartPending(id)` (no input;
+  `check()` reports it) and `FormPartUnknown(id, why)` (no input; written
+  back untouched). What a field holds belongs to its part's `id`, moved
+  aside in the wiping allocator when another is chosen, and never passes
+  to another. Parts per entry of lists and maps of groups, a part in a
+  part (eight deep at most); `partsChanged()` asks again; each schema is
+  compiled once per place and `id`. `FormWords.partPending`.
+- `FormModel(held:)`: paths whose values a host keeps, shown as set, not
+  checked, replaced or cleared with an undo; `value(placeholder:)` and
+  `shownValue(placeholder:)` write the placeholder there, and throw a
+  `StateError` naming the first such path without one.
+- `FormModel.forProvider` takes `held` and `partFor`.
+
+- `FormModel.check({placeholder, except})`: whether the value may be saved,
+  every shown field's problem at the paths `issues` and `fieldNamedIn` use;
+  `shownValue({issues})`, the value without hidden fields at any depth;
+  `clearSecret`, `keepSecret` and `isSecretCleared`, with buttons on a held
+  secret; `moveInList(path, from, to)`, with up and down buttons on a list
+  of groups.
+- A plain text or number field is checked against its own schema as it is
+  typed (`exclusiveMinimum`, `exclusiveMaximum`, `multipleOf`, lengths).
+- `FormWords` and `FieldText`: every text a form draws or answers, English
+  by default, given to `FormModel(words:)`; `textOf` answers a field's
+  title, help, unit and placeholder.
+- `IntakeFormView`'s `fieldBuilder` and `frame` over a `FormFieldSlot`,
+  `notes`, `unsetChoice` and `onSubmitted`; `FieldChoices.details`. A held
+  choice no longer offered is shown marked, and kept. A number-or-word field
+  holding `null` shows the word only where the schema's default is the
+  word.
+- `FieldSchema.oneOrManyArm`: recognizes an `anyOf` of one single-value arm
+  and one `array` arm (null aside, in either order, with `minItems` at most
+  1) whose `items` accept that kind.
+- `IntakeFormView` and `FormModel` draw one-or-many `anyOf` fields (text,
+  numbers, `enum`, `format`, `pattern`, and widget hints) as the list control
+  over the array arm's `items`, checking individual entries against `items`
+  and whole values against the `anyOf` when the arms differ: an untouched
+  held one-entry list stays a list until edited, an edited one-entry list
+  becomes the value itself, two or more become a list, and an emptied list
+  writes `[]`.
+- Sensitive lists and one-or-many fields mask every held entry and obscure
+  the entry box with a reveal toggle for newly typed input.
+- Any other `anyOf` with an array arm that no editable control fits keeps a
+  held list read-only instead of drawing a text field that writes text over
+  it.
+- The package: Flutter widgets for guatiao values, its first content a form
+  renderer, `IntakeFormView` over a `FormModel` holding a guatiao value.
+
+### Changed
+
+- `choicesFor` takes a `FormFieldSlot` in place of a `format`, and is asked
+  for every field, again whenever the record changes.
+- The widgets draw with `package:material_ui` in place of
+  `package:flutter/material.dart`: an app gives them that package's `Theme`
+  and `Material`. Flutter 3.47 (Dart 3.13) or later.
+
+### Fixed
+
+- A held secret is seen to be held before its box is touched: the label
+  stands over the box and `FormWords.secretHeld` in it, which a screen
+  reader hears too. It looked empty until it was focused.
+- `FormFieldSlot.holder` is the record for a member of the record, not
+  `null`.
+- A part beside its field is drawn inside an entry of a map of groups too,
+  whatever its key.
+- A held path naming a map's entry as a member (`env.KEY` for `env[KEY]`) is
+  held where the form draws it, not shown as empty.
