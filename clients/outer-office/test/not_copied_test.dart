@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -110,6 +111,36 @@ void main() {
       );
       semantics.dispose();
     });
+
+    testWidgets(
+      'not copied: how to take it by hand is what the device can do',
+      (tester) async {
+        clipboard(tester, accept: false);
+        await tester.pumpWidget(
+          app(
+            const OoShownOnceDialog(
+              title: 'Your new key',
+              note: 'Shown once.',
+              secret: secret,
+              what: 'the key',
+            ),
+          ),
+        );
+        await tester.tap(find.text('Copy'));
+        await tester.pumpAndSettle();
+        final said = noticed(tester);
+        final touch =
+            defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS;
+        expect(
+          said.contains('press and hold it, then choose Copy'),
+          touch,
+          reason: said,
+        );
+        expect(said.contains('with the keyboard'), !touch, reason: said);
+      },
+      variant: TargetPlatformVariant.all(),
+    );
 
     testWidgets('a copy that works afterwards puts the value back as it was', (
       tester,

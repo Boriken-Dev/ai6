@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:caney/window_files.dart' show copyText;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_notices.dart';
@@ -29,6 +30,23 @@ class OoCopyTarget extends ChangeNotifier {
   }
 }
 
+/// How a person takes a value by hand: a phone or a tablet, in the app or in its browser, has no
+/// keyboard to copy with.
+String _byHand({required bool selected}) {
+  final touch = switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS => true,
+    _ => false,
+  };
+  if (selected) {
+    return touch
+        ? 'It is selected: press and hold it, then choose Copy.'
+        : 'It is selected: copy it with the keyboard.';
+  }
+  return touch
+      ? 'Press and hold it on the page, then choose Copy.'
+      : 'Select it on the page and copy it with the keyboard.';
+}
+
 /// Puts [text] on the clipboard through caney's `copyText`, which answers whether it is there,
 /// and tells the person either way.
 ///
@@ -36,7 +54,7 @@ class OoCopyTarget extends ChangeNotifier {
 /// says it was not ("Not copied: the key"): neither may hold [text] unless [textInNotice], which
 /// is for a value that is no secret (an ID, a link to a page). A value that is shown once is
 /// never put in a notice, a log or the semantics of one: give it a [target] and the value stays
-/// on screen, selected, where the person copies it with the keyboard.
+/// on screen, selected, where the person copies it by hand.
 Future<bool> copyToClipboard(
   BuildContext context,
   String text, {
@@ -57,9 +75,7 @@ Future<bool> copyToClipboard(
   notices.error(
     textInNotice
         ? 'Not copied: $what. It is $text'
-        : target == null
-        ? 'Not copied: $what. Select it on the page and copy it with the keyboard.'
-        : 'Not copied: $what. It is selected: copy it with the keyboard.',
+        : 'Not copied: $what. ${_byHand(selected: target != null)}',
   );
   return false;
 }
@@ -174,7 +190,7 @@ class OoNotCopied extends StatelessWidget {
         child: Semantics(
           liveRegion: true,
           child: Text(
-            'Not copied. It is selected: copy it with the keyboard.',
+            'Not copied. ${_byHand(selected: true)}',
             style: TextStyle(color: OoTokens.of(context).danger),
           ),
         ),
