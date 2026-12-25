@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../routes/socket_uri.dart';
@@ -10,6 +9,7 @@ import '../shell/oo_freshness.dart';
 import '../shell/oo_notices.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
+import '../widgets/oo_copy.dart';
 import 'agent_connector.dart' show AgentSources;
 import 'mcp_tokens.dart';
 import 'agent_sources_view.dart';
@@ -205,6 +205,8 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
     if (_ownsSources) _sources?.dispose();
     _pollTimer?.cancel();
     _countdownTimer?.cancel();
+    _codeTarget.dispose();
+    _fileCommandTarget.dispose();
     super.dispose();
   }
 
@@ -296,11 +298,21 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
     return 'Expires in $left s';
   }
 
-  Future<void> _copy(String text, String confirmation) async {
-    await Clipboard.setData(ClipboardData(text: text));
-    if (!mounted) return;
-    OoNotice.of(context).show(confirmation);
-  }
+  final _codeTarget = OoCopyTarget();
+  final _fileCommandTarget = OoCopyTarget();
+
+  Future<void> _copy(
+    String text,
+    String confirmation,
+    String what,
+    OoCopyTarget target,
+  ) => copyToClipboard(
+    context,
+    text,
+    done: confirmation,
+    what: what,
+    target: target,
+  );
 
   Future<void> _confirmLink(AgentLink link) async {
     final sure = await showDialog<bool>(
@@ -526,10 +538,19 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                       spacing: 8,
                       children: [
                         Expanded(
-                          child: SelectableText(
-                            code.code,
-                            key: const ValueKey('own-agent-code'),
-                            style: _mono,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              KeyedSubtree(
+                                key: const ValueKey('own-agent-code'),
+                                child: OoShownValue(
+                                  text: code.code,
+                                  target: _codeTarget,
+                                  style: _mono,
+                                ),
+                              ),
+                              OoNotCopied(target: _codeTarget),
+                            ],
                           ),
                         ),
                         Semantics(
@@ -541,7 +562,12 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                             key: const ValueKey('own-agent-copy-code'),
                             tooltip: 'Copy one-time code',
                             onPressed: () => unawaited(
-                              _copy(code.code, 'Copied one-time code.'),
+                              _copy(
+                                code.code,
+                                'Copied one-time code.',
+                                'the one-time code',
+                                _codeTarget,
+                              ),
                             ),
                             icon: const Icon(Icons.copy),
                           ),
@@ -570,6 +596,8 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                               _copy(
                                 pipedCommand,
                                 'Copied relay command with code piped to stdin.',
+                                'the relay command',
+                                _codeTarget, // the command holds the code, which is on screen
                               ),
                             ),
                             icon: const Icon(Icons.copy, size: 16),
@@ -605,6 +633,8 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                               _copy(
                                 fileCommand,
                                 'Copied --code-file relay command.',
+                                'the relay command',
+                                _fileCommandTarget,
                               ),
                             ),
                             icon: const Icon(Icons.copy, size: 16),
@@ -613,11 +643,15 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                         ),
                       ],
                     ),
-                    SelectableText(
-                      fileCommand,
+                    KeyedSubtree(
                       key: const ValueKey('own-agent-file-command'),
-                      style: _mono,
+                      child: OoShownValue(
+                        text: fileCommand,
+                        target: _fileCommandTarget,
+                        style: _mono,
+                      ),
                     ),
+                    OoNotCopied(target: _fileCommandTarget),
                     Text(
                       'The relay prints its peer ID (this agent\'s peer ID: '
                       'sha256:…). Compare it with the new pending link below '

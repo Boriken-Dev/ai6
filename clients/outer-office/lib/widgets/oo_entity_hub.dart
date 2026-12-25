@@ -1,8 +1,9 @@
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../routes/oo_filters.dart' show OoTabs;
-import '../shell/oo_notices.dart';
+import 'oo_copy.dart';
 import '../theme/oo_tokens.dart';
 
 /// One step of an entity's breadcrumb: where it leads, or `null` for the current page.
@@ -118,11 +119,15 @@ class _CopyChip extends StatelessWidget {
     label: Text(id),
     tooltip: 'Copy the ID',
     visualDensity: VisualDensity.compact,
-    onPressed: () async {
-      await Clipboard.setData(ClipboardData(text: id));
-      if (!context.mounted) return;
-      OoNotice.of(context).show('Copied $id');
-    },
+    onPressed: () => unawaited(
+      copyToClipboard(
+        context,
+        id,
+        done: 'Copied $id',
+        what: 'the ID',
+        textInNotice: true,
+      ),
+    ),
   );
 }
 

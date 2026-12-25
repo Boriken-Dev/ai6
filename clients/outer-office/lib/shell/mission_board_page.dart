@@ -568,10 +568,13 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
   /// served from the gateway's origin.
   Future<void> _copyLink(BuildContext context, OoRoute route) async {
     final link = '${widget.board.apiOrigin.origin}/#${route.location}';
-    await Clipboard.setData(ClipboardData(text: link));
-    if (context.mounted) {
-      OoNotice.of(context).show('Copied $link');
-    }
+    await copyToClipboard(
+      context,
+      link,
+      done: 'Copied $link',
+      what: 'the link',
+      textInNotice: true,
+    );
   }
 
   /// What the frame remembers; Moneypenny's place is the chat's own record, which the bridge

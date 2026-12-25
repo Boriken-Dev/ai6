@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart';
@@ -13,6 +12,7 @@ import 'access_api.dart';
 import '../shell/oo_link.dart';
 import 'person_hub.dart' show profileRoute;
 import 'account_pins_dialog.dart';
+import '../widgets/oo_copy.dart';
 
 /// A row of the Accounts table: a local account, or a person a directory knows who has signed in.
 class AccountRow {
@@ -345,26 +345,10 @@ class _SecretDialog extends StatelessWidget {
   final String secret;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text('New password for $name'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text('Shown once. Copy it now; it is not kept anywhere.'),
-        const SizedBox(height: 12),
-        SelectableText(secret),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Clipboard.setData(ClipboardData(text: secret)),
-        child: const Text('Copy'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Done'),
-      ),
-    ],
+  Widget build(BuildContext context) => OoShownOnceDialog(
+    title: 'New password for $name',
+    note: 'Shown once. Copy it now; it is not kept anywhere.',
+    secret: secret,
+    what: 'the password',
   );
 }

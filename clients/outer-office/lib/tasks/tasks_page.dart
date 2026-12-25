@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../held/held_briefs_page.dart' show revealInvisible;
@@ -20,6 +19,7 @@ import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
 import 'demo_tasks.dart';
 import 'tasks_models.dart';
+import '../widgets/oo_copy.dart';
 
 /// The label every card of an outside assistant's proposal carries.
 const proposedByAssistant = 'Proposed by your assistant, outside AI6';
@@ -617,28 +617,10 @@ class _PasswordDialog extends StatelessWidget {
   final String secret;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('New password'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Shown once, only to you. Copy it now; it is not kept anywhere.',
-        ),
-        const SizedBox(height: 12),
-        SelectableText(secret),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Clipboard.setData(ClipboardData(text: secret)),
-        child: const Text('Copy'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Done'),
-      ),
-    ],
+  Widget build(BuildContext context) => OoShownOnceDialog(
+    title: 'New password',
+    note: 'Shown once, only to you. Copy it now; it is not kept anywhere.',
+    secret: secret,
+    what: 'the password',
   );
 }

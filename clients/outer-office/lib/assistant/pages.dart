@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:caney/window_files.dart' as caney;
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../shell/oo_freshness.dart';
 import '../theme/oo_tokens.dart';
+import '../widgets/oo_copy.dart';
 import 'assistant_view.dart' show ViewLimits;
 import 'entry_kind.dart';
 import 'live_report.dart';
@@ -132,13 +132,53 @@ Future<void> openLinkWhen(
 
 Future<void> _showAddress(BuildContext context, Uri url) => showDialog<void>(
   context: context,
-  builder: (context) => AlertDialog(
+  builder: (context) => _AddressDialog(url: url),
+);
+
+class _AddressDialog extends StatefulWidget {
+  const _AddressDialog({required this.url});
+
+  final Uri url;
+
+  @override
+  State<_AddressDialog> createState() => _AddressDialogState();
+}
+
+class _AddressDialogState extends State<_AddressDialog> {
+  final _copy = OoCopyTarget();
+
+  @override
+  void dispose() {
+    _copy.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
     title: const Text('The browser did not open the link'),
-    content: SelectableText(revealInvisible(url.toString())),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        OoShownValue(
+          text: widget.url.toString(),
+          display: revealInvisible(widget.url.toString()),
+          target: _copy,
+        ),
+        OoNotCopied(target: _copy),
+      ],
+    ),
     actions: [
       TextButton(
-        onPressed: () =>
-            unawaited(Clipboard.setData(ClipboardData(text: url.toString()))),
+        onPressed: () => unawaited(
+          copyToClipboard(
+            context,
+            widget.url.toString(),
+            done: 'Copied the address',
+            what: 'the address',
+            target: _copy,
+          ),
+        ),
         child: const Text('Copy address'),
       ),
       FilledButton(
@@ -146,8 +186,8 @@ Future<void> _showAddress(BuildContext context, Uri url) => showDialog<void>(
         child: const Text('Close'),
       ),
     ],
-  ),
-);
+  );
+}
 
 /// A page she published: its kind, title, size and expiry (or "Remembered"), the feeds it
 /// reads and whom it is shared with. **Open** launches it outside the app; the menu opens it
@@ -475,6 +515,7 @@ class ShareDialog extends StatefulWidget {
 }
 
 class _ShareDialogState extends State<ShareDialog> {
+  final _link = OoCopyTarget();
   late final _text = TextEditingController(text: widget.shares.join('\n'));
   String? _refused;
   bool _saving = false;
@@ -482,6 +523,7 @@ class _ShareDialogState extends State<ShareDialog> {
   @override
   void dispose() {
     _text.dispose();
+    _link.dispose();
     super.dispose();
   }
 
@@ -528,20 +570,33 @@ class _ShareDialogState extends State<ShareDialog> {
               spacing: 8,
               children: [
                 Expanded(
-                  child: Text(
-                    'Send them the app\'s link, which opens it after they sign in: '
-                    '${widget.actions.appLink(widget.id)}',
-                    style: theme.textTheme.bodySmall,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Send them the app\'s link, which opens it after they '
+                        'sign in:',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      OoShownValue(
+                        text: widget.actions.appLink(widget.id).toString(),
+                        target: _link,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      OoNotCopied(target: _link),
+                    ],
                   ),
                 ),
                 IconButton(
                   tooltip: 'Copy the link',
                   icon: const Icon(Icons.copy),
                   onPressed: () => unawaited(
-                    Clipboard.setData(
-                      ClipboardData(
-                        text: widget.actions.appLink(widget.id).toString(),
-                      ),
+                    copyToClipboard(
+                      context,
+                      widget.actions.appLink(widget.id).toString(),
+                      done: 'Copied the link',
+                      what: 'the link',
+                      target: _link,
                     ),
                   ),
                 ),
@@ -739,8 +794,15 @@ class PublicDialog extends StatefulWidget {
 }
 
 class _PublicDialogState extends State<PublicDialog> {
+  final _link = OoCopyTarget();
   String? _refused;
   bool _saving = false;
+
+  @override
+  void dispose() {
+    _link.dispose();
+    super.dispose();
+  }
 
   Future<void> _set({required bool on}) async {
     setState(() {
@@ -782,12 +844,27 @@ class _PublicDialogState extends State<PublicDialog> {
               Row(
                 spacing: 8,
                 children: [
-                  Expanded(child: SelectableText(url)),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        OoShownValue(text: url, target: _link),
+                        OoNotCopied(target: _link),
+                      ],
+                    ),
+                  ),
                   IconButton(
                     tooltip: 'Copy the public link',
                     icon: const Icon(Icons.copy),
-                    onPressed: () =>
-                        unawaited(Clipboard.setData(ClipboardData(text: url))),
+                    onPressed: () => unawaited(
+                      copyToClipboard(
+                        context,
+                        url,
+                        done: 'Copied the public link',
+                        what: 'the public link',
+                        target: _link,
+                      ),
+                    ),
                   ),
                 ],
               ),

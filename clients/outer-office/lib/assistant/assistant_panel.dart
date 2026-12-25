@@ -48,6 +48,7 @@ import 'export.dart' as exporting;
 import 'mission_draft.dart';
 import 'pages.dart';
 import 'transcripts.dart';
+import '../widgets/oo_copy.dart';
 import 'navigation_card.dart';
 import 'own_agent_chat.dart';
 import 'turns.dart' show SourcesChecked;
@@ -407,29 +408,12 @@ class _AssistantPanelState extends State<AssistantPanel> {
       showDialog<void>(
         context: context,
         barrierDismissible: false,
-        builder: (context) => AlertDialog(
-          title: const Text('New password'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Shown once, only to you. Copy it now; it is not kept anywhere.',
-              ),
-              const SizedBox(height: 12),
-              SelectableText(secret),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Clipboard.setData(ClipboardData(text: secret)),
-              child: const Text('Copy'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Done'),
-            ),
-          ],
+        builder: (context) => OoShownOnceDialog(
+          title: 'New password',
+          note:
+              'Shown once, only to you. Copy it now; it is not kept anywhere.',
+          secret: secret,
+          what: 'the password',
         ),
       );
     });

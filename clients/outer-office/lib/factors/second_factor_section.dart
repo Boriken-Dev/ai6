@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
 
 import '../main.dart';
 import '../theme/oo_theme.dart';
+import '../widgets/oo_copy.dart';
 
 /// What the gateway says of the signed-in person's second factor.
 class FactorState {
@@ -229,12 +229,14 @@ class _EnrolDialog extends StatefulWidget {
 
 class _EnrolDialogState extends State<_EnrolDialog> {
   final _code = TextEditingController();
+  final _copy = OoCopyTarget();
   String? _error;
   bool _busy = false;
 
   @override
   void dispose() {
     _code.dispose();
+    _copy.dispose();
     super.dispose();
   }
 
@@ -296,7 +298,17 @@ class _EnrolDialogState extends State<_EnrolDialog> {
             const SizedBox(height: 12),
             const Text('Recovery codes, each works once:'),
             const SizedBox(height: 4),
-            for (final code in begun.recoveryCodes) SelectableText(code),
+            OoShownValue(
+              text: begun.recoveryCodes.join('\n'),
+              target: _copy,
+              normal: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final code in begun.recoveryCodes) SelectableText(code),
+                ],
+              ),
+            ),
+            OoNotCopied(target: _copy),
             const SizedBox(height: 12),
             TextField(
               controller: _code,
@@ -318,8 +330,14 @@ class _EnrolDialogState extends State<_EnrolDialog> {
       ),
       actions: [
         TextButton(
-          onPressed: () => Clipboard.setData(
-            ClipboardData(text: begun.recoveryCodes.join('\n')),
+          onPressed: () => unawaited(
+            copyToClipboard(
+              context,
+              begun.recoveryCodes.join('\n'),
+              done: 'Copied the recovery codes',
+              what: 'the recovery codes',
+              target: _copy,
+            ),
           ),
           child: const Text('Copy recovery codes'),
         ),

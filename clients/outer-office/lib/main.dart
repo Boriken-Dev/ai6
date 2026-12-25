@@ -119,6 +119,7 @@ import 'theme/oo_art.dart';
 import 'theme/oo_icon.dart';
 import 'theme/oo_theme.dart';
 import 'timeline/timeline_page.dart';
+import 'widgets/oo_copy.dart' show copyToClipboard;
 import 'widgets/oo_inline.dart';
 import 'widgets/oo_principals.dart';
 

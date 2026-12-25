@@ -1,13 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../shell/oo_freshness.dart';
 import '../theme/oo_theme.dart';
+import '../widgets/oo_copy.dart';
 
 /// The scope that lets a key reach `/v1/mcp`.
 const assistantExternalScope = 'assistant.external@config:assistant';
@@ -500,28 +500,10 @@ class _SecretDialog extends StatelessWidget {
   final String secret;
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Your new key'),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Shown once, not stored. Copy it now; it cannot be shown again.',
-        ),
-        const SizedBox(height: 12),
-        SelectableText(secret),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Clipboard.setData(ClipboardData(text: secret)),
-        child: const Text('Copy'),
-      ),
-      FilledButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Done'),
-      ),
-    ],
+  Widget build(BuildContext context) => OoShownOnceDialog(
+    title: 'Your new key',
+    note: 'Shown once, not stored. Copy it now; it cannot be shown again.',
+    secret: secret,
+    what: 'the key',
   );
 }

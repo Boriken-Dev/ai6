@@ -1,4 +1,3 @@
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/pages.dart' show PageLauncher, launchPage;
@@ -6,7 +5,7 @@ import '../routes/oo_route.dart';
 import '../theme/oo_tokens.dart';
 import 'oo_link.dart';
 import 'oo_markdown.dart';
-import 'oo_notices.dart';
+import '../widgets/oo_copy.dart';
 
 /// A document Universal Exports serves, read when shown: its frontmatter panel and rendered
 /// body from [OoMarkdown], and an action that copies the whole text as Markdown.
@@ -45,9 +44,12 @@ class _OoDocumentViewState extends State<OoDocumentView> {
   }
 
   Future<void> _copy(OoDocument document) async {
-    final notices = OoNotice.of(context);
-    await Clipboard.setData(ClipboardData(text: document.markdown));
-    notices.show('Copied as Markdown');
+    await copyToClipboard(
+      context,
+      document.markdown,
+      done: 'Copied as Markdown',
+      what: 'the document',
+    );
   }
 
   @override

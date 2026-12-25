@@ -44,9 +44,7 @@ void main() {
     expect(find.text('operation:G issues.create'), findsOneWidget);
     expect(find.text('= direct'), findsOneWidget);
     expect(
-      find.text(
-        'The policy lab expects propose. Set in the install layer.',
-      ),
+      find.text('The policy lab expects propose. Set in the install layer.'),
       findsOneWidget,
     );
     expect(find.text('issues are proposed first'), findsOneWidget);
