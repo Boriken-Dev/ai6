@@ -642,10 +642,11 @@ void _narrowCardTests() {
       ),
       findsOneWidget,
     );
+    // caney puts a card's actions at the end of its first line where they fit, else under it.
     expect(
-      open.bottom,
-      greaterThan(tester.getRect(find.text('12 done')).bottom),
-      reason: 'the actions come after the fields',
+      open.center.dx,
+      greaterThan(tester.getRect(card).center.dx),
+      reason: 'the actions are at the end of the card',
     );
     expect(find.text('Actions'), findsNothing, reason: 'no label for actions');
     for (final label in ['Handler', 'Done']) {

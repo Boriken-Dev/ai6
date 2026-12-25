@@ -15,11 +15,17 @@ import '../theme/oo_tokens.dart';
 
 /// How tall a table's rows are.
 enum OoDensity {
-  /// One line, 36 px: twenty rows and more on a screen.
+  /// One line: caney's height for a pointer, twenty rows and more on a screen.
   compact,
 
-  /// Two lines where a table has a second, 56 px.
-  comfortable,
+  /// Two lines where a table has a second, a finger's height everywhere.
+  comfortable;
+
+  /// The one density rule of the app, caney's `LookTokens.density`, which sizes rows, tab strips,
+  /// tool buttons, panel bars and rail entries alike. Compact is caney's own pointer and finger
+  /// heights (null: tight for a pointer, a finger's height on a touch screen); comfortable is
+  /// a finger's height everywhere.
+  VisualDensity? get visual => this == compact ? null : VisualDensity.standard;
 }
 
 /// The signed-in person's choices for the density and view of tables.
@@ -931,7 +937,6 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
           : null,
       card: widget.cardBuilder,
       cardsBelow: cards ? double.infinity : 0,
-      minRowHeight: compact ? 36 : 56,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       empty: Center(
         child: Padding(

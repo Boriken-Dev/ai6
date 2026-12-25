@@ -4,22 +4,25 @@ import 'package:material_ui/material_ui.dart';
 
 final _table = find.byWidgetPredicate((widget) => widget is ItemTable);
 
+/// caney's row of the table: a private widget keyed by the row's id.
+bool _isRow(Widget widget) => widget.runtimeType.toString() == '_TableRow';
+
 /// What a test finds in the table of [OoDataTable], which caney's [ItemTable] draws: a row, or a
-/// card, is the subtree keyed by the row's id.
+/// card, is caney's row keyed by the row's id.
 Finder rowOf(String id) => find.descendant(
   of: _table,
   matching: find.byWidgetPredicate(
-    (widget) => widget is KeyedSubtree && widget.key == ValueKey<String>(id),
+    (widget) => _isRow(widget) && widget.key == ValueKey<String>(id),
   ),
 );
 
 /// The ids of the rows that are built, top to bottom.
 List<String> listedRows(WidgetTester tester) => [
-  for (final widget in tester.widgetList<KeyedSubtree>(
+  for (final widget in tester.widgetList<Widget>(
     find.descendant(
       of: _table,
       matching: find.byWidgetPredicate(
-        (widget) => widget is KeyedSubtree && widget.key is ValueKey<String>,
+        (widget) => _isRow(widget) && widget.key is ValueKey<String>,
       ),
     ),
   ))

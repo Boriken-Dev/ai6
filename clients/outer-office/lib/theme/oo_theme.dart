@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_notices.dart';
 import '../shell/oo_search.dart' show OoSearchWords;
+import '../widgets/oo_data_table.dart' show OoDensity, OoTablePreferences;
 
 import 'oo_tokens.dart';
 
@@ -50,8 +51,10 @@ ThemeData ooTheme(
   bool highContrast = false,
   bool reduceMotion = false,
   bool backdrop = true,
+  OoDensity density = OoDensity.comfortable,
 }) {
   var tokens = highContrast ? id.tokens.highContrast() : id.tokens;
+  tokens = tokens.copyWith(look: tokens.look.copyWith(density: density.visual));
   if (!backdrop) tokens = tokens.copyWith(clearBackdrop: true);
   final onDanger = _readableOn(tokens.danger, tokens);
   final scheme = ColorScheme(
@@ -249,7 +252,7 @@ ThemeData ooTheme(
         ),
         selectedIcon: tokens.accent,
         railPadding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-        rowHeight: 40,
+        // The rail's row height is caney's, by the density the person chose.
         rowGap: 4,
       ),
     ],
@@ -327,7 +330,12 @@ class OoMaterialApp extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ValueListenableBuilder<OoDensity>(
+    valueListenable: OoTablePreferences.density,
+    builder: _app,
+  );
+
+  Widget _app(BuildContext context, OoDensity density, Widget? _) {
     final highContrast = MediaQuery.maybeHighContrastOf(context) ?? false;
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final chosen = OoThemeId.byId(themeId);
@@ -336,6 +344,7 @@ class OoMaterialApp extends StatelessWidget {
       highContrast: highContrast,
       reduceMotion: reduceMotion,
       backdrop: backdrop,
+      density: density,
     );
     final themeMode = chosen == null ? ThemeMode.system : ThemeMode.light;
     final animation = reduceMotion ? Duration.zero : kThemeAnimationDuration;
