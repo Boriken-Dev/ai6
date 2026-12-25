@@ -1,0 +1,172 @@
+//! What a Station's start asks of its database. A Station far from it pays a round trip for each
+//! statement and for each transaction's own begin and end, so the count must not grow with the
+//! number of families, pools or accounts the configuration holds.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use crate::directorates::m::config::stored::json;
+use tokio::sync::oneshot;
+
+use super::{DEFAULT_LEASE, ServeConfig, StationConfig, serve_with_options};
+use crate::directorates::m::config::{ConfigProvider as _, ConfigRecord, ConfigScope, SqlProvider};
+use crate::directorates::registry::sql::{SqlDatabases, SqlOptions};
+use crate::directorates::registry::store::StationStore as _;
+
+/// A small configuration and a larger one, as (pools, accounts of each).
+const SMALL: (usize, usize) = (1, 1);
+const LARGE: (usize, usize) = (3, 5);
+
+/// Stores a Station record and `pools` pools of `accounts` accounts each at `location`.
+fn seed(location: &str, (pools, accounts): (usize, usize)) {
+    let provider = SqlProvider::open(location).unwrap();
+    let global = ConfigScope::Global;
+    provider
+        .put(
+            ConfigRecord::Station,
+            &global,
+            ConfigRecord::SINGLETON_KEY,
+            &json!({"roles": ["control"]}),
+        )
+        .unwrap();
+    for pool in 0..pools {
+        let accounts: serde_json::Map<String, serde_json::Value> = (0..accounts)
+            .map(|account| {
+                (
+                    format!("acct{account}"),
+                    serde_json::json!({"kind": "claude-oauth-token"}),
+                )
+            })
+            .collect();
+        provider
+            .put(
+                ConfigRecord::Pool,
+                &global,
+                &format!("pool{pool}"),
+                &json!({"handler": "claude", "credential_scope": "global", "account": accounts}),
+            )
+            .unwrap();
+    }
+}
+
+/// What a start of one Station at `location` asked of the database, once it has checked in:
+/// its transactions and its statements, counted after the databases were open.
+async fn start_at(location: &str) -> (u64, u64) {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("config")).unwrap();
+    std::fs::create_dir_all(root.path().join("state")).unwrap();
+    let databases = SqlDatabases::new();
+    let options = SqlOptions::builder(DEFAULT_LEASE)
+        .databases(&databases)
+        .build();
+    let provider = Arc::new(options.open_sql_config(location).unwrap());
+    let registry = Arc::new(options.open_sql_registry(location).unwrap());
+    // The watcher is a handle of its own, so that looking for the check-in is not counted.
+    let watcher = crate::SqlRegistry::open(location).unwrap();
+    let before = watcher.stations(DEFAULT_LEASE).unwrap_or_default();
+    let (opened_transactions, opened_statements) =
+        (databases.transactions(), databases.statements());
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(serve_with_options(
+        ServeConfig::new(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .config_dir(root.path().join("config"))
+            .config_provider(provider)
+            .registry(registry.clone())
+            .station_id("far-start")
+            .station_config(
+                StationConfig::builder()
+                    .state_dir(root.path().join("state"))
+                    .build(),
+            ),
+        async move {
+            let _ = stopped.await;
+        },
+    ));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut asked = None;
+    while Instant::now() < deadline && !serving.is_finished() {
+        // A check-in newer than the one an earlier start left.
+        let now = watcher.stations(DEFAULT_LEASE).unwrap_or_default();
+        if now != before
+            && now
+                .into_iter()
+                .any(|record| record.into_check_in().common.settings.is_some())
+        {
+            // What the start does beside its first check-in is done a moment after it.
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            asked = Some((databases.transactions(), databases.statements()));
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = stop.send(());
+    serving.await.unwrap().unwrap();
+    let (transactions, statements) = asked.expect("the Station checked in");
+    (
+        transactions - opened_transactions,
+        statements - opened_statements,
+    )
+}
+
+/// What a second start of a Station asks of the database at `location`, which holds `size`.
+async fn second_start_at(location: &str, size: (usize, usize)) -> (u64, u64) {
+    seed(location, size);
+    start_at(location).await; // the first start makes what a new database lacks
+    start_at(location).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_asks_the_database_for_a_count_that_does_not_grow_with_the_configuration() {
+    let mut pairs = Vec::new();
+    // The stores stay open for the whole test: dropping one removes its database.
+    #[cfg(feature = "sqlite")]
+    let sqlite = (
+        crate::directorates::registry::suite::SqliteStore::new(),
+        crate::directorates::registry::suite::SqliteStore::new(),
+    );
+    #[cfg(feature = "sqlite")]
+    pairs.push((sqlite.0.location(), sqlite.1.location()));
+    #[cfg(feature = "postgres")]
+    let postgres = (
+        crate::directorates::registry::suite::PostgresStore::new(),
+        crate::directorates::registry::suite::PostgresStore::new(),
+    );
+    #[cfg(feature = "postgres")]
+    match &postgres {
+        (Some(small), Some(large)) => pairs.push((small.location(), large.location())),
+        _ => eprintln!("skipped the PostgreSQL run"),
+    }
+    for (small_at, large_at) in pairs {
+        let small = second_start_at(&small_at, SMALL).await;
+        let large = second_start_at(&large_at, LARGE).await;
+        eprintln!(
+            "a start: {small:?} for {SMALL:?}, {large:?} for {LARGE:?} (transactions, statements)"
+        );
+        assert!(large.1 <= START_STATEMENTS, "{} statements", large.1);
+        assert!(large.0 <= START_TRANSACTIONS, "{} transactions", large.0);
+        // 14 more accounts in 2 more pools cost no more than the few statements that name them.
+        assert!(
+            large.1 <= small.1 + GROWTH_STATEMENTS,
+            "{} statements for {LARGE:?} and {} for {SMALL:?}",
+            large.1,
+            small.1
+        );
+        assert!(
+            large.0 <= small.0 + GROWTH_TRANSACTIONS,
+            "{} transactions for {LARGE:?} and {} for {SMALL:?}",
+            large.0,
+            small.0
+        );
+    }
+}
+
+/// What a start may ask of the database once its configuration is read as one snapshot, its
+/// accounts are declared in one write and what it read twice is read once. A second start with
+/// 15 accounts in 3 pools measured 31 transactions and 123 to 128 statements (SQLite and
+/// PostgreSQL); the bounds leave room for the timing of the Station's background work.
+const START_STATEMENTS: u64 = 140;
+const START_TRANSACTIONS: u64 = 36;
+/// How many more a configuration of 15 accounts in 3 pools may ask than one of a single account.
+const GROWTH_STATEMENTS: u64 = 8;
+const GROWTH_TRANSACTIONS: u64 = 3;

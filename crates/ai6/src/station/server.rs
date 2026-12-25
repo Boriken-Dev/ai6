@@ -85,6 +85,8 @@ mod sign_in;
 mod source_reads;
 mod standing;
 #[cfg(test)]
+mod start_cost_tests;
+#[cfg(test)]
 mod start_held_tests;
 mod stewardship;
 mod stopped;
