@@ -179,6 +179,22 @@ pub(crate) fn redact_settings(
     });
 }
 
+/// `definition`, a version the history kept, as it is shown: what a host's schema of a provider marks as a
+/// credential is `<redacted>`. The history hides by a setting's name when it keeps a version
+/// ([`redact_family`]), which misses a credential whose name does not say so. A provider no host reports is
+/// left as it was kept: with every text of it hidden, no version of it could be put back.
+pub(crate) fn redact_reported(
+    record: ai6::ConfigRecord,
+    definition: &mut StoredRecord,
+    reports: &ai6::providers::Reports,
+) {
+    each_bearing(record, definition, reports, &mut |held, bearing| {
+        if bearing.schema.is_some() {
+            bearing.redact(held.settings);
+        }
+    });
+}
+
 /// Puts the text `stored` holds back wherever `definition` sends `<redacted>` in the settings of the same
 /// provider at the same place. An entry of a list has no name to find it by, so there `<redacted>` stays, and
 /// is refused: never another entry's credential.

@@ -707,6 +707,11 @@ pub(crate) async fn history(
     checked_key(&key, gateway.config.unex().text.roster_key_bytes)?;
     let source = source(&gateway)?;
     let record = family.record;
+    let reports = match record {
+        // Kept with every text that may be a credential hidden.
+        ConfigRecord::Unex | ConfigRecord::Pool => Vec::new(),
+        _ => crate::providers::every_host(&gateway).await?,
+    };
     let kept = tokio::task::spawn_blocking(move || source.versions(record, &scope, &key))
         .await
         .map_err(|_| ApiError::internal())?
@@ -717,11 +722,14 @@ pub(crate) async fn history(
     Ok(Json(KeptVersions {
         versions: kept
             .into_iter()
-            .map(|version| KeptVersion {
-                revision: version.revision.to_string(),
-                at: version.at,
-                person: version.person,
-                definition: version.definition,
+            .map(|mut version| {
+                crate::config_secrets::redact_reported(record, &mut version.definition, &reports);
+                KeptVersion {
+                    revision: version.revision.to_string(),
+                    at: version.at,
+                    person: version.person,
+                    definition: version.definition,
+                }
             })
             .collect(),
     }))
@@ -5402,6 +5410,64 @@ mod tests {
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {answer}");
             assert!(answer.contains("<redacted>"), "{answer}");
         }
+    }
+
+    /// By the provider's schema, since the setting's name does not say it holds one.
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_providers_credential_shows_in_no_history_and_in_no_effective_operation() {
+        let directory = crate::controls::tests::CaseDir::new();
+        let (source, _) = sql_source(&directory);
+        let served = served_with_roster(&format!("{ROLES}{CONFIG_ROLES}"), Some(source)).await;
+        let check_in = |id: &str| {
+            let provider = json!({
+                "id": id, "name": id, "version": "0", "kinds": ["ai6_source"], "digest": "",
+                "schema": {"type": "object", "properties": {
+                    "unlock": {"type": "string", "x-sensitive": true, "x-section": "agent"},
+                    "board": {"type": "string", "x-section": "agent"},
+                }},
+            });
+            serde_json::from_value(json!({"providers": [provider]})).unwrap()
+        };
+        served.registry.check_in("hq", check_in("tracker")).unwrap();
+        let planted = "hunter2-planted";
+        for board in ["first", "second"] {
+            let (status, answer) = post_apply(
+                &served,
+                json!({"records": [{"kind": "operations", "key": "G", "definition": {
+                    "path": "/srv/g", "sources": {"desk": {
+                        "provider": "tracker", "unlock": planted, "board": board
+                    }}
+                }}]}),
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+        }
+        let read = async |path: &str| {
+            let answer = call(&served, &served.operator, reqwest::Method::GET, path, None).await;
+            assert_eq!(answer.status(), StatusCode::OK, "{path}");
+            answer.json::<serde_json::Value>().await.unwrap()
+        };
+        let history = read("resources/operations/G/history").await;
+        let versions = history["versions"].as_array().unwrap();
+        assert!(versions.len() >= 2, "{history}");
+        for (version, board) in versions.iter().zip(["second", "first"]) {
+            let desk = &version["definition"]["sources"]["desk"];
+            assert_eq!(desk["unlock"], "<redacted>", "{version}");
+            assert_eq!(desk["board"], board, "{version}");
+        }
+        let effective = "roster/operation/G/effective";
+        let shown = read(effective).await;
+        let desk = &shown["definition"]["sources"]["desk"];
+        assert_eq!(desk["unlock"], "<redacted>", "{shown}");
+        assert_eq!(desk["board"], "second", "{shown}");
+
+        // With no host to say which of its settings are credentials, no text of it is shown.
+        served.registry.check_in("hq", check_in("other")).unwrap();
+        let shown = read(effective).await;
+        let desk = &shown["definition"]["sources"]["desk"];
+        assert_eq!(desk["unlock"], "<redacted>", "{shown}");
+        assert_eq!(desk["board"], "<redacted>", "{shown}");
     }
 
     #[cfg(feature = "cli")]
