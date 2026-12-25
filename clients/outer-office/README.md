@@ -144,13 +144,13 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   names and changes nothing; an accepted one reaches every Station at its next poll. A save names
   the revision it read: if the record changed meanwhile, nothing is saved and **Reload** shows what
   it holds now. A removal says first what else names the record. Moneypenny's settings are one
-  record; after an edit, each setting it leaves looser than its default is shown. **Add Operation**
+  record; after an edit, each setting it leaves different from its default is shown. **Add Operation**
   and **Add Agent**, and an edit and a remove on each one, are on those pages too, with which
   Stations run the change and any waiting for a restart.
 - Access: the roles (the built-in `chief` is fixed; role editor with a switch per
   action, greyed with the reason when you do not hold it or the delegation cap withholds it),
   the ordered rules (drag handles or move buttons; Save sends the whole list with the revision
-  and a stale one asks to reload), the delegation cap with its weakenings, the chief list
+  and a stale one asks to reload), the delegation cap with the settings it reports outside policy, the chief list
   (host chiefs read-only), orphaned rules, the accounts (disable, enable, groups with
   `access.manage`, and a password reset whose new password shows once in a dialog and is kept
   nowhere) and a Check that explains an answer. It shows with `access.read` or
@@ -219,7 +219,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   on a click, **Try this agent** to connect and see whether it takes AI6's tools) and the agents
   added by hand (address plus a pinned or paired key; a web page dials only `[oo.agents] origins`).
   It says a provider's connection ends with the tab, names WebMCP when the browser has it, and
-  reports what the deployment loosened. A provider agent is given AI6's MCP as an `http` entry
+  lists the `oo` values outside policy `default` with their key, value, rule and note. A provider agent is given AI6's MCP as an `http` entry
   with a token from `POST /v1/user/assistant/mcp-tokens` when a conversation uses it; the page
   only tries the connection.
 - Where she runs: a new conversation offers **Pool** (the default) or each connected agent by
