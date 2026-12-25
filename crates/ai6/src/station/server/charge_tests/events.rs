@@ -11,6 +11,7 @@ use crate::directorates::m::mission::MissionState;
 use crate::directorates::registry::reports::{Report, ReportFilter, ReportScope};
 use crate::directorates::registry::store::Brief;
 use crate::station::server::head_of_station::tests::{lease_mission, start};
+use crate::station::server::tests::wait_for_state;
 
 /// The members a clock, a counter or a generator sets.
 const CLOCK: &[&str] = &[
@@ -21,6 +22,16 @@ const CLOCK: &[&str] = &[
     "quiet_secs",
     "last_check_in",
 ];
+
+/// Ends the Runs a test started when it ends, or fails: one left running keeps the runtime, and
+/// the test never returns.
+struct Ends(DaemonState);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.0.stopping.store(true, Ordering::Release);
+    }
+}
 
 fn masked(text: &str) -> String {
     crate::golden::calm(&crate::golden::mask(text, CLOCK))
@@ -121,6 +132,7 @@ async fn a_stations_charge_is_woken_with_its_health_events_as_recorded() {
     let (tag, station) = ("e2", "stn-e2");
     let sources = "sources = { gh = { provider = \"github\", repo = \"o/r\", token_env = \"AI6_TEST_NONE\" } }\n";
     let state = kit(root.path(), tag, station, ("", false), sources);
+    let _ends = Ends(state.clone());
     let operation = names_of(tag);
     for id in ["stall-stuck-e2", "stall-working-e2"] {
         lease_mission(&state, &operation, id);
@@ -135,6 +147,8 @@ async fn a_stations_charge_is_woken_with_its_health_events_as_recorded() {
     state.runs.lock().unwrap()["stall-stuck-e2"]
         .watchdog
         .backdate(Duration::from_secs(3_600));
+    // Its own watchdog looks at it once a second: what is recorded is what it leaves.
+    wait_for_state(&state, "stall-stuck-e2", MissionState::Stalled).await;
     let refuse = |_: &str,
                   _: &crate::station::sources::SourceSettings|
      -> Result<Box<dyn crate::Tracker>, String> {
@@ -172,6 +186,7 @@ async fn ms_charge_is_woken_with_its_health_events_as_recorded() {
         ),
         &extra,
     );
+    let _ends = Ends(state.clone());
     // A standing order whose window did not fire.
     let order = state.roster.operation(&operation).unwrap().sleepers["deps"].clone();
     state

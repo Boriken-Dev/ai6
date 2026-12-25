@@ -10,7 +10,7 @@ Charge station:stn-e2 wakes for 2 events. Events marked untrusted carry text wri
       "mission": "stall-stuck-e2",
       "operation": "E2",
       "agent": "M",
-      "state": "working",
+      "state": "stalled",
       "quiet_secs": "<masked>",
       "tool": "surrender_claim"
     }

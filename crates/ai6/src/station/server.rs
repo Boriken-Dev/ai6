@@ -12028,7 +12028,8 @@ queue = 1
             crate::station::limits::SchedulerLimits::default().interval
         );
 
-        // A Station serving the record checks in five times a second; by default, once in 15.
+        // A Station serving the record checks in five times a second; by default, once in 15. The
+        // time counts from the first of them: a busy machine takes most of a minute to start one.
         let registry = Arc::new(FileRegistry::open(root.path().join("registry")));
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let serving = tokio::spawn(serve_with_options(
@@ -12046,10 +12047,14 @@ queue = 1
             },
         ));
         let mut seen = BTreeSet::new();
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut deadline = Instant::now() + Duration::from_secs(60);
         while seen.len() < 4 && Instant::now() < deadline {
+            let started = !seen.is_empty();
             for station in registry.stations(DEFAULT_LEASE).unwrap_or_default() {
                 seen.insert(station.seen().to_bits());
+            }
+            if !started && !seen.is_empty() {
+                deadline = Instant::now() + Duration::from_secs(10);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
