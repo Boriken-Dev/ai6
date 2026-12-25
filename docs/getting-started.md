@@ -85,7 +85,9 @@ Passwords are checked by the host's own accounts, through the `coqui_access_syst
 gateway loads from `lib/ai6` beside its program (the package above holds it). A password the host
 does not accept is refused as wrong (401). On Linux the host also needs a PAM service file for it,
 `coqui-access` in `/etc/pam.d`: without one PAM refuses every password, and the start says so before
-anybody tries, naming the file to make. The next steps need no password.
+anybody tries. Where the host has a `login` or `system-auth` service of its own, the gateway checks under
+it instead and says so (make `coqui-access` for a service of its own); where it has none, the start prints
+the one command the host's administrator runs as root. The next steps need no password.
 
 ## Start the Station
 
@@ -183,6 +185,27 @@ Nobody was asked for anything. The work is in your repository, on a branch the R
 Mission (`git branch -a` lists `demo-1-...`, with the commit `hello.txt` was written in), and the
 Run's own record is in the same answer.
 
+## A second install on the same machine
+
+Two installs of one user share nothing when the second has a directory, two addresses and a state
+folder of its own. Write its `ai6.cfg` in that directory, and start both of its programs with
+`--config` naming it:
+
+```toml
+[unex]
+listen = "127.0.0.1:7182"
+state_dir = "/absolute/path/to/second/state"
+
+[station]
+listen = "127.0.0.1:7181"
+state_dir = "/absolute/path/to/second/state"
+```
+
+Its records are in `ai6.db` beside that file. Without the `state_dir` of its own the second Station would
+take up the first one's identity and tokens, and without a `listen` of its own it doesn't start. `ai6ctl`
+reads the first-start token from the state folder too, so point it at both:
+`AI6_CONFIG=/absolute/path/to/second/ai6.cfg UNEX_URL=http://127.0.0.1:7182 ai6ctl login --first-start`.
+
 ## When a Run or the Station is stopped
 
 - **A Run is killed.** Kill a harness while it works (the process of the `claude` the Station
@@ -212,7 +235,10 @@ no harness process of a Run that ended.
   repeated apply seeds nothing.
 - With no bootstrap file at all, the provider is a SQLite file `ai6.db` in the platform's
   configuration directory when that directory is empty (or already holds that file); a directory
-  that holds files of yours stays the provider. A provider that takes no changes (a directory of
+  that holds files of yours stays the provider. A bootstrap file that names no `[provider]
+  location` (one that sets only `[unex] listen`, say) does the same for its own directory: the
+  provider is `ai6.db` beside it unless that directory holds family files (`agents.toml`,
+  `operations.yaml`, `stations/<id>/...`), which then stay the provider as they are. A provider that takes no changes (a directory of
   files) is left alone, and the Station says it seeded nothing: give `[provider] location` a
   `sqlite:` file, as above, to have the records written.
 - A start with no configuration says what it has not set up once in the log, in plain words: the
