@@ -27,7 +27,7 @@ use super::{SqlRegistry, to_json};
 use crate::directorates::registry::accounts::{
     AccountBook, AccountClaim, AccountClaimRequest, AccountProfile, AccountRef, AccountState,
     AccountStore, AccountUse, LoginRequest, LoginState, QuotaWindow, RenewalLease, UsageRequest,
-    add_tokens, report_in, validate_ref,
+    add_tokens, limited_until, report_in, validate_ref,
 };
 use crate::directorates::registry::limits::AccountLimits;
 use crate::directorates::registry::store::invalid_data;
@@ -711,6 +711,34 @@ impl AccountStore for SqlRegistry {
     fn limit_account(&self, account: &AccountRef, until: f64) -> io::Result<()> {
         self.update_account(account, |state| {
             state.limited_until = Some(state.limited_until.map_or(until, |own| own.max(until)));
+        })
+    }
+
+    fn limit_account_for(
+        &self,
+        account: &AccountRef,
+        reset: Option<f64>,
+        fallback: std::time::Duration,
+        horizon: std::time::Duration,
+        _now: f64,
+    ) -> io::Result<f64> {
+        validate_ref(account)?;
+        let limits = &self.current_limits().accounts;
+        self.db.write_records(|tx| {
+            let now = tx.now()?;
+            let until = limited_until(reset, fallback, horizon, now);
+            let records = tx.records()?;
+            records.hold(&[&*TABLE])?;
+            let key = [
+                account.pool.as_str().into(),
+                account.account.as_str().into(),
+            ];
+            let mut state = records
+                .get(&TABLE, &key)?
+                .map_or_else(|| AccountState::new(account.clone()), |row| row.row.into());
+            state.limited_until = Some(state.limited_until.map_or(until, |own| own.max(until)));
+            put_account(records, &state, limits)?;
+            Ok(until)
         })
     }
 

@@ -649,3 +649,51 @@ fn what_is_kept_of_a_login_is_kept_whole() {
         assert!(matches!(none[0].get(0), Some(Value::Null)));
     });
 }
+
+#[test]
+fn a_limit_with_no_reset_is_marked_by_the_clock_the_limits_are_judged_by() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        let account = AccountRef::new("team", "a");
+        let (fallback, horizon) = (Duration::from_secs(600), Duration::from_secs(86_400));
+        let ahead = |until: f64| until - clock();
+        // A Station an hour ahead or behind marks the same span: the database's clock decides.
+        for skew in [3_600.0, -3_600.0] {
+            let until = registry
+                .limit_account_for(&account, None, fallback, horizon, clock() + skew)
+                .unwrap();
+            assert!(
+                (ahead(until) - 600.0).abs() < 30.0,
+                "{skew}: {}",
+                ahead(until)
+            );
+            registry.clear_account_limit(&account).unwrap();
+        }
+        // A reset the provider named stays as named while it is ahead, cut to the horizon;
+        // one that is past takes the fallback.
+        let named = clock() + 7_200.0;
+        let until = registry
+            .limit_account_for(&account, Some(named), fallback, horizon, 0.0)
+            .unwrap();
+        assert!((until - named).abs() < 0.001);
+        registry.clear_account_limit(&account).unwrap();
+        let until = registry
+            .limit_account_for(
+                &account,
+                Some(named),
+                fallback,
+                Duration::from_secs(60),
+                0.0,
+            )
+            .unwrap();
+        assert!((ahead(until) - 60.0).abs() < 30.0);
+        registry.clear_account_limit(&account).unwrap();
+        let until = registry
+            .limit_account_for(&account, Some(clock() - 5.0), fallback, horizon, 0.0)
+            .unwrap();
+        assert!(
+            (ahead(until) - 600.0).abs() < 30.0,
+            "a past reset takes the fallback"
+        );
+    });
+}

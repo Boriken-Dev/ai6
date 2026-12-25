@@ -1007,6 +1007,25 @@ pub trait AccountStore {
     /// Returns an error for an invalid name or when the Registry cannot be written.
     fn limit_account(&self, account: &AccountRef, until: f64) -> io::Result<()>;
 
+    /// Marks an account limited as the provider said, judged by the clock the limits are
+    /// judged by: until `reset` (Unix seconds) when it is still ahead, else `fallback` from
+    /// that clock, and never past `horizon` from it. A Registry of files judges by `now`, a
+    /// database by its own clock, so a Station whose clock is ahead or behind marks the same
+    /// span as every other. A later limit already recorded is kept. Answers the instant the
+    /// account is limited until, as recorded now.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid name or when the Registry cannot be written.
+    fn limit_account_for(
+        &self,
+        account: &AccountRef,
+        reset: Option<f64>,
+        fallback: std::time::Duration,
+        horizon: std::time::Duration,
+        now: f64,
+    ) -> io::Result<f64>;
+
     /// Lifts an account's limit; whether it had one.
     ///
     /// # Errors
@@ -1120,6 +1139,20 @@ impl FileRegistry {
     }
 }
 
+/// The instant an account is limited until: `reset` when it is still ahead of `now`, else
+/// `fallback` after `now`, and never more than `horizon` after `now`.
+pub(super) fn limited_until(
+    reset: Option<f64>,
+    fallback: std::time::Duration,
+    horizon: std::time::Duration,
+    now: f64,
+) -> f64 {
+    reset
+        .filter(|reset| *reset > now)
+        .unwrap_or(now + fallback.as_secs_f64())
+        .min(now + horizon.as_secs_f64())
+}
+
 /// A stored account, refused past the size limit.
 fn parse_state(bytes: &[u8], limits: &AccountLimits) -> io::Result<AccountState> {
     if !limits.record_bytes.allows(bytes.len()) {
@@ -1208,6 +1241,19 @@ impl AccountStore for FileRegistry {
         self.update_account(account, |state| {
             state.limited_until = Some(state.limited_until.map_or(until, |own| own.max(until)));
         })
+    }
+
+    fn limit_account_for(
+        &self,
+        account: &AccountRef,
+        reset: Option<f64>,
+        fallback: std::time::Duration,
+        horizon: std::time::Duration,
+        now: f64,
+    ) -> io::Result<f64> {
+        let until = limited_until(reset, fallback, horizon, now);
+        self.limit_account(account, until)?;
+        Ok(until)
     }
 
     fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool> {
@@ -1402,6 +1448,30 @@ mod tests {
             .into_iter()
             .find(|state| state.account.account == name)
             .unwrap()
+    }
+
+    #[test]
+    fn a_limit_is_a_span_added_to_the_clock_it_is_judged_by() {
+        let (fallback, horizon) = (Duration::from_secs(600), Duration::from_secs(3_600));
+        let until = |reset, now| limited_until(reset, fallback, horizon, now);
+        assert_eq!(until(None, NOW), NOW + 600.0, "no reset: the fallback");
+        assert_eq!(
+            until(Some(NOW + 60.0), NOW),
+            NOW + 60.0,
+            "a reset ahead is kept"
+        );
+        assert_eq!(
+            until(Some(NOW - 5.0), NOW),
+            NOW + 600.0,
+            "a past reset takes the fallback"
+        );
+        assert_eq!(
+            until(Some(NOW + 9_000.0), NOW),
+            NOW + 3_600.0,
+            "cut to the horizon"
+        );
+        // Another clock marks the same span from itself.
+        assert_eq!(until(None, NOW + 7_200.0), NOW + 7_800.0);
     }
 
     backend_tests!(

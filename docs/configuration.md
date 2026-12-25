@@ -436,7 +436,7 @@ mission_capacity`. A logbook's whole size follows from its four keys.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `record_bytes` | 256 KiB | **Largest account record.** Bytes of one account's record. |
-| `claims` | 1,024 | **Live claims per account.** Live claims on one account; past it the oldest is dropped. |
+| `claims` | 1,024 | **Live claims per account.** Live claims on one account in a Registry of files; past it the oldest is dropped. A database keeps every claim as a seat and holds no such bound. |
 | `windows` | 8 | **Quota windows per account.** Quota windows kept per account. |
 | `kept_days` | 8 | **Days of token counts per account.** Days of token counts kept per account. |
 | `sealed_bytes` | 4 MiB | **Largest sealed value.** Bytes of one sealed value's record, every Station's copy together. |

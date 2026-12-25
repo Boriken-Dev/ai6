@@ -187,7 +187,8 @@ pub struct AccountLimits {
     #[map(default = AccountLimits::default().record_bytes)]
     #[builder(rank = "descending")]
     pub record_bytes: Limit,
-    /// Live claims on one account; past it the oldest is dropped.
+    /// Live claims on one account in a Registry of files; past it the oldest is dropped. A
+    /// database keeps every claim as a seat and holds no such bound.
     #[schema(title = "Live claims per account")]
     #[map(default = AccountLimits::default().claims)]
     #[builder(rank = "descending")]

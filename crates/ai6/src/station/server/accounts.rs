@@ -1356,13 +1356,24 @@ pub(super) fn mark_limited(
     let desk = &state.station.credentials.accounts;
     let held = lock(&desk.held).remove(mission_id)?;
     let now = state.clock.now();
-    let until = resets_at
-        .filter(|reset| *reset > now)
-        .unwrap_or_else(|| now.saturating_add(i64::try_from(fallback_secs).unwrap_or(i64::MAX)))
-        .min(now.saturating_add(horizon_secs(state)));
-    if let Err(error) = state.intake.limit_account(&held.account, until as f64) {
-        tracing::warn!("account {} not marked limited: {error}", held.account);
-    }
+    let (fallback, horizon) = (
+        Duration::from_secs(fallback_secs),
+        Duration::from_secs(u64::try_from(horizon_secs(state)).unwrap_or(u64::MAX)),
+    );
+    // The Registry adds the fallback and the horizon to the clock it judges limits by.
+    let until = match state.intake.limit_account_for(
+        &held.account,
+        resets_at.map(|reset| reset as f64),
+        fallback,
+        horizon,
+        now as f64,
+    ) {
+        Ok(until) => until as i64,
+        Err(error) => {
+            tracing::warn!("account {} not marked limited: {error}", held.account);
+            now.saturating_add(i64::try_from(fallback_secs).unwrap_or(i64::MAX))
+        }
+    };
     if let Err(error) = state.intake.release_account(&state.station_id, mission_id) {
         tracing::warn!(%error, "account claim of Mission {mission_id:?} not released");
     }
