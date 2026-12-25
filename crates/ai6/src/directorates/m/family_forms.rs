@@ -515,7 +515,7 @@ pub(crate) struct PoolForm {
     #[map(default)]
     named_only: bool,
     /// Lets its accounts of a provider's kind hold a credential written in the record instead of naming a secret.
-    /// Each account that does holds its credential in the record.
+    /// The gateway moves such a credential into a Registry secret when it takes the write.
     #[schema(title = "Allow credentials in the record")]
     #[map(default)]
     allow_inline_credentials: bool,
@@ -558,7 +558,7 @@ pub(crate) enum PluginRequireForm {
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
 pub(crate) struct PluginForm {
-    /// The digest its bytes must have, as `sha256:HEX`. A `sha1:HEX` digest is accepted too.
+    /// The digest its bytes must have, as `sha256:HEX`. A `sha1:HEX` digest is accepted too; two different files can be made with one SHA-1.
     #[schema(title = "Pinned to")]
     pin: Option<String>,
     /// The key whose signature it must carry, as `ed25519:HEX`; `FILE.sig` beside the library

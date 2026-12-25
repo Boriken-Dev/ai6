@@ -15,11 +15,11 @@ set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 mode=${1:-all}
 
-# A checkout is searched by git, so only tracked files count. A tree made by `git archive` has no
+# A checkout is searched by git: tracked files and new ones it does not ignore. A tree made by `git archive` has no
 # .git and is searched whole: it holds only what was tracked.
 search() {
     if [ -e "$root/.git" ]; then
-        git -C "$root" grep -n -I "$@" -- . \
+        git -C "$root" grep --untracked -n -I "$@" -- . \
             ':!CHANGELOG.md' ':!tools/public-api' ':!tools/retired_words*' || true
     else
         grep -r -n -I --exclude-dir=.git --exclude-dir=target --exclude-dir=public-api \

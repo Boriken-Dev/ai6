@@ -8601,7 +8601,7 @@
         "allow_inline_credentials": {
           "type": "boolean",
           "title": "Allow credentials in the record",
-          "description": "Lets its accounts of a provider's kind hold a credential written in the record instead of naming a secret. Each account that does holds its credential in the record.",
+          "description": "Lets its accounts of a provider's kind hold a credential written in the record instead of naming a secret. The gateway moves such a credential into a Registry secret when it takes the write.",
           "default": false
         },
         "credential_scope": {
@@ -16647,7 +16647,7 @@
             "null"
           ],
           "title": "Pinned to",
-          "description": "The digest its bytes must have, as `sha256:HEX`. A `sha1:HEX` digest is accepted too."
+          "description": "The digest its bytes must have, as `sha256:HEX`. A `sha1:HEX` digest is accepted too; two different files can be made with one SHA-1."
         },
         "publisher": {
           "type": [

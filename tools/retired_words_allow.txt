@@ -1,23 +1,12 @@
 # What may remain of the retired words, per file: the count of tools/retired_words.sh --counts.
 # A branch of the profiles_not_weakenings sweep lowers its files' counts first (the test
 # retired_words_do_not_grow fails on any file that holds more or less than its line).
-clients/outer-office/README.md 3
 clients/outer-office/assets/record_forms.json 14
 clients/outer-office/lib/access/access_api.dart 4
 clients/outer-office/lib/access/access_page.dart 2
-clients/outer-office/lib/assistant/agent_connector.dart 1
-clients/outer-office/lib/assistant/agent_sources_view.dart 8
 clients/outer-office/lib/compartments/compartments_page.dart 6
-clients/outer-office/lib/main.dart 2
-clients/outer-office/lib/operations/operation_tree.dart 2
-clients/outer-office/lib/roster/record_editor.dart 1
-clients/outer-office/lib/roster/roster_page.dart 1
-clients/outer-office/lib/settings/oo_config.dart 2
-clients/outer-office/lib/shell/station_watch.dart 1
 clients/outer-office/test/access_test.dart 1
-clients/outer-office/test/agent_sources_test.dart 7
 clients/outer-office/test/compartments_test.dart 14
-clients/outer-office/test/record_forms_test.dart 1
 clients/outer-office/test/table_pages_test.dart 1
 crates/ai6/AGENTS.md 54
 crates/ai6/README.md 1
