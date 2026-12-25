@@ -22,6 +22,7 @@
 /// Files and links: [FileDropArea], [FilePasteArea], [pickFiles], [openLink], [openLinkWhen], [saveFile]. See `window_files.dart`.
 library;
 
+export 'command_line.dart';
 export 'instance_link.dart';
 export 'look.dart';
 export 'notify.dart';

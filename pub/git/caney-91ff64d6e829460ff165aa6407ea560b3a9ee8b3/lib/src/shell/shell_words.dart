@@ -95,6 +95,20 @@ class ShellWords {
   /// What a screen reader calls the dark ground around a dialog and the handle of its sheet.
   String get closeDialog => 'Close';
 
+  /// The button of a command to copy, what it says once it did, and what to do where it could not.
+  String get copyCommand => 'Copy the command';
+  String get copied => 'Copied';
+  String get copyRefused =>
+      'It could not be copied. Select it (press and hold on a touch screen) and copy it yourself.';
+
+  /// A table's checkbox for all the rows it shows, and the one of a row called [name], where it has a name.
+  String get selectAll => 'Select all shown';
+  String selectRow(String? name) => name == null ? 'Select' : 'Select $name';
+
+  /// The header of a table's column [label] while the rows are sorted by it.
+  String sortedBy(String label, {required bool ascending}) =>
+      '$label, sorted ${ascending ? 'ascending' : 'descending'}';
+
   /// The panel's menu of placements.
   String get panelPlace => 'Place the panel';
 

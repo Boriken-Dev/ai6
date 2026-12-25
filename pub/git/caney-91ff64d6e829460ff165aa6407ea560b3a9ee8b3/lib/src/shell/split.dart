@@ -324,10 +324,16 @@ class SplitPane extends StatefulWidget {
 
 class _SplitPaneState extends State<SplitPane> {
   late double _size = widget.size;
-  late final double _initial = widget.size;
+  late final double _initial;
   double _available = double.infinity;
 
   final _grip = _Grip();
+
+  @override
+  void initState() {
+    super.initState();
+    _initial = widget.size;
+  }
 
   @override
   void didUpdateWidget(SplitPane old) {

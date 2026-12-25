@@ -228,7 +228,10 @@ class ShellFrame extends StatefulWidget {
 
   /// What the frame above [context] does.
   static ShellFrameControl of(BuildContext context) {
-    final scope = context.dependOnInheritedWidgetOfExactType<_FrameScope>();
+    final scope = InheritedModel.inheritFrom<_FrameScope>(
+      context,
+      aspect: _Reads.control,
+    );
     assert(scope != null, 'no ShellFrame above this widget');
     return scope!.state;
   }
@@ -369,7 +372,26 @@ class _ShellFrameState extends State<ShellFrame> implements ShellFrameControl {
     return changed;
   }
 
+  bool _dragging = false;
+
+  /// A step of a divider's drag: the split holds the size and the layout tells it to the app; nothing else
+  /// of the frame depends on it, so the frame is not built for it.
+  void _step(VoidCallback set) {
+    _dragging = true;
+    set();
+    _dragging = false;
+    _measureLater();
+  }
+
+  /// The end of a drag: the frame is built once with the size it ended at, so that a size given later, the
+  /// one before the drag too, is another one to the split.
+  void _stepsEnd(VoidCallback set) {
+    set();
+    if (mounted) setState(() {});
+  }
+
   void _layoutChanged() {
+    if (_dragging) return;
     for (final MapEntry(key: id, value: window) in [..._out.entries]) {
       final open = _layout.panelOpen(id.slot);
       final pinned = _layout.panelPlacement(id.slot);
@@ -443,6 +465,21 @@ class _ShellFrameState extends State<ShellFrame> implements ShellFrameControl {
       _scaffold.currentState?.closeDrawer();
     }
   }
+
+  /// All a widget can read of the frame by [ShellFrame.of]: those that did are built again as it changes.
+  Object get _said => (
+    _saidOf(PanelSlot.right),
+    _saidOf(PanelSlot.bottom),
+    form,
+    section,
+    canFoldRail,
+    hasNavigation,
+    focus,
+    canOpenWindows,
+  );
+
+  Object _saidOf(PanelSlot slot) =>
+      (placement(slot), pinned(slot), canOpenWindow(slot));
 
   bool get _hasRail =>
       _sections.where((each) => each.listed).skip(1).isNotEmpty ||
@@ -967,8 +1004,7 @@ class _ShellFrameState extends State<ShellFrame> implements ShellFrameControl {
           _holdFocus();
           return _FrameScope(
             state: this,
-            // Every build tells the widgets that asked: the frame's state is read through it.
-            version: Object(),
+            said: _said,
             child: PopScope<Object?>(
               canPop: !_drawerOpen && _overlaid.isEmpty && !_nestedCanPop,
               onPopInvokedWithResult: (didPop, _) {
@@ -1288,8 +1324,9 @@ class _ShellFrameState extends State<ShellFrame> implements ShellFrameControl {
         dividerKey: ShellFrame.panelDividerKey(slot),
         step: widget.dividerStep,
         onReset: () => _layout.setPanelSize(slot, null),
-        onChanged: (size) => _layout.setPanelSize(slot, size),
-        onEnd: (size) => _layout.setPanelSize(slot, size, keep: true),
+        onChanged: (size) => _step(() => _layout.setPanelSize(slot, size)),
+        onEnd: (size) =>
+            _stepsEnd(() => _layout.setPanelSize(slot, size, keep: true)),
       );
     }
 
@@ -1320,8 +1357,9 @@ class _ShellFrameState extends State<ShellFrame> implements ShellFrameControl {
         dividerKey: ShellFrame.sideDividerKey,
         step: widget.dividerStep,
         onReset: () => _layout.setSideWidth(id, null),
-        onChanged: (width) => _layout.setSideWidth(id, width),
-        onEnd: (width) => _layout.setSideWidth(id, width, keep: true),
+        onChanged: (width) => _step(() => _layout.setSideWidth(id, width)),
+        onEnd: (width) =>
+            _stepsEnd(() => _layout.setSideWidth(id, width, keep: true)),
       );
     }
     var normal = underMain ? center : overBottom(center);
@@ -1382,19 +1420,27 @@ class _UnderBar extends StatelessWidget {
   }
 }
 
-class _FrameScope extends InheritedWidget {
+class _FrameScope extends InheritedModel<_Reads> {
   const _FrameScope({
     required this.state,
-    required this.version,
+    required this.said,
     required super.child,
   });
 
   final _ShellFrameState state;
-  final Object version;
+
+  /// What [ShellFrameControl] answers.
+  final Object said;
 
   @override
-  bool updateShouldNotify(_FrameScope old) => version != old.version;
+  bool updateShouldNotify(_FrameScope old) => true;
+
+  @override
+  bool updateShouldNotifyDependent(_FrameScope old, Set<_Reads> reads) =>
+      reads.contains(_Reads.sections) || said != old.said;
 }
+
+enum _Reads { control, sections }
 
 class _AreaScope extends InheritedWidget {
   const _AreaScope({required this.area, required super.child});
@@ -1411,9 +1457,10 @@ class _Sections extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final frame = context
-        .dependOnInheritedWidgetOfExactType<_FrameScope>()!
-        .state;
+    final frame = InheritedModel.inheritFrom<_FrameScope>(
+      context,
+      aspect: _Reads.sections,
+    )!.state;
     final shown = frame.section;
     return Stack(
       fit: StackFit.expand,

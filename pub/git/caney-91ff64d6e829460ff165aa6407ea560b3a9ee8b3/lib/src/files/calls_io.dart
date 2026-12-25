@@ -15,44 +15,99 @@ import 'window_file.dart';
 // What a platform with `dart:io` does, over the Flutter team's own plug-ins. They have no notion of a window: the dialog's owner and
 // the handler that opens an address are the platform's choice, and the BuildContext is not needed.
 
-// What a wildcard media type stands for where a dialog filters by extension (Windows) or by type identifier (macOS).
-const _wildcards = <String, ({List<String> extensions, String identifier})>{
-  'image': (
-    extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'],
-    identifier: 'public.image',
-  ),
-  'audio': (
-    extensions: ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac'],
-    identifier: 'public.audio',
-  ),
-  'video': (
-    extensions: ['mp4', 'webm', 'mov', 'mkv', 'avi'],
-    identifier: 'public.movie',
-  ),
+/// The extensions of the media types an app is likely to ask for, where a dialog filters by extension (Windows).
+/// A wildcard stands for all of its kind here.
+const _extensions = <String, List<String>>{
+  'application/epub+zip': ['epub'],
+  'application/gzip': ['gz'],
+  'application/json': ['json'],
+  'application/msword': ['doc'],
+  'application/pdf': ['pdf'],
+  'application/rtf': ['rtf'],
+  'application/toml': ['toml'],
+  'application/vnd.ms-excel': ['xls'],
+  'application/vnd.ms-powerpoint': ['ppt'],
+  'application/vnd.oasis.opendocument.presentation': ['odp'],
+  'application/vnd.oasis.opendocument.spreadsheet': ['ods'],
+  'application/vnd.oasis.opendocument.text': ['odt'],
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': [
+    'pptx',
+  ],
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['xlsx'],
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': [
+    'docx',
+  ],
+  'application/xml': ['xml'],
+  'application/yaml': ['yaml', 'yml'],
+  'application/zip': ['zip'],
+  'audio/aac': ['aac'],
+  'audio/flac': ['flac'],
+  'audio/mp4': ['m4a'],
+  'audio/mpeg': ['mp3'],
+  'audio/ogg': ['ogg', 'oga', 'opus'],
+  'audio/wav': ['wav'],
+  'audio/webm': ['weba'],
+  'image/avif': ['avif'],
+  'image/bmp': ['bmp'],
+  'image/gif': ['gif'],
+  'image/heic': ['heic'],
+  'image/heif': ['heif'],
+  'image/jpeg': ['jpg', 'jpeg'],
+  'image/png': ['png'],
+  'image/svg+xml': ['svg'],
+  'image/tiff': ['tif', 'tiff'],
+  'image/webp': ['webp'],
+  'text/calendar': ['ics'],
+  'text/css': ['css'],
+  'text/csv': ['csv'],
+  'text/html': ['html', 'htm'],
+  'text/javascript': ['js', 'mjs'],
+  'text/markdown': ['md', 'markdown'],
+  'text/plain': ['txt'],
+  'text/tab-separated-values': ['tsv'],
+  'text/xml': ['xml'],
+  'video/mp4': ['mp4', 'm4v'],
+  'video/mpeg': ['mpeg', 'mpg'],
+  'video/quicktime': ['mov'],
+  'video/webm': ['webm'],
+  'video/x-matroska': ['mkv'],
+  'video/x-msvideo': ['avi'],
 };
 
-/// The type group the entries of an `accept` list make: `.pdf` an extension, `image/*` the media type with the extensions and
-/// type identifier of its wildcard, any other `type/subtype` a media type (which Windows and macOS do not filter by).
-List<XTypeGroup> acceptGroups(List<String> accept) {
-  if (accept.isEmpty) return const [];
+/// The type identifiers of the wildcards, where a dialog filters by them (macOS).
+const _identifiers = {
+  'audio/*': 'public.audio',
+  'image/*': 'public.image',
+  'text/*': 'public.text',
+  'video/*': 'public.movie',
+};
+
+/// The type group the entries of an `accept` list make: `.pdf` an extension, a media type or a wildcard itself with
+/// its extensions and type identifier. With [byExtension] (Windows) a dialog knows extensions alone: a media type
+/// whose extensions are not known gives no filter, since one would hide the files asked for.
+List<XTypeGroup> acceptGroups(List<String> accept, {bool? byExtension}) {
   final extensions = <String>{};
   final mimeTypes = <String>{};
   final identifiers = <String>{};
   for (final entry in accept) {
     final text = entry.trim().toLowerCase();
     if (text.startsWith('.')) {
-      extensions.add(text.substring(1));
-    } else if (text.endsWith('/*')) {
-      mimeTypes.add(text);
-      final wildcard = _wildcards[text.substring(0, text.length - 2)];
-      if (wildcard != null) {
-        extensions.addAll(wildcard.extensions);
-        identifiers.add(wildcard.identifier);
-      }
+      if (text.length > 1) extensions.add(text.substring(1));
     } else if (text.contains('/')) {
       mimeTypes.add(text);
+      identifiers.addAll([?_identifiers[text]]);
+      final kind = text.endsWith('/*')
+          ? text.substring(0, text.length - 1)
+          : null;
+      final known = [
+        for (final MapEntry(:key, :value) in _extensions.entries)
+          if (kind == null ? key == text : key.startsWith(kind)) ...value,
+      ];
+      if (known.isEmpty && (byExtension ?? Platform.isWindows)) return const [];
+      extensions.addAll(known);
     }
   }
+  if (extensions.isEmpty && mimeTypes.isEmpty) return const [];
   return [
     XTypeGroup(
       extensions: extensions.isEmpty ? null : extensions.toList(),

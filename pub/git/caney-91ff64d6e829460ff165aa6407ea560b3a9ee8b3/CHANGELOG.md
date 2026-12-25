@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `ItemTable`: rows under columns that leave in the app's order where there is no room, or a card a row; sort headers, selection, what is unfolded under a
+  row, and a keyboard's place that is a row and not its number. `tool/browser_test/item_table.mjs` runs it in Chrome, Edge and Firefox.
+- `SegmentedChoice`, one choice out of a few in a row, which is a button with a menu where the row does not fit.
+- `CommandLine` (`package:caney/command_line.dart`), a command the person is to run, whole and selectable, with a button that copies it and says whether it did.
 - `clipboardText` and `copyText` in `package:caney/window_files.dart`: the clipboard's text, answered within a time (`PastedText`,
   `PasteRefused`, `PasteUnanswered`), and a copy that says whether it was made, both through the window the click was in.
 - `ListDetail`: a list and its detail beside each other where both have room, else the detail as a page over the list, with the state of both
@@ -257,6 +261,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Dragging a `ShellFrame`'s divider no longer builds its sections, panels and bars again at each step, and a widget that reads `ShellFrame.of` is
+  built again only when what the frame answers has changed. One that draws with `ShellLayout.sideWidth` or `panelSize` listens to the layout.
 - A window lower than 480 has the narrow rail where its width would give the labelled one (`ShellBreakpoints(short: 0)`: as before).
 - The rail brings the selected section into view when its own height changes too, as when a phone is turned.
 - `tool/web/caney_bootstrap.js` holds the shared web start (`caneyStart(options)`), leaving `tool/web/flutter_bootstrap.js` as the
@@ -279,6 +285,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A size reset or cleared right after a divider was dragged goes back on the screen too: a side pane, a panel and a `ListDetail` stayed at the
+  dragged size while `ShellLayout` said it was cleared.
+- `pickFiles` with media types alone (`text/csv`) threw on Windows, and beside a wildcard they hid the files asked for.
+- `ItemTable`: Tab stopped at the checkbox and at each control of every row. It stops at the rows and at the controls of the row the keyboard is at. Tab into
+  rows that were scrolled is at one in view.
+- `SplitPane` without a `defaultSize` went back to the last size on Home, not the first, where the app gives back the sizes it is told.
 - Back reaches a `PopScope` in the section a `ShellFrame` shows; it was asked only of routes pushed in the frame.
 - A dialog or a menu asked for by a panel out in a window opens there: the window had no navigator, and `showDialog` threw.
 - More, in the phone's bar, has the sum of the badges of the sections it opens. A section there said nothing of what waited in it.

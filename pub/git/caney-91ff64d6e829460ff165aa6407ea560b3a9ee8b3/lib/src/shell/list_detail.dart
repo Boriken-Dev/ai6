@@ -137,8 +137,9 @@ class _ListDetailState extends State<ListDetail> {
     if (_remembered != _kept) setState(() => _kept = _remembered);
   }
 
+  // Built again with the size it was left at: the size before the drag, given later, is another one then.
   void _resized(double size) {
-    _kept = size;
+    setState(() => _kept = size);
     widget.layout?.setPaneSize(widget.id!, size, keep: true);
     widget.onResized?.call(size);
   }
