@@ -152,6 +152,8 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   before a non-demo web build to stage the Guatiao and browser Noise modules.
 - Attachment credentials remain in memory and one-use cookies stay out of URLs and UI. A browser app and Universal Exports must share an HTTPS origin; desktop connections require a public HTTPS gateway origin.
 
+A table (`OoDataTable`, `lib/widgets/oo_data_table.dart`) turns to cards below 900 wide (or by the person's choice) and is the one piece every list page uses: a card is one kit `Card` per entry, 8 px apart, its fields a muted label over the value, its actions (`OoColumn.actions`, `cardActions`) together at its end. Density and Columns are of a table and are not drawn on cards; the sort a header gives is the **Sort** menu, unless the page sorts itself (`narrowed`, as Missions and Runs do). `leading` is for small controls such as refresh: on cards they stand in the count's row. A page's own scope row (the Operation picker and refresh) stays above the table. At 420: scope row, then search and Add filter, then count with Sort and the view choice; at 1400 one wrapped row with density, the view choice and Columns, and the header sorts.
+
 ## Verification
 
 From this directory, run `dart format --output=none --set-exit-if-changed lib test`, `flutter analyze`, `flutter test`, and build the Windows and Web targets with the documented main SDK.

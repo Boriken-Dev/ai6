@@ -176,7 +176,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   may read there, each one's rows under its name, an Operation that could not be read named with
   why. The picker narrows to one (`operation_id` in the route), and an action on a row goes to
   that row's Operation. The table's one **Add filter** narrows by a field the shown rows hold (Agent, Mission,
-  pool), each a chip that removes it.
+  pool), each a chip that removes it. Below 900 wide a table is cards, one card per entry with its actions at its end; density and Columns go and a Sort menu gives the sort a header gave.
 - Moneypenny, the assistant: **Ask Moneypenny** on every page opens a chat with her (see
   Layout for where it goes and its shortcuts), where the profile says the gateway serves her;
   elsewhere the app offers no card, button or chat for her and Settings says she is off and who
