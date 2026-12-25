@@ -442,6 +442,13 @@ class _WindowNotice extends StatelessWidget {
                   style: TextStyle(color: tokens.text),
                 ),
               ),
+              // Asked inside this click, which is what lets a browser open the window.
+              if (chat.windowTryAgain case final tryAgain?)
+                TextButton(
+                  key: const ValueKey('chat-window-try-again'),
+                  onPressed: chat.togglePopOut,
+                  child: Text(tryAgain),
+                ),
               IconButton(
                 tooltip: 'Dismiss',
                 onPressed: chat.dismissWindowNotice,

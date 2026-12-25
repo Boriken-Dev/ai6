@@ -11,25 +11,18 @@ const chatWindowTitle = 'Moneypenny | Outer Office';
 /// What the window kind is called to caney.
 const chatWindowKind = 'chat';
 
-/// Why her window is not a window: the browser blocked it, which the person can undo.
-const chatWindowBlockedMessage =
-    'Your browser blocked Moneypenny\'s window, so she floats in the page. Allow pop-ups for '
-    'this page and pop her out again.';
-
-/// Why her window cannot open here, which nothing the person does changes, in plain words.
-String chatWindowUnavailable(WebWindowFallback? why) {
-  const tail = 'so Moneypenny floats in the page.';
-  return switch (why) {
-    WebWindowFallback.engine =>
-      'This browser cannot open another window of the app, $tail',
-    WebWindowFallback.frame =>
-      'This page is shown inside another page, which cannot open windows of the app, $tail',
-    WebWindowFallback.app => 'This page keeps the app in one window, $tail',
-    WebWindowFallback.start || WebWindowFallback.windowing =>
-      'This build of the app cannot open its own windows, $tail',
-    null => 'This app cannot open another window here, $tail',
-  };
-}
+/// Why a page cannot open her window, which nothing the person does changes, in plain words:
+/// what caney's "A window cannot be opened here." does not say. A browser that blocked the
+/// window is said in caney's words alone.
+String chatWindowUnavailable(WebWindowFallback? why) => switch (why) {
+  WebWindowFallback.engine =>
+    'This browser cannot open another window of the app.',
+  WebWindowFallback.frame => 'This page is shown inside another page, which cannot open windows of the app.',
+  WebWindowFallback.app => 'This page keeps the app in one window.',
+  WebWindowFallback.start || WebWindowFallback.windowing =>
+    'This build of the app cannot open its own windows.',
+  null => 'The app has no windows here.',
+};
 
 /// Opens Moneypenny's own window through the [AppWindows] above the context: a native window on
 /// the desktop, a browser window that is another view of the running app on the web. The window
@@ -50,15 +43,13 @@ ChatWindowOpener chatWindowOpener({
     ),
   );
   if (handle == null) {
-    throw switch (windows?.lastRefusal) {
-      WindowRefusal.blocked => const ChatWindowRefused(
-        chatWindowBlockedMessage,
-      ),
-      _ => ChatWindowRefused(
-        chatWindowUnavailable(windows?.webFallback),
-        once: true,
-      ),
-    };
+    final why = windows?.lastRefusal;
+    throw ChatWindowRefused(
+      why,
+      detail: why == WindowRefusal.blocked
+          ? null
+          : chatWindowUnavailable(windows?.webFallback),
+    );
   }
   return _ChatWindow(handle);
 };

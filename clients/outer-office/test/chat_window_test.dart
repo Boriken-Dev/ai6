@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:caney/shell.dart' show ShellWords;
 import 'package:caney/windows.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,7 +53,7 @@ class FakeHandle implements AppWindowHandle {
 class FakeWindows extends AppWindowList {
   FakeWindows({this.refuse_});
 
-  final WindowRefusal? refuse_;
+  WindowRefusal? refuse_;
   final opened = <FakeHandle>[];
 
   @override
@@ -180,42 +181,50 @@ void main() {
     expect(windows.opened.last.isClosed, isTrue);
   });
 
-  testWidgets('with views off she floats in the page and says why once', (
-    tester,
-  ) async {
+  testWidgets('with views off she stays where she was and says why, in '
+      'caney\'s words and the page\'s reason, each time', (tester) async {
     final windows = InlineWindows(webFallback: WebWindowFallback.frame);
     final context = await _page(tester, windows);
     final chat = _chat();
     chat.open(focus: false);
-    chat.togglePopOut();
-    chat.syncWindow(context);
-    expect(chat.layout, ChatLayout.floating);
-    expect(chat.windowNotice, chatWindowUnavailable(WebWindowFallback.frame));
-
-    chat.dismissWindowNotice();
-    chat.togglePopOut();
-    chat.syncWindow(context);
-    expect(chat.layout, ChatLayout.floating);
-    expect(chat.windowNotice, isNull, reason: 'said once');
-  });
-
-  testWidgets('a blocked window floats her and says so each time', (
-    tester,
-  ) async {
-    final windows = FakeWindows(refuse_: WindowRefusal.blocked);
-    final context = await _page(tester, windows);
-    final chat = _chat();
-    chat.open(focus: false);
+    expect(chat.layout, ChatLayout.docked);
     for (var i = 0; i < 2; i++) {
       chat.togglePopOut();
       chat.syncWindow(context);
-      expect(chat.layout, ChatLayout.floating);
-      expect(chat.windowNotice, chatWindowBlockedMessage);
+      expect(chat.layout, ChatLayout.docked);
+      expect(
+        chat.windowNotice,
+        '${const ShellWords().windowRefused(WindowRefusal.inline)} '
+        '${chatWindowUnavailable(WebWindowFallback.frame)}',
+      );
+      expect(chat.windowTryAgain, isNull, reason: 'nothing to try again');
       chat.dismissWindowNotice();
     }
   });
 
-  testWidgets('where the app has no windows at all she floats too', (
+  testWidgets('a blocked window leaves her floating where she floated, and '
+      'offers Try again, which asks again', (tester) async {
+    final windows = FakeWindows(refuse_: WindowRefusal.blocked);
+    final context = await _page(tester, windows);
+    final chat = _chat();
+    chat.windowContext = context;
+    chat.open(to: ChatLayout.floating, focus: false);
+    chat.togglePopOut();
+    expect(chat.layout, ChatLayout.floating);
+    expect(
+      chat.windowNotice,
+      const ShellWords().windowRefused(WindowRefusal.blocked),
+    );
+    expect(chat.windowTryAgain, const ShellWords().tryAgain);
+
+    windows.refuse_ = null; // the person allowed pop-ups
+    chat.togglePopOut();
+    expect(chat.layout, ChatLayout.popped);
+    expect(chat.windowNotice, isNull);
+    expect(windows.opened, hasLength(1));
+  });
+
+  testWidgets('where the app has no windows at all she stays too', (
     tester,
   ) async {
     late BuildContext context;
@@ -233,8 +242,9 @@ void main() {
     chat.open(focus: false);
     chat.togglePopOut();
     chat.syncWindow(context);
-    expect(chat.layout, ChatLayout.floating);
-    expect(chat.windowNotice, chatWindowUnavailable(null));
+    expect(chat.layout, ChatLayout.docked);
+    expect(chat.windowNotice, contains(const ShellWords().windowRefused(null)));
+    expect(chat.windowNotice, contains(chatWindowUnavailable(null)));
   });
 
   group('the floating panel\'s place', () {

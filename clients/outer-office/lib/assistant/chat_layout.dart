@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show ShellWords;
+import 'package:caney/windows.dart' show WindowRefusal;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -104,14 +106,19 @@ class ChatFloat {
   int get hashCode => Object.hash(left, top, width, height);
 }
 
-/// Her own window did not open: [message] says why, and she floats in the page instead.
+/// Her own window did not open: [why] is what the windows say ([AppWindows.lastRefusal]; null
+/// where the app has none), which caney words, and [detail] adds the reason for this page when
+/// caney's words do not give it. She stays where she was.
 class ChatWindowRefused implements Exception {
-  const ChatWindowRefused(this.message, {this.once = false});
+  const ChatWindowRefused(this.why, {this.detail});
 
-  final String message;
+  final WindowRefusal? why;
 
-  /// Said the first time only: nothing the person does changes it.
-  final bool once;
+  final String? detail;
+
+  /// Whether asking again may help: a browser that blocked the window lets one open from a click
+  /// once the person allows pop-ups.
+  bool get mayRetry => why == WindowRefusal.blocked;
 }
 
 /// How the chat is drawn for a [ChatLayout] at a window width.
@@ -347,9 +354,14 @@ class MoneypennyChat extends ChangeNotifier {
   String? get windowNotice => _windowNotice;
   String? _windowNotice;
 
+  /// The button that asks for the window again ("Try again"), where asking again may help.
+  String? get windowTryAgain => _windowNotice == null ? null : _tryAgain;
+  String? _tryAgain;
+
   void dismissWindowNotice() {
     if (_windowNotice == null) return;
     _windowNotice = null;
+    _tryAgain = null;
     notifyListeners();
   }
 
@@ -377,7 +389,6 @@ class MoneypennyChat extends ChangeNotifier {
 
   /// The layout the chat returns to when her window closes.
   ChatLayout _poppedFrom = ChatLayout.docked;
-  final _said = <String>{};
 
   /// Which side of the window the docked chat sits on.
   ChatSide get side => _side;
@@ -647,6 +658,7 @@ class MoneypennyChat extends ChangeNotifier {
         final other => other,
       };
       _windowNotice = null;
+      _tryAgain = null;
       _set(ChatLayout.popped);
       final page = windowContext;
       if (page != null && page.mounted) syncWindow(page);
@@ -740,10 +752,14 @@ class MoneypennyChat extends ChangeNotifier {
       try {
         _window = opener(context, this, _windowClosed);
       } on ChatWindowRefused catch (refused) {
-        if (!refused.once || _said.add(refused.message)) {
-          _windowNotice = refused.message;
-        }
-        _set(ChatLayout.floating);
+        // She stays where she was, docked or floating, and says so in caney's words.
+        final words = ShellWords.of(context);
+        _windowNotice = [
+          words.windowRefused(refused.why),
+          ?refused.detail,
+        ].join(' ');
+        _tryAgain = refused.mayRetry ? words.tryAgain : null;
+        _set(_poppedFrom);
       }
     } else if (_layout != ChatLayout.popped && _window != null) {
       final window = _window!;

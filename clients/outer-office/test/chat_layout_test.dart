@@ -1,3 +1,4 @@
+import 'package:caney/shell.dart' show ShellWords;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 // ignore: deprecated_member_use
@@ -362,10 +363,16 @@ void main() {
       expect(find.byTooltip(tooltip), findsWidgets, reason: tooltip);
     }
     expect(find.byTooltip('Pop out (Ctrl+Alt+O)'), findsWidgets);
-    // Where no window can open (the test has none), Ctrl+Alt+O floats her and says why.
+    // Where no window can open (the test has none), Ctrl+Alt+O leaves her where she is and
+    // says why.
     await chord(tester, LogicalKeyboardKey.keyO);
-    expect(chat.layout, ChatLayout.floating);
+    expect(chat.layout, ChatLayout.docked);
     expect(chat.windowNotice, isNotNull);
+    expect(
+      find.textContaining(const ShellWords().windowRefused(null)),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('chat-window-try-again')), findsNothing);
     chat.dock();
     await tester.pumpAndSettle();
     expect(chat.layout, ChatLayout.docked);
