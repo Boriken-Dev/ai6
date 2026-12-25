@@ -80,6 +80,7 @@ class OoColumn<T> {
     this.width,
     this.flex = 1,
     this.defaultVisible = true,
+    this.actions = false,
   });
 
   final String id;
@@ -92,6 +93,10 @@ class OoColumn<T> {
   /// What clicking the header sorts by; `null` is not sortable. Rows whose key is `null` come last.
   final Comparable<Object>? Function(T row)? sortKey;
   final bool defaultVisible;
+
+  /// Whether the column holds what can be done to a row: on a card it has no label and is drawn
+  /// with the others of its kind at the card's end.
+  final bool actions;
   final Widget Function(BuildContext context, T row) cell;
 
   bool get sortable => sortKey != null;
@@ -302,8 +307,13 @@ class OoDataTable<T> extends StatefulWidget {
     this.leading = const [],
     this.narrowed = false,
     this.cardBuilder,
+    this.cardActions,
     super.key,
   });
+
+  /// What a row can be asked to do, on a card: drawn together at the card's end, whatever
+  /// [cardBuilder] or the columns show above them.
+  final Widget? Function(BuildContext context, T row)? cardActions;
 
   /// Whether the page already narrowed and sorted [rows] by the route (its own rules decide
   /// what a text or a sort means): the table then shows them as given.
@@ -348,7 +358,7 @@ class OoDataTable<T> extends StatefulWidget {
   /// Cards replace the table below this width.
   final double cardsBelow;
 
-  /// Controls placed first in the toolbar, such as an Operation picker.
+  /// Controls placed first in the toolbar, such as a refresh; on cards they join the count's row.
   final List<Widget> leading;
 
   @override
@@ -571,6 +581,116 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
       choices: widget.fieldChoices,
     );
     final density = OoTablePreferences.density.value;
+    Widget search({double? width}) => SizedBox(
+      width: width,
+      child: TextField(
+        key: const ValueKey('table-search'),
+        controller: _search,
+        focusNode: _searchFocus,
+        onChanged: _typed,
+        onSubmitted: (_) => _applySearch(),
+        decoration: InputDecoration(
+          isDense: true,
+          prefixIcon: const Icon(Icons.search, size: 18),
+          hintText: 'Search ${widget.noun} (/)',
+          suffixIcon: _search.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Clear search',
+                  icon: const Icon(Icons.close, size: 16),
+                  onPressed: () {
+                    _search.clear();
+                    _applySearch();
+                  },
+                ),
+        ),
+      ),
+    );
+    final addFilter = idle.isNotEmpty || fields.isNotEmpty
+        ? MenuAnchor(
+            builder: (context, controller, _) => TextButton.icon(
+              key: const ValueKey('add-filter'),
+              onPressed: () =>
+                  controller.isOpen ? controller.close() : controller.open(),
+              icon: const Icon(Icons.filter_list),
+              label: const Text('Add filter'),
+            ),
+            menuChildren: [
+              for (final facet in idle)
+                SubmenuButton(
+                  menuChildren: _checklist(facet),
+                  child: Text(facet.label),
+                ),
+              ...fields,
+            ],
+          )
+        : null;
+    final clear = route.filtered && !widget.narrowed
+        ? TextButton(
+            key: const ValueKey('clear-filters'),
+            onPressed: () => _route(route.cleared),
+            child: const Text('Clear filters'),
+          )
+        : null;
+    final countText = Text(
+      widget.narrowed
+          ? '$count ${widget.noun}'
+          : '$count of ${widget.rows.length} ${widget.noun}',
+      key: const ValueKey('table-count'),
+      style: Theme.of(context).textTheme.labelMedium,
+    );
+    final viewMode = IconButton(
+      key: const ValueKey('view-mode'),
+      tooltip: cards ? 'Show as a table' : 'Show as cards',
+      icon: Icon(cards ? Icons.table_rows_outlined : Icons.view_agenda),
+      onPressed: () => setState(() => _cards = !cards),
+    );
+    if (cards) {
+      // Cards: the search and Add filter share one row, the facets held and the count with
+      // the sort and the view choice the next. Density and Columns are of a table only, and
+      // the sort a header gives lives in a menu.
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(child: search()),
+                if (addFilter != null) ...[const SizedBox(width: 8), addFilter],
+              ],
+            ),
+            if (active.isNotEmpty || clear != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    for (final facet in active)
+                      _facetChip(facet, selected: true),
+                    ?clear,
+                  ],
+                ),
+              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [...widget.leading, countText],
+                  ),
+                ),
+                if (!widget.narrowed) _sortMenu(),
+                viewMode,
+              ],
+            ),
+          ],
+        ),
+      );
+    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
       child: Wrap(
@@ -579,63 +699,11 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           ...widget.leading,
-          SizedBox(
-            width: 240,
-            child: TextField(
-              key: const ValueKey('table-search'),
-              controller: _search,
-              focusNode: _searchFocus,
-              onChanged: _typed,
-              onSubmitted: (_) => _applySearch(),
-              decoration: InputDecoration(
-                isDense: true,
-                prefixIcon: const Icon(Icons.search, size: 18),
-                hintText: 'Search ${widget.noun} (/)',
-                suffixIcon: _search.text.isEmpty
-                    ? null
-                    : IconButton(
-                        tooltip: 'Clear search',
-                        icon: const Icon(Icons.close, size: 16),
-                        onPressed: () {
-                          _search.clear();
-                          _applySearch();
-                        },
-                      ),
-              ),
-            ),
-          ),
+          search(width: 240),
           for (final facet in active) _facetChip(facet, selected: true),
-          if (idle.isNotEmpty || fields.isNotEmpty)
-            MenuAnchor(
-              builder: (context, controller, _) => TextButton.icon(
-                key: const ValueKey('add-filter'),
-                onPressed: () =>
-                    controller.isOpen ? controller.close() : controller.open(),
-                icon: const Icon(Icons.filter_list),
-                label: const Text('Add filter'),
-              ),
-              menuChildren: [
-                for (final facet in idle)
-                  SubmenuButton(
-                    menuChildren: _checklist(facet),
-                    child: Text(facet.label),
-                  ),
-                ...fields,
-              ],
-            ),
-          if (route.filtered && !widget.narrowed)
-            TextButton(
-              key: const ValueKey('clear-filters'),
-              onPressed: () => _route(route.cleared),
-              child: const Text('Clear filters'),
-            ),
-          Text(
-            widget.narrowed
-                ? '$count ${widget.noun}'
-                : '$count of ${widget.rows.length} ${widget.noun}',
-            key: const ValueKey('table-count'),
-            style: Theme.of(context).textTheme.labelMedium,
-          ),
+          ?addFilter,
+          ?clear,
+          countText,
           OoSegments<OoDensity>(
             key: const ValueKey('density'),
             label: 'Row density',
@@ -649,12 +717,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
             selected: density,
             onChanged: (chosen) => unawaited(OoTablePreferences.choose(chosen)),
           ),
-          IconButton(
-            key: const ValueKey('view-mode'),
-            tooltip: cards ? 'Show as a table' : 'Show as cards',
-            icon: Icon(cards ? Icons.table_rows_outlined : Icons.view_agenda),
-            onPressed: () => setState(() => _cards = !cards),
-          ),
+          viewMode,
           MenuAnchor(
             builder: (context, controller, _) => IconButton(
               key: const ValueKey('columns'),
@@ -681,6 +744,37 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
           ),
         ],
       ),
+    );
+  }
+
+  /// The sort a header gives on a table, as a menu for cards: each sortable column both ways.
+  /// It writes the route's `sort` and `order` as the header does.
+  Widget _sortMenu() {
+    final route = widget.route;
+    final sort = route['sort'] ?? widget.defaultSort?.$1;
+    final ascending = route['order'] != null
+        ? route['order'] == 'asc'
+        : (route['sort'] != null || (widget.defaultSort?.$2 ?? true));
+    return PopupMenuButton<(String?, String?)>(
+      key: const ValueKey('sort-menu'),
+      tooltip: 'Sort',
+      icon: const Icon(Icons.sort),
+      onSelected: (choice) => _route(
+        route.withField('sort', choice.$1).withField('order', choice.$2),
+      ),
+      itemBuilder: (context) => [
+        for (final column in widget.columns)
+          if (column.sortable)
+            for (final up in const [true, false])
+              CheckedPopupMenuItem(
+                key: ValueKey('sort-${column.id}-${up ? 'asc' : 'desc'}'),
+                value: (column.id, up ? 'asc' : 'desc'),
+                checked: sort == column.id && ascending == up,
+                child: Text(
+                  '${column.label}, ${up ? 'ascending' : 'descending'}',
+                ),
+              ),
+      ],
     );
   }
 
@@ -919,6 +1013,8 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     );
   }
 
+  /// One entry of a narrow list: the kit's card, one per entry, its parts an even 8 px apart and
+  /// its actions together at its end.
   Widget _card(
     BuildContext context,
     OoTokens tokens,
@@ -927,62 +1023,89 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
   ) {
     final row = shown[index];
     final id = widget.rowId(row);
-    final visible = _visible;
-    if (widget.cardBuilder case final build?) {
-      return KeyedSubtree(
-        key: ValueKey('card-$id'),
-        child: build(context, row),
-      );
-    }
-    return Card(
-      key: ValueKey('card-$id'),
-      child: InkWell(
-        onTap: () {
-          setState(() => _cursor = index);
-          _bodyFocus.requestFocus();
-          widget.onOpen?.call(row);
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
+    final fields = [
+      for (final column in _visible)
+        if (!column.actions) column,
+    ];
+    final Widget body = widget.cardBuilder != null
+        ? widget.cardBuilder!(context, row)
+        : Column(
             crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 8,
             children: [
-              if (widget.bulkActions.isNotEmpty)
-                Checkbox(
-                  key: ValueKey('select-$id'),
-                  value: _selected.contains(id),
-                  onChanged: (_) => _toggle(id),
+              if (fields.isNotEmpty)
+                DefaultTextStyle.merge(
+                  style: Theme.of(context).textTheme.titleSmall,
+                  child: fields.first.cell(context, row),
                 ),
-              Expanded(
-                child: Column(
+              for (final column in fields.skip(1))
+                Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 2,
                   children: [
-                    if (visible.isNotEmpty)
-                      DefaultTextStyle.merge(
-                        style: Theme.of(context).textTheme.titleSmall,
-                        child: visible.first.cell(context, row),
-                      ),
-                    for (final column in visible.skip(1))
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            SizedBox(
-                              width: 110,
-                              child: Text(
-                                column.label,
-                                style: TextStyle(color: tokens.muted),
-                              ),
-                            ),
-                            Expanded(child: column.cell(context, row)),
-                          ],
-                        ),
-                      ),
+                    Text(
+                      column.label,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: tokens.muted),
+                    ),
+                    column.cell(context, row),
                   ],
                 ),
-              ),
             ],
+          );
+    final own = widget.cardActions?.call(context, row);
+    final shownActions = [
+      for (final column in _visible)
+        if (column.actions) column.cell(context, row),
+      ?own,
+    ];
+    final Widget? actions = shownActions.isEmpty
+        ? null
+        : Wrap(
+            alignment: WrapAlignment.end,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 4,
+            children: shownActions,
+          );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Card(
+        key: ValueKey('card-$id'),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: widget.onOpen == null
+              ? null
+              : () {
+                  setState(() => _cursor = index);
+                  _bodyFocus.requestFocus();
+                  widget.onOpen!(row);
+                },
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 8,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (widget.bulkActions.isNotEmpty)
+                      Checkbox(
+                        key: ValueKey('select-$id'),
+                        value: _selected.contains(id),
+                        onChanged: (_) => _toggle(id),
+                      ),
+                    Expanded(child: body),
+                  ],
+                ),
+                if (actions != null)
+                  Align(
+                    key: ValueKey('card-actions-$id'),
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: actions,
+                  ),
+              ],
+            ),
           ),
         ),
       ),

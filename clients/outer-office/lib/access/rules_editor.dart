@@ -155,6 +155,7 @@ class _RulesEditorState extends State<RulesEditor> {
                 OoColumn(
                   id: 'actions',
                   label: 'Actions',
+                  actions: true,
                   width: 150,
                   cell: (context, row) => Row(
                     mainAxisSize: MainAxisSize.min,

@@ -272,6 +272,8 @@ class _SleepersPageState extends State<SleepersPage> {
                   ],
                   columns: _columns(),
                   cardBuilder: (context, row) => _card(context, row),
+                  cardActions: (context, row) =>
+                      _controls(row.$1) ? _verbs(row) : null,
                 ),
         ),
       ],
@@ -319,16 +321,13 @@ class _SleepersPageState extends State<SleepersPage> {
   /// What a narrow screen shows of a row: all of it, one under another.
   Widget _card(BuildContext context, SleeperRow row) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
+    spacing: 8,
     children: [
       _name(context, row),
-      const SizedBox(height: 4),
       _starts(context, row),
-      const SizedBox(height: 4),
       _next(context, row),
-      const SizedBox(height: 4),
       _last(context, row),
-      const SizedBox(height: 4),
-      _authorization(context, row),
+      _authorization(context, row, verbs: false),
     ],
   );
 
@@ -426,7 +425,47 @@ class _SleepersPageState extends State<SleepersPage> {
     );
   }
 
-  Widget _authorization(BuildContext context, SleeperRow row) {
+  /// What an operator may do to a Sleeper, together.
+  Widget _verbs(SleeperRow row) {
+    final sleeper = row.$2;
+    return Wrap(
+      spacing: 4,
+      alignment: WrapAlignment.end,
+      children: [
+        if (!sleeper.authorized)
+          TextButton(
+            onPressed: () => unawaited(_send(row, 'authorize')),
+            child: Text(
+              sleeper.authorization == 'changed'
+                  ? 'Authorize the edit'
+                  : 'Authorize',
+            ),
+          ),
+        if (sleeper.authorization != 'waiting')
+          TextButton(
+            onPressed: () => unawaited(_revoke(row)),
+            child: const Text('Revoke'),
+          ),
+        if (sleeper.authorization != 'waiting')
+          TextButton(
+            onPressed: () =>
+                unawaited(_send(row, sleeper.enabled ? 'disable' : 'enable')),
+            child: Text(sleeper.enabled ? 'Disable' : 'Enable'),
+          ),
+        if (sleeper.authorized)
+          TextButton(
+            onPressed: () => unawaited(_runNow(row)),
+            child: const Text('Run now'),
+          ),
+      ],
+    );
+  }
+
+  Widget _authorization(
+    BuildContext context,
+    SleeperRow row, {
+    bool verbs = true,
+  }) {
     final sleeper = row.$2;
     final tokens = OoTokens.of(context);
     final may = _controls(row.$1);
@@ -462,39 +501,9 @@ class _SleepersPageState extends State<SleepersPage> {
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: tokens.warning),
           ),
-        if (may)
-          Wrap(
-            spacing: 4,
-            children: [
-              if (!sleeper.authorized)
-                TextButton(
-                  onPressed: () => unawaited(_send(row, 'authorize')),
-                  child: Text(
-                    sleeper.authorization == 'changed'
-                        ? 'Authorize the edit'
-                        : 'Authorize',
-                  ),
-                ),
-              if (sleeper.authorization != 'waiting')
-                TextButton(
-                  onPressed: () => unawaited(_revoke(row)),
-                  child: const Text('Revoke'),
-                ),
-              if (sleeper.authorization != 'waiting')
-                TextButton(
-                  onPressed: () => unawaited(
-                    _send(row, sleeper.enabled ? 'disable' : 'enable'),
-                  ),
-                  child: Text(sleeper.enabled ? 'Disable' : 'Enable'),
-                ),
-              if (sleeper.authorized)
-                TextButton(
-                  onPressed: () => unawaited(_runNow(row)),
-                  child: const Text('Run now'),
-                ),
-            ],
-          )
-        else
+        if (may && verbs)
+          _verbs(row)
+        else if (!may)
           Text(
             'Needs mission.control to change',
             style: Theme.of(context).textTheme.bodySmall

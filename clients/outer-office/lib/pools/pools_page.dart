@@ -751,18 +751,41 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                       ),
                     ),
                   ),
-                TextButton(
-                  onPressed: () => unawaited(_addStation(operation, account)),
-                  child: const Text('Add Station'),
-                ),
-                TextButton(
-                  onPressed: () => unawaited(_removeLogin(operation, account)),
-                  child: const Text('Remove login'),
-                ),
               ],
             ),
         ],
       ),
+    );
+  }
+
+  /// What a person may do to an account: read its usage, and add a Station to its login or
+  /// remove it. One column of a table, and the end of a card.
+  Widget _poolActions(BuildContext context, OoGrouped<PoolAccountSummary> row) {
+    final account = row.row;
+    final read = _readIn(row);
+    final manage = _manageIn(row);
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (read != null)
+          TextButton(
+            onPressed: () => unawaited(_readUsage(read, account)),
+            child: const Text('Read usage now'),
+          ),
+        if (account.login != null && manage != null) ...[
+          TextButton(
+            onPressed: () => unawaited(_addStation(manage, account)),
+            child: const Text('Add Station'),
+          ),
+          TextButton(
+            onPressed: () => unawaited(_removeLogin(manage, account)),
+            child: const Text('Remove login'),
+          ),
+        ],
+      ],
     );
   }
 
@@ -835,11 +858,6 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
             ),
             if (account.readLabel case final read?) Text(read),
             if (account.usageRead case final asked?) Text(asked.label),
-            if (_readIn(row) case final operation?)
-              TextButton(
-                onPressed: () => unawaited(_readUsage(operation, account)),
-                child: const Text('Read usage now'),
-              ),
             if (account.login case final login?)
               _loginBlock(context, row, login),
             for (final (operation, read) in row.reads)
@@ -852,6 +870,13 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
           ],
         );
       },
+    ),
+    OoColumn(
+      id: 'actions',
+      label: 'Actions',
+      width: 200,
+      actions: true,
+      cell: _poolActions,
     ),
   ];
 }

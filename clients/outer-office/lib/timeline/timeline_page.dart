@@ -306,45 +306,52 @@ class _OperationTimelinePageState extends State<OperationTimelinePage> {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
-          child: Wrap(
-            spacing: 16,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
+          child: Row(
             children: [
-              DropdownButton<String>(
-                value: operation,
-                hint: const Text('Operation'),
-                items: [
-                  for (final operation in operations)
-                    DropdownMenuItem(
-                      value: operation,
-                      child: Text(OperationNames.of(operation)),
-                    ),
-                ],
-                onChanged: (chosen) {
-                  if (chosen == null || chosen == operation) return;
-                  widget.onRoute(
-                    widget.route
-                        .without('mission_id')
-                        .withField('operation_id', chosen),
-                  );
-                },
-              ),
-              SizedBox(
-                width: 260,
-                child: TextField(
-                  controller: _missionFilter,
-                  decoration: InputDecoration(
-                    labelText: 'Filter by Mission',
-                    suffixIcon: IconButton(
-                      tooltip: 'Apply Mission filter',
-                      icon: const Icon(Icons.filter_alt_outlined),
-                      onPressed: _applyMission,
-                    ),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 240),
+                  child: DropdownButton<String>(
+                    isExpanded: true,
+                    value: operation,
+                    hint: const Text('Operation'),
+                    items: [
+                      for (final operation in operations)
+                        DropdownMenuItem(
+                          value: operation,
+                          child: Text(OperationNames.of(operation)),
+                        ),
+                    ],
+                    onChanged: (chosen) {
+                      if (chosen == null || chosen == operation) return;
+                      widget.onRoute(
+                        widget.route
+                            .without('mission_id')
+                            .withField('operation_id', chosen),
+                      );
+                    },
                   ),
-                  onSubmitted: (_) => _applyMission(),
                 ),
               ),
+              const SizedBox(width: 16),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 260),
+                  child: TextField(
+                    controller: _missionFilter,
+                    decoration: InputDecoration(
+                      labelText: 'Filter by Mission',
+                      suffixIcon: IconButton(
+                        tooltip: 'Apply Mission filter',
+                        icon: const Icon(Icons.filter_alt_outlined),
+                        onPressed: _applyMission,
+                      ),
+                    ),
+                    onSubmitted: (_) => _applyMission(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               IconButton(
                 tooltip: 'Refresh timeline',
                 onPressed: () => unawaited(_refresh()),

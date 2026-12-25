@@ -222,6 +222,7 @@ class _AccountsTabState extends State<AccountsTab> {
               OoColumn(
                 id: 'actions',
                 label: 'Actions',
+                actions: true,
                 width: 400,
                 cell: (context, row) {
                   final account = row.account;

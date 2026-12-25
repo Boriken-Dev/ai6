@@ -129,6 +129,7 @@ Future<void> _show(WidgetTester tester, Widget table) async {
 
 void main() {
   _filterTests();
+  _narrowCardTests();
   testWidgets(
     'a header sorts ascending, then descending, then back to the default',
     (tester) async {
@@ -507,4 +508,195 @@ void _filterTests() {
     expect(find.widgetWithText(SubmenuButton, 'Agent'), findsNothing);
     expect(find.widgetWithText(SubmenuButton, 'Handler'), findsOneWidget);
   });
+}
+
+/// A table of [_agents] with an Actions column, in a window `width` wide.
+Future<OoRoute> _phone(
+  WidgetTester tester,
+  double width, {
+  OoRoute route = const OoRoute(OoPage.agents),
+  List<Widget> leading = const [],
+}) async {
+  SharedPreferences.setMockInitialValues({});
+  tester.view
+    ..physicalSize = Size(width, 1600)
+    ..devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  OoTablePreferences.density.value = OoDensity.comfortable;
+  var held = route;
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: StatefulBuilder(
+          builder: (context, setState) => OoDataTable<_Agent>(
+            rows: _agents,
+            rowId: (row) => row.name,
+            columns: [
+              ..._columns,
+              OoColumn(
+                id: 'actions',
+                label: 'Actions',
+                actions: true,
+                cell: (context, row) => TextButton(
+                  key: ValueKey('open-${row.name}'),
+                  onPressed: () {},
+                  child: Text('Open ${row.name}'),
+                ),
+              ),
+            ],
+            facets: _facets,
+            route: held,
+            onRoute: (next) => setState(() => held = next),
+            searchText: (row) => row.name,
+            leading: leading,
+            noun: 'agents',
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return route;
+}
+
+void _narrowCardTests() {
+  testWidgets('cards keep sorting, in a menu, and drop density and Columns', (
+    tester,
+  ) async {
+    await _phone(tester, 420);
+    expect(find.byKey(const ValueKey('card-007')), findsOneWidget);
+    expect(find.byKey(const ValueKey('density')), findsNothing);
+    expect(find.byKey(const ValueKey('columns')), findsNothing);
+    expect(find.byKey(const ValueKey('sort-menu')), findsOneWidget);
+    expect(_listed(tester), isEmpty, reason: 'no table rows under cards');
+
+    await tester.tap(find.byKey(const ValueKey('sort-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('sort-done-desc')));
+    await tester.pumpAndSettle();
+    final order = [
+      for (final name in ['007', '008', '0011', '006'])
+        (name, tester.getTopLeft(find.byKey(ValueKey('card-$name'))).dy),
+    ]..sort((a, b) => a.$2.compareTo(b.$2));
+    expect(
+      [for (final (name, _) in order) name],
+      ['007', '006', '008', '0011'],
+      reason: 'done, highest first; none last',
+    );
+
+    // The same table, wide: the header sorts, density and Columns are there, no menu.
+    await _phone(tester, 1400);
+    expect(find.byKey(const ValueKey('density')), findsOneWidget);
+    expect(find.byKey(const ValueKey('columns')), findsOneWidget);
+    expect(find.byKey(const ValueKey('sort-menu')), findsNothing);
+  });
+
+  testWidgets(
+    'a card is one per entry, evenly spaced, its actions at its end',
+    (tester) async {
+      await _phone(tester, 420);
+      final cards = [
+        for (final name in ['007', '008', '0011', '006'])
+          tester.getRect(find.byKey(ValueKey('card-$name'))),
+      ];
+      for (var at = 1; at < cards.length; at++) {
+        expect(
+          cards[at].top - cards[at - 1].bottom,
+          8,
+          reason: 'the same gap between every two cards',
+        );
+        expect(cards[at].left, cards[0].left);
+        expect(cards[at].width, cards[0].width);
+      }
+      final card = find.byKey(const ValueKey('card-007'));
+      expect(
+        find.descendant(of: card, matching: find.byType(Card)),
+        findsNothing,
+      );
+      final open = tester.getRect(find.byKey(const ValueKey('open-007')));
+      expect(
+        find.descendant(
+          of: card,
+          matching: find.byKey(const ValueKey('open-007')),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        open.bottom,
+        greaterThan(tester.getRect(find.text('12 done')).bottom),
+      );
+      expect(
+        find.text('Actions'),
+        findsNothing,
+        reason: 'no label for actions',
+      );
+      final fields = [
+        for (final label in ['Handler', 'Done'])
+          tester.getRect(find.descendant(of: card, matching: find.text(label))),
+      ];
+      final values = [
+        tester.getRect(
+          find.descendant(of: card, matching: find.text('claude')),
+        ),
+        tester.getRect(
+          find.descendant(of: card, matching: find.text('12 done')),
+        ),
+      ];
+      expect(
+        values[1].top - fields[1].bottom,
+        values[0].top - fields[0].bottom,
+        reason: 'a label and its value are as far apart in every field',
+      );
+    },
+  );
+
+  testWidgets(
+    'at 420 the search and Add filter share a row, the count the next',
+    (tester) async {
+      await _phone(
+        tester,
+        420,
+        leading: [
+          IconButton(
+            key: const ValueKey('refresh'),
+            tooltip: 'Refresh',
+            onPressed: () {},
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      );
+      final search = tester.getRect(find.byKey(const ValueKey('table-search')));
+      final add = tester.getRect(find.byKey(const ValueKey('add-filter')));
+      final refresh = tester.getRect(find.byKey(const ValueKey('refresh')));
+      final count = tester.getRect(find.byKey(const ValueKey('table-count')));
+      expect(add.center.dy, closeTo(search.center.dy, 4));
+      expect(
+        refresh.center.dy,
+        closeTo(count.center.dy, 4),
+        reason: 'the refresh is not alone in a row',
+      );
+      expect(count.top, greaterThan(search.bottom));
+      expect(add.right, lessThanOrEqualTo(420));
+    },
+  );
+
+  testWidgets(
+    'a link with a sort and a filter opens in cards as it does in a table',
+    (tester) async {
+      await _phone(
+        tester,
+        420,
+        route: OoRoute.parseUri(
+          'app:/agents?handler=claude&sort=agent&order=desc',
+        ),
+      );
+      expect(find.byKey(const ValueKey('card-008')), findsNothing);
+      expect(find.byKey(const ValueKey('facet-chip-handler')), findsOneWidget);
+      final top = [
+        for (final name in ['007', '0011'])
+          (name, tester.getTopLeft(find.byKey(ValueKey('card-$name'))).dy),
+      ]..sort((a, b) => a.$2.compareTo(b.$2));
+      expect([for (final (name, _) in top) name], ['007', '0011']);
+    },
+  );
 }

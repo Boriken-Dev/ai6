@@ -851,6 +851,7 @@ class _AgentsPageState extends State<AgentsPage>
       OoColumn(
         id: 'actions',
         label: 'Actions',
+        actions: true,
         width: 200,
         cell: (context, row) => Wrap(
           alignment: WrapAlignment.end,

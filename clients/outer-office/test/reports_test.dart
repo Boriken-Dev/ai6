@@ -274,7 +274,12 @@ void main() {
   testWidgets('the page lists the Reports of every Operation, by Operation and '
       'state', (tester) async {
     final gateway = twoOperations();
-    await openAt(tester, await gateway.board(), '/reports');
+    await openAt(
+      tester,
+      await gateway.board(),
+      '/reports',
+      size: const Size(1400, 2000),
+    );
     expect(find.text('The release notes name 0.3'), findsOneWidget);
     expect(find.text('Rotate the deploy key'), findsOneWidget);
     expect(find.text('Issue gh#12 changed'), findsOneWidget);
@@ -680,7 +685,7 @@ void main() {
   });
   for (final (name, size) in [
     ('desktop', const Size(1400, 1000)),
-    ('phone', const Size(390, 900)),
+    ('phone', const Size(390, 1600)),
   ]) {
     testWidgets('a question may go only as far as the Report\'s handling mark, '
         'at $name width', (tester) async {
