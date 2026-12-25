@@ -15,7 +15,7 @@
 use std::collections::BTreeSet;
 
 use guatiao::schema::read::{FieldRef, SchemaRef};
-use guatiao::{Map, TryAsMut, TryAsRef, Value};
+use guatiao::{List, Map, TryAsMut, TryAsRef, Value};
 pub use zeroize::Zeroizing;
 
 use crate::bootstrap::SecretRef;
@@ -54,50 +54,54 @@ impl<'a> SecretBearing<'a> {
             let marked = property.is_some_and(FieldRef::is_sensitive);
             if marked || self.listed.iter().any(|name| name == field) {
                 visit(field, value)?;
-            } else if let Some(inner) = TryAsMut::<Map>::try_as_mut(value) {
-                let nested: Vec<FieldRef<'_>> = property
-                    .map(|property| property.kind().fields().collect())
-                    .unwrap_or_default();
-                self.walk(inner, &nested, visit)?;
+            } else {
+                self.walk_into(field, value, property.copied(), visit)?;
             }
         }
         Ok(())
     }
 
-    /// `config` with each secret-bearing literal replaced by [`REDACTED`]; a reference stays.
+    /// [`walk`](Self::walk) of what an unmarked `field` holds: a table's fields, and each entry of a list by the
+    /// schema of its items.
+    fn walk_into<E>(
+        &self,
+        field: &str,
+        value: &mut Value,
+        property: Option<FieldRef<'_>>,
+        visit: &mut dyn FnMut(&str, &mut Value) -> Result<(), E>,
+    ) -> Result<(), E> {
+        if let Some(inner) = TryAsMut::<Map>::try_as_mut(value) {
+            let nested: Vec<FieldRef<'_>> = property
+                .map(|property| property.kind().fields().collect())
+                .unwrap_or_default();
+            return self.walk(inner, &nested, visit);
+        }
+        if let Some(entries) = TryAsMut::<List>::try_as_mut(value) {
+            let item = property
+                .and_then(|property| TryAsRef::<Map>::try_as_ref(property.as_value()))
+                .and_then(|schema| schema.get("items"))
+                .and_then(|items| FieldRef::new(field, items));
+            for entry in entries.iter_mut() {
+                if item.as_ref().is_some_and(FieldRef::is_sensitive) {
+                    visit(field, entry)?;
+                } else {
+                    self.walk_into(field, entry, item, visit)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `config` with each secret-bearing literal replaced by [`REDACTED`], in lists and tables too; a reference
+    /// stays.
     pub fn redact(&self, config: &mut Map) {
         let shown: Result<(), std::convert::Infallible> =
             self.walk(config, &self.declared(), &mut |_, value| {
-                if TryAsRef::<str>::try_as_ref(value).is_some() {
-                    *value = Value::from(REDACTED);
-                }
+                hide(value);
                 Ok(())
             });
         // Nothing in the visitor can fail.
         let _ = shown;
-    }
-
-    /// Where a write sends [`REDACTED`] for a secret-bearing field, puts the literal `stored`
-    /// holds there back, so a record read and written back loses nothing.
-    pub fn keep_redacted(&self, config: &mut Map, stored: &Map) {
-        let mut kept: Vec<(String, Zeroizing<String>)> = Vec::new();
-        let mut literals = stored.clone();
-        let mut collect = |field: &str, value: &mut Value| -> Result<(), ()> {
-            if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
-                kept.push((field.to_owned(), Zeroizing::new(text.to_owned())));
-            }
-            Ok(())
-        };
-        let _ = self.walk(&mut literals, &self.declared(), &mut collect);
-        let mut restore = |field: &str, value: &mut Value| -> Result<(), ()> {
-            if TryAsRef::<str>::try_as_ref(value) == Some(REDACTED)
-                && let Some((_, literal)) = kept.iter().find(|(name, _)| name == field)
-            {
-                *value = Value::from(literal.as_str());
-            }
-            Ok(())
-        };
-        let _ = self.walk(config, &self.declared(), &mut restore);
     }
 
     /// Replaces each reference in a secret-bearing field with what `read` gives for it; a literal
@@ -175,6 +179,91 @@ impl<'a> SecretBearing<'a> {
         );
         found
     }
+}
+
+/// `value` with every text in it as [`REDACTED`]; a reference in it stays.
+fn hide(value: &mut Value) {
+    if TryAsRef::<str>::try_as_ref(value).is_some() {
+        *value = Value::from(REDACTED);
+    } else if let Some(entries) = TryAsMut::<List>::try_as_mut(value) {
+        entries.iter_mut().for_each(hide);
+    } else if <SecretRef as guatiao::FromValue>::from_value(value).is_err()
+        && let Some(fields) = TryAsMut::<Map>::try_as_mut(value)
+    {
+        fields.iter_mut().for_each(|(_, value)| hide(value));
+    }
+}
+
+/// Puts the text `stored` holds back wherever `sent` has [`REDACTED`] at the same place, so a record read and
+/// written back loses nothing. A place is the keys that lead to it, and in a list the entry's position: a list is
+/// followed when it is as long as the stored one and at most one of its entries was changed, since a shorter or a
+/// rearranged one does not say which entry a held text was of. What is not put back stays [`REDACTED`], which a write
+/// refuses.
+pub fn keep_redacted(sent: &mut Map, stored: &Map) {
+    for (key, value) in sent.iter_mut() {
+        if let Some(stored) = stored.get(key) {
+            put_back(value, stored);
+        }
+    }
+}
+
+fn put_back(sent: &mut Value, stored: &Value) {
+    if is_held(sent) {
+        if let Some(text) = TryAsRef::<str>::try_as_ref(stored) {
+            *sent = Value::from(text);
+        }
+    } else if let Some(sent) = TryAsMut::<Map>::try_as_mut(sent) {
+        if let Some(stored) = TryAsRef::<Map>::try_as_ref(stored) {
+            keep_redacted(sent, stored);
+        }
+    } else if let Some(sent) = TryAsMut::<List>::try_as_mut(sent)
+        && let Some(stored) = TryAsRef::<List>::try_as_ref(stored)
+        && sent.len() == stored.len()
+        && sent
+            .iter()
+            .zip(stored.iter())
+            .filter(|(sent, stored)| !same_as_shown(sent, stored))
+            .count()
+            <= 1
+    {
+        for (sent, stored) in sent.iter_mut().zip(stored.iter()) {
+            put_back(sent, stored);
+        }
+    }
+}
+
+/// Whether `value` is what a held text is shown as.
+fn is_held(value: &Value) -> bool {
+    TryAsRef::<str>::try_as_ref(value) == Some(REDACTED)
+}
+
+/// Whether `sent` is `stored` as a read shows it: equal but for the texts held back.
+fn same_as_shown(sent: &Value, stored: &Value) -> bool {
+    if is_held(sent) {
+        return TryAsRef::<str>::try_as_ref(stored).is_some();
+    }
+    if let (Some(sent), Some(stored)) = (
+        TryAsRef::<Map>::try_as_ref(sent),
+        TryAsRef::<Map>::try_as_ref(stored),
+    ) {
+        return sent.len() == stored.len()
+            && sent.iter().all(|entry| {
+                stored
+                    .get(entry.key())
+                    .is_some_and(|stored| same_as_shown(entry.value(), stored))
+            });
+    }
+    if let (Some(sent), Some(stored)) = (
+        TryAsRef::<List>::try_as_ref(sent),
+        TryAsRef::<List>::try_as_ref(stored),
+    ) {
+        return sent.len() == stored.len()
+            && sent
+                .iter()
+                .zip(stored.iter())
+                .all(|(sent, stored)| same_as_shown(sent, stored));
+    }
+    sent == stored
 }
 
 /// Sets the value at `path` of `config` (each step a table), when every step but the last is one; whether it was set.
@@ -283,14 +372,14 @@ mod tests {
         let mut sent = config();
         bearing.redact(&mut sent);
         sent.set("url", "ldaps://other");
-        bearing.keep_redacted(&mut sent, &config());
+        keep_redacted(&mut sent, &config());
         assert_eq!(text(&sent, "bind_password"), Some(PLANTED));
         assert_eq!(text(&sent, "inner.token"), Some(PLANTED));
         assert_eq!(text(&sent, "url"), Some("ldaps://other"));
         // A new literal replaces the old; a reference replaces a literal.
         let mut changed = config();
         changed.set("bind_password", "new-one");
-        bearing.keep_redacted(&mut changed, &config());
+        keep_redacted(&mut changed, &config());
         assert_eq!(text(&changed, "bind_password"), Some("new-one"));
     }
 

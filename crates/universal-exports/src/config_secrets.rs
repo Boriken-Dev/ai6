@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use ai6::StoredRecord;
-use ai6::directorates::m::provider_secrets::{REDACTED, SecretBearing};
+use ai6::directorates::m::provider_secrets::{REDACTED, SecretBearing, keep_redacted};
 use ai6::guatiao::schema::read::{FieldRef, Kind};
 use ai6::guatiao::{FromValue, List, Map, TryAsMut, TryAsRef, Value};
 
@@ -40,19 +40,30 @@ fn pool_settings(definition: &mut StoredRecord) -> Vec<(Option<String>, String, 
     found
 }
 
-/// The names of the settings that hold a text, at any depth: all a kind no host reports could mean as a
-/// credential. What a reference names is none.
+/// The names of the settings that hold a text, at any depth and in a list: all a kind no host reports could
+/// mean as a credential. What a reference names is none.
 fn text_keys(settings: &Map) -> Vec<String> {
-    let mut found = Vec::new();
-    for entry in settings.iter() {
-        if TryAsRef::<str>::try_as_ref(entry.value()).is_some() {
-            found.push(entry.key().to_owned());
-        } else if let Some(inner) = TryAsRef::<Map>::try_as_ref(entry.value())
-            && ai6::bootstrap::SecretRef::from_value(entry.value()).is_err()
+    fn within(key: &str, value: &Value, found: &mut Vec<String>) {
+        if TryAsRef::<str>::try_as_ref(value).is_some() {
+            found.push(key.to_owned());
+        } else if let Some(entries) = TryAsRef::<List>::try_as_ref(value) {
+            for entry in entries.iter() {
+                within(key, entry, found);
+            }
+        } else if ai6::bootstrap::SecretRef::from_value(value).is_err()
+            && let Some(inner) = TryAsRef::<Map>::try_as_ref(value)
         {
-            found.extend(text_keys(inner));
+            for entry in inner.iter() {
+                within(entry.key(), entry.value(), found);
+            }
         }
     }
+    let mut found = Vec::new();
+    for entry in settings.iter() {
+        within(entry.key(), entry.value(), &mut found);
+    }
+    found.sort_unstable();
+    found.dedup();
     found
 }
 
@@ -113,14 +124,7 @@ pub(crate) fn keep_redacted_pool(definition: &mut StoredRecord, stored: &StoredR
         else {
             continue;
         };
-        for (key, value) in settings.iter_mut() {
-            if TryAsRef::<str>::try_as_ref(value) != Some(REDACTED) {
-                continue;
-            }
-            if let Some(text) = held.get(key).and_then(TryAsRef::<str>::try_as_ref) {
-                *value = Value::from(text);
-            }
-        }
+        keep_redacted(settings, held);
     }
 }
 
@@ -196,8 +200,8 @@ pub(crate) fn redact_reported(
 }
 
 /// Puts the text `stored` holds back wherever `definition` sends `<redacted>` in the settings of the same
-/// provider at the same place. An entry of a list has no name to find it by, so there `<redacted>` stays, and
-/// is refused: never another entry's credential.
+/// provider at the same place ([`keep_redacted`]). A provider that is an entry of a list has no name to find it by,
+/// so there `<redacted>` stays, and is refused: never another entry's credential.
 pub(crate) fn keep_redacted_settings(
     record: ai6::ConfigRecord,
     definition: &mut StoredRecord,
@@ -210,13 +214,13 @@ pub(crate) fn keep_redacted_settings(
             kept.insert((place, held.provider.to_owned()), held.settings.clone());
         }
     });
-    each_bearing(record, definition, reports, &mut |held, bearing| {
+    each_bearing(record, definition, reports, &mut |held, _| {
         let place = held
             .place
             .clone()
             .map(|place| (place, held.provider.to_owned()));
         if let Some(stored) = place.and_then(|place| kept.get(&place)) {
-            bearing.keep_redacted(held.settings, stored);
+            keep_redacted(held.settings, stored);
         }
     });
 }
@@ -462,15 +466,6 @@ pub(crate) fn placeholder_at(definition: &StoredRecord) -> Option<String> {
 
 /// Puts the literals `stored` holds back where `definition` sends `<redacted>`.
 pub(crate) fn keep_redacted_unex(definition: &mut StoredRecord, stored: &StoredRecord) {
-    let names = {
-        let mut names = listed(definition);
-        names.extend(listed(stored));
-        names
-    };
-    let bearing = SecretBearing {
-        schema: None,
-        listed: &names,
-    };
     let mut stored = stored.clone();
     let held: BTreeMap<String, Map> = configs(stored.value_mut())
         .into_iter()
@@ -478,7 +473,7 @@ pub(crate) fn keep_redacted_unex(definition: &mut StoredRecord, stored: &StoredR
         .collect();
     for (label, config) in configs(definition.value_mut()) {
         if let Some(held) = held.get(&label) {
-            bearing.keep_redacted(config, held);
+            keep_redacted(config, held);
         }
     }
 }
@@ -781,6 +776,86 @@ mod tests {
         );
         keep_redacted_settings(ai6::ConfigRecord::SecretProvider, &mut shown, &stored, &[]);
         assert_eq!(as_json(&shown), as_json(&stored));
+    }
+
+    /// Texts in lists are held back as those beside them are, and put back at their own place: two of one name are two
+    /// texts, and a list that lost an entry or was rearranged says nothing of which text was whose.
+    #[test]
+    fn a_text_in_a_list_or_of_a_repeated_name_is_held_back_and_put_back_where_it_was() {
+        let family = ai6::ConfigRecord::SecretProvider;
+        let stored = crate::rec(json!({
+            "provider": "vault", "hosts": ["a-planted", "b-planted"], "mixed": [1, "c-planted", 3],
+            "rows": [{"n": 1, "t": "d-planted"}, {"n": 2}, {"n": 3, "t": "e-planted"}],
+            "one": {"token": "f-planted"}, "two": {"token": "g-planted"},
+            "refs": [{"provider": "file", "key": "vault"}],
+        }));
+        let mut shown = stored.clone();
+        redact_settings(family, &mut shown, &[]);
+        let read = as_json(&shown);
+        assert_eq!(
+            read,
+            json!({
+                "provider": "vault", "hosts": [REDACTED, REDACTED], "mixed": [1, REDACTED, 3],
+                "rows": [{"n": 1, "t": REDACTED}, {"n": 2}, {"n": 3, "t": REDACTED}],
+                "one": {"token": REDACTED}, "two": {"token": REDACTED},
+                "refs": [{"provider": "file", "key": "vault"}],
+            })
+        );
+        let written = |sent: serde_json::Value| {
+            let mut sent = crate::rec(sent);
+            keep_redacted_settings(family, &mut sent, &stored, &[]);
+            sent
+        };
+        assert_eq!(as_json(&written(read.clone())), as_json(&stored));
+
+        // One entry changed: the others keep theirs, and so does what was not touched of it.
+        let mut edited = read.clone();
+        edited["rows"][2]["n"] = json!(4);
+        edited["hosts"][0] = json!("typed");
+        let kept = as_json(&written(edited));
+        assert_eq!(kept["rows"][2], json!({"n": 4, "t": "e-planted"}));
+        assert_eq!(kept["hosts"], json!(["typed", "b-planted"]));
+
+        for (place, list) in [
+            ("hosts", json!([REDACTED])),
+            (
+                "rows",
+                json!([{"n": 3, "t": REDACTED}, {"n": 2}, {"n": 1, "t": REDACTED}]),
+            ),
+        ] {
+            let mut edited = read.clone();
+            edited[place] = list;
+            let sent = written(edited);
+            assert!(placeholder_at(&sent).is_some(), "{place}: it is refused");
+            assert_eq!(as_json(&sent)["two"]["token"], "g-planted", "{place}");
+        }
+    }
+
+    #[test]
+    fn a_credential_a_schema_marks_in_the_entries_of_a_list_is_held_back() {
+        let mut entry = reported("vault", "ai6_secret");
+        entry.schema = Some(
+            serde_json::from_value(json!({"type": "object", "properties": {
+                "logins": {"type": "array", "items": {"type": "object", "properties": {
+                    "name": {"type": "string"},
+                    "key": {"type": "string", "x-sensitive": true},
+                }}},
+                "keys": {"type": "array", "items": {"type": "string", "x-sensitive": true}},
+                "names": {"type": "array", "items": {"type": "string"}},
+            }}))
+            .unwrap(),
+        );
+        let reports = vec![("station-1".to_owned(), vec![entry])];
+        let mut shown = crate::rec(json!({
+            "provider": "vault", "logins": [{"name": "a", "key": PLANTED}], "keys": [PLANTED], "names": ["b"],
+        }));
+        redact_settings(ai6::ConfigRecord::SecretProvider, &mut shown, &reports);
+        assert_eq!(
+            as_json(&shown),
+            json!({
+                "provider": "vault", "logins": [{"name": "a", "key": REDACTED}], "keys": [REDACTED], "names": ["b"],
+            })
+        );
     }
 
     fn pool_record() -> StoredRecord {

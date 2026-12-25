@@ -69,7 +69,10 @@ Wherever the `unex` record is shown (`GET /v1/user/roster/unex`, so `ai6ctl` and
 literal in `secret_fields` reads `<redacted>` and a reference is shown as it is. A record read and written
 back keeps the stored literal where it sends `<redacted>`. The same holds for every record that holds a
 provider's settings (a secret provider, a Source, a Theater's transport, an Agent's handler, a pool's
-account): what the provider's schema marks `x-sensitive` is never read back.
+account): what the provider's schema marks `x-sensitive` is never read back, in the entries of a list
+too, and of a provider no host reports no text is. The stored literal is kept at its own place: in a list by
+its position, while the list is as long as it was and at most one entry was changed. A list changed further
+is refused where it sends `<redacted>`: write its credentials again.
 
 ## Several sign-in providers
 
