@@ -16,6 +16,15 @@
 //! and never allocates. It is a grandchild, so a program that waits for all its children never waits for it, and it
 //! closes every descriptor but its pipe, so it holds no socket or pipe of the host. A process that left the group
 //! is out of reach: it is ended only when the host ends the tree itself.
+//!
+//! The guardian is a member of the group, so the group's id is given to nobody while it is there, and it blocks
+//! every signal, so one sent to the group that the program outlives does not end it.
+//!
+//! It ends when nothing is left to guard, which is not when the program ends: what the program started may go on in
+//! the group. It sleeps until the program has ended (a pidfd on Linux, `EVFILT_PROC` on FreeBSD and macOS), then
+//! looks at the group, at growing intervals while something is left. A signal to a group counts the sender, so for
+//! one look it steps into a group of its own, asks whether the old one still exists, and steps back when it does:
+//! see [`nothing_left`].
 
 use core::ffi::c_void;
 use std::io;
@@ -106,6 +115,50 @@ fn fork_function() -> ForkFn {
     })
 }
 
+/// How long a guardian waits, in milliseconds, between its first two looks at a group whose program has ended; each
+/// wait after that is twice as long, up to [`LONGEST_PAUSE`].
+const FIRST_PAUSE: c_int = 1;
+/// The longest wait between two looks: how long a guardian may outlive the last process of its group.
+const LONGEST_PAUSE: c_int = 1000;
+
+/// What a guardian needs that is looked up before any fork.
+#[derive(Clone, Copy)]
+struct Calls {
+    fork: ForkFn,
+    #[cfg(target_os = "android")]
+    pidfd_open: Option<PidfdOpenFn>,
+}
+
+impl Calls {
+    fn look_up() -> Self {
+        Self {
+            fork: fork_function(),
+            #[cfg(target_os = "android")]
+            pidfd_open: pidfd_open_function(),
+        }
+    }
+}
+
+/// `pidfd_open` as Android's C library declares it.
+#[cfg(target_os = "android")]
+type PidfdOpenFn = unsafe extern "C" fn(libc::pid_t, libc::c_uint) -> c_int;
+
+/// `pidfd_open` where Android's C library has it. The filter an app runs under kills a process that makes a system
+/// call unknown to that C library, so the bare call cannot be tried.
+#[cfg(target_os = "android")]
+fn pidfd_open_function() -> Option<PidfdOpenFn> {
+    static OPEN: OnceLock<Option<PidfdOpenFn>> = OnceLock::new();
+    *OPEN.get_or_init(|| {
+        // SAFETY: a NUL-terminated name looked up in the running program and what it loaded.
+        let found = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"pidfd_open".as_ptr()) };
+        if found.is_null() {
+            return None;
+        }
+        // SAFETY: a symbol named `pidfd_open` is `int pidfd_open(pid_t, unsigned int)`.
+        Some(unsafe { core::mem::transmute::<*mut c_void, PidfdOpenFn>(found) })
+    })
+}
+
 /// The signal a guardian sends, or `None` for a host that leaves its programs running.
 fn signal(on_death: OnHostDeath) -> Option<c_int> {
     match on_death {
@@ -116,7 +169,7 @@ fn signal(on_death: OnHostDeath) -> Option<c_int> {
 }
 
 /// Makes `command`'s child lead a process group of its own and, unless `on_death` is [`OnHostDeath::Leave`], gives
-/// it a guardian that signals that group when this process dies.
+/// it a guardian that signals that group when this process dies, and that ends once no process of the group is left.
 ///
 /// Call it once, before the program is started; it adds to what `pre_exec` and `process_group` already did on the
 /// command.
@@ -130,13 +183,13 @@ pub fn on_host_death(command: &mut Command, on_death: OnHostDeath) -> io::Result
         return Ok(());
     };
     let read = lifeline()?.read.as_raw_fd();
-    let fork = fork_function();
+    let calls = Calls::look_up();
     // SAFETY: the closure runs in the forked child before `exec` and calls only functions that are safe there:
     // system calls, and no allocation or lock (see `fork_guardian`).
     unsafe {
         command.pre_exec(move || {
             lead_own_group()?;
-            fork_guardian(fork, read, signal)
+            fork_guardian(calls, read, signal)
         });
     }
     Ok(())
@@ -169,23 +222,47 @@ fn lead_own_group() -> io::Result<()> {
     Ok(())
 }
 
-/// Starts a guardian as a grandchild of this process and waits for the process in between.
+/// Starts a guardian with every signal blocked, and leaves this process's own signal mask as it was.
 ///
-/// Runs in the child between `fork` and `exec`. `fork` is [`fork_function`]'s, looked up before the first fork.
-fn fork_guardian(fork: ForkFn, read: c_int, signal: c_int) -> io::Result<()> {
+/// Runs in the child between `fork` and `exec`. The mask is set before the forks: a signal to the group could end a
+/// guardian that had yet to set its own.
+fn fork_guardian(calls: Calls, read: c_int, signal: c_int) -> io::Result<()> {
+    // SAFETY: a signal set is plain data, which `sigfillset` and `sigprocmask` fill; both may be called here, and
+    // this process has one thread.
+    let before = unsafe {
+        let mut every: libc::sigset_t = core::mem::zeroed();
+        let mut before: libc::sigset_t = core::mem::zeroed();
+        libc::sigfillset(&raw mut every);
+        if libc::sigprocmask(libc::SIG_SETMASK, &raw const every, &raw mut before) != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        before
+    };
+    let made = fork_twice(calls, read, signal);
+    // SAFETY: `before` is the mask the call above filled in.
+    if unsafe { libc::sigprocmask(libc::SIG_SETMASK, &raw const before, core::ptr::null_mut()) }
+        != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    made
+}
+
+/// Starts a guardian as a grandchild of this process and waits for the process in between.
+fn fork_twice(calls: Calls, read: c_int, signal: c_int) -> io::Result<()> {
     // SAFETY: a fork in a process that may have other threads: the new process calls only system calls
     // (`guardian`), never the allocator or a lock another thread may have held.
-    let first = unsafe { fork() };
+    let first = unsafe { (calls.fork)() };
     if first < 0 {
         return Err(io::Error::last_os_error());
     }
     if first == 0 {
         // SAFETY: as above; the intermediate process only forks and exits.
-        let second = unsafe { fork() };
+        let second = unsafe { (calls.fork)() };
         if second == 0 {
             // SAFETY: `read` is a pipe read end open in this process, which was forked from the process whose
             // group the guardian signals.
-            unsafe { guardian(read, signal) }
+            unsafe { guardian(calls, read, signal) }
         }
         // SAFETY: `_exit` ends the intermediate process without running the parent's exit code.
         unsafe { libc::_exit(i32::from(second < 0)) }
@@ -211,41 +288,181 @@ fn fork_guardian(fork: ForkFn, read: c_int, signal: c_int) -> io::Result<()> {
     }
 }
 
-/// The guardian: closes everything but `read`, waits for the end of `read`, and signals its process group unless a
-/// byte arrived first.
+/// What a guardian's wait ended with.
+enum Woke {
+    /// The pipe's write end closed: the host ended.
+    HostEnded,
+    /// The program, the group's leader, ended.
+    LeaderEnded,
+    /// The time is up, or the wait was interrupted.
+    Look,
+}
+
+/// The guardian: closes everything but `read`, then waits for the end of `read`, upon which it signals its process
+/// group, or for the group to have no other process, upon which it just ends.
 ///
 /// # Safety
 ///
 /// Called only in a process forked from the one whose process group is to be signalled, with `read` open, and never
 /// returns. It makes only system calls.
-unsafe fn guardian(read: c_int, signal: c_int) -> ! {
+unsafe fn guardian(calls: Calls, read: c_int, signal: c_int) -> ! {
     #[cfg(any(target_os = "linux", target_os = "android"))]
     // SAFETY: `NAME_C` is a NUL-terminated string that outlives the call; the remaining arguments are unused.
     unsafe {
         libc::prctl(libc::PR_SET_NAME, NAME_C.as_ptr(), 0, 0, 0);
     }
-    // SAFETY: this process ends with `_exit` below and uses no descriptor but `read` until then.
+    // SAFETY: this process ends with `_exit` below and uses no descriptor opened before but `read` until then.
     unsafe { close_all_but(read) };
-    let mut byte = 0_u8;
+    // SAFETY: `getpgrp` takes no arguments and cannot fail.
+    let group = unsafe { libc::getpgrp() };
+    // `None` also when the program has already ended and been collected.
+    let mut leader = watch_exit(calls, group);
+    let mut pause = FIRST_PAUSE;
     loop {
-        // SAFETY: `byte` is one valid byte and `read` is open.
-        let count = unsafe { libc::read(read, (&raw mut byte).cast(), 1) };
-        if count < 0 && io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {
-            continue;
+        if leader.is_none() && nothing_left(group) {
+            break;
         }
-        if count > 0 {
-            // SAFETY: `_exit` takes a status and never returns.
-            unsafe { libc::_exit(0) }
+        match wait(read, leader, if leader.is_some() { -1 } else { pause }) {
+            Woke::HostEnded => {
+                // SAFETY: `kill` takes two integers; a negative id names a process group, whose id is still this
+                // one's: this process is in it.
+                unsafe { libc::kill(-group, signal) };
+                break;
+            }
+            Woke::LeaderEnded => {
+                if let Some(watch) = leader.take() {
+                    // SAFETY: `watch` is a descriptor this process opened and no longer uses.
+                    unsafe { libc::close(watch) };
+                }
+            }
+            Woke::Look if leader.is_none() => pause = (pause * 2).min(LONGEST_PAUSE),
+            Woke::Look => {}
         }
-        break;
-    }
-    // The group cannot have been reused: this process is in it until it ends.
-    // SAFETY: `getpgrp` takes no arguments; a negative id names a process group.
-    unsafe {
-        libc::kill(-libc::getpgrp(), signal);
     }
     // SAFETY: `_exit` takes a status and never returns.
     unsafe { libc::_exit(0) }
+}
+
+/// Waits up to `timeout` milliseconds (-1: for as long as it takes) for the end of `read` or for `leader`, a
+/// descriptor of [`watch_exit`], to say that its process ended.
+fn wait(read: c_int, leader: Option<c_int>, timeout: c_int) -> Woke {
+    let entry = |fd| libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let mut waits = [entry(read), entry(leader.unwrap_or(-1))];
+    // SAFETY: `waits` holds the two entries it is said to hold.
+    let ready = unsafe { libc::poll(waits.as_mut_ptr(), 2, timeout) };
+    let interrupted = || io::Error::last_os_error().raw_os_error() == Some(libc::EINTR);
+    if ready < 0 && interrupted() {
+        return Woke::Look;
+    }
+    // Where `poll` itself fails, the pipe alone is waited for.
+    if ready < 0 || waits[0].revents != 0 {
+        let mut byte = 0_u8;
+        // SAFETY: `byte` is one valid byte and `read` is open. Nothing is ever written: the read ends with the host.
+        while unsafe { libc::read(read, (&raw mut byte).cast(), 1) } < 0 && interrupted() {}
+        return Woke::HostEnded;
+    }
+    if waits[1].revents != 0 {
+        return Woke::LeaderEnded;
+    }
+    Woke::Look
+}
+
+/// A descriptor that `poll` finds readable once the process `pid` has ended, or `None` when it is gone or the system
+/// has no such descriptor.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn watch_exit(calls: Calls, pid: libc::pid_t) -> Option<c_int> {
+    #[cfg(target_os = "android")]
+    // SAFETY: `pidfd_open` takes a process ID and a flag word.
+    let watch = unsafe { calls.pidfd_open?(pid, 0) };
+    #[cfg(not(target_os = "android"))]
+    let watch = {
+        let _ = calls;
+        // SAFETY: as above.
+        c_int::try_from(unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) }).unwrap_or(-1)
+    };
+    (watch >= 0).then_some(watch)
+}
+
+/// As on Linux, but a kernel queue with one event: the end of `pid`.
+#[cfg(any(target_os = "freebsd", target_vendor = "apple"))]
+fn watch_exit(_: Calls, pid: libc::pid_t) -> Option<c_int> {
+    // SAFETY: `kqueue` takes no arguments.
+    let queue = unsafe { libc::kqueue() };
+    if queue < 0 {
+        return None;
+    }
+    // SAFETY: a `kevent` is plain data.
+    let mut event: libc::kevent = unsafe { core::mem::zeroed() };
+    event.ident = libc::uintptr_t::try_from(pid).unwrap_or(0);
+    event.filter = libc::EVFILT_PROC;
+    event.flags = libc::EV_ADD;
+    event.fflags = libc::NOTE_EXIT;
+    // SAFETY: one event is read from `event`, none is written, and there is no time limit to read.
+    let added = unsafe {
+        libc::kevent(
+            queue,
+            &raw const event,
+            1,
+            core::ptr::null_mut(),
+            0,
+            core::ptr::null(),
+        )
+    };
+    if added == 0 {
+        return Some(queue);
+    }
+    // SAFETY: `queue` was opened above.
+    unsafe { libc::close(queue) };
+    None
+}
+
+/// A system with neither: the guardian looks at the group from the start.
+#[cfg(not(any(
+    target_os = "linux",
+    target_os = "android",
+    target_os = "freebsd",
+    target_vendor = "apple"
+)))]
+fn watch_exit(_: Calls, _: libc::pid_t) -> Option<c_int> {
+    None
+}
+
+/// Whether a process, or for a negative `id` a process group, exists; one this process may not signal does.
+fn exists(id: libc::pid_t) -> bool {
+    // SAFETY: `kill` takes two integers; signal 0 is sent to nobody.
+    let sent = unsafe { libc::kill(id, 0) };
+    sent == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+}
+
+/// Whether this process is alone in `group`, whose id is that of the program that led it. Once it is, nothing can
+/// join the group, and this process has left it.
+///
+/// The program counts until its parent has collected it, and any other process of the group until its own has. The
+/// system answers for the whole group at once, so a process that is starting another cannot hide it.
+///
+/// For the time of two system calls nothing but the processes that are left keeps the group's id from being given
+/// to another process. If the last of them ends just then and a new process gets the id and leads a group, that
+/// process exists while the program does not: the group is not the program's, and there is nothing left to guard.
+fn nothing_left(group: libc::pid_t) -> bool {
+    if exists(group) {
+        return false;
+    }
+    // SAFETY: `setpgid` takes two integers; 0 is this process and its own id.
+    if unsafe { libc::setpgid(0, 0) } != 0 {
+        return false;
+    }
+    if !exists(-group) {
+        return true;
+    }
+    // This fails only when the group has just ended, which the next look finds, or is in another session, which the
+    // program's group is not. Until then the group is signalled by its id as before.
+    // SAFETY: as above.
+    unsafe { libc::setpgid(0, group) };
+    exists(group)
 }
 
 /// Closes every descriptor but `keep`, so the guardian holds no pipe, socket or file of the host: a connection the

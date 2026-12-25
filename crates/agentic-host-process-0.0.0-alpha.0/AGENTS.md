@@ -81,6 +81,13 @@ pub fn reset_signals(command: &mut Command);
   guardian: a grandchild made between `fork` and `exec` that blocks reading a pipe only the host holds the write end
   of, and signals the group when it reads end-of-file (the host died). The guardian holds no other descriptor of the
   host. Call it once per command, before `spawn`; it adds `pre_exec` closures.
+- The guardian ends once the group has no other process: when the program has ended and been collected
+  (`Child::wait`), within milliseconds; when something the program started goes on in the group, within a second of
+  the last of it. Until the host collects the program, the guardian stays. A start that fails leaves none.
+- The guardian blocks every signal, so `signal_group` with anything but `Kill` leaves a program that handles the
+  signal its guardian. A group stopped with `SIGSTOP` has a stopped guardian: it acts only once continued.
+- The guardian is a fork of the host, so while its program runs it keeps the host's memory as it was at the start:
+  each page the host writes afterwards is held twice.
 - `reset_signals` puts `SIGINT`, `SIGQUIT` and `SIGHUP` at their default action in the child (an ignored signal stays
   ignored across `exec`). Call it before `on_host_death`.
 - A process that left the group is out of the guardian's reach; the host ends it with `ProcessTree::kill`.

@@ -1,4 +1,4 @@
-# agentic-host/crates/agentic-host-adb at 515dd85216103c98f74df8df45329b49370229de, with what it inherits written out.
+# agentic-host/crates/agentic-host-adb at c600df5814ebce3f40f5116ea8374eab026ffd55, with what it inherits written out.
 [package]
 name = "agentic-host-adb"
 description = "An Android device reached with adb, as host_exec, host_files and host_terminal sources"

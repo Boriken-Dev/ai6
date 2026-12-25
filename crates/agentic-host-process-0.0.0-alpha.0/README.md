@@ -16,7 +16,7 @@ It depends on neither `agentic-host` nor `guatiao`.
 - `ProcessTree`: the tree of one program, killed with every process it started, including those that left its
   process group (`setsid`) on Unix.
 - `on_host_death` (Unix): a guardian that signals the program's process group when the host dies, with
-  `kill`, `term` or `leave`; on Windows the Job Object does it (`ProcessTree::with_host_death`).
+  `kill`, `term` or `leave`, and that ends once the group has; on Windows the Job Object does it (`ProcessTree::with_host_death`).
 - `signal_group` and `kill_tree` (Unix): a signal to the group, and the whole tree in one call.
 - `reset_signals` (Unix): a program starts with `SIGINT`, `SIGQUIT` and `SIGHUP` at their default action even when
   the host was started with `nohup` or `&`.
