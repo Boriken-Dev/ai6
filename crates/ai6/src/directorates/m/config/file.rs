@@ -36,6 +36,28 @@ pub struct FileProvider {
     root: PathBuf,
 }
 
+/// What a directory holds of a [`FileProvider`]'s records.
+#[cfg(feature = "sqlite")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum HeldRecords {
+    /// No record, and nothing that looks like one.
+    None,
+    /// Family files, or what cannot be read.
+    Some,
+    /// No family file, but this, which a person may have meant for one: it has a family's name
+    /// with another suffix or in capitals, it is in a folder the provider doesn't read, it is a
+    /// link that leads nowhere, or it is a `stations` folder with nothing in it.
+    Unsure(PathBuf),
+}
+
+#[cfg(feature = "sqlite")]
+/// What follows the first dot of `name`, a file named as one of a family.
+fn family_of(name: &str) -> Option<&str> {
+    let (stem, suffix) = name.split_once('.')?;
+    let renamed = RENAMED_FILES.iter().any(|(old, _)| *old == stem);
+    (renamed || ConfigRecord::ALL.iter().any(|record| record.file() == stem)).then_some(suffix)
+}
+
 /// The family files of one directory: each family file's stem, the path found, if any.
 type Found = BTreeMap<&'static str, PathBuf>;
 
@@ -45,22 +67,55 @@ impl FileProvider {
         Self { root: root.into() }
     }
 
-    /// Whether `dir` holds records of this provider: a family file there or in a Station's own
-    /// directory under it. A directory that cannot be read, or whose files this provider would
-    /// refuse, counts as holding them: it is kept as it is and the provider says what is wrong.
-    pub(crate) fn holds_records(dir: &Path) -> bool {
-        if !dir.is_dir() {
-            return false;
-        }
-        if Self::found(dir).map_or(true, |found| !found.is_empty()) {
-            return true;
-        }
-        let Ok(stations) = fs::read_dir(dir.join(STATIONS_DIR)) else {
-            return false;
+    /// What `dir` holds of this provider's records: a family file there or in a Station's own
+    /// directory under it. What cannot be read, or what this provider would refuse, counts as
+    /// records: the directory is kept as it is and the provider says what is wrong.
+    #[cfg(feature = "sqlite")]
+    pub(crate) fn held(dir: &Path) -> HeldRecords {
+        let has_records = |dir: &Path| Self::found(dir).map_or(true, |found| !found.is_empty());
+        let Ok(entries) = fs::read_dir(dir).and_then(Iterator::collect::<io::Result<Vec<_>>>)
+        else {
+            return HeldRecords::Some;
         };
-        stations
-            .flatten()
-            .any(|entry| Self::found(&entry.path()).map_or(true, |found| !found.is_empty()))
+        if has_records(dir) {
+            return HeldRecords::Some;
+        }
+        let mut unsure = None;
+        for entry in entries {
+            let (path, name) = (entry.path(), entry.file_name());
+            let name = name.to_string_lossy();
+            if name.starts_with('.') || name == crate::directorates::m::policies::SYSTEM_FILE_NAME {
+                continue;
+            }
+            // Of a link that leads nowhere, such as into a share that is not mounted, the name.
+            let below = match fs::metadata(&path) {
+                Ok(metadata) if metadata.is_dir() => fs::read_dir(&path)
+                    .and_then(Iterator::collect::<io::Result<Vec<_>>>)
+                    .map(Some),
+                Ok(_) => Ok(None),
+                Err(failure) if failure.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(failure) => Err(failure),
+            };
+            let may_be_records = match below {
+                Err(_) => true,
+                Ok(Some(below)) if name == STATIONS_DIR => {
+                    if below.iter().any(|station| has_records(&station.path())) {
+                        return HeldRecords::Some;
+                    }
+                    true
+                }
+                Ok(Some(below)) => below.iter().any(|entry| {
+                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    family_of(&name).is_some_and(|suffix| EXTENSIONS.contains(&suffix))
+                }),
+                Ok(None) => family_of(&name.to_ascii_lowercase())
+                    .is_some_and(|suffix| !matches!(suffix, "db" | "log")),
+            };
+            if may_be_records {
+                unsure.get_or_insert(path);
+            }
+        }
+        unsure.map_or(HeldRecords::None, HeldRecords::Unsure)
     }
 
     /// The configuration directory.

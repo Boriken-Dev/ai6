@@ -87,7 +87,10 @@ does not accept is refused as wrong (401). On Linux the host also needs a PAM se
 `coqui-access` in `/etc/pam.d`: without one PAM refuses every password, and the start says so before
 anybody tries. Where the host has a `login` or `system-auth` service of its own, the gateway checks under
 it instead and says so (make `coqui-access` for a service of its own); where it has none, the start prints
-the one command the host's administrator runs as root. The next steps need no password.
+the one command the host's administrator runs as root. That service's own rules hold (under `login`, for
+one, `/etc/nologin` and what `pam_access` allows), so an account can sign in here with its password only if
+it could log in at the host; what it may do then is what the access rules give it, and they name nobody but
+the account that runs the gateway. The next steps need no password.
 
 ## Start the Station
 
@@ -238,7 +241,12 @@ no harness process of a Run that ended.
   that holds files of yours stays the provider. A bootstrap file that names no `[provider]
   location` (one that sets only `[unex] listen`, say) does the same for its own directory: the
   provider is `ai6.db` beside it unless that directory holds family files (`agents.toml`,
-  `operations.yaml`, `stations/<id>/...`), which then stay the provider as they are. A provider that takes no changes (a directory of
+  `operations.yaml`, `stations/<id>/...`), which then stay the provider as they are. The directory
+  also stays the provider, and the start and `ai6 config check` say why, when something there may be
+  meant for it: a family's name with another suffix or in capitals (`agents.toml.bak`), family files in a
+  folder, a `stations` folder, a link that leads nowhere, something that cannot be read, or a table of
+  the bootstrap file AI6 does not know. An `ai6.db` an earlier start made stays in use. To choose
+  yourself, name the provider in `[provider] location`. A provider that takes no changes (a directory of
   files) is left alone, and the Station says it seeded nothing: give `[provider] location` a
   `sqlite:` file, as above, to have the records written.
 - A start with no configuration says what it has not set up once in the log, in plain words: the

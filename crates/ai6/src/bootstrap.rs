@@ -37,6 +37,8 @@ use zeroize::Zeroizing;
 
 use crate::backoff::Backoff;
 use crate::bounds::Seconds;
+#[cfg(feature = "sqlite")]
+use crate::directorates::m::config::{FileProvider, HeldRecords};
 use crate::directorates::q::secret_kind::{self, SecretFields, SecretSource};
 use crate::directorates::registry::bona_fides::PluginProfile;
 
@@ -396,8 +398,9 @@ fn is_variable_name(name: &str) -> bool {
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 pub struct ProviderSettings {
-    /// A configuration directory, `sqlite:PATH` or a `postgres://` URL. Default: the
-    /// directory holding the bootstrap file, else the user's configuration directory.
+    /// A configuration directory, `sqlite:PATH` or a `postgres://` URL. Default: `ai6.db` beside the
+    /// bootstrap file, or the directory holding that file when it holds records or what may be one;
+    /// with no such file, the same in the user's configuration directory.
     #[schema(title = "Where the configuration provider is")]
     pub location: Option<String>,
     /// The database password, when the location needs one and gives none. Default: none.
@@ -1052,7 +1055,7 @@ impl Located<Bootstrap> {
         registry_location(
             &self.value.registry,
             self.provider_location()?,
-            made_for_the_file(&self.value.provider, self.dir()),
+            made_for_the_file(&self.value.provider, self.dir(), &self.refused),
             || self.unex_state_dir(),
         )
     }
@@ -1084,38 +1087,106 @@ impl Located<Bootstrap> {
 fn provider_location(
     provider: &ProviderSettings,
     dir: Option<&Path>,
+    refused: &[RefusedField],
 ) -> Result<String, BootstrapError> {
     if let Some(location) = &provider.location {
         return Ok(location.clone());
     }
     match dir {
-        Some(dir) => Ok(file_location(dir)),
+        Some(dir) => Ok(file_location(dir, provider, refused)),
         None => platform_config_dir().map(|dir| fresh_location(&dir)),
     }
 }
 
-/// Where the provider is for a bootstrap file that names none: the directory holding the file
-/// when it holds records of the directory provider (a person keeps those by hand), else the
-/// database of a fresh install ([`fresh_location`] would not do: the file itself is in the
-/// directory), which a first start can write its seeded records to.
+/// What `dir`, which holds the bootstrap file, holds of the directory provider's records, and what
+/// it is that leaves this in doubt. A table or field the file has and this release does not know
+/// (`refused`) may be a record, or a misspelt `[provider]`; a password there is of some database.
 #[cfg(feature = "sqlite")]
-fn file_location(dir: &Path) -> String {
-    if crate::directorates::m::config::FileProvider::holds_records(dir) {
+fn held_beside(
+    dir: &Path,
+    provider: &ProviderSettings,
+    refused: &[RefusedField],
+) -> (HeldRecords, Option<String>) {
+    let held = FileProvider::held(dir);
+    let doubt = match (&held, refused.first()) {
+        (HeldRecords::Unsure(what), _) => Some(what.display().to_string()),
+        (HeldRecords::None, Some(field)) => {
+            Some(format!("`{}` in {}", field.field, field.file.display()))
+        }
+        // A password is of a database, which one is what the file forgot.
+        (HeldRecords::None, None) if provider.password.is_some() => {
+            Some("a `[provider] password` with no location".to_owned())
+        }
+        _ => None,
+    };
+    (held, doubt)
+}
+
+/// Where the provider is for a bootstrap file that names none: the directory holding the file
+/// when it holds records of the directory provider (a person keeps those by hand), or something
+/// that may be one, else the database of a fresh install, which a first start can write its seeded
+/// records to. A database that is there was made by an earlier start and stays in use, unless
+/// family files say otherwise. [`file_location_note`] tells the person of what is in doubt.
+#[cfg(feature = "sqlite")]
+fn file_location(dir: &Path, provider: &ProviderSettings, refused: &[RefusedField]) -> String {
+    let database = dir.join(FRESH_DATABASE);
+    let directory = match held_beside(dir, provider, refused) {
+        (HeldRecords::Some, _) => true,
+        (_, doubt) => doubt.is_some() && !database.is_file(),
+    };
+    if directory {
         dir.display().to_string()
     } else {
-        format!("sqlite:{}", dir.join(FRESH_DATABASE).display())
+        format!("sqlite:{}", database.display())
+    }
+}
+
+/// What a person is told when [`file_location`] left something in `dir` unread that may be theirs.
+#[cfg(feature = "sqlite")]
+fn file_location_note(
+    dir: &Path,
+    provider: &ProviderSettings,
+    refused: &[RefusedField],
+) -> Option<String> {
+    let database = dir.join(FRESH_DATABASE);
+    let (at, file) = (dir.display(), database.display());
+    let choose = "name the one you want in `[provider] location` of the bootstrap file";
+    match (held_beside(dir, provider, refused), database.is_file()) {
+        ((HeldRecords::Some, _), true) => Some(format!(
+            "the configuration is the files in {at}; the database {file} beside them is not read: \
+             {choose}"
+        )),
+        ((_, Some(what)), true) => Some(format!(
+            "the configuration is in {file}; {what} is not read: {choose}"
+        )),
+        ((_, Some(what)), false) => Some(format!(
+            "the configuration is the directory {at}, which holds no file AI6 reads and is given \
+             no first records, since {what} may be meant for it: {choose} (a new install's is \
+             `sqlite:{file}`)"
+        )),
+        _ => None,
     }
 }
 
 #[cfg(not(feature = "sqlite"))]
-fn file_location(dir: &Path) -> String {
+fn file_location_note(_: &Path, _: &ProviderSettings, _: &[RefusedField]) -> Option<String> {
+    None
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn file_location(dir: &Path, _: &ProviderSettings, _: &[RefusedField]) -> String {
     dir.display().to_string()
 }
 
 /// Whether the provider's location is the one [`file_location`] made, no `[provider] location`
 /// naming it.
-fn made_for_the_file(provider: &ProviderSettings, dir: Option<&Path>) -> bool {
-    provider.location.is_none() && dir.is_some_and(|dir| file_location(dir).starts_with("sqlite:"))
+fn made_for_the_file(
+    provider: &ProviderSettings,
+    dir: Option<&Path>,
+    refused: &[RefusedField],
+) -> bool {
+    provider.location.is_none()
+        && dir.is_some_and(|dir| file_location(dir, provider, refused).starts_with("sqlite:"))
 }
 
 /// The file of a SQLite provider in the configuration directory of an install that has no
@@ -1153,11 +1224,11 @@ fn registry_location(
     }
     if is_sql_location(&provider) {
         // An install that had a file Registry before the provider became a database keeps it.
-        if made_for_the_file {
-            if let Ok(kept) = state_dir().map(|dir| dir.join("registry")) {
-                if kept.is_dir() {
-                    return Ok(kept.display().to_string());
-                }
+        if made_for_the_file && let Ok(kept) = state_dir().map(|dir| dir.join("registry")) {
+            let none = std::fs::symlink_metadata(&kept)
+                .is_err_and(|error| error.kind() == io::ErrorKind::NotFound);
+            if !none {
+                return Ok(kept.display().to_string());
             }
         }
         return Ok(provider);
@@ -1786,14 +1857,15 @@ impl Located<Bootstrap> {
         }
     }
 
-    /// The configuration provider's location: `[provider] location`, else the directory
-    /// holding the bootstrap file, else [`platform_config_dir`].
+    /// The configuration provider's location: `[provider] location`, else `ai6.db` beside the
+    /// bootstrap file or the directory holding it, when it holds records or what may be one
+    /// ([`provider_note`](Self::provider_note) says which), else the same in [`platform_config_dir`].
     ///
     /// # Errors
     ///
     /// `NotFound` when none can be determined.
     pub fn provider_location(&self) -> Result<String, BootstrapError> {
-        provider_location(&self.value.provider, self.dir())
+        provider_location(&self.value.provider, self.dir(), &self.refused)
     }
 
     /// The Registry's location: `[registry] location`, else the provider's database when the
@@ -1806,9 +1878,18 @@ impl Located<Bootstrap> {
         registry_location(
             &self.value.registry,
             self.provider_location()?,
-            made_for_the_file(&self.value.provider, self.dir()),
+            made_for_the_file(&self.value.provider, self.dir(), &self.refused),
             || self.state_dir(),
         )
+    }
+
+    /// What a start tells the person of where the configuration is, when no
+    /// `[provider] location` names it and something beside the bootstrap file may be meant for it.
+    pub fn provider_note(&self) -> Option<String> {
+        match (&self.value.provider.location, self.dir()) {
+            (None, Some(dir)) => file_location_note(dir, &self.value.provider, &self.refused),
+            _ => None,
+        }
     }
 
     /// The Registry's password: `[registry] password`, else the provider's when the Registry
@@ -2002,29 +2083,132 @@ mod tests {
         }
         // The machine's system limits file and other files are not records.
         let root = tempfile::tempdir().unwrap();
-        std::fs::write(root.path().join("policies.cfg"), "").unwrap();
-        std::fs::write(root.path().join("notes.txt"), "").unwrap();
+        for name in [
+            "policies.cfg",
+            "notes.txt",
+            ".operations.toml.swp",
+            "access.log",
+        ] {
+            std::fs::write(root.path().join(name), "").unwrap();
+        }
+        std::fs::create_dir_all(root.path().join("state/registry")).unwrap();
         let located = located_file(root.path(), "[unex]\nlisten = '127.0.0.1:0'\n");
         assert!(located.provider_location().unwrap().starts_with("sqlite:"));
+        assert_eq!(located.provider_note(), None);
     }
 
     #[cfg(feature = "sqlite")]
     #[test]
-    fn a_file_that_names_a_provider_keeps_it_and_a_file_registry_already_there_is_kept() {
-        let root = tempfile::tempdir().unwrap();
-        let located = located_file(root.path(), "[provider]\nlocation = 'sqlite:other.db'\n");
-        assert!(located.provider_location().unwrap().ends_with("other.db"));
-        let state = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(state.path().join("registry")).unwrap();
-        let text = format!(
-            "[station]\nstate_dir = '{0}'\n[unex]\nstate_dir = '{0}'\n",
-            state.path().display().to_string().replace('\\', "/")
-        );
-        let located = located_file(root.path(), &text);
-        let kept = state.path().join("registry").display().to_string();
-        assert_eq!(located.registry_location().unwrap(), kept);
-        assert_eq!(located.unex_registry_location().unwrap(), kept);
+    fn what_may_be_a_persons_records_keeps_the_directory_and_is_named() {
+        let listener = "[unex]\nlisten = '127.0.0.1:0'\n";
+        for name in [
+            "agents.toml.bak",
+            "agents.conf",
+            "Operations.TOML.old",
+            "WATCHES.yml.off",
+            "conf.d/agents.toml",
+            "mine/Loadouts.Json",
+            "stations",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let made = root.path().join(name);
+            if name == "stations" {
+                std::fs::create_dir(&made).unwrap();
+            } else {
+                std::fs::create_dir_all(made.parent().unwrap()).unwrap();
+                std::fs::write(&made, "[agent.a]\nhandler = 'claude'\n").unwrap();
+            }
+            let located = located_file(root.path(), listener);
+            let kept = root.path().display().to_string();
+            assert_eq!(located.provider_location().unwrap(), kept, "{name}");
+            let note = located.provider_note().expect(name);
+            let first = name.split('/').next().unwrap();
+            assert!(note.contains(first), "{name}: {note}");
+            assert!(note.contains("[provider] location"), "{note}");
+
+            // Once an earlier start has made the database, it stays in use, and says so.
+            std::fs::write(root.path().join(FRESH_DATABASE), "").unwrap();
+            let location = located.provider_location().unwrap();
+            assert!(location.starts_with("sqlite:"), "{name}: {location}");
+            assert!(located.provider_note().unwrap().contains("is not read"));
+        }
     }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn family_files_stay_the_provider_beside_a_database_that_is_then_named_as_unread() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join(FRESH_DATABASE), "").unwrap();
+        let located = located_file(root.path(), "[unex]\nlisten = '127.0.0.1:0'\n");
+        assert!(located.provider_location().unwrap().starts_with("sqlite:"));
+        assert_eq!(located.provider_note(), None);
+        std::fs::write(root.path().join("agents.toml"), "").unwrap();
+        let kept = root.path().display().to_string();
+        assert_eq!(located.provider_location().unwrap(), kept);
+        let note = located.provider_note().unwrap();
+        assert!(note.contains(FRESH_DATABASE), "{note}");
+    }
+
+    /// A link into a share that is not mounted, and a folder that cannot be read now.
+    #[cfg(all(unix, feature = "sqlite"))]
+    #[test]
+    fn records_that_cannot_be_reached_now_keep_the_directory() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let listener = "[unex]\nlisten = '127.0.0.1:0'\n";
+        let root = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("/nowhere/ai6/agents.toml", root.path().join("agents.toml"))
+            .unwrap();
+        let located = located_file(root.path(), listener);
+        let kept = root.path().display().to_string();
+        assert_eq!(located.provider_location().unwrap(), kept);
+        assert!(located.provider_note().unwrap().contains("agents.toml"));
+
+        let root = tempfile::tempdir().unwrap();
+        let stations = root.path().join("stations");
+        std::fs::create_dir(&stations).unwrap();
+        let closed = std::fs::Permissions::from_mode(0o000);
+        std::fs::set_permissions(&stations, closed).unwrap();
+        let located = located_file(root.path(), listener);
+        let kept = root.path().display().to_string();
+        assert_eq!(located.provider_location().unwrap(), kept);
+        std::fs::set_permissions(&stations, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    /// Records in the bootstrap file itself, or a misspelt `[provider]`, which a start leaves out.
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn a_table_the_bootstrap_file_may_not_have_keeps_the_directory() {
+        for table in [
+            "[agent.\"007\"]\nhandler = 'claude'\n",
+            "[providr]\nlocation = 'postgres://db.example/ai6'\n",
+            "[provider]\nlocaton = 'postgres://db.example/ai6'\n",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let file = root.path().join(FILE_NAME);
+            std::fs::write(&file, table).unwrap();
+            let located = Bootstrap::find_degraded_in(&SearchPath {
+                explicit: Some(file),
+                variable: None,
+                candidates: Vec::new(),
+            })
+            .unwrap();
+            assert_eq!(located.refused.len(), 1, "{table}");
+            let kept = root.path().display().to_string();
+            assert_eq!(located.provider_location().unwrap(), kept, "{table}");
+            let note = located.provider_note().unwrap();
+            assert!(note.contains(&located.refused[0].field), "{note}");
+        }
+        // A database's password, and no word of which database.
+        let root = tempfile::tempdir().unwrap();
+        let located = located_file(
+            root.path(),
+            "[provider]\npassword = { provider = 'file', key = 'db' }\n",
+        );
+        let kept = root.path().display().to_string();
+        assert_eq!(located.provider_location().unwrap(), kept);
+        assert!(located.provider_note().unwrap().contains("password"));
+    }
+
     #[test]
     fn with_no_paths_the_programs_own_directories_are_scanned_and_a_set_path_replaces_them() {
         let root = tempfile::tempdir().unwrap();

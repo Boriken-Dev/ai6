@@ -377,7 +377,7 @@ at the next poll. A host that set none has nothing to import.
 <!-- schema:provider:begin -->
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `location` | see meaning | **Where the configuration provider is.** A configuration directory, `sqlite:PATH` or a `postgres://` URL. Default: the directory holding the bootstrap file, else the user's configuration directory. |
+| `location` | see meaning | **Where the configuration provider is.** A configuration directory, `sqlite:PATH` or a `postgres://` URL. Default: `ai6.db` beside the bootstrap file, or the directory holding that file when it holds records or what may be one; with no such file, the same in the user's configuration directory. |
 | `password` | none | **Database password.** The database password, when the location needs one and gives none. |
 | `poll` | 5 | **Between checks for changes.** Seconds between checks for changes; 0 turns reloading off. |
 | `retry_first` | 1 | **First wait before opening again.** Seconds before the first new attempt to open the configuration provider or the Registry at start, when one cannot be reached. 0 tries again at once. |

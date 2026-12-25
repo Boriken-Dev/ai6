@@ -448,6 +448,9 @@ async fn run(cli: Cli) -> Result<(), String> {
     let public_origin = gateway_origin(&settings, listen, tls.is_some())?;
     let station_token = gateway_station_token(&settings, listen, true)?
         .ok_or("[unex] station_token is required in ai6.cfg")?;
+    if let Some(note) = settings.located.provider_note() {
+        eprintln!("universal-exports: {note}");
+    }
     let provider = open_provider(&settings)?;
     let mut snapshot = provider
         .load_degraded("")
@@ -2430,7 +2433,9 @@ fn pam_for(fallbacks: &[&str], directories: &[std::path::PathBuf]) -> HostPam {
             service: Some(name.to_owned()),
             notice: Some(format!(
                 "the host has no PAM service `{PAM_SERVICE}`, so passwords are checked under the \
-                 host's `{name}`; make `{PAM_SERVICE}` in {} for a service of its own",
+                 host's `{name}`, by its rules: an account that may log in at the host may sign in \
+                 here, and may do what the access rules give it; make `{PAM_SERVICE}` in {} for a \
+                 service of its own",
                 directories
                     .first()
                     .map_or_else(String::new, |first| first.display().to_string())

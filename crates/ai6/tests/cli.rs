@@ -252,7 +252,7 @@ fn plugins_pin_import_replaces_a_rebuilt_library_s_record_and_keeps_the_others()
 
     // A directory of family files takes no changes: nothing is written there.
     let files = tempfile::tempdir().unwrap();
-    let read_only = bootstrap(files.path(), "");
+    let read_only = bootstrap(files.path(), "[provider]\nlocation = \".\"\n");
     let output = ai6()
         .args(["plugins", "pin", "--import", "--config"])
         .arg(&read_only)
@@ -3234,7 +3234,10 @@ fn a_denied_device_flow_joiner_and_a_pin_turned_off_pin_nothing() {
 
 #[test]
 fn a_serving_station_applies_station_record_pairing_changes_live_without_restart() {
-    let (inviter, joiner) = (peer_station("[provider]\npoll = 0.1\n"), peer_station(""));
+    let (inviter, joiner) = (
+        peer_station("[provider]\nlocation = \".\"\npoll = 0.1\n"),
+        peer_station(""),
+    );
     let (inviter_id, joiner_id) = (id_of(&inviter), id_of(&joiner));
     let (ok, _, said) = peer(&inviter, &["pin"]);
     assert!(!ok && said.contains("station"), "{said}");

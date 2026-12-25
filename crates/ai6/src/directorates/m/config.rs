@@ -26,6 +26,8 @@ pub(crate) mod stored;
 mod unreadable;
 
 pub use file::FileProvider;
+#[cfg(feature = "sqlite")]
+pub(crate) use file::HeldRecords;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use sql::SqlProvider;
 pub use stored::StoredRecord;

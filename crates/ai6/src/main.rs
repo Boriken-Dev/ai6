@@ -1321,6 +1321,9 @@ async fn serve(args: ServeArgs) -> ExitCode {
     own.peers.listen = peer_listen.or(own.peers.listen);
     own.plugins.paths.extend(plugin_paths);
     own.plugins.profile = plugin_profile.or(own.plugins.profile);
+    if let Some(note) = located.provider_note() {
+        eprintln!("ai6: {note}");
+    }
     let opened = match open_station_retrying(&located, shutdown_signal()).await {
         Ok(opened) => opened,
         Err(error) => {
@@ -1648,6 +1651,9 @@ fn config_check(station: Option<&str>, bootstrap: &BootstrapArg) -> Result<ExitC
         Bootstrap::find_degraded(bootstrap.config.as_deref()).map_err(|error| error.to_string())?;
     for refused in &located.refused {
         println!("starting degraded, {refused}");
+    }
+    if let Some(note) = located.provider_note() {
+        println!("{note}");
     }
     let provider_location = station_provider_location(&located)?;
     let provider = open_provider_reading(&provider_location, &located.value)
