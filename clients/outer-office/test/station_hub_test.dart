@@ -559,12 +559,14 @@ void main() {
     expect(find.text('theater:box cables'), findsOneWidget);
     expect(find.text('= optional'), findsOneWidget);
     expect(
-      find.text('expects equal required (record layer, policy default)'),
+      find.text(
+        'The policy default expects required. Set in the record layer.',
+      ),
       findsOneWidget,
     );
     expect(find.text('SSH trusts the first host key'), findsOneWidget);
     expect(
-      find.text('expects equal false (system layer, policy default)'),
+      find.text('The policy default expects false. Set in the system layer.'),
       findsOneWidget,
     );
     expect(find.widgetWithText(Chip, 'refuse'), findsOneWidget);
@@ -632,7 +634,7 @@ void main() {
       expect(find.text('station peers.invitation_uses'), findsOneWidget);
       expect(find.text('= 8'), findsOneWidget);
       expect(
-        find.text('expects at most 1 (record layer, policy lab)'),
+        find.text('The policy lab expects at most 1. Set in the record layer.'),
         findsOneWidget,
       );
       expect(find.text('pool:p inherit_credential'), findsOneWidget);
@@ -678,7 +680,7 @@ void main() {
       ),
     );
     expect(chip.message, contains('station peers.pin = true'));
-    expect(chip.message, contains('expects equal false'));
+    expect(chip.message, contains('The policy default expects false.'));
   });
 
   testWidgets(
@@ -784,7 +786,7 @@ void main() {
       expect(find.text('Listening on 127.0.0.1:7443'), findsOneWidget);
       expect(find.text('Outside policy default'), findsOneWidget);
       expect(find.text('station peers.pin'), findsOneWidget);
-      expect(find.textContaining('expects equal false'), findsOneWidget);
+      expect(find.textContaining('expects false.'), findsOneWidget);
 
       await tester.enterText(
         find.byKey(const ValueKey('pairing-device-code-input')),

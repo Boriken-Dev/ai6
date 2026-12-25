@@ -462,7 +462,7 @@ void main() {
     expect(find.text('operation:G issues.create'), findsOneWidget);
     expect(find.text('operation:H issues.create'), findsNothing);
     expect(
-      find.text('expects equal propose (record layer, policy default)'),
+      find.text('The policy default expects propose. Set in the record layer.'),
       findsOneWidget,
     );
   });

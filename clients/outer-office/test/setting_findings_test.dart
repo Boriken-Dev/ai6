@@ -44,7 +44,9 @@ void main() {
     expect(find.text('operation:G issues.create'), findsOneWidget);
     expect(find.text('= direct'), findsOneWidget);
     expect(
-      find.text('expects one of propose (install layer, policy lab)'),
+      find.text(
+        'The policy lab expects one of propose. Set in the install layer.',
+      ),
       findsOneWidget,
     );
     expect(find.text('issues are proposed first'), findsOneWidget);
@@ -96,7 +98,7 @@ void main() {
     final status = SettingsStatus.fromWire(wire);
     expect(status.policy, 'open');
     expect(status.findings.single.name, 'station peers.pin');
-    expect(status.findings.single.rule.text, 'expects equal false');
+    expect(status.findings.single.rule.expectation, 'false');
     expect(status.notices.single.line, 'n');
     expect(
       status.ofOperation('G').findings,

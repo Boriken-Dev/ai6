@@ -18,12 +18,76 @@ class SettingRule {
     values: ((json['values'] as List<dynamic>?) ?? const []).cast<String>(),
   );
 
-  /// The rule in words: `expects equal to 1`, `expects one of a, b`.
-  String get text {
-    final words = expect.replaceAll('_', ' ');
-    final operand = value ?? (values.isEmpty ? null : values.join(', '));
-    return operand == null ? 'expects $words' : 'expects $words $operand';
+  /// What the rule expects, in a clause that follows "the policy expects": `none`, `one of a, b
+  /// or c`, `at least 2`. [expect] is the policy's operator, spelled as the Station reports it.
+  String get expectation {
+    final operand = value ?? '';
+    // A list rule names its entries in `values`; one that names a single entry may send it as
+    // the value.
+    final entries = values.isNotEmpty
+        ? values
+        : [if (value != null && value!.isNotEmpty) value!];
+    switch (expect) {
+      case 'equal' || 'equal_to':
+        return operand.isEmpty ? 'an empty value' : operand;
+      case 'within':
+        final ends = operand.split('..');
+        final low = ends.first;
+        final high = ends.length > 1 ? ends[1] : '';
+        if (low.isNotEmpty && high.isNotEmpty) {
+          return 'a value from $low to $high';
+        }
+        if (low.isNotEmpty) return 'at least $low';
+        if (high.isNotEmpty) return 'at most $high';
+        return 'any value';
+      case 'one_of':
+        return entries.isEmpty ? 'no value' : 'one of ${_either(entries)}';
+      case 'at_least':
+        return 'at least $operand';
+      case 'at_most':
+        return 'at most $operand';
+      case 'subset_of':
+        return entries.isEmpty
+            ? 'an empty list'
+            : 'only entries from ${_either(entries)}';
+      case 'items_equal':
+        return entries.isEmpty
+            ? 'an empty list'
+            : 'exactly these entries: ${entries.join(', ')}';
+      case 'required':
+        return 'a value to be set';
+      case 'absent':
+        return 'no value to be set';
+      case 'arms':
+        return entries.isEmpty
+            ? 'no form'
+            : 'the form to be one of ${_either(entries)}';
+      default:
+        // An operator a newer Station has: its own name, as words.
+        final words = expect.replaceAll('_', ' ');
+        final shown = operand.isNotEmpty ? operand : values.join(', ');
+        return shown.isEmpty ? words : '$words $shown';
+    }
   }
+
+  /// Whether the rule takes any value: nothing is expected, so nothing is outside it.
+  bool get acceptsAny => expect == 'any';
+}
+
+/// `a`, `a or b`, `a, b or c`.
+String _either(List<String> values) => values.length < 2
+    ? values.join()
+    : '${values.take(values.length - 1).join(', ')} or ${values.last}';
+
+/// What a person reads of a rule: "The policy default expects none. Set in the install layer."
+/// The sentence of every operator the policy has; `policy` and `layer` are named as the Station
+/// reports them (`layer` is `install`, `system` or `record`), and either may be empty.
+String ruleSentence(SettingRule rule, {String policy = '', String layer = ''}) {
+  final whose = policy.isEmpty ? 'The policy' : 'The policy $policy';
+  final head = rule.acceptsAny
+      ? '$whose accepts any value.'
+      : '$whose expects ${rule.expectation}.';
+  return layer.isEmpty ? head : '$head Set in the $layer layer.';
 }
 
 /// One value outside the policy in force, as the Station reports it.
@@ -58,6 +122,9 @@ class SettingFinding {
   final String response;
 
   bool get refuses => response == 'refuse';
+
+  /// What the policy expects and where that was set, as a sentence ([ruleSentence]).
+  String get sentence => ruleSentence(rule, policy: policy, layer: layer);
 
   /// `section key`, the way the setting is named.
   String get name => '$section $key';
@@ -285,10 +352,7 @@ class SettingFindingRow extends StatelessWidget {
             ),
           ],
         ),
-        Text(
-          '${finding.rule.text} (${finding.layer} layer, policy ${finding.policy})',
-          style: small?.copyWith(color: tokens.muted),
-        ),
+        Text(finding.sentence, style: small?.copyWith(color: tokens.muted)),
         if (finding.note case final note? when note.isNotEmpty)
           OoInline(note, style: small),
       ],

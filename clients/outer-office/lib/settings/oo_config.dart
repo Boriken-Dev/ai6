@@ -910,7 +910,7 @@ SettingFinding _ooFinding(
   section: 'oo',
   key: key,
   value: value,
-  rule: SettingRule(expect: 'equal_to', value: expected),
+  rule: SettingRule(expect: 'equal', value: expected),
   note: note,
 );
 

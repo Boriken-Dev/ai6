@@ -389,8 +389,7 @@ class _StationStatus extends StatelessWidget {
     final outside = [
       for (final theater in station.theaters)
         for (final finding in theater.findings)
-          '${theater.id}: ${finding.name} = ${finding.value} '
-              '(${finding.rule.text}; policy ${finding.policy}, ${finding.layer} layer)',
+          '${theater.id}: ${finding.name} = ${finding.value}. ${finding.sentence}',
     ];
     final refused = config?.refused ?? const <String>[];
     final restart = config?.needsRestart ?? const <String>[];

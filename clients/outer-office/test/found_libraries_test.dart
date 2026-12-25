@@ -192,7 +192,9 @@ void main() {
       expect(find.text('Outside policy default'), findsOneWidget);
       expect(find.text('plugin publishers'), findsOneWidget);
       expect(
-        find.text('expects subset of none (system layer, policy default)'),
+        find.text(
+          'The policy default expects only entries from none. Set in the system layer.',
+        ),
         findsOneWidget,
       );
       expect(_approvals(requests), [

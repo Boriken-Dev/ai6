@@ -847,8 +847,14 @@ void main() {
         expect(find.text('= wss:'), findsOneWidget);
         expect(find.text('oo agents.unverified'), findsOneWidget);
         expect(find.text('= true'), findsOneWidget);
-        expect(find.textContaining('expects equal to none'), findsOneWidget);
-        expect(find.textContaining('expects equal to false'), findsOneWidget);
+        expect(
+          find.textContaining('The policy default expects none.'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('The policy default expects false.'),
+          findsOneWidget,
+        );
         expect(find.textContaining('every host'), findsOneWidget);
         expect(find.textContaining('cannot prove who it is'), findsOneWidget);
       },
