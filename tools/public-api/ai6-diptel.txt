@@ -59,8 +59,12 @@ pub fn ai6_diptel::station::PublishedSource::project(self, core::option::Option<
 pub fn ai6_diptel::station::PublishedSource::web(self, core::option::Option<alloc::string::String>) -> Self
 pub struct ai6_diptel::station::RuleView
 pub ai6_diptel::station::RuleView::expect: alloc::string::String
+pub ai6_diptel::station::RuleView::rank: core::option::Option<alloc::string::String>
 pub ai6_diptel::station::RuleView::value: core::option::Option<alloc::string::String>
 pub ai6_diptel::station::RuleView::values: alloc::vec::Vec<alloc::string::String>
+impl ai6_diptel::station::RuleView
+pub fn ai6_diptel::station::RuleView::expectation(&self) -> alloc::string::String
+pub fn ai6_diptel::station::RuleView::sentence(&self, &str, &str) -> alloc::string::String
 #[non_exhaustive] pub struct ai6_diptel::station::RunRegistered
 pub ai6_diptel::station::RunRegistered::next_sequence: u64
 pub ai6_diptel::station::RunRegistered::terminal_bytes: core::option::Option<u64>
