@@ -2,7 +2,7 @@
 //! that it leaves in the Registry what declaring them one by one does.
 
 use super::SqlRegistry;
-use super::moves_tests::statements_of;
+use super::moves_tests::{insert, raw, statements_of};
 use super::tests::on_each_database;
 use crate::directorates::registry::accounts::{
     AccountProfile, AccountRef, AccountState, AccountStore,
@@ -150,5 +150,26 @@ fn an_account_that_cannot_be_declared_is_its_own_error_and_the_others_are_declar
                 .all(|(index, answer)| index == 1 || answer.is_ok())
         );
         assert_eq!(held(&registry).len(), 3);
+    });
+}
+
+#[test]
+fn a_stored_account_that_does_not_read_keeps_none_of_the_others_out() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        let batch = declared("team", 3, &["G"]);
+        let first = registry.declare_accounts("station-a", &batch[..1]);
+        assert!(first.iter().all(Result::is_ok));
+        insert(
+            &raw(location),
+            "UPDATE ai6_rec_accounts SET profiles = $1 WHERE account = $2",
+            &[
+                coqui_db::Value::Bytes(b"\xff".to_vec()),
+                batch[0].0.account.as_str().into(),
+            ],
+        );
+        let answers = registry.declare_accounts("station-b", &batch);
+        assert!(answers[0].is_err());
+        assert!(answers[1].is_ok() && answers[2].is_ok());
     });
 }

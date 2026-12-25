@@ -4325,6 +4325,25 @@ pub struct AuditPage {
     pub cut: bool,
 }
 
+/// Records `entries` in one write, and one by one when that is refused, so an entry that cannot be
+/// written keeps none of the others out. Each one that is not written is logged by its action.
+#[cfg_attr(not(feature = "daemon"), allow(dead_code))]
+pub(crate) fn record_audits_or_each(store: &(impl AuditStore + ?Sized), entries: &[AuditRecord]) {
+    if store.record_audits(entries).is_ok() {
+        return;
+    }
+    for entry in entries {
+        match store.record_audit(entry) {
+            Ok(()) => {}
+            // A store that writes one by one got this far before it was refused.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                tracing::error!(%error, "audit record {} was not written", entry.action);
+            }
+        }
+    }
+}
+
 /// Metadata-only audit records.
 pub trait AuditStore {
     /// Stores one metadata-only audit event without retaining request content, and removes the

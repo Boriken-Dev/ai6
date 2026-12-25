@@ -507,7 +507,9 @@ impl From<io::Error> for Unclaimed {
 
 impl SqlRegistry {
     /// [`AccountStore::declare_accounts`] in one write: the rows of the pools named are read in one
-    /// statement, and only an account whose profile from `station` differs is written.
+    /// statement, and only an account whose profile from `station` differs is written. When that
+    /// write is refused each is declared by itself, so a stored account that does not read keeps
+    /// none of the others out.
     fn declare_in_one_write(
         &self,
         station: &str,
@@ -531,23 +533,26 @@ impl SqlRegistry {
                 .iter()
                 .map(|index| declared[*index].0.pool.as_str())
                 .collect();
-            let mut held: BTreeMap<(String, String), AccountRow> =
+            let mut held: BTreeMap<(String, String), AccountState> =
                 rows_in(records, &Filter::in_list("pool", pools))?
                     .into_iter()
-                    .map(|row| ((row.pool.clone(), row.account.clone()), row))
+                    .map(|row| ((row.pool.clone(), row.account.clone()), row.into()))
                     .collect();
             let mut refused = Vec::new();
             for index in &wanted {
                 let (account, profile) = &declared[*index];
+                let key = (account.pool.clone(), account.account.clone());
                 let mut state = held
-                    .remove(&(account.pool.clone(), account.account.clone()))
-                    .map_or_else(|| AccountState::new(account.clone()), Into::into);
+                    .get(&key)
+                    .cloned()
+                    .unwrap_or_else(|| AccountState::new(account.clone()));
                 if state.profiles.get(station) == Some(profile) {
                     continue;
                 }
                 state.profiles.insert(station.to_owned(), profile.clone());
                 if bounded(&state, limits.record_bytes)? {
                     put_account(records, &state, limits)?;
+                    held.insert(key, state);
                 } else {
                     refused.push(*index);
                 }
@@ -560,9 +565,10 @@ impl SqlRegistry {
                     answers[index] = Err(invalid_data("account record exceeds the size limit"));
                 }
             }
-            Err(error) => {
+            Err(_) => {
                 for index in wanted {
-                    answers[index] = Err(io::Error::new(error.kind(), error.to_string()));
+                    let (account, profile) = &declared[index];
+                    answers[index] = self.declare_account(account, station, profile);
                 }
             }
         }

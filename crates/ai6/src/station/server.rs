@@ -170,7 +170,7 @@ use crate::directorates::registry::runs::{
     RunHistory, RunRecord, RunResult, RunStart, RunStatus, RunUpdate,
 };
 use crate::directorates::registry::store::{
-    AuditRecord, Brief, DEFAULT_LEASE, Lease, LeaseRecovery, StationRecord,
+    AuditRecord, Brief, DEFAULT_LEASE, Lease, LeaseRecovery, StationRecord, record_audits_or_each,
 };
 use crate::directorates::registry::subtree::LeaseClaim;
 use crate::directorates::registry::timeline::TimelineEvent;
@@ -1335,9 +1335,7 @@ where
             at: unix_now(),
         })
         .collect();
-    if let Err(error) = intake.record_audits(&outside_policy) {
-        tracing::error!(%error, "audit records secret.trust.outside_policy were not written");
-    }
+    record_audits_or_each(intake.as_ref(), &outside_policy);
     let startup_recovery = recover_startup_missions(&mut missions)?;
     trials::remove_orphans(&state_dir);
     let listener = TcpListener::bind(config.address).await?;
