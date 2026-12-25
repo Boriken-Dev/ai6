@@ -11,6 +11,7 @@ import 'access_api.dart';
 import 'accounts_page.dart';
 import 'role_editor.dart';
 import 'rules_editor.dart';
+import '../widgets/oo_inline.dart';
 
 /// The actions the signed-in person holds where a policy is edited: on [operationId], the
 /// Operation's own; globally, what the profile shows everywhere (the gateway's guard decides
@@ -352,7 +353,8 @@ class _RolesTab extends StatelessWidget {
         if (view.orphaned.isNotEmpty) ...[
           const SizedBox(height: 16),
           Text('Not applied', style: Theme.of(context).textTheme.titleSmall),
-          for (final (item, reason) in view.orphaned) Text('$item: $reason'),
+          for (final (item, reason) in view.orphaned)
+            OoInline('$item: $reason'),
         ],
         if (operationId == null) ...[
           const SizedBox(height: 16),

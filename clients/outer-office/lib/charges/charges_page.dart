@@ -14,6 +14,7 @@ import '../theme/oo_tokens.dart';
 import '../assistant/chat_talk.dart';
 import 'board_talk.dart';
 import 'charges_model.dart';
+import '../widgets/oo_inline.dart';
 
 /// The page width from which the selected charge sits beside the list.
 const _splitFrom = 1000.0;
@@ -331,7 +332,10 @@ class MissingChargeCard extends StatelessWidget {
             ),
             if (charge.why case final why? when why.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text(why, style: text.bodySmall?.copyWith(color: tokens.muted)),
+              OoInline(
+                why,
+                style: text.bodySmall?.copyWith(color: tokens.muted),
+              ),
             ],
             const SizedBox(height: 8),
             Align(
@@ -509,7 +513,7 @@ class _Logbook extends StatelessWidget {
           for (final line in detail.logbook.reversed)
             ListTile(
               dense: true,
-              title: Text(line.text),
+              title: OoInline(line.text),
               subtitle: Row(
                 children: [
                   Text(line.kind),
@@ -574,7 +578,7 @@ class _Decisions extends StatelessWidget {
             for (final line in turns)
               ListTile(
                 dense: true,
-                title: Text(line.text),
+                title: OoInline(line.text),
                 subtitle: OoTime(line.at),
               ),
           ],

@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import '../main.dart';
 import '../routes/oo_filters.dart';
 import '../shell/oo_notices.dart';
+import '../widgets/oo_command_line.dart';
+import '../widgets/oo_inline.dart';
 import '../widgets/oo_data_table.dart';
 import '../routes/oo_route.dart';
 import '../routes/oo_scope.dart';
@@ -194,13 +196,16 @@ class PoolLogin {
       'Waiting for a Station holding the login: ${request.label}',
   ];
 
-  /// What a person is to run, when one is needed.
+  /// Why the login needs a person.
   String? get needsPersonLabel => switch (needsPerson) {
-    final why? =>
-      'Needs a person: $why.'
-          '${needsPersonCommand == null ? '' : ' Run `$needsPersonCommand` on a host where you are signed in.'}',
+    final why? => 'Needs a person: $why.',
     null => null,
   };
+
+  /// What introduces [needsPersonCommand], drawn as a line that can be copied.
+  String? get needsPersonRun => needsPersonCommand == null
+      ? null
+      : 'Run this on a host where you are signed in:';
 }
 
 /// A change to an account's login a person asks for.
@@ -721,12 +726,22 @@ class _AccountPoolsPageState extends State<AccountPoolsPage> {
                 Icon(Icons.warning_amber, size: 18, color: tokens.warning),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    needs,
-                    style: TextStyle(
-                      color: tokens.warning,
-                      fontWeight: FontWeight.w600,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 6,
+                    children: [
+                      OoInline(
+                        needs,
+                        style: TextStyle(
+                          color: tokens.warning,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (login.needsPersonRun case final run?) ...[
+                        Text(run),
+                        OoCommandLine(login.needsPersonCommand!),
+                      ],
+                    ],
                   ),
                 ),
               ],

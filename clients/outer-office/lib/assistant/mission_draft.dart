@@ -6,6 +6,7 @@ import '../shell/operation_names.dart';
 import '../theme/oo_tokens.dart';
 import 'assistant_panel.dart' show proposalStatus;
 import 'entry_kind.dart';
+import '../widgets/oo_inline.dart';
 
 /// Where a Mission of an Operation would run now, in words: the best place, or why none.
 class DraftPlacement {
@@ -192,7 +193,7 @@ class _MissionDraftCardState extends State<MissionDraftCard> {
               visualDensity: VisualDensity.compact,
             ),
             if (standing?.reason case final reason?)
-              Flexible(child: Text(reason)),
+              Flexible(child: OoInline(reason)),
           ],
         ),
         if (_report != null)

@@ -9066,7 +9066,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
           strips: [
             if (notice != null)
               MaterialBanner(
-                content: Text(notice),
+                content: OoInline(notice),
                 leading: const Icon(Icons.link_off),
                 actions: [
                   TextButton(
@@ -9212,7 +9212,7 @@ class StationTheatersTab extends StatelessWidget {
                   'Station ${station.stationId}',
                   route: OoLinkTo.station(station.stationId),
                 ),
-                Text(theater.description, style: TextStyle(color: muted)),
+                OoInline(theater.description, style: TextStyle(color: muted)),
                 if (theater.unavailable case final reason?)
                   Text(
                     'Unavailable: $reason',
@@ -10484,7 +10484,7 @@ class _PlacementResult extends StatelessWidget {
                   )
                 else
                   Text('${rejection.subject}: '),
-                Text(rejection.reason),
+                OoInline(rejection.reason),
               ],
             ),
         ],

@@ -1,6 +1,7 @@
 import 'package:guatiao_flutter/guatiao_flutter.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/oo_inline.dart';
 import 'form_tools.dart';
 
 export 'form_tools.dart' show OoFormModel, parentOf;
@@ -23,6 +24,7 @@ export 'package:guatiao_flutter/guatiao_flutter.dart'
         memberPath;
 
 /// [IntakeFormView] in the app's own theme, on a transparent Material for the fields to draw on.
+/// A help, a note or a reason with `code` in it draws the code as [OoInline] does everywhere.
 class OoFormView extends StatelessWidget {
   const OoFormView({
     required this.model,
@@ -54,6 +56,7 @@ class OoFormView extends StatelessWidget {
       model: model,
       choicesFor: choicesFor,
       fieldBuilder: fieldBuilder,
+      prose: (context, text, style) => OoInline(text, style: style),
       problems: problems,
       enabled: enabled,
       unavailable: unavailable,

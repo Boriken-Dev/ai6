@@ -18,6 +18,7 @@ import 'oo_freshness.dart';
 import 'oo_link.dart';
 import 'oo_shell.dart';
 import 'top_bar.dart';
+import '../widgets/oo_inline.dart';
 
 /// The command overview, all from what the board has loaded. Four columns, each a count that
 /// opens its page with the list behind it under it: every Operation and every Station (each
@@ -1271,7 +1272,7 @@ class _AttentionTile extends StatelessWidget {
               ),
             ),
           if (item.detail case final detail?)
-            Text(detail, maxLines: 3, overflow: TextOverflow.ellipsis),
+            OoInline(detail, maxLines: 3, overflow: TextOverflow.ellipsis),
           OoTime(item.at),
           Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,

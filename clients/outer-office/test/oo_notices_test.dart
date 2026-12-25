@@ -54,6 +54,30 @@ void main() {
     expect(find.text('main says'), findsNothing);
   });
 
+  testWidgets('a notice shows code without its backticks', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ooTheme(OoThemeId.classic),
+        home: Scaffold(
+          body: OoNoticeHost(
+            main: true,
+            child: Builder(
+              builder: (context) => TextButton(
+                onPressed: () =>
+                    OoNotice.of(context).error('Unknown key `wait`.'),
+                child: const Text('go'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('go'));
+    await tester.pump();
+    expect(find.text('Unknown key wait.'), findsOneWidget);
+    expect(find.textContaining('`'), findsNothing);
+  });
+
   testWidgets('an error stays until it is dismissed', (tester) async {
     await tester.pumpWidget(_app(second: true));
     await tester.tap(find.text('second'));

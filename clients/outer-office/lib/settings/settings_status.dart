@@ -290,7 +290,7 @@ class SettingFindingRow extends StatelessWidget {
           style: small?.copyWith(color: tokens.muted),
         ),
         if (finding.note case final note? when note.isNotEmpty)
-          Text(note, style: small),
+          OoInline(note, style: small),
       ],
     );
   }

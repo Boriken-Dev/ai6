@@ -139,7 +139,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      final command = find.textContaining('Run `ai6 pools add-login');
+      final command = find.byKey(const ValueKey('command-line'));
       if (command.evaluate().isEmpty) {
         await tester.scrollUntilVisible(
           command,
@@ -148,12 +148,14 @@ void main() {
         );
       }
       expect(
-        find.textContaining(
-          'Run `ai6 pools add-login team beta --handler claude` on a host '
-          'where you are signed in.',
-        ),
+        find.text('Run this on a host where you are signed in:'),
         findsOneWidget,
       );
+      expect(
+        tester.widget<SelectableText>(command).data,
+        'ai6 pools add-login team beta --handler claude',
+      );
+      expect(find.textContaining('`', findRichText: true), findsNothing);
       expect(
         find.textContaining('Needs a person: no login is kept'),
         findsOneWidget,

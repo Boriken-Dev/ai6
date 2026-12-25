@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'qm_record_list.dart';
 import 'quartermaster_api.dart';
+import '../widgets/oo_inline.dart';
 
 /// The MCP servers loadouts issue: each one's command, which loadouts issue it, and, on
 /// request, the tools it lists. The server's own words are shown as plain text, never as
@@ -88,7 +89,7 @@ class _McpServersPageState extends State<McpServersPage> {
           if (_asking.contains(record.key))
             const Text('Asking a Station to start it and list its tools…'),
           switch (listed) {
-            final String why => Text('Could not list: $why'),
+            final String why => OoInline('Could not list: $why'),
             final McpTools tools => _Tools(tools),
             _ => const SizedBox.shrink(),
           },
@@ -106,7 +107,7 @@ class _Tools extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (tools.error case final error?) {
-      return Text('Could not list: $error');
+      return OoInline('Could not list: $error');
     }
     final who = [?tools.serverName, ?tools.serverVersion].join(' ');
     final count = tools.tools.length;

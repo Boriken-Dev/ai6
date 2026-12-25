@@ -17,6 +17,7 @@ import 'provider_settings.dart';
 import 'record_text.dart';
 import 'reported_providers.dart';
 import 'roster_page.dart';
+import '../widgets/oo_inline.dart';
 
 /// A change another person made first: the record no longer has the revision read.
 class RosterChanged implements Exception {
@@ -847,7 +848,10 @@ class _HeldNotice extends StatelessWidget {
               style: TextStyle(color: colors.onErrorContainer),
             ),
             for (final line in held.changes)
-              Text('• $line', style: TextStyle(color: colors.onErrorContainer)),
+              OoInline(
+                '• $line',
+                style: TextStyle(color: colors.onErrorContainer),
+              ),
             if (held.findings.isNotEmpty)
               SettingsFindings(
                 policy: held.findings.first.policy,
@@ -1115,7 +1119,7 @@ Future<RosterChange?> confirmRemoveRecord(
                 const Text(
                   'These name it, and the roster may refuse the removal:',
                 ),
-                for (final line in dependents) Text('• $line'),
+                for (final line in dependents) OoInline('• $line'),
               ],
             ],
           ),
@@ -1194,7 +1198,7 @@ class RosterReachNote extends StatelessWidget {
                     Text('Not yet: ${waiting.join(', ')}', style: small),
                   for (final (station, config) in reporting) ...[
                     for (final reason in config.refused)
-                      Text('$station refused: $reason', style: small),
+                      OoInline('$station refused: $reason', style: small),
                     for (final file in config.needsRestart)
                       Text(
                         '$station: $file changed; restart it to apply',

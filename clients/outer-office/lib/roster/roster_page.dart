@@ -12,6 +12,7 @@ import '../wire/station.g.dart';
 import 'found_libraries.dart';
 import 'secret_values.dart';
 import 'record_editor.dart';
+import '../widgets/oo_inline.dart';
 
 /// The roster revision a Station runs, what it refused and which changed files wait for a
 /// restart, as it reported them at check-in.
@@ -546,7 +547,7 @@ class _ConfigurationRecordsState extends State<ConfigurationRecords> {
         if (_error case final error?)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Text(error),
+            child: OoInline(error),
           ),
         if (widget.kind == 'plugins')
           FoundLibrariesPanel(
@@ -647,7 +648,7 @@ class _SettingsDiffer extends StatelessWidget {
             'Settings that differ from the default',
             style: Theme.of(context).textTheme.titleSmall,
           ),
-          for (final line in lines) Text(line),
+          for (final line in lines) OoInline(line),
         ],
       ),
     ),

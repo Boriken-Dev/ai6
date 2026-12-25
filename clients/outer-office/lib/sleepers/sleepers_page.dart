@@ -16,6 +16,7 @@ import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
 import 'sleeper_summary.dart';
+import '../widgets/oo_inline.dart';
 
 /// One Sleeper of one Operation, as a row.
 typedef SleeperRow = (String operation, SleeperSummary sleeper);
@@ -136,7 +137,7 @@ class _SleepersPageState extends State<SleepersPage> {
         context: context,
         builder: (context) => AlertDialog(
           title: Text(title),
-          content: Text(body),
+          content: OoInline(body),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(false),
@@ -412,10 +413,10 @@ class _SleepersPageState extends State<SleepersPage> {
             ],
           ),
           if (last.reason case final reason?)
-            Text(reason, style: muted, maxLines: 2),
+            OoInline(reason, style: muted, maxLines: 2),
         ],
         if (sleeper.notFired case final why?)
-          Text('The latest window has not fired: $why', style: muted),
+          OoInline('The latest window has not fired: $why', style: muted),
         if (sleeper.runNowWaiting)
           Text(
             'A run now waits for the Run in flight to be superseded',

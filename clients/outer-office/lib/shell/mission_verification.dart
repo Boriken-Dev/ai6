@@ -6,6 +6,7 @@ import '../theme/oo_theme.dart';
 import 'oo_freshness.dart';
 import 'oo_markdown.dart';
 import 'oo_notices.dart';
+import '../widgets/oo_inline.dart';
 
 /// A Mission whose Run ended done and that waits for a decision: what it was to deliver
 /// with what the Station's probes found of each, the Agent's final report, and, for a person
@@ -257,7 +258,7 @@ class _DeliverableRow extends StatelessWidget {
             style: text.labelMedium?.copyWith(color: color),
           ),
           if (found != null && found.detail.isNotEmpty)
-            Text(found.detail, style: text.bodySmall),
+            OoInline(found.detail, style: text.bodySmall),
           if (found != null) OoTime(found.at, prefix: 'Probed '),
         ],
       ),

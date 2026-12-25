@@ -329,7 +329,10 @@ void main() {
       find.text('No Chief of Station keeps Station worker'),
       findsOneWidget,
     );
-    expect(find.textContaining('no `station:*` template'), findsOneWidget);
+    expect(
+      find.textContaining('no station:* template', findRichText: true),
+      findsOneWidget,
+    );
     expect(find.widgetWithText(FilledButton, 'Add charge'), findsOneWidget);
     // The gap is no Run: it has no state chip and no Agent line.
     expect(find.text('stopped'), findsNothing);

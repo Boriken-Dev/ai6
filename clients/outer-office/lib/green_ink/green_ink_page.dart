@@ -19,6 +19,7 @@ import '../shell/oo_markdown.dart';
 import '../theme/oo_icon.dart';
 import 'green_ink_reason.dart';
 import 'note_limit.dart';
+import '../widgets/oo_inline.dart';
 
 export 'green_ink_reason.dart' show GreenInkLink, SourcePageSummary;
 
@@ -1499,7 +1500,7 @@ class _PromptDialogState extends State<_PromptDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(widget.body),
+          OoInline(widget.body),
           const SizedBox(height: 12),
           TextField(
             controller: _controller,

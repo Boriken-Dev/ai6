@@ -7,6 +7,7 @@ import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'own_agent_page.dart' show AgentLink, OwnAgentApi;
 import 'provider_chat.dart';
+import '../widgets/oo_inline.dart';
 
 /// Where a proposal made in an own agent's conversation says it came from.
 const proposedByOwnAgent = 'Proposed by your agent, outside AI6';
@@ -481,7 +482,7 @@ class LostLinkBar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
             children: [
-              Text(
+              OoInline(
                 provider
                     ? 'This agent was connected through this tab, so it is gone '
                           'with it or with the agent. Check it on Your agents, '

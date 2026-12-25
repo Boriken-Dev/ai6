@@ -1,6 +1,8 @@
 import 'package:caney/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../widgets/oo_inline.dart';
+
 /// Every window of the app shows its own notices (caney's [ShellNotices]); this finds the queue of
 /// the window a message begins in and keeps it findable until the message is shown.
 ///
@@ -36,12 +38,13 @@ class OoNotice {
     return _main;
   }
 
-  /// A plain message; it goes away by itself.
+  /// A plain message; it goes away by itself. caney draws a notice's text as it is, so the
+  /// backticks that mark code in a message another program wrote are left out ([withoutBackticks]).
   void show(
     String text, {
     NoticeKind kind = NoticeKind.info,
     NoticeAction? action,
-  }) => _target?.show(text, kind: kind, action: action);
+  }) => _target?.show(withoutBackticks(text), kind: kind, action: action);
 
   /// A fault: it stays until the person dismisses it.
   void error(String text, {NoticeAction? action}) =>

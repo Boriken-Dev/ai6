@@ -4,6 +4,7 @@ import '../main.dart';
 import '../shell/oo_document_view.dart';
 import '../shell/oo_notices.dart';
 import '../theme/oo_theme.dart';
+import '../widgets/oo_inline.dart';
 
 /// One reviewer's vote in a round. Its reasons are the reviewer's own words: data.
 class ReviewVote {
@@ -254,7 +255,7 @@ class _ReviewCard extends StatelessWidget {
             if (review.why != null)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text(review.why!, style: text.bodyMedium),
+                child: OoInline(review.why!, style: text.bodyMedium),
               ),
             const SizedBox(height: 8),
             for (final seat in review.panel)

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'qm_record_list.dart';
 import 'quartermaster_api.dart';
+import '../widgets/oo_inline.dart';
 
 /// The loadout catalog and the work and policy that name its entries.
 class LoadoutsPage extends StatelessWidget {
@@ -127,7 +128,7 @@ class AssignmentPreview extends StatelessWidget {
       );
     }
     if (use.previewError case final reason?) {
-      return Text('Preview unavailable: $reason');
+      return OoInline('Preview unavailable: $reason');
     }
     return const SizedBox.shrink();
   }

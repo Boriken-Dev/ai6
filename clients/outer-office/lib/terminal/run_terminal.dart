@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import '../widgets/oo_inline.dart';
+
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -101,7 +104,7 @@ class _RunTerminalState extends State<RunTerminal> {
             color: Color(0xff48242b),
             child: Padding(
               padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              child: Text(notice),
+              child: OoInline(notice),
             ),
           ),
         ),

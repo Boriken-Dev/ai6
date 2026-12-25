@@ -4,6 +4,7 @@ import '../main.dart';
 import '../shell/mission_verification.dart' show decideMission;
 import '../shell/oo_notices.dart';
 import '../shell/operation_names.dart';
+import '../widgets/oo_inline.dart';
 
 /// Mission states after which a Mission has ended.
 const _ended = {'done', 'failed', 'blown', 'abandoned'};
@@ -488,7 +489,7 @@ class _ControlDialogState extends State<_ControlDialog> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(body),
+          OoInline(body),
           if (field != null) ...[
             const SizedBox(height: 16),
             TextField(

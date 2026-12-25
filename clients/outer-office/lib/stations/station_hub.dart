@@ -19,6 +19,7 @@ import '../theme/oo_theme.dart';
 import '../widgets/oo_entity_hub.dart';
 import 'station_host.dart';
 import 'station_pairing.dart';
+import '../widgets/oo_inline.dart';
 
 /// The route of Station [stationId]'s hub, on [tab] when given.
 OoRoute stationHubRoute(String stationId, {String? tab}) =>
@@ -783,7 +784,7 @@ class _StationOverridesState extends State<StationOverrides> {
               if (row.diff.isEmpty)
                 const Text('The two records are the same.')
               else
-                for (final line in row.diff) Text(line),
+                for (final line in row.diff) OoInline(line),
             ],
           ),
         ),

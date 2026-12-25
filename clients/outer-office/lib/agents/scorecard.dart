@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../main.dart';
 import '../shell/oo_link.dart';
 import 'agents_page.dart';
+import '../widgets/oo_inline.dart';
 
 /// What the scorecard calls a run's outcome, in the order a row lists them, with the words
 /// a person reads. The first five are the Agent's own and are judged; the rest are shown and
@@ -517,7 +518,7 @@ class _ScorecardSectionState extends State<ScorecardSection> {
               for (final row in trials)
                 ListTile(
                   title: Text(row.name),
-                  subtitle: Text(row.detail),
+                  subtitle: OoInline(row.detail),
                   onTap: OoLinks.opener(
                     context,
                     OoLinkTo.mission(widget.operation, row.mission),
@@ -560,7 +561,7 @@ class _RowTile extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(row.title, style: theme.textTheme.titleSmall),
-          Text(standing.summary, style: theme.textTheme.bodySmall),
+          OoInline(standing.summary, style: theme.textTheme.bodySmall),
           Wrap(
             spacing: 4,
             children: [
