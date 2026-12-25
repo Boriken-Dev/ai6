@@ -17,7 +17,7 @@ use ai6::HarnessStdio;
 use ai6::directorates::q::terminal::{AgentTerminal, STREAM_COLS, Spec, TerminalRun};
 use ai6::directorates::section_00::agent::{
     AgentHandler, AgentResume, AgentStart, AssistantMode, RunOverlays, RunRecordFile,
-    RunRecordQuery, StartOptions, clearance_runs_commands,
+    RunRecordQuery, StartOptions, clearance_reads_only, clearance_runs_commands,
 };
 use ai6::directorates::section_00::gate::{CABLE_TOKEN_ENV, CABLE_URL_ENV, GATE_PROGRAM_ENV};
 use ai6::directorates::section_00::ledger_seed::{ANTIGRAVITY, SeedRequest, Seeding, seed};
@@ -395,6 +395,21 @@ impl AgentHandler for AntigravityHandler {
             clear: true,
             unsupported_because: None,
         })
+    }
+
+    /// None: this handler gives an assistant's Run the tools of its [`AssistantMode`] and no other.
+    fn assistant_tool_limit(&self) -> Result<Option<String>, ProviderError> {
+        Ok(None)
+    }
+
+    /// Only reading: agy keeps its edit tools at every clearance, and has no command tool below
+    /// `field` or at a clearance this handler does not know.
+    fn clearance_refusal(&self, clearance: String) -> Result<Option<String>, ProviderError> {
+        Ok(clearance_reads_only(&clearance).then(|| {
+            "Antigravity CLI is offered its edit tools at every clearance, so it cannot be held to \
+             reading"
+                .to_owned()
+        }))
     }
 
     /// agy with `--input-format stream-json` reads JSON lines from standard input.
@@ -1152,6 +1167,17 @@ mod record_tests {
             .unwrap();
         assert_eq!(options, StartOptions::unknown(UNMEASURED_OPTIONS));
         assert!(!options.any_known());
+    }
+
+    #[test]
+    fn this_handler_holds_a_run_to_every_clearance_but_reading() {
+        let handler = AntigravityHandler::try_from(AntigravityConfig::default()).unwrap();
+        for clearance in ["desk", "field", "00", "developer"] {
+            assert_eq!(handler.clearance_refusal(clearance.to_owned()).unwrap(), None);
+        }
+        let refused = handler.clearance_refusal("read".to_owned()).unwrap();
+        assert!(refused.unwrap().contains("edit tools at every clearance"));
+        assert!(handler.read_only_refusal().unwrap().is_some());
     }
 
     #[test]

@@ -388,6 +388,17 @@ impl AgentHandler for CodexHandler {
         })
     }
 
+    /// None: this handler gives an assistant's Run the tools of its [`AssistantMode`] and no other.
+    fn assistant_tool_limit(&self) -> Result<Option<String>, ProviderError> {
+        Ok(None)
+    }
+
+    /// None: a thread below `field`, and one at a clearance this handler does not know, has no
+    /// command tool and a read-only sandbox, and one at `read` no `apply_patch` either.
+    fn clearance_refusal(&self, _clearance: String) -> Result<Option<String>, ProviderError> {
+        Ok(None)
+    }
+
     fn read_only_refusal(&self) -> Result<Option<String>, ProviderError> {
         Ok(None)
     }
@@ -4193,6 +4204,10 @@ mod tests {
     fn this_handler_can_hold_a_thread_to_its_plan() {
         let handler = CodexHandler::try_from(CodexConfig::default()).unwrap();
         assert_eq!(handler.read_only_refusal().unwrap(), None);
+        assert_eq!(handler.assistant_tool_limit().unwrap(), None);
+        for clearance in ["read", "desk", "field", "00"] {
+            assert_eq!(handler.clearance_refusal(clearance.to_owned()).unwrap(), None);
+        }
     }
 
     #[test]

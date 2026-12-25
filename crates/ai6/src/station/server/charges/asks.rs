@@ -231,8 +231,9 @@ pub(super) const NARROWER: [&str; 2] = ["desk", READ_CLEARANCE];
 /// tool (`desk`). One that does not take `write` leaves no tool that changes a file, and a command
 /// changes files, so it leaves neither (`read`). Anything the Agent's clearance already withholds
 /// stays withheld, and a verb the profile takes changes nothing. `holds` are those of [`NARROWER`]
-/// the handler can hold a Run at; when it cannot hold the one the profile leaves, the Agent's
-/// stands.
+/// the handler can hold a Run at. One that cannot be held to reading but can go without commands
+/// (Antigravity CLI) goes without them when the profile does not take `exec`; when the handler can
+/// hold none the profile leaves, the Agent's stands.
 pub(in crate::station::server) fn offered(
     state: &DaemonState,
     clearance: &str,
@@ -257,8 +258,12 @@ pub(in crate::station::server) fn offered(
     // A handler that cannot hold a Run to the narrower clearance (an `acp` agent forwards its asks to
     // [`decider`] instead) keeps the Agent's.
     if narrowed != clearance && !holds.contains(&narrowed) {
-        held.clear();
-        narrowed = clearance;
+        held.retain(|(verb, _)| *verb == "exec" && holds.contains(&NARROWER[0]));
+        narrowed = if held.is_empty() {
+            clearance
+        } else {
+            NARROWER[0]
+        };
     }
     Offered {
         clearance: narrowed.to_owned(),

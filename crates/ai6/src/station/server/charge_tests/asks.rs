@@ -422,6 +422,18 @@ async fn a_harness_that_forwards_its_asks_keeps_its_agents_clearance_and_the_dec
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_harness_that_cannot_be_held_to_reading_still_goes_without_commands() {
+    let root = tempfile::tempdir().unwrap();
+    let held = chosen_for("host", &["read", "list"], &ALL);
+    let state = charge_station(root.path(), "n8d", "mock-charge-desk", Some(held));
+    assert_eq!(first_start(&state, "n8d").await.clearance, "desk");
+    let told = narrowings(&state);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(!told[0].target.contains("write"), "{told:?}");
+    charges::close_all(&state).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_harness_that_can_be_held_to_one_of_the_narrower_clearances_is_not_opened_again_at_every_turn()
  {
     let root = tempfile::tempdir().unwrap();
