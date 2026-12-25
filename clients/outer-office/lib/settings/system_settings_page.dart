@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../main.dart' show MissionBoard;
+import '../main.dart' show MissionBoard, MissionBoardBoardAccess;
 import '../roster/roster_page.dart';
 import '../routes/oo_filters.dart';
 import '../routes/oo_record_home.dart';
