@@ -551,7 +551,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request.id,
-                &Ruling::approve("alice", now, now + 3600.0),
+                &Ruling::approve("alice", 1, now, now + 3600.0),
             )
             .unwrap();
         super::round(&state);
@@ -585,7 +585,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request.id,
-                &Ruling::approve("alice", now, now + 3600.0),
+                &Ruling::approve("alice", 1, now, now + 3600.0),
             )
             .unwrap();
         super::round(&state);
@@ -615,7 +615,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request.id,
-                &Ruling::approve("alice", now, now + 3600.0),
+                &Ruling::approve("alice", 1, now, now + 3600.0),
             )
             .unwrap();
         super::round(state);
@@ -735,7 +735,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request.id,
-                &Ruling::approve("alice", now, now + 3600.0),
+                &Ruling::approve("alice", 1, now, now + 3600.0),
             )
             .unwrap();
         // The round found 007 free; the quarantine lands before the raise is written.
@@ -760,7 +760,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request.id,
-                &Ruling::approve("alice", now, now + 3600.0),
+                &Ruling::approve("alice", 1, now, now + 3600.0),
             )
             .unwrap();
         // The round read no grant; an operator lowers 007 before the raise is written.

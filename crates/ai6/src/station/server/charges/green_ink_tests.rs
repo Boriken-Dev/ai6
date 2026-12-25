@@ -135,15 +135,15 @@ fn the_charge_approves_a_merge_with_no_person_and_it_is_audited_and_a_person_kin
 
     // A decision needs its reason, and a request for a person is not the charge's.
     assert!(
-        desk.decide_green_ink(&merge.id, "approve", " ", None)
+        desk.decide_green_ink(&merge.id, 1, "approve", " ", None)
             .is_err()
     );
     let refused = desk
-        .decide_green_ink(&release.id, "approve", "it looks fine", None)
+        .decide_green_ink(&release.id, 1, "approve", "it looks fine", None)
         .unwrap_err();
     assert!(refused.contains("waits for a person"), "{refused}");
 
-    desk.decide_green_ink(&merge.id, "approve", "the diff matches the brief", None)
+    desk.decide_green_ink(&merge.id, 1, "approve", "the diff matches the brief", None)
         .unwrap();
     let Some(ApprovalStatus::Decided(approval)) = state
         .intake
@@ -175,7 +175,7 @@ fn the_charge_approves_a_merge_with_no_person_and_it_is_audited_and_a_person_kin
         Some(ApprovalStatus::Pending(_))
     ));
     let second = filed(&state, "merge", "PR 8");
-    desk.decide_green_ink(&second.id, "reject", "the checks have not run", None)
+    desk.decide_green_ink(&second.id, 1, "reject", "the checks have not run", None)
         .unwrap();
     let Some(ApprovalStatus::Decided(rejected)) = state
         .intake
@@ -194,7 +194,7 @@ fn under_the_attended_profile_the_charge_decides_nothing() {
     let state = station(root.path(), "", "attended", true);
     let merge = filed(&state, "merge", "PR 7");
     let refused = charge_desk(&state)
-        .decide_green_ink(&merge.id, "approve", "it looks fine", None)
+        .decide_green_ink(&merge.id, 1, "approve", "it looks fine", None)
         .unwrap_err();
     assert!(refused.contains("waits for a person"), "{refused}");
     assert!(matches!(
@@ -434,4 +434,56 @@ fn the_station_ships_proposal_and_issue_create_authorisations_unless_the_profile
             "{classes:?}"
         );
     }
+}
+
+#[test]
+fn the_charge_signs_the_revision_it_read_and_not_one_it_did_not() {
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path(), "", "default", true);
+    let merge = filed(&state, "merge", "PR 7");
+    let now = state.clock.now() as f64;
+    // It read revision 1 (PR 7); the Agent was sent back and asked again as PR 8.
+    for amendment in [
+        crate::Amendment::Rework {
+            by: "ana".to_owned(),
+            revision: 1,
+            note: "change it".to_owned(),
+            at: now,
+        },
+        crate::Amendment::Revise(crate::Revising::new(
+            merge.run.clone(),
+            "the merge is ready",
+            "PR 8",
+            Vec::new(),
+            now + 1.0,
+            now + 3_600.0,
+        )),
+    ] {
+        state
+            .intake
+            .amend_approval("G", &merge.id, &amendment, now + 1.0)
+            .unwrap();
+    }
+    let desk = charge_desk(&state);
+    let refused = desk
+        .decide_green_ink(&merge.id, 1, "approve", "the diff matches the brief", None)
+        .unwrap_err();
+    assert!(refused.contains("revision 2 waits now"), "{refused}");
+    assert!(matches!(
+        state
+            .intake
+            .approval("G", &merge.id, state.clock.now() as f64)
+            .unwrap(),
+        Some(ApprovalStatus::Pending(_))
+    ));
+    desk.decide_green_ink(&merge.id, 2, "approve", "PR 8 matches the brief", None)
+        .unwrap();
+    let Some(ApprovalStatus::Decided(approval)) = state
+        .intake
+        .approval("G", &merge.id, state.clock.now() as f64)
+        .unwrap()
+    else {
+        panic!("the merge is decided")
+    };
+    assert_eq!(approval.request.revision, 2);
 }

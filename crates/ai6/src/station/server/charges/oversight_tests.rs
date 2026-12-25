@@ -293,7 +293,7 @@ fn every_read_answers_in_its_recorded_text() {
     }
     state
         .intake
-        .decide_approval("G", &ids[0], &Ruling::approve("alice", 10.0, 20.0))
+        .decide_approval("G", &ids[0], &Ruling::approve("alice", 1, 10.0, 20.0))
         .unwrap();
     let desk = desk(&state);
     let mut text = String::new();

@@ -707,6 +707,10 @@ enum GreenInkCommand {
         /// Which offered option to approve, when the request offers choices.
         #[arg(long)]
         option: Option<String>,
+        /// The revision of the request you read. Without it the request is read now and shown;
+        /// a revision after the first needs a terminal, where you are asked, or this flag.
+        #[arg(long)]
+        revision: Option<u32>,
     },
     /// Refuse a waiting step.
     Reject {
@@ -718,6 +722,10 @@ enum GreenInkCommand {
         /// Why, for the Agent.
         #[arg(long)]
         reason: Option<String>,
+        /// The revision of the request you read. Without it the request is read now and shown;
+        /// a revision after the first needs a terminal, where you are asked, or this flag.
+        #[arg(long)]
+        revision: Option<u32>,
     },
     /// Send a waiting request back to the Agent to revise and ask again.
     Rework {
@@ -729,6 +737,10 @@ enum GreenInkCommand {
         /// What the Agent is to change before asking again.
         #[arg(long)]
         note: String,
+        /// The revision of the request you read. Without it the request is read now and shown;
+        /// a revision after the first needs a terminal, where you are asked, or this flag.
+        #[arg(long)]
+        revision: Option<u32>,
     },
     /// Talk over a waiting request with the Agent without deciding it.
     Say {
@@ -739,6 +751,10 @@ enum GreenInkCommand {
         operation: String,
         /// What to say to the Agent about the request.
         text: String,
+        /// The revision of the request you read. Without it the request is read now and shown;
+        /// a revision after the first needs a terminal, where you are asked, or this flag.
+        #[arg(long)]
+        revision: Option<u32>,
     },
     /// Answer an ask_person question or fill a waiting request's form from a file or stdin.
     Answer {
@@ -753,6 +769,10 @@ enum GreenInkCommand {
         /// Input format when `-` is used or to override the file extension.
         #[arg(long, value_enum)]
         format: Option<AnswerFormat>,
+        /// The revision of the request you read. Without it the request is read now and shown;
+        /// a revision after the first needs a terminal, where you are asked, or this flag.
+        #[arg(long)]
+        revision: Option<u32>,
     },
     /// Withdraw an approval before it expires.
     Revoke {
@@ -4142,8 +4162,20 @@ async fn green_ink(
             expires_in,
             note,
             option,
+            revision,
         } => {
+            let revision = revision_to_sign(
+                client,
+                server,
+                token,
+                &operation,
+                &request_id,
+                revision,
+                false,
+            )
+            .await?;
             let body = Decision::Approve(ApproveRequest {
+                revision: Some(revision),
                 expires_in_secs: expires_in,
                 note,
                 option,
@@ -4155,15 +4187,40 @@ async fn green_ink(
             request_id,
             operation,
             reason,
+            revision,
         } => {
-            let body = Decision::Reject(RejectRequest { reason });
+            let revision = revision_to_sign(
+                client,
+                server,
+                token,
+                &operation,
+                &request_id,
+                revision,
+                false,
+            )
+            .await?;
+            let body = Decision::Reject(RejectRequest {
+                revision: Some(revision),
+                reason,
+            });
             (operation, request_id, "reject", body)
         }
         GreenInkCommand::Rework {
             request_id,
             operation,
             note,
+            revision,
         } => {
+            let revision = revision_to_sign(
+                client,
+                server,
+                token,
+                &operation,
+                &request_id,
+                revision,
+                false,
+            )
+            .await?;
             let request = operation_request(
                 client,
                 server,
@@ -4171,7 +4228,10 @@ async fn green_ink(
                 Method::POST,
                 &[&operation, "green-ink", &request_id, "rework"],
             )?
-            .json(&ai6::wire::notes::Note { note });
+            .json(&ai6::wire::notes::Note {
+                note,
+                revision: Some(revision),
+            });
             let step: WaitingStep = send(request, PERMISSION, "green ink rework").await?;
             print_waiting(std::slice::from_ref(&step));
             return Ok(());
@@ -4180,7 +4240,18 @@ async fn green_ink(
             request_id,
             operation,
             text,
+            revision,
         } => {
+            let revision = revision_to_sign(
+                client,
+                server,
+                token,
+                &operation,
+                &request_id,
+                revision,
+                false,
+            )
+            .await?;
             let request = operation_request(
                 client,
                 server,
@@ -4188,7 +4259,10 @@ async fn green_ink(
                 Method::POST,
                 &[&operation, "green-ink", &request_id, "say"],
             )?
-            .json(&ai6::wire::notes::Say { text });
+            .json(&ai6::wire::notes::Say {
+                text,
+                revision: Some(revision),
+            });
             let step: WaitingStep = send(request, PERMISSION, "green ink message").await?;
             print_waiting(std::slice::from_ref(&step));
             return Ok(());
@@ -4198,7 +4272,19 @@ async fn green_ink(
             operation,
             filename,
             format,
+            revision,
         } => {
+            let from_stdin = filename.as_os_str() == "-";
+            let revision = revision_to_sign(
+                client,
+                server,
+                token,
+                &operation,
+                &request_id,
+                revision,
+                from_stdin,
+            )
+            .await?;
             let answers = read_answers(&filename, format.map(Into::into))?;
             let request = operation_request(
                 client,
@@ -4207,7 +4293,10 @@ async fn green_ink(
                 Method::POST,
                 &[&operation, "green-ink", &request_id, "answer"],
             )?
-            .json(&VerdictAnswers { answers });
+            .json(&VerdictAnswers {
+                answers,
+                revision: Some(revision),
+            });
             let decided: Decided = send(
                 request,
                 "mission.read (or approval.decide for a step form)",
@@ -4237,6 +4326,83 @@ async fn green_ink(
     let decided: Decided = send(request, PERMISSION, "green ink decision").await?;
     print_decided(&decided);
     Ok(())
+}
+
+/// The revision of green ink request `request_id` a decision names: `given` when the person said
+/// it, else the one waiting now, read and shown. A revision after the first is signed only when
+/// asked at a terminal (`stdin_taken` is whether the answers come from stdin, which leaves none),
+/// so a script that did not read it does not sign it.
+async fn revision_to_sign(
+    client: &Client,
+    server: &Url,
+    token: &str,
+    operation: &str,
+    request_id: &str,
+    given: Option<u32>,
+    stdin_taken: bool,
+) -> Result<u32, String> {
+    use std::io::IsTerminal;
+    if let Some(revision) = given {
+        return Ok(revision);
+    }
+    let request = operation_request(
+        client,
+        server,
+        token,
+        Method::GET,
+        &[operation, "green-ink"],
+    )?;
+    let response = request
+        .send()
+        .await
+        .map_err(|error| crate::contact_failure(&error))?;
+    let steps: Vec<WaitingStep> = if response.status() == StatusCode::FORBIDDEN {
+        let fallback = operation_request(
+            client,
+            server,
+            token,
+            Method::GET,
+            &[operation, "green-ink", "questions"],
+        )?;
+        send_listing(fallback, "mission.read", "green ink questions")
+            .await?
+            .0
+    } else {
+        finish_response(response, "approval.decide", "green ink list").await?
+    };
+    let step = steps
+        .iter()
+        .find(|step| step.id == request_id)
+        .ok_or_else(|| {
+            format!("request {request_id} is not waiting; pass --revision to name the one you read")
+        })?;
+    let revision = step.revision.max(1);
+    eprintln!(
+        "Revision {revision} of {}: {} {} by {} (reason: {})",
+        plain(&step.id),
+        plain(&step.scope.kind),
+        plain(&step.scope.target),
+        plain(&step.agent),
+        plain(&step.reason)
+    );
+    if revision == 1 {
+        return Ok(revision);
+    }
+    if stdin_taken || !std::io::stdin().is_terminal() {
+        return Err(format!(
+            "request {request_id} is at revision {revision}, which you have not said you read: \
+             read it, then pass --revision {revision}"
+        ));
+    }
+    eprint!("Sign for revision {revision}? [y/N] ");
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|error| format!("the answer could not be read: {error}"))?;
+    if !matches!(line.trim(), "y" | "Y" | "yes") {
+        return Err("nothing was signed".to_owned());
+    }
+    Ok(revision)
 }
 
 async fn class_authorizations(
@@ -4982,6 +5148,9 @@ fn operation_request(
 #[derive(serde::Serialize)]
 struct VerdictAnswers {
     answers: ai6::ApprovalAnswers,
+    /// The revision the person read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    revision: Option<u32>,
 }
 
 fn read_answers(
@@ -7900,9 +8069,33 @@ mod tests {
         std::fs::write(&toml_file, "env = \"staging\"\ncount = 2\n").unwrap();
         let parsed = read_answers(&toml_file, None).unwrap();
         assert_eq!(
-            serde_json::to_value(VerdictAnswers { answers: parsed }).unwrap(),
-            serde_json::json!({ "answers": { "env": "staging", "count": 2 } })
+            serde_json::to_value(VerdictAnswers {
+                answers: parsed,
+                revision: Some(2)
+            })
+            .unwrap(),
+            serde_json::json!({ "answers": { "env": "staging", "count": 2 }, "revision": 2 })
         );
+        assert!(matches!(
+            Cli::try_parse_from([
+                "ai6ctl",
+                "green-ink",
+                "reject",
+                "green-ink-1",
+                "--operation",
+                "G",
+                "--revision",
+                "3",
+            ])
+            .unwrap()
+            .command,
+            Command::GreenInk {
+                command: GreenInkCommand::Reject {
+                    revision: Some(3),
+                    ..
+                }
+            }
+        ));
         let cfg_json = dir.path().join("answers.cfg");
         std::fs::write(&cfg_json, "#!json\n{\"env\": \"staging\", \"ok\": true}\n").unwrap();
         let parsed_cfg = read_answers(&cfg_json, None).unwrap();

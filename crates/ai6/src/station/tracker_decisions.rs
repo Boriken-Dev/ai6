@@ -10,6 +10,11 @@
 //! clearance or to hold one needs `agent.configure`, which a comment cannot show: those are
 //! left for a person. With more than one request waiting for the Mission, a bare comment cannot
 //! say which, so it decides none of them.
+//!
+//! A signature names what was read, and AI6 posts no comment that names a revision, so the
+//! comment's own time does: it read the revision that was asked when it was made. A request its
+//! Agent revised since, or sent back, refuses it ("decision_refused"), and a comment with no
+//! time, or made before the request was asked, decides nothing.
 
 use crate::TimelineDetailKey;
 use std::time::Duration;
@@ -17,12 +22,13 @@ use std::time::Duration;
 use crate::directorates::m::approvals::DEFAULT_APPROVAL_TTL;
 use crate::directorates::m::promotion::CLEARANCE_KIND;
 use crate::directorates::m::stewardship::HOLD_KIND;
-use crate::directorates::registry::approvals::Ruling;
+use crate::directorates::registry::approvals::{ApprovalRequest, Ruling, StaleRevision};
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::mission_issues::IssueLink;
 use crate::directorates::registry::store::AuditRecord;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::registry::tracker::Reply;
+use crate::station::issues::unix_of;
 
 /// Timeline kind of everything recorded here.
 const TIMELINE_KIND: &str = "issue";
@@ -55,6 +61,20 @@ pub(crate) fn command_of(body: &str) -> Option<Command> {
         return None;
     }
     Some(Command::Reject(reason.trim().to_owned()))
+}
+
+/// The revision of `request` that was asked at `made`, which a comment made then read; `None`
+/// before the first was asked.
+fn revision_read(request: &ApprovalRequest, made: f64) -> Option<u32> {
+    if request.requested_at <= made {
+        return Some(request.revision);
+    }
+    request
+        .earlier
+        .iter()
+        .rev()
+        .find(|revision| revision.at <= made)
+        .map(|revision| revision.revision)
 }
 
 /// Why a command decided nothing.
@@ -143,6 +163,18 @@ pub(crate) fn settle(
         refuse("that request needs a person with agent.configure");
         return;
     }
+    let Some(read) = unix_of(&reply.created).and_then(|made| revision_read(request, made)) else {
+        refuse(
+            "the comment has no time before the request was asked, so it cannot say which revision it read",
+        );
+        return;
+    };
+    // Refused here, before the audit says it was decided, and again by the Registry when the
+    // Agent revises in the moment between.
+    if let Err(stale) = StaleRevision::unless_read(request, read) {
+        refuse(&stale.to_string());
+        return;
+    }
     let (action, ruling) = match command {
         Command::Approve => {
             let lasts = decisions
@@ -150,14 +182,14 @@ pub(crate) fn settle(
                 .map_or(DEFAULT_APPROVAL_TTL, Duration::from_secs);
             (
                 "green_ink.approved",
-                Ruling::approve(actor.clone(), now, now + lasts.as_secs_f64()),
+                Ruling::approve(actor.clone(), read, now, now + lasts.as_secs_f64()),
             )
         }
         Command::Reject(reason) => {
             let bytes = registry.limits().approvals.note_bytes.or_max();
             (
                 "green_ink.rejected",
-                Ruling::reject(actor.clone(), now, Some(clip(reason, bytes))),
+                Ruling::reject(actor.clone(), read, now, Some(clip(reason, bytes))),
             )
         }
     };

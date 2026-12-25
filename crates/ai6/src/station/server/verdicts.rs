@@ -620,7 +620,7 @@ mod tests {
         assert!(lacks_decision(&state, &approved), "still undecided");
         state
             .intake
-            .decide_approval("G", &request.id, &Ruling::approve("p", now, now + 60.0))
+            .decide_approval("G", &request.id, &Ruling::approve("p", 1, now, now + 60.0))
             .unwrap();
         assert!(!lacks_decision(&state, &approved));
 
@@ -628,7 +628,7 @@ mod tests {
         let request = asked(&state, &refused, "run-refused", 3_600);
         state
             .intake
-            .decide_approval("G", &request.id, &Ruling::reject("p", now, None))
+            .decide_approval("G", &request.id, &Ruling::reject("p", 1, now, None))
             .unwrap();
         assert!(!lacks_decision(&state, &refused), "a person decided");
 
@@ -640,7 +640,7 @@ mod tests {
         let request = asked(&state, &earlier, "run-earlier", 3_600);
         state
             .intake
-            .decide_approval("G", &request.id, &Ruling::approve("p", now, now + 60.0))
+            .decide_approval("G", &request.id, &Ruling::approve("p", 1, now, now + 60.0))
             .unwrap();
         state
             .missions

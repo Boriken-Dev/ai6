@@ -163,8 +163,8 @@ All `/v1/station/` paths require the Station bearer credential.
 | `GET` | `/v1/user/attention?operation_id=<id>` | Return what needs the person, as one list for the Overview page and Moneypenny: each item current, historical or unverified, with its entity link, the scope checked and when, and the sources that could not be read. |
 | `GET` | `/v1/user/profile` | Return directory identity and the actions the person holds by authorized Operation (of `ai6::OPERATION_ACTIONS`) and Station (of `ai6::STATION_ACTIONS`), and `moneypenny`: whether this gateway serves her. |
 | `GET` | `/v1/user/operations/{operation_id}/green-ink` | Require `approval.decide`; list the steps Agents wait to take, oldest first. |
-| `POST` | `/v1/user/operations/{operation_id}/green-ink/{request_id}/approve` | Require `approval.decide`; sign the step as the caller for `expires_in_secs` (default one hour) with an optional `note`. |
-| `POST` | `/v1/user/operations/{operation_id}/green-ink/{request_id}/reject` | Require `approval.decide`; refuse the step, with an optional `reason` the Agent is told. |
+| `POST` | `/v1/user/operations/{operation_id}/green-ink/{request_id}/approve` | Require `approval.decide`; sign the revision of the step the caller read (`revision`, required; `409` names the one that waits) as the caller for `expires_in_secs` (default one hour) with an optional `note`. |
+| `POST` | `/v1/user/operations/{operation_id}/green-ink/{request_id}/reject` | Require `approval.decide`; refuse the revision the caller read (`revision`, required), with an optional `reason` the Agent is told. |
 | `POST` | `/v1/user/operations/{operation_id}/green-ink/{request_id}/revoke` | Require `approval.decide`; withdraw an approval before it expires, with an optional `reason` kept on the record. |
 | `GET` | `/v1/user/operations/{operation_id}/green-ink/expired` | Require `approval.decide`; list the requests that expired undecided, the newest first. |
 | `GET` | `/v1/user/operations/{operation_id}/green-ink/rejected` | Require `approval.decide`; list the requests a person rejected, the newest first; the `rearm` route reopens one. |

@@ -428,7 +428,7 @@ fn a_decision_closes_when_its_green_ink_is_signed(store: &dyn Store) {
         .decide_approval(
             "G",
             &link.id,
-            &Ruling::approve("person-1", 1_200.0, 9_000.0),
+            &Ruling::approve("person-1", 1, 1_200.0, 9_000.0),
         )
         .unwrap();
     let swept = sweep(store, 1_300.0, &settings).unwrap();
@@ -449,7 +449,7 @@ fn a_decision_closes_when_its_green_ink_is_signed(store: &dyn Store) {
         .id
         .clone();
     store
-        .decide_approval("G", &id, &Ruling::reject("person-1", 2_100.0, None))
+        .decide_approval("G", &id, &Ruling::reject("person-1", 1, 2_100.0, None))
         .unwrap();
     sweep(store, 2_200.0, &settings).unwrap();
     let report = store.report("r-refused").unwrap().unwrap();

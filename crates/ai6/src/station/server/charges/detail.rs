@@ -110,6 +110,8 @@ pub(in crate::station::server) struct GreenInkAsked {
     pub(super) reason: String,
     pub(super) options: Vec<GreenInkOption>,
     pub(super) recommended: Option<String>,
+    /// The revision it reads; `decide_green_ink` signs that one.
+    pub(super) revision: u32,
     pub(super) asked_at: f64,
     pub(super) expires_at: f64,
     pub(super) tool: &'static str,

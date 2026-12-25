@@ -724,7 +724,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-g", now, now + 600.0),
+                &Ruling::approve("operator-g", 1, now, now + 600.0),
             )
             .unwrap();
         let approved = tidy_call(unexported_id.clone()).await;

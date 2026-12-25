@@ -260,7 +260,7 @@ async fn the_charge_assesses_reports_and_what_resolves_them_closes_them() {
         .decide_approval(
             &operation,
             &request,
-            &Ruling::approve("person-1", now, now + 3_600.0),
+            &Ruling::approve("person-1", 1, now, now + 3_600.0),
         )
         .unwrap();
     let later = now as i64 + 120;

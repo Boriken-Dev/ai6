@@ -431,7 +431,7 @@ fn approved(state: &DaemonState, operation: &str, key: &str, kind: &str, target:
         .decide_approval(
             operation,
             &request.id,
-            &Ruling::approve("person-1", now, now + 3_600.0).note("go ahead"),
+            &Ruling::approve("person-1", 1, now, now + 3_600.0).note("go ahead"),
         )
         .unwrap();
     request.id
@@ -481,7 +481,7 @@ async fn a_decided_approval_is_offered_to_the_next_turn() {
             .decide_approval(
                 &operation,
                 &request.id,
-                &Ruling::reject("person-1", now, None),
+                &Ruling::reject("person-1", 1, now, None),
             )
             .unwrap();
         request.id

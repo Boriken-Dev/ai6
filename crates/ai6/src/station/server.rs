@@ -19204,7 +19204,7 @@ handler = \"mock-recorder\"
                 .decide_approval(
                     "G",
                     &request.id,
-                    &crate::Ruling::approve("operator", now, until),
+                    &crate::Ruling::approve("operator", 1, now, until),
                 )
                 .unwrap();
             request
@@ -19324,7 +19324,7 @@ handler = \"mock-recorder\"
                 .decide_approval(
                     "G",
                     &request.id,
-                    &crate::Ruling::approve("operator", now as f64, now as f64 + 600.0),
+                    &crate::Ruling::approve("operator", 1, now as f64, now as f64 + 600.0),
                 )
                 .unwrap();
             let _ = resume_mission(
@@ -19494,7 +19494,7 @@ handler = \"mock-recorder\"
                 .decide_approval(
                     "G",
                     &request.id,
-                    &crate::Ruling::approve("operator", now, now + 600.0),
+                    &crate::Ruling::approve("operator", 1, now, now + 600.0),
                 )
                 .unwrap();
         };
@@ -19652,7 +19652,7 @@ handler = \"mock-recorder\"
             .decide_approval(
                 "G",
                 &request.id,
-                &crate::Ruling::approve("operator", now, now + 600.0),
+                &crate::Ruling::approve("operator", 1, now, now + 600.0),
             )
             .unwrap();
         let (_, ran) = run(

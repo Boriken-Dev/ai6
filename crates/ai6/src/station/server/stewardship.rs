@@ -421,7 +421,7 @@ mod tests {
             .decide_approval(
                 &request.operation,
                 &request.id,
-                &Ruling::approve(signer, now, now + 3600.0),
+                &Ruling::approve(signer, 1, now, now + 3600.0),
             )
             .unwrap();
     }

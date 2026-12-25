@@ -1291,7 +1291,7 @@ mod tests {
         assert_eq!(paused.state.as_deref(), Some("abandoned"));
         state
             .intake
-            .decide_approval("G", &ask.id, &crate::Ruling::reject("m", now, None))
+            .decide_approval("G", &ask.id, &crate::Ruling::reject("m", 1, now, None))
             .unwrap();
         assert_eq!(
             apply(&state, &retry).await,

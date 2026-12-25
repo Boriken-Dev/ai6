@@ -43,6 +43,9 @@ struct RedispatchArgs {
 struct GreenInkArgs {
     /// The request's ID, from the green_ink event.
     request: String,
+    /// The revision of the request you read, from the green_ink event; a decision on another
+    /// revision, or on a request sent back to its Agent, is refused.
+    revision: u32,
     /// approve or reject.
     decision: String,
     /// Why, from what you read of the step and the Mission; the Agent is told it and it is audited.
@@ -361,6 +364,7 @@ impl CableTools {
         self.with_decisions(move |desk| {
             desk.decide_green_ink(
                 &args.request,
+                args.revision,
                 &args.decision,
                 &args.reason,
                 args.option.as_deref(),

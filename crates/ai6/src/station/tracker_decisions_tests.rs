@@ -95,7 +95,11 @@ impl World {
 
     /// Green ink the Mission's Agent waits for.
     fn ask(&self, kind: &str, target: &str) -> String {
-        let now = unix_now();
+        self.ask_at(kind, target, unix_now())
+    }
+
+    /// As [`ask`](Self::ask), asked at `now`.
+    fn ask_at(&self, kind: &str, target: &str, now: f64) -> String {
         let request = ApprovalRequest::try_new(
             "G",
             MissionId::try_new("m1").unwrap(),
@@ -113,6 +117,12 @@ impl World {
     }
 
     fn comment(&self, id: &str, author: &str, body: &str) {
+        self.comment_at(id, author, body, unix_now());
+    }
+
+    /// A comment made at `at`, as Unix seconds.
+    fn comment_at(&self, id: &str, author: &str, body: &str, at: f64) {
+        let made = time::OffsetDateTime::from_unix_timestamp_nanos((at * 1e9) as i128).unwrap();
         self.said.0.lock().unwrap().push(Reply {
             id: id.to_owned(),
             item: "o/r#1".to_owned(),
@@ -121,8 +131,42 @@ impl World {
             permitted: true,
             own: false,
             body: body.to_owned(),
-            created: String::new(),
+            created: made
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap(),
         });
+    }
+
+    /// The Agent asks again after a person sent the request back: revision 2, asked at `at`.
+    fn revise(&self, id: &str, target: &str, sent_back: f64, at: f64) {
+        self.registry
+            .amend_approval(
+                "G",
+                id,
+                &crate::Amendment::Rework {
+                    by: "ana".to_owned(),
+                    revision: 1,
+                    note: "change it".to_owned(),
+                    at: sent_back,
+                },
+                sent_back,
+            )
+            .unwrap();
+        self.registry
+            .amend_approval(
+                "G",
+                id,
+                &crate::Amendment::Revise(crate::Revising::new(
+                    RunId::try_new("run-1").unwrap(),
+                    "the release is ready",
+                    target,
+                    Vec::new(),
+                    at,
+                    at + 3_600.0,
+                )),
+                at,
+            )
+            .unwrap();
     }
 
     fn poll(&self) {
@@ -320,4 +364,73 @@ fn listing_approvers_is_outside_default_policy() {
         false,
     );
     assert!(default_facts.operations.sources_decisions.is_empty());
+}
+
+#[test]
+fn a_comment_decides_the_revision_that_was_asked_when_it_was_made() {
+    let world = World::new(LISTED);
+    let now = unix_now();
+    let id = world.ask_at("merge", "PR 42", now - 100.0);
+    world.revise(&id, "PR 43", now - 60.0, now - 50.0);
+    // Read revision 1 (PR 42) at -80: the Agent has asked again since, so nothing is decided.
+    world.comment_at("c-1", "alice-id", "/approve", now - 80.0);
+    world.poll();
+    let ApprovalStatus::Pending(waiting) = world.status(&id) else {
+        panic!("a comment on a revision that was changed decides nothing");
+    };
+    assert_eq!(
+        (waiting.revision, waiting.scope.target.as_str()),
+        (2, "PR 43")
+    );
+    assert!(world.audited("green_ink.approved").is_empty());
+    let refused = world.audited("green_ink.refused");
+    assert_eq!(refused.len(), 1, "{refused:?}");
+    assert!(
+        refused[0].target.contains("revision 2 waits now"),
+        "{}",
+        refused[0].target
+    );
+    // A comment before the request was asked read nothing of it.
+    world.comment_at("c-0", "alice-id", "/reject too early", now - 200.0);
+    world.poll();
+    assert!(matches!(world.status(&id), ApprovalStatus::Pending(_)));
+    assert!(world.audited("green_ink.rejected").is_empty());
+    // One made after the Agent asked again decides revision 2, and the record says so.
+    world.comment_at("c-2", "alice-id", "/approve", now - 10.0);
+    world.poll();
+    let ApprovalStatus::Decided(approval) = world.status(&id) else {
+        panic!("revision 2 was approved");
+    };
+    assert_eq!(approval.request.revision, 2);
+    assert_eq!(approval.decision, Decision::Approved);
+}
+
+#[test]
+fn a_comment_on_a_request_sent_back_to_its_agent_decides_nothing() {
+    let world = World::new(LISTED);
+    let now = unix_now();
+    let id = world.ask_at("merge", "PR 42", now - 100.0);
+    world
+        .registry
+        .amend_approval(
+            "G",
+            &id,
+            &crate::Amendment::Rework {
+                by: "ana".to_owned(),
+                revision: 1,
+                note: "change it".to_owned(),
+                at: now - 50.0,
+            },
+            now - 50.0,
+        )
+        .unwrap();
+    world.comment_at("c-1", "alice-id", "/approve", now - 10.0);
+    world.poll();
+    assert!(matches!(world.status(&id), ApprovalStatus::Pending(_)));
+    assert!(world.audited("green_ink.approved").is_empty());
+    assert!(
+        world.audited("green_ink.refused")[0]
+            .target
+            .contains("sent back")
+    );
 }

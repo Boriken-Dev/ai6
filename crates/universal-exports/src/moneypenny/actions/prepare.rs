@@ -295,6 +295,8 @@ struct Seen {
     expires_at: Option<f64>,
     /// The options the Agent offered: ID, title and target.
     options: Vec<(String, String, String)>,
+    /// The revision she read; a decision proposed on it names it.
+    revision: u32,
     digest: String,
 }
 
@@ -313,6 +315,8 @@ struct Waiting {
     expires_at: Option<f64>,
     #[serde(default)]
     options: Vec<WaitingOption>,
+    /// Left out of a request's record while it is the first.
+    revision: Option<u32>,
 }
 
 /// The step a request asks for and what it is on.
@@ -344,6 +348,7 @@ struct Front {
     target: String,
     mission: String,
     expires_at: Option<f64>,
+    revision: Option<u32>,
 }
 
 /// A front matter value: JSON when it parses as JSON, else the text itself.
@@ -373,6 +378,7 @@ impl Front {
                 "target" => front.target = word(),
                 "mission" => front.mission = word(),
                 "expires_at" => front.expires_at = read(&value),
+                "revision" => front.revision = read(&value),
                 _ => {}
             }
         }
@@ -433,6 +439,7 @@ async fn read_request(
             mission: seen.mission.unwrap_or_default(),
             expires_at: seen.expires_at,
             options,
+            revision: seen.revision.unwrap_or(1),
             digest: crate::moneypenny::digest(
                 &serde_json::to_string(&found).map_err(|error| error.to_string())?,
             ),
@@ -450,6 +457,7 @@ async fn read_request(
         mission: front.mission,
         expires_at: front.expires_at,
         options: Vec::new(),
+        revision: front.revision.unwrap_or(1),
         digest: crate::moneypenny::digest(&markdown),
     })
 }
@@ -517,10 +525,20 @@ async fn green_ink(
         summary.push_str(&format!(". The request expires at Unix time {at:.0}"));
     }
     let change = change.as_str();
+    let revision = seen.revision;
     let body = serde_json::to_string(&body).map_err(refused)?;
     summary.push_str(&format!(
-        " (request {request}, Operation {operation}; {change}: {body})"
+        " (request {request} revision {revision}, Operation {operation}; {change}: {body})"
     ));
+    // A signature names what was read: what the person confirms is this revision, and only it.
+    if !matches!(
+        decision.change,
+        GreenInkDecision::Rearm | GreenInkDecision::Revoke
+    ) {
+        let mut fields: tools::Fields = draft.call.body.as_ref().and_then(read).unwrap_or_default();
+        fields.insert("revision", revision);
+        draft.call.body = Some(OpaqueJson::capture(&fields).expect("a body is written as JSON"));
+    }
     draft.summary = summary;
     Ok(Guard::GreenInk {
         operation: operation.to_owned(),

@@ -7200,7 +7200,7 @@ has taken up (`approval_decided`, keyed by request) and of one that stood throug
 `approval_not_enacted { approval, reason }` files a Report of kind `approval-not-enacted` linked to the
 approval and its Mission. An Operation's charge is also told of each green ink request its settings give it
 (`green_ink`, keyed by request and re-ask; `ApprovalRequest::charge`), decides it with
-`decide_green_ink { request, decision, reason, option }` (audited `green_ink.charge_approved` or
+`decide_green_ink { request, revision, decision, reason, option }` (audited `green_ink.charge_approved` or
 `green_ink.charge_rejected` as `charge:operation:CODE`), settles held briefs with `held_briefs`,
 `release_held_brief` and `settle_held_brief` (duplicate, rate and landed holds only), and is told with M of a
 request parked after its re-asks (`health`, flag `green-ink-unanswered`). M's charge releases a quarantine a

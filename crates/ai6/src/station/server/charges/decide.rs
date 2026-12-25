@@ -625,6 +625,7 @@ impl DecisionDesk {
     pub(in crate::station::server) fn decide_green_ink(
         &self,
         request: &str,
+        revision: u32,
         decision: &str,
         reason: &str,
         option: Option<&str>,
@@ -648,6 +649,7 @@ impl DecisionDesk {
             request,
             &super::super::green_ink::ChargeRuling {
                 by: &by,
+                revision,
                 approve,
                 reason,
                 option,

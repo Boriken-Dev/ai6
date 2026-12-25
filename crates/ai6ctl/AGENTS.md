@@ -464,6 +464,11 @@ signed by the token's person and audited with the step, never the Agent's reason
   decision, oldest first, from `GET .../green-ink`. Header
   `REQUEST\tMISSION\tAGENT\tSTEP\tTARGET\tEXPIRES_UNIX\tREASON`; the reason is the Agent's
   untrusted text.
+- Every green ink decision (`approve`, `reject`, `rework`, `say`, `answer`) names the revision read:
+  `--revision N`, or, when it is omitted, the request is read, its revision shown on stderr and
+  sent; a revision after the first is signed only at a terminal (asked `[y/N]`) or with `--revision`.
+  A refusal prints the gateway's sentence (`409`: another revision waits, the request was sent back,
+  or it was decided, and by whom).
 - `ai6ctl green-ink approve <REQUEST_ID> --operation <ID> [--expires-in <SECONDS>] [--note
   <TEXT>]` (default one hour, at most a year), `ai6ctl green-ink reject <REQUEST_ID>
   --operation <ID> [--reason <TEXT>]` and `ai6ctl green-ink revoke <REQUEST_ID> --operation

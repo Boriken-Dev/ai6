@@ -3847,7 +3847,7 @@ title = \"Update dependencies\"
         );
 
         registry
-            .decide_approval("G", &request.id, &Ruling::reject("m", next as f64, None))
+            .decide_approval("G", &request.id, &Ruling::reject("m", 1, next as f64, None))
             .unwrap();
         assert_eq!(
             tick(next + 1, &mut warned),
@@ -5963,7 +5963,7 @@ mod reopen_tests {
         // The next tracker poll no longer includes the stored comment.
         issue.replies.lock().unwrap().clear();
         registry
-            .decide_approval("G", &decision, &Ruling::reject("m", now, None))
+            .decide_approval("G", &decision, &Ruling::reject("m", 1, now, None))
             .unwrap();
         assert_eq!(poll_replies(registry, &roster, &build, "station-a", now), 0);
         let queued = registry.list_new().unwrap();
@@ -6010,7 +6010,7 @@ mod reopen_tests {
         assert!(registry.list_new().unwrap().is_empty());
 
         registry
-            .decide_approval("G", &decision, &Ruling::reject("m", now, None))
+            .decide_approval("G", &decision, &Ruling::reject("m", 1, now, None))
             .unwrap();
         let retaken = poll(registry, &issue, &setup);
         assert_eq!(retaken.reopened, 1, "retakes once the ruling is in");

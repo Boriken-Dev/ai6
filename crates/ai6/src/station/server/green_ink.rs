@@ -2277,6 +2277,8 @@ pub(super) fn ensure_shipped_classes(state: &DaemonState) {
 pub(super) struct ChargeRuling<'a> {
     /// `charge:operation:CODE`, the name the decision is audited under.
     pub(super) by: &'a str,
+    /// The revision of the request the charge read.
+    pub(super) revision: u32,
     /// Whether it approves; a refusal gives the Agent the reason.
     pub(super) approve: bool,
     /// Why, from what the charge read.
@@ -2323,6 +2325,8 @@ pub(super) fn decide_by_charge(
                 .to_owned(),
         );
     }
+    crate::directorates::registry::approvals::check_read(&request, ruling.revision)
+        .map_err(|error| error.to_string())?;
     let operation_record = state
         .roster
         .operation(operation)
@@ -2341,6 +2345,7 @@ pub(super) fn decide_by_charge(
         }
         let mut signed = Ruling::approve(
             ruling.by,
+            ruling.revision,
             now,
             now + operation_record.green_ink.approval_ttl().as_secs_f64(),
         )
@@ -2348,7 +2353,12 @@ pub(super) fn decide_by_charge(
         signed.option = option;
         signed
     } else {
-        Ruling::reject(ruling.by, now, Some(ruling.reason.to_owned()))
+        Ruling::reject(
+            ruling.by,
+            ruling.revision,
+            now,
+            Some(ruling.reason.to_owned()),
+        )
     };
     let approval = state
         .intake
@@ -2716,15 +2726,15 @@ mod tests {
         };
         let at = now(&state);
         assert_eq!(
-            decide(Ruling::approve("operator-m", at, at + 600.0).option(USE_ONCE)),
+            decide(Ruling::approve("operator-m", 1, at, at + 600.0).option(USE_ONCE)),
             Some(UseDecision::Once)
         );
         assert_eq!(
-            decide(Ruling::approve("operator-m", at, at + 600.0).option(USE_SESSION)),
+            decide(Ruling::approve("operator-m", 1, at, at + 600.0).option(USE_SESSION)),
             Some(UseDecision::Session)
         );
         assert_eq!(
-            decide(Ruling::reject("operator-m", at, None)),
+            decide(Ruling::reject("operator-m", 1, at, None)),
             Some(UseDecision::Refused)
         );
     }
@@ -2811,7 +2821,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-m", now(&state), now(&state) + 600.0),
+                &Ruling::approve("operator-m", 1, now(&state), now(&state) + 600.0),
             )
             .unwrap();
         deliver_decisions(&state).await;
@@ -2908,6 +2918,7 @@ mod tests {
                 &request_id,
                 &Amendment::Rework {
                     by: "operator-m".into(),
+                    revision: 1,
                     note: "push the release branch, not main".into(),
                     at: now(&state),
                 },
@@ -2992,7 +3003,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-m", now(&state), now(&state) + 600.0),
+                &Ruling::approve("operator-m", 1, now(&state), now(&state) + 600.0),
             )
             .unwrap();
         let first_step = ActionScope::try_new("push", "origin:refs/heads/main").unwrap();
@@ -3057,6 +3068,7 @@ mod tests {
                 &request_id,
                 &Amendment::Say {
                     by: "operator-m".into(),
+                    revision: 1,
                     text: "why now and not after the freeze?".into(),
                     at: now(&state),
                 },
@@ -3142,6 +3154,7 @@ mod tests {
                 &request_id,
                 &Ruling::reject(
                     "operator-q",
+                    1,
                     now(&state),
                     Some("not before the audit".into()),
                 ),
@@ -3182,6 +3195,7 @@ mod tests {
                 &request_id,
                 &Amendment::Rework {
                     by: "operator-q".into(),
+                    revision: 1,
                     note: "push the release branch instead".into(),
                     at: now(&state),
                 },
@@ -3253,7 +3267,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-m", now(&state), now(&state) + 600.0).option("b"),
+                &Ruling::approve("operator-m", 1, now(&state), now(&state) + 600.0).option("b"),
             )
             .unwrap();
         deliver_decisions(&state).await;
@@ -3282,7 +3296,7 @@ mod tests {
             .decide_approval(
                 "G",
                 check_a[0]["request_id"].as_str().unwrap(),
-                &Ruling::reject("operator-m", now(&state), None),
+                &Ruling::reject("operator-m", 1, now(&state), None),
             )
             .unwrap();
 
@@ -3415,7 +3429,8 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-q", now(&state), now(&state) + 600.0).answers(answers),
+                &Ruling::approve("operator-q", 1, now(&state), now(&state) + 600.0)
+                    .answers(answers),
             )
             .unwrap();
         deliver_decisions(&state).await;
@@ -3714,7 +3729,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-m", now(&state), now(&state) + 600.0),
+                &Ruling::approve("operator-m", 1, now(&state), now(&state) + 600.0),
             )
             .unwrap();
         assert_eq!(
@@ -3882,7 +3897,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-m", now(&state), now(&state) + 600.0),
+                &Ruling::approve("operator-m", 1, now(&state), now(&state) + 600.0),
             )
             .unwrap();
         let (_, chosen) = external_turn(&environment, cwd, "git push origin main").await;
@@ -3998,7 +4013,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request.id,
-                &Ruling::approve("operator-m", at + 1.0, at + 60.0),
+                &Ruling::approve("operator-m", 1, at + 1.0, at + 60.0),
             )
             .unwrap();
         deliver_decisions(&state).await;
@@ -4605,7 +4620,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &id,
-                &Ruling::approve("m", now(&state), now(&state) + 60.0),
+                &Ruling::approve("m", 1, now(&state), now(&state) + 60.0),
             )
             .unwrap();
         let next = desk
@@ -4674,7 +4689,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &id,
-                &Ruling::reject("operator-m", now(&state), Some("no such tag".to_owned())),
+                &Ruling::reject("operator-m", 1, now(&state), Some("no such tag".to_owned())),
             )
             .unwrap();
         let mut refile = asked(mission_id, "007", "release", "refs/tags/v1.2.0");
@@ -4948,7 +4963,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &filed.request_id.unwrap(),
-                &Ruling::reject("m", at, None),
+                &Ruling::reject("m", 1, at, None),
             )
             .unwrap();
 
@@ -4983,7 +4998,11 @@ mod tests {
         let one = desk.request(first).unwrap().request_id.unwrap();
         state
             .intake
-            .decide_approval("G", &one, &Ruling::approve("operator-m", at, at + 3600.0))
+            .decide_approval(
+                "G",
+                &one,
+                &Ruling::approve("operator-m", 1, at, at + 3600.0),
+            )
             .unwrap();
         let mut second = asked(&mission_id, "007", "merge", "PR 12");
         second.run = "provider-id-window-1".to_owned();
@@ -4994,7 +5013,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &two,
-                &Ruling::approve("operator-m", at - 100.0, at - 10.0),
+                &Ruling::approve("operator-m", 1, at - 100.0, at - 10.0),
             )
             .unwrap();
 
@@ -5073,7 +5092,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request,
-                &Ruling::approve("operator-m", at - 100.0, at - 10.0),
+                &Ruling::approve("operator-m", 1, at - 100.0, at - 10.0),
             )
             .unwrap();
         {
@@ -5146,7 +5165,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request,
-                &Ruling::approve("operator-m", at - 100.0, at - 10.0),
+                &Ruling::approve("operator-m", 1, at - 100.0, at - 10.0),
             )
             .unwrap();
 

@@ -196,7 +196,7 @@ fn green_ink_kept_as_text_moves_with_every_field_and_back() {
         let later = request("later", "m-1", ("merge", "PR 7"), serde_json::json!({}));
         registry.request_approval(&later).unwrap();
         let approved = registry
-            .decide_approval("G", "later", &Ruling::approve("ada", NOW, NOW + 60.0))
+            .decide_approval("G", "later", &Ruling::approve("ada", 1, NOW, NOW + 60.0))
             .unwrap();
         let revoked = registry
             .revoke_approval("G", "later", &Revocation::new("bob", NOW + 1.0, None))
@@ -733,7 +733,7 @@ fn a_gate_s_question_is_one_statement_and_waits_for_no_other_write() {
         let asked = request("asked", "m-1", PUSH, serde_json::json!({}));
         registry.request_approval(&asked).unwrap();
         registry
-            .decide_approval("G", "asked", &Ruling::approve("ada", NOW, NOW + 60.0))
+            .decide_approval("G", "asked", &Ruling::approve("ada", 1, NOW, NOW + 60.0))
             .unwrap();
         let scope = ActionScope::try_new(PUSH.0, PUSH.1).unwrap();
         let sent = statements_of(&registry, || {
@@ -845,7 +845,7 @@ fn a_row_that_does_not_read_is_named_and_refuses_the_gate() {
             let asked = request(id, "m-1", PUSH, serde_json::json!({}));
             registry.request_approval(&asked).unwrap();
             registry
-                .decide_approval("G", id, &Ruling::approve("ada", NOW, NOW + 60.0))
+                .decide_approval("G", id, &Ruling::approve("ada", 1, NOW, NOW + 60.0))
                 .unwrap();
         }
         // A word no build writes, as a hand would.

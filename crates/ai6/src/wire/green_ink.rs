@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::ApprovalAnswers;
+use crate::{ApprovalAnswers, Awaiting, Decision, StaleRevision};
 
 /// The response header of a green ink list that could not decode every stored record: `N
 /// records unreadable: ids`, never a record's text.
@@ -12,6 +12,10 @@ pub const UNREADABLE_HEADER: &str = "x-ai6-unreadable";
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ApproveRequest {
+    /// The revision of the request the person read; the gateway refuses a body with none, so a
+    /// client that predates it is told to update. Always sent by a current client.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
     /// Seconds the approval lasts; one hour when omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_in_secs: Option<u64>,
@@ -30,9 +34,69 @@ pub struct ApproveRequest {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RejectRequest {
+    /// The revision of the request the person read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
     /// Why, for the Agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+}
+
+/// The sentence a gateway answers a decision that names no revision with, from a client that
+/// predates the revision a signature names.
+pub const REVISION_MISSING: &str = "this client does not say which revision of the request it read, \
+so nothing was signed; update Outer Office or ai6ctl and try again";
+
+/// The body of a `409` on a decision: the revision that waits now, who asked it and when, and, for
+/// a request already decided, who decided and how. Nothing was signed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RevisionConflict {
+    /// What happened, in a sentence.
+    pub error: String,
+    /// The revision the person read.
+    pub signed: u32,
+    /// The revision that waits now, or was decided.
+    pub waiting: u32,
+    /// Who the request waits for.
+    pub awaiting: Awaiting,
+    /// The Agent that asked `waiting`.
+    pub revised_by: String,
+    /// When it asked, as Unix seconds.
+    pub revised_at: f64,
+    /// Who decided it and how, when it is no longer pending.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decided: Option<DecidedBy>,
+}
+
+/// Who decided a request, how and when.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecidedBy {
+    /// The person, `class:ID` or the expiry.
+    pub by: String,
+    /// What they decided.
+    pub decision: Decision,
+    /// When, as Unix seconds.
+    pub at: f64,
+}
+
+impl From<&StaleRevision> for RevisionConflict {
+    fn from(stale: &StaleRevision) -> Self {
+        Self {
+            error: stale.to_string(),
+            signed: stale.signed,
+            waiting: stale.waiting,
+            awaiting: stale.awaiting,
+            revised_by: stale.revised_by.clone(),
+            revised_at: stale.revised_at,
+            decided: stale.decided.as_ref().map(|decided| DecidedBy {
+                by: decided.by.clone(),
+                decision: decided.decision,
+                at: decided.at,
+            }),
+        }
+    }
 }
 
 /// The body of `POST .../green-ink/{id}/revoke`.

@@ -14,12 +14,13 @@ use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
 use ai6::wire::green_ink::{
-    ApproveRequest, ClassRequest, RearmRequest, RejectRequest, RevokeRequest, UNREADABLE_HEADER,
+    ApproveRequest, ClassRequest, REVISION_MISSING, RearmRequest, RejectRequest, RevisionConflict,
+    RevokeRequest, UNREADABLE_HEADER,
 };
 use ai6::{
     Amendment, Approval, ApprovalAnswers, ApprovalRequest, ApprovalStatus, AuditRecord,
     CLEARANCE_KIND, ClassAuthorization, DEFAULT_APPROVAL_TTL, Decision, Reading, Rearming,
-    Revocation, Ruling, ThreadKind, TimelineEvent,
+    Revocation, Ruling, StaleRevision, ThreadKind, TimelineEvent,
 };
 use ai6_diptel::OperationId;
 use axum::Json;
@@ -36,6 +37,8 @@ use crate::{
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AnswerRequest {
+    /// The revision of the request the person read.
+    revision: Option<u32>,
     /// Typed answers matching the request's form schema.
     answers: ApprovalAnswers,
     /// Seconds an approved step lasts when answering a green ink request with a form.
@@ -60,6 +63,57 @@ fn registry_error(error: std::io::Error) -> ApiError {
         std::io::ErrorKind::AlreadyExists => ApiError::from(GatewayError::Conflict),
         std::io::ErrorKind::InvalidInput => ApiError::invalid(error.to_string()),
         _ => ApiError::internal(),
+    }
+}
+
+/// Why a decision was refused: as any request is, or because the revision it names is not the one
+/// that waits (`409` with a [`RevisionConflict`] body).
+pub(crate) enum Refusal {
+    Api(ApiError),
+    Stale(Box<RevisionConflict>),
+}
+
+impl From<ApiError> for Refusal {
+    fn from(error: ApiError) -> Self {
+        Self::Api(error)
+    }
+}
+
+impl From<StaleRevision> for Refusal {
+    fn from(stale: StaleRevision) -> Self {
+        Self::Stale(Box::new(RevisionConflict::from(&stale)))
+    }
+}
+
+impl axum::response::IntoResponse for Refusal {
+    fn into_response(self) -> axum::response::Response {
+        match self {
+            Self::Api(error) => error.into_response(),
+            Self::Stale(conflict) => (StatusCode::CONFLICT, Json(*conflict)).into_response(),
+        }
+    }
+}
+
+/// `error` as the Registry gave it for a decision on a revision.
+fn decision_error(error: std::io::Error) -> Refusal {
+    match StaleRevision::of(&error) {
+        Some(stale) => Refusal::from(stale.clone()),
+        None => registry_error(error).into(),
+    }
+}
+
+/// The revision a decision names, or the sentence that tells an old client to update.
+fn revision_named(revision: Option<u32>) -> Result<u32, ApiError> {
+    revision.ok_or_else(|| ApiError::invalid(REVISION_MISSING.to_owned()))
+}
+
+/// What a request that is no longer pending says to a person who read `revision` of it.
+fn decided_conflict(status: Option<ApprovalStatus>, revision: u32) -> Refusal {
+    match status {
+        Some(ApprovalStatus::Decided(approval)) => {
+            StaleRevision::of_decided(&approval, revision).into()
+        }
+        Some(ApprovalStatus::Pending(_)) | None => ApiError::not_found().into(),
     }
 }
 
@@ -244,6 +298,7 @@ pub(crate) async fn document(
         .with("mission", request.mission.to_string())
         .with("run", request.run.to_string())
         .with("agent", request.agent.clone())
+        .with("revision", u64::from(request.revision))
         .with("step", request.scope.kind.clone())
         .with("target", request.scope.target.clone())
         .with("requested_at", request.requested_at)
@@ -460,8 +515,9 @@ pub(crate) async fn approve(
     headers: HeaderMap,
     Path((operation_id, request_id)): Path<(String, String)>,
     Json(request): Json<ApproveRequest>,
-) -> Result<Json<Approval>, ApiError> {
+) -> Result<Json<Approval>, Refusal> {
     valid_id(&request_id)?;
+    let revision = revision_named(request.revision)?;
     let given = request
         .expires_in_secs
         .map(|seconds| grant(seconds, gateway.config.unex().text.green_ink_max_grant))
@@ -487,9 +543,7 @@ pub(crate) async fn approve(
     if let Some(ref status) = status {
         let req = status.request();
         if req.question {
-            return Err(ApiError::invalid(
-                "use /answer to answer a question".to_owned(),
-            ));
+            return Err(ApiError::invalid("use /answer to answer a question".to_owned()).into());
         }
         if matches!(req.scope.kind.as_str(), CLEARANCE_KIND | ai6::HOLD_KIND) {
             authorize_operation_action(&gateway, person.clone(), &operation, "agent.configure")
@@ -503,7 +557,7 @@ pub(crate) async fn approve(
                 .map_err(|error| ApiError::invalid(error.to_string()))?;
         }
     }
-    let mut ruling = Ruling::approve(person.id.clone(), now, now + lasts);
+    let mut ruling = Ruling::approve(person.id.clone(), revision, now, now + lasts);
     if let Some(note) = note {
         ruling = ruling.note(note);
     }
@@ -533,8 +587,9 @@ pub(crate) async fn answer(
     headers: HeaderMap,
     Path((operation_id, request_id)): Path<(String, String)>,
     Json(request): Json<AnswerRequest>,
-) -> Result<Json<Approval>, ApiError> {
+) -> Result<Json<Approval>, Refusal> {
     valid_id(&request_id)?;
+    let revision = revision_named(request.revision)?;
     let given = request
         .expires_in_secs
         .map(|seconds| grant(seconds, gateway.config.unex().text.green_ink_max_grant))
@@ -557,9 +612,11 @@ pub(crate) async fn answer(
         .map_err(registry_error)?;
     let current = match status {
         Some(ApprovalStatus::Pending(req)) => req,
-        Some(_) => return Err(ApiError::from(GatewayError::Conflict)),
-        None => return Err(ApiError::not_found()),
+        Some(decided) => return Err(decided_conflict(Some(decided), revision)),
+        None => return Err(ApiError::not_found().into()),
     };
+    // Before the answers are checked against a form the person did not read.
+    StaleRevision::unless_read(&current, revision)?;
     if !current.question {
         authorize_operation_action(&gateway, person.clone(), &operation, "approval.decide").await?;
         if matches!(current.scope.kind.as_str(), CLEARANCE_KIND | ai6::HOLD_KIND) {
@@ -574,7 +631,8 @@ pub(crate) async fn answer(
     ai6::validate_form_answers(schema, &request.answers)
         .map_err(|error| ApiError::invalid(error.to_string()))?;
 
-    let mut ruling = Ruling::approve(person.id.clone(), now, now + lasts).answers(request.answers);
+    let mut ruling =
+        Ruling::approve(person.id.clone(), revision, now, now + lasts).answers(request.answers);
     if !current.question {
         if let Some(note) = note {
             ruling = ruling.note(note);
@@ -584,9 +642,7 @@ pub(crate) async fn answer(
             ruling = ruling.option(option);
         }
     } else if note.is_some() || request.option.is_some() {
-        return Err(ApiError::invalid(
-            "a question takes only answers".to_owned(),
-        ));
+        return Err(ApiError::invalid("a question takes only answers".to_owned()).into());
     }
     let action = if current.question {
         "green_ink.answered"
@@ -607,7 +663,7 @@ pub(crate) async fn answer(
     let approval = tokio::task::spawn_blocking(move || store.decide_approval(&key, &id, &ruling))
         .await
         .map_err(|_| ApiError::internal())?
-        .map_err(registry_error)?;
+        .map_err(decision_error)?;
     let event = if current.question {
         "answered"
     } else {
@@ -633,8 +689,9 @@ pub(crate) async fn reject(
     headers: HeaderMap,
     Path((operation_id, request_id)): Path<(String, String)>,
     Json(request): Json<RejectRequest>,
-) -> Result<Json<Approval>, ApiError> {
+) -> Result<Json<Approval>, Refusal> {
     valid_id(&request_id)?;
+    let revision = revision_named(request.revision)?;
     let reason = note(
         request.reason,
         gateway.config.unex().text.green_ink_note_bytes,
@@ -642,7 +699,7 @@ pub(crate) async fn reject(
     let (person, operation, registry) =
         authorized(&gateway, &headers, operation_id, "approval.decide").await?;
     let now = unix_timestamp()?;
-    let ruling = Ruling::reject(person.id.clone(), now, reason);
+    let ruling = Ruling::reject(person.id.clone(), revision, now, reason);
     decide(
         registry,
         person,
@@ -662,12 +719,13 @@ pub(crate) async fn rework(
     headers: HeaderMap,
     Path((operation_id, request_id)): Path<(String, String)>,
     Json(request): Json<ai6::wire::notes::Note>,
-) -> Result<Json<ApprovalRequest>, ApiError> {
+) -> Result<Json<ApprovalRequest>, Refusal> {
     speak(
         gateway,
         headers,
         operation_id,
         request_id,
+        revision_named(request.revision)?,
         request.note,
         ThreadKind::Rework,
     )
@@ -682,12 +740,13 @@ pub(crate) async fn say(
     headers: HeaderMap,
     Path((operation_id, request_id)): Path<(String, String)>,
     Json(request): Json<ai6::wire::notes::Say>,
-) -> Result<Json<ApprovalRequest>, ApiError> {
+) -> Result<Json<ApprovalRequest>, Refusal> {
     speak(
         gateway,
         headers,
         operation_id,
         request_id,
+        revision_named(request.revision)?,
         request.text,
         ThreadKind::Say,
     )
@@ -699,9 +758,10 @@ async fn speak(
     headers: HeaderMap,
     operation_id: String,
     request_id: String,
+    revision: u32,
     text: String,
     kind: ThreadKind,
-) -> Result<Json<ApprovalRequest>, ApiError> {
+) -> Result<Json<ApprovalRequest>, Refusal> {
     valid_id(&request_id)?;
     let text = note(Some(text), gateway.config.unex().text.green_ink_note_bytes)?
         .ok_or_else(ApiError::bad_request)?;
@@ -715,9 +775,10 @@ async fn speak(
         .map_err(registry_error)?;
     let current = match status {
         Some(ApprovalStatus::Pending(request)) => request,
-        Some(_) => return Err(ApiError::from(GatewayError::Conflict)),
-        None => return Err(ApiError::not_found()),
+        Some(decided) => return Err(decided_conflict(Some(decided), revision)),
+        None => return Err(ApiError::not_found().into()),
     };
+    StaleRevision::unless_current(&current, revision)?;
     let (action, event) = match kind {
         ThreadKind::Rework => ("green_ink.reworked", "reworked"),
         _ => ("green_ink.said", "said"),
@@ -735,11 +796,13 @@ async fn speak(
     let amendment = match kind {
         ThreadKind::Rework => Amendment::Rework {
             by: person.id.clone(),
+            revision,
             note: text,
             at: now,
         },
         _ => Amendment::Say {
             by: person.id.clone(),
+            revision,
             text,
             at: now,
         },
@@ -750,7 +813,7 @@ async fn speak(
     })
     .await
     .map_err(|_| ApiError::internal())?
-    .map_err(registry_error)?;
+    .map_err(decision_error)?;
     let timeline = TimelineEvent::new("green_ink", event, operation.to_string(), now)
         .mission(amended.mission.to_string())
         .run(amended.run.to_string())
@@ -770,7 +833,7 @@ async fn decide(
     request_id: String,
     ruling: Ruling,
     action: &'static str,
-) -> Result<Json<Approval>, ApiError> {
+) -> Result<Json<Approval>, Refusal> {
     let at = ruling.at;
     let store = registry.clone();
     let operation_key = operation.to_string();
@@ -779,7 +842,7 @@ async fn decide(
         tokio::task::spawn_blocking(move || store.decide_approval(&operation_key, &id, &ruling))
             .await
             .map_err(|_| ApiError::internal())?
-            .map_err(registry_error)?;
+            .map_err(decision_error)?;
     let target = step_target(&approval.request);
     audit(registry, person.id, action, &operation, target, at).await?;
     Ok(Json(approval))
@@ -1125,10 +1188,19 @@ mod tests {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> reqwest::Response {
+        let signs = method == reqwest::Method::POST
+            && matches!(
+                path.rsplit('/').next(),
+                Some("approve" | "reject" | "rework" | "say" | "answer")
+            );
         let mut request = reqwest::Client::new()
             .request(method, format!("{}/v1/user/operations/{path}", served.base))
             .bearer_auth(token);
-        if let Some(body) = body {
+        if let Some(mut body) = body {
+            // What a person reads first is revision 1; a test that reads another names it.
+            if let (true, Some(members)) = (signs, body.as_object_mut()) {
+                members.entry("revision").or_insert(1.into());
+            }
             request = request.json(&body);
         }
         request.send().await.unwrap()
@@ -1208,7 +1280,7 @@ mod tests {
                 ))
                 .bearer_auth(token)
                 .header("content-type", "application/json")
-                .body(r#"{"answers":{"z":3,"a":"beta"},"expires_in_secs":60}"#)
+                .body(r#"{"answers":{"z":3,"a":"beta"},"expires_in_secs":60,"revision":1}"#)
                 .send()
                 .await
                 .unwrap();
@@ -2134,6 +2206,203 @@ mod tests {
                     && record.target == format!("{id} push origin:refs/heads/ai6/*")),
                 "{action}"
             );
+        }
+    }
+
+    use ai6::wire::green_ink::RevisionConflict;
+
+    /// Sends request `request` back (as revision `read`) and has its Agent ask again as `target`.
+    fn revised(served: &Served, request: &ai6::ApprovalRequest, read: u32, target: &str) {
+        let now = request.requested_at + 1.0;
+        served
+            .registry
+            .amend_approval(
+                "G",
+                &request.id,
+                &ai6::Amendment::Rework {
+                    by: "operator-007".into(),
+                    revision: read,
+                    note: "change it".into(),
+                    at: now,
+                },
+                now,
+            )
+            .unwrap();
+        served
+            .registry
+            .amend_approval(
+                "G",
+                &request.id,
+                &ai6::Amendment::Revise(ai6::Revising::new(
+                    RunId::try_new("run-g").unwrap(),
+                    "the release is green, again",
+                    target,
+                    Vec::new(),
+                    now + 1.0,
+                    now + 3600.0,
+                )),
+                now + 1.0,
+            )
+            .unwrap();
+    }
+
+    async fn refused(response: reqwest::Response) -> RevisionConflict {
+        assert_eq!(response.status(), 409);
+        response.json().await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_decision_that_names_no_revision_is_refused_with_a_sentence_that_says_to_update() {
+        let served = served_with(ROLES).await;
+        let request = asked(&served, "no-revision", 3600);
+        for (verb, body) in [
+            ("approve", r#"{}"#),
+            ("reject", r#"{"reason":"no"}"#),
+            ("rework", r#"{"note":"change it"}"#),
+            ("say", r#"{"text":"why"}"#),
+            ("answer", r#"{"answers":{}}"#),
+        ] {
+            let response = reqwest::Client::new()
+                .post(format!(
+                    "{}/v1/user/operations/G/green-ink/{}/{verb}",
+                    served.base, request.id
+                ))
+                .bearer_auth(&served.operator)
+                .header("content-type", "application/json")
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 400, "{verb}");
+            let said = response.text().await.unwrap();
+            assert!(
+                said.contains("update Outer Office or ai6ctl"),
+                "{verb}: {said}"
+            );
+            assert!(said.contains("nothing was signed"), "{verb}: {said}");
+        }
+        assert!(matches!(
+            served.registry.approval("G", &request.id, 0.0).unwrap(),
+            Some(ApprovalStatus::Pending(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_decision_on_a_revision_that_was_asked_again_is_a_409_naming_the_one_that_waits() {
+        let served = served_with(ROLES).await;
+        let request = asked(&served, "moved-on", 3600);
+        revised(&served, &request, 1, "origin:refs/heads/release");
+        // A person read revision 1 while somebody else sent it back and the Agent asked again.
+        for (verb, body) in [
+            ("approve", serde_json::json!({ "note": "ship it" })),
+            ("reject", serde_json::json!({ "reason": "no" })),
+            ("rework", serde_json::json!({ "note": "change it" })),
+            ("say", serde_json::json!({ "text": "why" })),
+        ] {
+            let conflict = refused(
+                call(
+                    &served,
+                    &served.operator,
+                    reqwest::Method::POST,
+                    &format!("G/green-ink/{}/{verb}", request.id),
+                    Some(body),
+                )
+                .await,
+            )
+            .await;
+            assert_eq!((conflict.signed, conflict.waiting), (1, 2), "{verb}");
+            assert_eq!(conflict.awaiting, ai6::Awaiting::Person, "{verb}");
+            assert_eq!(conflict.revised_by, "007", "{verb}");
+            assert!(conflict.revised_at > request.requested_at, "{verb}");
+            assert!(conflict.decided.is_none(), "{verb}");
+            assert!(
+                conflict.error.contains("revision 2 waits now"),
+                "{conflict:?}"
+            );
+        }
+        let audit = served.registry.audit_records().unwrap();
+        assert!(
+            !audit
+                .iter()
+                .any(|record| record.action.starts_with("green_ink.")),
+            "a refused decision is not audited as made: {audit:?}"
+        );
+        // Revision 2 is what the person signs, and the record keeps it.
+        let signed = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/approve", request.id),
+            Some(serde_json::json!({ "revision": 2 })),
+        )
+        .await;
+        assert_eq!(signed.status(), 200);
+        let signed: serde_json::Value = signed.json().await.unwrap();
+        assert_eq!(signed["request"]["revision"], 2);
+        assert_eq!(
+            signed["request"]["scope"]["target"],
+            "origin:refs/heads/release"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_request_sent_back_and_not_asked_again_is_not_signed_and_one_decided_says_by_whom() {
+        let served = served_with(ROLES).await;
+        let request = asked(&served, "sent-back", 3600);
+        let sent = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/rework", request.id),
+            Some(serde_json::json!({ "note": "change it", "revision": 1 })),
+        )
+        .await;
+        assert_eq!(sent.status(), 200);
+        let waiting = refused(
+            call(
+                &served,
+                &served.operator,
+                reqwest::Method::POST,
+                &format!("G/green-ink/{}/approve", request.id),
+                Some(serde_json::json!({ "revision": 1 })),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(
+            (waiting.waiting, waiting.awaiting),
+            (1, ai6::Awaiting::Agent)
+        );
+
+        let other = asked(&served, "decided-first", 3600);
+        let first = call(
+            &served,
+            &served.operator,
+            reqwest::Method::POST,
+            &format!("G/green-ink/{}/approve", other.id),
+            Some(serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(first.status(), 200);
+        for (verb, body) in [
+            ("reject", serde_json::json!({ "reason": "late" })),
+            ("rework", serde_json::json!({ "note": "late" })),
+            ("answer", serde_json::json!({ "answers": {} })),
+        ] {
+            let conflict = refused(
+                call(
+                    &served,
+                    &served.operator,
+                    reqwest::Method::POST,
+                    &format!("G/green-ink/{}/{verb}", other.id),
+                    Some(body),
+                )
+                .await,
+            )
+            .await;
+            let decided = conflict.decided.expect("who decided it");
+            assert_eq!(decided.by, "operator-007", "{verb}");
+            assert_eq!(decided.decision, ai6::Decision::Approved, "{verb}");
         }
     }
 }

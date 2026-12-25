@@ -2467,7 +2467,7 @@ mod tests {
                 assert!(!approval.request().reason.contains(&draft));
                 state
                     .intake
-                    .decide_approval("G", id, &Ruling::approve("m", now, now + 600.0))
+                    .decide_approval("G", id, &Ruling::approve("m", 1, now, now + 600.0))
                     .unwrap();
                 release_held(state.intake.as_ref(), now);
             }
@@ -2905,7 +2905,7 @@ mod tests {
         let request = state.intake.pending_approvals("G", at).unwrap().remove(0);
         state
             .intake
-            .decide_approval("G", &request.id, &Ruling::reject("m", at, None))
+            .decide_approval("G", &request.id, &Ruling::reject("m", 1, at, None))
             .unwrap();
         let assign = UpdateRequest {
             assignees: vec!["sam".to_owned()],
@@ -2961,7 +2961,7 @@ mod tests {
 
         state
             .intake
-            .decide_approval("G", &decision.id, &Ruling::approve("m", at, at + 60.0))
+            .decide_approval("G", &decision.id, &Ruling::approve("m", 1, at, at + 60.0))
             .unwrap();
         crate::station::issues::release_held(state.intake.as_ref(), at);
         let pending = state.intake.due_outbox(at, 10).unwrap();
@@ -3006,7 +3006,7 @@ mod tests {
             .decide_approval(
                 "G",
                 ids[0].as_str().unwrap(),
-                &Ruling::approve("m", now, now + 600.0),
+                &Ruling::approve("m", 1, now, now + 600.0),
             )
             .unwrap();
         crate::station::issues::release_held(state.intake.as_ref(), now);
@@ -3030,7 +3030,7 @@ mod tests {
             .decide_approval(
                 "G",
                 waiting.payload.json()["approvals"][0].as_str().unwrap(),
-                &Ruling::reject("m", now, Some("not now".to_owned())),
+                &Ruling::reject("m", 1, now, Some("not now".to_owned())),
             )
             .unwrap();
         crate::station::issues::release_held(state.intake.as_ref(), now);

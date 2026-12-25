@@ -1473,7 +1473,7 @@ fn tell_people(state: &DaemonState, operation: &str, passed: &[ChargeApproval]) 
 }
 
 /// The green ink requests of the Operation's Missions that its charge decides, each told once per
-/// asking (a request asked again is told afresh). Blocks on the Registry.
+/// asking and each revision (a request asked again or revised is told afresh). Blocks on the Registry.
 fn green_ink_requests(state: &DaemonState, live: &Live, operation: &str) -> Vec<ChargeEvent> {
     let now = state.clock.now() as f64;
     let pending = match state.intake.pending_approvals(operation, now) {
@@ -1488,7 +1488,9 @@ fn green_ink_requests(state: &DaemonState, live: &Live, operation: &str) -> Vec<
     };
     pending
         .into_iter()
-        .filter(|request| request.charge && !request.question)
+        .filter(|request| {
+            request.charge && !request.question && request.awaiting == crate::Awaiting::Person
+        })
         .map(|request| {
             // The reason is the Agent's own words, and the target names what it acts on.
             ChargeEvent::new(
@@ -1510,12 +1512,16 @@ fn green_ink_requests(state: &DaemonState, live: &Live, operation: &str) -> Vec<
                         })
                         .collect(),
                     recommended: request.recommended.clone(),
+                    revision: request.revision,
                     asked_at: request.requested_at,
                     expires_at: request.expires_at,
                     tool: "decide_green_ink",
                 }),
             )
-            .keyed(format!("green-ink:{}:{}", request.id, request.re_asks))
+            .keyed(format!(
+                "green-ink:{}:{}:{}",
+                request.id, request.re_asks, request.revision
+            ))
         })
         .collect()
 }

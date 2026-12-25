@@ -33,6 +33,8 @@ use crate::directorates::m::identity::{MissionId, RunId};
 
 pub(crate) mod earlier;
 use earlier::Earlier;
+#[cfg(test)]
+mod revision_tests;
 
 /// The signer of a request that expired without a decision.
 pub const EXPIRY_SIGNER: &str = "expiry";
@@ -381,6 +383,8 @@ pub enum Amendment {
     Rework {
         /// The authenticated person.
         by: String,
+        /// The revision they read and send back.
+        revision: u32,
         /// What to change.
         note: String,
         /// When, as Unix seconds.
@@ -390,6 +394,8 @@ pub enum Amendment {
     Say {
         /// The authenticated person.
         by: String,
+        /// The revision they read and speak about.
+        revision: u32,
         /// What they say.
         text: String,
         /// When, as Unix seconds.
@@ -864,6 +870,136 @@ pub enum Decision {
     Expired,
 }
 
+/// Who decided a request and how, as a refused ruling names it.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecidedAs {
+    /// The authenticated person, `class:ID`, or [`EXPIRY_SIGNER`].
+    pub by: String,
+    /// What they decided.
+    pub decision: Decision,
+    /// When, as Unix seconds.
+    pub at: f64,
+}
+
+/// Why a ruling was refused for the revision it names: carried inside the `AlreadyExists` error
+/// of [`ApprovalStore::decide_approval`] and [`ApprovalStore::amend_approval`], to be found with
+/// [`StaleRevision::of`].
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub struct StaleRevision {
+    /// The revision the person read.
+    pub signed: u32,
+    /// The revision that waits now (or was decided).
+    pub waiting: u32,
+    /// Who the request waits for.
+    pub awaiting: Awaiting,
+    /// The Agent that asked `waiting`.
+    pub revised_by: String,
+    /// When `waiting` was asked, as Unix seconds.
+    pub revised_at: f64,
+    /// Who decided it and how, when it is no longer pending.
+    pub decided: Option<DecidedAs>,
+}
+
+impl StaleRevision {
+    /// The refusal inside `error`, if it is one.
+    pub fn of(error: &io::Error) -> Option<&Self> {
+        error.get_ref()?.downcast_ref::<Self>()
+    }
+
+    fn of_request(request: &ApprovalRequest, signed: u32, decided: Option<DecidedAs>) -> Self {
+        Self {
+            signed,
+            waiting: request.revision,
+            awaiting: request.awaiting,
+            revised_by: request.agent.clone(),
+            revised_at: request.requested_at,
+            decided,
+        }
+    }
+
+    fn refused(self) -> io::Error {
+        io::Error::new(io::ErrorKind::AlreadyExists, self)
+    }
+
+    /// `Ok` when `signed` is the revision `request` waits at for a person: it is the one that
+    /// waits, and it does not wait for its Agent.
+    ///
+    /// # Errors
+    ///
+    /// The refusal [`ApprovalStore::decide_approval`] gives.
+    pub fn unless_read(request: &ApprovalRequest, signed: u32) -> Result<(), Self> {
+        if request.revision != signed || request.awaiting == Awaiting::Agent {
+            return Err(Self::of_request(request, signed, None));
+        }
+        Ok(())
+    }
+
+    /// `Ok` when `signed` is the revision `request` is at, whoever it waits for: what a person
+    /// may talk about, or send back, even when it waits for its Agent.
+    ///
+    /// # Errors
+    ///
+    /// The refusal [`ApprovalStore::amend_approval`] gives.
+    pub fn unless_current(request: &ApprovalRequest, signed: u32) -> Result<(), Self> {
+        if request.revision != signed {
+            return Err(Self::of_request(request, signed, None));
+        }
+        Ok(())
+    }
+
+    /// The refusal of a ruling on `signed` of a request already decided as `approval` says.
+    pub fn of_decided(approval: &Approval, signed: u32) -> Self {
+        let decided = DecidedAs {
+            by: approval.signer.clone(),
+            decision: approval.decision,
+            at: approval.at,
+        };
+        Self::of_request(&approval.request, signed, Some(decided))
+    }
+}
+
+impl std::fmt::Display for StaleRevision {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(decided) = &self.decided {
+            return write!(
+                formatter,
+                "the request was already {} by {} (revision {} was decided; you read revision {})",
+                ai6_diptel::word_of(&decided.decision),
+                decided.by,
+                self.waiting,
+                self.signed
+            );
+        }
+        if self.awaiting == Awaiting::Agent {
+            return write!(
+                formatter,
+                "revision {} was sent back to its Agent, so there is nothing to sign until it \
+                 asks again (you read revision {})",
+                self.waiting, self.signed
+            );
+        }
+        write!(
+            formatter,
+            "you read revision {}; revision {} waits now",
+            self.signed, self.waiting
+        )
+    }
+}
+
+impl std::error::Error for StaleRevision {}
+
+/// Whether `revision`, which a person read, may be signed on the pending `request`.
+pub(crate) fn check_read(request: &ApprovalRequest, revision: u32) -> io::Result<()> {
+    StaleRevision::unless_read(request, revision).map_err(StaleRevision::refused)
+}
+
+/// The refusal of a ruling on `revision` of a request already decided as `approval` says.
+pub(super) fn already_decided(approval: &Approval, revision: u32) -> io::Error {
+    StaleRevision::of_decided(approval, revision).refused()
+}
+
 /// Who withdrew an approval or class authorisation, when and why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -967,6 +1103,10 @@ pub struct Ruling {
     pub decision: Decision,
     /// The authenticated person.
     pub signer: String,
+    /// The revision of the request the person read and decides. The Registry refuses the ruling
+    /// when another revision waits, or when the request waits for its Agent: a signature names
+    /// what was read.
+    pub revision: u32,
     /// When, as Unix seconds.
     pub at: f64,
     /// When an approval stops covering the step.
@@ -980,11 +1120,12 @@ pub struct Ruling {
 }
 
 impl Ruling {
-    /// Approves until `expires_at`.
-    pub fn approve(signer: impl Into<String>, at: f64, expires_at: f64) -> Self {
+    /// Approves `revision` of the request until `expires_at`.
+    pub fn approve(signer: impl Into<String>, revision: u32, at: f64, expires_at: f64) -> Self {
         Self {
             decision: Decision::Approved,
             signer: signer.into(),
+            revision,
             at,
             expires_at: Some(expires_at),
             note: None,
@@ -993,11 +1134,12 @@ impl Ruling {
         }
     }
 
-    /// Refuses, optionally saying why.
-    pub fn reject(signer: impl Into<String>, at: f64, note: Option<String>) -> Self {
+    /// Refuses `revision` of the request, optionally saying why.
+    pub fn reject(signer: impl Into<String>, revision: u32, at: f64, note: Option<String>) -> Self {
         Self {
             decision: Decision::Rejected,
             signer: signer.into(),
+            revision,
             at,
             expires_at: None,
             note,
@@ -2204,18 +2346,16 @@ impl ApprovalStore for FileRegistry {
             )),
             Some(ApprovalStatus::Decided(approval))
                 if approval.decision == ruling.decision
+                    && approval.request.revision == ruling.revision
                     && (ruling.option.is_none() || approval.option == ruling.option) =>
             {
                 Ok(approval)
             }
-            Some(ApprovalStatus::Decided(approval)) => Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!(
-                    "the request was already {}",
-                    ai6_diptel::word_of(&approval.decision)
-                ),
-            )),
+            Some(ApprovalStatus::Decided(approval)) => {
+                Err(already_decided(&approval, ruling.revision))
+            }
             Some(ApprovalStatus::Pending(request)) => {
+                check_read(&request, ruling.revision)?;
                 let approval = ruled(request, ruling)?;
                 self.settle_locked(&approval)?;
                 Ok(approval)
@@ -2613,11 +2753,23 @@ pub(super) fn amended(
     limits: &ApprovalLimits,
 ) -> io::Result<ApprovalRequest> {
     match amendment {
-        Amendment::Rework { by, note, at } => {
+        Amendment::Rework {
+            by,
+            revision,
+            note,
+            at,
+        } => {
+            read_revision(&request, *revision)?;
             request.say(ThreadKind::Rework, by, note, *at, limits)?;
             request.awaiting = Awaiting::Agent;
         }
-        Amendment::Say { by, text, at } => {
+        Amendment::Say {
+            by,
+            revision,
+            text,
+            at,
+        } => {
+            read_revision(&request, *revision)?;
             request.say(ThreadKind::Say, by, text, *at, limits)?;
             request.awaiting = Awaiting::Agent;
         }
@@ -2661,6 +2813,11 @@ pub(super) fn amended(
         }
     }
     Ok(request)
+}
+
+/// That `revision` is the one `request` is at now.
+fn read_revision(request: &ApprovalRequest, revision: u32) -> io::Result<()> {
+    StaleRevision::unless_current(request, revision).map_err(StaleRevision::refused)
 }
 
 impl ApprovalRequest {
@@ -2907,9 +3064,10 @@ pub(super) fn enacted(approval: Approval, at: f64, expires_at: f64) -> io::Resul
             "enacting needs a time and an approval expiry after it",
         ));
     }
+    let revision = request.revision;
     ruled(
         request,
-        &Ruling::approve(EXPIRY_SIGNER, at, expires_at)
+        &Ruling::approve(EXPIRY_SIGNER, revision, at, expires_at)
             .option(option)
             .note("the request expired undecided; its recommendation was enacted"),
     )
@@ -3328,7 +3486,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("ana", NOW + 1.0, NOW + 60.0).answers(answers),
+                &Ruling::approve("ana", 1, NOW + 1.0, NOW + 60.0).answers(answers),
             )
             .unwrap();
         let decided = fixtures.next().unwrap();
@@ -3484,7 +3642,7 @@ mod tests {
         let refused = request("refused", "merge", "PR 9").expiring(later, HOUR);
         registry.request_approval(&refused).unwrap();
         registry
-            .decide_approval("G", &refused.id, &Ruling::reject("p", later + 1.0, None))
+            .decide_approval("G", &refused.id, &Ruling::reject("p", 1, later + 1.0, None))
             .unwrap();
         let swept = registry
             .expired_approvals("G", 0.0, later + 2.0 * 3600.0)
@@ -3504,7 +3662,11 @@ mod tests {
         assert!(registry.pending_approvals("G", later).unwrap().is_empty());
         assert_eq!(
             registry
-                .decide_approval("G", &asked.id, &Ruling::approve("p", later, later + 60.0))
+                .decide_approval(
+                    "G",
+                    &asked.id,
+                    &Ruling::approve("p", 1, later, later + 60.0)
+                )
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::AlreadyExists,
@@ -3555,7 +3717,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("signer", later + 3.0, later + 60.0),
+                &Ruling::approve("signer", 1, later + 3.0, later + 60.0),
             )
             .unwrap();
         assert_eq!(decided.decision, Decision::Approved);
@@ -3607,7 +3769,7 @@ mod tests {
         let approved = request("approved", "merge", "PR 2").expiring(at - 10.0, HOUR);
         registry.request_approval(&approved).unwrap();
         registry
-            .decide_approval("G", &approved.id, &Ruling::approve("p", at, at + 60.0))
+            .decide_approval("G", &approved.id, &Ruling::approve("p", 1, at, at + 60.0))
             .unwrap();
         assert_eq!(
             rearm(&approved.id).unwrap_err().kind(),
@@ -3618,7 +3780,7 @@ mod tests {
         let refused = request("refused", "merge", "PR 4").expiring(at - 10.0, HOUR);
         registry.request_approval(&refused).unwrap();
         registry
-            .decide_approval("G", &refused.id, &Ruling::reject("p", at, None))
+            .decide_approval("G", &refused.id, &Ruling::reject("p", 1, at, None))
             .unwrap();
         let reopened = rearm(&refused.id).unwrap();
         assert_eq!(reopened.id, refused.id);
@@ -3663,7 +3825,7 @@ mod tests {
         }
         for name in ["decided", "bad-decided"] {
             registry
-                .decide_approval("G", &id[name], &Ruling::reject("p", NOW + 1.0, None))
+                .decide_approval("G", &id[name], &Ruling::reject("p", 1, NOW + 1.0, None))
                 .unwrap();
         }
         // A record with a value in it that no notice may repeat.
@@ -3757,7 +3919,7 @@ mod tests {
             registry.request_approval(asked).unwrap();
         }
         let rejected = registry
-            .decide_approval("G", &decided.id, &Ruling::reject("p", NOW + 1.0, None))
+            .decide_approval("G", &decided.id, &Ruling::reject("p", 1, NOW + 1.0, None))
             .unwrap();
         // The records as the first builds wrote them, put in as raw stored text.
         registry.corrupt_approval("pending", "G", &waiting.id, &as_first_written(&waiting));
@@ -3875,7 +4037,7 @@ mod tests {
             registry.request_approval(asked).unwrap();
         }
         registry
-            .decide_approval("G", &decided.id, &Ruling::reject("p", NOW + 1.0, None))
+            .decide_approval("G", &decided.id, &Ruling::reject("p", 1, NOW + 1.0, None))
             .unwrap();
         let mut found: Vec<(String, String)> = registry
             .step_requests("G", "release")
@@ -3918,6 +4080,7 @@ mod tests {
                 &asked.id,
                 &Amendment::Rework {
                     by: "ana".into(),
+                    revision: 1,
                     note: "split the pull request".into(),
                     at: NOW + 10.0,
                 },
@@ -3958,6 +4121,7 @@ mod tests {
                 &asked.id,
                 &Amendment::Say {
                     by: "ana".into(),
+                    revision: 1,
                     text: "the docs".into(),
                     at: NOW + 25.0,
                 },
@@ -3988,7 +4152,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("ana", NOW + 40.0, NOW + 400.0),
+                &Ruling::approve("ana", 2, NOW + 40.0, NOW + 400.0),
             )
             .unwrap();
         assert_eq!(decided.request.revision, 2);
@@ -4014,6 +4178,7 @@ mod tests {
                 &asked.id,
                 &Amendment::Say {
                     by: "ana".into(),
+                    revision: 1,
                     text: "too late".into(),
                     at: NOW + 50.0,
                 },
@@ -4036,6 +4201,7 @@ mod tests {
                 &chatty.id,
                 &Amendment::Say {
                     by: "ana".into(),
+                    revision: 1,
                     text: "w".repeat(most + 1),
                     at: NOW + 60.0,
                 },
@@ -4046,6 +4212,7 @@ mod tests {
         assert!(refused.to_string().contains("thread_bytes"), "{refused}");
         let fits = Amendment::Say {
             by: "ana".into(),
+            revision: 1,
             text: "w".repeat(most),
             at: NOW + 61.0,
         };
@@ -4074,7 +4241,11 @@ mod tests {
             links
         );
         let decided = registry
-            .decide_approval("G", &asked.id, &Ruling::approve("p", NOW + 1.0, NOW + 60.0))
+            .decide_approval(
+                "G",
+                &asked.id,
+                &Ruling::approve("p", 1, NOW + 1.0, NOW + 60.0),
+            )
             .unwrap();
         assert_eq!(decided.request.links, links);
 
@@ -4108,7 +4279,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &full.id,
-                &Ruling::approve("p", NOW + 1.0, NOW + 60.0)
+                &Ruling::approve("p", 1, NOW + 1.0, NOW + 60.0)
                     .note("n".repeat(limits.note_bytes.or_max())),
             )
             .unwrap();
@@ -4190,35 +4361,35 @@ mod tests {
             .decide_approval(
                 "G",
                 &id("unused-a"),
-                &Ruling::approve("m", NOW + 5.0, NOW + 600.0),
+                &Ruling::approve("m", 1, NOW + 5.0, NOW + 600.0),
             )
             .unwrap();
         registry
             .decide_approval(
                 "G",
                 &id("unused-b"),
-                &Ruling::approve("m", NOW + 3.0, NOW + 600.0),
+                &Ruling::approve("m", 1, NOW + 3.0, NOW + 600.0),
             )
             .unwrap();
         registry
             .decide_approval(
                 "G",
                 &id("unused-c"),
-                &Ruling::approve("m", NOW + 4.0, NOW + 600.0),
+                &Ruling::approve("m", 1, NOW + 4.0, NOW + 600.0),
             )
             .unwrap();
         registry
             .decide_approval(
                 "G",
                 &id("unused-d"),
-                &Ruling::approve("m", NOW + 4.5, NOW + 20.0),
+                &Ruling::approve("m", 1, NOW + 4.5, NOW + 20.0),
             )
             .unwrap();
         registry
             .decide_approval(
                 "G",
                 &id("unused-e"),
-                &Ruling::approve("m", NOW + 6.0, NOW + 600.0),
+                &Ruling::approve("m", 1, NOW + 6.0, NOW + 600.0),
             )
             .unwrap();
         // One a step took up, one that lapsed and one a person revoked are not listed; the rest
@@ -4252,7 +4423,11 @@ mod tests {
         let asked = request("revoked", "push", "origin:refs/heads/main").expiring(NOW, HOUR);
         registry.request_approval(&asked).unwrap();
         registry
-            .decide_approval("G", &asked.id, &Ruling::approve("p", NOW + 1.0, NOW + 60.0))
+            .decide_approval(
+                "G",
+                &asked.id,
+                &Ruling::approve("p", 1, NOW + 1.0, NOW + 60.0),
+            )
             .unwrap();
         let first = Revocation::new("person-q", NOW + 2.0, Some("wrong branch".to_owned()));
         let revoked = registry.revoke_approval("G", &asked.id, &first).unwrap();
@@ -4295,7 +4470,7 @@ mod tests {
             "an undecided request cannot be spent"
         );
         registry
-            .decide_approval("G", &asked.id, &Ruling::approve("m", NOW, NOW + 60.0))
+            .decide_approval("G", &asked.id, &Ruling::approve("m", 1, NOW, NOW + 60.0))
             .unwrap();
         assert!(
             !registry.spend_approval("G", &asked.id, NOW + 61.0).unwrap(),
@@ -4322,7 +4497,7 @@ mod tests {
         let asked = request("release-2", "release", "tag v2");
         registry.request_approval(&asked).unwrap();
         registry
-            .decide_approval("G", &asked.id, &Ruling::approve("m", NOW, NOW + 60.0))
+            .decide_approval("G", &asked.id, &Ruling::approve("m", 1, NOW, NOW + 60.0))
             .unwrap();
         let spenders = (0..4)
             .map(|_| {
@@ -4365,7 +4540,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("operator-m", NOW + 1.0, NOW + 600.0),
+                &Ruling::approve("operator-m", 1, NOW + 1.0, NOW + 600.0),
             )
             .unwrap();
         assert_eq!(approved.signer, "operator-m");
@@ -4399,14 +4574,14 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("operator-m", NOW + 3.0, NOW + 600.0),
+                &Ruling::approve("operator-m", 1, NOW + 3.0, NOW + 600.0),
             )
             .unwrap();
         let refused = registry
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::reject("operator-q", NOW + 3.0, None),
+                &Ruling::reject("operator-q", 1, NOW + 3.0, None),
             )
             .unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
@@ -4425,7 +4600,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("operator-m", NOW + 1.0, NOW + 60.0),
+                &Ruling::approve("operator-m", 1, NOW + 1.0, NOW + 60.0),
             )
             .unwrap();
         let scope = asked.scope.clone();
@@ -4449,7 +4624,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &again.id,
-                &Ruling::approve("operator-m", NOW + 1.0, NOW + 600.0),
+                &Ruling::approve("operator-m", 1, NOW + 1.0, NOW + 600.0),
             )
             .unwrap();
         let after_first = NOW + 61.0;
@@ -4495,7 +4670,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("operator-m", later + 1.0, later + 60.0),
+                &Ruling::approve("operator-m", 1, later + 1.0, later + 60.0),
             )
             .unwrap_err();
         assert_eq!(late.kind(), io::ErrorKind::AlreadyExists);
@@ -4558,7 +4733,11 @@ mod tests {
         let rejected = request("park-3", "delete", "origin:refs/heads/oldest");
         registry.request_approval(&rejected).unwrap();
         let rejected = registry
-            .decide_approval("G", &rejected.id, &Ruling::reject("ana", NOW + 1.0, None))
+            .decide_approval(
+                "G",
+                &rejected.id,
+                &Ruling::reject("ana", 1, NOW + 1.0, None),
+            )
             .unwrap();
         assert!(rejected.refused() && !rejected.parked());
         // Parked, it can be re-armed like any expired request.
@@ -4628,7 +4807,7 @@ mod tests {
         );
         assert_eq!(
             registry
-                .decide_approval("G", &asked.id, &Ruling::reject("ana", later + 6.0, None))
+                .decide_approval("G", &asked.id, &Ruling::reject("ana", 1, later + 6.0, None))
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::AlreadyExists
@@ -4872,7 +5051,7 @@ mod tests {
                 .decide_approval(
                     "G",
                     &asked.id,
-                    &Ruling::approve("ana", NOW + 2.0, NOW + 60.0)
+                    &Ruling::approve("ana", 1, NOW + 2.0, NOW + 60.0)
                 )
                 .unwrap_err()
                 .kind(),
@@ -4883,7 +5062,7 @@ mod tests {
                 .decide_approval(
                     "G",
                     &asked.id,
-                    &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).option("z"),
+                    &Ruling::approve("ana", 1, NOW + 2.0, NOW + 60.0).option("z"),
                 )
                 .unwrap_err()
                 .kind(),
@@ -4894,7 +5073,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("ana", NOW + 3.0, NOW + 600.0).option("b"),
+                &Ruling::approve("ana", 1, NOW + 3.0, NOW + 600.0).option("b"),
             )
             .unwrap();
         assert_eq!(decided.option.as_deref(), Some("b"));
@@ -5019,7 +5198,7 @@ mod tests {
                     .decide_approval(
                         "G",
                         &asked.id,
-                        &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).answers(answers),
+                        &Ruling::approve("ana", 1, NOW + 2.0, NOW + 60.0).answers(answers),
                     )
                     .unwrap_err()
                     .kind(),
@@ -5036,7 +5215,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("ana", NOW + 3.0, NOW + 600.0).answers(good.clone()),
+                &Ruling::approve("ana", 1, NOW + 3.0, NOW + 600.0).answers(good.clone()),
             )
             .unwrap();
         assert_eq!(decided.answers.as_ref(), Some(&good));

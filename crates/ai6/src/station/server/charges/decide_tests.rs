@@ -227,7 +227,7 @@ fn an_approval_the_charge_cannot_enact_is_filed_as_a_report_linked_to_it() {
         .decide_approval(
             "G",
             &request.id,
-            &Ruling::approve("person-1", now, now + 3_600.0),
+            &Ruling::approve("person-1", 1, now, now + 3_600.0),
         )
         .unwrap();
     assert!(own.approval_not_enacted(&request.id, " ").is_err());

@@ -25,9 +25,10 @@ use crate::directorates::registry::approvals::earlier::{Earlier, current_text};
 use crate::directorates::registry::approvals::{
     Amendment, Approval, ApprovalAnswers, ApprovalForm, ApprovalLink, ApprovalMigration,
     ApprovalOption, ApprovalRequest, ApprovalStatus, ApprovalStore, Awaiting, ClassAuthorization,
-    Decision, OnExpiry, Reading, Rearming, Revision, Revocation, Ruling, ThreadEntry, amended,
-    enacted, expired, expired_undecided, first_open_decision, match_class_approval,
-    pending_for_amendment, rearmed, ruled, validate_note, validate_rearming, validate_ruling,
+    Decision, OnExpiry, Reading, Rearming, Revision, Revocation, Ruling, ThreadEntry,
+    already_decided, amended, check_read, enacted, expired, expired_undecided, first_open_decision,
+    match_class_approval, pending_for_amendment, rearmed, ruled, validate_note, validate_rearming,
+    validate_ruling,
 };
 use crate::directorates::registry::limits::ApprovalLimits;
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
@@ -1090,18 +1091,17 @@ impl ApprovalStore for SqlRegistry {
                 )),
                 Some((_, ApprovalStatus::Decided(approval)))
                     if approval.decision == ruling.decision
+                        && approval.request.revision == ruling.revision
                         && (ruling.option.is_none() || approval.option == ruling.option) =>
                 {
                     Ok(approval)
                 }
-                Some((_, ApprovalStatus::Decided(approval))) => Err(io::Error::new(
-                    io::ErrorKind::AlreadyExists,
-                    format!(
-                        "the request was already {}",
-                        ai6_diptel::word_of(&approval.decision)
-                    ),
-                )),
+                Some((_, ApprovalStatus::Decided(approval))) => {
+                    Err(already_decided(&approval, ruling.revision))
+                }
                 Some((seq, ApprovalStatus::Pending(request))) => {
+                    // The same transaction as the write, after the lock every writer takes.
+                    check_read(&request, ruling.revision)?;
                     let approval = ruled(request, ruling)?;
                     settle(tx, seq, &approval, limits)?;
                     Ok(approval)

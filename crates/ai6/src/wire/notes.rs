@@ -17,6 +17,9 @@ pub struct Reason {
 pub struct Note {
     /// What the Agent is to change before it asks again.
     pub note: String,
+    /// The revision of the request the person read; the gateway refuses a note with none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
 }
 
 /// Why a queued or held Mission is withdrawn, for the record.
@@ -34,4 +37,7 @@ pub struct WithdrawNote {
 pub struct Say {
     /// The message.
     pub text: String,
+    /// The revision of the request the person read; the gateway refuses a message with none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u32>,
 }

@@ -98,8 +98,8 @@ ai6ctl held-briefs release source_jira--OPS-12 --operation G
 | `missions verdict <MISSION> <confirmed\|disputed\|failed-verification> [--note <TEXT>] [--run <RUN>] [--operation <ID>] [--override-deliverables <REASON>]` | Says what you found when you checked a Mission's outcome (`mission.verify`) |
 | `missions probe <MISSION> [--wait <SECS>] [--run <RUN>] [--operation <ID>]` | Asks the Station to read back what a verifying Mission was to deliver and prints what it found (`mission.verify`) |
 | `missions verify <MISSION> <done\|redispatch\|failed> --reason <TEXT> [--amend <TEXT>] [--run <RUN>] [--operation <ID>] [--override-deliverables <REASON>]` | Decides a Mission whose Run ended done: settles it, fails it, or queues its next run (`mission.verify`). A `done` over deliverables the Station does not find is refused, naming each with why; `--override-deliverables` gives the reason to pass over them, audited |
-| `green-ink approve <REQUEST_ID> --operation <ID> [--expires-in <SECONDS>] [--note <TEXT>]` | Signs a waiting step as you, for an hour unless chosen |
-| `green-ink reject <REQUEST_ID> --operation <ID> [--reason <TEXT>]` | Refuses a waiting step; the Agent is told the reason |
+| `green-ink approve <REQUEST_ID> --operation <ID> [--expires-in <SECONDS>] [--note <TEXT>] [--revision <N>]` | Signs the revision of a waiting step you read (shown, and asked after the first unless `--revision`), as you, for an hour unless chosen |
+| `green-ink reject <REQUEST_ID> --operation <ID> [--reason <TEXT>] [--revision <N>]` | Refuses the revision of a waiting step you read; the Agent is told the reason |
 | `green-ink revoke <REQUEST_ID> --operation <ID> [--reason <TEXT>]` | Withdraws an approval before it expires |
 | `class-authorizations list\|revoke [<ID>] --operation <ID>` | Standing approvals of a kind of step (`approval.class`) |
 | `class-authorizations grant <OPERATION> <CLASS>... --target <PATTERN> --expires-in <SECONDS>` | Grant one (`--agent`, `--role`, `--clearance-min`, `--max-uses`) |
