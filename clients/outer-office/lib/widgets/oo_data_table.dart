@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -252,34 +253,32 @@ List<T> narrowRows<T>({
   final ascending = route['order'] != null
       ? route['order'] == 'asc'
       : (route['sort'] != null || (defaultSort?.$2 ?? true));
-  final sorted = [...shown];
-  mergeSort(sorted, (a, b) => _compare(key(a), key(b), ascending));
-  return sorted;
+  // Each row's key is read once, not at every comparison of the sort.
+  final keyed = [
+    for (var i = 0; i < shown.length; i++)
+      (i, shown[i], _sortable(key(shown[i]))),
+  ];
+  keyed.sort((a, b) {
+    final order = _compare(a.$3, b.$3, ascending);
+    return order != 0 ? order : a.$1.compareTo(b.$1);
+  });
+  return [for (final (_, row, _) in keyed) row];
 }
 
 bool _holdsAll(String text, List<String> words) => words.every(text.contains);
 
+/// A sort key as it is compared: a text without regard to case.
+Comparable<Object>? _sortable(Comparable<Object>? key) =>
+    key is String ? key.toLowerCase() : key;
+
+/// Compares two keys [_sortable] has been applied to.
 int _compare(Comparable<Object>? a, Comparable<Object>? b, bool ascending) {
   if (a == null && b == null) return 0;
   // Rows with nothing to compare come last either way.
   if (a == null) return 1;
   if (b == null) return -1;
-  final left = a is String ? a.toLowerCase() : a;
-  final right = b is String ? b.toLowerCase() : b;
-  final order = left.compareTo(right);
+  final order = a.compareTo(b);
   return ascending ? order : -order;
-}
-
-/// A stable merge sort: rows with equal keys keep their order.
-void mergeSort<E>(List<E> list, int Function(E a, E b) compare) {
-  final decorated = [for (var i = 0; i < list.length; i++) (i, list[i])];
-  decorated.sort((a, b) {
-    final order = compare(a.$2, b.$2);
-    return order != 0 ? order : a.$1.compareTo(b.$1);
-  });
-  for (var i = 0; i < list.length; i++) {
-    list[i] = decorated[i].$2;
-  }
 }
 
 /// A collection as a table: sortable columns, facet chips that hold several values, a quick
@@ -427,16 +426,52 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     return true;
   }
 
-  List<T> get _shown => widget.narrowed
-      ? widget.rows
-      : narrowRows(
-          rows: widget.rows,
-          route: widget.route,
-          searchText: widget.searchText,
-          columns: widget.columns,
-          facets: widget.facets,
-          defaultSort: widget.defaultSort,
-        );
+  // What the rows were narrowed from, and the result: kept until the rows, the route (the search,
+  // the facets and the sort), the columns or the default sort change. A poll that brings the same
+  // rows as a new list finds it as it was.
+  List<T>? _from;
+  OoRoute? _by;
+  List<String>? _byColumns;
+  List<String>? _byFacets;
+  (String, bool)? _byDefault;
+  List<T> _narrowed = const [];
+
+  List<T> get _shown {
+    if (widget.narrowed) return widget.rows;
+    final rows = widget.rows;
+    final columns = [for (final column in widget.columns) column.id];
+    final facets = [for (final facet in widget.facets) facet.id];
+    final from = _from;
+    if (from != null &&
+        _by == widget.route &&
+        _byDefault == widget.defaultSort &&
+        listEquals(_byColumns, columns) &&
+        listEquals(_byFacets, facets) &&
+        _sameRows(from, rows)) {
+      return _narrowed;
+    }
+    _from = List.of(rows);
+    _by = widget.route;
+    _byColumns = columns;
+    _byFacets = facets;
+    _byDefault = widget.defaultSort;
+    return _narrowed = narrowRows(
+      rows: rows,
+      route: widget.route,
+      searchText: widget.searchText,
+      columns: widget.columns,
+      facets: widget.facets,
+      defaultSort: widget.defaultSort,
+    );
+  }
+
+  bool _sameRows(List<T> before, List<T> now) {
+    if (before.length != now.length) return false;
+    for (var i = 0; i < now.length; i++) {
+      if (!identical(before[i], now[i])) return false;
+    }
+    return true;
+  }
 
   void _route(OoRoute route) {
     if (route != widget.route) widget.onRoute(route);
@@ -1049,8 +1084,9 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
                     children: [
                       Text(
                         column.label,
-                        style: Theme.of(context).textTheme.bodySmall
-                            ?.copyWith(color: tokens.muted),
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodySmall?.copyWith(color: tokens.muted),
                       ),
                       cell,
                     ],
