@@ -823,6 +823,53 @@ void main() {
       },
     );
 
+    testWidgets('the Agent balance and the pool strategy are written as one '
+        'name or a list, and no list of the roster is masked or read-only', (
+      tester,
+    ) async {
+      for (final (kind, key) in [
+        ('agents', 'balance'),
+        ('pools', 'strategy'),
+      ]) {
+        final one = _model(kind, {key: 'priority'});
+        addTearDown(one.dispose);
+        expect(one.value()[key], 'priority', reason: '$kind: as stored');
+        final many = _model(kind, {
+          key: ['priority', 'headroom'],
+        });
+        addTearDown(many.dispose);
+        expect(many.value()[key], ['priority', 'headroom']);
+        final unset = _model(kind);
+        addTearDown(unset.dispose);
+        expect(unset.value().containsKey(key), isFalse, reason: 'not written');
+      }
+      // Every list the roster's records hold that is not a secret is drawn as plain, editable
+      // entries.
+      await tester.binding.setSurfaceSize(const Size(800, 3000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final model = _model('agents', {
+        'balance': ['priority', 'headroom'],
+      });
+      addTearDown(model.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: OoFormView(model: model)),
+          ),
+        ),
+      );
+      await tester.tap(find.text('More settings').at(1));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('form-entry-balance-0')), findsOneWidget);
+      expect(find.byKey(const Key('form-entry-balance-1')), findsOneWidget);
+      for (final each in tester.widgetList<EditableText>(
+        find.byType(EditableText),
+      )) {
+        expect(each.obscureText, isFalse);
+        expect(each.readOnly, isFalse);
+      }
+    });
+
     testWidgets('a number shows its unit and what it comes to, a bound can be '
         'lifted, and a choice offers its labels', (tester) async {
       final model = _model('assistant');

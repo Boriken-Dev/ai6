@@ -65,8 +65,8 @@ class OoFormView extends StatelessWidget {
 /// A [FormModel] over what the gateway sent.
 ///
 /// A number whose schema `format` is `seconds` or `bytes` shows that unit ([OoFormWords]): the
-/// gateway's schemas say it by format. A choice that takes one name or a list applied in order is
-/// drawn as the list ([oneOrInOrderAsList]). A value the gateway keeps back (`<redacted>`) is
+/// gateway's schemas say it by format.
+/// A value the gateway keeps back (`<redacted>`) is
 /// held, never shown, and written back as it came ([OoFormModel.placeholder]). `partFor` answers
 /// for the fields that hold another field's choice's own settings.
 OoFormModel ooFormModel({
@@ -75,11 +75,10 @@ OoFormModel ooFormModel({
   Map<String, Object?> value = const {},
   PartFor? partFor,
 }) {
-  final drawn = oneOrInOrderAsList(schema)! as Map<String, Object?>;
-  final at = FieldSchema(drawn);
+  final at = FieldSchema(schema);
   final shown = _asList(at, value) as Map<String, Object?>;
   return OoFormModel(
-    schema: drawn,
+    schema: schema,
     form: form,
     value: shown,
     partFor: partFor,
@@ -125,10 +124,9 @@ List<String> heldPaths(FieldSchema at, Object? value, [String path = '']) {
 /// as it was.
 const nullReadsAs = 'x-null-reads-as';
 
-/// `value` with each name a field takes as one or a list drawn as the list, and a `null` that
+/// `value` with a `null` that
 /// reads as the field's one word, the word.
 Object? _asList(FieldSchema at, Object? value) {
-  if (value is String && isOneOrInOrder(at)) return [value];
   if (value == null) {
     final words = at.wordArm?.choices;
     final reads = at.node[nullReadsAs];

@@ -2,7 +2,6 @@
 /// that differ from their defaults, and reading what a save would change.
 library;
 
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:guatiao/guatiao.dart' as guatiao;
 import 'package:guatiao_flutter/guatiao_flutter.dart';
 
@@ -83,16 +82,13 @@ class OoFormModel extends FormModel {
     notifyListeners();
   }
 
-  /// What the form holds, a choice of one drawn as a list written as its bare name again, and
-  /// what the gateway keeps back as [redacted] (or as `placeholder`), which it takes as the stored
-  /// value.
+  /// What the form holds, what the gateway keeps back as [redacted] (or as `placeholder`) which it
+  /// takes as the stored value.
   @override
   Map<String, Object?> value({
     Map<String, String>? issues,
     String? placeholder = redacted,
-  }) =>
-      _asWritten(schema, super.value(issues: issues, placeholder: placeholder))!
-          as Map<String, Object?>;
+  }) => super.value(issues: issues, placeholder: placeholder);
 
   @override
   Map<String, Object?> shownValue({
@@ -221,74 +217,6 @@ class OoFormModel extends FormModel {
   int modifiedIn(String id) => modified
       .where((entry) => sectionOf(parsePathHead(entry.path)) == id)
       .length;
-}
-
-/// Marks a schema node [oneOrInOrderAsList] made a list of.
-const _oneOrInOrder = 'x-oo-one-or-in-order';
-
-/// Whether the field takes one name or a list of them applied in order.
-bool isOneOrInOrder(FieldSchema field) => field.node[_oneOrInOrder] == true;
-
-/// `node` with each field that takes one of some names or a list of the same names (an `anyOf` of
-/// the two) as the list alone, which the shared form has a control for: it draws a union of a
-/// name and a list as a text box.
-Object? oneOrInOrderAsList(Object? node) {
-  if (node is List) return [for (final each in node) oneOrInOrderAsList(each)];
-  if (node is! Map) return node;
-  final arms = _armsOf(node);
-  if (arms.length == 2) {
-    final names = arms.where((arm) => arm['enum'] is List).firstOrNull;
-    final list = arms.where((arm) => arm['type'] == 'array').firstOrNull;
-    final items = list?['items'];
-    if (names != null &&
-        items is Map &&
-        items['enum'] is List &&
-        listEquals(names['enum'] as List, items['enum'] as List)) {
-      final fallback = node['default'];
-      return <String, Object?>{
-        ...node.cast<String, Object?>(),
-        'type': 'array',
-        'items': items,
-        if (fallback is String) 'default': [fallback],
-        _oneOrInOrder: true,
-      }..remove('anyOf');
-    }
-  }
-  return <String, Object?>{
-    for (final MapEntry(:key, :value) in node.entries)
-      key as String: oneOrInOrderAsList(value),
-  };
-}
-
-/// The arms of a union that hold something, those of a union within it included.
-List<Map<Object?, Object?>> _armsOf(Map<Object?, Object?> node) => [
-  for (final arm in (node['anyOf'] as List?) ?? const [])
-    if (arm is Map && arm['type'] != 'null')
-      if (arm['anyOf'] is List) ..._armsOf(arm) else arm,
-];
-
-Object? _asWritten(FieldSchema at, Object? held) {
-  if (held is List) {
-    if (isOneOrInOrder(at) && held.length == 1) return held.single;
-    final items = at.items;
-    if (items == null) return held;
-    return [for (final item in held) _asWritten(items, item)];
-  }
-  if (held is Map) {
-    final entries = <String, Object?>{};
-    for (final MapEntry(:key, :value) in held.entries) {
-      final field = at.member(key as String) ?? at.values;
-      if (field != null &&
-          isOneOrInOrder(field) &&
-          value is List &&
-          value.isEmpty) {
-        continue; // None chosen is the default, which an absent key says.
-      }
-      entries[key] = field == null ? value : _asWritten(field, value);
-    }
-    return entries;
-  }
-  return held;
 }
 
 /// The first member of `path`: the key of the top-level setting it is in.
