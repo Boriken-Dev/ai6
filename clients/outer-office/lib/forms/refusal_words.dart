@@ -21,7 +21,10 @@ String? unitOfFormat(String? format) => switch (format) {
 String refusalWords(FieldSchema field, FormRefusal refusal) {
   final keyword = refusal.keyword;
   final limit = refusal.limit;
-  final own = refusal.expected != null;
+  // A refusal with no `expected` is of an entry or a member, or of a number typed into a field that
+  // has neither: that one is the field's own, and its other bound belongs to it.
+  final own =
+      refusal.expected != null || (field.items == null && field.values == null);
   final inner = own ? field : (field.items ?? field.values ?? field);
   final unit = unitOfFormat(inner.format);
   final spaced = unit == null ? '' : ' $unit';
@@ -116,6 +119,8 @@ String? _bounded(
 String _singular(String tail) => switch (tail) {
   ' characters' => ' character',
   ' entries' => ' entry',
+  ' seconds' => ' second',
+  ' bytes' => ' byte',
   _ => tail,
 };
 
