@@ -21,12 +21,6 @@ fn table(record: ConfigRecord) -> String {
     format!("ai6_config_{}", record.name())
 }
 
-/// The `config` row of `ai6_clock`, which every change advances.
-fn clock(tx: &mut Tx<'_>) -> io::Result<i64> {
-    tx.query_opt("SELECT revision FROM ai6_clock WHERE name = 'config'", &[])?
-        .map_or(Ok(0), |row| row.int(0))
-}
-
 /// One stored record: its scope's text form, key and definition text.
 type Row = (String, String, String);
 
@@ -64,15 +58,56 @@ fn refuse_renamed_tables(db: &Database, tx: &mut Tx<'_>) -> io::Result<()> {
     Ok(())
 }
 
-fn records(tx: &mut Tx<'_>) -> io::Result<Records> {
-    // The revision is read first: a write landing between the statements shows up as a
-    // change on the next poll rather than being missed.
-    let revision = clock(tx)?;
+/// The one statement that reads the revision and the rows of `families`: a row of the first branch
+/// is the `config` clock (its revision as the definition's text), a row of the others is a record
+/// of the family at its position in `families` plus one. Ordered as the families were read one by
+/// one: by family, then scope and key.
+fn rows_sql(families: &[ConfigRecord]) -> String {
+    let mut sql = String::from(
+        "SELECT CAST(0 AS BIGINT) AS family, '' AS scope, '' AS key, \
+         CAST(revision AS TEXT) AS definition FROM ai6_clock WHERE name = 'config'",
+    );
+    for (position, record) in families.iter().enumerate() {
+        sql.push_str(&format!(
+            " UNION ALL SELECT {}, scope, key, definition FROM {}",
+            position + 1,
+            table(*record)
+        ));
+    }
+    sql.push_str(" ORDER BY 1, 2, 3");
+    sql
+}
+
+/// The revision and the rows of `families`, in one statement and so one snapshot of the database:
+/// a write cannot land between the revision and the rows, as it could when each family was its
+/// own statement, so the revision is never older than the rows it comes with.
+fn rows_of(tx: &mut Tx<'_>, families: &[ConfigRecord]) -> io::Result<Records> {
+    let mut revision: i64 = 0;
     let mut rows = Vec::new();
-    for record in ConfigRecord::ALL {
-        rows.extend(family(tx, record)?.into_iter().map(|row| (record, row)));
+    for row in tx.query(&rows_sql(families), &[])? {
+        let position = row.int(0)?;
+        if position == 0 {
+            revision = row.text(3)?.parse::<i64>().map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "the config clock is not a number",
+                )
+            })?;
+            continue;
+        }
+        let record = usize::try_from(position - 1)
+            .ok()
+            .and_then(|index| families.get(index))
+            .copied()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "a record of no family"))?;
+        rows.push((record, (row.text(1)?, row.text(2)?, row.text(3)?)));
     }
     Ok(Records { revision, rows })
+}
+
+/// Every record, with the revision it is at.
+fn records(tx: &mut Tx<'_>) -> io::Result<Records> {
+    rows_of(tx, &ConfigRecord::ALL)
 }
 
 /// Refuses a write of a value outside what the record's schema takes for it, where one an earlier
@@ -601,13 +636,16 @@ impl ConfigProvider for SqlProvider {
         record: ConfigRecord,
         scope: &ConfigScope,
     ) -> Result<ConfigDefinitions, RosterError> {
-        let (revision, rows) = self
+        // One statement, with no transaction around it: one round trip, and the revision and the
+        // rows of one snapshot.
+        let Records { revision, rows } = self
             .db
-            .read(|tx| Ok((clock(tx)?, family(tx, record)?)))
+            .read_lone(|tx| rows_of(tx, &[record]))
             .map_err(failed)?;
         let wanted = scope.as_text();
         let records = rows
             .into_iter()
+            .map(|(_, row)| row)
             .filter(|(scope, _, _)| *scope == wanted)
             .map(|(_, key, text)| {
                 StoredRecord::from_text(&text)
@@ -1463,6 +1501,76 @@ mod tests {
                 crate::directorates::registry::suite::POSTGRES_URL_ENV
             ),
         }
+    }
+
+    /// What a load asks of a database far away: the renamed-table check and the one statement
+    /// for the revision and every family, whatever the number of families.
+    fn a_load_asks_for_the_snapshot_in_one_statement(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        seed(&provider);
+        let database = provider.database();
+        let asked = |work: &dyn Fn()| {
+            let before = database.tally();
+            work();
+            let after = database.tally();
+            (
+                after.transactions - before.transactions,
+                after.statements - before.statements,
+            )
+        };
+        let (transactions, statements) = asked(&|| {
+            provider.load("").unwrap();
+        });
+        let (degraded_transactions, degraded) = asked(&|| {
+            provider.load_degraded("").unwrap();
+        });
+        eprintln!("a load: {transactions} transactions, {statements} statements");
+        // Before: the clock and each of the 28 families was a statement of its own.
+        assert_eq!(transactions, 1);
+        assert!(statements <= 3, "{statements} statements");
+        assert_eq!(
+            (degraded_transactions, degraded),
+            (transactions, statements)
+        );
+        // A family and the revision it is at, read for an administrator or a check: one statement.
+        let (_, one) = asked(&|| {
+            provider.definitions(ConfigRecord::Agent, &GLOBAL).unwrap();
+        });
+        assert_eq!(one, 1);
+    }
+
+    #[test]
+    fn a_load_asks_for_the_snapshot_in_one_statement_on_every_database() {
+        run(a_load_asks_for_the_snapshot_in_one_statement);
+    }
+
+    /// The statement that reads every family reads each family's rows: a record in each table
+    /// comes back as the family reading it alone reads it.
+    fn the_snapshot_statement_reads_what_each_family_holds(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        seed(&provider);
+        let read = provider
+            .db
+            .read(|tx| {
+                let together = records(tx)?;
+                let mut alone = Vec::new();
+                for record in ConfigRecord::ALL {
+                    alone.extend(family(tx, record)?.into_iter().map(|row| (record, row)));
+                }
+                Ok::<_, io::Error>((together, alone))
+            })
+            .unwrap();
+        assert!(!read.1.is_empty());
+        assert_eq!(read.0.rows, read.1);
+        assert_eq!(
+            revision_of(read.0.revision).unwrap(),
+            provider.revision("").unwrap()
+        );
+    }
+
+    #[test]
+    fn the_snapshot_statement_reads_what_each_family_holds_on_every_database() {
+        run(the_snapshot_statement_reads_what_each_family_holds);
     }
 
     /// A record that cannot be read may be the one that names what is being removed.

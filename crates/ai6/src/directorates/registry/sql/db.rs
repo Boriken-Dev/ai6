@@ -339,7 +339,6 @@ impl<E: From<io::Error>> Stop<E> {
 
 /// How much a handle asked of its database: transactions and the statements run in them or
 /// alone.
-#[cfg(test)]
 pub(crate) type Tally = coqui_db::Stats;
 
 /// The schema this build writes, for `dialect`.
@@ -438,6 +437,46 @@ impl SqlDatabases {
     /// Nothing opened yet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The statements every database opened through this has run so far. On a database far away
+    /// each one is a round trip, so a program (and a test) that must not ask more than it needs
+    /// counts them.
+    pub fn statements(&self) -> u64 {
+        self.asked().1
+    }
+
+    /// [`statements`](Self::statements) of the databases opened at `location` alone, for a process
+    /// that opens several.
+    pub fn statements_at(&self, location: &str) -> u64 {
+        self.opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|shared| shared.location == location)
+            .map(|shared| shared.database.tally().statements)
+            .sum()
+    }
+
+    /// The transactions every database opened through this has made so far; each costs a round
+    /// trip to begin and one to end besides its statements.
+    pub fn transactions(&self) -> u64 {
+        self.asked().0
+    }
+
+    /// The transactions and statements, in one look at the databases.
+    fn asked(&self) -> (u64, u64) {
+        self.opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .map(|shared| shared.database.tally())
+            .fold((0, 0), |(transactions, statements), stats| {
+                (
+                    transactions + stats.transactions,
+                    statements + stats.statements,
+                )
+            })
     }
 
     /// How many databases have been opened through this.
@@ -800,7 +839,6 @@ impl Database {
     }
 
     /// What this handle has asked of the database so far.
-    #[cfg(test)]
     pub(crate) fn tally(&self) -> Tally {
         self.inner().stats()
     }
