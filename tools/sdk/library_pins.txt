@@ -4,15 +4,20 @@
 #
 #   <repository> <revision of the Dart package> <revision of the Rust crates>
 # guatiao: guatiao_flutter b9912d1b draws form parts and a refusal in the person's words (the
-# keyword that refused and its limit), and the crates the workspace shares name 2e2de028. Between
+# keyword that refused and its limit), and the crates the workspace shares name db837c57. Between
 # the two guatiao_serde and guatiao_channel do not differ at all. guatiao_intake and the schema
 # check gained the refusal's keyword and limit, which is one more pair in the refusal's map and
 # one more pair in the wire's "invalid" detail map (the frame's bytes are the same); the core crate
 # gained records for Rust and C only, and the Dart package gained validate and a strict wire reader:
 # additions, no byte of a value on the wire is written differently. guatiao_flutter b9912d1b also sees
 # a held value in every kind of field and keeps the entries after a held one in place: the form only.
-Boriken-Dev/guatiao b9912d1bfac30044ac59ffde5f7a746d3bdf8538 2e2de028905cf9d5d272761a632d1281363987d0
+Boriken-Dev/guatiao b9912d1bfac30044ac59ffde5f7a746d3bdf8538 db837c57707d59e77779b903b5ba987f4c03292d
 # coqui-acp: the Dart packages name 6cd9b0a, whose chat draws only what changed in a streamed update
-# (coqui_acp_chat_ui's TranscriptFold, VersionedEntry and ChatScope); the Rust crates name 8f71537.
-# Between the two only coqui_acp_chat_ui and the changelog differ: no crate and no other Dart package.
-Boriken-Dev/coqui-acp 6cd9b0a96058970fdd59eaa435c249eb06ce059f 8f71537a954fcd60a5d6f65d91620fab3d6a6bc3
+# (coqui_acp_chat_ui's TranscriptFold, VersionedEntry and ChatScope); the Rust crates name 15f7d61, after
+# which only pins moved: no crate's API and no wire differs between the two.
+Boriken-Dev/coqui-acp 6cd9b0a96058970fdd59eaa435c249eb06ce059f 15f7d6196d12ab5b4f5fbdf87bf60944ce083a87
+# cabuya: caney (pinned at aab4a879) names the cabuya Dart package at 3e879299, and a package two
+# revisions cannot be resolved together, so the app stays on it until caney moves. The Dart package
+# differs only in `lib/cabuya.dart` (20 lines added, 2 removed) and its mux test; the Rust crates
+# are where ended streams make room.
+Boriken-Dev/cabuya 3e8792993f51f89349d2a45014edf9c6a9dc209b 75a62bcd19df197c3bc3e3b485baf80ffbb0ecaf

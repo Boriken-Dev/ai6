@@ -44,7 +44,7 @@ dependencies:
   coqui_aos:
     git:
       url: https://github.com/Boriken-Dev/coqui-aos.git
-      ref: 7ebc733608925d8e399c94d254b8b0fc420e97b7
+      ref: c45f474da125747808d30d91372c0f2164cc65cd
       path: dart
   coqui_transport_web:
     git:
