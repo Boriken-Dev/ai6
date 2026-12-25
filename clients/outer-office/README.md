@@ -138,7 +138,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 - Configuration records open from Operations, Agents, the Quartermaster pages, Stations,
   Theaters or the relevant **System settings** section. Each family uses the gateway's read and
   manage permissions. The editor shows the revision each Station runs, any refusals and pending
-  restarts, and **As configuration** for reading and copying what the files would hold. With
+  restarts, and **As configuration** for reading and copying what the files would hold. It says under the text what it left out (a secret: `Left out: session (hidden)`); the copy is the text only. With
   permission to manage a record and a SQL roster, add, edit or remove it in a form the gateway
   describes (below). The roster checks the whole roster first: a refused edit shows why on the field it
   names and changes nothing; an accepted one reaches every Station at its next poll. A save names
@@ -175,7 +175,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 - Agents, Account pools and Green ink open on **All Operations**: every Operation the person
   may read there, each one's rows under its name, an Operation that could not be read named with
   why. The picker narrows to one (`operation_id` in the route), and an action on a row goes to
-  that row's Operation. **Add filter** narrows by a field the shown rows hold (Agent, Mission,
+  that row's Operation. The table's one **Add filter** narrows by a field the shown rows hold (Agent, Mission,
   pool), each a chip that removes it.
 - Moneypenny, the assistant: **Ask Moneypenny** on every page opens a chat with her (see
   Layout for where it goes and its shortcuts), where the profile says the gateway serves her;
