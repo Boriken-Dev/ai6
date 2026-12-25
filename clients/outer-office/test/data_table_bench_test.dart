@@ -233,4 +233,55 @@ void main() {
     await tester.pump();
     expect(first(), 'c');
   });
+
+  testWidgets('at 10000 rows End, Home, a held arrow and the scroll bar', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view
+      ..physicalSize = const Size(1400, 900)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    OoTablePreferences.density.value = OoDensity.comfortable;
+    final out = <String>['rows: 10000 (names sort as the rows are given)'];
+    await tester.pumpWidget(
+      _Bench(
+        counts: _Counts(),
+        rows: _rows(10000),
+        key: GlobalKey<_BenchState>(),
+      ),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Agent 0'));
+    await tester.pumpAndSettle();
+    Future<void> timed(String what, Future<void> Function() body) async {
+      final watch = Stopwatch()..start();
+      await body();
+      out.add('  ${what.padRight(34)} ${watch.elapsedMilliseconds} ms');
+    }
+
+    final names = [for (final row in _rows(10000)) row.name]..sort();
+    await timed('End', () async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.end);
+      await tester.pumpAndSettle();
+    });
+    expect(find.text(names.last), findsOneWidget, reason: 'the last row shows');
+    await timed('Home', () async {
+      await tester.sendKeyEvent(LogicalKeyboardKey.home);
+      await tester.pumpAndSettle();
+    });
+    expect(find.text(names.first), findsOneWidget);
+    await timed('an arrow held for 100 rows', () async {
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowDown);
+      for (var i = 0; i < 100; i++) {
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.arrowDown);
+        await tester.pump();
+      }
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+    });
+    expect(find.text(names[100]), findsOneWidget, reason: 'row 100 shows');
+    // ignore: avoid_print
+    print(out.join('\n'));
+  });
 }
