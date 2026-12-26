@@ -579,7 +579,13 @@ async fn a_board_run_row_at_the_route_says_what_it_is_for_the_person() {
         "verifying",
         RunStatus::Active,
     );
-    record(&served.registry, "m-failed", "G", "failed", RunStatus::Ended);
+    record(
+        &served.registry,
+        "m-failed",
+        "G",
+        "failed",
+        RunStatus::Ended,
+    );
     record(&served.registry, "m-done", "G", "done", RunStatus::Ended);
     let missions: Value = get(&served.base, &served.viewer, "/v1/missions")
         .await
