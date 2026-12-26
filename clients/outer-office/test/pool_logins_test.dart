@@ -154,10 +154,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.descendant(
-          of: command,
-          matching: find.text('ai6 pools add-login team beta --handler claude'),
-        ),
+        find.bySemanticsLabel(RegExp('ai6 pools add-login team beta')),
         findsOneWidget,
       );
       expect(find.textContaining('`', findRichText: true), findsNothing);

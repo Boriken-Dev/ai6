@@ -306,9 +306,18 @@ void main() {
     tester,
   ) async {
     await openAt(tester, '/runs?station_id=hq');
-    expect(find.text('s-g-failed'), findsOneWidget);
-    expect(find.text('s-l-failed'), findsOneWidget);
-    expect(find.text('s-g-working'), findsNothing);
+    expect(
+      find.byKey(const ValueKey(('run-row', 's-g-failed'))),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey(('run-row', 's-l-failed'))),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey(('run-row', 's-g-working'))),
+      findsNothing,
+    );
     await browserBackTo(tester, '/missions?agent=008');
     expect(find.text('Mission g-working'), findsOneWidget);
     expect(find.text('Mission g-failed'), findsNothing);
@@ -349,8 +358,11 @@ void main() {
     tester,
   ) async {
     await openAt(tester, '/runs?state=working');
-    expect(find.text('s-g-working'), findsOneWidget);
-    expect(find.text('s-g-failed'), findsNothing);
+    expect(
+      find.byKey(const ValueKey(('run-row', 's-g-working'))),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey(('run-row', 's-g-failed'))), findsNothing);
     String? copied;
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       SystemChannels.platform,

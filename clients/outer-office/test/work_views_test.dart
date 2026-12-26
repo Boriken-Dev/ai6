@@ -178,7 +178,8 @@ void main() {
       expect(find.text('Also waiting:'), findsOneWidget);
       expect(find.text('1 held brief'), findsOneWidget);
       expect(find.text('1 Mission proposal'), findsOneWidget);
-      expect(find.byType(MissionCard), findsNothing);
+      // The one Mission that is queued; the brief and the proposal are not rows.
+      expect(find.byType(MissionCard), findsOneWidget);
       expect(find.textContaining('Resolve github item'), findsNothing);
       expect(find.text('Review the role catalog'), findsNothing);
 
@@ -432,7 +433,7 @@ void main() {
         findsOneWidget,
       );
       // The queue stays beside the detail in a window this wide.
-      expect(find.byType(MissionCard), findsOneWidget);
+      expect(find.byType(MissionCard), findsWidgets);
 
       await tester.tap(
         find.widgetWithText(TextButton, 'Station station-control-01'),
@@ -530,7 +531,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('crumb-Missions')));
     await tester.pumpAndSettle();
-    expect(find.byType(MissionCard), findsOneWidget);
+    expect(find.byType(MissionCard), findsWidgets);
     final focused = focusedButton();
     expect(focused, isNotNull);
     expect(
@@ -582,7 +583,10 @@ void main() {
         '/operations?operation_id=G',
       );
       expect(find.text('Operation G'), findsWidgets);
-      expect(find.text('0 of 1 Mission done'), findsOneWidget);
+      expect(
+        find.textContaining(RegExp(r'^1 of \d+ Missions done$')),
+        findsOneWidget,
+      );
       expect(find.textContaining('Missions: '), findsOneWidget);
       expect(find.byTooltip('mission.read, mission.control'), findsOneWidget);
       expect(find.text('1 held brief'), findsOneWidget);

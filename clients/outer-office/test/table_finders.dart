@@ -4,8 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 final _table = find.byWidgetPredicate((widget) => widget is ItemTable);
 
-/// caney's row of the table: a private widget keyed by the row's id.
-bool _isRow(Widget widget) => widget.runtimeType.toString() == '_TableRow';
+/// caney's row of a list of rows: a private widget keyed by the row's id.
+bool _isRow(Widget widget) => widget.runtimeType.toString() == '_IdRow';
 
 /// What a test finds in the table of [OoDataTable], which caney's [ItemTable] draws: a row, or a
 /// card, is caney's row keyed by the row's id.

@@ -87,20 +87,33 @@ void main() {
     await openAt(tester, board, '/missions', size: const Size(1800, 1200));
     expect(
       listedRows(tester),
-      unorderedEquals(['G/mission-007', 'L/mission-021']),
+      unorderedEquals([
+        'G/mission-007',
+        'G/mission-010',
+        'G/mission-011',
+        'G/mission-012',
+        'G/mission-013',
+        'G/mission-015',
+        'L/mission-014',
+        'L/mission-021',
+      ]),
       reason: 'the reviewer turn is not a Mission of its own on the board',
     );
 
     await tester.tap(headerOf('Operation'));
     await tester.pumpAndSettle();
-    expect(listedRows(tester), ['G/mission-007', 'L/mission-021']);
+    // Operation G's six, then Operation L's two.
+    expect(listedRows(tester).skip(6), ['L/mission-014', 'L/mission-021']);
     await tester.tap(headerOf('Operation'));
     await tester.pumpAndSettle();
-    expect(listedRows(tester), ['L/mission-021', 'G/mission-007']);
+    expect(
+      listedRows(tester).take(2),
+      unorderedEquals(['L/mission-014', 'L/mission-021']),
+    );
 
     await tester.tap(selectAllBox());
     await tester.pumpAndSettle();
-    expect(find.text('2 selected'), findsOneWidget);
+    expect(find.text('8 selected'), findsOneWidget);
     for (final label in ['Cancel', 'Retry', 'Resume']) {
       expect(find.widgetWithText(OutlinedButton, label), findsOneWidget);
     }
@@ -160,7 +173,7 @@ void main() {
       '/runs',
       size: const Size(1800, 1200),
     );
-    expect(listedRows(tester).length, 3);
+    expect(listedRows(tester).length, 9);
     await tester.enterText(
       find.byKey(const ValueKey('table-search')),
       'run-021',

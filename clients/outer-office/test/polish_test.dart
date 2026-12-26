@@ -138,7 +138,7 @@ void main() {
     expect(find.byType(DataTable), findsNothing);
     // Runs open in groups, each Run a row of its own on a phone.
     expect(
-      find.byKey(const ValueKey(('run-row', 'preview-run-007'))),
+      find.byKey(const ValueKey(('run-row', '7be2a410-preview-run-011'))),
       findsOneWidget,
     );
     expect(find.text('Going on'), findsWidgets);

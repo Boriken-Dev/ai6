@@ -200,7 +200,7 @@ void main() {
       expect(find.text(ShellWords().copied), findsNothing);
       expect(find.text(ShellWords().copyRefused), findsOneWidget);
       expect(
-        find.text(command),
+        find.bySemanticsLabel(command),
         findsOneWidget,
         reason: 'still there to select',
       );
