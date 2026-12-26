@@ -4,7 +4,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,17 @@ use std::time::{Duration, Instant};
 struct DelayRelay {
     port: u16,
     stop: Arc<AtomicBool>,
+    /// The round trips a client made: each time it spoke after the server had (or after nobody
+    /// had), counted at the socket.
+    trips: Arc<AtomicU64>,
+    /// The connections the relay carried.
+    connections: Arc<AtomicU64>,
 }
+
+/// Who spoke last on a connection.
+const NOBODY: u8 = 0;
+const CLIENT: u8 = 1;
+const SERVER: u8 = 2;
 
 impl DelayRelay {
     fn start(target: &str, one_way: Duration) -> io::Result<Self> {
@@ -21,6 +31,9 @@ impl DelayRelay {
         let port = listener.local_addr()?.port();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = stop.clone();
+        let trips = Arc::new(AtomicU64::new(0));
+        let connections = Arc::new(AtomicU64::new(0));
+        let (counted, carried) = (trips.clone(), connections.clone());
         let target = target.to_owned();
         std::thread::spawn(move || {
             for client in listener.incoming() {
@@ -37,11 +50,36 @@ impl DelayRelay {
                 else {
                     continue;
                 };
-                pump(client_in, server, one_way);
-                pump(server_in, client, one_way);
+                carried.fetch_add(1, Ordering::SeqCst);
+                let last = Arc::new(AtomicU8::new(NOBODY));
+                pump(client_in, server, one_way, (CLIENT, &last, &counted));
+                pump(server_in, client, one_way, (SERVER, &last, &counted));
             }
         });
-        Ok(Self { port, stop })
+        Ok(Self {
+            port,
+            stop,
+            trips,
+            connections,
+        })
+    }
+
+    /// The round trips the clients made once the link has been quiet for a moment.
+    fn trips(&self) -> u64 {
+        let mut last = self.trips.load(Ordering::SeqCst);
+        loop {
+            std::thread::sleep(Duration::from_millis(150));
+            let now = self.trips.load(Ordering::SeqCst);
+            if now == last {
+                return now;
+            }
+            last = now;
+        }
+    }
+
+    /// The connections made so far.
+    fn connections(&self) -> u64 {
+        self.connections.load(Ordering::SeqCst)
     }
 }
 
@@ -53,12 +91,26 @@ impl Drop for DelayRelay {
     }
 }
 
-/// Copies `from` to `to`, each chunk written `delay` after it was read.
-fn pump(mut from: TcpStream, mut to: TcpStream, delay: Duration) {
+/// Copies `from` to `to`, each chunk written `delay` after it was read. `who` says which side
+/// `from` is, and the last speaker of the connection, so a client's turn after the server's
+/// counts as a round trip.
+fn pump(
+    mut from: TcpStream,
+    mut to: TcpStream,
+    delay: Duration,
+    who: (u8, &Arc<AtomicU8>, &Arc<AtomicU64>),
+) {
+    let (side, last, trips) = (who.0, who.1.clone(), who.2.clone());
     let (chunks, queue) = mpsc::channel::<(Instant, Vec<u8>)>();
     std::thread::spawn(move || {
         let mut buffer = vec![0u8; 16 * 1024];
         while let Ok(read) = from.read(&mut buffer) {
+            if read > 0 {
+                let before = last.swap(side, Ordering::SeqCst);
+                if side == CLIENT && before != CLIENT {
+                    trips.fetch_add(1, Ordering::SeqCst);
+                }
+            }
             if read == 0
                 || chunks
                     .send((Instant::now(), buffer[..read].to_vec()))
@@ -122,6 +174,9 @@ mod on_postgres {
 
     /// Each way; a round trip is twice this.
     const ONE_WAY: Duration = Duration::from_millis(135);
+
+    /// The round trips an open of a database at this build's schema may take.
+    const OPEN_TRIPS: u64 = 40;
 
     /// What the Station's connection looked like from the server while it ran its rounds.
     #[derive(Debug, Default)]
@@ -232,6 +287,56 @@ mod on_postgres {
         assert_eq!(
             writes.beyond, 0,
             "a write sat idle in its transaction longer than a round trip: {writes:?}"
+        );
+    }
+
+    /// The relay's numbers for opening `location` through it with `options`.
+    fn opened_through(direct: &str, options: &super::super::SqlOptions) -> (SqlRegistry, u64, u64) {
+        let relay = DelayRelay::start(&authority(direct), Duration::ZERO).unwrap();
+        let registry = options
+            .open_sql_registry(&through(direct, relay.port))
+            .unwrap();
+        let trips = relay.trips();
+        let connections = relay.connections();
+        (registry, trips, connections)
+    }
+
+    /// A check of a database that is far away connects once for each database it looks at: the
+    /// connection that read the stored version is the one the tables are checked over.
+    #[test]
+    fn a_reading_open_makes_one_connection() {
+        let Some(store) = PostgresStore::new() else {
+            eprintln!("skipped a PostgreSQL test: {POSTGRES_URL_ENV} is not set");
+            return;
+        };
+        let direct = store.location();
+        // Made and moved to this build's schema first: the check looks at a database as it is.
+        drop(SqlRegistry::open(&direct).unwrap());
+        let reading = super::super::SqlOptions::builder(Duration::from_secs(30))
+            .migrate(false)
+            .build();
+        let (_registry, trips, connections) = opened_through(&direct, &reading);
+        eprintln!("a reading open: {connections} connection(s), {trips} round trip(s)");
+        assert_eq!(connections, 1, "a reading open connected more than once");
+    }
+
+    /// The Registry's seven schemas of records are opened with one question, so opening a
+    /// database that is there already costs the trips of its connections and a few questions, not
+    /// a question for each schema.
+    #[test]
+    fn opening_a_registry_that_is_there_takes_the_trips_it_is_held_to() {
+        let Some(store) = PostgresStore::new() else {
+            eprintln!("skipped a PostgreSQL test: {POSTGRES_URL_ENV} is not set");
+            return;
+        };
+        let direct = store.location();
+        drop(SqlRegistry::open(&direct).unwrap());
+        let migrating = super::super::SqlOptions::builder(Duration::from_secs(30)).build();
+        let (_registry, trips, connections) = opened_through(&direct, &migrating);
+        eprintln!("an open: {connections} connection(s), {trips} round trip(s)");
+        assert!(
+            trips <= OPEN_TRIPS,
+            "an open of a current database took {trips} round trips on {connections} connections; held to {OPEN_TRIPS}"
         );
     }
 }

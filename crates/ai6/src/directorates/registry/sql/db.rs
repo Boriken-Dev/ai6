@@ -605,7 +605,12 @@ impl Database {
         let schema = schema_at(dialect, SCHEMA_VERSION)?;
         let mut database = Self {
             kept: if reading {
-                Kept::Plain(builder(options.settings()).open()?)
+                // The one connection a reading open makes: it reads the stored version and the
+                // marks' table, and then is the store's own, so a check of a database that is far
+                // away connects once.
+                let mut settings = options.settings();
+                settings.read_only = true;
+                Kept::Plain(builder(settings).open()?)
             } else {
                 moves::run(dialect, options.settings(), &builder, options.anywhere)?;
                 let open = || builder(options.settings()).schema(schema.clone()).open();
@@ -631,18 +636,41 @@ impl Database {
         if database.stored == SCHEMA_VERSION {
             if reading {
                 // A store over a handle that writes nothing only checks what is there.
-                let mut settings = options.settings();
-                settings.read_only = true;
-                let inner = builder(settings).open()?;
-                database.kept = Kept::Records(if database.stops {
-                    moves::store_over(inner)?
-                } else {
-                    moves::store_without_stops(inner)?
-                });
+                database = database.over_records()?;
             }
             database.keeps = moves::kept(&database)?;
         }
         Ok(database)
+    }
+
+    /// This handle with the record tables over its connection, when it has none yet: the
+    /// connection that read the stored version is kept, not opened again.
+    fn over_records(self) -> io::Result<Self> {
+        let Self {
+            kept,
+            schema,
+            reading,
+            stored,
+            keeps,
+            stops,
+            checked_in,
+            answered,
+        } = self;
+        let kept = match kept {
+            Kept::Plain(inner) if stops => Kept::Records(moves::store_over(inner)?),
+            Kept::Plain(inner) => Kept::Records(moves::store_without_stops(inner)?),
+            records @ Kept::Records(_) => records,
+        };
+        Ok(Self {
+            kept,
+            schema,
+            reading,
+            stored,
+            keeps,
+            stops,
+            checked_in,
+            answered,
+        })
     }
 
     /// The database at `location_text`, of the schema of this build, for the move back of its
