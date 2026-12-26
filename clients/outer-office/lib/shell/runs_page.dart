@@ -640,6 +640,9 @@ class _GroupHeader extends StatelessWidget {
 /// has not said, how it failed), and its age at the end on one line. No ID is in it: the Run has
 /// it in its heading and its menu. It is as high as the density says. Pressing it, or Enter,
 /// opens it.
+/// Below this width of a row the state goes under the Mission.
+const _narrowRow = 520.0;
+
 class _RunRow extends StatelessWidget {
   const _RunRow({
     required this.run,
@@ -690,63 +693,105 @@ class _RunRow extends StatelessWidget {
               ),
             ),
             padding: EdgeInsets.fromLTRB(21, pad, 16, pad),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 4,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final mission = Text(
+                  handle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: text.titleSmall,
+                );
+                // One width whatever the mark, so the words line up.
+                final mark = SizedBox(
+                  width: 16,
+                  child: Center(child: OoStateMark(state, reason: run.reason)),
+                );
+                // Why stands under the state's words, not under its mark.
+                Widget stateLines(int? lines) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      words,
+                      maxLines: lines,
+                      overflow: lines == null ? null : TextOverflow.ellipsis,
+                      style: text.bodyMedium,
+                    ),
+                    if (note != null)
                       Text(
-                        handle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: text.titleSmall,
-                      ),
-                      Text(
-                        OperationNames.of(run.operationId),
-                        maxLines: 1,
+                        note!,
+                        key: ValueKey(('run-note', run.runId)),
+                        maxLines: lines == null ? 2 : 1,
                         overflow: TextOverflow.ellipsis,
                         style: text.bodySmall?.copyWith(color: tokens.muted),
                       ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  flex: 5,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  ],
+                );
+                Widget stateOf(int? lines) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    mark,
+                    const SizedBox(width: 8),
+                    Expanded(child: stateLines(lines)),
+                  ],
+                );
+                final age = OoTime(run.updatedAt, bare: true);
+                // A narrow list has no room for two columns: the state goes
+                // under the Mission, whole.
+                if (box.maxWidth < _narrowRow) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
                       Row(
                         children: [
-                          OoStateMark(state, reason: run.reason),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              words,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: text.bodyMedium,
+                          Expanded(child: mission),
+                          const SizedBox(width: 12),
+                          age,
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      stateOf(null),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(
+                      flex: 4,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          mission,
+                          Text(
+                            OperationNames.of(run.operationId),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: text.bodySmall?.copyWith(
+                              color: tokens.muted,
                             ),
                           ),
                         ],
                       ),
-                      if (note != null)
-                        Text(
-                          note!,
-                          key: ValueKey(('run-note', run.runId)),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodySmall?.copyWith(color: tokens.muted),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                OoTime(run.updatedAt, bare: true),
-              ],
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 5, child: stateOf(1)),
+                    const SizedBox(width: 12),
+                    // One width for every age, so the columns before it start
+                    // at one place in every row.
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minWidth: MediaQuery.textScalerOf(context).scale(64),
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        widthFactor: 1,
+                        heightFactor: 1,
+                        child: age,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),

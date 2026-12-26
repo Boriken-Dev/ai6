@@ -2,13 +2,14 @@ import 'dart:convert' show jsonEncode;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/attention_summary.dart' show Attention;
-import 'package:outer_office/shell/oo_freshness.dart' show ooClock;
+import 'package:outer_office/shell/oo_freshness.dart' show OoTime, ooClock;
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/shell/run_detail.dart' show RunDetail;
 import 'package:outer_office/shell/runs_page.dart';
@@ -560,6 +561,70 @@ void main() {
       // Finished has a tick, and not a pause sign.
       expect(find.byIcon(Icons.check), findsWidgets);
     });
+
+    testWidgets('the state column starts at one place in every row, and why '
+        'stands under the words', (tester) async {
+      await _show(tester, demoBoard(), 1200);
+      Finder in_(String id, String text) =>
+          find.descendant(of: _row(id), matching: find.text(text));
+      final lefts = {
+        for (final (id, words) in [
+          ('4f1c09d2-preview-run-010', 'blocked · green ink'),
+          ('c93d58e1-preview-run-012', 'failed'),
+          ('e07b9d25-preview-run-014', 'queued'),
+          ('58d1c4aa-preview-run-015', 'done'),
+        ])
+          words: tester.getTopLeft(in_(id, words)).dx,
+      };
+      expect(lefts.values.toSet(), hasLength(1), reason: '$lefts');
+      expect(
+        tester
+            .getTopLeft(
+              find.byKey(
+                const ValueKey(('run-note', 'c93d58e1-preview-run-012')),
+              ),
+            )
+            .dx,
+        lefts['failed'],
+      );
+    });
+
+    testWidgets(
+      'a narrow list puts the state and why under the Mission, whole, '
+      'with the age beside the Mission',
+      (tester) async {
+        await _show(tester, demoBoard(), 420);
+        const id = '7be2a410-preview-run-011';
+        final words = find.descendant(
+          of: _row(id),
+          matching: find.text('verifying · waiting for a decision'),
+        );
+        final handle = find.descendant(
+          of: _row(id),
+          matching: find.text('close-november'),
+        );
+        expect(
+          tester.getTopLeft(words).dy,
+          greaterThanOrEqualTo(tester.getBottomLeft(handle).dy),
+        );
+        expect(
+          tester
+              .renderObject<RenderParagraph>(
+                find.descendant(of: words, matching: find.byType(RichText)),
+              )
+              .didExceedMaxLines,
+          isFalse,
+        );
+        final age = find.descendant(
+          of: _row(id),
+          matching: find.byType(OoTime),
+        );
+        expect(
+          tester.getCenter(age).dy,
+          closeTo(tester.getCenter(handle).dy, 4),
+        );
+      },
+    );
 
     testWidgets('a row: the Mission over the Operation, the state with its '
         'words, why under it, the age at the end on one line, no ID', (
