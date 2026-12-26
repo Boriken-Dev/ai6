@@ -168,6 +168,17 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   (`chatWindowOpener`), not the frame's: the panel is `windowed: false`. `[oo.chat] width_step` is the
   frame's `dividerStep`.
 - The Windows runner starts `FlutterEngine` without a `FlutterViewController` host. `WindowManager` owns all native views, so do not reintroduce the legacy blank host window alongside the Dart-created windows.
+  Docked and full she has no bar of her own: the frame's (`ShellPanel.menu` is `chatFrameMenu`, the words are
+  `OoSearchWords`'s `panelMenu`, `panelFocus`, `panelRestore`, `panelClose`); `ChatPanel(framed: true)` draws
+  only her status line. Floating and in her window she draws a bar of caney's `ToolButton` and `ToolMenu`
+  (`assistantMenu`, `lib/assistant/chat_menu.dart`, one list of entries for all of them). A page beside her
+  listens to `chat.side`, since `atStart` changes where she docks.
+- One density rule: `table_density` (`OoTablePreferences.density`) is caney's `LookTokens.density` (`OoDensity.visual`:
+  Compact is `null`, caney's pointer and finger heights; Comfortable is `VisualDensity.standard`). The app sets no
+  `minRowHeight`/`rowHeight` of its own. `OoTabs` is caney's `TabStrip` (`keep: true` keeps each body's state, as a
+  Run's terminal needs; a page that passes `onSelect` holds the choice). `OoEmptyState`, `SettingsSwitch`, `AppLink`
+  (`OoLink`: our colour, underline and phone target kept) and `QrPicture` are caney's.
+  `AppWindows.attended` is read in one place, `AwayNotices.attach`; sign-in and renewal never read it.
 - The live terminal uses Guatiao's Dart wire receiver. A browser with X25519
   shares its Noise link with Moneypenny through `BrowserLinks`; the plain
   routes use `web_socket_channel`. Run `dart run tool/build_guatiao_wasm.dart`
@@ -225,7 +236,7 @@ Copying, counts and a refused window (caney `624a63d`):
 - `OoBreakpoints.frame` leaves `ShellBreakpoints.short` at 480: a window lower than that and as wide as the labelled rail has the icon
   rail; a phone on its side, 844 by 390, is below `compact` and has the drawer with the page under the top bar.
 
-Lists, choices and command lines (caney `91ff64d`, coqui-acp `5a3e40b`):
+Lists, choices and command lines (caney `2fece3b`, coqui-acp `5a3e40b`):
 - A choice out of a few is caney's `SegmentedChoice` (`OoSegments` is gone); it is a button with a menu where its labels do not fit
   the width its parent allows, so in a `Row` it needs `Expanded` or `Flexible`, and in an `IntrinsicWidth` a width. A command to run is
   caney's `CommandLine` (`OoCommandLine` is gone); a refused copy is said under it in `ShellWords.copyRefused`.
