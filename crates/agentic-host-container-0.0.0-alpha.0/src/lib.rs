@@ -18,7 +18,7 @@ use agentic_host::model::{ExecStart, SourceInfo};
 use agentic_host::vocab::exec;
 use agentic_host::{ExecSource, FilesSource};
 use agentic_host_child::posix::Invocation;
-use agentic_host_child::{Child, CliExec, Client, Pump, capture, start_failure};
+use agentic_host_child::{Child, CliExec, Client, Guard, Pump, capture, start_failure};
 
 pub use settings::ContainerSettings;
 
@@ -86,25 +86,50 @@ impl Client for ContainerClient {
     }
 
     fn exec_info(&self) -> SourceInfo {
-        SourceInfo::new(
-            ID,
-            &[
-                exec::START,
-                exec::STDIN,
-                exec::STDERR,
-                exec::SHELL,
-                exec::CWD,
-                exec::ENV,
-                exec::EXIT_STATUS,
-            ],
+        let mut offers = vec![
+            exec::START,
+            exec::STDIN,
+            exec::STDERR,
+            exec::SHELL,
+            exec::CWD,
+            exec::ENV,
+            exec::EXIT_STATUS,
+        ];
+        let mut lacks = vec![exec::LISTED, exec::X11_FORWARD];
+        if self.settings.guard {
+            // Behind the guard a program has a group of its own, which a second command inside signals.
+            offers.extend([exec::SIGNALS, exec::KILL_TREE]);
+        } else {
             // The engine's client ends; the program inside keeps running, and no signal crosses.
-            &[
-                exec::SIGNALS,
-                exec::LISTED,
-                exec::KILL_TREE,
-                exec::X11_FORWARD,
-            ],
-        )
+            lacks.extend([exec::SIGNALS, exec::KILL_TREE]);
+        }
+        SourceInfo::new(ID, &offers, &lacks)
+    }
+
+    fn guard(&self) -> Option<Guard> {
+        self.settings.guard()
+    }
+
+    fn exec_command_behind(
+        &self,
+        request: &ExecStart,
+        behind: &[String],
+    ) -> Result<Command, ProviderError> {
+        self.exec_with(request, behind)
+    }
+
+    fn inside_command(&self, words: &[String], stdin: bool) -> Result<Command, ProviderError> {
+        let mut command = self.command();
+        command.arg("exec");
+        if stdin {
+            command.arg("-i");
+        }
+        if let Some(user) = &self.settings.user {
+            command.args(["-u", user]);
+        }
+        command.arg(self.settings.container());
+        command.args(words);
+        Ok(command)
     }
 
     fn probe_ttl(&self) -> std::time::Duration {
@@ -116,6 +141,13 @@ impl Client for ContainerClient {
     }
 
     fn exec_command(&self, request: &ExecStart) -> Result<Command, ProviderError> {
+        self.exec_with(request, &[])
+    }
+}
+
+impl ContainerClient {
+    /// `ENGINE exec ... CONTAINER BEHIND... PROGRAM...`.
+    fn exec_with(&self, request: &ExecStart, behind: &[String]) -> Result<Command, ProviderError> {
         let invocation = Invocation::of(request)?;
         let mut command = self.command();
         command.arg("exec");
@@ -143,6 +175,7 @@ impl Client for ContainerClient {
             }
         }
         command.arg(self.settings.container());
+        command.args(behind);
         command.args(inside.words(true)?);
         Ok(command)
     }
@@ -175,9 +208,12 @@ impl TryFrom<ContainerSettings> for Container {
         files.deadline_ms =
             u64::try_from(settings.files_deadline.get().as_millis()).unwrap_or(u64::MAX);
         files.max_output = settings.files_max_output;
-        let exec = Arc::new(CliExec::new(Arc::new(ContainerClient { settings })));
+        let client = Arc::new(ContainerClient { settings });
+        // A file operation is one short program that needs no guard; a program of the caller's does.
+        let plain = Arc::new(CliExec::new(Arc::clone(&client)));
+        let exec = Arc::new(CliExec::guarded(client));
         Ok(Self {
-            files: Arc::new(ShellFiles::new(exec.clone(), ID, files)),
+            files: Arc::new(ShellFiles::new(plain, ID, files)),
             exec,
         })
     }

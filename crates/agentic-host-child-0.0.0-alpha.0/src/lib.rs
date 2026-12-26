@@ -7,9 +7,11 @@
 
 mod child;
 pub mod cli;
+mod guard;
 mod output;
 pub mod posix;
 
 pub use child::{Child, ChildTerminal, Pump};
 pub use cli::{CliExec, CliTerminal, Client, start_failure};
+pub use guard::Guard;
 pub use output::{Captured, capture};

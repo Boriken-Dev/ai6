@@ -83,6 +83,37 @@ impl Invocation {
   `with_sets` false the variables set are left out, for a client that passes them another way (`docker exec -e NAME`
   from its own environment, `WSLENV`). A program whose name starts with `-` or holds `=` is refused when `env` is used.
 
+## Guards (`agentic_host_child::Guard`, `CliExec::guarded`)
+
+```rust
+pub struct Guard { pub state_dir: String, pub wait: Duration }   // #[non_exhaustive]
+impl Guard {
+    pub fn new(state_dir: &str, wait: Duration) -> Guard;
+    pub fn wrapper_words(&self, token: &str) -> Vec<String>;        // sh -c SCRIPT ah-guard DIR TOKEN (the program's words follow)
+    pub fn inside_words(&self, token: &str, op: &str) -> Vec<String>;   // op: `pid` or a signal's name for `kill` (`TERM`)
+    pub fn keeper_words(&self, token: &str, signal: &str) -> Vec<String>;
+}
+CliExec::guarded(Arc<C>)    // ExecSource: a program behind the client's guard when `Client::guard()` is `Some`
+// Client, beside the above:  fn guard(&self) -> Option<Guard> { None }
+//   fn exec_command_behind(&self, &ExecStart, behind: &[String]) -> Result<Command, ProviderError>;  // `behind` before the program's words
+//   fn inside_command(&self, words: &[String], stdin: bool) -> Result<Command, ProviderError>;       // `words` alone on the machine
+```
+
+Ending a client never ends what it started on its machine (`docker exec`, `adb shell`). A client that can run one more
+command on the machine gives a guard, and `CliExec::guarded` starts every program behind it: the keeper
+(`inside_command`, input open), then the program (`exec_command_behind` with the wrapper's words). The wrapper is an `sh`
+script that writes its id to `DIR/ah-TOKEN` and `exec`s the program, so the program keeps the id and nothing of the
+guard stays in front of it: streams, signal dispositions and the way it ends are its own. The id is its group's where
+the machine starts a command as a group's leader (container engines do); elsewhere `setsid` makes it one. The process the
+caller holds answers `pid` (the id on the machine, by a command that reads the file), `signal` and `kill` (a command that
+runs `kill -SIGNAL -ID`) and ends the group before the client when it is killed or dropped. The keeper reads one line
+from the pipe the host holds: `end` says the program ended, and a pipe that closes without it, which is the host's death,
+ends the group with `KILL` (`TERM` for `OnHostDeath::Term`, nothing for `Leave`); either way it removes the file. The
+host sends `end` only when the program is known to have ended: after a kill the machine did not confirm, or when the
+client itself was ended by a signal, the pipe closes without it. `sh`, a writable `DIR`, and, where a command does not
+lead a group, `setsid` (without it the program alone is signalled) are what the machine needs.
+A file operation is better served by `CliExec::new`, which never guards.
+
 ## Capturing (`agentic_host_child::{capture, Captured}`)
 
 `capture(&dyn Process, timeout: Option<Duration>, max_output: usize) -> Result<Captured, ProviderError>` reads both

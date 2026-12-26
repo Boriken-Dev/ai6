@@ -196,6 +196,7 @@ native, ssh and serial settings are Bohío's and take `bohio_api::Interval`; `No
 ## Tests
 
 - `tests/kinds.rs` (no feature): table hashes, model schemas, shared words and the two values.
+- `tests/slots.rs` (no feature): reads `src/adapt.rs` and the slots of the pinned exec, files and terminal kinds; fails naming an adapter and a slot that is not forwarded.
 - `tests/native.rs`: the exec, files and terminal suites over `native`, built through a `Registry`; files over its shell
   (`emulate`); an environment and a spawner over it.
 - `tests/local.rs`: the environment suite and the terminal suite over `local` built through a `Registry`, its facts per

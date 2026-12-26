@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-seats at 0ee8fbdfa35347387cee435e2b54f82c02965e38, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-seats at 6145d7213820dd65b75356a95f6028462f2748d3, with what it inherits written out.
 [package]
 name = "coqui-acp-seats"
 description = "The count of runs on each sign-in, shared by every process of one database: seats taken, renewed and released in one write on SQLite or PostgreSQL"

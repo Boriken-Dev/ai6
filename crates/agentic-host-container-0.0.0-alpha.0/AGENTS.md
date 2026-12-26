@@ -15,18 +15,32 @@ Items: `Container` (the provider), `ContainerSettings`, `ID` (`"container"`), `l
 
 `Container::try_from(ContainerSettings)` checks the settings and starts nothing; it does not reach the engine.
 
-- **Programs.** `ExecSource::start` runs `ENGINE exec [-i] [-u USER] [-w DIR] [-e NAME]... CONTAINER [env ...] PROGRAM ARG...`.
+- **Programs.** `ExecSource::start` runs `ENGINE exec [-i] [-u USER] [-w DIR] [-e NAME]... CONTAINER sh -c GUARD ah-guard STATE_DIR TOKEN [env ...] PROGRAM ARG...`
+  (the guard, below; `ENGINE exec ... CONTAINER [env ...] PROGRAM ARG...` with `guard = false`).
   `-i` only when `ExecStart::stdin` (otherwise the program's input is empty). Standard output and standard error arrive
-  apart; the exit status is the program's (a missing program ends 126 or 127). `describe` runs `ENGINE inspect -f
+  apart; the exit status is the program's (a missing program ends 126 or 127; a program a signal ended, 128 plus the
+  signal, as the engines say it). `describe` runs `ENGINE inspect -f
   {{.State.Running}} CONTAINER` and is `available` only when it prints `true`. A script is `sh|bash|zsh -c script`.
-  Offers `start stdin stderr shell cwd env exit_status`; lacks `signals listed kill_tree x11_forward`.
+  Offers `start stdin stderr shell cwd env exit_status signals kill_tree`; lacks `listed x11_forward` (with `guard =
+  false` it lacks `signals` and `kill_tree` too).
 - **Environment.** A value set goes in the client's own environment and is named to the engine with `-e NAME`: it is not
   on the command line. These go as `env NAME=VALUE` words instead, visible in the host's process list: every value when
   the environment is cleared (`env -i` inside would clear what `-e` set), and a name the client itself reads (`DOCKER_*`,
   `PODMAN_*`, `CONTAINER*`, `BUILDAH_*`, `XDG_*`, `PATH`, `HOME`, `USER`, `TMPDIR`). A removed variable is `env -u NAME`.
-- **Ending.** `Process::kill` ends the engine's client and its tree and collects it; the program in the container is not
-  signalled and may keep running (the engines do not carry a signal through `exec`), so `kill_tree` and `signals` are
-  lacked and `pid` is `None`.
+- **The guard.** A small `sh` script writes its own id to `STATE_DIR/ah-TOKEN` and then `exec`s the program, which
+  keeps that id: an engine starts each command as the leader of a group of its own, so the id is the group's (where one
+  does not, `setsid` makes it one, without a new process). Nothing of the guard stays in front of the program, so its
+  streams, the signals it ignores and the way it ends are what they are without it. A second `exec` (`sh -c INSIDE ...`)
+  waits up to `inside_wait` for the file and runs `kill -SIGNAL -ID`; that is `signal`, `kill` (`KILL`, then the client
+  is collected, so the status is 137) and `pid` (the id in the container). A third `exec`, the keeper, is started first
+  with its input open and kept by the host: a line `end` says the program ended, and a pipe that closes without it, which
+  is the host dying or its guardian ending the client, ends the group with `KILL` (`TERM` for `on_host_death = term`,
+  nothing for `leave`) within seconds. Either way the keeper removes the file. A kill the second `exec` does not confirm
+  within `inside_wait` plus `kill_wait`, and a client that a signal ended, close the pipe without `end` too. A start is
+  three `exec`s where it was one, each costing what the engine takes for one; a file operation is one, not guarded.
+- **Ending.** `Process::kill` and a drop end the group through the guard (a second kill answers the same), then the
+  engine's client; `signal` takes `interrupt terminate hangup quit user1 user2 kill`; `kill_tree` is offered because
+  the group is. With `guard = false` the client alone is ended, `signal` is `UNSUPPORTED` and `pid` is `None`.
 - **Files.** `agentic_host::emulate::ShellFiles` over the programs, by absolute POSIX path: one `exec` per operation,
   bounded by `files_deadline` and `files_max_output`.
 - **Refused.** A `listed` program, a shell that is not `sh`, `bash` or `zsh`, a variable name that is not one, a NUL byte,
@@ -49,6 +63,9 @@ that cannot work (zero where it could never succeed is refused, naming the key).
 | `chunk` | `65536` | bytes one read of the client's output takes; at least 1 |
 | `kill_wait` | `5s` | how long a kill waits for the client to be collected |
 | `kill_scans` | `3` | re-reads of the process table while the client's tree is ended (Unix) |
+| `guard` | `true` | start a program behind the guard (needs `sh` in the container); `false` runs it as it is |
+| `state_dir` | `/tmp` | an absolute directory in the container that the program's user may write, holding the group's id while it runs |
+| `inside_wait` | `5s` | how long a signal, `pid` and the keeper wait for the group's id to have been written; `0s` never waits |
 | `files_deadline` | `60s` | how long one file operation may take; not zero |
 | `files_max_output` | `67108864` | the most bytes one file operation may print |
 
@@ -57,9 +74,17 @@ that cannot work (zero where it could never succeed is refused, naming the key).
 `tests/conformance.rs` runs the exec and files suites over a stand-in engine (a shell script that runs `exec` with the
 local programs; Unix) and, when `AGENTIC_HOST_TEST_CONTAINER` names a throwaway running container, over it
 (`AGENTIC_HOST_TEST_ENGINE` names the engine, `AGENTIC_HOST_TEST_REQUIRE_CONTAINER=1` makes a missing container a
-failure). The container needs `pgrep` for the kill check.
+failure). `AGENTIC_HOST_TEST_READONLY_CONTAINER` names a second one, read-only with no writable `/tmp` and a writable
+`/state` (`podman run --read-only --read-only-tmpfs=false -v /state IMAGE sleep 100000`). Over the real container the guard's suite also runs: a cancel, a signal by `pid`, a program that ignores
+`TERM`, a time limit, 0, 3 and a signal as exit statuses, 10 MiB of output, a program that closes its input and runs
+on quiet, no terminal, interrupt and quit, no file of the guard left, and a host process killed with SIGKILL after it started a program
+(the test program runs itself as that host). The container needs `sh`, `tr`, `head`, `yes` and `/proc` for it.
 
 ## Gotchas
 
 - A rootless Podman client run as another user than the container's owner cannot see the container.
 - `-i` keeps the client's input open: a program that reads input does not end until `close_input`.
+- A container whose image has no `sh` runs programs with `guard = false`; a state directory the program's user cannot write
+  ends a start with 126 and a line on standard error (`cannot write …: set state_dir to …`) before the program runs;
+  `start` itself succeeds. A read-only container needs `state_dir` on a writable mount.
+- A host killed before this version left no guard behind; what it left running in a container is not looked for.

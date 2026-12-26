@@ -7,8 +7,8 @@
 use agentic_host::Interval;
 use agentic_host::guatiao::library::ProviderError;
 use agentic_host::guatiao::{FromValue, Schema, ToValue};
-use agentic_host_child::Pump;
 use agentic_host_child::posix::refuse;
+use agentic_host_child::{Guard, Pump};
 
 /// Which container, which engine, and the bounds of what is held and waited for.
 #[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq)]
@@ -42,6 +42,19 @@ pub struct ContainerSettings {
     /// Default `3`.
     #[map(default = 3)]
     pub kill_scans: u64,
+    /// Whether a program is started behind a small `sh` script that gives it a group of its own, so that `signal`, `kill`
+    /// and `kill_tree` reach it and what it started inside the container, and so that the program ends when the
+    /// host dies. Needs `sh` in the container; `false` runs the program itself, which then ends only with the
+    /// engine's client. Default `true`.
+    #[map(default = true)]
+    pub guard: bool,
+    /// The directory in the container where a running program's group id is kept while it runs: absolute, writable by
+    /// the program's user. Default `/tmp`.
+    pub state_dir: Option<String>,
+    /// How long a signal, an id lookup or the guard waits for a program just started to have written its group id.
+    /// `0s` never waits. Default `5s`.
+    #[map(default = Interval::from_secs(5))]
+    pub inside_wait: Interval,
     /// How long one file operation (a script run in the container) may take before it is ended and fails. Not zero.
     /// Default `60s`.
     #[map(default = Interval::from_secs(60))]
@@ -63,6 +76,9 @@ impl Default for ContainerSettings {
             chunk: 65_536,
             kill_wait: Interval::from_secs(5),
             kill_scans: 3,
+            guard: true,
+            state_dir: None,
+            inside_wait: Interval::from_secs(5),
             files_deadline: Interval::from_secs(60),
             files_max_output: 67_108_864,
         }
@@ -78,6 +94,16 @@ impl ContainerSettings {
     /// The container, which `check` has seen is there.
     pub(crate) fn container(&self) -> &str {
         self.container.as_deref().unwrap_or_default()
+    }
+
+    /// What ends a program inside the container, when the settings ask for it.
+    pub(crate) fn guard(&self) -> Option<Guard> {
+        self.guard.then(|| {
+            Guard::new(
+                self.state_dir.as_deref().unwrap_or("/tmp"),
+                self.inside_wait.get(),
+            )
+        })
     }
 
     pub(crate) fn pump(&self) -> Pump {
@@ -110,6 +136,13 @@ impl ContainerSettings {
                     "{key} must be a non-empty word that does not start with `-` and holds no NUL byte"
                 )));
             }
+        }
+        if let Some(dir) = &self.state_dir
+            && (!dir.starts_with('/') || dir.contains('\0'))
+        {
+            return Err(refuse(
+                "state_dir must be an absolute path in the container and hold no NUL byte",
+            ));
         }
         for (key, time) in [
             ("probe_timeout", self.probe_timeout),
@@ -198,6 +231,13 @@ mod tests {
                     ..named()
                 },
                 "files_deadline",
+            ),
+            (
+                ContainerSettings {
+                    state_dir: Some("tmp".into()),
+                    ..named()
+                },
+                "state_dir",
             ),
         ] {
             let error = settings.check().expect_err(key);

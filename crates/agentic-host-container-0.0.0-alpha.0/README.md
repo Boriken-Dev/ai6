@@ -10,12 +10,21 @@ with `docker exec` (or `podman exec`), and files are the container's shell's (`S
 
 | Kind | Offers | Lacks |
 | --- | --- | --- |
-| `host_exec` | `start`, `stdin`, `stderr` (apart from standard output), `shell`, `cwd`, `env`, `exit_status` | `signals`, `listed`, `kill_tree`, `x11_forward`: `kill` ends the engine's client and not what it started in the container |
+| `host_exec` | `start`, `stdin`, `stderr` (apart from standard output), `shell`, `cwd`, `env`, `exit_status`, `signals`, `kill_tree` | `listed`, `x11_forward`. With `guard = false`: `signals` and `kill_tree` too, and `kill` ends the engine's client and not what it started in the container |
 | `host_files` | `read`, `write`, `symlink`, `hard_link`, `set_mode`, `set_readonly`, `posix_paths` | `confined`, `atomic_replace`, `set_times`, `sync`, `statvfs`, `list_stats` |
 
 There is no terminal source: `docker exec -t` needs a terminal on the host's side, which a pipe is not.
 
-The container needs `sh`, `cat`, `ls`, `stat`, `tail`, `head` and `dd` (BusyBox has them).
+The container needs `sh`, `cat`, `ls`, `stat`, `tail`, `head` and `dd` (BusyBox has them), and a directory its
+program's user may write (`/tmp`) for the guard.
+
+A program starts through a small `sh` script inside the container (the guard), which writes the program's id to a file
+under `state_dir` (`/tmp`) and then becomes the program. A signal, a kill and `pid` go to the program's group by a second
+`exec`, so a cancel, a time limit and `kill_tree` end the program and everything it started; and a third `exec`, the
+keeper, holds a pipe that the host's death closes, and then ends the group within seconds. The program's standard input,
+output, exit status and terminal (there is none) are what they were: a program killed by a signal still ends with the
+status 128 plus the signal, as the engines report it. A container with no `sh` runs programs with `guard = false`.
+What a host that was killed before this version left behind is not looked for.
 
 ## Installation
 

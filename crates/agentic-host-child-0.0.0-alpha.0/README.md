@@ -10,5 +10,7 @@ command-line client: `agentic-host-adb`, `agentic-host-container` and `agentic-h
 - `posix::Invocation` reads an `ExecStart` for a POSIX target: a working directory, the last change of each variable,
   a script as `shell -c script`, the program behind `env` when the environment must change.
 - `capture` runs a short program to its end for the questions a provider asks its client.
+- `Guard` and `CliExec::guarded`: what ends, on the machine a client reaches, the program the client started (a group of
+  its own, signalled by a second command, ended when the host dies); `agentic-host-container` uses it.
 
 See `AGENTS.md` for the API.
