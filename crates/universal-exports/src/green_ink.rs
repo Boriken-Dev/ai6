@@ -71,6 +71,14 @@ fn registry_error(error: std::io::Error) -> ApiError {
 pub(crate) enum Refusal {
     Api(ApiError),
     Stale(Box<RevisionConflict>),
+    /// The decision names no revision (`400`).
+    NoRevision,
+}
+
+/// A refusal in a sentence, as a client that reads a `400` as JSON shows it.
+#[derive(serde::Serialize)]
+struct SaidWhy {
+    error: &'static str,
 }
 
 impl From<ApiError> for Refusal {
@@ -90,6 +98,12 @@ impl axum::response::IntoResponse for Refusal {
         match self {
             Self::Api(error) => error.into_response(),
             Self::Stale(conflict) => (StatusCode::CONFLICT, Json(*conflict)).into_response(),
+            Self::NoRevision => {
+                let why = SaidWhy {
+                    error: REVISION_MISSING,
+                };
+                (StatusCode::BAD_REQUEST, Json(why)).into_response()
+            }
         }
     }
 }
@@ -103,8 +117,8 @@ fn decision_error(error: std::io::Error) -> Refusal {
 }
 
 /// The revision a decision names, or the sentence that tells an old client to update.
-fn revision_named(revision: Option<u32>) -> Result<u32, ApiError> {
-    revision.ok_or_else(|| ApiError::invalid(REVISION_MISSING.to_owned()))
+fn revision_named(revision: Option<u32>) -> Result<u32, Refusal> {
+    revision.ok_or(Refusal::NoRevision)
 }
 
 /// What a request that is no longer pending says to a person who read `revision` of it.
@@ -2312,7 +2326,9 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), 400, "{verb}");
-            let said = response.text().await.unwrap();
+            // An app of before reads the sentence out of the body's `error`.
+            let said: serde_json::Value = response.json().await.unwrap();
+            let said = said["error"].as_str().unwrap();
             assert!(
                 said.contains("reload Outer Office's page, or update the app or ai6ctl"),
                 "{verb}: {said}"

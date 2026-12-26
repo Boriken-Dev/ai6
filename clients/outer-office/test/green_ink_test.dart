@@ -1121,6 +1121,22 @@ void main() {
       await tester.tap(find.text('Close'));
       await tester.pumpAndSettle();
 
+      // A refusal the gateway writes as plain text is shown as it is.
+      gateway.refuseDecision = () =>
+          http.Response('the note is longer than 2000 bytes', 400);
+      await tester.ensureVisible(find.text('Approve…'));
+      await tester.tap(find.text('Approve…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('the note is longer than 2000 bytes'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('FormatException'), findsNothing);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+
       // A post that got no answer: it is not known, the person looks again, and nothing posts.
       gateway
         ..refuseDecision = null

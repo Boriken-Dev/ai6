@@ -157,21 +157,15 @@ extension MissionBoardBoardGreenInk on MissionBoard {
       case 200:
         return response;
       case 400:
-        final decoded = jsonDecode(response.body);
-        final detail = decoded is Map ? decoded['error'] as String? : null;
-        throw StateError(detail ?? fallbackMessage);
+        throw StateError(_whyRefused(response.body) ?? fallbackMessage);
       case 403:
         throw StateError('Your account lacks $permission in this Operation.');
       case 404 || 409:
-        final decoded = response.body.isNotEmpty
-            ? jsonDecode(response.body)
-            : null;
         final moved = response.statusCode == 409
-            ? GreenInkMoved.tryParse(decoded)
+            ? GreenInkMoved.tryParse(_jsonOrNull(response.body))
             : null;
         if (moved != null) throw moved;
-        final detail = decoded is Map ? decoded['error'] as String? : null;
-        throw StateError(detail ?? conflictMessage);
+        throw StateError(_whyRefused(response.body) ?? conflictMessage);
       default:
         throw StateError(fallbackMessage);
     }
@@ -347,4 +341,21 @@ extension MissionBoardBoardGreenInk on MissionBoard {
       );
     }
   }
+}
+
+Object? _jsonOrNull(String body) {
+  try {
+    return jsonDecode(body);
+  } on FormatException {
+    return null;
+  }
+}
+
+/// The sentence a refusal carries: the `error` of a JSON body, or the body itself, since the
+/// gateway writes most refusals as plain text; null when there is none.
+String? _whyRefused(String body) {
+  final decoded = _jsonOrNull(body);
+  if (decoded is Map) return decoded['error'] as String?;
+  final said = body.trim();
+  return said.isEmpty ? null : said;
 }
