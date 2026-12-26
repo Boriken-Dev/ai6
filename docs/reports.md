@@ -480,7 +480,7 @@ source's reliability, how it was earned and the closed Reports behind it, each o
 A Mission's page has a **Reports** section: those it was begun for or resolves, and those its Agents
 filed while it ran, each opening on this page. It is shown to whoever reads the Operation.
 
-The attention bell and the Overview count unassessed Reports: Universal Exports' attention summary
+The bell and the Overview count unassessed Reports: Universal Exports' attention summary
 (`GET /v1/user/attention`) has a Reports section that reads each scope the person may read through the
 same listing the page uses, so a compartment's crossing is audited as there, and says which scopes it
 read, which are not the person's to see (M's are left unmentioned unless the person holds them) and which

@@ -229,7 +229,10 @@ Copying, counts and a refused window (caney `624a63d`):
   `OoShownOnceDialog` is the dialog of a secret shown once (a key, a new password). A test in `test/not_copied_test.dart` refuses
   the clipboard and looks at what is drawn and that the secret is in no notice or its semantics.
 - `OoShell.counts` gives a section's entry its `badge` (`attentionCount` in `lib/shell/attention_counts.dart`): the open items of the
-  attention summary that route to the page. Caney sums the badges of the sections under More. A page that waits on something
+  attention summary that route to the page (Green Ink counts only those the gateway says need a person, `Attention.needsPerson`; the
+  gateway's word, never the app's, says which an item or a Run is: `RunSummary.attention`, `runGroupOf`). Runs open in groups
+  (`lib/shell/runs_page.dart`), a Run beside its list in `RunDetail` (`lib/shell/run_detail.dart`), holding its green ink request in the
+  same `GreenInkRequestView` as Green Ink; the table is the choice `[oo.appearance] runs_as_table`. Caney sums the badges of the sections under More. A page that waits on something
   else gets its count the same way, by a `ValueListenable<int>`.
 - A refused window of Moneypenny's (`ChatWindowRefused`) keeps her in her layout and says `ShellWords.windowRefused(why)` and, for a
   blocked browser window, `tryAgain`, which asks again from the click. The reason of a page that cannot open windows

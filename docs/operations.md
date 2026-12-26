@@ -691,13 +691,13 @@ its last Run:
 
 | Mission | Badge it gives |
 | --- | --- |
-| An end is filed for it (any `outcome`) | settled: it counts toward progress, and is never needs attention |
-| Not settled, and `blocked`, `stalled`, `quarantined`, `held` or `verifying` | needs attention |
+| An end is filed for it (any `outcome`) | settled: it counts toward progress, and is never needs a look |
+| Not settled, and `blocked`, `stalled`, `quarantined`, `held` or `verifying` | needs a look |
 | Not settled, and queued or working, or reporting no state while a filed brief or a Station names it | active |
 | Nothing names its state, brief or Station | unknown |
 | Its Run ended and no end is filed | idle |
 
-The Operation shows the first that any of its Missions has, in the order needs attention, active,
+The Operation shows the first that any of its Missions has, in the order needs a look, active,
 unknown, then idle (also what an Operation with no Mission shows), and the Overview's list filters by
 each. Its progress line reads `N of M settled Missions succeeded`: settled is any filed end, succeeded is
 `done` with a `confirmed` verdict, and `no Mission settled yet` when none ended.

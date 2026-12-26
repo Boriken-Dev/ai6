@@ -254,7 +254,7 @@ says so. When the person signs out, her tools stop working.
 | Tool | Reads |
 | --- | --- |
 | `compartments` | The compartments you may read: what each grants, what it covers and who is read in, leaving out what you may not see |
-| `attention` | What needs your attention, the answer the Overview page gives: each item current, historical (a refusal a later revision replaced) or unverified, with its link, the scope checked and when, and what could not be checked or is not visible to you |
+| `attention` | What needs a person and what is worth a look, the answer the Overview page gives (each item says `needs_person` or `worth_a_look`, as the bell does): each item current, historical (a refusal a later revision replaced) or unverified, with its link, the scope checked and when, and what could not be checked or is not visible to you |
 | `reports` | The Reports waiting for an assessment in every scope you read, each with its Reports page link and which scopes were read, are not yours or could not be read; assessing happens on the page |
 | `sleepers` | An Operation's Sleepers: what starts each, whether it is stopped or authorized, its next window, its last window with its Mission and how it ended, with the Sleepers page link; authorizing and running one happen on the page, as you |
 | `charges` | The charges you may see: who keeps each, where it runs, whether a Station holds its lease, when it last woke, what its last turn recorded and how it ended, with the Charges page link |
@@ -2093,7 +2093,7 @@ open beside or over the page there is one composer, the chat's; Overview has no 
 card of its own. Switching between the side and expanded views keeps
 the draft, the scroll position and the focus.
 
-"What needs my attention?" is answered from her `attention` tool, the same summary Overview
+"What needs a person?" is answered from her `attention` tool, the same summary Overview
 lists (`GET /v1/user/attention`): each item is **current**, **historical** (it happened and has
 since passed, such as a refusal a later revision replaced) or **unverified** (the Station that
 would say is dark), with its link, the scope checked and when, and the sources that could not

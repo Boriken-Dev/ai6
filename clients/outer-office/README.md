@@ -117,7 +117,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
 - The top bar: the OO wordmark, search across the Operations, Missions, Runs and
   Stations on the board (Ctrl+K, or ⌘K on macOS, opens it unless the key would type a
   character into a text field; results say they are "in the loaded board", each opens what it
-  names, and a miss says "No matches in the loaded board"), **Ask Moneypenny**, the bell **Needs attention** (a
+  names, and a miss says "No matches in the loaded board"), **Ask Moneypenny**, the bell (**Needs a person** and **Worth a look**) (a
   count of the items above, derived and never stored, with no unread state; its menu opens
   each item's page and, under **Your requests**, lists the controls you asked for that are
   not yet applied or refused, offering **Check again** on an outcome unknown), a **Demo
