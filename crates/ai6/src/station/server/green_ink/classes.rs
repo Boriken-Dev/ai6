@@ -192,7 +192,13 @@ pub(in super::super) fn decide_by_charge(
 
 /// Audits `action` on a request: the target names the request and its step, never the
 /// Agent's reason.
-pub(super) fn audit(state: &DaemonState, action: &str, actor: &str, request: &ApprovalRequest, at: f64) {
+pub(super) fn audit(
+    state: &DaemonState,
+    action: &str,
+    actor: &str,
+    request: &ApprovalRequest,
+    at: f64,
+) {
     let record = AuditRecord {
         id: format!("{action}-{}", uuid::Uuid::new_v4().simple()),
         actor: actor.to_owned(),
@@ -210,7 +216,12 @@ pub(super) fn audit(state: &DaemonState, action: &str, actor: &str, request: &Ap
     }
 }
 
-pub(super) fn record_event(state: &DaemonState, request: &ApprovalRequest, action: &str, actor: &str) {
+pub(super) fn record_event(
+    state: &DaemonState,
+    request: &ApprovalRequest,
+    action: &str,
+    actor: &str,
+) {
     let event = TimelineEvent::new(
         TIMELINE_KIND,
         action,
@@ -231,13 +242,10 @@ pub(super) fn record_event(state: &DaemonState, request: &ApprovalRequest, actio
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+
     use super::super::super::tests::test_state;
     use super::super::*;
     use crate::directorates::registry::approvals::ClassAuthorization;
-    
 
     #[test]
     fn a_class_authorisation_approves_at_once_unless_the_run_is_exposed() {

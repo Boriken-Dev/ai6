@@ -1,13 +1,11 @@
 //! Test doubles and helpers used by the tests of several modules.
 
+use super::super::tests::{RECORDED_MESSAGES, test_state};
 use super::*;
+use crate::directorates::registry::mission_issues::LinkState;
 use std::path::Path as FsPath;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use super::super::tests::{
-    RECORDED_MESSAGES, test_state,
-};
-use crate::directorates::registry::mission_issues::LinkState;
 
 /// 007 runs on the recording mock, which reports its Run blocked at once and then stays
 /// quiet; its Watchdog stalls a quiet Run after 5 seconds, long enough for a
@@ -65,8 +63,7 @@ pub(super) async fn call_named(
     use rmcp::ServiceExt;
     use rmcp::model::{CallToolRequestParams, ContentBlock};
     use rmcp::transport::{
-        StreamableHttpClientTransport,
-        streamable_http_client::StreamableHttpClientTransportConfig,
+        StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     };
     let environment = state.runs.lock().unwrap()[mission_id].environment.clone();
     let transport = StreamableHttpClientTransport::with_client(

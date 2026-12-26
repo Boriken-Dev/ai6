@@ -101,9 +101,10 @@ impl Desk {
             .roster
             .operation(&checked.operation)
             .map_err(|_| "the Operation is not configured on this Station".to_owned())?;
-        let clearance = super::super::agents::effective(state, Some(&checked.operation), &checked.agent)
-            .map_err(|_| "the Agent is not configured for this Operation".to_owned())?
-            .clearance;
+        let clearance =
+            super::super::agents::effective(state, Some(&checked.operation), &checked.agent)
+                .map_err(|_| "the Agent is not configured for this Operation".to_owned())?
+                .clearance;
         let policy = &operation.green_ink;
         let mut answers = Vec::new();
         for (kind, target) in checked.steps {
@@ -155,10 +156,9 @@ impl Desk {
                     ),
                 };
             if status == "needs_approval" {
-                let run = checked
-                    .run
-                    .clone()
-                    .or_else(|| super::super::run_hold(state, &checked.mission).map(|hold| hold.id));
+                let run = checked.run.clone().or_else(|| {
+                    super::super::run_hold(state, &checked.mission).map(|hold| hold.id)
+                });
                 let filed = match run {
                     Some(run) => self.request(Asked {
                         operation: checked.operation.clone(),
@@ -580,15 +580,15 @@ pub(super) fn ask_tracker(
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path as FsPath;
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
     use super::super::super::tests::{
         RECORDED_RESUMES, start_mission_by_id, test_state, wait_for_state,
     };
     use super::super::*;
     use crate::directorates::registry::approvals::Ruling;
     use crate::directorates::registry::mission_issues::LinkState;
+    use std::path::Path as FsPath;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     #[tokio::test]
     async fn a_turn_that_ends_while_waiting_is_resumed_with_the_refusal() {
@@ -833,7 +833,10 @@ mod tests {
     }
 
     /// The way a Run in this process reaches its own gate.
-    fn own_path(state: &DaemonState, mission_id: &str) -> Option<super::super::super::recovery::GatePath> {
+    fn own_path(
+        state: &DaemonState,
+        mission_id: &str,
+    ) -> Option<super::super::super::recovery::GatePath> {
         let runs = state.runs.lock().unwrap();
         let endpoint = runs.get(mission_id)?.cables_mcp.as_ref()?;
         Some(super::super::super::recovery::GatePath::Local {

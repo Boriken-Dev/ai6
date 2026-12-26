@@ -338,7 +338,8 @@ fn gates_green_ink(state: &DaemonState, request: &ApprovalRequest) -> bool {
     let Ok(operation) = state.roster.operation(&request.operation) else {
         return true;
     };
-    let Ok(agent) = super::super::agents::effective(state, Some(&request.operation), &request.agent)
+    let Ok(agent) =
+        super::super::agents::effective(state, Some(&request.operation), &request.agent)
     else {
         return true;
     };
@@ -865,15 +866,13 @@ fn decision_text(approval: &Approval, now: f64) -> String {
 
 #[cfg(test)]
 mod tests {
-    
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
-    use super::super::super::tests::{
-        start_mission_by_id, wait_for_state,
-    };
+
+    use super::super::super::tests::{start_mission_by_id, wait_for_state};
     use super::super::*;
     use crate::directorates::registry::approvals::{ClassAuthorization, Ruling};
     use crate::directorates::registry::mission_issues::LinkState;
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     /// Ends the Station of a test when the test ends, whether it passed or failed.
     struct EndsStation(Arc<std::sync::atomic::AtomicBool>);

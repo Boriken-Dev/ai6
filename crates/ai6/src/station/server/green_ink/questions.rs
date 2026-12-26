@@ -49,7 +49,11 @@ impl Desk {
     ///
     /// As [`Desk::request`], and a message for a request that is not this Mission's, was not
     /// sent back, was decided, or whose step is of another kind.
-    pub(in super::super) fn revise(&self, asked: Asked, request_id: &str) -> Result<Answer, String> {
+    pub(in super::super) fn revise(
+        &self,
+        asked: Asked,
+        request_id: &str,
+    ) -> Result<Answer, String> {
         self.ask(asked, false, Some(request_id), false)
     }
 
@@ -153,9 +157,10 @@ impl Desk {
             .roster
             .operation(&asked.operation)
             .map_err(|_| "the Operation is not configured on this Station".to_owned())?;
-        let clearance = super::super::agents::effective(state, Some(&asked.operation), &asked.agent)
-            .map_err(|_| "the Agent is not configured for this Operation".to_owned())?
-            .clearance;
+        let clearance =
+            super::super::agents::effective(state, Some(&asked.operation), &asked.agent)
+                .map_err(|_| "the Agent is not configured for this Operation".to_owned())?
+                .clearance;
         let (scope, _, _) = check_step(
             &operation.green_ink,
             &state.station.limits().approvals,
@@ -380,9 +385,10 @@ impl Desk {
         if mission.is_none() && !publication {
             return Err("this Station has no such Mission".to_owned());
         }
-        let clearance = super::super::agents::effective(state, Some(&asked.operation), &asked.agent)
-            .map_err(|_| "the Agent is not configured for this Operation".to_owned())?
-            .clearance;
+        let clearance =
+            super::super::agents::effective(state, Some(&asked.operation), &asked.agent)
+                .map_err(|_| "the Agent is not configured for this Operation".to_owned())?
+                .clearance;
         let most_options = state.intake.limits().approvals.options;
         if !most_options.allows(asked.options.len()) {
             return Err(format!(
@@ -764,15 +770,12 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
-    use super::super::super::tests::{
-        start_mission_by_id, test_state, wait_for_state,
-    };
+
+    use super::super::super::tests::{start_mission_by_id, test_state, wait_for_state};
     use super::super::*;
     use crate::directorates::registry::approvals::Ruling;
-    
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
 
     fn secret_use(mission_id: &str, run: &str) -> UseAsked {
         UseAsked {

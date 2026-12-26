@@ -40,12 +40,12 @@ pub(super) use self::classes::*;
 pub(super) use self::delivery::*;
 #[cfg(test)]
 use self::test_support::*;
-#[cfg(test)]
-mod test_support;
+mod checks;
 mod classes;
 mod delivery;
-mod checks;
 mod questions;
+#[cfg(test)]
+mod test_support;
 
 /// The event kind that reports a request waiting for green ink, and its decision.
 pub(super) const GREEN_INK_EVENT: &str = "green_ink";
@@ -151,8 +151,5 @@ impl Desk {
     }
 }
 
-
 #[cfg(test)]
-mod tests {
-    
-}
+mod tests {}
