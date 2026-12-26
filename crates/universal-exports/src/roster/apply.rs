@@ -1103,7 +1103,6 @@ pub(crate) async fn resources(
 mod tests {
     use super::super::test_support::*;
     use crate::controls::tests::served_with_roster;
-    use ai6::directorates::registry::backend::*;
     use axum::http::StatusCode;
     use serde_json::json;
     use std::sync::Arc;
