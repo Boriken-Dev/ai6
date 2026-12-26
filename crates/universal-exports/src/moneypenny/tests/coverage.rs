@@ -1378,6 +1378,7 @@ type Constants = &'static [(&'static str, &'static str)];
 /// Where the gateway's own routes are written, and the constants they name.
 const SOURCES: &[(&str, &str, Constants)] = &[
     ("lib.rs", include_str!("../../lib.rs"), &[]),
+    ("routes.rs", include_str!("../../routes.rs"), &[]),
     (
         "liaison/http.rs",
         include_str!("../../liaison/http.rs"),
