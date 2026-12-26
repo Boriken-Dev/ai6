@@ -223,14 +223,22 @@ class _OoLinkState extends State<OoLink> {
 }
 
 /// A line of names and words, such as `Operation G · Mission m-1 · by ana`: each item is a word
-/// (`(text, null)`) or a name that opens its route, kept apart by [separator], wrapping as the
-/// width needs.
+/// (`(text, null)`) or a name that opens its route, and [more] are pieces after them that are
+/// neither, such as a time. They are kept apart by [separator], wrapping as the width needs; a
+/// separator stays with what is before it, so no line begins with one.
 class OoLinkLine extends StatelessWidget {
-  const OoLinkLine(this.items, {this.style, this.separator = ' · ', super.key});
+  const OoLinkLine(
+    this.items, {
+    this.style,
+    this.separator = ' · ',
+    this.more = const [],
+    super.key,
+  });
 
   final List<(String, OoRoute?)> items;
   final TextStyle? style;
   final String separator;
+  final List<Widget> more;
 
   @override
   Widget build(BuildContext context) {
@@ -238,16 +246,33 @@ class OoLinkLine extends StatelessWidget {
         style ??
         Theme.of(context).textTheme.bodySmall
             ?.copyWith(color: OoTokens.of(context).muted);
+    final count = items.length + more.length;
+    final pieces = [
+      for (final (index, (word, route)) in items.indexed)
+        if (route != null)
+          OoLink(word, route: route, style: text)
+        else
+          // A word with a separator after it may have to wrap to leave the separator room.
+          Text(word, style: text, softWrap: index < count - 1),
+      ...more,
+    ];
+    final after = Text(separator.trimRight(), style: text);
     return Wrap(
+      // In the place of the space the separator had after it.
+      spacing: 4,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        for (final (index, (word, route)) in items.indexed) ...[
-          if (index > 0) Text(separator, style: text),
-          if (route == null)
-            Text(word, style: text, softWrap: false)
+        for (final (index, piece) in pieces.indexed)
+          if (index == count - 1)
+            piece
           else
-            OoLink(word, route: route, style: text),
-        ],
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: piece),
+                after,
+              ],
+            ),
       ],
     );
   }

@@ -1458,38 +1458,37 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
           ],
         ),
         const SizedBox(height: 4),
-        Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            OoLinkLine([
-              if (widget.operationId == null)
-                (
-                  'Operation ${OperationNames.of(request.operationId)}',
-                  OoLinkTo.operation(request.operationId),
-                ),
+        OoLinkLine(
+          [
+            if (widget.operationId == null)
               (
-                'Agent ${request.agent}',
-                OoLinkTo.agent(request.agent, operation: request.operationId),
+                'Operation ${OperationNames.of(request.operationId)}',
+                OoLinkTo.operation(request.operationId),
               ),
+            (
+              'Agent ${request.agent}',
+              OoLinkTo.agent(request.agent, operation: request.operationId),
+            ),
+            (
+              'Mission ${widget.board.handleOf(request.operationId, request.missionId)}',
+              OoLinkTo.mission(request.operationId, request.missionId),
+            ),
+            if (widget.showRun)
               (
-                'Mission ${widget.board.handleOf(request.operationId, request.missionId)}',
-                OoLinkTo.mission(request.operationId, request.missionId),
+                'Run ${shortRunId(request.runId)}',
+                OoLinkTo.run(request.operationId, request.runId),
               ),
-              if (widget.showRun)
-                (
-                  'Run ${shortRunId(request.runId)}',
-                  OoLinkTo.run(request.operationId, request.runId),
-                ),
-            ], style: DefaultTextStyle.of(context).style),
-            const Text(' · '),
+          ],
+          style: DefaultTextStyle.of(context).style,
+          more: [
             OoTime(
               request.expiresAt,
               prefix: 'expires ',
               style: DefaultTextStyle.of(context).style,
             ),
-            Text(' · on expiry: ${request.onExpiryText}'),
+            Text('on expiry: ${request.onExpiryText}'),
             if (request.recommended != null)
-              Text(' · recommended: ${request.recommended}'),
+              Text('recommended: ${request.recommended}'),
           ],
         ),
         if (_showDiff && request.earlier.isNotEmpty) ...[
