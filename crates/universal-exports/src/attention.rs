@@ -732,8 +732,8 @@ pub(crate) async fn read(
                 None,
                 run.updated_at,
             );
-            blocked.attention =
-                run_attention(Some("blocked"), run.reason.as_deref()).unwrap_or(Attention::WorthALook);
+            blocked.attention = run_attention(Some("blocked"), run.reason.as_deref())
+                .unwrap_or(Attention::WorthALook);
             found.push(blocked);
         }
     }
@@ -1231,8 +1231,8 @@ fn scope_of(operation: Option<&str>) -> String {
 /// needs somebody. Everything else is a fault or a change worth a look.
 pub(crate) fn attention_of(kind: &str) -> Attention {
     match kind {
-        "green_ink" | "secret_prompt" | "held_brief" | "mission_proposal" | "assistant_proposal"
-        | "login_needs_person" => Attention::NeedsPerson,
+        "green_ink" | "secret_prompt" | "held_brief" | "mission_proposal"
+        | "assistant_proposal" | "login_needs_person" => Attention::NeedsPerson,
         _ => Attention::WorthALook,
     }
 }
@@ -1580,7 +1580,10 @@ mod tests {
             &["Stations".to_owned()],
             &[gap("Stations")],
         );
-        assert!(!said.contains("Nothing needs a person or a look now"), "{said}");
+        assert!(
+            !said.contains("Nothing needs a person or a look now"),
+            "{said}"
+        );
         assert!(said.contains("Could not be checked: Stations."), "{said}");
         let clear = headline("All", 0, 0, 0, 0, 0, &[], &[]);
         assert_eq!(clear, "Nothing needs a person or a look now in All.");
@@ -1675,10 +1678,7 @@ mod tests {
         for state in ["stalled", "failed", "quarantined", "held"] {
             assert_eq!(run(state, None), Some(Attention::WorthALook), "{state}");
         }
-        assert_eq!(
-            run("blocked", Some("budget")),
-            Some(Attention::WorthALook)
-        );
+        assert_eq!(run("blocked", Some("budget")), Some(Attention::WorthALook));
         assert_eq!(run("blocked", None), Some(Attention::WorthALook));
         for state in ["working", "queued", "done", "parked", "abandoned"] {
             assert_eq!(run(state, None), None, "{state}");

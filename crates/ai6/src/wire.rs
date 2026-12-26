@@ -77,9 +77,7 @@ pub use ai6_diptel::station::{
 /// Which of two things a condition is for the person: it waits for them, or it is worth their look.
 ///
 /// A client that reads a word it does not know treats it as `worth_a_look`.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, guatiao::Schema,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, guatiao::Schema)]
 #[serde(rename_all = "snake_case")]
 #[map(rename_all = "snake_case")]
 pub enum Attention {
