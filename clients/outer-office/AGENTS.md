@@ -167,7 +167,6 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   sets before their record arrives is not replaced by it (`MoneypennyChat.restore`). Her own window is ours
   (`chatWindowOpener`), not the frame's: the panel is `windowed: false`. `[oo.chat] width_step` is the
   frame's `dividerStep`.
-- The Windows runner starts `FlutterEngine` without a `FlutterViewController` host. `WindowManager` owns all native views, so do not reintroduce the legacy blank host window alongside the Dart-created windows.
   Docked and full she has no bar of her own: the frame's (`ShellPanel.menu` is `chatFrameMenu`, the words are
   `OoSearchWords`'s `panelMenu`, `panelFocus`, `panelRestore`, `panelClose`); `ChatPanel(framed: true)` draws
   only her status line. Floating and in her window she draws a bar of caney's `ToolButton` and `ToolMenu`
@@ -178,6 +177,8 @@ whose origin is not `https://` and the relying party ID is refused before the pr
   `minRowHeight`/`rowHeight` of its own. `OoTabs` is caney's `TabStrip` (`keep: true` keeps each body's state, as a
   Run's terminal needs; a page that passes `onSelect` holds the choice). `OoEmptyState`, `SettingsSwitch`, `AppLink`
   (`OoLink`: our colour, underline and phone target kept) and `QrPicture` are caney's.
+  `AppWindows.attended` is read in one place, `AwayNotices.attach`; sign-in and renewal never read it.
+- The Windows runner starts `FlutterEngine` without a `FlutterViewController` host. `WindowManager` owns all native views, so do not reintroduce the legacy blank host window alongside the Dart-created windows.
   `AppWindows.attended` is read in one place, `AwayNotices.attach`; sign-in and renewal never read it.
 - The live terminal uses Guatiao's Dart wire receiver. A browser with X25519
   shares its Noise link with Moneypenny through `BrowserLinks`; the plain
