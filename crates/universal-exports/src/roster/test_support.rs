@@ -1,10 +1,10 @@
 //! Test doubles and helpers used by the tests of several modules.
 
-use std::sync::Arc;
+use crate::controls::tests::{Served, served_with_roster};
 use ai6::directorates::registry::backend::*;
 use axum::http::StatusCode;
 use serde_json::json;
-use crate::controls::tests::{Served, served_with_roster};
+use std::sync::Arc;
 
 pub(super) const ROLES: &str = r#"
         [role.roster-readers]
@@ -143,7 +143,9 @@ pub(super) fn held_charges(source: &ai6::SqlProvider) -> Vec<String> {
 }
 
 #[cfg(feature = "cli")]
-pub(super) fn sql_source(directory: &crate::controls::tests::CaseDir) -> (Arc<ai6::SqlProvider>, String) {
+pub(super) fn sql_source(
+    directory: &crate::controls::tests::CaseDir,
+) -> (Arc<ai6::SqlProvider>, String) {
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
     (
         Arc::new(ai6::SqlProvider::open(&location).unwrap()),
@@ -186,7 +188,11 @@ pub(super) async fn with_sleepers(served: &Served) {
     assert_eq!(status, StatusCode::OK, "{first}");
 }
 
-pub(super) fn provider(id: &str, kind: &str, schema: Option<serde_json::Value>) -> serde_json::Value {
+pub(super) fn provider(
+    id: &str,
+    kind: &str,
+    schema: Option<serde_json::Value>,
+) -> serde_json::Value {
     let mut entry = json!({
         "id": id, "name": id, "version": "1", "kinds": [kind],
         "digest": format!("sha256:{id}")

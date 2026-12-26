@@ -30,13 +30,13 @@ pub use self::effective::*;
 pub use self::findings::*;
 pub(crate) use self::history::*;
 pub(crate) use self::write::*;
+mod apply;
+mod effective;
+mod findings;
+mod history;
 #[cfg(test)]
 mod test_support;
-mod apply;
 mod write;
-mod history;
-mod findings;
-mod effective;
 
 /// The authorization resource of the roster.
 pub(crate) const ROSTER_RESOURCE: &str = "config:roster";
@@ -76,8 +76,5 @@ fn roster_of(source: &dyn ai6::ConfigProvider) -> Option<ai6::Roster> {
     source.load("").ok().map(|snapshot| snapshot.roster)
 }
 
-
 #[cfg(test)]
-mod tests {
-    
-}
+mod tests {}

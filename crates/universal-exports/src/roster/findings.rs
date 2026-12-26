@@ -403,7 +403,10 @@ pub(crate) struct Scoped {
     pub(super) confirm: bool,
 }
 
-pub(super) fn scope_of(record: ConfigRecord, scoped: &Scoped) -> Result<ai6::ConfigScope, ApiError> {
+pub(super) fn scope_of(
+    record: ConfigRecord,
+    scoped: &Scoped,
+) -> Result<ai6::ConfigScope, ApiError> {
     match scoped.station.as_deref() {
         None => Ok(ai6::ConfigScope::Global),
         Some(id) if record.station_scoped() && ai6::ConfigScope::is_plain(id) => {
@@ -421,7 +424,9 @@ pub(super) fn checked_key(key: &str, bytes: ai6::Limit) -> Result<(), ApiError> 
     }
 }
 
-pub(super) fn source(gateway: &Gateway) -> Result<std::sync::Arc<dyn ai6::ConfigProvider>, ApiError> {
+pub(super) fn source(
+    gateway: &Gateway,
+) -> Result<std::sync::Arc<dyn ai6::ConfigProvider>, ApiError> {
     gateway.roster.clone().ok_or_else(ApiError::unavailable)
 }
 
@@ -760,12 +765,12 @@ pub(super) fn placeholder_refusal(definition: &StoredRecord) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use super::super::test_support::*;
+    use crate::controls::tests::{Served, served_with_roster};
     use ai6::directorates::registry::backend::*;
     use axum::http::StatusCode;
     use serde_json::json;
-    use crate::controls::tests::{Served, served_with_roster};
-    use super::super::test_support::*;
+    use std::sync::Arc;
 
     #[tokio::test]
     async fn a_configuration_directory_is_listed_but_takes_no_edits() {

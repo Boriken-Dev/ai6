@@ -86,7 +86,10 @@ impl From<ai6::directorates::m::locks::Bound> for EffectiveBound {
 /// What the write that took the roster from `before` to `after` does to a parent's ceilings: a
 /// subtree cap raised or lifted, a key dropped from `locked`, a locked value raised, an
 /// Operation removed with a cap or a lock.
-pub(super) fn ceiling_changes(before: Option<ai6::Roster>, after: Option<ai6::Roster>) -> Vec<String> {
+pub(super) fn ceiling_changes(
+    before: Option<ai6::Roster>,
+    after: Option<ai6::Roster>,
+) -> Vec<String> {
     match (before, after) {
         (Some(before), Some(after)) => {
             ai6::directorates::m::locks::ceiling_changes(&before, &after)
@@ -182,12 +185,12 @@ pub(crate) async fn effective(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use super::super::test_support::*;
+    use crate::controls::tests::{Served, served_with_roster};
     use ai6::directorates::registry::backend::*;
     use axum::http::StatusCode;
     use serde_json::json;
-    use crate::controls::tests::{Served, served_with_roster};
-    use super::super::test_support::*;
+    use std::sync::Arc;
 
     const SETTINGS_ROLES: &str = r#"
         [role.readers]

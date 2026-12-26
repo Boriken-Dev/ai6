@@ -876,12 +876,12 @@ struct Held {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use super::super::test_support::*;
+    use crate::controls::tests::{Served, served_with_roster};
     use ai6::directorates::registry::backend::*;
     use axum::http::StatusCode;
     use serde_json::json;
-    use crate::controls::tests::{Served, served_with_roster};
-    use super::super::test_support::*;
+    use std::sync::Arc;
 
     #[cfg(feature = "cli")]
     #[tokio::test]
