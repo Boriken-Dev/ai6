@@ -153,7 +153,8 @@
           "brief:source"
         ],
         "station_id": "S1",
-        "agent": "007"
+        "agent": "007",
+        "attention": null
       }
     ],
     "brief": null,
@@ -176,7 +177,8 @@
         "updated_at": null,
         "exposure": [],
         "station_id": null,
-        "agent": null
+        "agent": null,
+        "attention": null
       }
     ],
     "brief": null,
@@ -200,7 +202,8 @@
         "updated_at": null,
         "exposure": [],
         "station_id": null,
-        "agent": null
+        "agent": null,
+        "attention": null
       }
     ],
     "brief": null,
@@ -214,6 +217,7 @@
     {
       "id": "config_refused:worker:78",
       "kind": "config_refused",
+      "attention": "worth_a_look",
       "condition": "current",
       "title": "Station worker refused a configuration (revision 78)",
       "detail": "configuration revision 78: no",
@@ -242,6 +246,7 @@
     {
       "id": "config_refused:other:5",
       "kind": "config_refused",
+      "attention": "worth_a_look",
       "condition": "current",
       "title": "Station other refused a configuration (revision 5)",
       "detail": "configuration revision 5: no",
@@ -304,6 +309,7 @@
     {
       "id": "config_refused:other:5",
       "kind": "config_refused",
+      "attention": "worth_a_look",
       "condition": "current",
       "title": "Station other refused a configuration (revision 5)",
       "detail": "configuration revision 5: no",
