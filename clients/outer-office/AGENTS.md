@@ -240,14 +240,14 @@ Copying, counts and a refused window (caney `624a63d`):
 - `OoBreakpoints.frame` leaves `ShellBreakpoints.short` at 480: a window lower than that and as wide as the labelled rail has the icon
   rail; a phone on its side, 844 by 390, is below `compact` and has the drawer with the page under the top bar.
 
-Lists, choices and command lines (caney `2fece3b`, coqui-acp `5a3e40b`):
+Lists, choices and command lines (caney `ed935a7`, coqui-acp `5a3e40b`):
 - A choice out of a few is caney's `SegmentedChoice` (`OoSegments` is gone); it is a button with a menu where its labels do not fit
   the width its parent allows, so in a `Row` it needs `Expanded` or `Flexible`, and in an `IntrinsicWidth` a width. A command to run is
-  caney's `CommandLine` (`OoCommandLine` is gone); a refused copy is said under it in `ShellWords.copyRefused`.
+  caney's `CommandLine` (`OoCommandLine` is gone); a refused copy is said under it in `ShellWords.copyRefused`. It draws a command word by word, so a test finds it by `find.bySemanticsLabel`.
 - Moneypenny's request for a tool (`PermissionRequestCard`, `lib/assistant/own_agent_chat.dart`) is the package's
   `PermissionCard(layout: PermissionLayout.onceFirst, request: id)` while it waits, in the app's words (`PermissionWords`: the
   question is the tool's title, `needsInput` says "Your agent asks to use a tool", Allow once and Refuse are the request's
   `allow_label` and `refuse_label`); the kind, the note and the time left are its `notes`. Once it is answered, expired or cancelled the
   card is the old line with its status. The attached Run's view (`lib/charges/attach_view.dart`) keeps the package's default layout.
 - A test finds a table's row, or card, by `rowOf(id)` and its header by `headerOf(label)` (`test/table_finders.dart`): the row is the
-  subtree keyed by the row's id.
+  subtree keyed by the row's id (caney `ed935a7`: its `_IdRow`).
