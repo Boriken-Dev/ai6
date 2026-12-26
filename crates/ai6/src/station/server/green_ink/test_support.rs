@@ -5,9 +5,8 @@ use std::path::Path as FsPath;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 use super::super::tests::{
-    RECORDED_MESSAGES, RECORDED_RESUMES, start_mission_by_id, test_state, wait_for_state,
+    RECORDED_MESSAGES, test_state,
 };
-use crate::directorates::registry::approvals::{ClassAuthorization, Ruling};
 use crate::directorates::registry::mission_issues::LinkState;
 
 /// 007 runs on the recording mock, which reports its Run blocked at once and then stays

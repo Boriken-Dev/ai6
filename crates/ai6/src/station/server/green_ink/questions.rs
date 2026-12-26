@@ -764,15 +764,15 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path as FsPath;
+    
     use std::sync::atomic::Ordering;
     use std::time::Duration;
     use super::super::super::tests::{
-        RECORDED_MESSAGES, RECORDED_RESUMES, start_mission_by_id, test_state, wait_for_state,
+        start_mission_by_id, test_state, wait_for_state,
     };
     use super::super::*;
-    use crate::directorates::registry::approvals::{ClassAuthorization, Ruling};
-    use crate::directorates::registry::mission_issues::LinkState;
+    use crate::directorates::registry::approvals::Ruling;
+    
 
     fn secret_use(mission_id: &str, run: &str) -> UseAsked {
         UseAsked {

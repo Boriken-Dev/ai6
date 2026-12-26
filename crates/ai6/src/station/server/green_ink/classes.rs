@@ -231,15 +231,13 @@ pub(super) fn record_event(state: &DaemonState, request: &ApprovalRequest, actio
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path as FsPath;
-    use std::sync::atomic::Ordering;
-    use std::time::Duration;
-    use super::super::super::tests::{
-        RECORDED_MESSAGES, RECORDED_RESUMES, start_mission_by_id, test_state, wait_for_state,
-    };
+    
+    
+    
+    use super::super::super::tests::test_state;
     use super::super::*;
-    use crate::directorates::registry::approvals::{ClassAuthorization, Ruling};
-    use crate::directorates::registry::mission_issues::LinkState;
+    use crate::directorates::registry::approvals::ClassAuthorization;
+    
 
     #[test]
     fn a_class_authorisation_approves_at_once_unless_the_run_is_exposed() {

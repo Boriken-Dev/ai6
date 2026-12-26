@@ -584,10 +584,10 @@ mod tests {
     use std::sync::atomic::Ordering;
     use std::time::Duration;
     use super::super::super::tests::{
-        RECORDED_MESSAGES, RECORDED_RESUMES, start_mission_by_id, test_state, wait_for_state,
+        RECORDED_RESUMES, start_mission_by_id, test_state, wait_for_state,
     };
     use super::super::*;
-    use crate::directorates::registry::approvals::{ClassAuthorization, Ruling};
+    use crate::directorates::registry::approvals::Ruling;
     use crate::directorates::registry::mission_issues::LinkState;
 
     #[tokio::test]
