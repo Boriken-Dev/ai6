@@ -1576,12 +1576,13 @@ mod tests {
             0,
             0,
             0,
+            0,
             &["Stations".to_owned()],
             &[gap("Stations")],
         );
         assert!(!said.contains("Nothing needs a person or a look now"), "{said}");
         assert!(said.contains("Could not be checked: Stations."), "{said}");
-        let clear = headline("All", 0, 0, 0, 0, &[], &[]);
+        let clear = headline("All", 0, 0, 0, 0, 0, &[], &[]);
         assert_eq!(clear, "Nothing needs a person or a look now in All.");
     }
 
@@ -1609,7 +1610,7 @@ mod tests {
             gap_label(&read),
             "Audit (station:a, station:b): user access providers are unavailable"
         );
-        let said = headline("All", 0, 0, 0, 0, &[gap_label(&read)], &[read]);
+        let said = headline("All", 0, 0, 0, 0, 0, &[gap_label(&read)], &[read]);
         assert!(said.contains("unavailable."), "{said}");
     }
 
