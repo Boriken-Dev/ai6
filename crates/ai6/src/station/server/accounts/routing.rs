@@ -21,7 +21,11 @@ pub(super) struct Held {
 /// Whether a Run can move away from `account` of `pool` and keep its history: the harness's own environment kinds
 /// do, and so does an account of a kind a provider defines whose slot in the harness is a variable. One that cannot
 /// be resolved (its provider is not loaded) does not.
-pub(in super::super) fn carries(state: &DaemonState, pool: &AccountPool, account: &Account) -> bool {
+pub(in super::super) fn carries(
+    state: &DaemonState,
+    pool: &AccountPool,
+    account: &Account,
+) -> bool {
     match account.carries_run_natively() {
         Some(carries) => carries,
         None => super::super::provided::resolve(state, pool, account)
@@ -52,7 +56,11 @@ pub(in super::super) enum Source {
 
 /// Where `agent`, on the route it works on, draws its account for `operation`. A pool named where
 /// the Station has no loadouts is refused, since nothing is there to read its accounts from.
-pub(in super::super) fn source_of(state: &DaemonState, operation: Option<&str>, agent: &Agent) -> Source {
+pub(in super::super) fn source_of(
+    state: &DaemonState,
+    operation: Option<&str>,
+    agent: &Agent,
+) -> Source {
     let Some(catalog) = state.station.credentials.catalog() else {
         return match &agent.pool {
             Some(pool) => Source::Refused(format!("pool {pool:?} is not configured")),
@@ -112,7 +120,11 @@ pub(in super::super) fn best_account(
 }
 
 /// Why `pools` have no account with room, as a person reads it.
-pub(in super::super) fn no_room(pools: &[&AccountPool], states: &[AccountState], now: f64) -> String {
+pub(in super::super) fn no_room(
+    pools: &[&AccountPool],
+    states: &[AccountState],
+    now: f64,
+) -> String {
     let ids: Vec<String> = pools.iter().map(|pool| pool.id().to_owned()).collect();
     placement::no_account_headroom("", &ids, frees_at(pools, states, now)).reason
 }
@@ -340,23 +352,19 @@ pub(super) fn frees_at(pools: &[&AccountPool], states: &[AccountState], now: f64
 
 #[cfg(test)]
 mod tests {
-    
+
+    use super::super::testing::POOLED_RESET;
+    use super::super::*;
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::Path;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
-    use super::super::testing::POOLED_RESET;
-    use super::super::*;
-    
+
     use crate::directorates::m::mission::MissionState;
-    
-    
-    
+
     use super::super::super::tests::limited_state;
-    use super::super::super::{
-        publish_station_check_in, schedule_intake_once,
-    };
+    use super::super::super::{publish_station_check_in, schedule_intake_once};
     use crate::station::plugins::account_testing::{
         self, KIND as GATEWAY_KIND, PROVIDER as GATEWAY,
     };
@@ -403,18 +411,19 @@ mod tests {
         .unwrap();
         // The same state directory under a Station that remembers nothing.
         let mut restarted = state.clone();
-        restarted.station.credentials.accounts.logins = super::super::super::logins::LoginDesk::builder()
-            .vault(
-                state
-                    .station
-                    .credentials
-                    .accounts
-                    .logins
-                    .vault()
-                    .unwrap()
-                    .clone(),
-            )
-            .build();
+        restarted.station.credentials.accounts.logins =
+            super::super::super::logins::LoginDesk::builder()
+                .vault(
+                    state
+                        .station
+                        .credentials
+                        .accounts
+                        .logins
+                        .vault()
+                        .unwrap()
+                        .clone(),
+                )
+                .build();
         super::super::super::logins::recover(&restarted);
         let name = crate::directorates::q::logins::sealed_name(&AccountRef::new("free", "shared"));
         assert_eq!(
@@ -853,8 +862,9 @@ api_key = "sk-inline-canary-7"
             super::super::super::provided::view(&state, pools[0].get("inline").unwrap())
                 .expect("the provider is loaded");
         assert_eq!(view_notices, ["the key is sent to the address named here"]);
-        let (settings, _) = super::super::super::provided::view(&state, pools[0].get("inline").unwrap())
-            .expect("the provider is loaded");
+        let (settings, _) =
+            super::super::super::provided::view(&state, pools[0].get("inline").unwrap())
+                .expect("the provider is loaded");
         assert!(
             settings.get("api_key").is_none() && settings.get_str("base_url").is_some(),
             "the view holds no credential, whatever the record holds"

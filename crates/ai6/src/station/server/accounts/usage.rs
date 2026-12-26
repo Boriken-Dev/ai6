@@ -291,7 +291,12 @@ pub(in super::super) fn note_waiting(
 /// Records, as [`note_waiting`] does, why placement found nothing for the brief `key`. Reasons
 /// that differ only in their figures (seconds silent, Missions held) are one reason, so a
 /// brief is noted again only when what rules each place out changes.
-pub(in super::super) fn note_unplaced(state: &DaemonState, key: &str, operation_id: &str, reason: &str) {
+pub(in super::super) fn note_unplaced(
+    state: &DaemonState,
+    key: &str,
+    operation_id: &str,
+    reason: &str,
+) {
     let figures_aside: String = reason
         .chars()
         .map(|character| {
@@ -351,26 +356,20 @@ pub(super) fn record(state: &DaemonState, event: TimelineEvent) {
 
 #[cfg(test)]
 mod tests {
-    
+
     use std::collections::BTreeMap;
     use std::fs;
-    
+
     use std::sync::atomic::Ordering;
-    
-    
+
     use super::super::*;
     use crate::directorates::m::identity::MissionId;
     use crate::directorates::m::mission::MissionState;
-    
-    
+
     use super::super::super::routes;
     use super::super::super::tests::{start_mission_by_id, wait_for_done};
-    use super::super::super::{
-        StartMission, run_hold, schedule_queued_once, start_mission,
-    };
-    use crate::station::plugins::account_testing::{
-        self,
-    };
+    use super::super::super::{StartMission, run_hold, schedule_queued_once, start_mission};
+    use crate::station::plugins::account_testing::{self};
 
     #[tokio::test]
     async fn a_handler_missing_on_this_station_skips_its_routes_and_with_none_left_the_mission_waits()
@@ -716,7 +715,10 @@ secret = "history-codex-b"
             &mut environment,
         )
         .unwrap();
-        assert_eq!(super::super::super::logins::stale_note(&state, "login-4"), None);
+        assert_eq!(
+            super::super::super::logins::stale_note(&state, "login-4"),
+            None
+        );
         let name = crate::directorates::q::logins::sealed_name(&AccountRef::new("free", "shared"));
         other
             .replace(&name, &opened_login(&other), 1, START as f64)
@@ -738,7 +740,10 @@ secret = "history-codex-b"
             &mut environment,
         )
         .unwrap();
-        assert_eq!(super::super::super::logins::stale_note(&state, "login-4"), None);
+        assert_eq!(
+            super::super::super::logins::stale_note(&state, "login-4"),
+            None
+        );
         // Off the Station's own host there is nowhere to write it.
         let refused = super::super::super::logins::hand_over(
             &state,
@@ -773,9 +778,15 @@ api_key = { secret = "gw-key" }
         let (catalog, broker) = super::super::super::credentials::listing_broker(&state).unwrap();
         let pool = catalog.pool("gw").unwrap();
         let account = pool.get("hosted").unwrap();
-        let report =
-            super::super::super::provided::usage(&state, &broker, pool, account, "usage-gw", Some("op-a"))
-                .expect("the provider answered");
+        let report = super::super::super::provided::usage(
+            &state,
+            &broker,
+            pool,
+            account,
+            "usage-gw",
+            Some("op-a"),
+        )
+        .expect("the provider answered");
         assert!(report.supported && !report.buckets.is_empty(), "{report:?}");
         let [hosted] = account_testing::hosted_of("gw/hosted")
             .try_into()
@@ -893,7 +904,8 @@ api_key = { secret = "gw-key" }
             if scripted {
                 state.plugins.pretend_script("test_host_accounts");
             }
-            let (catalog, broker) = super::super::super::credentials::listing_broker(&state).unwrap();
+            let (catalog, broker) =
+                super::super::super::credentials::listing_broker(&state).unwrap();
             let pool = catalog.pool("gw").unwrap();
             super::super::super::provided::usage(
                 &state,
@@ -936,7 +948,8 @@ api_key = { secret = "gw-key" }
             if scripted {
                 state.plugins.pretend_script("test_host_accounts");
             }
-            let (catalog, broker) = super::super::super::credentials::listing_broker(&state).unwrap();
+            let (catalog, broker) =
+                super::super::super::credentials::listing_broker(&state).unwrap();
             let pool = catalog.pool("gw").unwrap();
             let report = super::super::super::provided::usage(
                 &state,
@@ -1013,7 +1026,8 @@ api_key = { secret = "gw-key" }
             if scripted {
                 state.plugins.pretend_script("test_host_accounts");
             }
-            let (catalog, broker) = super::super::super::credentials::listing_broker(&state).unwrap();
+            let (catalog, broker) =
+                super::super::super::credentials::listing_broker(&state).unwrap();
             let pool = catalog.pool("gw").unwrap();
             let refused = super::super::super::provided::usage(
                 &state,
@@ -1047,7 +1061,8 @@ api_key = { secret = "gw-key" }
             &gateway_pool("claude", false, &accounts),
         );
         let read = |state: &DaemonState| {
-            let (catalog, broker) = super::super::super::credentials::listing_broker(state).unwrap();
+            let (catalog, broker) =
+                super::super::super::credentials::listing_broker(state).unwrap();
             let pool = catalog.pool("gw").unwrap();
             super::super::super::provided::usage(
                 state,
@@ -1087,9 +1102,11 @@ api_key = { secret = "gw-key" }
             "an empty value"
         );
         // A setting below today's default applies, and `none` keeps the whole.
-        let short = super::super::super::provided::scrub(&long, &values, crate::bounds::Limit::at(20));
+        let short =
+            super::super::super::provided::scrub(&long, &values, crate::bounds::Limit::at(20));
         assert_eq!(short, format!("{}...", "a".repeat(20)));
-        let whole = super::super::super::provided::scrub("abc", &values, crate::bounds::Limit::UNBOUNDED);
+        let whole =
+            super::super::super::provided::scrub("abc", &values, crate::bounds::Limit::UNBOUNDED);
         assert_eq!(whole, "abc");
     }
 

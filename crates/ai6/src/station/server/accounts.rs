@@ -41,10 +41,10 @@ pub(crate) use self::usage::*;
 
 mod claims;
 mod declaring;
+mod routing;
 #[cfg(test)]
 mod test_support;
 mod usage;
-mod routing;
 
 /// What holds an account: a Mission, or an assistant conversation under the Run name it
 /// starts its harness with, which belongs to no Operation.
@@ -430,28 +430,15 @@ pub(super) mod testing {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+
     use std::fs;
     use std::path::Path;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
 
-    
     use super::*;
-    
-    
-    
-    
-
-    
-    
-    
 
     // Accounts of a kind an account provider defines, as the Station applies and reads them.
-
-    
 
     mod relay;
     mod sign_in;

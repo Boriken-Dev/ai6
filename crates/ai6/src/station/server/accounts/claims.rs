@@ -137,7 +137,11 @@ fn claim_and_hand_over(
 
 /// Whether a Run can move away from the account `earlier` names, when it is still configured, whichever route it
 /// was claimed for.
-pub(super) fn carries_of(state: &DaemonState, catalog: &LoadoutCatalog, earlier: &AccountRef) -> Option<bool> {
+pub(super) fn carries_of(
+    state: &DaemonState,
+    catalog: &LoadoutCatalog,
+    earlier: &AccountRef,
+) -> Option<bool> {
     let pool = catalog.pool(&earlier.pool)?;
     let account = pool.get(&earlier.account)?;
     Some(carries(state, pool, account))
@@ -800,25 +804,24 @@ pub(in super::super) fn declare(state: &DaemonState) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::testing::{LISTED, POOLED_RESET};
+    use super::super::*;
+    use crate::directorates::m::identity::MissionId;
+    use crate::directorates::m::mission::MissionState;
+    use crate::directorates::registry::runs::RunStatus;
     use crate::directorates::section_00::agent::Answer;
     use std::collections::BTreeMap;
     use std::fs;
     use std::path::Path;
     use std::sync::atomic::Ordering;
     use std::sync::{Arc, Mutex};
-    use super::super::testing::{LISTED, POOLED_RESET};
-    use super::super::*;
-    use crate::directorates::m::identity::MissionId;
-    use crate::directorates::m::mission::MissionState;
-    use crate::directorates::registry::runs::RunStatus;
-    
+
     use super::super::super::routes;
     use super::super::super::tests::{start_mission_by_id, wait_for_done, wait_for_state};
     use super::super::super::{
-        StartMission, publish_station_check_in, run_hold,
-        schedule_parked_once, schedule_queued_once, start_mission,
+        StartMission, publish_station_check_in, run_hold, schedule_parked_once,
+        schedule_queued_once, start_mission,
     };
-    
 
     fn token(mission: &str) -> String {
         calls(mission)
@@ -2391,10 +2394,11 @@ secret = "codex-b"
         clock.fetch_add(3_000, Ordering::SeqCst);
         let mut restarted = state.clone();
         let vault = state.station.credentials.accounts.logins.vault().unwrap();
-        restarted.station.credentials.accounts.logins = super::super::super::logins::LoginDesk::builder()
-            .vault(vault.clone())
-            .account_reader(down.clone())
-            .build();
+        restarted.station.credentials.accounts.logins =
+            super::super::super::logins::LoginDesk::builder()
+                .vault(vault.clone())
+                .account_reader(down.clone())
+                .build();
         super::super::super::logins::recover(&restarted);
         tend(&restarted);
         assert!(Path::new(&home).exists());

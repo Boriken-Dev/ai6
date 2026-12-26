@@ -1,17 +1,17 @@
 //! Test doubles and helpers used by the tests of several modules.
 
+use super::super::run_hold;
+use super::super::tests::{limited_state, start_mission_by_id, wait_for_done};
+use super::testing::{POOLED_CALLS, POOLED_RESET, PooledCall};
 use super::*;
+use crate::directorates::m::identity::MissionId;
+use crate::directorates::m::mission::MissionState;
+use crate::directorates::registry::timeline::TimelineEvent;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::atomic::AtomicI64;
 use std::sync::{Arc, Mutex};
-use super::testing::{POOLED_CALLS, POOLED_RESET, PooledCall};
-use crate::directorates::m::identity::MissionId;
-use crate::directorates::m::mission::MissionState;
-use crate::directorates::registry::timeline::TimelineEvent;
-use super::super::tests::{limited_state, start_mission_by_id, wait_for_done};
-use super::super::run_hold;
 
 pub(super) const START: i64 = POOLED_RESET - 3_600;
 
@@ -236,7 +236,10 @@ pub(super) async fn run(state: &DaemonState, id: &str) {
     until_released(state).await;
 }
 
-pub(super) fn launch_of(state: &DaemonState, id: &str) -> crate::directorates::registry::runs::RunLaunch {
+pub(super) fn launch_of(
+    state: &DaemonState,
+    id: &str,
+) -> crate::directorates::registry::runs::RunLaunch {
     let hold = run_hold(state, id).unwrap();
     state.intake.run(&hold.id).unwrap().unwrap().launch.unwrap()
 }
@@ -344,7 +347,10 @@ api_key = { secret = "gw-key" }
 "#;
 
 /// What `hand_over` leaves in the environment of a Run for the first account of the pool `gw`, or why it refused.
-pub(super) fn handed_over(state: &DaemonState, account: &str) -> Result<BTreeMap<String, String>, String> {
+pub(super) fn handed_over(
+    state: &DaemonState,
+    account: &str,
+) -> Result<BTreeMap<String, String>, String> {
     handed_over_in(state, account, BTreeMap::new())
 }
 
