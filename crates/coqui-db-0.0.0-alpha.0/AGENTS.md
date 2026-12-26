@@ -131,8 +131,11 @@ thread, waiting at most a second.
 - **`transaction(access).isolation(level).run(work)`**: `Access::{Read, Write}` and
   `Isolation::{ReadCommitted, RepeatableRead, Serializable}`; SQLite takes any isolation and stays
   serializable.
-- A transaction is never retried for the caller. A connection the server closed before it began is
-  replaced and the begin tried once more; a closed one found at checkout is replaced.
+- On PostgreSQL a transaction's `START TRANSACTION` goes out in the same flush as its first statement
+  (one round trip for both), and a transaction that runs no statement sends nothing; a serializable one
+  begins at once. A transaction is never retried for the caller. A connection the server closed before
+  the transaction began is replaced, and the begin and the first statement sent again once (nothing of
+  the transaction had committed); a closed one found at checkout is replaced.
 
 ```rust
 pub struct DatabaseBuilder;   // #[must_use]; every setter takes and returns self
@@ -166,6 +169,15 @@ impl DatabaseBuilder {
 parameters, and `-c` in its `options`, win over the builder's settings; the builder fills only what
 the location leaves out. A dialect whose cargo feature is off is `Unsupported`; `pool_size(0)` and a
 `session_setting` name that is not an identifier (`extension.name` is allowed) are `Usage`.
+On PostgreSQL the three timeouts (`statement_timeout`, `lock_timeout`, `idle_in_transaction_timeout`)
+travel with the connection's startup as `-c` options, so a connection costs one round trip and the
+timeouts none; the other session settings are `SET` statements after it. A server that refuses
+startup options (PgBouncer answers `unsupported startup parameter: options`, SQLSTATE `08P01`; a
+server that does not know a setting answers `unrecognized configuration parameter`) is asked again
+without them, its timeouts are sent with `SET`, and the connections after it start that way. A
+pooler that accepts the option and ignores it (`ignore_startup_parameters = options`) leaves the
+timeouts unset with no error: set them on the role or the database, or in the location's own
+`options`, behind such a pooler.
 `session_setting` values are quoted as literals; each is sent with `SET` on every new connection
 unless the location's `options` set that name. **`session_setting` applies to PostgreSQL only; SQLite
 ignores it.** SQLite's per-connection settings are `sqlite_pragma(name, value)`: each runs
@@ -233,17 +245,20 @@ impl Row {
 
 An accessor is `InvalidData` for a missing column, a `NULL` where there must be none, or another type;
 the message names the column and the types, never the value. PostgreSQL `BOOL` and `INT2` columns
-come back as `Int`, and an `Int` binds to a `BOOL`, `INT2`, `INT4`, `INT8` or `FLOAT8` parameter
-(refused if it does not fit). Other column types are read as text: cast what has no `Value` form
-(`::text`).
+come back as `Int`. Other column types are read as text: cast what has no `Value` form (`::text`).
 
-**PostgreSQL parameter types.** Binding accepts a parameter PostgreSQL infers as `BOOL`, `INT2`,
-`INT4`, `INT8`, `FLOAT8`, `TEXT`, `VARCHAR` or `BYTEA` (`Real` binds to `FLOAT8`, `Int` to those that
-fit it). A parameter the server infers as anything else (`box`, `jsonb`, `timestamptz`, `float4`,
-`uuid`, `numeric`, ...) fails at bind time, before the statement runs. Cast in the SQL so the server
-infers a bindable type: `::text::box`, `::text::jsonb`, `::text::timestamptz`, and for a
-`Real` into `float4` (`real`) `::float8::real`. Reading goes the other way: select `col::text`, or
-`col::float8` for a `float4`.
+**PostgreSQL parameter types.** A statement with parameters is one round trip, in a transaction and
+alone (`query`, `execute`, `read_statement`, `read_one`): nothing is prepared first. The server infers
+each parameter's type from the SQL, as for a prepared statement, and reads the value's text for it:
+an `Int` as its digits, a `Real` as its shortest decimal text (`NaN`, `inf`), a `Text` as it is, `Null`
+as `NULL`. So `1` is a `bool`, an `int4` or a `numeric` as the SQL needs, and a `box`, `jsonb`,
+`timestamptz`, `float4`, `uuid` or `numeric` parameter takes its text with no cast (`::text::box` still
+works). A value the inferred type cannot read (an integer past `int2` or other than 0 and 1 for a `bool`,
+`{not json` for `jsonb`) is the
+server's refusal (`Other`) and writes nothing. A `Bytes` goes as raw bytes, which `bytea` and `text`
+read alike. A parameter nothing in the SQL types (`SELECT $1`) is the server's refusal, as before.
+Reading goes the other way: select `col::text`, or `col::float8` for a `float4`. A `read_statement`
+that answers no row asks the server for its column names in a second round trip.
 
 ## Schemas (`Schema`, `SchemaBuilder`, `Text`)
 
@@ -546,6 +561,8 @@ pub struct Store;   // Debug
 impl Store {
     pub fn open(location: Location, schema: &RecordSchema, settings: Settings) -> Result<Store>;
     pub fn with_database(database: Database, schema: &RecordSchema) -> Result<Store>;
+    pub fn open_schemas(location: Location, schemas: &[&RecordSchema], settings: Settings) -> Result<Store>;   // several schemas, asked once
+    pub fn with_schemas(database: Database, schemas: &[&RecordSchema]) -> Result<Store>;   // the first of the list is `schema()`; one question and one check for all
     pub fn attach(&mut self, schema: &RecordSchema) -> Result<()>;   // another schema's tables, in the same transactions
     pub fn check(&self) -> Result<()>;       // the whole check an open may skip, of every schema opened or attached; writes nothing
     pub fn retire(&self, name: &str, rows: Retire) -> Result<Vec<Retired>>;   // drops a schema's tables and bookkeeping
@@ -1149,12 +1166,20 @@ pub struct LeaseRecord { pub name: String, pub holder: String, pub expires: Time
   given twice is one branch, `1` beside `1.0` and two values of an instant column are not split at all (they
   may be one value). SQLite takes at most 500 terms in a compound SELECT, so on SQLite more than 500 branches
   read as one query whatever `branch_limit` says (`explain` and the warning say so, for `lanes` too). The
-  database plans every branch: `needs x 2 states` branches measured on 64,000 rows (mostly done), a claim of 10
-  rows / an empty claim, Windows, a loaded machine, so read the ratios: PostgreSQL 20 branches 10 / 5-7 ms, 64
-  branches 41-60 / 24-47 ms, 128 branches 65-91 / 60-71 ms (planning is nearly all of it); SQLite 20 branches
-  8 / 2-3 ms, 64 branches 12-22 / 8-9 ms, 128 branches 18 / 18 ms. Count the branches a claim needs
-  (`explain`) before raising `branch_limit`; on PostgreSQL the cost is the planning of each branch, so a few
-  dozen branches is the sweet spot.
+  database plans every branch of a union, so on SQLite the cost grows with the number of branches; on PostgreSQL a
+  claim with lists is one join over the lists (`(VALUES ...)` of each list, cross joined, then a `LATERAL`
+  probe of the index per combination stopped at the limit, the best kept; text and integer columns), planned once
+  whatever the lengths, so `branch_limit` there bounds the index probes of a claim and not the planning. Measured
+  on a quiet WSL machine (shared PostgreSQL, 64,000 rows, mostly done, 11 and 60 needs in the table, the planning
+  of a claim (`explain`, which plans and does not run) and an empty claim, `needs x 2 states` branches, three runs
+  of 128): as a union of branches, PostgreSQL 20 branches planning 5.6-7.2 ms, empty claim 3.7-3.9 ms; 64
+  branches 12-16 ms, 8-8.6 ms; 128 branches 15.7-18.5 ms, 12.7-17.5 ms; 500 branches 102-113 ms, 82-97 ms; as one
+  join, 20 branches 3.1-4.0 ms, 2.7-3.0 ms; 64 branches 2.9-3.2 ms, 2.8-3.0 ms; 128 branches 2.7-3.9 ms,
+  2.6-3.7 ms; 500 branches 7.0-7.4 ms, 5.2-5.7 ms (an earlier 12 ms sample at 128 on a busy laptop was noise).
+  SQLite stays on branches: 20 branches 2-7 ms planning, 128 branches 12-21 ms, 500 branches 63-88 ms. `explain`'s first line says which shape a claim has.
+  `Claims::lanes` stays a union of recursive branches. Statements are sent unnamed (`query_typed`): nothing is
+  prepared or kept, so every execution is parsed and planned; a named statement kept per connection with an
+  array parameter would let a generic plan be reused, and was not needed for 128 values in under 10 ms.
 - **The lanes present.** `Claims::lanes(tx, "lane", max)` answers (`Lanes { values, more }`) the distinct
   values of a text column among the rows a claim could take now, by jumping from value to value in the
   index (a recursive `min(lane) > last` per branch), so its cost follows the number of values asked

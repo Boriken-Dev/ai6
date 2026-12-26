@@ -1,4 +1,4 @@
-# coqui-a2a/crates/coqui-a2a at 2ada4e3e18a6bd2418b7aad8aa6711eade4d8e13, with what it inherits written out.
+# coqui-a2a/crates/coqui-a2a at a0af8f108e67d403a400702818aac8c7eafb7ff5, with what it inherits written out.
 bin = [{ name = "coqui-a2a", path = "src/main.rs", required-features = ["cli"] }]
 [package]
 name = "coqui-a2a"
@@ -107,7 +107,7 @@ rev = "75a62bcd19df197c3bc3e3b485baf80ffbb0ecaf"
 features = ["sealed", "forward"]
 [dev-dependencies.coqui-acp]
 git = "https://github.com/Boriken-Dev/coqui-acp"
-rev = "15f7d6196d12ab5b4f5fbdf87bf60944ce083a87"
+rev = "0ee8fbdfa35347387cee435e2b54f82c02965e38"
 [dev-dependencies.coqui-peer-webcrypto]
 git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto"
 rev = "aeddc23835da3946f52d6ffbbe243a6352bfac55"

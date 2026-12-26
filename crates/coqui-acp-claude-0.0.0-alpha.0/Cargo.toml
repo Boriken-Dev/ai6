@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-claude at 15f7d6196d12ab5b4f5fbdf87bf60944ce083a87, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-claude at 0ee8fbdfa35347387cee435e2b54f82c02965e38, with what it inherits written out.
 example = [{ name = "claude_provider", crate-type = ["cdylib"] }]
 [package]
 name = "coqui-acp-claude"

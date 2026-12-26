@@ -8,21 +8,22 @@ mod block_on;
 pub(crate) mod connection;
 mod listen;
 pub(crate) mod tls;
+mod tx;
 
 use alloc::sync::Arc;
 
 use rustls::ClientConfig;
-use tokio_postgres::types::{IsNull, ToSql, Type};
+use tokio_postgres::types::{Format, IsNull, ToSql, Type};
 
 use crate::database::pool::{Checkout, Pool};
 use crate::error::{Error, ErrorKind, Result};
 use crate::location::Location;
 use crate::settings::Settings;
-use crate::transaction::{Access, Isolation};
-use crate::value::{Answer, Row, Value};
+use crate::value::{Row, Value};
 use block_on::block_on;
 use connection::{Link, Runtime};
 use tls::Roots;
+pub(crate) use tx::Tx;
 
 /// A PostgreSQL server: the pool of its clients, how to make another, and the runtime that
 /// drives them.
@@ -93,126 +94,15 @@ impl Backend {
     }
 }
 
-/// What PostgreSQL statements run in: a transaction, or the connection itself for one statement.
-pub(crate) enum Tx<'a> {
-    Transaction(tokio_postgres::Transaction<'a>),
-    Lone(&'a tokio_postgres::Client),
-}
-
-impl Tx<'_> {
-    pub(crate) fn execute(&self, sql: &str, params: &[Value]) -> Result<u64> {
-        match self {
-            Self::Transaction(tx) => block_on(tx.execute(sql, &parameters(params))),
-            Self::Lone(client) => block_on(client.execute(sql, &parameters(params))),
-        }
-        .map_err(error)
-    }
-
-    pub(crate) fn query(&self, sql: &str, params: &[Value]) -> Result<Vec<Row>> {
-        match self {
-            Self::Transaction(tx) => block_on(tx.query(sql, &parameters(params))),
-            Self::Lone(client) => block_on(client.query(sql, &parameters(params))),
-        }
-        .map_err(error)?
-        .iter()
-        .map(row)
-        .collect()
-    }
-
-    /// As [`query`](Self::query) with no statement prepared: one round trip in place of two.
-    pub(crate) fn query_once(&self, sql: &str, params: &[Value]) -> Result<Vec<Row>> {
-        let typed: Vec<(&(dyn ToSql + Sync), Type)> = params
-            .iter()
-            .map(|value| (value as &(dyn ToSql + Sync), type_of(value)))
-            .collect();
-        match self {
-            Self::Transaction(tx) => block_on(tx.query_typed(sql, &typed)),
-            Self::Lone(client) => block_on(client.query_typed(sql, &typed)),
-        }
-        .map_err(error)?
-        .iter()
-        .map(row)
-        .collect()
-    }
-
-    /// One query, with the names of its columns. The server refusing a write in the read-only
-    /// transaction is `Usage`: the statement was not a read.
-    pub(crate) fn answer(&self, sql: &str, params: &[Value]) -> Result<Answer> {
-        let prepared = match self {
-            Self::Transaction(tx) => block_on(tx.prepare(sql)),
-            Self::Lone(client) => block_on(client.prepare(sql)),
-        }
-        .map_err(error)?;
-        let columns = prepared
-            .columns()
-            .iter()
-            .map(|column| column.name().to_owned())
-            .collect();
-        let found = match self {
-            Self::Transaction(tx) => block_on(tx.query(&prepared, &parameters(params))),
-            Self::Lone(client) => block_on(client.query(&prepared, &parameters(params))),
-        }
-        .map_err(|failure| {
-            if failure.code() == Some(&tokio_postgres::error::SqlState::READ_ONLY_SQL_TRANSACTION) {
-                Error::usage("a read statement may not write: this one would change the database")
-            } else {
-                error(failure)
-            }
-        })?;
-        let rows = found.iter().map(row).collect::<Result<Vec<_>>>()?;
-        Ok(Answer { columns, rows })
-    }
-
-    pub(crate) fn batch(&self, sql: &str) -> Result<()> {
-        match self {
-            Self::Transaction(tx) => block_on(tx.batch_execute(sql)),
-            Self::Lone(client) => block_on(client.batch_execute(sql)),
-        }
-        .map_err(error)
-    }
-
-    pub(crate) fn commit(self) -> Result<()> {
-        match self {
-            Self::Transaction(tx) => block_on(tx.commit()).map_err(error),
-            // A lone statement has no transaction to end.
-            Self::Lone(_) => Ok(()),
-        }
-    }
-}
-
-/// Starts a transaction of `access` and `isolation` on `client`; `None` for isolation is each
-/// access's own: `REPEATABLE READ` for a read, `READ COMMITTED` for a write, whatever the server's
-/// default.
-pub(crate) fn begin(
-    client: &mut tokio_postgres::Client,
-    access: Access,
-    isolation: Option<Isolation>,
-) -> core::result::Result<tokio_postgres::Transaction<'_>, tokio_postgres::Error> {
-    use tokio_postgres::IsolationLevel;
-    let level = match (isolation, access) {
-        (Some(Isolation::ReadCommitted), _) | (None, Access::Write) => {
-            IsolationLevel::ReadCommitted
-        }
-        (Some(Isolation::RepeatableRead), _) | (None, Access::Read) => {
-            IsolationLevel::RepeatableRead
-        }
-        (Some(Isolation::Serializable), _) => IsolationLevel::Serializable,
-    };
-    block_on(
-        client
-            .build_transaction()
-            .isolation_level(level)
-            .read_only(access == Access::Read)
-            .start(),
-    )
-}
-
 impl ToSql for Value {
     fn to_sql(
         &self,
         ty: &Type,
         out: &mut tokio_postgres::types::private::BytesMut,
     ) -> core::result::Result<IsNull, Box<dyn core::error::Error + Sync + Send>> {
+        if ty.oid() == INFERRED {
+            return self.to_inferred(out);
+        }
         match self {
             Self::Null => Ok(IsNull::Yes),
             Self::Int(value) if *ty == Type::FLOAT8 => (*value as f64).to_sql(ty, out),
@@ -227,20 +117,69 @@ impl ToSql for Value {
     }
 
     fn accepts(ty: &Type) -> bool {
-        [
-            Type::BOOL,
-            Type::INT2,
-            Type::INT4,
-            Type::INT8,
-            Type::FLOAT8,
-            Type::TEXT,
-            Type::VARCHAR,
-            Type::BYTEA,
-        ]
-        .contains(ty)
+        ty.oid() == INFERRED
+            || [
+                Type::BOOL,
+                Type::INT2,
+                Type::INT4,
+                Type::INT8,
+                Type::FLOAT8,
+                Type::TEXT,
+                Type::VARCHAR,
+                Type::BYTEA,
+            ]
+            .contains(ty)
+    }
+
+    fn encode_format(&self, ty: &Type) -> Format {
+        match self {
+            // Raw bytes are the binary form of `bytea` and of `text`.
+            Self::Bytes(_) => Format::Binary,
+            _ if ty.oid() == INFERRED => Format::Text,
+            _ => Format::Binary,
+        }
     }
 
     tokio_postgres::types::to_sql_checked!();
+}
+
+/// The OID that asks the server to infer a parameter's type from the SQL, as it does when a
+/// statement is prepared: PostgreSQL's `InvalidOid`.
+const INFERRED: u32 = 0;
+
+impl Value {
+    /// The value for a parameter whose type the server infers: its text, which the server reads as
+    /// that type (so `1` is a `bool`, an `int4` or a `numeric` as the SQL needs), and a byte string
+    /// as it is, which `bytea` and `text` read alike. A number the type cannot hold is the
+    /// server's refusal.
+    fn to_inferred(
+        &self,
+        out: &mut tokio_postgres::types::private::BytesMut,
+    ) -> core::result::Result<IsNull, Box<dyn core::error::Error + Sync + Send>> {
+        use core::fmt::Write as _;
+        match self {
+            Self::Null => return Ok(IsNull::Yes),
+            Self::Int(value) => write!(out, "{value}")?,
+            Self::Real(value) => write!(out, "{value}")?,
+            Self::Text(value) => out.extend_from_slice(value.as_bytes()),
+            Self::Bytes(value) => out.extend_from_slice(value),
+        }
+        Ok(IsNull::No)
+    }
+}
+
+/// `values` as parameters of a statement whose types the server infers.
+fn inferred(values: &[Value]) -> Vec<(&(dyn ToSql + Sync), Type)> {
+    let unknown = Type::new(
+        "unknown".to_owned(),
+        INFERRED,
+        tokio_postgres::types::Kind::Simple,
+        "pg_catalog".to_owned(),
+    );
+    values
+        .iter()
+        .map(|value| (value as &(dyn ToSql + Sync), unknown.clone()))
+        .collect()
 }
 
 /// The type a value is sent as when the server is not asked which it takes.
@@ -251,14 +190,6 @@ fn type_of(value: &Value) -> Type {
         Value::Real(_) => Type::FLOAT8,
         Value::Bytes(_) => Type::BYTEA,
     }
-}
-
-/// The parameters of a statement, as the client takes them.
-fn parameters(values: &[Value]) -> Vec<&(dyn ToSql + Sync)> {
-    values
-        .iter()
-        .map(|value| value as &(dyn ToSql + Sync))
-        .collect()
 }
 
 fn row(row: &tokio_postgres::Row) -> Result<Row> {

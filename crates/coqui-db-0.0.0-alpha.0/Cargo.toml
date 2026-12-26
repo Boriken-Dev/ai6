@@ -1,4 +1,4 @@
-# coqui-db/. at 59d192cab78c5dc423d8ec2d50ad4ab2018f7ece, with what it inherits written out.
+# coqui-db/. at 0f084be5a239b1d084747660d3c658693902aa1e, with what it inherits written out.
 [package]
 name = "coqui-db"
 version = "0.0.0-alpha.0"

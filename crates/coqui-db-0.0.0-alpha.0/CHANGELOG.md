@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Records: `Store::open_schemas` and `Store::with_schemas` open a store on several schemas at once. The
+  open asks one question for all of them (their versions and digests in one statement), and a check,
+  `Store::check` or a read-only open, asks the bookkeeping once for all, so the round trips of an open
+  or a check do not grow with the number of schemas.
+
 - Records: `records::Claims`, claims on the rows of a record table: a holder and an end in two columns
   of the record (the end a `TimeSpec` or a `Timestamp`), taken, renewed, released and taken over
   through the layer that reads the rows, so a claim stamps the revision, moves the table's counter and
@@ -37,7 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   A value named twice in a list is one branch (a list the database might read as one value, as `1` and
   `1.0` or two spellings of an instant, is not split); SQLite never gets more than its 500 terms of a
   compound SELECT, so more branches read as one query; `Claims::explain` says when a claim is not split and
-  the log says so once, with the number needed.
+  the log says so once, with the number needed. On PostgreSQL the lists of a claim are read as one join, planned once
+  whatever their lengths, where a union of branches was planned branch by branch (128 values on a quiet machine:
+  planning 16-18 ms down to 3 ms, empty claim 13-17 ms down to 3 ms; 500 values: 100 ms down to 7 ms).
 - An open of a database that already is as declared asks one question, takes no lock and ends there,
   whatever the number of tables: a record store keeps a digest of each schema beside its version
   (`coqui_db_schema.digest`, a new column, filled by the first open of an existing store, which checks
@@ -261,6 +268,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   brought up by steps and one made fresh.
 
 ### Changed
+
+- PostgreSQL: a connection costs one round trip in place of two: `statement_timeout`, `lock_timeout` and
+  `idle_in_transaction_timeout` travel with its startup as `options`, no `SET` after it. A server that
+  refuses startup options (PgBouncer's `unsupported startup parameter`) is asked again without, the
+  timeouts then sent with `SET`, and every later connection starts that way. A pooler that ignores the
+  option leaves the timeouts unset: set them on the role or in the location's `options`.
+
+- PostgreSQL: a transaction's `START TRANSACTION` travels with its first statement, one round trip for
+  both, and a transaction that runs no statement sends nothing. A connection the server closed before
+  the transaction began is replaced by that first statement, which is sent again with the begin, once.
+- PostgreSQL: a statement with parameters is one round trip, in a transaction and alone, in place of
+  two (it was prepared, then run): the statement goes out unprepared, the server infers each
+  parameter's type from the SQL as before, and reads the value's text for it. A `box`, `jsonb`,
+  `timestamptz`, `float4`, `uuid` or `numeric` parameter now takes its text with no cast (it was
+  refused at bind), and a value the inferred type cannot read, such as an integer past `int2`, is the
+  server's refusal in place of the client's. `read_statement` takes two round trips only when its query
+  answers no row, to learn the column names.
 
 - `guatiao` (feature `guatiao`, so `records`) at db837c57; the kinds' own changes (a kind that grew, the wire compared at the handshake) touch no API of this crate.
 - Records: a `copy` drops, with its old table, everything the old table's declaration makes (every
