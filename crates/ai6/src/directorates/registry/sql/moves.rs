@@ -21,7 +21,7 @@ use std::collections::BTreeSet;
 use std::io;
 use std::time::{Duration, Instant};
 
-use coqui_db::records::{AnyTable, Filter, Order, Query, Store, Table};
+use coqui_db::records::{AnyTable, Filter, Order, Query, RecordSchema, Store, Table};
 use guatiao::value::visit::FromWalk;
 
 use super::db::{Database, Row, SCHEMA_VERSION, Tx, Value, schema_at, version_in};
@@ -378,43 +378,50 @@ pub(super) fn run(
     move_in(&Database::moving(store_over(text)?, dialect)?)
 }
 
+/// The record schemas of every version, in the order a database is given them: the first is the
+/// store's own ([`Store::schema`]), the stops' last, since a reader of a database no start of this
+/// build has opened has none of the stops' table ([`store_without_stops`]).
+fn all_schemas() -> io::Result<Vec<RecordSchema>> {
+    let mut schemas = schemas_without_stops()?;
+    schemas.push(records_stops()?);
+    Ok(schemas)
+}
+
+/// [`all_schemas`] without the stops' table, which came without a schema version of its own.
+fn schemas_without_stops() -> io::Result<Vec<RecordSchema>> {
+    Ok(vec![
+        records_1()?,
+        records_2()?,
+        records_3()?,
+        records_4()?,
+        records_5()?,
+        accounts::SEATS.schema().clone(),
+    ])
+}
+
+/// A store over `database` of `schemas`, opened with one question to the bookkeeping.
+fn store_of(database: coqui_db::Database, schemas: &[RecordSchema]) -> coqui_db::Result<Store> {
+    let schemas: Vec<&RecordSchema> = schemas.iter().collect();
+    Store::with_schemas(database, &schemas)
+}
+
 /// The tables of records of every version over `database`, made where they are missing.
 pub(super) fn store_over(database: coqui_db::Database) -> io::Result<Store> {
-    let mut store = store_without_stops(database)?;
-    store.attach(&records_stops()?)?;
-    Ok(store)
+    Ok(store_of(database, &all_schemas()?)?)
 }
 
 /// [`store_over`] for a handle that only reads a database no start of this build has opened yet:
 /// the table of the Stations stopped on purpose came without a schema version of its own.
 pub(super) fn store_without_stops(database: coqui_db::Database) -> io::Result<Store> {
-    let mut store = Store::with_database(database, &records_1()?)?;
-    store.attach(&records_2()?)?;
-    store.attach(&records_3()?)?;
-    store.attach(&records_4()?)?;
-    store.attach(&records_5()?)?;
-    store.attach(accounts::SEATS.schema())?;
-    Ok(store)
+    Ok(store_of(database, &schemas_without_stops()?)?)
 }
 
 /// As [`store_over`] over what `open` opens, waiting for other processes that open the database.
 pub(super) fn store_after_others(
     open: impl Fn() -> coqui_db::Result<coqui_db::Database>,
 ) -> io::Result<Store> {
-    let first = records_1()?;
-    let mut store = after_others(OTHERS, || Store::with_database(open()?, &first))?;
-    let seats = accounts::SEATS.schema().clone();
-    for schema in [
-        records_2()?,
-        records_3()?,
-        records_4()?,
-        records_5()?,
-        seats,
-        records_stops()?,
-    ] {
-        after_others(OTHERS, || store.attach(&schema))?;
-    }
-    Ok(store)
+    let schemas = all_schemas()?;
+    after_others(OTHERS, || store_of(open()?, &schemas))
 }
 
 /// Runs `step` of an open, again while a wait in it runs out, for as long as `patience`. A process
@@ -1026,5 +1033,29 @@ mod tests {
         let ended = wait_for_another(&far, Duration::ZERO, || Ok(false)).unwrap_err();
         assert_eq!(ended.kind(), io::ErrorKind::TimedOut);
         assert!(ended.to_string().contains("ai6 registry move"), "{ended}");
+    }
+
+    #[test]
+    fn the_record_schemas_are_given_to_a_store_in_the_order_the_moves_need() {
+        let names = |schemas: Vec<RecordSchema>| -> Vec<String> {
+            schemas
+                .iter()
+                .map(|schema| schema.name().to_owned())
+                .collect()
+        };
+        let all = names(all_schemas().unwrap());
+        let without = names(schemas_without_stops().unwrap());
+        assert_eq!(all.len(), 7, "{all:?}");
+        assert_eq!(all[0], "ai6_records_1", "the first is the store's own");
+        assert_eq!(
+            all.last().map(String::as_str),
+            Some("ai6_records_stops"),
+            "the marks' table, which a reader may find missing, is the last"
+        );
+        assert_eq!(all[..6], without[..], "{all:?} against {without:?}");
+        let mut sorted = all.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), all.len(), "a schema is given twice: {all:?}");
     }
 }
