@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:caney/qr.dart' show QrPicture;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -185,6 +186,19 @@ void main() {
       await tester.tap(find.text('Set up'));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('second-factor-qr')), findsOneWidget);
+      // The picture is caney's, and what a screen reader hears of it is its label: never the link.
+      expect(find.byType(QrPicture), findsOneWidget);
+      final semantics = tester.ensureSemantics();
+      final node = tester.getSemantics(
+        find.byKey(const ValueKey('second-factor-qr')),
+      );
+      final data = node.getSemanticsData();
+      expect(data.label, 'QR code for your authenticator app');
+      for (final said in [data.label, data.value, data.hint, data.tooltip]) {
+        expect(said, isNot(contains('JBSWY3DPEHPK3PXP')));
+        expect(said, isNot(contains('otpauth')));
+      }
+      semantics.dispose();
       expect(find.textContaining('JBSWY3DPEHPK3PXP'), findsOneWidget);
       expect(find.text('AAAAA-BBBBB'), findsOneWidget);
       expect(find.text('CCCCC-DDDDD'), findsOneWidget);

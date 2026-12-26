@@ -3,7 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:material_ui/material_ui.dart';
-import 'package:qr/qr.dart';
+import 'package:caney/qr.dart' show QrPicture;
 
 import '../main.dart';
 import '../theme/oo_theme.dart';
@@ -281,16 +281,13 @@ class _EnrolDialogState extends State<_EnrolDialog> {
               'not stored.',
             ),
             const SizedBox(height: 12),
+            // The link holds the secret: a screen reader hears the label and never the link.
             Center(
-              child: Semantics(
+              child: QrPicture(
+                begun.uri,
+                key: const ValueKey('second-factor-qr'),
                 label: 'QR code for your authenticator app',
-                child: SizedBox.square(
-                  dimension: 200,
-                  child: CustomPaint(
-                    key: const ValueKey('second-factor-qr'),
-                    painter: QrPainter(begun.uri),
-                  ),
-                ),
+                size: 200,
               ),
             ),
             const SizedBox(height: 8),
@@ -352,45 +349,4 @@ class _EnrolDialogState extends State<_EnrolDialog> {
       ],
     );
   }
-}
-
-/// Draws [data] as a QR code on a white square with a quiet zone, dark modules black, so any
-/// camera reads it whatever the theme.
-class QrPainter extends CustomPainter {
-  QrPainter(String data)
-    : _image = QrImage(
-        QrCode.fromData(data: data, errorCorrectLevel: QrErrorCorrectLevel.M),
-      );
-
-  final QrImage _image;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const quiet = 2;
-    final count = _image.moduleCount + 2 * quiet;
-    final cell = size.shortestSide / count;
-    canvas.drawRect(
-      Offset.zero & Size.square(size.shortestSide),
-      Paint()..color = const Color(0xFFFFFFFF),
-    );
-    final dark = Paint()..color = const Color(0xFF000000);
-    for (var row = 0; row < _image.moduleCount; row++) {
-      for (var col = 0; col < _image.moduleCount; col++) {
-        if (_image.isDark(row, col)) {
-          canvas.drawRect(
-            Rect.fromLTWH(
-              (col + quiet) * cell,
-              (row + quiet) * cell,
-              cell,
-              cell,
-            ),
-            dark,
-          );
-        }
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(QrPainter old) => old._image != _image;
 }

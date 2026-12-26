@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart'
-    show FilledButton, Key, SwitchListTile, TextField;
+    show FilledButton, Key, Switch, TextField;
 import 'package:outer_office/main.dart';
 
 import 'shell_navigation.dart';
@@ -1382,8 +1382,8 @@ void main() {
     await tester.tap(find.text('Light'));
     await tester.pumpAndSettle();
     expect(board.themeId, 'light');
-    await tester.ensureVisible(find.byType(SwitchListTile));
-    await tester.tap(find.byType(SwitchListTile));
+    await tester.ensureVisible(find.byType(Switch));
+    await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
     expect(board.backdrop, isFalse);
     await tester.ensureVisible(find.text('Open my account'));

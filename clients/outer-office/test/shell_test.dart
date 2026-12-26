@@ -6,8 +6,7 @@ import 'package:flutter/semantics.dart' show SemanticsNode;
 import 'tab_finders.dart';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart'
-    show Drawer, ListTile, ValueKey;
+import 'package:material_ui/material_ui.dart' show Drawer, ListTile, ValueKey;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/widgets/oo_data_table.dart';
 import 'package:outer_office/shell/missions_board.dart';

@@ -20,7 +20,7 @@ import 'package:material_ui/material_ui.dart'
         Scaffold,
         Semantics,
         SizedBox,
-        SwitchListTile,
+        Switch,
         TargetPlatform,
         Text,
         Theme,
@@ -29,6 +29,7 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/theme/oo_appearance.dart';
 import 'package:outer_office/theme/oo_icon.dart';
+import 'package:outer_office/widgets/oo_data_table.dart' show OoDensity;
 import 'package:outer_office/theme/oo_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -103,8 +104,12 @@ void main() {
 
       test('${theme.label} puts its look in the Material theme', () {
         final data = ooTheme(theme);
-        expect(data.extension<LookTokens>(), theme.tokens.look);
-        expect(data.extension<OoTokens>()!.look, theme.tokens.look);
+        // The colours are the look's; its density is the person's choice (`density_rule_test`).
+        final look = theme.tokens.look.copyWith(
+          density: OoDensity.comfortable.visual,
+        );
+        expect(data.extension<LookTokens>(), look);
+        expect(data.extension<OoTokens>()!.look, look);
       });
     }
   });
@@ -519,9 +524,7 @@ void main() {
       await tester.tap(find.byTooltip('Your account and settings'));
       await tester.pumpAndSettle();
       expect(find.text(OoAppearanceChooser.wallpaperOffHint), findsOneWidget);
-      final wallpaper = tester.widget<SwitchListTile>(
-        find.byType(SwitchListTile),
-      );
+      final wallpaper = tester.widget<Switch>(find.byType(Switch));
       expect(wallpaper.value, isFalse);
       expect(wallpaper.onChanged, isNull);
       expect(board.backdrop, isTrue);

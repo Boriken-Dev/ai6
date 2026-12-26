@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:caney/shell.dart' show EmptyState;
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
@@ -24,6 +25,7 @@ Widget? boardProblem(MissionBoard board, BoardSource source) =>
         icon: OoIconName.notifications,
         title: '${source.label} could not be read.',
         body: 'Universal Exports did not answer. The app keeps trying.',
+        problem: true,
         action: ('Try again', () => unawaited(board.refresh())),
       ),
       _ => null,
@@ -42,6 +44,7 @@ class OoEmptyState extends StatelessWidget {
     this.controls,
     this.secondary = const [],
     this.backdrop = false,
+    this.problem = false,
     super.key,
   });
 
@@ -65,10 +68,13 @@ class OoEmptyState extends StatelessWidget {
   /// Whether the wallpaper shows behind it; not on pages that must stay plain, such as green ink.
   final bool backdrop;
 
+  /// That it failed to show something, not only that there is nothing: a danger icon, and said
+  /// as it appears to a screen reader.
+  final bool problem;
+
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
-    final text = Theme.of(context).textTheme;
     final open = switch (link) {
       (final label, final route) => switch (OoLinks.opener(context, route)) {
         final open? => (label, open),
@@ -76,62 +82,39 @@ class OoEmptyState extends StatelessWidget {
       },
       null => null,
     };
-    final content = ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 520),
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconTheme.merge(
-              data: IconThemeData(size: 42, color: tokens.muted),
-              child: OoIcon(icon),
-            ),
-            const SizedBox(height: 12),
-            Semantics(
-              header: true,
-              child: Text(
-                title,
-                textAlign: TextAlign.center,
-                style: text.titleMedium,
-              ),
-            ),
-            const SizedBox(height: 6),
-            OoInline(
-              body,
-              textAlign: TextAlign.center,
-              style: text.bodyMedium?.copyWith(color: tokens.muted),
-            ),
-            if (controls != null) ...[const SizedBox(height: 16), controls!],
-            if (open != null ||
-                action != null ||
-                actions.isNotEmpty ||
-                secondary.isNotEmpty) ...[
-              const SizedBox(height: 16),
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (label, onPressed) in [...actions, ?action])
-                    FilledButton(onPressed: onPressed, child: Text(label)),
-                  for (final (label, onPressed) in secondary)
-                    OutlinedButton(onPressed: onPressed, child: Text(label)),
-                  if (open case (final label, final onPressed))
-                    OutlinedButton(onPressed: onPressed, child: Text(label)),
-                ],
-              ),
-            ],
-          ],
-        ),
+    // The words, the room they sit in, the scroll where it is low and the picture left out
+    // where it is lower still are caney's `EmptyState`; what is ours is the prose with code in
+    // it, the design kit's icon, the buttons' kinds and the wallpaper.
+    final empty = EmptyState(
+      symbol: OoIcon(icon),
+      title: title,
+      problem: problem,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          OoInline(
+            body,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: tokens.muted),
+          ),
+          if (controls != null) ...[const SizedBox(height: 16), controls!],
+        ],
       ),
+      actions: [
+        for (final (label, onPressed) in [...actions, ?action])
+          FilledButton(onPressed: onPressed, child: Text(label)),
+        for (final (label, onPressed) in secondary)
+          OutlinedButton(onPressed: onPressed, child: Text(label)),
+        if (open case (final label, final onPressed))
+          OutlinedButton(onPressed: onPressed, child: Text(label)),
+      ],
     );
-    final scrolled = SingleChildScrollView(child: content);
     // The wallpaper fills the page: around only the text it would be a band with hard edges.
     return backdrop
         ? SizedBox.expand(
-            child: OoBackdrop(alignment: Alignment.center, child: scrolled),
+            child: OoBackdrop(alignment: Alignment.center, child: empty),
           )
-        : Center(child: scrolled);
+        : empty;
   }
 }

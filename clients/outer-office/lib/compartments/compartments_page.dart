@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:caney/shell.dart' show SettingsSwitch;
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart';
@@ -641,8 +642,8 @@ class _CoverDialogState extends State<_CoverDialog> {
                 title: Text(OperationNames.of(operation)),
                 onTap: () => _pick('operation:$operation'),
               ),
-            SwitchListTile(
-              title: const Text('Include the Operations under it'),
+            SettingsSwitch(
+              title: 'Include the Operations under it',
               value: _propagate,
               onChanged: (value) => setState(() => _propagate = value),
             ),
@@ -737,8 +738,8 @@ class _ReadInDialogState extends State<_ReadInDialog> {
             onSubmitted: (_) => _submit(),
           ),
           if (_kind == 'operation')
-            SwitchListTile(
-              title: const Text('Include the Operations under it'),
+            SettingsSwitch(
+              title: 'Include the Operations under it',
               value: _propagate,
               onChanged: (value) => setState(() => _propagate = value),
             ),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
+import 'package:caney/shell.dart' show SettingsSwitch;
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
@@ -253,10 +254,8 @@ class _KeysSectionState extends State<KeysSection> {
           style: muted,
         ),
         if (_canSeeAll)
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            title: const Text('All keys'),
+          SettingsSwitch(
+            title: 'All keys',
             value: _all,
             onChanged: (value) {
               setState(() {

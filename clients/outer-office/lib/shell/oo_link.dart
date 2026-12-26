@@ -1,3 +1,5 @@
+import 'package:caney/links.dart' show AppLink;
+import 'package:caney/web.dart' show pageLink;
 import 'package:material_ui/material_ui.dart';
 
 import '../charges/charges_model.dart' show chargeRouteFields;
@@ -178,34 +180,39 @@ class _OoLinkState extends State<OoLink> {
     final tokens = OoTokens.of(context);
     final phone = MediaQuery.sizeOf(context).width < OoBreakpoints.phone;
     final open = widget.onTap ?? () => links.onRoute(widget.route);
-    return Semantics(
-      link: true,
+    // A press opens it here; the middle button or Ctrl opens the page in another tab, and the
+    // right button or a held finger offers that and a copy of the address: caney's `AppLink`.
+    // Ours is the colour, the underline under the pointer or the keyboard, and the phone's
+    // tap target.
+    return AppLink(
+      onOpen: open,
+      address: pageLink(widget.route.toUri()),
       label: widget.semanticLabel ?? 'Open ${widget.text}',
-      excludeSemantics: true,
-      onTap: open,
-      child: InkWell(
-        onTap: open,
-        onHover: (lit) => setState(() => _lit = lit),
-        onFocusChange: (lit) => setState(() => _lit = lit),
-        focusColor: tokens.accent.withValues(alpha: 0.2),
-        hoverColor: Colors.transparent,
-        borderRadius: BorderRadius.circular(4),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: phone ? OoLink.phoneTarget : 0,
-          ),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            widthFactor: 1,
-            heightFactor: 1,
-            child: Text(
-              widget.text,
-              maxLines: widget.maxLines,
-              overflow: overflow,
-              style: style.copyWith(
-                color: tokens.accent,
-                decoration: _lit ? TextDecoration.underline : null,
-                decorationColor: tokens.accent,
+      borderRadius: BorderRadius.circular(4),
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _lit = true),
+        onExit: (_) => setState(() => _lit = false),
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (lit) => setState(() => _lit = lit),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: phone ? OoLink.phoneTarget : 0,
+            ),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                widget.text,
+                maxLines: widget.maxLines,
+                overflow: overflow,
+                style: style.copyWith(
+                  color: tokens.accent,
+                  decoration: _lit ? TextDecoration.underline : null,
+                  decorationColor: tokens.accent,
+                ),
               ),
             ),
           ),

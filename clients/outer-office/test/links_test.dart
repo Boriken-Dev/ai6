@@ -1,6 +1,7 @@
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/services.dart';
+import 'package:caney/links.dart' show AppLink;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
@@ -272,8 +273,11 @@ void main() {
         host(pages: const [OoPage.stations], onRoute: opened.add),
       );
       final semantics = tester.ensureSemantics();
-      final node = tester.getSemantics(find.byType(OoLink));
+      final node = tester.getSemantics(
+        find.bySemanticsLabel('Open Station hq'),
+      );
       expect(node.label, 'Open Station hq');
+      expect(find.byType(AppLink), findsOneWidget, reason: 'caney\'s link');
       expect(node.getSemanticsData().flagsCollection.isLink, isTrue);
       semantics.dispose();
       expect(

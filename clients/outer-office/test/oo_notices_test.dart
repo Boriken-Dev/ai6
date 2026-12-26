@@ -1,4 +1,4 @@
-import 'package:caney/shell.dart' show NoticeKind;
+import 'package:caney/shell.dart' show NoticeAction, NoticeKind;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/shell/oo_notices.dart';
@@ -43,6 +43,52 @@ Widget _app({required bool second}) => MaterialApp(
 
 void main() {
   appTests();
+  for (final (width, beside) in [(800.0, true), (260.0, false)]) {
+    testWidgets(
+      'a notice\'s action is on the line of its text where it fits ($width px)',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 600);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        var done = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ooTheme(OoThemeId.classic),
+            home: Scaffold(
+              body: OoNoticeHost(
+                main: true,
+                child: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => OoNotice.of(context).show(
+                      'Saved',
+                      action: NoticeAction(
+                        label: 'Undo',
+                        onPressed: () => done++,
+                      ),
+                    ),
+                    child: const Text('save'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('save'));
+        await tester.pump();
+        final text = tester.getRect(find.text('Saved'));
+        final action = tester.getRect(find.text('Undo'));
+        expect(
+          action.center.dy < text.bottom,
+          beside,
+          reason: 'on the line, or under it',
+        );
+        await tester.tap(find.text('Undo'));
+        await tester.pump();
+        expect(done, 1);
+      },
+    );
+  }
+
   testWidgets('a notice is shown by caney and goes by itself', (tester) async {
     await tester.pumpWidget(_app(second: false));
     await tester.tap(find.text('main'));
