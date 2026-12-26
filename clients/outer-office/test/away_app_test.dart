@@ -184,4 +184,35 @@ void main() {
     expect(notifier.history, isEmpty);
     expect(notifier.asks, 0);
   });
+
+  testWidgets('attended is read only by the notices: looking, other tabs and '
+      'a locked screen change no part of the sign-in', (tester) async {
+    final notifier = FakeNotifier(leave: NotifyLeave.given);
+    final platform = AwayNotices.platformNotifier;
+    AwayNotices.platformNotifier = () => notifier;
+    addTearDown(() => AwayNotices.platformNotifier = platform);
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final gateway = FakeGreenInk();
+    final board = await signedIn(gateway);
+    addTearDown(board.dispose);
+    final windows = Attention();
+    addTearDown(windows.dispose);
+    await tester.pumpWidget(
+      AppWindowsScope(
+        windows: windows,
+        child: OuterOfficeApp(board: board, desktopWindows: false),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final token = board.accessToken;
+    expect(token, isNotNull);
+    for (final looked in [true, false, true, false]) {
+      windows.looked.value = looked;
+      await tester.pumpAndSettle();
+      expect(board.accessToken, token);
+      expect(board.resuming, isFalse);
+    }
+  });
 }
