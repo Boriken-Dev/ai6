@@ -16,6 +16,7 @@ import 'oo_freshness.dart';
 import 'oo_link.dart';
 import 'oo_shell.dart';
 import 'operation_names.dart';
+import 'runs_page.dart' show RunGroup, groupRuns;
 
 /// An open Run: where it is, why it waits, the request it holds (the same card as on Green Ink,
 /// with "Review and sign…"), and under it its prompts, Terminal and Context.
@@ -62,6 +63,9 @@ class _RunDetailState extends State<RunDetail> {
   String? _requestFor;
   ({GreenInkOutcome outcome, GreenInkRequestSummary request})? _recorded;
   final _recordedFocus = FocusNode(debugLabel: 'recorded');
+
+  /// The next Run that waited for a person when this one was decided: offered, never opened.
+  RunSummary? _next;
 
   @override
   void dispose() {
@@ -114,6 +118,15 @@ class _RunDetailState extends State<RunDetail> {
               .where((item) => item.runId == widget.run.runId)
               .firstOrNull ??
           widget.run;
+      // Read while nothing is decided: a decision makes the board read again.
+      if (_recorded == null) {
+        _next = [
+          for (final (group, runs) in groupRuns(board.runs))
+            if (group == RunGroup.needsPerson)
+              for (final each in runs)
+                if (each.runId != widget.run.runId) each,
+        ].firstOrNull;
+      }
       return LayoutBuilder(
         builder: (context, box) {
           final narrow = box.maxWidth < OoBreakpoints.phone;
@@ -373,6 +386,28 @@ class _RunDetailState extends State<RunDetail> {
   );
 
   /// Recorded, then what the Run is: this card never says the step worked.
+  /// The next Run that waits for a person, oldest wait first, named and offered, never opened.
+  List<Widget> _nextWaiting(BuildContext context, RunSummary run) {
+    final next = _next;
+    if (next == null) return const [];
+    final name = widget.board.handleOf(next.operationId, next.missionId);
+    return [
+      const SizedBox(height: 8),
+      Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          Text('Next waiting: $name · Run ${shortRunId(next.runId)}'),
+          TextButton(
+            onPressed: () =>
+                widget.onRoute(OoLinkTo.run(next.operationId, next.runId)),
+            child: const Text('Open it'),
+          ),
+        ],
+      ),
+    ];
+  }
+
   Widget _recordedCard(BuildContext context, RunSummary run) {
     final recorded = _recorded!;
     final request = recorded.request;
@@ -419,6 +454,7 @@ class _RunDetailState extends State<RunDetail> {
                 ],
                 const SizedBox(height: 4),
                 const Text('Waiting for the Run.'),
+                ..._nextWaiting(context, run),
               ],
             ),
           ),

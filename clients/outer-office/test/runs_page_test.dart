@@ -1,3 +1,4 @@
+import 'dart:convert' show jsonEncode;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,7 +13,9 @@ import 'package:outer_office/shell/runs_page.dart';
 import 'package:outer_office/widgets/oo_data_table.dart'
     show OoTablePreferences;
 
-import 'green_ink_test.dart' show FakeGreenInk, signedIn;
+import 'package:http/http.dart' as http;
+
+import 'green_ink_test.dart' show FakeGreenInk, pendingRequest, signedIn;
 
 RunSummary _run(
   String id, {
@@ -293,6 +296,90 @@ void main() {
     expect(find.text('Waiting for the Run.'), findsOneWidget);
     expect(find.textContaining('worked'), findsNothing);
     expect(find.text('Review and sign…'), findsNothing);
+  });
+
+  testWidgets('a request revised while the Run was read signs nothing, names '
+      'both revisions and reads the new one in the same Run', (tester) async {
+    final gateway = FakeGreenInk()
+      ..refuseDecision = () => http.Response(
+        jsonEncode({
+          'error': 'you read revision 1; revision 2 waits now',
+          'signed': 1,
+          'waiting': 2,
+          'awaiting': 'person',
+          'revised_by': 'quill',
+          'revised_at': 1_798_000_300.0,
+        }),
+        409,
+      );
+    final board = await _board(gateway, [
+      _run(
+        'provider-id-007',
+        state: 'blocked',
+        reason: 'green-ink',
+        attention: Attention.needsPerson,
+      ),
+    ]);
+    addTearDown(board.dispose);
+    await _show(tester, board, 1200);
+    await tester.tap(_row('provider-id-007'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review and sign…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Nothing was signed. quill changed the request while you were '
+        'reading. You read revision 1; revision 2 is waiting now.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Recorded'), findsNothing);
+    expect(find.text('Approve'), findsNothing, reason: 'no signing from there');
+
+    gateway
+      ..refuseDecision = null
+      ..customRequest = {...pendingRequest(), 'revision': 2};
+    await tester.tap(find.text('Read revision 2'));
+    await tester.pumpAndSettle();
+    expect(find.byType(RunDetail), findsOneWidget);
+    expect(find.text('Revision 2'), findsWidgets);
+    expect(find.text('Review and sign…'), findsOneWidget);
+  });
+
+  testWidgets('after a signature the next Run that waits for a person is named '
+      'and offered, not opened', (tester) async {
+    final board = await _board(FakeGreenInk(), [
+      _run(
+        'provider-id-007',
+        state: 'blocked',
+        reason: 'green-ink',
+        attention: Attention.needsPerson,
+        at: 10,
+      ),
+      _run(
+        'nextwait-run-2',
+        state: 'blocked',
+        reason: 'green-ink',
+        attention: Attention.needsPerson,
+        at: 50,
+      ),
+    ]);
+    addTearDown(board.dispose);
+    await _show(tester, board, 1200);
+    await tester.tap(_row('provider-id-007'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review and sign…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approve'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Next waiting: '), findsOneWidget);
+    expect(find.textContaining('Run nextwait'), findsOneWidget);
+    expect(find.text('Recorded'), findsOneWidget, reason: 'the same Run stays');
+    await tester.tap(find.text('Open it'));
+    await tester.pumpAndSettle();
+    expect(find.text('Recorded'), findsNothing);
   });
 
   testWidgets('a Run that needs a person with no request to read says so and '
