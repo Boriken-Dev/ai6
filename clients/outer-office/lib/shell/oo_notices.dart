@@ -49,6 +49,12 @@ class OoNotice {
   /// A fault: it stays until the person dismisses it.
   void error(String text, {NoticeAction? action}) =>
       show(text, kind: NoticeKind.error, action: action);
+
+  /// Takes the fault [text] away when it is the one shown: what it says has passed.
+  void passed(String text) {
+    final queue = _target;
+    if (queue?.current?.text == withoutBackticks(text)) queue?.dismiss();
+  }
 }
 
 /// Gives one window its notices and draws them over the window's content. A window that already

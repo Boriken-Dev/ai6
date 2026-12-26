@@ -174,10 +174,17 @@ void main() {
       await tester.tap(find.text('Copy'));
       await tester.pumpAndSettle();
       expect(find.textContaining('It is selected'), findsWidgets);
+      // A browser keeps a field it may fill in, its text included, after the dialog has closed.
+      final field = find.byKey(const ValueKey('selected-value'));
+      expect(tester.widget<TextField>(field).autofillHints, isNull);
       accept = true;
       await tester.tap(find.text('Copy'));
       await tester.pump();
       expect(find.byKey(const ValueKey('selected-value')), findsNothing);
+      // The fault has passed, and nothing waits behind it.
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Not copied'), findsNothing);
+      expect(find.text('Copied the key'), findsOneWidget);
     });
   });
 

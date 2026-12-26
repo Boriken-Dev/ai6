@@ -66,17 +66,18 @@ Future<bool> copyToClipboard(
   // Taken now: the clipboard may take as long as the person takes to answer a browser.
   final notices = OoNotice.of(context);
   target?._reset();
+  final refused = textInNotice
+      ? 'Not copied: $what. It is $text'
+      : 'Not copied: $what. ${_byHand(selected: target != null)}';
   final copied = await copyText(context, text);
   if (copied) {
-    notices.show(done);
+    notices
+      ..passed(refused)
+      ..show(done);
     return true;
   }
   target?._fail();
-  notices.error(
-    textInNotice
-        ? 'Not copied: $what. It is $text'
-        : 'Not copied: $what. ${_byHand(selected: target != null)}',
-  );
+  notices.error(refused);
   return false;
 }
 
@@ -163,6 +164,8 @@ class _OoShownValueState extends State<OoShownValue> {
       controller: _controller,
       focusNode: _focus,
       readOnly: true,
+      // With hints, even none, a browser keeps the field and its text in the page after it closes.
+      autofillHints: null,
       minLines: 1,
       maxLines: null,
       style: widget.style,
