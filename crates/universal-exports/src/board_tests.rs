@@ -568,3 +568,34 @@ async fn a_standing_mission_shows_the_exposure_its_next_run_will_use() {
         "a Mission that is not standing has no next exposure"
     );
 }
+
+#[tokio::test]
+async fn a_board_run_row_at_the_route_says_what_it_is_for_the_person() {
+    let served = served().await;
+    record(
+        &served.registry,
+        "m-verifying",
+        "G",
+        "verifying",
+        RunStatus::Active,
+    );
+    record(&served.registry, "m-failed", "G", "failed", RunStatus::Ended);
+    record(&served.registry, "m-done", "G", "done", RunStatus::Ended);
+    let missions: Value = get(&served.base, &served.viewer, "/v1/missions")
+        .await
+        .json()
+        .await
+        .unwrap();
+    let attention = |mission: &str| {
+        missions
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["mission_id"] == mission)
+            .unwrap_or_else(|| panic!("no {mission} in {missions}"))["runs"][0]["attention"]
+            .clone()
+    };
+    assert_eq!(attention("m-verifying"), "needs_person");
+    assert_eq!(attention("m-failed"), "worth_a_look");
+    assert!(attention("m-done").is_null(), "{missions}");
+}
