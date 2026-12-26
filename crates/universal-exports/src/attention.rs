@@ -1185,11 +1185,13 @@ pub(crate) async fn read(
     let clear = complete && current == 0 && unverified == 0;
     let headline = headline(
         &scope.label,
-        needs,
-        current,
-        unverified,
-        historical,
-        omitted,
+        Counts {
+            needs,
+            current,
+            unverified,
+            historical,
+            omitted,
+        },
         &gaps,
         &coverage,
     );
@@ -1493,16 +1495,25 @@ fn history_of(
     )
 }
 
-fn headline(
-    scope: &str,
+/// What a summary counted, for its headline.
+#[derive(Default)]
+struct Counts {
+    /// Current items that wait for a person.
     needs: usize,
     current: usize,
     unverified: usize,
     historical: usize,
     omitted: usize,
-    gaps: &[String],
-    coverage: &[Coverage],
-) -> String {
+}
+
+fn headline(scope: &str, counts: Counts, gaps: &[String], coverage: &[Coverage]) -> String {
+    let Counts {
+        needs,
+        current,
+        unverified,
+        historical,
+        omitted,
+    } = counts;
     let mut parts = Vec::new();
     if current == 0 && unverified == 0 && gaps.is_empty() {
         parts.push(format!("Nothing needs a person or a look now in {scope}."));
@@ -1572,11 +1583,7 @@ mod tests {
     fn the_headline_never_says_clear_while_a_source_is_missing() {
         let said = headline(
             "All",
-            0,
-            0,
-            0,
-            0,
-            0,
+            Counts::default(),
             &["Stations".to_owned()],
             &[gap("Stations")],
         );
@@ -1585,7 +1592,7 @@ mod tests {
             "{said}"
         );
         assert!(said.contains("Could not be checked: Stations."), "{said}");
-        let clear = headline("All", 0, 0, 0, 0, 0, &[], &[]);
+        let clear = headline("All", Counts::default(), &[], &[]);
         assert_eq!(clear, "Nothing needs a person or a look now in All.");
     }
 
@@ -1613,7 +1620,7 @@ mod tests {
             gap_label(&read),
             "Audit (station:a, station:b): user access providers are unavailable"
         );
-        let said = headline("All", 0, 0, 0, 0, 0, &[gap_label(&read)], &[read]);
+        let said = headline("All", Counts::default(), &[gap_label(&read)], &[read]);
         assert!(said.contains("unavailable."), "{said}");
     }
 
