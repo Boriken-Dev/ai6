@@ -560,9 +560,9 @@ impl fmt::Debug for GatewayConfig {
 mod tests {
     use super::super::*;
     use ai6::RoleAuthorizer;
-    
+
     use guatiao::library::ProviderError;
-    
+
     use super::super::test_support::*;
 
     #[test]

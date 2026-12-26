@@ -44,7 +44,10 @@ fn session_end(issued_at: f64, expires_at: f64, session_max: TimeLimit) -> Optio
 
 /// How long a token is issued for: `asked`, seconds within `access_token_max_ttl`, else the
 /// gateway's `access_token_ttl`.
-pub(super) fn access_token_ttl(gateway: &Gateway, asked: Option<u64>) -> Result<Duration, ApiError> {
+pub(super) fn access_token_ttl(
+    gateway: &Gateway,
+    asked: Option<u64>,
+) -> Result<Duration, ApiError> {
     let table = &gateway.config.unex().gateway;
     let Some(asked) = asked else {
         return Ok(table.access_token_ttl.0);
@@ -955,7 +958,10 @@ pub(super) async fn store_bearer(
 /// `POST /v1/auth/logout`: ends the sign-in of the presented token, of the session cookie when
 /// the app's own page sends one, or both. The cookie counts by itself because a token can be over
 /// by then, and signing out must still end what a reload would come back to.
-pub(super) async fn logout(State(gateway): State<Gateway>, headers: HeaderMap) -> Result<Response, ApiError> {
+pub(super) async fn logout(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let cookie = session_cookie(&headers);
     let mut ended = false;
@@ -1069,10 +1075,7 @@ pub(super) fn utc_timestamp() -> Result<String, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    
-    
-    
-    
+
     use super::super::test_support::*;
 
     /// What the gateway keeps of a stored credential is looked up by these digests, so a token,

@@ -246,10 +246,7 @@ pub(super) fn ended_cookie() -> Result<HeaderValue, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    
-    
-    
-    
+
     use super::super::test_support::*;
 
     fn cookies(lines: &[&str]) -> HeaderMap {

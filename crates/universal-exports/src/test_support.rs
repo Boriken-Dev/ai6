@@ -2,9 +2,7 @@
 
 use super::*;
 use ai6::{FileRegistry, RoleAuthorizer};
-use ai6_diptel::{
-    TerminalData, TerminalDirection, terminal_frames,
-};
+use ai6_diptel::{TerminalData, TerminalDirection, terminal_frames};
 use guatiao::library::ProviderError;
 
 pub(super) const PROXY_TEST_SECRET: &str = "proxy-secret-that-is-long-enough-for-tests";

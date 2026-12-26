@@ -152,12 +152,9 @@ fn read_sequence(map: &Map) -> Result<u64, GatewayError> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    
-    use ai6_diptel::{
-        LifecycleEvent, RunState,
-    };
-    
-    
+
+    use ai6_diptel::{LifecycleEvent, RunState};
+
     use super::super::test_support::*;
 
     #[tokio::test]

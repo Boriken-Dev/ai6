@@ -402,7 +402,9 @@ impl Gateway {
 
     /// [`authorizer`](Self::authorizer) for what only tells a person what they could read,
     /// which reads nothing and writes nothing.
-    pub(super) fn probing_authorizer(&self) -> Result<Arc<compartments::CompartmentAccess>, ApiError> {
+    pub(super) fn probing_authorizer(
+        &self,
+    ) -> Result<Arc<compartments::CompartmentAccess>, ApiError> {
         self.compartment_access(None)
     }
 
@@ -634,10 +636,10 @@ impl Gateway {
 mod tests {
     use super::super::*;
     use ai6::{FileRegistry, RoleAuthorizer};
-    
+
+    use super::super::test_support::*;
     use guatiao::library::ProviderError;
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-    use super::super::test_support::*;
 
     #[test]
     fn a_running_gateway_follows_its_login_counts_lifetimes_and_secret_bounds() {

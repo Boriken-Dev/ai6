@@ -157,8 +157,8 @@ mod trials;
 mod unstarted;
 #[cfg(test)]
 mod unstarted_tests;
-mod validation;
 mod user_admin;
+mod validation;
 mod verdicts;
 mod waiting;
 
@@ -433,7 +433,6 @@ impl fmt::Debug for Gateway {
 
 /// The cookie that resumes a sign-in; only `resume` and `logout` read it.
 const SESSION_COOKIE: &str = "__Secure-ai6_session";
-
 
 #[cfg(test)]
 mod tests {

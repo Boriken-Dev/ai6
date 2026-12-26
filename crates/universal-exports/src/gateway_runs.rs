@@ -328,7 +328,10 @@ impl Gateway {
         Ok(())
     }
 
-    pub(super) async fn enrich_missions(&self, mut missions: Vec<BoardMission>) -> Vec<BoardMission> {
+    pub(super) async fn enrich_missions(
+        &self,
+        mut missions: Vec<BoardMission>,
+    ) -> Vec<BoardMission> {
         {
             let inner = self.inner.lock().await;
             for mission in &mut missions {
@@ -435,7 +438,10 @@ impl Gateway {
         self.store_attach_token(grant).await
     }
 
-    pub(super) async fn store_attach_token(&self, grant: AttachGrant) -> Result<String, GatewayError> {
+    pub(super) async fn store_attach_token(
+        &self,
+        grant: AttachGrant,
+    ) -> Result<String, GatewayError> {
         if self.shared.is_some() {
             return self.store_attach_token_shared(grant).await;
         }
@@ -925,9 +931,9 @@ mod tests {
         LifecycleEvent, RunState, TerminalData, TerminalDirection, TerminalResize,
         lifecycle_frames, resize_frames, terminal_frames,
     };
-    
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
     use super::super::test_support::*;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
     /// A gateway over a file Registry in a directory of its own, with a relay key: input is mailed
     /// through the Registry.

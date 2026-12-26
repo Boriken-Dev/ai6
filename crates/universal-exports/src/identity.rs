@@ -79,12 +79,18 @@ async fn resolve_user_unnoted(gateway: &Gateway, token: &str) -> Result<Person, 
 
 /// The person a sign-in token belongs to, for what only that person's own sign-in may do: an API key
 /// of any kind, a personal one or a service account's, is refused whatever it is narrowed to.
-pub(super) async fn resolve_sign_in_token(gateway: &Gateway, token: &str) -> Result<Person, ApiError> {
+pub(super) async fn resolve_sign_in_token(
+    gateway: &Gateway,
+    token: &str,
+) -> Result<Person, ApiError> {
     resolve_sign_in_digest(gateway, access_token_digest(token)).await
 }
 
 /// [`resolve_sign_in_token`] for a sign-in known by its digest.
-pub(super) async fn resolve_sign_in_digest(gateway: &Gateway, digest: String) -> Result<Person, ApiError> {
+pub(super) async fn resolve_sign_in_digest(
+    gateway: &Gateway,
+    digest: String,
+) -> Result<Person, ApiError> {
     let person = resolve_digest(gateway, digest).await?;
     principals::note(gateway, &person);
     Ok(person)

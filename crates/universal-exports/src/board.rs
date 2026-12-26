@@ -563,7 +563,10 @@ pub(super) fn disposition_of(
 
 /// What the conversation of the latest run's provider session holds: the tokens each run of the
 /// session added, summed back along the runs that resumed it. None before a Run has a provider ID.
-pub(super) fn conversation_tokens(history: &[MissionRun], usage: Option<&MissionUsage>) -> Option<u64> {
+pub(super) fn conversation_tokens(
+    history: &[MissionRun],
+    usage: Option<&MissionUsage>,
+) -> Option<u64> {
     let mut current = history.iter().max_by_key(|run| run.number)?;
     current.provider_id.as_ref()?;
     let mut total = 0_u64;
@@ -858,9 +861,7 @@ pub(super) async fn ready(State(gateway): State<Gateway>) -> axum::response::Res
 mod tests {
     use super::super::*;
     use ai6::RoleAuthorizer;
-    
-    
-    
+
     use super::super::test_support::*;
 
     #[tokio::test]
