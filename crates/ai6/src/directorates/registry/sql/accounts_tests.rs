@@ -697,3 +697,24 @@ fn a_limit_with_no_reset_is_marked_by_the_clock_the_limits_are_judged_by() {
         );
     });
 }
+
+#[test]
+fn the_registry_clock_is_the_databases_whatever_the_station_says() {
+    on_each_database(|location| {
+        let registry = SqlRegistry::open(location).unwrap();
+        for skew in [600.0, -600.0, 0.0] {
+            let at = registry.registry_clock(clock() + skew).unwrap();
+            assert!(
+                (at - clock()).abs() < 30.0,
+                "{skew}: the Station's clock is not asked: {}",
+                at - clock()
+            );
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let files = FileRegistry::open(dir.path());
+        assert_eq!(
+            files.registry_clock(1_790_000_000.0).unwrap(),
+            1_790_000_000.0
+        );
+    });
+}

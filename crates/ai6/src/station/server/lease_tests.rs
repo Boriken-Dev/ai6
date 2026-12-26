@@ -968,3 +968,37 @@ async fn a_lost_run_is_queued_again_on_a_sql_registry() {
         ),
     }
 }
+
+/// A login round on the Registry `location` names runs at the database's clock, whichever way this
+/// Station's own is wrong.
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+fn a_login_round_runs_at_the_databases_clock_on(location: &str) {
+    use crate::directorates::registry::sql::SqlRegistry;
+
+    let root = tempfile::tempdir().unwrap();
+    let mut state = empty_book(root.path(), AGENTS);
+    state.intake = Arc::new(SqlRegistry::open(location).unwrap());
+    for skew in [600_i64, -600] {
+        state.clock = super::Clock(Arc::new(move || unix_now() as i64 + skew));
+        let at = super::logins::round_now(&state);
+        assert!(
+            (at - unix_now()).abs() < 30.0,
+            "a Station {skew} s off runs its round {} s off the database",
+            at - unix_now()
+        );
+    }
+}
+
+#[test]
+#[cfg(any(feature = "sqlite", feature = "postgres"))]
+fn a_login_round_runs_at_the_databases_clock_on_a_sql_registry() {
+    #[cfg(feature = "sqlite")]
+    {
+        let store = crate::directorates::registry::suite::SqliteStore::new();
+        a_login_round_runs_at_the_databases_clock_on(&store.location());
+    }
+    #[cfg(feature = "postgres")]
+    if let Some(store) = crate::directorates::registry::suite::PostgresStore::new() {
+        a_login_round_runs_at_the_databases_clock_on(&store.location());
+    }
+}

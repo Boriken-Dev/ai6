@@ -311,6 +311,7 @@ backend_tests!(
     a_lost_lease_holder_gives_way_when_its_lease_lapses,
     one_with_no_way_to_renew_is_left_with_a_warning,
     a_planted_login_appears_in_no_row_notice_error_or_debug,
+    a_lease_and_a_wait_after_a_failure_follow_the_registry_s_clock_not_the_station_s,
 );
 
 fn a_named_station_opens_and_a_run_home_holds_the_login(store: &dyn Store) {
@@ -1278,6 +1279,67 @@ fn the_round_backs_off_and_then_marks_one_that_will_not_renew(store: &dyn Store)
         (state.failures, state.next_try, state.needs_person),
         (0, None, None)
     );
+}
+
+/// This process's clock, which is the database's to within a second or so.
+fn real_clock() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs_f64()
+}
+
+/// A Station ten minutes ahead of the database and one ten minutes behind set the same lease and the same wait
+/// after a failed renewal, since both are the Registry's clock: the database's. A Registry of files has no clock of
+/// its own, and answers with the Station's.
+fn a_lease_and_a_wait_after_a_failure_follow_the_registry_s_clock_not_the_station_s(
+    store: &dyn Store,
+) {
+    let registry = store.handle();
+    let a = station(&registry, "a");
+    let root = tempfile::tempdir().unwrap();
+    let provider = Provider::new();
+    let limits = limits();
+    let account = pool_account(true);
+    let logins = [(reference(), &account)];
+    let live = ["a".to_owned()];
+    let scratch = root.path().join("scratch");
+    let real = real_clock();
+    for skew in [600.0, -600.0] {
+        let station_now = real + skew;
+        let now = round_clock(registry.as_ref(), station_now);
+        let database = (now - station_now).abs() > 300.0;
+        // What the span is counted from: the database's clock where there is one.
+        let from = if database { real } else { station_now };
+        add(&a, root.path(), real + 100.0, &["a"]);
+        provider.rotate_elsewhere();
+        let renewer = Rotating::new(&provider);
+        let notices = assign_renewals(
+            registry.as_ref(),
+            &logins,
+            &CommandRenewer,
+            "a",
+            &live,
+            &limits,
+            now,
+        )
+        .unwrap();
+        assert_eq!(notices.len(), 1, "{skew}: {notices:?}");
+        let lease = login_of(registry.as_ref()).lease.expect("it is leased");
+        assert!(
+            (lease.until - (from + 300.0)).abs() < 30.0,
+            "{skew}: the lease ends {} from the database's clock",
+            lease.until - real
+        );
+        let notices = run_leases(&a, &logins, &renewer, &scratch, &limits, now).unwrap();
+        assert_eq!(notices[0].kind, NoticeKind::Failed, "{skew}: {notices:?}");
+        let next_try = login_of(registry.as_ref()).next_try.unwrap();
+        assert!(
+            (next_try - (from + 60.0)).abs() < 30.0,
+            "{skew}: the wait ends {} from the database's clock",
+            next_try - real
+        );
+    }
 }
 
 fn a_renewal_is_judged_by_the_files_not_the_exit_status(store: &dyn Store) {

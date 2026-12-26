@@ -1125,6 +1125,15 @@ pub fn renewal_due(login: &LoginState, limits: &AccountLimits, now: f64) -> bool
     }
 }
 
+/// The instant a login round is run at: the Registry's own clock, which is the database's in one, so that
+/// the renewal lease [`assign_renewals`] grants and the wait [`run_leases`] sets after a failure are the same
+/// span whichever Station's clock is ahead or behind; the Station's own `station_now` in a Registry of files, or
+/// when the database cannot be asked (the round's first read then fails and it does not run). Both functions
+/// take the instant as given, so that a caller with a clock of its own can drive them.
+pub fn round_clock(registry: &dyn RegistryBackend, station_now: f64) -> f64 {
+    registry.registry_clock(station_now).unwrap_or(station_now)
+}
+
 /// The logins of `pools`: the accounts that keep one, and whether a command can renew each.
 pub fn login_accounts<'a>(
     pools: impl IntoIterator<Item = &'a AccountPool>,

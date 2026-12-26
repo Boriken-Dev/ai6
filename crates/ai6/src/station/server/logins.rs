@@ -11,7 +11,7 @@ use std::time::Instant;
 use crate::directorates::q::login_admin::{Commands, apply_requests};
 use crate::directorates::q::logins::{
     LoginNotice, NoAccountReader, NoticeKind, RunLogin, Synced, assign_renewals, login_accounts,
-    run_leases, sealed_name,
+    round_clock, run_leases, sealed_name,
 };
 use crate::directorates::q::sealing::{
     CERTIFICATE_FILE, EPOCH_FILE, EpochStore, MARKS_FILE, Marks, PROMPT_KEY_FILE, PromptKey,
@@ -359,6 +359,13 @@ fn renewer(state: &DaemonState) -> ProviderRenewer {
     ProviderRenewer::default().account_providers(state.plugins.clone())
 }
 
+/// The instant a login round runs at: the Registry's clock, which is the database's in a SQL one, not this
+/// Station's, so that a renewal lease and the wait after a failed renewal are one span whichever Station's clock is
+/// ahead or behind.
+pub(super) fn round_now(state: &DaemonState) -> f64 {
+    round_clock(state.intake.as_ref(), state.clock.now() as f64)
+}
+
 fn unix_seconds() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -513,7 +520,7 @@ pub(super) fn round(state: &DaemonState) {
         .iter()
         .map(|record| record.station().to_owned())
         .collect();
-    let now = state.clock.now() as f64;
+    let now = round_now(state);
     match assign_renewals(
         state.intake.as_ref(),
         &logins,
@@ -560,7 +567,7 @@ pub(super) fn run_renewals(state: &DaemonState) {
         &renewer(state),
         &scratch,
         &state.station.limits().accounts,
-        state.clock.now() as f64,
+        round_now(state),
     ) {
         Ok(notices) => notices.iter().for_each(|notice| tell(state, notice)),
         Err(error) => tracing::warn!(%error, "leased renewals did not run"),
@@ -570,7 +577,7 @@ pub(super) fn run_renewals(state: &DaemonState) {
         scratch: &scratch,
         timeout: state.station.limits().accounts.renew_timeout.0,
     };
-    match apply_requests(vault, &logins, commands, state.clock.now() as f64) {
+    match apply_requests(vault, &logins, commands, round_now(state)) {
         Ok(notices) => notices.iter().for_each(|notice| tell(state, notice)),
         Err(error) => tracing::warn!(%error, "requested login changes did not run"),
     }

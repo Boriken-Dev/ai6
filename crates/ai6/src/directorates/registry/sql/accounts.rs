@@ -844,6 +844,17 @@ impl AccountStore for SqlRegistry {
         })
     }
 
+    fn registry_clock(&self, _station_now: f64) -> io::Result<f64> {
+        let now = self.db.dialect().now_expr();
+        self.db.read_lone(|tx| -> io::Result<f64> {
+            let rows = tx.query(&format!("SELECT {now} AS now"), &[])?;
+            match rows.first() {
+                Some(row) => row.real(0),
+                None => Err(invalid_data("the database does not tell its time")),
+            }
+        })
+    }
+
     fn change_login(
         &self,
         account: &AccountRef,

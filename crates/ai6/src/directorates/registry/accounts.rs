@@ -1081,6 +1081,17 @@ pub trait AccountStore {
     /// Returns an error when a record cannot be read.
     fn account_book(&self, now: f64) -> io::Result<AccountBook>;
 
+    /// The instant the Registry judges leases and waits by: the database's clock in one, so that
+    /// every Station sets them by one clock whatever its own says; `station_now` in a Registry of
+    /// files, which has none of its own.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the database cannot be asked.
+    fn registry_clock(&self, station_now: f64) -> io::Result<f64> {
+        Ok(station_now)
+    }
+
     /// Every account recorded, by pool and name.
     ///
     /// # Errors
