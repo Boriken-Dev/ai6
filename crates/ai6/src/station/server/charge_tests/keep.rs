@@ -1211,7 +1211,7 @@ async fn an_ended_mission_whose_earlier_runs_report_work_is_healed_at_start_and_
 }
 
 /// What the logbook of the charge `tag` says of its turns, oldest first.
-fn turn_lines(state: &DaemonState, tag: &str) -> Vec<String> {
+pub(super) fn turn_lines(state: &DaemonState, tag: &str) -> Vec<String> {
     record(state, tag)
         .logbook
         .iter()
@@ -1489,7 +1489,7 @@ async fn m_is_told_of_a_charge_that_missed_its_wake_while_holding_its_lease() {
 
 /// Makes `state` follow the configuration under `root`, so an edit applied by `reload::poll` reaches
 /// what the charges read.
-fn reloadable(root: &Path, state: &mut DaemonState) {
+pub(super) fn reloadable(root: &Path, state: &mut DaemonState) {
     use crate::directorates::m::config::{ConfigProvider, FileProvider};
     use crate::station::server::reload::LiveConfig;
     let source: Arc<dyn ConfigProvider> = Arc::new(FileProvider::new(root));
@@ -1571,7 +1571,7 @@ async fn a_charge_with_no_orders_is_woken_with_none() {
 /// Rewrites the charge's Agent `agent`, which `station` writes with one handler, as one listing
 /// `routes`: each a model and the `ROUTE` mark its Runs carry in their environment, on the stand-in
 /// handler unless the mark starts with `ghost`, which names a handler this Station does not have.
-fn route_the_agent(root: &Path, agent: &str, routes: &[(&str, &str)]) {
+pub(super) fn route_the_agent(root: &Path, agent: &str, routes: &[(&str, &str)]) {
     let file = root.join("agents.toml");
     let text = std::fs::read_to_string(&file).unwrap();
     let header = format!("[agent.{agent}]\nhandler = \"mock-charge\"\n");
@@ -1592,7 +1592,7 @@ fn route_the_agent(root: &Path, agent: &str, routes: &[(&str, &str)]) {
 }
 
 /// Records the `ROUTE` mark of each Run the charge `tag` starts or resumes.
-fn marks_of(tag: &str) -> Arc<Mutex<Vec<String>>> {
+pub(super) fn marks_of(tag: &str) -> Arc<Mutex<Vec<String>>> {
     let marks = Arc::new(Mutex::new(Vec::<String>::new()));
     let seen = marks.clone();
     TURNS.lock().unwrap().insert(

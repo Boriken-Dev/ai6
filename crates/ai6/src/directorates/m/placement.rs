@@ -220,7 +220,7 @@ impl OperationPolicy {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
 pub struct Degradation {
     /// What kind of thing it is: `library`, `source-poll`, `source-write`, `charge`, `charge-missing`,
-    /// `charge-unstartable` or `sessions`.
+    /// `charge-unstartable`, `charge-limit`, `revocation` or `sessions`.
     pub kind: String,
     /// What it names: a library's file, a Source's tracker, a charge's scope or the Station's Runs.
     pub subject: String,

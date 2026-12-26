@@ -64,6 +64,28 @@ pub(super) struct Survey {
     open: Vec<(OnRoute, RouteStanding)>,
     /// Each other route and why it does not count.
     closed: Vec<(RouteRef, String)>,
+    /// For a closed route whose every account is limited with a named end: when the first comes back.
+    returns: Vec<(RouteRef, Return)>,
+}
+
+/// When a route that its accounts' limits close comes back, by the clock the limits are judged by.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Return {
+    /// The first end of the limits on its accounts, as Unix seconds of the database's clock.
+    pub(super) at: f64,
+    /// The account that comes back first: `pool/account`, or the route's own login.
+    pub(super) account: String,
+    /// The route it closes.
+    pub(super) route: RouteRef,
+}
+
+/// Every route of an Agent is out at its accounts' limits, and the first of them comes back.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct OutUntil {
+    /// The first return of any route.
+    pub(super) back: Return,
+    /// The instant the ends are judged against, as Unix seconds of the database's clock.
+    pub(super) now: f64,
 }
 
 impl Survey {
@@ -206,6 +228,7 @@ fn standing_of(
     route: &AgentRoute,
     place: &Place<'_>,
     now_on: &NowOn,
+    returns: &mut Option<Return>,
 ) -> Result<(OnRoute, RouteStanding), String> {
     if let Some(reason) = (place.refuses)(route) {
         return Err(reason);
@@ -260,8 +283,16 @@ fn standing_of(
                 return Err("its pool is not configured on this Station".to_owned());
             };
             let pools: Vec<&AccountPool> = ids.iter().filter_map(|id| catalog.pool(id)).collect();
-            let best = accounts::best_account(&pools, states, now, unknown_use, &state.station_id)
-                .ok_or_else(|| accounts::no_room(&pools, states, now))?;
+            let Some(best) =
+                accounts::best_account(&pools, states, now, unknown_use, &state.station_id)
+            else {
+                *returns = accounts::frees_first(&pools, states, now).map(|(at, account)| Return {
+                    at,
+                    account,
+                    route: route.reference(),
+                });
+                return Err(accounts::no_room(&pools, states, now));
+            };
             (Some(best), None)
         }
         accounts::Source::Unpooled => {
@@ -275,6 +306,11 @@ fn standing_of(
                 .filter(|row| row.is_limited(now))
                 .and_then(|row| row.limited_until)
             {
+                *returns = Some(Return {
+                    at: until,
+                    account: format!("the login of route {}", route.reference()),
+                    route: route.reference(),
+                });
                 return Err(format!("its limit resets at {until:.0} (Unix seconds)"));
             }
             (row, Some(pool))
@@ -345,14 +381,68 @@ fn survey_at(
     let mut survey = Survey {
         open: Vec::new(),
         closed: Vec::new(),
+        returns: Vec::new(),
     };
     for route in agent.route_list() {
-        match standing_of(state, operation, agent, &route, place, now_on) {
+        let mut returns = None;
+        match standing_of(state, operation, agent, &route, place, now_on, &mut returns) {
             Ok(open) => survey.open.push(open),
-            Err(reason) => survey.closed.push((route.reference(), reason)),
+            Err(reason) => {
+                survey.closed.push((route.reference(), reason));
+                if let Some(back) = returns {
+                    survey.returns.push((route.reference(), back));
+                }
+            }
         }
     }
     survey
+}
+
+/// Whether no route of `agent` can take a Run now, every one that could in time being shut by its
+/// accounts' limits, and when the first comes back: the Registry's marks, judged by its own clock. A
+/// route this Station cannot run (no such handler here) does not count, since no wait frees it.
+/// `None` when a route has room, or one is closed for what a wait does not end (a hold, a place
+/// taken, a limit with no end named), so the caller's own wait stands.
+pub(super) fn out_until(
+    state: &DaemonState,
+    operation: Option<&str>,
+    agent: &Agent,
+    loadouts: &[String],
+) -> Option<OutUntil> {
+    let available = super::available_handlers(state);
+    let refuses = |route: &AgentRoute| {
+        (!available.contains(&route.handler))
+            .then(|| format!("this Station has no {:?} handler", route.handler))
+    };
+    let place = Place {
+        refuses: &refuses,
+        clearance: None,
+        review: false,
+        loadouts,
+        private: None,
+    };
+    let now_on = NowOn::read(state, operation);
+    let found = survey_at(state, operation, agent, &place, &now_on);
+    if !found.open.is_empty() {
+        return None;
+    }
+    for route in agent.route_list() {
+        let reference = route.reference();
+        let timed = found.returns.iter().any(|back| back.1.route == reference);
+        if !timed && refuses(&route).is_none() {
+            return None;
+        }
+    }
+    let back = found
+        .returns
+        .iter()
+        .map(|(_, back)| back)
+        .min_by(|a, b| a.at.total_cmp(&b.at))?
+        .clone();
+    Some(OutUntil {
+        back,
+        now: now_on.book.now,
+    })
 }
 
 /// Why no route of `agent` can take a Run, for the Mission's or the conversation's record.

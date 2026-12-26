@@ -10,7 +10,7 @@ use coqui_acp_provider::{
 };
 use guatiao::library::Object;
 
-use super::super::accounts::{Holder, Site};
+use super::super::accounts::{self, Holder, Site};
 use super::super::ledger::{self, Standing};
 use super::super::{DaemonState, compaction, credentials, routes};
 use super::Live;
@@ -18,6 +18,7 @@ use super::asks::{self, decider};
 use crate::SessionCommands;
 use crate::directorates::m::charges::{Charge, ChargeScope};
 use crate::directorates::m::identity::{MissionId, RunId};
+use crate::directorates::m::limits::{DEFAULT_LIMIT_FALLBACK_SECS, lifts_at};
 use crate::directorates::m::roster::RouteRef;
 use crate::directorates::medical::usage::{UsageTracker, spend_of};
 use crate::directorates::q::terminal::TerminalBridge;
@@ -824,6 +825,8 @@ struct Read {
     /// Tool calls of the harness that ended failed, and what the first said.
     tool_failures: u32,
     first_tool_error: String,
+    /// What the provider said of the limit the turn ended on, when it did.
+    limit: Option<coqui_acp_api::LimitHit>,
 }
 
 /// Takes what a kept harness still had to say of the turn before, so that none of it is read as the
@@ -876,6 +879,7 @@ fn read_turn(
         window_full: false,
         tool_failures: 0,
         first_tool_error: String::new(),
+        limit: None,
     };
     loop {
         if let Some(at) = interrupted {
@@ -939,6 +943,9 @@ fn read_turn(
             }
             COMPLETED_EVENT | BLOCKED_EVENT | CANCELLED_EVENT | LIMIT_EVENT => {
                 read.window_full = interrupted.is_none() && super::super::fills_the_window(&event);
+                if interrupted.is_none() && event.kind == LIMIT_EVENT {
+                    read.limit = event.limit.clone();
+                }
                 read.ended = if interrupted.is_some() {
                     if timed { "timed out" } else { "interrupted" }.to_owned()
                 } else {
@@ -1376,6 +1383,15 @@ fn take_unmasked(
         close_harness(harness.take());
     }
     let ran_on = harness.as_ref().and_then(|kept| kept.ran_on.clone());
+    if read.ended.starts_with(LIMIT_EVENT) {
+        mark_account_limited(
+            state,
+            charge,
+            &seat.key(live),
+            read.limit.as_ref(),
+            &mut log,
+        );
+    }
     let acted = acted(live, seat, &read.ended);
     let (said, said_cut) = said_within(&read, state.station.limits().charges.said_bytes.or_max());
     Outcome {
@@ -1391,6 +1407,46 @@ fn take_unmasked(
         context_tokens: (compacted || window_compacted || read.context > 0).then_some(read.context),
         ran_on,
     }
+}
+
+/// Marks the account the charge's harness holds as limited, until the reset the provider named, else
+/// for the Operation's `limit_fallback_secs` (the default one for a charge with no Operation), so
+/// every Station sees it and the charge's routes are judged by it. A reset time that is only written
+/// in the provider's words has no zone and is not read: the fallback stands, and the log says so. A
+/// login the provider refused is not a limit, and a limit another account of the harness's kind
+/// does not meet (it is not the account's) marks nothing.
+fn mark_account_limited(
+    state: &DaemonState,
+    charge: &Charge,
+    key: &str,
+    limit: Option<&coqui_acp_api::LimitHit>,
+    log: &mut Vec<ChargeLogEntry>,
+) {
+    if limit.is_some_and(|hit| crate::needs_sign_in(hit) || !hit.can_continue()) {
+        return;
+    }
+    let operation = charge.scope.operation();
+    let fallback = operation
+        .and_then(|id| state.roster.operation(id).ok())
+        .map_or(DEFAULT_LIMIT_FALLBACK_SECS, |operation| {
+            operation.limit_fallback_secs
+        });
+    let named = limit.and_then(|hit| lifts_at(state.clock.now(), hit));
+    let Some((account, _, until)) =
+        accounts::mark_limited(state, Holder { id: key, operation }, named, fallback)
+    else {
+        return;
+    };
+    let how = if named.is_some() {
+        "the provider named its end"
+    } else {
+        "the provider named no end (a time written only in its words has no zone and is not read), so the Operation's limit fallback stands"
+    };
+    log.push(ChargeLogEntry::new(
+        "limited",
+        format!("account {account} is limited until {until} (Unix seconds): {how}"),
+        super::super::unix_now(),
+    ));
 }
 
 /// The log line for a charge that keeps the harness it has: the Agent, and the roster revision and

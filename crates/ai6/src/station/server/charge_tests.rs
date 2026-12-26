@@ -27,6 +27,8 @@ mod station;
 mod stopped;
 #[cfg(feature = "cables-mcp")]
 mod triage;
+#[cfg(feature = "cables-mcp")]
+mod waits;
 
 use crate::directorates::m::mission::MissionState;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

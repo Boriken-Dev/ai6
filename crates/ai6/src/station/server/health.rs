@@ -644,6 +644,24 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             vec!["its area being kept by its charge".to_owned()],
         ));
     }
+    for (scope, back) in super::charges::limit_waits(state) {
+        found.push(Degradation::new(
+            "charge-limit",
+            scope,
+            format!(
+                "every route of its Agent is out of quota; the first to come back is {} \
+                 (route {}) at {:.0} (Unix seconds), and the charge waits until then, or until a \
+                 route or an account is added or changed, a limit is lifted, or a person asks it \
+                 to retry",
+                back.account, back.route, back.at
+            ),
+            vec![
+                "what its charge decides for its area (Missions verifying, stuck work, Reports \
+                 and health events wait for its next turn)"
+                    .to_owned(),
+            ],
+        ));
+    }
     for cover in state.charges.coverage() {
         let kind = match cover.state {
             crate::wire::CoverageState::Missing => "charge-missing",

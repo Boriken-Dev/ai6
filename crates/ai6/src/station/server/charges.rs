@@ -58,7 +58,7 @@ use self::detail::{
     Lane, Retry, RunDetail, Timer, Triage,
 };
 use super::attach::{self, RunPort};
-use super::{DaemonState, StationRole, unix_now, verification};
+use super::{DaemonState, StationRole, routes, unix_now, verification};
 use crate::directorates::m::charges::{
     Charge, ChargeScope, EVERY_STATION_SCOPE, M_SCOPE, STATION_PREFIX,
 };
@@ -355,6 +355,15 @@ pub(super) struct Live {
     tools_unanswered: AtomicBool,
     /// The wake that retries a failed turn has been given since the last turn that ended well.
     retried: AtomicBool,
+    /// While every route of its Agent is out at limits that name their end: the first to come back,
+    /// which the wait in `retry_at` runs to. Ends with the wait.
+    limit_wait: Mutex<Option<routes::Return>>,
+    /// The controls (a person's wake or note) that a turn refused for want of a route with room while a
+    /// limit is waited out: they do not end the wait, a control made after does. Empty when none is.
+    held_controls: Mutex<BTreeSet<String>>,
+    /// Whether the routes were looked at for a limit since this Station took the charge or its
+    /// last failed turn, so a wait that no limit set is not looked at again at every check-in.
+    limit_looked: AtomicBool,
     /// How the last failed turn ended.
     last_failure: Mutex<String>,
     waiting: Mutex<VecDeque<ChargeEvent>>,
@@ -615,13 +624,21 @@ impl Live {
         })
     }
 
-    /// Whether a person's control (a wake now, a note, a restart) waits for a turn. A request or an
-    /// answer made through the tools is a control too, but the Stations' and not a person's, so
+    /// Whether a person's control waits that the wait for a limit has not already refused: with
+    /// every route out until a named end, what a person asked before the wait is not asked again at
+    /// every check-in, and one asked after it is. A person's control is a wake now, a note or a restart; a
+    /// request or an answer made through the tools is a control too, but the Stations' and not a person's, so
     /// only the kind `control` is: [`scan`] tells it for any other control.
-    fn person_waits(&self) -> bool {
-        self.waiting
-            .lock()
-            .is_ok_and(|waiting| waiting.iter().any(|event| event.kind == "control"))
+    fn person_asks(&self) -> bool {
+        let held = self.held_controls.lock().map(|held| held.clone());
+        self.waiting.lock().is_ok_and(|waiting| {
+            waiting.iter().any(|event| {
+                event.kind == "control"
+                    && !held.as_ref().is_ok_and(|held| {
+                        event.control.as_ref().is_some_and(|id| held.contains(id))
+                    })
+            })
+        })
     }
 
     fn was_told(&self, key: &str) -> bool {
@@ -840,6 +857,9 @@ pub(super) async fn tend(state: &DaemonState, headquarters: bool, check_in: bool
             *held = found;
         }
     }
+    if check_in {
+        look_at_limit_waits(state).await;
+    }
     for live in state.charges.all() {
         wake(state, &live).await;
     }
@@ -1047,6 +1067,9 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
                     .is_some_and(|failing| failing.tools_unanswered),
             ),
             retried: AtomicBool::new(false),
+            limit_wait: Mutex::new(None),
+            held_controls: Mutex::new(BTreeSet::new()),
+            limit_looked: AtomicBool::new(false),
             last_failure: Mutex::new(
                 record
                     .failing
@@ -1866,7 +1889,7 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
     let now = unix_now();
     // The wait a failed turn left holds back the charge's own wakes (its timer, its retry, what
     // it watches). A person's word (a wake, a note, a restart) is not held back by it.
-    if live.retry_at.lock().is_ok_and(|at| now < *at) && !live.person_waits() {
+    if live.retry_at.lock().is_ok_and(|at| now < *at) && !live.person_asks() {
         return;
     }
     let charge = live.settings();
@@ -2395,6 +2418,13 @@ async fn run_turn(
     live.set_woken_by(woken_by(&events));
     live.room.publish_prompt("station", &prompt);
     live.room.turn(true, "station");
+    // The wait for a limit is over: this turn is the look at whether it ended.
+    if let Ok(mut waiting) = live.limit_wait.lock() {
+        *waiting = None;
+    }
+    if let Ok(mut held) = live.held_controls.lock() {
+        held.clear();
+    }
     let (taking, live_for_turn, charge) = (state.clone(), live.clone(), live.settings());
     let previous = record.clone();
     let outcome = tokio::task::spawn_blocking(move || {
@@ -2461,7 +2491,13 @@ async fn run_turn(
             *note = Some(why);
         }
         note_turn(state, live, true, &outcome.ended);
-        wait_to_retry(state, live, now);
+        wait_to_retry(state, live, now).await;
+        // What the person asked for this refused turn is not asked again while the limit is waited out.
+        if live.limit_wait.lock().is_ok_and(|wait| wait.is_some())
+            && let Ok(mut held) = live.held_controls.lock()
+        {
+            held.extend(wake_ids.iter().cloned());
+        }
         live.tools_unanswered.store(false, Ordering::Release);
         // No turn ran, so the wakes it was to answer wait again, for this Station or the next.
         update = update.not_taken(wake_ids.clone());
@@ -2581,8 +2617,13 @@ async fn run_turn(
         return;
     }
     note_turn(state, live, failed, &ended);
+    // A turn that ended on a limit marked its account: the charge waits for that end rather than
+    // wake at the next event and be refused.
+    if !failed && outcome.ended.starts_with(coqui_acp_provider::LIMIT_EVENT) {
+        hold_for_limit(state, live).await;
+    }
     if failed {
-        wait_to_retry(state, live, now);
+        wait_to_retry(state, live, now).await;
         live.tools_unanswered.store(unacted, Ordering::Release);
         update = update.turn_failure(failing_of(live, &ended));
     }
@@ -2611,7 +2652,13 @@ const FAILURE_CHARS: usize = 1_024;
 /// Holds the charge back from its next wake: `retry_backoff`, doubled for each turn it failed in a
 /// row before this one, up to `retry_backoff_max` (as a Mission's start retry waits). Counts the
 /// failure [`note_turn`] just added.
-fn wait_to_retry(state: &DaemonState, live: &Live, now: f64) {
+///
+/// When every route of the charge's Agent is out at limits that name their end, the wait runs to the
+/// first of those ends instead (see [`hold_for_limit`]); a failure that is no limit keeps this one.
+async fn wait_to_retry(state: &DaemonState, live: &Live, now: f64) {
+    if hold_for_limit(state, live).await {
+        return;
+    }
     let limits = &state.station.limits().scheduler;
     let wait =
         crate::backoff::Backoff::doubling(limits.retry_backoff.0, limits.retry_backoff_max.0)
@@ -2619,6 +2666,104 @@ fn wait_to_retry(state: &DaemonState, live: &Live, now: f64) {
     if let Ok(mut retry) = live.retry_at.lock() {
         *retry = now + wait.as_secs_f64();
     }
+}
+
+/// How the routes of the charge's own Agent stand now: out at limits with a named end, or not. Reads
+/// the Registry, by the clock its limits are judged by; nothing of the provider is asked.
+async fn routes_out(state: &DaemonState, live: &Live) -> Option<routes::OutUntil> {
+    live.limit_looked.store(true, Ordering::Release);
+    let charge = live.settings();
+    let looking = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let operation = charge.scope.operation();
+        let agent = looking
+            .roster
+            .agent(operation, &charge.settings.agent)
+            .ok()?;
+        agent
+            .is_routed()
+            .then(|| routes::out_until(&looking, operation, &agent, &charge.settings.loadouts))
+            .flatten()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Sets the charge's wait to the first end of the limits on its Agent's routes, when every route is
+/// out at them; the wait is `end - now` by the database's clock, put on this Station's. Whether it
+/// did: `false` leaves the wait as it was and no limit wait standing.
+async fn hold_for_limit(state: &DaemonState, live: &Live) -> bool {
+    let out = routes_out(state, live).await;
+    set_limit_wait(live, out)
+}
+
+fn set_limit_wait(live: &Live, out: Option<routes::OutUntil>) -> bool {
+    let Ok(mut standing) = live.limit_wait.lock() else {
+        return false;
+    };
+    let Some(out) = out else {
+        *standing = None;
+        if let Ok(mut held) = live.held_controls.lock() {
+            held.clear();
+        }
+        return false;
+    };
+    let wait = (out.back.at - out.now).max(0.0);
+    if let Ok(mut retry) = live.retry_at.lock() {
+        *retry = unix_now() + wait;
+    }
+    *standing = Some(out.back);
+    true
+}
+
+/// The check-in's look at the charges that wait out a limit: one whose routes are no longer all out
+/// (a route or an account was added or changed, a limit was lifted) is let wake at once; the end
+/// moves with the marks; and a Station that took the charge with its wait kept finds the limit
+/// again. Reads the Registry; the provider is not asked.
+async fn look_at_limit_waits(state: &DaemonState) {
+    for live in state.charges.all() {
+        if live.busy.load(Ordering::Acquire) || live.closing.load(Ordering::Acquire) {
+            continue;
+        }
+        let waiting = live.retry_at.lock().is_ok_and(|at| unix_now() < *at);
+        let holding = live.limit_wait.lock().is_ok_and(|wait| wait.is_some());
+        if !waiting {
+            if holding && let Ok(mut standing) = live.limit_wait.lock() {
+                *standing = None;
+                if let Ok(mut held) = live.held_controls.lock() {
+                    held.clear();
+                }
+            }
+            continue;
+        }
+        let failed = live.failed_turns.load(Ordering::Acquire) > 0;
+        if !holding && (!failed || live.limit_looked.load(Ordering::Acquire)) {
+            continue;
+        }
+        let out = routes_out(state, &live).await;
+        if out.is_none()
+            && holding
+            && let Ok(mut retry) = live.retry_at.lock()
+        {
+            *retry = 0.0;
+        }
+        set_limit_wait(&live, out);
+    }
+}
+
+/// The charges this Station runs that wait out a limit on every route of their Agent, each with the
+/// account that comes back first.
+pub(super) fn limit_waits(state: &DaemonState) -> Vec<(String, routes::Return)> {
+    state
+        .charges
+        .all()
+        .into_iter()
+        .filter_map(|live| {
+            let back = live.limit_wait.lock().ok()?.clone()?;
+            Some((live.scope.to_string(), back))
+        })
+        .collect()
 }
 
 /// How a turn that acted on nothing ended, in words. When the harness's tool calls were attempted

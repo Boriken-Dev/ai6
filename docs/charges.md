@@ -134,7 +134,7 @@ Agent's model, effort or handler changed, or its route list no longer names the 
 has no room (or its last turn ended on a limit or an overloaded service), the turn takes a fresh Run
 with the logbook on the next route listed that has room (a `fresh` entry says why). When no route
 has room the turn is not taken: the `turn-refused` entry names each route and why it does not count,
-and the wake is tried again after `[scheduler] retry_backoff`.
+and the wake is tried again after `[scheduler] retry_backoff`, or, when every route is out at a limit that names its end, at the earliest end (see "Every route out at a limit").
 
 The charge's record keeps what its last turn ran on: the roster revision the Station held when it
 started the Run, and the route (handler, model, pool). The charges routes return it as `ran_on`, and
@@ -384,6 +384,23 @@ text, so it stays data in the logbook. Each failed turn writes a line to the Sta
 A wake that carries a `verifying`, `stuck` or `health` event can be acted on only through the charge's own tools. A turn in which none of those tools answered a call, or that ended on a limit, leaves those events out of `seen` and puts them back to wait for the next wake, writes an `unacted` line to the logbook and counts as a failed turn. When the harness attempted tool calls and every one failed, the turn names the failure (how many failed and what the first said, such as `failed to spawn code-mode host ...: No such file or directory`, cut to 300 bytes) in place of "none of its tools answering a call", which stays for a turn that attempted none: a charge whose tools cannot be reached is reported `degraded` by name after `failing_after` such turns, not left saying "still stuck". Events of other kinds are told once as before.
 
 A failed last turn is an attention item (`charge_failed`). A person with `charge.converse` and the control of the scope (`mission.control` on an Operation, `station.configure` on a Station or M) acknowledges it with `ai6ctl charge acknowledge SCOPE` or `POST /v1/user/charges/{scope}/acknowledge`: the item ends and the count starts again, and the audit log and the charge's logbook say who, until a later turn fails.
+
+### Every route out at a limit
+
+When a turn ends on a limit, the Station marks the account the turn ran on, as a Mission's Run does: the end the
+provider named (`resets_at`, which Codex's limit event carries when its error or its exhausted window says so), else
+the Operation's `limit_fallback_secs` (1,800 seconds when unset) after the database's clock. A time written only in a
+provider's words has no zone, so it is not read; the fallback stands and the logbook entry says so.
+
+When every route of the charge's Agent is then out (a limited account, or a pool with no room), the charge does not
+ask again on the doubling wait of a failed turn. It waits until the earliest end any route's account or the route
+itself has, by the Registry's clock, and asks nothing of the service meanwhile. It wakes sooner when something that could
+free it changes, found at each check-in by reading the Registry: a route or an account added or changed, a limit lifted
+or moved, or a person's new wake or note (one that was already waiting when the wait began does not end it). One item
+for a person (kind `charge-limit`, subject the charge's scope) says which account, until when (Unix seconds) and what
+does not happen meanwhile (what the charge decides for its area waits for its next turn); it ends with the wait, and a
+Station that takes the charge over finds the wait again from the marks. When some route is open, or one is out for a reason that has no end
+(a failure that is no limit), the charge keeps the wait above.
 
 ### Quotas
 
