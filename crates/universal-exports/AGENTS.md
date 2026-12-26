@@ -1749,7 +1749,7 @@ now and this request's address: a sign-in the policy no longer completes is `401
 | Route | Needs | Answers |
 | --- | --- | --- |
 | `GET /v1/user/access/sign-in` | `access.read` at `config:access` | `revision`, `writable`, `policy` (the stored `{provider?, config?}`, `null` for none), `in_force`, `offers_nothing`, `invalid?` |
-| `PUT /v1/user/access/sign-in` | `access.manage` at `config:access`, `If-Match` | `{provider?, config?}`; `400` when it does not build or lists a provider no sign-in provider is configured under (audited `access.sign_in.refused`), else audited `access.sign_in.update` first, then stored in the `unex` record and in force at once; `{revision, offers_nothing, note?}` |
+| `PUT /v1/user/access/sign-in` | `access.manage` at `config:access`, `If-Match` | `{provider?, config?}`; `400` when it does not build or lists a provider no sign-in provider is configured under (audited `access.sign_in.refused`), else audited `access.sign_in.update` first, then stored in the `unex` record and in force at once; `{revision, offers_nothing, note?}`. A `<redacted>` sent back keeps the stored literal; `400` when the write also changes a setting of the policy's provider other than a number or a duration |
 | `DELETE /v1/user/access/sign-in` | the same | back to the default; audited `access.sign_in.remove`; `404` when none is stored |
 
 ### Access administration (`access_admin.rs`, `accounts.rs`)

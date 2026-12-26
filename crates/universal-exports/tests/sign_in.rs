@@ -2585,10 +2585,33 @@ async fn a_stored_credential_is_never_read_back_and_a_write_that_sends_the_redac
     assert_eq!(view["policy"]["config"]["token"], "<redacted>");
     assert_eq!(view["policy"]["config"]["rule"], office_rule()["rule"]);
 
-    // The person edits what they were shown and sends it back: the stored literal stays.
+    // What the person was shown, sent back as it is, keeps the stored literal.
     let revision = view["revision"].as_str().unwrap().to_owned();
+    let same = view["policy"].clone();
+    let (status, kept) = call(&h, &h.token, Method::PUT, Some(&revision), Some(same)).await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+    assert_eq!(stored(&h).unwrap()["config"]["token"], PLANTED);
+
+    // Beside a changed setting that may say where the credential goes, it is not kept.
+    let revision = kept["revision"].as_str().unwrap().to_owned();
     let mut edited = view["policy"].clone();
     edited["config"]["rule"] = json!([{"allow": [["certificate"]]}]);
+    let (status, refused) = call(
+        &h,
+        &h.token,
+        Method::PUT,
+        Some(&revision),
+        Some(edited.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let said = refused.to_string();
+    assert!(said.contains("token") && said.contains("rule"), "{said}");
+    assert!(!said.contains(PLANTED), "{said}");
+    assert_eq!(stored(&h).unwrap()["config"]["rule"], office_rule()["rule"]);
+
+    // Typed again, it goes with the change.
+    edited["config"]["token"] = json!(PLANTED);
     let (status, changed) = call(&h, &h.token, Method::PUT, Some(&revision), Some(edited)).await;
     assert_eq!(status, StatusCode::OK, "{changed}");
     let kept = stored(&h).unwrap();

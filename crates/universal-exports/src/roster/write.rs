@@ -181,6 +181,8 @@ pub(crate) fn store_moved(
 
 /// `definition` with the credentials a read showed as `<redacted>` put back from the stored record of the same key,
 /// whatever the family: a record read and written back must not store the placeholder in place of a credential.
+/// The inner `Err` is why the write is refused: it would keep a stored credential while changing something that may
+/// say where the credential is sent ([`crate::config_secrets::Diverted`]).
 pub(super) async fn restore_redacted(
     gateway: &Gateway,
     source: &std::sync::Arc<dyn ai6::ConfigProvider>,
@@ -188,9 +190,13 @@ pub(super) async fn restore_redacted(
     scope: &ai6::ConfigScope,
     key: &str,
     mut definition: StoredRecord,
-) -> Result<StoredRecord, ApiError> {
-    if crate::config_secrets::placeholder_at(&definition).is_none() {
-        return Ok(definition);
+) -> Result<Result<StoredRecord, String>, ApiError> {
+    let held = crate::config_secrets::placeholder_at(&definition).is_some();
+    // A pool keeps a stored credential by the reference to the secret it was moved into as well.
+    let moved = record == ConfigRecord::Pool
+        && !ai6::directorates::q::inline_seal::moved_secrets(&definition, key).is_empty();
+    if !held && !moved {
+        return Ok(Ok(definition));
     }
     let reports = if matches!(record, ConfigRecord::Unex | ConfigRecord::Pool) {
         Vec::new()
@@ -201,13 +207,16 @@ pub(super) async fn restore_redacted(
     tokio::task::spawn_blocking(move || {
         if let Some(stored) = stored_record(source.as_ref(), record, &scope, &key)? {
             use crate::config_secrets as held;
-            match record {
+            let kept = match record {
                 ConfigRecord::Unex => held::keep_redacted_unex(&mut definition, &stored),
-                ConfigRecord::Pool => held::keep_redacted_pool(&mut definition, &stored),
+                ConfigRecord::Pool => held::keep_redacted_pool(&mut definition, &key, &stored),
                 other => held::keep_redacted_settings(other, &mut definition, &stored, &reports),
+            };
+            if let Err(diverted) = kept {
+                return Ok(Err(diverted.refusal()));
             }
         }
-        Ok::<StoredRecord, ai6::RosterError>(definition)
+        Ok::<Result<StoredRecord, String>, ai6::RosterError>(Ok(definition))
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -287,7 +296,22 @@ pub(crate) async fn put_record(
     let source = source(&gateway)?;
     let target = target_of(record, &scope, &key);
     let mut definition =
-        restore_redacted(&gateway, &source, record, &scope, &key, definition).await?;
+        match restore_redacted(&gateway, &source, record, &scope, &key, definition).await? {
+            Ok(definition) => definition,
+            Err(refused) => {
+                audit(
+                    &gateway,
+                    &person,
+                    &family.resource,
+                    "roster.refused",
+                    &format!("{target}: {refused}"),
+                )
+                .await?;
+                return Ok(
+                    (StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response(),
+                );
+            }
+        };
     // A new Operation that names no charge is given one, kept by an Agent that holds 00 on it; that
     // needs the Operation's clearance ceiling to allow 00, which a root Operation that says nothing
     // of it is given. A child that says nothing takes its parent's ceiling, which may be locked, so
@@ -1131,9 +1155,9 @@ mod tests {
             stored["authorizer_config"]["bind_password"]
         );
 
-        // The person changes the URL and writes the record back as shown.
+        // The person changes a number and writes the record back as shown.
         let mut edited = definition;
-        edited["directory_config"]["url"] = json!("ldaps://other");
+        edited["login_tries_per_address"] = json!(4);
         let set = call(
             &served,
             &served.operator,
@@ -1156,7 +1180,7 @@ mod tests {
             .1;
         let held = serde_json::to_value(held).unwrap();
         assert_eq!(held["directory_config"]["bind_password"], planted);
-        assert_eq!(held["directory_config"]["url"], "ldaps://other");
+        assert_eq!(held["login_tries_per_address"], 4);
     }
 
     #[tokio::test]
@@ -1629,25 +1653,32 @@ mod tests {
             assert!(!read.last().unwrap().contains(planted), "{path}: {read:?}");
         }
         let shown: serde_json::Value = serde_json::from_str(&read[0]).unwrap();
-        let mut shown = shown["records"][0]["definition"].clone();
+        let shown = shown["records"][0]["definition"].clone();
         assert_eq!(shown["session"], "<redacted>");
-        shown["server"] = json!("https://b.example");
         let (status, answer) = put(path, shown.clone()).await;
         assert_eq!(status, StatusCode::OK, "{answer}");
+        let mut moved = shown.clone();
+        moved["server"] = json!("https://b.example");
+        let (status, answer) = put(path, moved).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(answer.contains("server"), "{answer}");
         let stored = store
             .definitions(ConfigRecord::SecretProvider, &ConfigScope::Global)
             .unwrap();
         let stored = serde_json::to_value(&stored.records[0].1).unwrap();
         assert_eq!(stored["session"], planted);
-        assert_eq!(stored["server"], "https://b.example");
+        assert_eq!(stored["server"], "https://a.example");
 
         // Neither another provider nor another record is given it.
         let mut switched = shown.clone();
         switched["provider"] = json!("other");
-        for (path, sent) in [(path, switched), ("roster/secret_providers/second", shown)] {
+        for (path, sent, said) in [
+            (path, switched, "the provider"),
+            ("roster/secret_providers/second", shown, "<redacted>"),
+        ] {
             let (status, answer) = put(path, sent).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path}: {answer}");
-            assert!(answer.contains("<redacted>"), "{answer}");
+            assert!(answer.contains(said), "{answer}");
         }
     }
 

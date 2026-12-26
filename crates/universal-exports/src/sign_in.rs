@@ -566,13 +566,14 @@ impl Stored {
     }
 
     /// `policy` as it is stored: a `<redacted>` the person got from [`Self::shown`] and sent
-    /// back keeps the literal stored.
-    fn kept(&self, policy: StoredRecord) -> StoredRecord {
+    /// back keeps the literal stored; why not, when the same change may say where it is sent.
+    fn kept(&self, policy: StoredRecord) -> Result<StoredRecord, String> {
         let mut wrapper = StoredRecord::new().with("sign_in_policy", policy.value().clone());
         if let Some(stored) = &self.unex {
-            crate::config_secrets::keep_redacted_unex(&mut wrapper, stored);
+            crate::config_secrets::keep_redacted_unex(&mut wrapper, stored)
+                .map_err(|diverted| diverted.refusal())?;
         }
-        policy_of(&wrapper).unwrap_or_default()
+        Ok(policy_of(&wrapper).unwrap_or_default())
     }
 }
 
@@ -702,7 +703,21 @@ async fn write(
     // What the read showed as `<redacted>` keeps the credential stored.
     let change = match change {
         Change::Set(_, value) => {
-            let value = stored.kept(value);
+            let value = match stored.kept(value) {
+                Ok(value) => value,
+                Err(reason) => {
+                    audit(
+                        &gateway,
+                        &person,
+                        "access.sign_in.refused",
+                        None,
+                        CONFIG_ACCESS,
+                        &format!("sign_in_policy: {reason}"),
+                    )
+                    .await?;
+                    return Err(AdminError::Refused(reason));
+                }
+            };
             let record: SignInPolicyProvider = value
                 .read()
                 .map_err(|reason| AdminError::Refused(format!("sign_in_policy: {reason}")))?;

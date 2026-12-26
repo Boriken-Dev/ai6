@@ -1485,6 +1485,21 @@ interpreters may never read; the state and secrets directories always are, sent 
 `bootstrap_refusals` (the `Degradation`s of `Located::refused`, sent as
 `degraded`), and `ServeConfig::secrets_dir`, carry the file into a Station.
 
+## A credential read and written back (`ai6::directorates::m::provider_secrets`)
+
+`REDACTED` (`<redacted>`) is what a read shows in place of a credential, and `keep_redacted(sent, stored)` puts the
+stored text back at the same place. A caller asks first what else the write changes:
+
+```rust
+pub fn held_paths(sent: &guatiao::Map, own: &[&str]) -> Vec<String>
+pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
+```
+
+`held_paths` is where `sent` holds `REDACTED`. `changed_destinations` is the settings `sent` changes
+that a kept credential depends on: everything but a number and a duration (`[seconds, nanoseconds]`), a list as one value, a
+setting added or removed whatever its type. Paths are dotted and hold no value; the keys in `own` are not looked
+at. A write that has both must not keep the stored credential.
+
 ## Configuration providers (`ai6::directorates::m::config`)
 
 Where a Station's configuration comes from: records of each family (`ConfigRecord`) at a

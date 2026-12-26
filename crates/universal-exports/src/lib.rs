@@ -31,6 +31,8 @@ pub(crate) fn rec(value: serde_json::Value) -> ai6::StoredRecord {
 mod controls;
 mod cookies;
 mod departed;
+#[cfg(test)]
+mod destination_tests;
 mod direct;
 mod documents;
 #[cfg(test)]

@@ -1,12 +1,16 @@
 //! The credentials in a record's provider configurations, as the record is shown and written back:
 //! those of the providers any record chose, a pool's accounts' and the `unex` record's, where the
 //! record's `secret_fields` says which fields hold one. A reference shows as it is, a literal as `<redacted>`, and `<redacted>` sent back keeps the stored literal
-//! ([`ai6::directorates::m::provider_secrets`]).
+//! ([`ai6::directorates::m::provider_secrets`]), unless the same write changes something that may say where the
+//! credential is sent ([`Diverted`]).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ai6::StoredRecord;
-use ai6::directorates::m::provider_secrets::{REDACTED, SecretBearing, keep_redacted};
+use ai6::directorates::m::provider_secrets::{
+    REDACTED, SecretBearing, changed_destinations, held_paths, keep_redacted,
+};
+use ai6::directorates::q::inline_seal::moved_secrets;
 use ai6::guatiao::schema::read::{FieldRef, Kind};
 use ai6::guatiao::{FromValue, List, Map, TryAsMut, TryAsRef, Value};
 
@@ -93,39 +97,149 @@ pub(crate) fn redact_pool(definition: &mut StoredRecord, reports: &ai6::provider
     }
 }
 
-/// Puts the text `stored`, a pool record, holds back wherever `definition` sends `<redacted>` in an account's
-/// settings: whichever setting it was, since what a read showed as `<redacted>` was a text of the record.
-pub(crate) fn keep_redacted_pool(definition: &mut StoredRecord, stored: &StoredRecord) {
-    let held: BTreeMap<String, Map> = TryAsRef::<Map>::try_as_ref(stored.value())
+/// Why a write may not keep what is stored: the places that would keep a stored credential, and what else the write
+/// changes in the same provider's settings that may say where it is sent. Paths in the record, and no value.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Diverted {
+    credentials: BTreeSet<String>,
+    changed: BTreeSet<String>,
+}
+
+impl Diverted {
+    /// Notes one provider's settings, which `credentials` of them would keep while `changed` differ.
+    fn note(
+        &mut self,
+        credentials: impl IntoIterator<Item = String>,
+        changed: impl IntoIterator<Item = String>,
+    ) {
+        let (credentials, changed): (Vec<String>, Vec<String>) = (
+            credentials.into_iter().collect(),
+            changed.into_iter().collect(),
+        );
+        if !credentials.is_empty() && !changed.is_empty() {
+            self.credentials.extend(credentials);
+            self.changed.extend(changed);
+        }
+    }
+
+    fn check(self) -> Result<(), Self> {
+        if self.changed.is_empty() {
+            Ok(())
+        } else {
+            Err(self)
+        }
+    }
+
+    /// The sentence that refuses the write. It starts with the credential's place, where a form shows it.
+    pub(crate) fn refusal(&self) -> String {
+        let list = |names: &BTreeSet<String>| {
+            names
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let (credentials, changed) = (list(&self.credentials), list(&self.changed));
+        format!(
+            "{credentials}: a stored credential is not kept by a write that also changes {changed}, which may say where the credential is sent; type the credential again, or put {changed} back"
+        )
+    }
+}
+
+/// The text `key` of `table` holds; none for an empty one.
+fn named<'a>(table: &'a Map, key: &str) -> Option<&'a str> {
+    table
+        .get(key)
+        .and_then(TryAsRef::<str>::try_as_ref)
+        .filter(|text| !text.is_empty())
+}
+
+fn accounts(definition: &StoredRecord) -> impl Iterator<Item = (String, &Map)> {
+    TryAsRef::<Map>::try_as_ref(definition.value())
         .and_then(|record| record.get("account"))
         .and_then(TryAsRef::<Map>::try_as_ref)
         .into_iter()
         .flat_map(|accounts| accounts.iter())
         .filter_map(|entry| {
-            let settings = TryAsRef::<Map>::try_as_ref(entry.value())?
-                .get("settings")
-                .and_then(TryAsRef::<Map>::try_as_ref)?;
-            Some((entry.key().to_owned(), settings.clone()))
+            let account = TryAsRef::<Map>::try_as_ref(entry.value())?;
+            Some((entry.key().to_owned(), account))
         })
+}
+
+fn settings_of(account: &Map) -> Option<&Map> {
+    account
+        .get("settings")
+        .and_then(TryAsRef::<Map>::try_as_ref)
+}
+
+/// Puts the text `stored`, the pool record `pool`, holds back wherever `definition` sends `<redacted>` in an
+/// account's settings: whichever setting it was, since what a read showed as `<redacted>` was a text of the record.
+///
+/// # Errors
+///
+/// An account whose provider, kind or a setting that may say where a credential goes changed, while it keeps a
+/// stored one: by `<redacted>`, or by the reference to the secret the gateway moved it into, sent back as it is.
+/// `definition` is then as it was sent.
+pub(crate) fn keep_redacted_pool(
+    definition: &mut StoredRecord,
+    pool: &str,
+    stored: &StoredRecord,
+) -> Result<(), Diverted> {
+    let held: BTreeMap<String, &Map> = accounts(stored).collect();
+    let moved = moved_secrets(stored, pool);
+    let kept_moved: Vec<_> = moved_secrets(definition, pool)
+        .into_iter()
+        .filter(|sent| moved.contains(sent))
         .collect();
-    let Some(accounts) = TryAsMut::<Map>::try_as_mut(definition.value_mut())
+    let mut diverted = Diverted::default();
+    for (name, account) in accounts(definition) {
+        let (Some(before), Some(sent)) = (held.get(&name), settings_of(account)) else {
+            continue;
+        };
+        let Some(settings) = settings_of(before) else {
+            continue;
+        };
+        let at = format!("account.{name}.");
+        let credentials = held_paths(sent, &[])
+            .into_iter()
+            .chain(
+                kept_moved
+                    .iter()
+                    .filter(|moved| moved.account == name)
+                    .map(|moved| moved.key.clone()),
+            )
+            .map(|path| format!("{at}settings.{path}"));
+        let chosen = ["provider", "kind"]
+            .into_iter()
+            .filter(|key| named(account, key) != named(before, key))
+            .map(|key| format!("{at}{key}"));
+        let changed = changed_destinations(sent, settings, &[])
+            .into_iter()
+            .map(|path| format!("{at}settings.{path}"));
+        diverted.note(credentials, chosen.chain(changed));
+    }
+    diverted.check()?;
+    let Some(sent) = TryAsMut::<Map>::try_as_mut(definition.value_mut())
         .and_then(|record| record.get_mut("account"))
         .and_then(TryAsMut::<Map>::try_as_mut)
     else {
-        return;
+        return Ok(());
     };
-    for (name, account) in accounts.iter_mut() {
-        let Some(held) = held.get(&name.to_string()) else {
-            continue;
-        };
-        let Some(settings) = TryAsMut::<Map>::try_as_mut(account)
-            .and_then(|account| account.get_mut("settings"))
-            .and_then(TryAsMut::<Map>::try_as_mut)
+    for (name, account) in sent.iter_mut() {
+        let Some(before) = held
+            .get(&name.to_string())
+            .and_then(|held| settings_of(held))
         else {
             continue;
         };
-        keep_redacted(settings, held);
+        if let Some(settings) = TryAsMut::<Map>::try_as_mut(account)
+            .and_then(|account| account.get_mut("settings"))
+            .and_then(TryAsMut::<Map>::try_as_mut)
+        {
+            keep_redacted(settings, before);
+        }
     }
+    Ok(())
 }
 
 /// Calls `visit` with the settings of each provider `definition` chose and which of them hold a credential:
@@ -202,27 +316,65 @@ pub(crate) fn redact_reported(
 /// Puts the text `stored` holds back wherever `definition` sends `<redacted>` in the settings of the same
 /// provider at the same place ([`keep_redacted`]). A provider that is an entry of a list has no name to find it by,
 /// so there `<redacted>` stays, and is refused: never another entry's credential.
+///
+/// # Errors
+///
+/// A place that sends `<redacted>` while its provider, or a setting that may say where a credential goes, changed.
+/// `definition` is then as it was sent.
 pub(crate) fn keep_redacted_settings(
     record: ai6::ConfigRecord,
     definition: &mut StoredRecord,
     stored: &StoredRecord,
     reports: &ai6::providers::Reports,
-) {
-    let mut kept: BTreeMap<(String, String), Map> = BTreeMap::new();
+) -> Result<(), Diverted> {
+    let mut kept: BTreeMap<String, (String, Map)> = BTreeMap::new();
     each_bearing(record, &mut stored.clone(), reports, &mut |held, _| {
         if let Some(place) = held.place.clone() {
-            kept.insert((place, held.provider.to_owned()), held.settings.clone());
+            kept.insert(place, (held.provider.to_owned(), held.settings.clone()));
         }
     });
+    let mut diverted = Diverted::default();
+    each_bearing(record, &mut definition.clone(), reports, &mut |held, _| {
+        let Some(place) = held.place.as_deref() else {
+            return;
+        };
+        let Some((provider, before)) = kept.get(place) else {
+            return;
+        };
+        let at = |path: String| {
+            if place.is_empty() {
+                path
+            } else {
+                format!("{place}.{path}")
+            }
+        };
+        let changed = if provider != held.provider {
+            vec![if place.is_empty() {
+                "the provider".to_owned()
+            } else {
+                format!("the provider of {place}")
+            }]
+        } else {
+            changed_destinations(held.settings, before, &held.own)
+                .into_iter()
+                .map(at)
+                .collect()
+        };
+        diverted.note(
+            held_paths(held.settings, &held.own).into_iter().map(at),
+            changed,
+        );
+    });
+    diverted.check()?;
     each_bearing(record, definition, reports, &mut |held, _| {
-        let place = held
-            .place
-            .clone()
-            .map(|place| (place, held.provider.to_owned()));
-        if let Some(stored) = place.and_then(|place| kept.get(&place)) {
-            keep_redacted(held.settings, stored);
+        let before = held.place.as_ref().and_then(|place| kept.get(place));
+        if let Some((provider, before)) = before
+            && provider == held.provider
+        {
+            keep_redacted(held.settings, before);
         }
     });
+    Ok(())
 }
 
 /// The provider configurations of a `unex` definition: the four `*_config` objects, each
@@ -249,7 +401,7 @@ fn configs(definition: &mut Value) -> Vec<(String, &mut Map)> {
                             .and_then(|entry| entry.get_mut("config"))
                             .and_then(TryAsMut::<Map>::try_as_mut)
                         {
-                            found.push((format!("authenticators[{index}]"), config));
+                            found.push((format!("authenticators.{index}.config"), config));
                         }
                     }
                 }
@@ -259,7 +411,7 @@ fn configs(definition: &mut Value) -> Vec<(String, &mut Map)> {
                     .and_then(|policy| policy.get_mut("config"))
                     .and_then(TryAsMut::<Map>::try_as_mut)
                 {
-                    found.push(("sign_in_policy".to_owned(), config));
+                    found.push(("sign_in_policy.config".to_owned(), config));
                 }
             }
             _ => {}
@@ -464,18 +616,64 @@ pub(crate) fn placeholder_at(definition: &StoredRecord) -> Option<String> {
     find(definition.value(), &mut path).then(|| path.join("."))
 }
 
+/// The text at the dotted `path` of `definition`, a list's entry by its position; none for an empty one.
+fn text_at<'a>(definition: &'a StoredRecord, path: &str) -> Option<&'a str> {
+    let mut at = definition.value();
+    for step in path.split('.') {
+        at = match TryAsRef::<Map>::try_as_ref(at) {
+            Some(table) => table.get(step)?,
+            None => TryAsRef::<List>::try_as_ref(at)?.get(step.parse::<usize>().ok()?)?,
+        };
+    }
+    TryAsRef::<str>::try_as_ref(at).filter(|text| !text.is_empty())
+}
+
+/// Where a `unex` record names the provider of the configuration at `config`: `directory` for
+/// `directory_config`, the `provider` beside a `config`.
+fn chooser(config: &str) -> String {
+    match config.strip_suffix("_config") {
+        Some(field) => field.to_owned(),
+        None => format!("{}.provider", config.trim_end_matches(".config")),
+    }
+}
+
 /// Puts the literals `stored` holds back where `definition` sends `<redacted>`.
-pub(crate) fn keep_redacted_unex(definition: &mut StoredRecord, stored: &StoredRecord) {
-    let mut stored = stored.clone();
-    let held: BTreeMap<String, Map> = configs(stored.value_mut())
+///
+/// # Errors
+///
+/// A provider configuration that sends `<redacted>` while its provider, or a setting that may say where a
+/// credential goes, changed. `definition` is then as it was sent.
+pub(crate) fn keep_redacted_unex(
+    definition: &mut StoredRecord,
+    stored: &StoredRecord,
+) -> Result<(), Diverted> {
+    let held: BTreeMap<String, Map> = configs(stored.clone().value_mut())
         .into_iter()
-        .map(|(label, config)| (label, config.clone()))
+        .map(|(at, config)| (at, config.clone()))
         .collect();
-    for (label, config) in configs(definition.value_mut()) {
-        if let Some(held) = held.get(&label) {
-            keep_redacted(config, held);
+    let mut diverted = Diverted::default();
+    for (at, config) in configs(definition.clone().value_mut()) {
+        let Some(before) = held.get(&at) else {
+            continue;
+        };
+        let below = |path: String| format!("{at}.{path}");
+        let chosen = chooser(&at);
+        let mut changed: Vec<String> = changed_destinations(config, before, &[])
+            .into_iter()
+            .map(below)
+            .collect();
+        if text_at(definition, &chosen) != text_at(stored, &chosen) {
+            changed.push(chosen);
+        }
+        diverted.note(held_paths(config, &[]).into_iter().map(below), changed);
+    }
+    diverted.check()?;
+    for (at, config) in configs(definition.value_mut()) {
+        if let Some(before) = held.get(&at) {
+            keep_redacted(config, before);
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -632,12 +830,23 @@ mod tests {
         let mut sent = record();
         redact_unex(&mut sent);
         let mut edited = as_json(&sent);
-        edited["directory_config"]["url"] = json!("ldaps://other");
+        edited["login_tries_per_address"] = json!(4);
+        let mut moved = edited.clone();
+        moved["directory_config"]["url"] = json!("ldaps://other");
+        let mut moved = crate::rec(moved);
+        let as_sent = moved.clone();
+        let diverted = keep_redacted_unex(&mut moved, &record()).unwrap_err();
+        assert!(
+            diverted
+                .refusal()
+                .starts_with("directory_config.bind_password:")
+        );
+        assert_eq!(moved, as_sent, "nothing is put back");
         let mut sent = crate::rec(edited);
-        keep_redacted_unex(&mut sent, &record());
+        keep_redacted_unex(&mut sent, &record()).unwrap();
         let sent = as_json(&sent);
         assert_eq!(sent["directory_config"]["bind_password"], PLANTED);
-        assert_eq!(sent["directory_config"]["url"], "ldaps://other");
+        assert_eq!(sent["login_tries_per_address"], 4);
         assert_eq!(
             sent["authenticators"][0]["config"]["bind_password"],
             PLANTED
@@ -710,14 +919,22 @@ mod tests {
             assert_eq!(read["unlock"], REDACTED, "{family}");
             assert_eq!(read["server"], "https://a.example", "{family}");
 
+            let mut sent = shown.clone();
+            keep_redacted_settings(family, &mut sent, &stored, &reports).unwrap();
+            let sent = as_json(&sent);
+            assert_eq!(sent.pointer(place).unwrap()["unlock"], PLANTED, "{family}");
+
             let mut edited = as_json(&shown);
             edited.pointer_mut(place).unwrap()["server"] = json!("https://b.example");
             let mut sent = crate::rec(edited);
-            keep_redacted_settings(family, &mut sent, &stored, &reports);
-            let sent = as_json(&sent);
-            let sent = sent.pointer(place).unwrap();
-            assert_eq!(sent["unlock"], PLANTED, "{family}");
-            assert_eq!(sent["server"], "https://b.example", "{family}");
+            let diverted = keep_redacted_settings(family, &mut sent, &stored, &reports)
+                .unwrap_err()
+                .refusal();
+            assert!(
+                diverted.contains("unlock") && diverted.contains("server"),
+                "{family}: {diverted}"
+            );
+            assert!(!sent.text().contains(PLANTED), "{family}");
         }
     }
 
@@ -753,9 +970,12 @@ mod tests {
             ),
         ] {
             let mut sent = crate::rec(sent);
-            keep_redacted_settings(family, &mut sent, &crate::rec(stored), &reports);
+            let kept = keep_redacted_settings(family, &mut sent, &crate::rec(stored), &reports);
             assert!(!sent.text().contains(PLANTED), "{family}: {}", sent.text());
-            assert!(placeholder_at(&sent).is_some(), "{family}: it is refused");
+            assert!(
+                kept.is_err() || placeholder_at(&sent).is_some(),
+                "{family}: it is refused"
+            );
         }
     }
 
@@ -774,7 +994,8 @@ mod tests {
                 "password": {"provider": "file", "key": "vault"}, "proxy": {"login": REDACTED},
             })
         );
-        keep_redacted_settings(ai6::ConfigRecord::SecretProvider, &mut shown, &stored, &[]);
+        keep_redacted_settings(ai6::ConfigRecord::SecretProvider, &mut shown, &stored, &[])
+            .unwrap();
         assert_eq!(as_json(&shown), as_json(&stored));
     }
 
@@ -803,20 +1024,18 @@ mod tests {
         );
         let written = |sent: serde_json::Value| {
             let mut sent = crate::rec(sent);
-            keep_redacted_settings(family, &mut sent, &stored, &[]);
-            sent
+            keep_redacted_settings(family, &mut sent, &stored, &[]).map(|()| sent)
         };
-        assert_eq!(as_json(&written(read.clone())), as_json(&stored));
+        assert_eq!(as_json(&written(read.clone()).unwrap()), as_json(&stored));
 
-        // One entry changed: the others keep theirs, and so does what was not touched of it.
+        // A number changed beside them: each text stays at its own place.
         let mut edited = read.clone();
-        edited["rows"][2]["n"] = json!(4);
-        edited["hosts"][0] = json!("typed");
-        let kept = as_json(&written(edited));
-        assert_eq!(kept["rows"][2], json!({"n": 4, "t": "e-planted"}));
-        assert_eq!(kept["hosts"], json!(["typed", "b-planted"]));
-
+        edited["mixed"] = json!([1, REDACTED, 3]);
+        edited["refs"] = read["refs"].clone();
+        assert_eq!(as_json(&written(edited).unwrap()), as_json(&stored));
+        // A list that changed, or lost an entry, or was rearranged, is a change: no held text is kept beside it.
         for (place, list) in [
+            ("hosts", json!(["typed", REDACTED])),
             ("hosts", json!([REDACTED])),
             (
                 "rows",
@@ -825,9 +1044,8 @@ mod tests {
         ] {
             let mut edited = read.clone();
             edited[place] = list;
-            let sent = written(edited);
-            assert!(placeholder_at(&sent).is_some(), "{place}: it is refused");
-            assert_eq!(as_json(&sent)["two"]["token"], "g-planted", "{place}");
+            let refused = written(edited).unwrap_err().refusal();
+            assert!(refused.contains(place), "{place}: {refused}");
         }
     }
 
@@ -925,13 +1143,13 @@ mod tests {
         let stored = pool_record();
         let mut sent = pool_record();
         redact_pool(&mut sent, &reports);
-        keep_redacted_pool(&mut sent, &stored);
+        keep_redacted_pool(&mut sent, "gw", &stored).unwrap();
         assert_eq!(as_json(&sent), as_json(&stored));
         // Whatever the placeholder stands for is put back, a plain setting a read showed as one included.
         let mut sent = as_json(&stored);
         sent["account"]["keyed"]["settings"]["base_url"] = json!("<redacted>");
         let mut sent = crate::rec(sent);
-        keep_redacted_pool(&mut sent, &stored);
+        keep_redacted_pool(&mut sent, "gw", &stored).unwrap();
         assert_eq!(
             as_json(&sent)["account"]["keyed"]["settings"]["base_url"],
             "http://gateway.example"
@@ -942,7 +1160,7 @@ mod tests {
         let mut json = as_json(&changed);
         json["account"]["keyed"]["settings"]["api_key"] = json!("a-new-value");
         let mut changed = crate::rec(json);
-        keep_redacted_pool(&mut changed, &stored);
+        keep_redacted_pool(&mut changed, "gw", &stored).unwrap();
         assert_eq!(
             as_json(&changed)["account"]["keyed"]["settings"]["api_key"],
             "a-new-value"

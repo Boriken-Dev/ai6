@@ -74,6 +74,14 @@ too, and of a provider no host reports no text is. The stored literal is kept at
 its position, while the list is as long as it was and at most one entry was changed. A list changed further
 is refused where it sends `<redacted>`: write its credentials again.
 
+A stored credential is kept only while the rest of the same provider's settings stays where it was. A write
+that sends `<redacted>` there may change numbers and durations. When it also changes, adds or removes a
+text, a switch, a list or a table, or names another provider or account kind, the whole write is refused and
+nothing is stored. The answer names the credential's field
+and the changed ones; type the credential again, or put the field back. The same applies to a pool account
+whose credential the gateway moved to a secret and shows as that secret's reference. A list is one setting,
+so a change inside it counts.
+
 ## Several sign-in providers
 
 The `unex` record's `authenticators` is an ordered list; each entry is a provider and its

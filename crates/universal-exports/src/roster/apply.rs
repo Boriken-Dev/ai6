@@ -225,7 +225,7 @@ pub(crate) async fn apply(
     }
     // A record read and written back sends `<redacted>` where a credential was: that leaves the stored one as it was.
     for (family, key, definition) in &mut records {
-        *definition = restore_redacted(
+        let restored = restore_redacted(
             &gateway,
             &source,
             family.record,
@@ -234,6 +234,23 @@ pub(crate) async fn apply(
             definition.clone(),
         )
         .await?;
+        match restored {
+            Ok(restored) => *definition = restored,
+            Err(refused) => {
+                let refused = format!("{} {key}: {refused}", family.record.name());
+                audit(
+                    &gateway,
+                    &person,
+                    &family.resource,
+                    "roster.refused",
+                    &refused,
+                )
+                .await?;
+                return Ok(
+                    (StatusCode::UNPROCESSABLE_ENTITY, Json(Refused { refused })).into_response(),
+                );
+            }
+        }
     }
     for (family, key, definition) in &records {
         if let Some(refused) = placeholder_refusal(definition) {

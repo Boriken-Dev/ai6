@@ -260,6 +260,76 @@ impl<'a> SecretBearing<'a> {
     }
 }
 
+/// Where `sent` holds [`REDACTED`], as dotted paths below it (a list's entry by its position). The keys in `own`,
+/// the record's own where it holds a provider's settings beside them, are not looked at.
+pub fn held_paths(sent: &Map, own: &[&str]) -> Vec<String> {
+    fn look(value: &Value, path: String, found: &mut Vec<String>) {
+        if is_held(value) {
+            found.push(path);
+        } else if let Some(table) = TryAsRef::<Map>::try_as_ref(value) {
+            for entry in table.iter() {
+                look(entry.value(), format!("{path}.{}", entry.key()), found);
+            }
+        } else if let Some(entries) = TryAsRef::<List>::try_as_ref(value) {
+            for (at, entry) in entries.iter().enumerate() {
+                look(entry, format!("{path}.{at}"), found);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    for entry in sent.iter().filter(|entry| !own.contains(&entry.key())) {
+        look(entry.value(), entry.key().to_owned(), &mut found);
+    }
+    found
+}
+
+/// The settings `sent` changes from `stored` that may say where a credential goes, as dotted paths below them: a
+/// stored credential is not kept in a write that changes one. A [`REDACTED`] in the place of a stored text is no
+/// change. A table is judged field by field (a secret reference as one value) and a list as one value; a setting
+/// that is added or removed is a change whatever it holds. The keys in `own` are not looked at.
+pub fn changed_destinations(sent: &Map, stored: &Map, own: &[&str]) -> Vec<String> {
+    let mut found = Vec::new();
+    changes(sent, stored, own, "", &mut found);
+    found
+}
+
+fn changes(sent: &Map, stored: &Map, own: &[&str], below: &str, found: &mut Vec<String>) {
+    let keys: BTreeSet<&str> = sent
+        .iter()
+        .chain(stored.iter())
+        .map(|entry| entry.key())
+        .filter(|key| !own.contains(key))
+        .collect();
+    for key in keys {
+        let path = format!("{below}{key}");
+        let (Some(new), Some(old)) = (sent.get(key), stored.get(key)) else {
+            found.push(path);
+            continue;
+        };
+        if let (Some(new), Some(old)) = (plain_table(new), plain_table(old)) {
+            changes(new, old, &[], &format!("{path}."), found);
+        } else if !same_as_shown(new, old) && (can_redirect(old) || can_redirect(new)) {
+            found.push(path);
+        }
+    }
+}
+
+/// `value` as a table of settings: a secret reference is one value, not a table of them.
+fn plain_table(value: &Value) -> Option<&Map> {
+    TryAsRef::<Map>::try_as_ref(value)
+        .filter(|_| <SecretRef as guatiao::FromValue>::from_value(value).is_err())
+}
+
+/// Whether a setting that holds `value` can say where a credential is sent. Nothing marks such a setting yet, so
+/// only the type says: a number cannot, nor a duration (`[seconds, nanoseconds]`); a text, a switch, a list, a
+/// table and everything else can. A mark of the provider's schema would be asked here.
+fn can_redirect(value: &Value) -> bool {
+    let number = |value: &Value| TryAsRef::<guatiao::Number>::try_as_ref(value).is_some();
+    let duration = TryAsRef::<List>::try_as_ref(value)
+        .is_some_and(|parts| parts.len() == 2 && parts.iter().all(number));
+    !(number(value) || duration)
+}
+
 /// Puts the text `stored` holds back wherever `sent` has [`REDACTED`] at the same place, so a record read and
 /// written back loses nothing. A place is the keys that lead to it, and in a list the entry's position: a list is
 /// followed when it is as long as the stored one and at most one of its entries was changed, since a shorter or a
@@ -649,6 +719,48 @@ mod tests {
             )
             .and_then(TryAsRef::<str>::try_as_ref),
             Some("h2")
+        );
+    }
+
+    #[test]
+    fn a_setting_of_any_type_but_a_number_or_a_duration_may_say_where_a_credential_goes() {
+        let stored = map_of(json!({
+            "url": "ldaps://dc", "tries": 3, "wait": [30, 0], "insecure": false,
+            "addresses": ["a"], "by_standard": {"one": {"base_url": "u", "limit": 1}},
+            "gone": 7, "password": PLANTED,
+        }));
+        // Read, with numbers and a duration changed: nothing says where the credential goes.
+        let mut sent = stored.clone();
+        sent.set("password", REDACTED);
+        sent.set("tries", 4);
+        sent.set(
+            "wait",
+            map_of(json!({"w": [60, 0]})).get("w").unwrap().clone(),
+        );
+        assert!(changed_destinations(&sent, &stored, &[]).is_empty());
+        assert_eq!(held_paths(&sent, &[]), ["password"]);
+
+        let sent = map_of(json!({
+            "url": "ldaps://other", "tries": "3", "wait": [30, 0], "insecure": true,
+            "addresses": ["a", "b"], "by_standard": {"one": {"base_url": "v", "limit": 2}},
+            "password": REDACTED, "added": 1,
+        }));
+        assert_eq!(
+            changed_destinations(&sent, &stored, &[]),
+            [
+                "added",
+                "addresses",
+                "by_standard.one.base_url",
+                "gone",
+                "insecure",
+                "tries",
+                "url",
+            ]
+        );
+        // What is the record's own is no setting of the provider.
+        assert_eq!(
+            changed_destinations(&sent, &stored, &["added", "gone", "url"]),
+            ["addresses", "by_standard.one.base_url", "insecure", "tries"]
         );
     }
 
