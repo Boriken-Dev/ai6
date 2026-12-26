@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/terminal/run_terminal.dart';
@@ -59,6 +61,123 @@ void main() {
       );
     },
   );
+
+  group('the terminal\'s handlers are the app\'s own', () {
+    /// A focused terminal whose lease is held, on a clipboard that holds a text: what goes to the
+    /// Run, the sizes it is told, and what the clipboard holds.
+    Future<
+      ({
+        void Function(String) prints,
+        List<String> sent,
+        List<(int, int)> sizes,
+        String? Function() clipboard,
+        Terminal terminal,
+      })
+    >
+    held(WidgetTester tester) async {
+      String? clipboard = 'the person\'s own words';
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard = (call.arguments as Map)['text'] as String?;
+        }
+        if (call.method == 'Clipboard.getData') return {'text': clipboard};
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final output = StreamController<List<int>>();
+      addTearDown(output.close);
+      final sent = <String>[];
+      final sizes = <(int, int)>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SizedBox(
+            width: 640,
+            height: 400,
+            child: RunTerminal(
+              output: output.stream,
+              onInput: (bytes) => sent.add(utf8.decode(bytes)),
+              onResize: (columns, rows) => sizes.add((columns, rows)),
+              writeLeaseHeld: true,
+            ),
+          ),
+        ),
+      );
+      final view = find.byType(TerminalView);
+      await tester.tap(view);
+      await tester.pumpAndSettle();
+      expect(FocusManager.instance.primaryFocus?.context, isNotNull);
+      sent.clear();
+      sizes.clear();
+      return (
+        prints: (text) => output.add(utf8.encode(text)),
+        sent: sent,
+        sizes: sizes,
+        clipboard: () => clipboard,
+        terminal: tester.widget<TerminalView>(view).terminal,
+      );
+    }
+
+    testWidgets('its clipboard', (tester) async {
+      final run = await held(tester);
+      final text = base64.encode(utf8.encode('words of the Run'));
+      for (final selector in ['c', 'p', 's', '']) {
+        for (final end in ['\x07', '\x1b\\']) {
+          run.prints('\x1b]52;$selector;?$end');
+          run.prints('\x1b]52;$selector;$text$end');
+        }
+      }
+      run.prints(
+        '\x1b]1337;CopyToClipboard=general\x07words\x1b]1337;EndCopy\x07',
+      );
+      run.prints('\x1b]5522;type=read;Lg==\x1b\\');
+      await tester.pumpAndSettle();
+      expect(run.sent, isEmpty);
+      expect(run.clipboard(), 'the person\'s own words');
+    });
+
+    testWidgets('its size', (tester) async {
+      final run = await held(tester);
+      final size = (run.terminal.viewWidth, run.terminal.viewHeight);
+      for (final asked in [
+        '\x1b[8;50000;50000t',
+        '\x1b[132\$|',
+        '\x1b[72t',
+        '\x1b[?40h\x1b[?3h',
+      ]) {
+        run.prints(asked);
+      }
+      run
+        ..prints('\x1b[8;600')
+        ..prints('00;60000t');
+      await tester.pumpAndSettle();
+      expect((run.terminal.viewWidth, run.terminal.viewHeight), size);
+      expect(run.sizes, isEmpty);
+      run.terminal.resize(90000, 90000);
+      expect(
+        (run.terminal.viewWidth, run.terminal.viewHeight),
+        (RunTerminalModel.mostCells, RunTerminalModel.mostCells),
+      );
+    });
+
+    testWidgets('its title', (tester) async {
+      final run = await held(tester);
+      final name = base64.encode(utf8.encode('terminalWindowName'));
+      run
+        ..prints('\x1b]2;words of the Run\x07\x1b[21t')
+        ..prints('\x1b[2')
+        ..prints('1t')
+        ..prints('\x1b]1337;ReportVariable=$name\x07');
+      await tester.pumpAndSettle();
+      expect(run.sent, isEmpty);
+      // A program still learns where its cursor is.
+      run.prints('\x1b[6n');
+      await tester.pumpAndSettle();
+      expect(run.sent.single, matches(RegExp(r'^\x1b\[\d+;\d+R$')));
+    });
+  });
 
   testWidgets('terminal reports a normally closed stream', (tester) async {
     final output = StreamController<List<int>>();

@@ -1,15 +1,64 @@
 import 'dart:async';
 
-import '../widgets/oo_inline.dart';
-
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm2/xterm.dart';
 
+import '../widgets/oo_inline.dart';
+
 /// Decodes a terminal's UTF-8 byte stream without losing split characters.
 Stream<String> decodeTerminalOutput(Stream<List<int>> bytes) =>
     const Utf8Decoder(allowMalformed: true).bind(bytes);
+
+/// The model of a Run's terminal, whose handlers are the app's own: the size is the view's, and
+/// what a Run prints is drawn.
+class RunTerminalModel extends Terminal {
+  RunTerminalModel({super.maxLines, super.onOutput, super.onResize})
+    : super(
+        onClipboardQuery: (_) => null,
+        onClipboardStore: (_, _) {},
+        allowKittyClipboard: false,
+        allowITerm2ClipboardCapture: false,
+      );
+
+  /// The most columns and rows of a view: beyond any screen's, and small enough to hold.
+  static const mostCells = 1000;
+
+  bool _writing = false;
+
+  @override
+  void write(String data) {
+    _writing = true;
+    try {
+      super.write(data);
+    } finally {
+      _writing = false;
+    }
+  }
+
+  @override
+  void resize(
+    int newWidth,
+    int newHeight, [
+    int? pixelWidth,
+    int? pixelHeight,
+  ]) {
+    if (_writing) return;
+    super.resize(
+      newWidth.clamp(1, mostCells),
+      newHeight.clamp(1, mostCells),
+      pixelWidth,
+      pixelHeight,
+    );
+  }
+
+  @override
+  void reportTitle() {}
+
+  @override
+  void reportITerm2Variable(String data) {}
+}
 
 /// Renders one existing Run; it never starts or resumes a Run.
 class RunTerminal extends StatefulWidget {
@@ -42,7 +91,7 @@ class _RunTerminalState extends State<RunTerminal> {
   @override
   void initState() {
     super.initState();
-    _terminal = Terminal(
+    _terminal = RunTerminalModel(
       maxLines: widget.maxLines,
       onOutput: (text) {
         if (_canWrite) widget.onInput!(utf8.encode(text));
