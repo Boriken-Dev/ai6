@@ -16,7 +16,7 @@ use crate::directorates::q::logins::{
 use crate::directorates::q::sealing::{
     CERTIFICATE_FILE, EPOCH_FILE, EpochStore, MARKS_FILE, Marks, PROMPT_KEY_FILE, PromptKey,
     REVOKED_FILE, SEALING_KEY_FILE, SIGNING_KEY_FILE, SealingKey, Signer, SigningKey,
-    StationIdentity, TRUST_FILE, TrustFile, Vault,
+    StationIdentity, TRUST_FILE, TrustFile, Vault, VaultError,
 };
 use crate::directorates::q::{Account, AccountPool};
 use crate::directorates::registry::accounts::AccountRef;
@@ -183,7 +183,17 @@ pub(crate) fn open_vault(
                 EpochStore::File(dir.join(EPOCH_FILE)),
             ),
             None => {
-                let opened = vault.open_m_signer().map_err(std::io::Error::other)?;
+                // Every use of the vault says the same until the revocation reads.
+                let opened = match vault.open_m_signer() {
+                    Err(VaultError::RevocationUnread(_)) => {
+                        tracing::warn!(
+                            "M's key was not taken up, so this Station signs nothing until it \
+                             starts again with every revocation read"
+                        );
+                        None
+                    }
+                    opened => opened.map_err(std::io::Error::other)?,
+                };
                 if opened.is_some() {
                     m_signer_in_registry = true;
                 }

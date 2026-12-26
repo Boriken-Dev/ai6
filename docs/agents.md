@@ -1211,7 +1211,10 @@ kept in the Registry as `secret-revoked/SUBJECT/N`. Each Station and the gateway
 `revocation_refresh` seconds, default 5), take only the ones a pinned root signed, and from then on refuse that
 certificate: a scope key record or request M's revoked key signed, a revoked Station's answers, and wrapping, sealing or
 granting to it (a Station whose own certificate is revoked says so at check-in). What a Station or gateway read is kept in
-`sealing.revoked` beside its trust file, so deleting the record from the Registry does not unrevoke it there. A Registry
+`sealing.revoked` beside its trust file, so deleting the record from the Registry does not unrevoke it there. A
+revocation that cannot be read stops every use of a sealed secret until it reads, since nobody knows which certificate it
+ends: the refusal names it and the command that signs it again, and the Station reports itself degraded (`revocation`). A
+Registry that does not answer leaves what was read before. A Registry
 writer can still withhold or delete a record before a Station reads it, so a certificate's short validity stays the bound.
 `ignore_revocations` in the trust file (`ai6 secret-trust pin --ignore-revocations`) is the reported weakening that
 passes over them. A Registry with no revocation records behaves as before, and a Station or gateway built before this

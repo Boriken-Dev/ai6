@@ -52,6 +52,7 @@ pub use proof::{
     STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, StationCredential, VerifiedStation,
 };
 use revocation::Revocations;
+pub(super) use revocation::write_revocation_unread;
 pub use revocation::{DEFAULT_REVOCATION_REFRESH, REVOKED_FILE, Revocation, publish_revocation};
 
 /// The file beside a Station's sealing key that holds its trust.

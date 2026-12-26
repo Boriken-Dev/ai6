@@ -9,6 +9,7 @@ use super::{DaemonState, recovery, unix_now};
 use crate::backoff::Backoff;
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::m::placement::Degradation;
+use crate::directorates::q::sealing::{Trust, VaultError};
 use crate::directorates::registry::runs::{RunEnd, RunEndKind};
 use crate::station::issues::TrackerBuilder;
 use crate::station::sources::{PollHealth, SourceSetup, build_tracker, source_setups};
@@ -507,6 +508,17 @@ fn tool_hosts(
     crate::station::degraded::missing_companions(&harnesses, &environment)
 }
 
+/// A revocation in the Registry that cannot be read, which stops every use of a sealed secret.
+fn unread_revocation(trust: &Trust) -> Option<Degradation> {
+    let name = trust.unread_revocation()?;
+    Some(Degradation::new(
+        "revocation",
+        name.clone(),
+        VaultError::RevocationUnread(name).to_string(),
+        vec!["every login, key and value sealed in the Registry".to_owned()],
+    ))
+}
+
 /// Everything that keeps this Station from being whole.
 pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
     let now = unix_now();
@@ -522,6 +534,9 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
         &super::available_handlers(state),
     );
     found.extend(tool_hosts(state, &agents));
+    if let Some(vault) = state.station.credentials.accounts.logins.vault() {
+        found.extend(unread_revocation(vault.trust()));
+    }
     // A poll that runs but fails names its step; one that stopped is judged by `missed_polls`.
     let polls = state.charges.polls.snapshot();
     for (source, health) in &polls {
@@ -851,6 +866,30 @@ mod tests {
             &format!("{SOURCES}[operation.G.issues]\n"),
             "[agent.007]\nhandler = \"mock-recorder\"\n",
         )
+    }
+
+    #[test]
+    fn a_revocation_that_cannot_be_read_is_an_item_that_says_what_ends_it() {
+        use crate::directorates::q::sealing::{Revocation, SigningKey, publish_revocation};
+        let dir = tempfile::tempdir().unwrap();
+        let registry = crate::FileRegistry::open(dir.path());
+        let root = SigningKey::generate();
+        let trust = Trust::strict(vec![root.public_key()]);
+        let revocation = Revocation::issue(&root, "station:far", 4, 1.0);
+        publish_revocation(&registry, &revocation, "root", 1.0).unwrap();
+        trust.refresh_revocations(&registry, 10.0).unwrap();
+        assert_eq!(unread_revocation(&trust), None);
+        registry.break_sealed_value("secret-revoked/station:far/4");
+        trust.refresh_revocations(&registry, 100.0).unwrap_err();
+        let item = unread_revocation(&trust).expect("an item");
+        assert_eq!(item.kind, "revocation");
+        assert_eq!(item.subject, "secret-revoked/station:far/4");
+        assert!(
+            item.reason
+                .ends_with("--root KEY --subject station:far --serial 4 --publish`"),
+            "{}",
+            item.reason
+        );
     }
 
     #[test]

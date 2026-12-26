@@ -952,6 +952,15 @@ fn what_a_station_read_of_revocations_outlives_the_record_and_a_restart() {
     );
 }
 
+/// `authority`'s trust, which reads the revocations again after five seconds.
+fn every_five_seconds(authority: &Authority) -> Trust {
+    authority
+        .trust()
+        .into_builder()
+        .revocation_refresh(5.0)
+        .build()
+}
+
 /// A revocation nobody can read may name the certificate at hand, so nothing is trusted past it:
 /// every read of them says so, not one in each refresh interval, and the others are still taken.
 #[test]
@@ -974,7 +983,7 @@ fn a_revocation_that_cannot_be_read_stops_every_refresh_and_an_unrelated_record_
         revoke(&registry, &authority, "a", 1);
         revoke(&registry, &authority, "z", 3);
         break_sealed_value("secret/unrelated");
-        let trust = authority.trust();
+        let trust = every_five_seconds(&authority);
         assert_eq!(
             trust.refresh_revocations(registry.as_ref(), NOW).unwrap(),
             2
@@ -985,15 +994,58 @@ fn a_revocation_that_cannot_be_read_stops_every_refresh_and_an_unrelated_record_
         let unread = "secret-revoked/m/2".to_owned();
         break_sealed_value(&unread);
         for _ in 0..3 {
-            assert!(trust.refresh_revocations(registry.as_ref(), later).is_err());
+            let refused = trust
+                .refresh_revocations(registry.as_ref(), later)
+                .unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "the revocation secret-revoked/m/2 in the Registry cannot be read, so no sealed \
+                 secret is used until it reads: sign it again with `ai6 secret-trust revoke --root \
+                 KEY --subject m --serial 2 --publish`"
+            );
         }
+        assert_eq!(trust.unread_revocation().as_deref(), Some(unread.as_str()));
         assert!(trust.is_revoked("a", 1) && trust.is_revoked("z", 3) && trust.is_revoked("z", 4));
-        registry.remove_sealed(&unread).unwrap();
+        // What the refusal says to do ends it.
         revoke(&registry, &authority, "m", 2);
+        let mended = later + 3600.0;
         assert_eq!(
-            trust.refresh_revocations(registry.as_ref(), later).unwrap(),
+            trust
+                .refresh_revocations(registry.as_ref(), mended)
+                .unwrap(),
             1
         );
+        assert_eq!(trust.unread_revocation(), None);
+    }
+}
+
+/// A database that does not answer is no unreadable record: it is said once in each interval, and
+/// what was read before holds meanwhile.
+#[test]
+fn a_registry_that_does_not_answer_leaves_what_was_read_of_revocations() {
+    let dir = tempfile::tempdir().unwrap();
+    let authority = Authority::new();
+    let registry = registry(dir.path());
+    let trust = every_five_seconds(&authority);
+    revoke(&registry, &authority, "m", 1);
+    assert_eq!(
+        trust.refresh_revocations(registry.as_ref(), NOW).unwrap(),
+        1
+    );
+    let held = dir.path().join("sealed");
+    std::fs::rename(&held, dir.path().join("away")).unwrap();
+    std::fs::write(&held, "no folder").unwrap();
+    for later in [NOW + 3600.0, NOW + 7200.0] {
+        let silent = trust.refresh_revocations(registry.as_ref(), later);
+        assert!(matches!(silent, Err(VaultError::Registry(_))), "{silent:?}");
+        assert_eq!(
+            trust
+                .refresh_revocations(registry.as_ref(), later + 1.0)
+                .unwrap(),
+            0
+        );
+        assert!(trust.is_revoked("m", 1));
+        assert_eq!(trust.unread_revocation(), None);
     }
 }
 

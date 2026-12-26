@@ -24,7 +24,7 @@ use super::super::ownership::sealing_file_error;
 use super::{PublicKey, SigningKey, Trust, TrustBuilder, hex, put, replace_file, unhex};
 use crate::directorates::q::sealing::VaultError;
 use crate::directorates::registry::backend::RegistryBackend;
-use crate::directorates::registry::sealed::{SealedCopy, SealedExpect};
+use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedWriteError};
 
 /// The file beside a Station's trust that keeps the revocations it has read.
 pub const REVOKED_FILE: &str = "sealing.revoked";
@@ -95,6 +95,8 @@ impl Revocation {
 struct Known {
     held: BTreeMap<(String, u64), Revocation>,
     refreshed: Option<f64>,
+    /// The name of a record that the last read found unreadable.
+    unread: Option<String>,
     path: Option<PathBuf>,
 }
 
@@ -175,8 +177,9 @@ impl Trust {
     ///
     /// # Errors
     ///
-    /// The Registry's, a revocation that cannot be read among them: the others are taken first,
-    /// and until every one is read each call reads them again and says so. The file of kept
+    /// [`VaultError::RevocationUnread`] while the Registry holds one that cannot be read: the others
+    /// are taken, and every call answers so until each reads. The Registry's own error when it does
+    /// not answer, once in each interval: what was read before holds meanwhile. The file of kept
     /// revocations'.
     pub fn refresh_revocations(
         &self,
@@ -186,39 +189,69 @@ impl Trust {
         if self.ignore_revocations || self.accepts_unsigned() {
             return Ok(0);
         }
-        let before = {
+        {
             let mut known = self.revoked.lock();
             if let Some(at) = known.refreshed
                 && now >= at
                 && now - at < self.revocation_refresh
             {
-                return Ok(0);
+                return match &known.unread {
+                    Some(name) => Err(VaultError::RevocationUnread(name.clone())),
+                    None => Ok(0),
+                };
             }
-            known.refreshed.replace(now)
-        };
-        let learned = self.learn_revocations(registry);
-        if learned.is_err() {
-            self.revoked.lock().refreshed = before;
+            known.refreshed = Some(now);
         }
-        learned
+        let (learned, unread) = self.learn_revocations(registry)?;
+        let before = std::mem::replace(&mut self.revoked.lock().unread, unread.clone());
+        match unread {
+            Some(name) => {
+                let refusal = VaultError::RevocationUnread(name);
+                if self.unread_revocation() != before {
+                    tracing::error!("{refusal}");
+                }
+                Err(refusal)
+            }
+            None => {
+                if before.is_some() {
+                    tracing::info!("every revocation in the Registry reads again");
+                }
+                Ok(learned)
+            }
+        }
     }
 
-    fn learn_revocations(&self, registry: &dyn RegistryBackend) -> Result<usize, VaultError> {
+    /// The name of the Registry's revocation that the last read found unreadable, which stops every
+    /// use of a sealed secret.
+    #[must_use]
+    pub fn unread_revocation(&self) -> Option<String> {
+        self.revoked.lock().unread.clone()
+    }
+
+    /// Takes the Registry's revocations: how many are new, and the name of one that does not read.
+    fn learn_revocations(
+        &self,
+        registry: &dyn RegistryBackend,
+    ) -> Result<(usize, Option<String>), VaultError> {
         let mut learned = 0;
         let mut unread = None;
         // The revocations alone, read together: not every sealed value and then each revocation.
         let records = match registry.sealed_values_with_prefix(REVOKED_PREFIX) {
             Ok(records) => records,
-            Err(_) => {
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
                 let mut records = Vec::new();
                 for name in registry.sealed_names_with_prefix(REVOKED_PREFIX)? {
                     match registry.sealed_value(&name) {
                         Ok(record) => records.extend(record),
-                        Err(error) => unread = Some(error),
+                        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                            unread.get_or_insert(name);
+                        }
+                        Err(error) => return Err(error.into()),
                     }
                 }
                 records
             }
+            Err(error) => return Err(error.into()),
         };
         for record in records {
             let name = record.name.clone();
@@ -252,7 +285,7 @@ impl Trust {
                 }
             }
         }
-        unread.map_or(Ok(learned), |error| Err(error.into()))
+        Ok((learned, unread))
     }
 }
 impl TrustBuilder {
@@ -286,7 +319,32 @@ impl TrustBuilder {
     }
 }
 
-/// Keeps `revocation` in the Registry, where every Station and gateway reads it.
+/// Says that the revocation `name` cannot be read and what ends that.
+pub(in super::super) fn write_revocation_unread(
+    f: &mut std::fmt::Formatter<'_>,
+    name: &str,
+) -> std::fmt::Result {
+    write!(
+        f,
+        "the revocation {name} in the Registry cannot be read, so no sealed secret is used until it \
+         reads: "
+    )?;
+    let named = name
+        .strip_prefix(REVOKED_PREFIX)
+        .and_then(|rest| rest.rsplit_once('/'))
+        .filter(|(subject, serial)| !subject.is_empty() && serial.parse::<u64>().is_ok());
+    match named {
+        Some((subject, serial)) => write!(
+            f,
+            "sign it again with `ai6 secret-trust revoke --root KEY --subject {subject} --serial \
+             {serial} --publish`"
+        ),
+        None => f.write_str("its name says no certificate, so its row is removed by hand"),
+    }
+}
+
+/// Keeps `revocation` in the Registry, where every Station and gateway reads it. A record of the
+/// same name that cannot be read is replaced.
 ///
 /// # Errors
 ///
@@ -304,6 +362,16 @@ pub fn publish_revocation(
             sealed: super::super::base64_text(revocation.to_json().as_bytes()),
         },
     )]);
-    registry.store_sealed(&revocation.name(), &copies, writer, SealedExpect::Any, now)?;
+    let name = revocation.name();
+    let store = || registry.store_sealed(&name, &copies, writer, SealedExpect::Any, now);
+    match store() {
+        Err(SealedWriteError::Io(error)) if error.kind() == io::ErrorKind::InvalidData => {
+            registry.remove_sealed(&name)?;
+            store()?;
+        }
+        stored => {
+            stored?;
+        }
+    }
     Ok(())
 }

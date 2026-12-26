@@ -5808,7 +5808,8 @@ pub struct TrustFile { pub roots, pub unsigned, pub signer_file }   // sealing.t
 pub struct Revocation { pub subject, pub serial, pub revoked_at, pub issuer, pub signature }   // ::issue(root, subject, serial, at) .to_json() ::from_json(text); a pinned root's statement that one serial no longer holds
 pub fn publish_revocation(registry, &Revocation, writer, now) -> Result<(), VaultError>;   // `secret-revoked/SUBJECT/SERIAL`
 impl Trust { pub fn is_revoked(&self, subject, serial) -> bool; pub fn revoke(&self, &Revocation) -> io::Result<bool>;   // false unless a pinned root signed it
-    pub fn refresh_revocations(&self, registry, now) -> Result<usize, VaultError>;   // at most every DEFAULT_REVOCATION_REFRESH (5 s) seconds; Vault, ask, status, list_scopes do it
+    pub fn refresh_revocations(&self, registry, now) -> Result<usize, VaultError>;   // at most every DEFAULT_REVOCATION_REFRESH (5 s) seconds; Vault, ask, status, list_scopes do it; VaultError::RevocationUnread(name) on every call while one does not read
+    pub fn unread_revocation(&self) -> Option<String>;   // its name; the Station is degraded (`revocation`) while there is one
     pub fn revocations(&self) -> Vec<Revocation>;   // the signed revocations this Trust holds, for a frontend to verify again
     pub fn ignores_revocations(&self) -> bool; }   // TrustFile { ignore_revocations, revocation_refresh }
 impl TrustBuilder {   // build() -> Trust

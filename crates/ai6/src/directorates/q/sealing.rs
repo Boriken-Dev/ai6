@@ -315,6 +315,9 @@ pub enum VaultError {
     },
     /// The Registry failed.
     Registry(io::Error),
+    /// The Registry holds a revocation that cannot be read, by its name: which certificate it ends is
+    /// not known, so nothing is trusted past it.
+    RevocationUnread(String),
     /// A file in the Station's sealing directory could not be read or written.
     SealingFile {
         /// The file that could not be accessed.
@@ -369,6 +372,7 @@ impl fmt::Display for VaultError {
                 "Station {station:?}'s sealing key is not signed by the identity named for it"
             ),
             Self::Sealing => f.write_str("the value could not be sealed"),
+            Self::RevocationUnread(name) => signing::write_revocation_unread(f, name),
             Self::Conflict { held: Some(held) } => {
                 write!(f, "the sealed value is at revision {held} now")
             }
