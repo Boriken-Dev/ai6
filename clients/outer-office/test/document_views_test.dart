@@ -89,8 +89,9 @@ void main() {
 
   testWidgets('a green ink request opens as a document', (tester) async {
     await demoAt(tester, '/green_ink');
-    expect(find.text('Open as document'), findsOneWidget);
-    await tester.tap(find.text('Open as document'));
+    // The push and marlow's question each have one; the push is first.
+    expect(find.text('Open as document'), findsNWidgets(2));
+    await tester.tap(find.text('Open as document').first);
     await tester.pumpAndSettle();
     _expectDocument(tester, heading: 'Why this push', cell: 'Plan');
   });
