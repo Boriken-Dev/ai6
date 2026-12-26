@@ -1,4 +1,5 @@
 import 'package:caney/shell.dart' show ShellLook, ShellWordsScope;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../shell/oo_notices.dart';
@@ -201,7 +202,11 @@ ThemeData ooTheme(
     chipTheme: ChipThemeData(
       backgroundColor: tokens.raised,
       side: BorderSide(color: tokens.border),
-      labelStyle: TextStyle(color: tokens.text),
+      // A chip's words replace the ambient style, so it names the family itself.
+      labelStyle: Typography.material2021(platform: defaultTargetPlatform)
+          .black
+          .labelLarge!
+          .copyWith(color: tokens.text, inherit: true),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(

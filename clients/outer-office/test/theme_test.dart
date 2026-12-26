@@ -178,6 +178,18 @@ void main() {
     );
   });
 
+  test('a chip\'s words are in the text\'s own family, in every theme', () {
+    for (final theme in OoThemeId.values) {
+      final data = ooTheme(theme);
+      expect(
+        data.chipTheme.labelStyle?.fontFamily,
+        data.textTheme.labelLarge?.fontFamily,
+        reason: theme.id,
+      );
+      expect(data.chipTheme.labelStyle?.fontFamily, isNotNull);
+    }
+  });
+
   test('the Material theme takes every colour from the tokens', () {
     for (final theme in OoThemeId.values) {
       final tokens = theme.tokens;
