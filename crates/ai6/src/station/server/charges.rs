@@ -1474,15 +1474,16 @@ fn tell_people(state: &DaemonState, operation: &str, passed: &[ChargeApproval]) 
 
 /// The green ink requests of the Operation's Missions that its charge decides, each told once per
 /// asking and each revision (a request asked again or revised is told afresh). Blocks on the Registry.
-fn green_ink_requests(state: &DaemonState, live: &Live, operation: &str) -> Vec<ChargeEvent> {
+fn green_ink_requests(
+    state: &DaemonState,
+    scope: &ChargeScope,
+    operation: &str,
+) -> Vec<ChargeEvent> {
     let now = state.clock.now() as f64;
     let pending = match state.intake.pending_approvals(operation, now) {
         Ok(pending) => pending,
         Err(error) => {
-            tracing::warn!(
-                "charge {}: green ink requests unreadable: {error}",
-                live.scope
-            );
+            tracing::warn!("charge {}: green ink requests unreadable: {error}", scope);
             return Vec::new();
         }
     };
@@ -1764,7 +1765,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         if refresh_approvals(state, live, operation) {
             live.open_work.store(true, Ordering::Release);
         }
-        found.extend(green_ink_requests(state, live, operation));
+        found.extend(green_ink_requests(state, &live.scope, operation));
         #[cfg(feature = "cables-mcp")]
         found.extend(held_briefs(state, operation));
     }

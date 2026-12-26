@@ -442,6 +442,15 @@ fn the_charge_signs_the_revision_it_read_and_not_one_it_did_not() {
     let state = station(root.path(), "", "default", true);
     let merge = filed(&state, "merge", "PR 7");
     let now = state.clock.now() as f64;
+    let told = || {
+        crate::station::server::charges::green_ink_requests(
+            &state,
+            &ChargeScope::Operation("G".to_owned()),
+            "G",
+        )
+    };
+    let first = told();
+    assert_eq!(first.len(), 1);
     // It read revision 1 (PR 7); the Agent was sent back and asked again as PR 8.
     for amendment in [
         crate::Amendment::Rework {
@@ -463,7 +472,16 @@ fn the_charge_signs_the_revision_it_read_and_not_one_it_did_not() {
             .intake
             .amend_approval("G", &merge.id, &amendment, now + 1.0)
             .unwrap();
+        if matches!(amendment, crate::Amendment::Rework { .. }) {
+            assert!(
+                told().is_empty(),
+                "it waits for its Agent, not for the charge"
+            );
+        }
     }
+    let again = told();
+    assert_eq!(again.len(), 1);
+    assert_ne!(again[0].key, first[0].key, "a new revision is told afresh");
     let desk = charge_desk(&state);
     let refused = desk
         .decide_green_ink(&merge.id, 1, "approve", "the diff matches the brief", None)
