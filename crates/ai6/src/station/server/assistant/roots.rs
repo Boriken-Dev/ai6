@@ -235,11 +235,13 @@ pub(super) fn remove_tree(path: &Path, retry: Duration) {
 /// Whether a Mission's harness can run on this Station's own host, as the Station's OS user: it has
 /// the role that takes Missions, and an Operation whose Theater is reached with local access.
 pub(super) fn runs_local_missions(state: &DaemonState) -> bool {
-    state.station.roles.contains(&super::super::StationRole::Execution)
-        && state
-            .roster
-            .operations()
-            .any(|operation| super::super::local_theater_of(&state.station.theaters, operation).is_some())
+    state
+        .station
+        .roles
+        .contains(&super::super::StationRole::Execution)
+        && state.roster.operations().any(|operation| {
+            super::super::local_theater_of(&state.station.theaters, operation).is_some()
+        })
 }
 
 /// What a Station prints at every start when Moneypenny would run beside its local Missions: the
@@ -266,15 +268,10 @@ pub(super) fn is_shell(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    
+
     use std::path::Path;
-    
+
     use super::super::*;
-    
-    
-    
-    
-    
 
     /// The fixture's Station state with `policies` (the text of its `policies` file) read from
     /// `directory`; `None` is the shipped `default`.

@@ -161,7 +161,8 @@ impl Pump {
             }
             // A conversation that filled its model's context window starts over, from the recap
             // and the message, once; a harness that was started afresh has nothing more to drop.
-            let window_full = matches!(&read, Ok(Some(event)) if super::super::fills_the_window(event));
+            let window_full =
+                matches!(&read, Ok(Some(event)) if super::super::fills_the_window(event));
             // The harness shortens its own conversation first, and takes the message again.
             if window_full
                 && !self.window_retried

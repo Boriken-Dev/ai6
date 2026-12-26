@@ -714,7 +714,9 @@ impl Desk {
             touched: false,
             moving: None,
             launched,
-            tape: super::super::contexts::EventTape::new(state.intake.limits().contexts.context_bytes),
+            tape: super::super::contexts::EventTape::new(
+                state.intake.limits().contexts.context_bytes,
+            ),
             window_retried: false,
         };
         std::thread::Builder::new()
@@ -932,16 +934,15 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    
+
     use std::path::Path;
-    
+
     use super::super::*;
     use crate::directorates::registry::contexts::{
         ContextSource, EVENTS_FORMAT as CONTEXT_EVENTS_FORMAT,
     };
     use crate::directorates::section_00::assistant::AssistantChange;
-    
-    
+
     use crate::directorates::section_00::agent::RunNetwork as NetOf;
 
     /// `message` with [`TEST_IMAGE`].

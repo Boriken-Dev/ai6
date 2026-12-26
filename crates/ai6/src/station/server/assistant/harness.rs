@@ -218,15 +218,10 @@ impl Harness for StationHarness {
 
 #[cfg(test)]
 mod tests {
-    
-    
+
     use super::super::super::tests::test_state;
     use super::super::*;
     use crate::directorates::registry::contexts::ContextSource;
-    
-    
-    
-    
 
     #[tokio::test]
     async fn a_harness_record_is_filed_as_the_conversation_s_context_after_each_turn() {

@@ -231,15 +231,12 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    
+
     use std::path::Path;
-    
+
     use super::super::*;
-    
+
     use crate::directorates::section_00::assistant::AssistantChange;
-    
-    
-    
 
     #[tokio::test]
     async fn a_message_starts_a_restricted_harness_and_the_next_one_reaches_it_warm() {

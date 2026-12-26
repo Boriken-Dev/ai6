@@ -1,14 +1,14 @@
 //! Test doubles and helpers used by the tests of several modules.
 
-use super::*;
-use std::collections::VecDeque;
-use std::path::Path;
 use super::super::tests::test_state;
+use super::*;
 use crate::directorates::section_00::assistant::{
     AssistantChange, AssistantCommit, AssistantWorkspace,
 };
 use crate::guatiao::library::ProviderError;
 use crate::{CLEARED_EVENT, COMPACTED_EVENT, SessionChange, SessionCommand};
+use std::collections::VecDeque;
+use std::path::Path;
 
 /// `[assistant.desk]`'s default `idle` and `report_queue`.
 pub(super) const IDLE: Duration = Duration::from_secs(600);
@@ -393,11 +393,7 @@ impl Harness for Scripted {
         Ok(run.into_object())
     }
 
-    fn scripts(
-        &self,
-        _handler: &str,
-        _environment: &BTreeMap<String, String>,
-    ) -> Option<String> {
+    fn scripts(&self, _handler: &str, _environment: &BTreeMap<String, String>) -> Option<String> {
         self.no_sandbox.lock().unwrap().clone()
     }
 
@@ -503,7 +499,12 @@ pub(super) fn fixture(resumable: bool, idle: Duration) -> Fixture {
     scripted(resumable, idle, Script::Answers, Script::Answers)
 }
 
-pub(super) fn scripted(resumable: bool, idle: Duration, script: Script, resumed: Script) -> Fixture {
+pub(super) fn scripted(
+    resumable: bool,
+    idle: Duration,
+    script: Script,
+    resumed: Script,
+) -> Fixture {
     on_station(AGENTS, Ok(false), resumable, idle, script, resumed)
 }
 
@@ -653,7 +654,11 @@ pub(super) fn workspace(personal: &Path) -> AssistantWorkspace {
 
 /// A message job of a conversation whose workspace is `workspace`, for a person in the
 /// groups `ops` and `gone` ([`station_agents`]).
-pub(super) fn working(conversation: &str, message: &str, workspace: AssistantWorkspace) -> AssistantJob {
+pub(super) fn working(
+    conversation: &str,
+    message: &str,
+    workspace: AssistantWorkspace,
+) -> AssistantJob {
     AssistantJob {
         workspace: Some(workspace),
         person_id: Some("eve".to_owned()),
@@ -1108,9 +1113,7 @@ impl RoutedFixture {
             .unwrap()
             .iter()
             .map(|ask| match ask {
-                RoutedAsk::Start(handler, ..) | RoutedAsk::Resume(handler, ..) => {
-                    handler.clone()
-                }
+                RoutedAsk::Start(handler, ..) | RoutedAsk::Resume(handler, ..) => handler.clone(),
             })
             .collect()
     }
@@ -1282,7 +1285,11 @@ async fn a_full_queue_drops_no_cable_or_answer() {
 }
 
 /// The text of the conversation's first event of `kind`.
-pub(super) fn text_of(fixture: &Fixture, conversation: &str, kind: AssistantEventKind) -> Option<String> {
+pub(super) fn text_of(
+    fixture: &Fixture,
+    conversation: &str,
+    kind: AssistantEventKind,
+) -> Option<String> {
     fixture
         .reports
         .lock()
@@ -1308,8 +1315,7 @@ pub(super) fn failed_then_closed(fixture: &Fixture, conversation: &str) {
 #[cfg(feature = "cables-mcp")]
 pub(super) fn cable_fixture(idle: Duration) -> Fixture {
     use crate::directorates::registry::cables::{
-        CableAction, CableEndpoint, CableGrant, CablePolicy, CableRelay, CableScope,
-        CableTarget,
+        CableAction, CableEndpoint, CableGrant, CablePolicy, CableRelay, CableScope, CableTarget,
     };
 
     let mut fixture = fixture(true, idle);
@@ -1425,7 +1431,10 @@ pub(super) async fn hold_a_cable(fixture: &Fixture, conversation: &str, key: &st
 }
 
 #[cfg(feature = "cables-mcp")]
-pub(super) fn job_answer(fixture: &Fixture, job_id: &str) -> Option<(AssistantEventKind, Option<String>)> {
+pub(super) fn job_answer(
+    fixture: &Fixture,
+    job_id: &str,
+) -> Option<(AssistantEventKind, Option<String>)> {
     fixture
         .reports
         .lock()

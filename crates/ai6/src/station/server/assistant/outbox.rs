@@ -236,15 +236,8 @@ pub(super) fn carries_message(job: &AssistantJob) -> bool {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+
     use super::super::*;
-    
-    
-    
-    
-    
 
     /// The close of the harness a message replaces is not told after the message's `accepted`,
     /// where it would read as her closing before she answered.

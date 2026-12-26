@@ -429,15 +429,8 @@ impl Link {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+
     use super::super::*;
-    
-    
-    
-    
-    
 
     #[tokio::test]
     async fn a_message_that_comes_while_hers_moves_follows_it_to_the_new_route() {

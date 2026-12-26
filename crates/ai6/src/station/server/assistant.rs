@@ -35,15 +35,15 @@
 //! harness starts. A Station that also runs Missions on its own host judges
 //! `facts.assistant.beside_local_missions` against the effective policy (reported by `default`, refused by `attended`).
 
-mod link;
-mod pump;
-mod lifecycle;
-mod cables;
 mod begin;
+mod cables;
 mod checks;
-mod harness;
 mod exports;
+mod harness;
+mod lifecycle;
+mod link;
 mod outbox;
+mod pump;
 mod relay;
 mod roots;
 mod skills;
@@ -367,8 +367,5 @@ fn is_ordinary(report: &AssistantReport, answered: Option<&Answered>) -> bool {
     answered.is_none() && !must_deliver(report)
 }
 
-
 #[cfg(test)]
-mod tests {
-    
-}
+mod tests {}

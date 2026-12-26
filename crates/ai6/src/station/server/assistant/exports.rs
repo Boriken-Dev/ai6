@@ -105,15 +105,8 @@ impl CableGate for ExportsGate {
 
 #[cfg(test)]
 mod tests {
-    
-    
-    
+
     use super::super::*;
-    
-    
-    
-    
-    
 
     /// A tool listing that answers `answer` and keeps what it was asked.
     struct Lists {
