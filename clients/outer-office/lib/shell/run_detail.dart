@@ -18,6 +18,77 @@ import 'oo_shell.dart';
 import 'operation_names.dart';
 import 'runs_page.dart' show RunGroup, groupRuns;
 
+/// The open Run's menu: its ID and, where the app can, its own window. Where no breadcrumb is
+/// drawn, [onRoute] and [pages] make it open what the breadcrumb linked.
+class RunMenu extends StatelessWidget {
+  const RunMenu({
+    required this.run,
+    this.onOpenWindow,
+    this.board,
+    this.onRoute,
+    this.pages = const [],
+    this.desktopWindows = false,
+    super.key,
+  });
+
+  final RunSummary run;
+  final VoidCallback? onOpenWindow;
+
+  /// What a window of the Run reads, for [desktopWindows].
+  final MissionBoard? board;
+  final ValueChanged<OoRoute>? onRoute;
+  final List<OoPage> pages;
+  final bool desktopWindows;
+
+  @override
+  Widget build(BuildContext context) {
+    final open = switch (board) {
+      final board? when desktopWindows => () => openRunWindow(
+        context,
+        run,
+        board,
+      ),
+      _ => onOpenWindow,
+    };
+    return MenuAnchor(
+      menuChildren: [
+        MenuItemButton(
+          onPressed: () => unawaited(
+            copyToClipboard(
+              context,
+              run.runId,
+              done: 'Copied the Run ID.',
+              what: 'the Run ID',
+            ),
+          ),
+          child: const Text('Copy Run ID'),
+        ),
+        if (onRoute case final onRoute?)
+          for (final (words, route) in [
+            ('Open Mission', OoLinkTo.mission(run.operationId, run.missionId)),
+            ('Open Operation', OoLinkTo.operation(run.operationId)),
+          ])
+            if (pages.contains(route.page))
+              MenuItemButton(
+                onPressed: () => onRoute(route),
+                child: Text(words),
+              ),
+        if (open != null)
+          MenuItemButton(
+            onPressed: open,
+            child: const Text('Open in its own window'),
+          ),
+      ],
+      builder: (context, controller, _) => IconButton(
+        tooltip: 'Run menu',
+        onPressed: () =>
+            controller.isOpen ? controller.close() : controller.open(),
+        icon: const Icon(Icons.more_vert),
+      ),
+    );
+  }
+}
+
 /// An open Run: where it is, why it waits, the request it holds (the same card as on Green Ink,
 /// with "Review and sign…"), and under it its prompts, Terminal and Context.
 ///
@@ -34,6 +105,7 @@ class RunDetail extends StatefulWidget {
     this.onToggleFull,
     this.onOpenWindow,
     this.filed = false,
+    this.underBar = false,
     super.key,
   });
 
@@ -53,6 +125,10 @@ class RunDetail extends StatefulWidget {
 
   /// Whether the Run came from the Registry because the board does not hold it.
   final bool filed;
+
+  /// Whether the bar above names the Run and holds Back and its menu, as on a phone: the Run
+  /// draws no heading of its own.
+  final bool underBar;
 
   @override
   State<RunDetail> createState() => _RunDetailState();
@@ -130,7 +206,15 @@ class _RunDetailState extends State<RunDetail> {
       return LayoutBuilder(
         builder: (context, box) {
           final narrow = box.maxWidth < OoBreakpoints.phone;
-          final header = _header(context, run, narrow);
+          // Under the bar only the state is left to say, and the request says it itself.
+          final header = !widget.underBar
+              ? _header(context, run, narrow)
+              : Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                  child: _holdsRequest(run) && _recorded == null
+                      ? null
+                      : _stateLine(context, run),
+                );
           // The tabs get the room that is left, and no less than a terminal needs.
           final tabs = SizedBox(
             height: (box.maxHeight * 0.6).clamp(320.0, 720.0),
@@ -176,12 +260,27 @@ class _RunDetailState extends State<RunDetail> {
     },
   );
 
+  Widget _stateLine(BuildContext context, RunSummary run) {
+    final state = run.state ?? 'working';
+    return Row(
+      children: [
+        OoStateMark(state, reason: run.reason),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            stateLine(state, run.reason),
+            style: Theme.of(context).textTheme.bodyMedium
+                ?.copyWith(color: OoTokens.of(context).stateColor(state)),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _header(BuildContext context, RunSummary run, bool narrow) {
     final theme = Theme.of(context);
-    final tokens = OoTokens.of(context);
     final board = widget.board;
     final handle = board.handleOf(run.operationId, run.missionId);
-    final state = run.state ?? 'working';
     final beside = ListDetail.isBeside(context) && !widget.full;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
@@ -222,20 +321,7 @@ class _RunDetailState extends State<RunDetail> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                Row(
-                  children: [
-                    OoStateMark(state, reason: run.reason),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        stateLine(state, run.reason),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: tokens.stateColor(state),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                _stateLine(context, run),
                 if (widget.filed) const Text('Loaded from the Registry.'),
               ],
             ),
@@ -250,32 +336,7 @@ class _RunDetailState extends State<RunDetail> {
                 widget.full ? Icons.close_fullscreen : Icons.open_in_full,
               ),
             ),
-          MenuAnchor(
-            menuChildren: [
-              MenuItemButton(
-                onPressed: () => unawaited(
-                  copyToClipboard(
-                    context,
-                    run.runId,
-                    done: 'Copied the Run ID.',
-                    what: 'the Run ID',
-                  ),
-                ),
-                child: const Text('Copy Run ID'),
-              ),
-              if (widget.onOpenWindow case final open?)
-                MenuItemButton(
-                  onPressed: open,
-                  child: const Text('Open in its own window'),
-                ),
-            ],
-            builder: (context, controller, _) => IconButton(
-              tooltip: 'Run menu',
-              onPressed: () =>
-                  controller.isOpen ? controller.close() : controller.open(),
-              icon: const Icon(Icons.more_vert),
-            ),
-          ),
+          RunMenu(run: run, onOpenWindow: widget.onOpenWindow),
         ],
       ),
     );

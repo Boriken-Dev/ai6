@@ -346,6 +346,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
           route: route,
           onRoute: onRoute,
           desktopWindows: widget.desktopWindows,
+          underBar: _onPhone(context),
         ),
         OoPage.agents => _agentPage(route),
         OoPage.profile => PersonHub(
@@ -611,6 +612,9 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     super.dispose();
   }
 
+  static bool _onPhone(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < OoBreakpoints.phone;
+
   /// The section of [page], drawn for the route it shows: the shown route's own page, or what
   /// the page showed last while it is out of sight.
   Widget _sectionMain(
@@ -632,7 +636,16 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
               sources: _sourcesOf(shownRoute.page),
             ),
           ),
-          OoPageHeading(shownRoute.page),
+          // On a phone the bar of an open Run is the page's only heading.
+          AnimatedBuilder(
+            animation: widget.board,
+            builder: (context, _) =>
+                shownRoute.page == OoPage.runs &&
+                    _onPhone(context) &&
+                    openRunOf(widget.board, shownRoute) != null
+                ? const SizedBox.shrink()
+                : OoPageHeading(shownRoute.page),
+          ),
           Expanded(
             child: OoPrincipalsScope(
               principals: widget.board.principals,
@@ -690,6 +703,20 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
           counts: (page) =>
               attentionCount(widget.board, () => widget.board.attention, page),
           main: (context, page) => _sectionMain(context, page, route, pages),
+          barFor: phone && route.page == OoPage.runs && route['run_id'] != null
+              ? (ordinary) => RunPhoneBar(
+                  board: widget.board,
+                  route: route,
+                  pages: pages,
+                  onRoute: _openRoute,
+                  otherwise: ordinary,
+                  desktopWindows: widget.desktopWindows,
+                  actions: [
+                    if (widget.board.demo) const _DemoChip(),
+                    if (chat != null) MoneypennyButton(chat: chat),
+                  ],
+                )
+              : null,
           right: chat == null
               ? null
               : chatShellPanel(

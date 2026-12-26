@@ -83,6 +83,20 @@ enum RunGroup {
   final String title;
 }
 
+/// The Run [route] holds open, when the board has it.
+RunSummary? openRunOf(MissionBoard board, OoRoute route) {
+  final id = route['run_id'];
+  if (id == null) return null;
+  final operationId = route['operation_id'];
+  return board.runs
+      .where(
+        (run) =>
+            run.runId == id &&
+            (operationId == null || run.operationId == operationId),
+      )
+      .firstOrNull;
+}
+
 /// The group of [run]: needs a person and worth a look are the gateway's rule (`attention`),
 /// never the app's; with neither, a Run that ended or is parked is finished and any other goes on.
 RunGroup runGroupOf(RunSummary run) => switch (run.attention) {
@@ -131,6 +145,7 @@ class RunsPage extends StatefulWidget {
     required this.route,
     required this.onRoute,
     this.desktopWindows = false,
+    this.underBar = false,
     super.key,
   });
 
@@ -140,6 +155,9 @@ class RunsPage extends StatefulWidget {
 
   /// Whether the app opens a Run in a window of its own, which the Run's menu then offers.
   final bool desktopWindows;
+
+  /// Whether the bar above is the open Run's, as on a phone ([openRunOf]).
+  final bool underBar;
 
   @override
   State<RunsPage> createState() => _RunsPageState();
@@ -229,16 +247,11 @@ class _RunsPageState extends State<RunsPage> {
   Widget? _detail(String? selectedId) {
     if (selectedId == null) return null;
     final operationId = route['operation_id'];
-    final found = board.runs
-        .where(
-          (run) =>
-              run.runId == selectedId &&
-              (operationId == null || run.operationId == operationId),
-        )
-        .firstOrNull;
+    final found = openRunOf(board, route);
     Widget shown(RunSummary run, {bool filed = false}) => RunDetail(
       key: ValueKey(('run', run.runId)),
       filed: filed,
+      underBar: widget.underBar && !filed,
       run: run,
       board: board,
       onRoute: widget.onRoute,

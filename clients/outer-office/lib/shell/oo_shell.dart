@@ -347,6 +347,7 @@ class OoShell extends StatelessWidget {
     this.controller,
     this.dividerStep = 16,
     this.wrapWindow,
+    this.barFor,
     super.key,
   });
 
@@ -385,6 +386,9 @@ class OoShell extends StatelessWidget {
   final double dividerStep;
   final Widget Function(BuildContext context, Widget child)? wrapWindow;
 
+  /// Gives the top bar in place of the frame's [ordinary] one, for what a page holds open.
+  final Widget Function(Widget ordinary)? barFor;
+
   /// The sections of [pages], in the rail's groups.
   List<AppSection> sections() => [
     for (final (group, pages) in OoRailGroup.of(pages))
@@ -413,6 +417,7 @@ class OoShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final sections = this.sections();
+    final ordinary = _TopBar(page: page, actions: actions, search: search);
     return _WithNotices(
       builder: (notices) => ShellFrame(
         notices: notices,
@@ -425,7 +430,7 @@ class OoShell extends StatelessWidget {
             if (each.id == id) return onSelect(each);
           }
         },
-        topBar: _TopBar(page: page, actions: actions, search: search),
+        topBar: barFor?.call(ordinary) ?? ordinary,
         strips: strips,
         right: right,
         over: over,

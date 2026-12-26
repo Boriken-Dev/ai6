@@ -110,6 +110,7 @@ import 'shell/oo_freshness.dart';
 import 'shell/oo_link.dart';
 import 'shell/oo_search.dart';
 import 'shell/overview_page.dart';
+import 'shell/run_phone_bar.dart';
 import 'shell/runs_page.dart';
 import 'shell/sign_in_page.dart';
 import 'shell/oo_search.dart' show OoSearch, OoSearchController, OoShortcuts;
