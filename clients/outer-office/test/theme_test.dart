@@ -140,6 +140,7 @@ void main() {
         plain.raised,
         plain.raised,
       ]);
+      expect(plain.border, plain.text, reason: 'outlines are the text colour');
       expect(plain.hero, isNull, reason: theme.label);
       expect(plain.backdrop, isNull, reason: theme.label);
       // Carried by copyWith; lerp keeps it off from either side.
@@ -220,7 +221,7 @@ void main() {
       highContrast: true,
     ).extension<OoTokens>()!;
     expect(contrasted.muted, OoThemeId.dusk.tokens.text);
-    expect(contrasted.border, OoThemeId.dusk.tokens.muted);
+    expect(contrasted.border, OoThemeId.dusk.tokens.text);
     expect(contrasted.backdrop, isNull);
     expect(contrasted.hero, isNull);
     for (final theme in OoThemeId.values) {

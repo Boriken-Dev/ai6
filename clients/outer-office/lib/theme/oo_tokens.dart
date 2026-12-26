@@ -265,9 +265,9 @@ class OoTokens extends ThemeExtension<OoTokens> {
       Theme.of(context).extension<OoTokens>() ?? _nightOps;
 
   /// These tokens for a person who asked for more contrast: muted text becomes text,
-  /// separators become as visible as muted text, and nothing is [decorated].
+  /// outlines and separators are drawn in the text colour, and nothing is [decorated].
   OoTokens highContrast() => OoTokens.on(
-    look.copyWith(muted: text, border: muted),
+    look.copyWith(muted: text, border: text),
     series: series,
     decorated: false,
   );
