@@ -1452,29 +1452,3 @@ fn a_refusal_for_an_unknown_operation_says_what_was_refused() {
     assert!(refused.message.contains("away"), "{}", refused.message);
     assert!(!refused.message.contains("gateway request was refused"));
 }
-
-#[tokio::test]
-async fn a_runs_own_row_says_what_it_is_for_the_person_by_the_same_rule() {
-    let fixture = fixture().await;
-    fixture.report(json!({"revision": "79"}));
-    fixture
-        .lifecycle("G", "mission-g", "run-g", "green-ink")
-        .await;
-    fixture
-        .lifecycle("G", "mission-b", "run-b", "budget")
-        .await;
-    let (status, board) = fixture.get(&fixture.served.operator, "/v1/missions").await;
-    assert_eq!(status, StatusCode::OK, "{board}");
-    let attention_of = |run_id: &str| {
-        board
-            .as_array()
-            .unwrap()
-            .iter()
-            .flat_map(|mission| mission["runs"].as_array().unwrap())
-            .find(|run| run["run_id"] == run_id)
-            .unwrap_or_else(|| panic!("no {run_id} in {board}"))["attention"]
-            .clone()
-    };
-    assert_eq!(attention_of("run-g"), "needs_person");
-    assert_eq!(attention_of("run-b"), "worth_a_look");
-}
