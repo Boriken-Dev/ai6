@@ -87,7 +87,10 @@ void main() {
 
     test('a word of a sentence after "branch" is no branch', () {
       expect(_found('Pushing this branch starts the public build.'), isEmpty);
-      expect(_found('The branch is ready; it re-runs on branch 2 days.'), isEmpty);
+      expect(
+        _found('The branch is ready; it re-runs on branch 2 days.'),
+        isEmpty,
+      );
       expect(_found('On branch release-2.4 and branch my_fix.'), {
         'release-2.4': 'https://github.com/o/n/tree/release-2.4',
         'my_fix': 'https://github.com/o/n/tree/my_fix',
