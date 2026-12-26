@@ -1,0 +1,304 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `clipboardText` and `copyText` in `package:caney/window_files.dart`: the clipboard's text, answered within a time (`PastedText`,
+  `PasteRefused`, `PasteUnanswered`), and a copy that says whether it was made, both through the window the click was in.
+- `ListDetail`: a list and its detail beside each other where both have room, else the detail as a page over the list, with the state of both
+  kept, and `ShellLayout.paneSize` for the size the person gives them.
+- `showShellDialog` and `ShellDialog`: a dialog in the middle of the window that is a sheet in a narrow one, keeps its state between the two,
+  and asks `dismissible` with the cause (`ShellDismissal`) before it is dismissed.
+- `ShellFrame(railNames: true)`, `SectionRail(named: true)`: each section's name under its icon in the narrow rail, `ShellLook.namedRailWidth`
+  (88) wide and wider as the person enlarges text; a name that is cut is told whole by a tooltip.
+- `ShellFrameControl.toggleRail` and `canFoldRail`, `ShellLayout.railLabelled`: the person folds the rail or unfolds it at any width that has
+  one, and it is remembered.
+- `SyncLayoutStore`: a `ShellLayout` made with one is as it was kept from the first frame. `browserLayoutStore(key)` in
+  `package:caney/web.dart` is one over the page's `localStorage`.
+- `ShellBreakpoints.short` and a height for `formFor`.
+- `WindowFullscreen.of(context)`: whether the window a widget is drawn in is full screen, told to listeners however it changes, and
+  `request` to enter or leave it: a window opened by the app, a main window made by `WindowsHost.run`, a browser page and its windows.
+  `tool/browser_test/fullscreen.mjs` runs it in Chrome, Edge and Firefox.
+- `ShortcutSpec(reserved: true)`: a shortcut that fires although `leaveTo` keeps the keys for the focused widget. `ShortcutTable.bind` gives
+  the bindings with `BoundShortcuts.specOf(KeyEvent)`, by which a widget that takes every key knows the shell's: decided at the key-down, the
+  same for the key's repeats and its key-up.
+- `package:caney/instance_link.dart` (also in `caney.dart`): `InstanceLink.connect` links two running instances of an app over a
+  `LinkChannel` (`pageChannel` between two pages of one origin, `streamChannel` over one stream of a cabuya link, `memoryChannels` for
+  tests), each told what the other says of itself; named streams of cabuya's multiplexer, `CallStream`, `StatePublisher` and
+  `StateStream` over them; and `handOver`, which lets go last (ready, go, have), with `fateOf` an id on a later link. A third page on a
+  page channel is refused. `tool/browser_test/instance_link.mjs` runs it in Chrome, Edge and Firefox.
+- `SignInBackend.offer()` and `startAgain()` may throw a `SignInDenied` or a `SignInHeld`: `SignInFlow` shows its reason with the retry
+  button, for a `SignInHeld` after its count, where it said the server cannot be reached.
+- `package:caney/playback.dart` (also in `caney.dart`): `PictureHost` keeps a player's `ElementPicture` (a browser's media element) or
+  `TexturePicture` (a `TextureFrame` that may change while it plays), and `PictureSurface` shows it, in the `fit`, in whichever window it
+  is drawn: a texture in every surface, an element in the newest surface in the tree with its tickers on, waiting in the page and playing
+  on while there is none. In a browser window of the app the element is shown by its captured stream in a muted copy where a move would
+  reload it, and moved there where it plays on; one that cannot be captured is moved, `move` says `restarts`, and `resume` gets a
+  `PictureRestart` with where it was and whether it played. `takesPointer`, a placeholder, and `dispose` giving the element back its
+  styles and its place. `tool/browser_test/playback.mjs` runs it in Chrome, Edge and Firefox.
+- `clipboardFiles(context, {alsoWithText})` in `package:caney/window_files.dart`: the files and the picture a paste would give now, for
+  a Paste button, read from the click by the paste's rules with the focus anywhere; empty for none and for a refusal, never thrown.
+- `AppNotifier(appIcon:)`: on Windows the path of the app's icon, written as the application id's `IconUri` at the first `show` unless
+  one is there whose file still is, and taken away by `forget` with the key.
+- `TestDesktopFiles` in `package:caney/testing.dart`: an app's widget test drags files over, drops them on and takes them away from
+  a point of a view, and puts paths, a picture or text on a clipboard the paste keys read, through the app's own `FileDropArea`s and
+  `FilePasteArea`s and caney's rules, with nothing of the system registered or read.
+  With `answersLate` its clipboard answers at `answer()`, as Linux's does, so a test has the paste key held and let go before that.
+- `PageAddress` and `addressRouteInformationProvider` in `package:caney/testing.dart`: an app's tests drive links, reloads, back and
+  forward over an address of their own.
+- `ShellFrame.phoneBarKey`: a test finds the phone bar by it, and which entry is selected in the entries' semantics.
+- `pageRouteInformationProvider()` in `package:caney/windows.dart`: a `Router`'s route information provider that keeps the page's address
+  where the app's windows are views and the engine keeps none: the first route from the address, one history entry per navigation and
+  none for a replacement, back and forward given to the app, the router's state kept in the entry beside another script's, the app's URL
+  strategy (hash, path under a prefix, or none) respected. Flutter's own provider elsewhere. `tool/browser_test/address.mjs` runs it in
+  Chrome, Edge and Firefox; `cdp.mjs` and `bidi.mjs` gained `history` and `reload`.
+- `package:caney/look.dart` (also in `caney.dart`): `LookTokens`, a `ThemeExtension` of the semantic colours (`bg`, `surface`, `raised`, `border`, `text`, `muted`, `accent`, `onAccent`, `success`, `warning`, `danger`), `radius`, `controlRadius`, `gap`, `padding` and `density`, with `fromScheme`, `of(context)`, `copyWith`, `lerp` and value equality. `package:caney/testing.dart`: `checkContrast` names each pair below 4.5:1.
+- `package:caney/shell.dart` (also in `caney.dart`): the pieces a shell is built from, over data and callbacks, in `LookTokens` colours, with every word through a replaceable `ShellWords`.
+  - `ShellFrame`: the frame of a window over `AppSection`s, a `ShellLayout` and `ShellBreakpoints`, with the slots `topBar` (over the sections where `topBarOver` says), `strips`, `railHead` and `railFoot`, `right` and `bottom` panels, `dock`, `statusBar`, `notices` and `over`. A labelled or icon rail, a drawer (rail and side pane) or a phone bar with More by width; each section's main kept alive in a `Navigator` of the frame's own, so a pushed route stays under the bars and the dock; the dock keeps its state through sections, widths and forms; safe areas counted once; back closes the drawer, a sheet or a full-screen panel first. The app may own the section (`section`, `onSection`). Every part of the frame is read out by a screen reader, and panels close and move with one on. `AppSection.keep: false` disposes a section when another is chosen, `listed: false` leaves one out of the rail and the phone bar, and `dividerStep` is how far an arrow key moves a divider. `ShellFrame.of` and `ShellFrame.areaOf`, a `ShellFrameController` for what is above the frame, `wrapWindow` for the app's own widgets around a panel's window, and `drawerIcons` for the icon rail beside the side pane in the drawer.
+  - `ShellPanel`, `PanelFocus` and `LayoutControls`: a panel beside the main view, as a sheet or full screen by width unless pinned, or in a window of its own opened in the click (beside when none opens, its room given back while out, back as it was when the window closes); at the end or, with `atStart`, between the rail and the section; a section may give its own (`AppSection.right`, `bottom`); a body stays built while closed unless `keep` is false, and goes out to a window and back with its state; `underMain` puts a bottom panel under the main view alone; `header` draws the app's own bar; `maxShare` holds it to a part of the frame; one part takes the work area, with its state and the focus kept, and gives back each size to the pixel. `LayoutControls` draws the `buttons` named, with their `shortcuts` in the tooltips; `ShellPanel.windowed: false` keeps a panel in the frame.
+  - `ShellLook` (rail and bar grounds, the selected entry as a fill or a `selectedDecoration` with its own `selectedIcon`, rail widths 56 and 226, bar height, and the rail's `railPadding`, `rowHeight` and `rowGap`, and the text styles of a `SideRow`) and `ShellWords` with a `ShellWordsScope`.
+  - `AppSection`, `SectionGroup` and `SectionRail`: icon or labelled, group headings, entries at the foot, `head` and `foot` slots, badges, arrow keys, Home and End; a list longer than the rail scrolls between the slots, by the least that shows the selected entry whole.
+  - `KeptAlive`: built when first shown, then laid out at the full size with its ticker off and no pointer, focus or reading while hidden, never an `Offstage`.
+  - `ResizeDivider` (drag, arrow keys, Shift for larger steps, Home and double click reset, a spoken label and value), `SplitPane` (either axis, nestable, minimum and maximum, no overflow when both minimums do not fit), `SidePane` and `SideRow`.
+  - `ShellBreakpoints` and `ShellForm`: phone bar, drawer, icon rail or labelled rail for a width; neighbouring numbers may be equal and that step is then never answered. `panelBeside` and `panelSheet` place panels apart from the rail's widths.
+  - `ShellLayout` over a `LayoutStore` (and `MemoryLayoutStore`): the section, each section's side width, collapse, item and scroll, each panel's open state, size and placement, as one JSON text written on a choice and at a drag's end, one write at a time. A text that is not a layout is ignored; sections may be unknown when it is read; a store that fails is told to `onError`. `reset` puts the arrangement back.
+  - `CommandPalette` and `showCommandPalette` over `CommandItem`s or an async source (a late answer to an old query is dropped), `ShortcutTable` and `ShortcutSpec` (overrides as chord text with bad ones named in `rejected`, keys shown in Apple's symbols on a Mac, `chord` is Cmd on macOS and Ctrl elsewhere, a shortcut of a key a field uses does not fire while one has the focus).
+  - `CommandItem` takes an `id`, a `symbol`, `keywords` (matched, never shown) and a `group` (a heading over its rows); past `limit` the count says how many match; `CommandPalette` and `showCommandPalette` take a `refresh` that asks the items or the source again, keeping the chosen row.
+  - A chord with Ctrl and Alt does not fire for a character typed with AltGr.
+  - `ShortcutTable.bindings(leaveTo:)`: no shortcut of the table fires while the focused widget keeps its keys.
+  - `ShellNotices` and `NoticeView`: one queue of short notices, one at a time, announced to screen readers, held while the pointer or the focus is on one, longer with an action. How long one stays goes by its kind (`durations`); an error stays until it is dismissed, `show(duration:)` gives one its own time, and the card shows how many wait. A notice is seen over a page, a dialog or a menu that covers the frame. `ShellNoticesScope` and `ShellNotices.of` give each window its queue; two views over one queue are an assertion.
+
+- `openLinkWhen` that answers false at once drops what the address comes to, so an address that then fails is no unhandled error. The splash leaves the words the page set meanwhile at a stage that has none of its own.
+- Linux notices in `package:caney/notify.dart` (`LinuxNotifier`, `LinuxBus`) over `org.freedesktop.Notifications` on the D-Bus session
+  bus using the `dbus` (`^0.8.1`) dependency: lazy connection on first `ask` or `show` (pre-use `leave` from `DBUS_SESSION_BUS_ADDRESS`
+  or `$XDG_RUNTIME_DIR/bus`), `ask` via `NameHasOwner` and `ListActivatableNames`, `Notify` with `replaces_id`, capability-aware body
+  escaping and `default` action, `desktop-entry` and `suppress-sound` hints, sequential `show`s, `NameOwnerChanged` server-restart
+  handling, `ActionInvoked` with `ActivationToken` and GTK 3 `dart:ffi` main-window presentation (`gtk_window_present_with_time` and
+  `gdk_wayland_display_set_startup_notification_id`), `NotificationClosed`, `withdraw`, `dispose`, and 5-second timeouts. Shared
+  main-view selection in `lib/src/main_view.dart` (`mainViewWindow`). Tested over a stand-in in `test/notify_linux_test.dart` and
+  against a stand-in D-Bus server in `tool/desktop_test/notify_linux_bus_test.dart`. In the test app's windows in a headless sway, on Wayland
+  and X11, with the runner's main window and one made in Dart, a click told while the main window was behind another program's gave the
+  id once and brought the main window forward with the focus; on Wayland only with the compositor's activation token. On GNOME 40 a click on
+  the shell's own banner does the same on X11, where the window is presented with the X server's time; on Wayland that GNOME sends no token.
+- `package:caney/notify.dart` (also in `caney.dart`): `AppNotifier` shows a notice outside the window and `NotifyWhenAway` only while no window of the app is looked at (`AppWindows.attended`), withdrawing what it showed when one is. `AppNotice` (an id that replaces, a title, a body, `silent`), `NotifyLeave` (`given`, `notAsked`, `refused`, `unavailable`), `ask` for the person's leave (in a click), `leave` that follows the browser's setting, `opened` with the id of the notice chosen after the page is brought to the front, `withdraw`, `lastProblem` and `dispose`. Nothing is asked or registered until first use. On the web it is the page's own `Notification` (a closed page shows nothing; a frame, a page that is not https or localhost and a browser with no `Notification` are `unavailable`; a constructor that throws is `show` false); on Windows a toast through the Windows Runtime over `dart:ffi`, under an application id registered under `HKEY_CURRENT_USER\Software\Classes\AppUserModelId` at the first show (no Start menu shortcut, no plug-in): `leave` from Windows' setting for the id, the same id replacing a toast, `withdraw` through the notification history, a click restoring the main window (the runner's, or one made in Dart), and `AppNotifier.forget` to take the id's key, Windows' record of it and its toasts away; a toast left when the app ends stays in the notification centre with nothing to open it, so an app disposes its notifier before it exits; macOS and Linux have entries of their own; every other platform answers `unavailable`.
+- Notices on macOS: `AppNotifier` over `UNUserNotificationCenter` in caney's macOS plug-in (channel `caney/notices`). `leave` from
+  `getNotificationSettings`, read again at each `ask` and `show` and as the app becomes active (`notAsked` until the first answer);
+  `ask` puts the question only while not determined; a notice is a request named `caney.notice:<id>`, replaced by the same id,
+  withdrawn pending and delivered; caney becomes the centre's delegate at its first show and passes what is not its own to the one that
+  was there; a click brings the main window forward and gives the id; `AppNotifier.forget` removes caney's requests. A process with no
+  bundle identifier, or an app built without the plug-in, is `unavailable`. `check_macos.sh` checks it over a stand-in centre,
+  `--centre` reads the real centre's settings, and `--ask` runs it with a person at the screen, who allows the notices and clicks them.
+- `AppWindows.attended`, a `ValueListenable<bool>`: whether any window of the app, the main one included, has the keyboard focus.
+- `package:caney/window_files.dart` (also in `caney.dart`): files and links from any window.
+  - `FileDropArea` and `FilePasteArea` take files dropped or pasted in the document of the window they are drawn in and look it up again when they
+    move between the page and a window. A drop goes to the innermost area on Flutter's hit-test path, so a hidden tab, a place under a dialog and
+    one scrolled out of sight take nothing; each file goes to one place. A paste goes to the innermost area with the focus; text with files is the
+    field's, and the files are given only with `alsoWithText`. `WindowFile` carries `name`, `mimeType`, `size` and `path` and is read when asked.
+  - `pickFiles`, `openLink`, `openLinkWhen` and `saveFile` go through the window of the click: a browser opens a chooser or a tab only for
+    that window. `pickFiles`, `openLink` and `openLinkWhen` ask `navigator.userActivation` first and refuse at once when the click is not
+    counted by the browser. `openLinkWhen` opens an empty tab in the click (its `opener` cut) and sends it to the address when it comes. `openLink` takes only
+    `http`, `https` and `mailto`; `saveFile` takes a file name with no folder, drive or control character.
+  - On a desktop they are `file_selector` (1.0.0 and later) and `url_launcher` (6.2.0 and later), new dependencies that every app gets on every
+    platform (web build: +2,151 bytes of `main.dart.js`, +13,166 bytes of licence list). `saveFile(folder:)` saves without asking and never over a
+    file that is there (`name (2).txt`). `desktop_drop` registers a drop target on the first window only (measured on Windows 11 with
+    Flutter's windowing), so it is not a dependency.
+  - On Windows, `FileDropArea` takes the files dropped from another program on any window of the app, through an `IDropTarget` of Dart over
+    `dart:ffi` (no plug-in) on each window that has an area: the innermost area at the point, once, copy where the source allows it and
+    none elsewhere, `over` as in a browser, the point at the window's own scale. A drag with no paths (an Outlook attachment, a file in an
+    archive) is not taken. A window with another drop target is left alone, and a Flutter that runs Dart on another thread than the
+    window's is refused, each said once. `FilePasteArea` takes Ctrl+V and Shift+Insert: files, else a picture (`PNG`, or a bitmap made into
+    a PNG in Dart), as the browser's rule says for text. A folder dropped or pasted is given with its path, a
+    null size and bytes that cannot be read. Drops keep working through a hot restart: the hook goes with the isolate, and the next one
+    takes over the target the earlier one left (named by the window property `CaneyDropTarget`).
+- On macOS, `FileDropArea` takes files dropped on any window of the app and `FilePasteArea` takes Cmd+V, through caney's macOS plug-in:
+  a drop view over each Flutter view that has an area asks Dart synchronously on the main thread, so the operation is exact; the same
+  rules as on Windows (the innermost area, once, copy where the source allows it, `over` told). Files are file URLs with their paths, their
+  security scope opened; files only promised (Mail, Photos, a browser's picture) are refused, a view another plug-in registered for drags
+  is left alone, and Dart off the main thread attaches nothing, each said once. A paste gives file URLs, else a PNG, else a TIFF made into
+  a PNG when read; the files' own names beside them (as Finder copies them) are not text. A hot restart leaves no call to the ended isolate.
+  Built with Swift Package Manager and CocoaPods; run in the test app on a Mac with no Metal device, so its pixels were not seen.
+- The macOS plug-in class is `CaneyPlugin` (it registers the passkeys too).
+- On Linux, `FileDropArea` takes files dropped on any window of the app and `FilePasteArea` takes Ctrl+V and Shift+Insert, through GTK 3
+  over `dart:ffi` with no plug-in: each view that has an area is a drag destination of `text/uri-list` (`file` addresses of this machine;
+  another host, no file, an escaped `/` or zero refused; a name that is not UTF-8 given with U+FFFD), with the same rules as on Windows
+  (the innermost area, once, copy where the source allows it, `over` told, the view's logical point at any scale). A source that offers
+  only the desktop portal's transfer is not taken, a view another plug-in made a drag destination is left alone, and Dart off GTK's thread
+  registers nothing, each said once. A paste holds the key while GTK reads the clipboard: files (`x-special/gnome-copied-files`, else
+  `text/uri-list`), else a PNG, else a picture GDK reads made into a PNG; text that only names the files is theirs, as on macOS. A hot
+  restart leaves GTK no call to the ended isolate.
+- `tool/desktop_test/check_gnome.sh` runs the test app on GNOME Shell over Xvnc: files from GNOME's file manager and a click on its banner.
+- `tool/desktop_test/check_linux.sh` runs the test app's drops, pastes and notices in a headless sway with Xwayland, on a private D-Bus
+  session bus, with a virtual pointer and keyboard and a GTK drag source (`tool/desktop_test/linux_native`), on Wayland and on X11.
+- `tool/desktop_test/macos_native` checks the macOS drop view and pasteboard reader in a plain AppKit window;
+  `tool/desktop_test/app` has a macOS runner, and `tool/desktop_test/check_macos.sh` runs both checks on a Mac that can draw a Flutter view.
+- `WindowsHost` answers every drag of files over the page and over each browser window of the app, with or without a `FileDropArea`, so a file
+  dropped where nothing takes it does not open in the browser and take the app away; a drag of text is left to the browser.
+- `tool/browser_test/window_files.mjs` runs the cases in Chrome, Edge and Firefox (66, 66 and 62 with 4 not measurable), each in the page and in
+  a window of its own, and says which inputs are the browser's own (the drag over the DevTools protocol, the clicks) and which the test makes
+  (the drag over WebDriver BiDi, every paste). `bidi.mjs` and `cdp.mjs` gained `drag` and the chooser's answer.
+- `tool/desktop_test/app`, a small Windows app of two windows that draws the calls; `flutter build windows` builds it.
+  `tool/desktop_test/check.ps1` runs its checks of drops and pastes in both windows and calls their drop targets from another process;
+  its pastes read a stand-in clipboard unless `-Clipboard` is given. `tool/desktop_test/restart.ps1` hot restarts it under `flutter run`
+  and drops and pastes afterwards.
+
+- `tool/browser_test/window_calls.mjs` measures, in Chrome, Edge and Firefox, what a browser does with a `window.open`, a `target="_blank"`
+  link, a download and a file chooser made from a click in a page's view and in a pop-up's view, on the page's own window and document and
+  on the view's own: all four work from a view of the page itself; from a pop-up's view the three that need a click work only on the
+  pop-up's own window and document, and a download begins either way.
+- A page that cannot start says so. `caneyStart(options)` returns a promise that rejects with what failed in the chain it waits on (the
+  options, the loader, `initializeEngine`, `runApp`, `addView`) and dispatches `caney-load` with `detail` `failed`; it logs nothing, and
+  other scripts' failures are not its concern. The splash shows `data-text-failed` and a button with the words of `data-text-reload` that
+  loads the page again, with the bar gone; when nothing has arrived for `data-slow-seconds` (20, 0 for never) it shows
+  `data-text-slow` and the same button, and both go when the start goes on. A missing `main.dart.js` leaves the loader unsettled, so it
+  is only slow. `tool/browser_test/start_failure.mjs` runs the cases in Chrome, Edge and Firefox.
+- `SignInFlow`, `SignInBackend`, `SignInOffer`, `SignInSetup` and `SignInAnswer` (`SignInDone`, `SignInMore`, `SignInDenied`,
+  `SignInHeld`): the app's half of a sign-in over a backend the product writes. The flow loads the offer; shows loading, "cannot reach
+  the server" with a retry, "nothing set up" and "this app cannot use it" panels in the screen's look, each a live region; drops method
+  ids it does not know and a passkey or certificate that cannot be used (unless nothing else remains); opens at a later step and moves
+  to one; turns refusals into words (`SignInStrings.refusal`, or `reasonText` given the method just tried); counts a waiting sign-in's
+  time from when its offer arrived and goes back to the start, saying so, when it is up; offers "set one up" or "ask an administrator";
+  wraps every panel in `frame`; begins again for a new `backend`; and ignores answers that come after the widget is gone, after a new
+  backend, after "start again" or after the time is up. It keeps no secret.
+- `SignInMethodKind.proxy` (id `proxy`), `SignInCallbacks.proxy` and the screen's panel for it, shown as `certificate` is.
+- `PasskeyRequest.fromJson` and `PasskeyAssertion.toJson`: WebAuthn's `PublicKeyCredentialRequestOptionsJSON` and
+  `AuthenticationResponseJSON`. A request member the class does not carry (a non-empty `extensions`) is a `FormatException`.
+- `SignInStrings`: the words of the new panels and notices, `refusal` (English words for each refusal and method), the proxy and method
+  words, and `copyWith`.
+- `WebWindowFallback.app`: returned when the app's `viewsReason` option refuses views on the page (such as `"app"`).
+- `viewDocument(BuildContext)` in `package:caney/web.dart`: returns the `ownerDocument` of the view's host element on the web, or null
+  off the web.
+- `bin/web.dart` (`dart run caney:web [--to web] [--check]`): copies or checks `caney_bootstrap.js`, `caney_splash.css` and
+  `caney_splash.js` with LF line endings without touching `flutter_bootstrap.js` or `index.html`.
+- Multi-view browser windows in Safari (WebKit, on a Mac):
+  - `Shims` in `lib/src/windows/web_views.dart` holds back the opener window's own `focus` and `blur` and tells the engine when no
+    window of the app has the focus, or has it again (`lifecycle`), so that a window's field keeps the keyboard after the person
+    went to the other window and came back: the framework put the focus away on the opener's `blur` and never gave it back.
+    `window.caneyShimsOff` names it `lifecycle`.
+  - `tool/web/caney_bootstrap.js` includes `"WebKit"` in `measuredEngines`, detected by `window.safari`, `GestureEvent`, no
+    `TouchEvent` and no touch points.
+  - `tool/browser_test/webdriver.mjs` (`CANEY_DRIVER=webdriver`) drives `popup_view.mjs`, `views_reason.mjs` and `first_paint.mjs` through
+    `safaridriver` against Safari 18.6 on macOS 15.7: `popup_view.mjs` 25 of 25 measurable cases pass, 16 cases are not measurable
+    there (input method composition, another device pixel ratio, a pop-up with no click), `views_reason.mjs` 8 of 8.
+  - `popup_view.mjs` has a case for typing in a window with no click after the person was in the other window, and one for the opener coming to the front with no press in it (41 cases);
+    its readings of the app go through the window in use, so a driver does not bring the opener's window to the front between the keys.
+- Multi-view browser windows in Firefox (Gecko):
+  - `Shims` in `lib/src/windows/web_views.dart` retries `NotAllowedError` `navigator.clipboard.readText` and `writeText` calls from the
+    focused activated pop-up (`_clipboardFromPopups`), because Firefox requires transient user activation in the calling document.
+  - `tool/web/flutter_bootstrap.js` includes `"Gecko"` in `measuredEngines`, detected via `window.mozInnerScreenX` and
+    `CSS.supports("-moz-orient", "vertical")`.
+  - `tool/browser_test/bidi.mjs` drives `popup_view.mjs` (34 of 34 measurable cases pass, 3 IME composition cases unmeasurable over BiDi),
+    `views_reason.mjs` (6 of 6) and `first_paint.mjs` (6 of 6) against Firefox 162.0.2 over WebDriver BiDi (`CANEY_DRIVER=bidi`);
+    `window.caneyShimsOff` disables individual shims for measurement.
+- A browser window draws at the pixel ratio of its own screen. The engine keeps one ratio for the page, so the page now takes that of
+  the window in use (the opener or the pop-up last focused, pressed or opened) and follows a change of it while the window is open
+  (`WindowRatio`, installed by `WindowsHost.run`). The other window is drawn at that ratio until it is used. Measured with an emulated
+  scale in Chrome and Edge. A page's own `matchMedia('(resolution: <n>dppx)')` query hears the change too, as a real one does (`change`
+  on each flip of `matches`, `onchange`, `addListener`); the engine's and a page's queries are held only while they have a listener.
+- The browser tests also run on a Wasm build (`flutter build web --release --wasm`) in Chrome; their servers send `.mjs` as JavaScript.
+- `AppWindows.webFallback`, a `WebWindowFallback?` (`engine`, `frame`, `start`, `windowing`): why a browser page's windows are
+  not views, null where they are. `InlineWindows(webFallback:)` and `AppWindowList.webFallback` carry it for windows an app makes.
+- `tool/web/flutter_bootstrap.js` leaves `window.caneyViewsReason` and starts views by a list of engines measured to work
+  (`["Chromium"]` by `navigator.userAgentData.brands`), which a page may replace with `window.caneyViewEngines`;
+  `tool/browser_test/views_reason.mjs` checks each reason in a browser.
+- A web bootstrap that paints at once: `tool/web/caney_splash.css`, `caney_splash.js` and the example `tool/web/index.html` give a loading
+  splash (the app's mark in a slot, light and dark colours as custom properties, reduced motion, a live region, no inline script or
+  style) that steps through the loader's stages and goes at `flutter-first-frame`.
+- `tool/web/flutter_bootstrap.js` takes CanvasKit from the build's `canvaskit/` and the fallback fonts from `assets/fonts/fallback/`, under
+  the page's `<base href>`; Google's CDNs are opt-in with `caneyStart({ engineFiles: "cdn" })`; another value of `engineFiles` is an error naming it.
+- `tool/web/fallback_fonts.dart` puts the fallback fonts the engine asks for into a build from a folder the app names; it downloads nothing.
+- `servedBase()` in `package:caney/web.dart`: the document's base address as a folder, null off the web.
+- `tool/web/content_security_policy.txt`, the policy a page built with caney needs, and `tool/browser_test/first_paint.mjs`, which paints the
+  test app under a path prefix with it and every outside request blocked.
+- `SignInNotice` and `SignInNoticeAction`: a notice above the sign-in button can offer an action (a text button the app handles), on `SignInScreen.notice` and on `SignInRefused.action`; `SignInScreen.notice` is now a `SignInNotice?`.
+- `SignInScreen`, one sign-in screen for the web and the desktop, over data and callbacks: the methods offered in order (password,
+  one-time code, recovery code, passkey, certificate) as centred tabs or, on a narrow screen or past four, a picker; one callback per
+  method answering `SignedIn`, `SignInRefused`, `SignInWait` or `SignInNextStep`; the account named and the methods replaced on a next
+  step; autofill hints in one `AutofillGroup` and `TextInput.finishAutofillContext` on success; brand, strings, light and dark.
+- `SignInBackground`, a background design as data (picture from an asset or an address, fit, alignment, tint, scrim, gradient, panel
+  opacity) drawn under a panel whose opacity `panelOpacityFor` raises until text keeps 4.5:1 contrast over any picture; the picture
+  fades in unless the person asked for reduced motion.
+- `SignInBackground.svgAsset` and `SignInBackground.svgString`: a vector background that scales to any window, drawn in sentinel colours
+  (`#a00001`, ...) that `colours` replaces with the theme's `ColorScheme` colours, so one drawing serves light and dark. It is
+  recoloured once per theme change, takes the same panel, scrim, tint, gradient and reduced-motion rules as a picture, and falls
+  back to the gradient when it cannot be read. `recolourSvg` is the replacement on its own.
+- `PasskeyAuthenticator`: passkeys through `navigator.credentials.get` on the web (`package:web`), through webauthn.dll on Windows (`dart:ffi`, on its own isolate) and through AuthenticationServices on macOS (a plugin under `macos/`); not available on Linux. `PasskeyRequest.origin` names the origin Windows signs in `clientDataJSON`, and a desktop request must name `rpId`.
+- Sign-in slots: `SignInBrand.wordmark` (a widget drawn in place of the visible name, which stays its accessible label) and
+  `SignInStrings.heading` (the panel's heading, a semantics header); `SignInScreen.accountHints` for the account field's autofill
+  hints; a show-password button on the password field (`showPassword`, `hidePassword`); `SignInScreen.notice`, a message shown above
+  the button at the start; `SignInCallbacks.startAgain`, a "start again" action on a next step (`SignInStrings.startAgain`); and
+  `SignInBackground.label`, a picture credit at the lower start corner on a 4.5:1 panel, left out when the window leaves no room
+  (`signInLabelMaxWidth`, `signInLabelMaxHeight`).
+- The submit button is off while a field the current method needs is empty and follows typing and autofill. A refusal, a wait, a failure
+  and "Signed in." are one notice above the button, in a live region.
+- Depends on `material_ui` and `flutter_svg`.
+- `AppWindows.open(WindowRequest)` returns an `AppWindowHandle`, or null when the content must be shown inline (`lastRefusal`:
+  `inline`, `unavailable` or `blocked`). `WindowPlacement` is `auto`, `window`, `tab` or `inline`.
+- `WindowsHost.wrap` draws the app's windows beside an app on the stock runner; `WindowsHost.run` starts an app, with a main window
+  the app makes (`MainWindow`) or the engine's one view, and in a browser started in multi-view mode draws the page's own view with
+  `runWidget`.
+- Native windows on Windows, Linux and macOS over Flutter's multi-window API. A window is unregistered before it is destroyed and
+  its controller is disposed in the frame after its widget left the tree.
+- Browser windows that are views of the running app: `WebWindowingOwner`, installed as `WidgetsBinding.windowingOwner`, opens a
+  `window.open` pop-up (or a tab) inside the click and adds a view to it with `app.addView`; `removeView` runs when the pop-up
+  closes, and the opener's `pagehide` closes every pop-up. A blocked pop-up opens nothing.
+- Page-side shims that give a pop-up's view what the engine reads from the opener's window and document: keys re-dispatched on the
+  opener, `selectionchange` forwarded, widened `instanceof` for the checked constructors, the opener's `activeElement` following
+  the window focused last, and frames and visibility from a visible pop-up while the opener is hidden.
+- `tool/web/flutter_bootstrap.js` starts the engine in multi-view mode; `tool/browser_test` drives a real browser through typing,
+  composition, Enter, arrows, Tab, a shortcut, a paste, focus switching, frames with the opener minimised, three ways a window
+  ends, and a blocked pop-up; it passes in Chromium 156 on Linux and in Chrome 159 and Edge 159 on Windows.
+- `docs/upstream` holds the engine change and its pull request text.
+
+### Changed
+
+- A window lower than 480 has the narrow rail where its width would give the labelled one (`ShellBreakpoints(short: 0)`: as before).
+- The rail brings the selected section into view when its own height changes too, as when a phone is turned.
+- `tool/web/caney_bootstrap.js` holds the shared web start (`caneyStart(options)`), leaving `tool/web/flutter_bootstrap.js` as the
+  app's template. An app that copied the old `flutter_bootstrap.js` now:
+  run `dart run caney:web` (`--check` to verify) to copy `caney_bootstrap.js`, `caney_splash.css` and `caney_splash.js` into `web/`,
+  load `caney_bootstrap.js` before `flutter_bootstrap.js` in `index.html` and drop `window.caneyViewEngines`,
+  and replace `flutter_bootstrap.js` with `{{flutter_js}}`, `{{flutter_build_config}}` and `caneyStart({ viewsReason, config, engines })`.
+- The bootstrap no longer starts views in any browser that has `navigator.userAgentData`: it starts them in an engine on its list.
+
+### Removed
+
+- `window.caneyViewEngines`: pass `engines` to `caneyStart` instead.
+- The second-copy window fallback: `WebWindowMode`, the `webMode` argument on `WindowsHost.run` and `WindowsHost.wrap`,
+  `WindowRequest.location`, `AppWindowHandle.link`, `AppWindows.drawsWidgets`, `WebWindowFallback.asked`, `WindowLaunch`,
+  `WindowLink`, `StringWindowLink`, `MemoryWindowLink`, `newWindowLinkId`, `WindowBackend`, `BackendWindows`, `BackendWindow`,
+  `CopyWindows`, `BroadcastWindowLink`, `WindowCopy`, `fallback.dart`, `web_copies.dart`, and the `?caney_windows=copies` and
+  `caney_window` address parameters (addresses carrying them are treated as ordinary addresses). Pass nothing in place of `webMode`;
+  when a browser cannot open views, `AppWindows.open` returns null (`lastRefusal`: `unavailable`) and the app shows the content
+  inline.
+
+### Fixed
+
+- Back reaches a `PopScope` in the section a `ShellFrame` shows; it was asked only of routes pushed in the frame.
+- A dialog or a menu asked for by a panel out in a window opens there: the window had no navigator, and `showDialog` threw.
+- More, in the phone's bar, has the sum of the badges of the sections it opens. A section there said nothing of what waited in it.
+- A panel whose window the browser refused stays where it was, and a notice says why, with a button that asks again. It was pinned beside
+  the main view, silently and for good, at any width. New words: `ShellWords.windowRefused(why)` and `tryAgain`.
+- A notice shown while a panel is a sheet or fills the screen, or while the drawer is open, is above it and can be pressed. It lay under.
+- The bar between two panes has a mark at its middle, so it is seen to move on a touch screen too, and in a `SplitPane` a finger may take
+  hold of it over 24 logical pixels where it had 9. The layout has not moved; a golden with a divider in it changes.
+- On a desktop, a `FilePasteArea` heard no paste key when a field inside it handled the key itself (its own `onKeyEvent`): the areas now
+  hear the paste keys before the focus tree, and the field gets the key only when the paste is its own.
+- On macOS, an app that quit with a `FileDropArea` in a second window ended with a crash: AppKit closes the windows left after the engine has ended Dart, and the drop view told the area's window closing to Dart then. Nothing is told to Dart once the app terminates.
+- On macOS, a paste of files with their names as text beside them, a name written precomposed (`Ñandú` with `Ñ` as one letter), went to the field as text: the paths macOS gives are decomposed and the names were compared as bytes. The text is now compared in the paths' form.
+- On macOS, `WindowsHost.wrap` (the stock runner) offers no windows (`open` gives null, `lastRefusal` `unavailable`): the engine takes a second view only when the runner made none, so opening one threw inside the engine and the app hung. Windows there need the engine-only runner and `WindowsHost.run` with a `MainWindow`.
+- A screen reader was told nothing of the keyboard's focus on a rail entry, a phone bar entry or a sign-in method tab: each hid its focus
+  from the semantics tree, so in a browser with semantics on the page's focus stayed on the control before them. Each is one node that is
+  focusable and focused as the keyboard's focus is, with its label read once. `tool/browser_test/shell_frame.mjs` checks the rail with
+  semantics on in Chrome, Edge and Firefox.
+- A paste key in a browser window that is a view of the app inserted the text twice when the app reads the clipboard for that key
+  itself: the page cancelled the pop-up's key only when the copy re-dispatched on the opener was already cancelled, and the engine
+  cancels it a microtask later, so the browser's native paste ran as well. The copy's cancellation is now forwarded to the pop-up's
+  key whenever it comes, as the engine does for a key in the opener's own view: a key the framework handled is the framework's, and
+  a key it did not handle (a text field's native paste) keeps the browser's behaviour. `tool/browser_test` has a field that pastes
+  for itself, in a window and in the opener, and finds the page with a relative `CANEY_PAGE`.

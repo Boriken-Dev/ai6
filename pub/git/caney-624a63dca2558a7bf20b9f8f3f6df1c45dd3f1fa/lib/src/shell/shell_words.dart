@@ -1,0 +1,128 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../windows.dart' show AppWindows, WindowRefusal;
+import 'layout.dart' show PanelPlacement;
+import 'notices.dart' show NoticeKind;
+
+/// Every word the shell shows or says to a screen reader, in English.
+///
+/// An app replaces them by extending the class and overriding what it translates or rewords, and
+/// putting the result in a [ShellWordsScope] above the shell.
+class ShellWords {
+  const ShellWords();
+
+  /// The words in scope at [context], else the English ones.
+  static ShellWords of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellWordsScope>()?.words ??
+      const ShellWords();
+
+  /// The rail's name for a screen reader.
+  String get sections => 'Sections';
+
+  /// What a badge on an entry says: [count] things need a look.
+  String badge(int count) => '$count new';
+
+  /// A divider's name for a screen reader when the app gave none.
+  String get resize => 'Resize';
+
+  /// How a divider is used, said after its name.
+  String get resizeHint => 'Drag, or use the arrow keys; Home resets';
+
+  /// A divider's value: the size of the pane it moves, [count] logical pixels.
+  String pixels(int count) => '$count pixels';
+
+  /// The command palette's name for a screen reader.
+  String get paletteLabel => 'Command palette';
+
+  /// What the palette's field says while it is empty.
+  String get paletteHint => 'Type to find a command';
+
+  /// The palette when nothing matches what was typed.
+  String get paletteNothing => 'Nothing matches';
+
+  /// The palette while it waits for an answer.
+  String get paletteSearching => 'Searching…';
+
+  /// The palette when the search failed.
+  String get paletteFailed => 'The search failed';
+
+  /// A notice's close button, for a tooltip and a screen reader.
+  String get dismissNotice => 'Dismiss';
+
+  /// Under a notice: [count] more wait behind it.
+  String noticesWaiting(int count) => '$count more';
+
+  /// What a screen reader hears before a notice of [kind]; nothing for a plain one.
+  String noticeKind(NoticeKind kind) => switch (kind) {
+    NoticeKind.info => '',
+    NoticeKind.success => 'Success',
+    NoticeKind.warning => 'Warning',
+    NoticeKind.error => 'Error',
+  };
+
+  /// The palette's count of what matches, [count] commands.
+  String paletteResults(int count) =>
+      count == 1 ? '1 result' : '$count results';
+
+  /// The palette's count when only the first [shown] of the [count] that match are listed.
+  String paletteFirst(int shown, int count) => 'First $shown of $count results';
+
+  /// A button's tooltip [what] with the [keys] that do the same.
+  String withKeys(String what, String keys) => '$what ($keys)';
+
+  /// The phone bar's entry that opens the sections it has no room for.
+  String get more => 'More';
+
+  /// What a screen reader calls the divider beside a side pane, and the one beside the panel called
+  /// [title].
+  String get resizeSide => 'Resize the side pane';
+  String resizePanel(String title) => 'Resize $title';
+
+  /// The panel's button that sends it out to a window of its own.
+  String get panelWindow => 'Open in a window';
+
+  /// The window's button that brings the panel back into the main window.
+  String get panelBack => 'Back to the main window';
+
+  /// A window did not open: [why], as [AppWindows.lastRefusal] says it.
+  String windowRefused(WindowRefusal? why) => why == WindowRefusal.blocked
+      ? 'The browser blocked the window. Allow pop-ups for this page, then try again.'
+      : 'A window cannot be opened here.';
+
+  /// The button of that notice, where asking again may help.
+  String get tryAgain => 'Try again';
+
+  /// What a screen reader calls the dark ground around a dialog and the handle of its sheet.
+  String get closeDialog => 'Close';
+
+  /// The panel's menu of placements.
+  String get panelPlace => 'Place the panel';
+
+  /// A placement in that menu; null is the one the window's width decides.
+  String panelPlacement(PanelPlacement? placement) => switch (placement) {
+    null => 'As the width decides',
+    PanelPlacement.side => 'Beside',
+    PanelPlacement.sheet => 'Over the page',
+    PanelPlacement.fullScreen => 'Full screen',
+    PanelPlacement.window => 'In a window',
+    PanelPlacement.hidden => 'Hidden',
+  };
+
+  /// The panel's button that gives it the whole work area, and the one that gives the area back.
+  String get panelFocus => 'Fill the work area';
+  String get panelRestore => 'Restore the layout';
+
+  /// The panel's close button.
+  String get panelClose => 'Close the panel';
+}
+
+/// Gives the widgets below it [words].
+class ShellWordsScope extends InheritedWidget {
+  const ShellWordsScope({super.key, required this.words, required super.child});
+
+  final ShellWords words;
+
+  @override
+  bool updateShouldNotify(ShellWordsScope oldWidget) =>
+      words != oldWidget.words;
+}
