@@ -57,10 +57,15 @@ final _repositoryIssue = RegExp(r'(?<![\w/#-])([\w.-]+(?:/[\w.-]+)+)#(\d+)\b');
 final _fullRef = RegExp(r'\brefs/heads/([\w./-]*\w)');
 final _namedBranch = RegExp(r'\bbranch\s+([\w./-]*\w)');
 
+/// What tells a branch's name from the word after "branch" in a sentence: a `/` or `_`, or
+/// digits beside letters.
+final _branchName = RegExp(r'[/_]|[A-Za-z].*\d|\d.*[A-Za-z]');
+
 /// What [text] names that one of [pages] holds: Jira keys of a project they list, issues by
-/// `#12` or `owner/name#12`, commit SHAs and branch names (`refs/heads/x`, `branch x`). A bare
-/// number or SHA goes to the first repository. Nothing is asked of the tracker, so a reference may
-/// lead to a page that does not exist; it never leads anywhere but [pages].
+/// `#12` or `owner/name#12`, commit SHAs and branch names (`refs/heads/x`, or `branch x` where
+/// x holds a `/`, a `_` or letters with digits). A bare number or SHA goes to the first
+/// repository. Nothing is asked of the tracker, so a reference may lead to a page that does not
+/// exist; it never leads anywhere but [pages].
 List<DocReference> referencesIn(String text, List<SourcePageSummary> pages) {
   final found = <String, Uri>{};
   void add(String words, String address) =>
@@ -92,7 +97,8 @@ List<DocReference> referencesIn(String text, List<SourcePageSummary> pages) {
       add(match[0]!, first._page('tree/${match[1]}'));
     }
     for (final match in _namedBranch.allMatches(text)) {
-      add(match[1]!, first._page('tree/${match[1]}'));
+      final name = match[1]!;
+      if (_branchName.hasMatch(name)) add(name, first._page('tree/$name'));
     }
   }
   return [

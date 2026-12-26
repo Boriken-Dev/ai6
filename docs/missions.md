@@ -819,7 +819,7 @@ each threshold as a table, what the grant is bounded by and what refusing does.
 
 The Green Ink page renders a reason as Markdown and links what it names to the Operation's
 [Sources](operations.md#sources): a Jira key of a configured project, `#12` or `owner/name#12`, a commit
-SHA, `refs/heads/x` and `branch x`. `GET .../green-ink/sources` says where those are read (each GitHub or
+SHA, `refs/heads/x`, and `branch x` where the name holds a `/`, a `_` or letters with digits. `GET .../green-ink/sources` says where those are read (each GitHub or
 GitLab instance's page, each Jira site and project, nothing not served over `https`). The app only forms
 the address; it asks the tracker nothing, so such a link may lead to a page that does not exist. These
 open at once, and so does a link the Agent gave to one of those hosts; any other shows its full address
