@@ -1497,8 +1497,9 @@ pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&
 
 `held_paths` is where `sent` holds `REDACTED`. `changed_destinations` is the settings `sent` changes
 that a kept credential depends on: everything but a number and a duration (`[seconds, nanoseconds]`), a list as one value, a
-setting added or removed whatever its type. Paths are dotted and hold no value; the keys in `own` are not looked
-at. A write that has both must not keep the stored credential.
+setting added or removed whatever its type. A number or a duration counts too when the last word of its key, or of a
+table's above it, is `port` or `ports`. Paths are dotted and hold no value; the keys in `own` are not looked at. A
+write that has both must not keep the stored credential.
 
 ## Configuration providers (`ai6::directorates::m::config`)
 

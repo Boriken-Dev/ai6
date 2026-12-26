@@ -77,10 +77,12 @@ is refused where it sends `<redacted>`: write its credentials again.
 A stored credential is kept only while the rest of the same provider's settings stays where it was. A write
 that sends `<redacted>` there may change numbers and durations. When it also changes, adds or removes a
 text, a switch, a list or a table, or names another provider or account kind, the whole write is refused and
-nothing is stored. The answer names the credential's field
-and the changed ones; type the credential again, or put the field back. The same applies to a pool account
-whose credential the gateway moved to a secret and shows as that secret's reference. A list is one setting,
-so a change inside it counts.
+nothing is stored. A port is part of an address, so it
+counts too: a number whose name, or the name of a table it sits in, ends in the word `port` or `ports`
+(`port`, `ldap_port`, `smtpPort`, `ports`). The answer names the credential's field and the changed ones; type
+the credential again, or put the field back. The same applies to a pool account whose credential the gateway
+moved to a secret and shows as that secret's reference. A list is one setting, so a change inside it
+counts.
 
 ## Several sign-in providers
 

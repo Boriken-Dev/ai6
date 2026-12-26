@@ -54,6 +54,7 @@ async fn rig() -> Rig {
             "api_key": {"type": "string", "x-sensitive": true},
             "base_url": {"type": "string"},
             "timeout": {"type": "integer"},
+            "port": {"type": "integer"},
             "allow_http": {"type": "boolean"}
         }}}]});
     let secret = |id: &str| {
@@ -61,6 +62,7 @@ async fn rig() -> Rig {
         "schema": {"type": "object", "properties": {
             "unlock": {"type": "string", "x-sensitive": true},
             "server": {"type": "string"},
+            "port": {"type": "integer"},
             "tries": {"type": "integer"}
         }}})
     };
@@ -298,6 +300,37 @@ async fn a_moved_credential_named_by_its_reference_does_not_follow_a_changed_add
     sent["account"]["a"]["settings"]["base_url"] = json!(NEW);
     let (status, answer) = rig.put("pool/gw", &sent).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+#[tokio::test]
+async fn a_stored_credential_does_not_follow_a_changed_port() {
+    let rig = rig().await;
+    let mut stored = vault();
+    stored["port"] = json!(636);
+    rig.seed(AT_VAULT.0, AT_VAULT.1, &stored);
+    let mut sent = stored.clone();
+    sent["unlock"] = json!("<redacted>");
+    sent["port"] = json!(8636);
+    rig.refused(
+        AT_VAULT,
+        "secret_provider/v",
+        &sent,
+        &["unlock", "changes port"],
+    )
+    .await;
+    // The same for a moved credential named by its reference.
+    let mut stored = pool(json!({"secret": SEALED}));
+    stored["account"]["a"]["settings"]["port"] = json!(443);
+    rig.seed(AT_POOL.0, AT_POOL.1, &stored);
+    let mut sent = stored.clone();
+    sent["account"]["a"]["settings"]["port"] = json!(8443);
+    rig.refused(
+        AT_POOL,
+        "pool/gw",
+        &sent,
+        &["account.a.settings.api_key", "account.a.settings.port"],
+    )
+    .await;
 }
 
 #[tokio::test]

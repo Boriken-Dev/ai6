@@ -1730,8 +1730,8 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   this) is read as before and reported, and the next write of the pool through the gateway moves it. A moved credential is
   shown as its reference, a value still in a record as `<redacted>`, a write that sends `<redacted>` back keeps the
   stored value, and the placeholder is never stored in a credential's place. A stored value or a moved credential's
-  reference is kept only while nothing else in the account's settings but numbers and durations changes, and its
-  provider and kind stay ([reading a credential back](access.md)). A secret the gateway made is marked
+  reference is kept only while nothing else in the account's settings but numbers and durations changes (a port
+  counts as part of an address), and its provider and kind stay ([reading a credential back](access.md)). A secret the gateway made is marked
   (`moved_from = "pool:<pool>/<account>/<setting>"`): when a write no longer names it, or its pool is removed, it is
   retired and kept, never deleted at once, and a sweep every gateway runs asks its value removed only once the
   request that put it and the one that put its replacement are done, and deletes the record when the removal is

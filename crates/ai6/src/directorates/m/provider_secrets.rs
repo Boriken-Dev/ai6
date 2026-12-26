@@ -286,14 +286,22 @@ pub fn held_paths(sent: &Map, own: &[&str]) -> Vec<String> {
 /// The settings `sent` changes from `stored` that may say where a credential goes, as dotted paths below them: a
 /// stored credential is not kept in a write that changes one. A [`REDACTED`] in the place of a stored text is no
 /// change. A table is judged field by field (a secret reference as one value) and a list as one value; a setting
-/// that is added or removed is a change whatever it holds. The keys in `own` are not looked at.
+/// that is added or removed is a change whatever it holds. A number or a duration is none, unless the last word of
+/// its key, or of a table's above it, is `port` or `ports`. The keys in `own` are not looked at.
 pub fn changed_destinations(sent: &Map, stored: &Map, own: &[&str]) -> Vec<String> {
     let mut found = Vec::new();
-    changes(sent, stored, own, "", &mut found);
+    changes(sent, stored, own, ("", false), &mut found);
     found
 }
 
-fn changes(sent: &Map, stored: &Map, own: &[&str], below: &str, found: &mut Vec<String>) {
+/// [`changed_destinations`] of the table at the path `below`, all of it ports when `ports` says so.
+fn changes(
+    sent: &Map,
+    stored: &Map,
+    own: &[&str],
+    (below, ports): (&str, bool),
+    found: &mut Vec<String>,
+) {
     let keys: BTreeSet<&str> = sent
         .iter()
         .chain(stored.iter())
@@ -306,12 +314,37 @@ fn changes(sent: &Map, stored: &Map, own: &[&str], below: &str, found: &mut Vec<
             found.push(path);
             continue;
         };
+        let ports = ports || names_port(key);
         if let (Some(new), Some(old)) = (plain_table(new), plain_table(old)) {
-            changes(new, old, &[], &format!("{path}."), found);
-        } else if !same_as_shown(new, old) && (can_redirect(old) || can_redirect(new)) {
+            changes(new, old, &[], (&format!("{path}."), ports), found);
+        } else if !same_as_shown(new, old) && (ports || can_redirect(old) || can_redirect(new)) {
             found.push(path);
         }
     }
+}
+
+/// Whether the last word of the setting's name `key` is `port` or `ports` (`ldap_port`, `smtpPort`, `LDAPPort`; not
+/// `report`, `REPORT` or `port_timeout`): a number under it is part of an address. Digits after the word don't count.
+fn names_port(key: &str) -> bool {
+    let key = key.trim_end_matches(|letter: char| !letter.is_alphabetic());
+    ["port", "ports"].iter().any(|word| {
+        let Some((before, last)) = key
+            .len()
+            .checked_sub(word.len())
+            .and_then(|at| key.split_at_checked(at))
+        else {
+            return false;
+        };
+        // A word starts the name, follows what is no letter, or starts with the capital of camel case.
+        let mut letters = last.chars();
+        let (first, second) = (letters.next(), letters.next());
+        last.eq_ignore_ascii_case(word)
+            && before.chars().next_back().is_none_or(|end| {
+                !end.is_alphabetic()
+                    || (first.is_some_and(char::is_uppercase)
+                        && (end.is_lowercase() || second.is_some_and(char::is_lowercase)))
+            })
+    })
 }
 
 /// `value` as a table of settings: a secret reference is one value, not a table of them.
@@ -762,6 +795,38 @@ mod tests {
             changed_destinations(&sent, &stored, &["added", "gone", "url"]),
             ["addresses", "by_standard.one.base_url", "insecure", "tries"]
         );
+    }
+
+    #[test]
+    fn a_number_that_is_a_port_says_where_a_credential_goes() {
+        let stored = map_of(json!({
+            "port": 389, "ldap_port": 636, "smtpPort": 25, "LDAPPort": 1, "PORT": 1, "port_2": 1,
+            "ports": [80, 443], "listen_ports": {"http": 80},
+            "by_standard": {"one": {"port": 1, "limit": 1}},
+            "report": 1, "REPORT": 1, "transport": 1, "port_timeout": 30, "password": PLANTED,
+        }));
+        let sent = map_of(json!({
+            "port": 390, "ldap_port": 637, "smtpPort": 26, "LDAPPort": 2, "PORT": 2, "port_2": 2,
+            "ports": [80, 8443], "listen_ports": {"http": 8080},
+            "by_standard": {"one": {"port": 2, "limit": 2}},
+            "report": 2, "REPORT": 2, "transport": 2, "port_timeout": 60, "password": REDACTED,
+        }));
+        assert_eq!(
+            changed_destinations(&sent, &stored, &[]),
+            [
+                "LDAPPort",
+                "PORT",
+                "by_standard.one.port",
+                "ldap_port",
+                "listen_ports.http",
+                "port",
+                "port_2",
+                "ports",
+                "smtpPort",
+            ]
+        );
+        // A port that stays as it was is no change.
+        assert!(changed_destinations(&stored, &stored, &[]).is_empty());
     }
 
     #[test]
