@@ -218,19 +218,15 @@ impl Harness for StationHarness {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::path::Path;
+    
+    
     use super::super::super::tests::test_state;
     use super::super::*;
-    use crate::directorates::registry::contexts::{
-        ContextSource, EVENTS_FORMAT as CONTEXT_EVENTS_FORMAT,
-    };
-    use crate::directorates::section_00::assistant::{
-        AssistantChange, AssistantCommit, AssistantWorkspace,
-    };
-    use crate::guatiao::library::ProviderError;
-    use crate::{CLEARED_EVENT, COMPACTED_EVENT, SessionChange, SessionCommand};
-    use crate::directorates::section_00::agent::RunNetwork as NetOf;
+    use crate::directorates::registry::contexts::ContextSource;
+    
+    
+    
+    
 
     #[tokio::test]
     async fn a_harness_record_is_filed_as_the_conversation_s_context_after_each_turn() {

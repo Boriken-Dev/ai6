@@ -231,19 +231,15 @@ impl Desk {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
+    
     use std::path::Path;
-    use super::super::super::tests::test_state;
+    
     use super::super::*;
-    use crate::directorates::registry::contexts::{
-        ContextSource, EVENTS_FORMAT as CONTEXT_EVENTS_FORMAT,
-    };
-    use crate::directorates::section_00::assistant::{
-        AssistantChange, AssistantCommit, AssistantWorkspace,
-    };
-    use crate::guatiao::library::ProviderError;
-    use crate::{CLEARED_EVENT, COMPACTED_EVENT, SessionChange, SessionCommand};
-    use crate::directorates::section_00::agent::RunNetwork as NetOf;
+    
+    use crate::directorates::section_00::assistant::AssistantChange;
+    
+    
+    
 
     #[tokio::test]
     async fn a_message_starts_a_restricted_harness_and_the_next_one_reaches_it_warm() {

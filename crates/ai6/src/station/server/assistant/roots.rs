@@ -266,19 +266,15 @@ pub(super) fn is_shell(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
+    
     use std::path::Path;
-    use super::super::super::tests::test_state;
+    
     use super::super::*;
-    use crate::directorates::registry::contexts::{
-        ContextSource, EVENTS_FORMAT as CONTEXT_EVENTS_FORMAT,
-    };
-    use crate::directorates::section_00::assistant::{
-        AssistantChange, AssistantCommit, AssistantWorkspace,
-    };
-    use crate::guatiao::library::ProviderError;
-    use crate::{CLEARED_EVENT, COMPACTED_EVENT, SessionChange, SessionCommand};
-    use crate::directorates::section_00::agent::RunNetwork as NetOf;
+    
+    
+    
+    
+    
 
     /// The fixture's Station state with `policies` (the text of its `policies` file) read from
     /// `directory`; `None` is the shipped `default`.

@@ -96,12 +96,8 @@ use coqui_acp_provider::{
 };
 use workspace::{Houses, PERSONAL, SCRATCH, Workspace, sha256_hex};
 
-use self::begin::*;
-use self::cables::*;
-use self::checks::*;
 pub(super) use self::exports::*;
 pub(super) use self::harness::*;
-use self::lifecycle::*;
 pub(super) use self::link::*;
 pub(super) use self::outbox::*;
 use self::pump::*;
@@ -374,5 +370,5 @@ fn is_ordinary(report: &AssistantReport, answered: Option<&Answered>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    pub(crate) use super::test_support::*;
+    
 }
