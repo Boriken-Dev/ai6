@@ -86,6 +86,9 @@ class FakeGreenInk {
   /// Whether a decision gets no answer at all.
   bool silent = false;
 
+  /// Whether the board's read gets no usable answer: the gateway is unreachable.
+  bool down = false;
+
   Map<String, Object?> _current() => customRequest ?? pendingRequest();
 
   http.Response answer(http.Request request) {
@@ -225,6 +228,9 @@ Future<MissionBoard> signedIn(
     client: MockClient((request) async {
       gateway.requests.add(request);
       final path = request.url.path;
+      if (gateway.down && path == '/v1/board') {
+        return http.Response('{"error":"down"}', 503);
+      }
       if (path == '/v1/auth/login') {
         return http.Response(jsonEncode({'token': 'user-token'}), 201);
       }
@@ -1126,8 +1132,8 @@ void main() {
       // A refusal the gateway writes as plain text is shown as it is.
       gateway.refuseDecision = () =>
           http.Response('the note is longer than 2000 bytes', 400);
-      await tester.ensureVisible(find.text('Approve…'));
-      await tester.tap(find.text('Approve…'));
+      await tester.ensureVisible(find.text('Review and sign…'));
+      await tester.tap(find.text('Review and sign…'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Approve'));
       await tester.pumpAndSettle();

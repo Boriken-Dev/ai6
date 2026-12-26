@@ -303,6 +303,43 @@ void main() {
     expect(find.text('Review and sign…'), findsNothing);
   });
 
+  testWidgets('offline the request\'s buttons are off and say that signing '
+      'needs a connection', (tester) async {
+    final gateway = FakeGreenInk();
+    final board = await _board(gateway, [
+      _run(
+        'provider-id-007',
+        state: 'blocked',
+        reason: 'green-ink',
+        attention: Attention.needsPerson,
+      ),
+    ]);
+    addTearDown(board.dispose);
+    await _show(tester, board, 1200);
+    await tester.tap(_row('provider-id-007'));
+    await tester.pumpAndSettle();
+    expect(find.text('Signing needs a connection.'), findsNothing);
+    FilledButton sign() => tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Review and sign…'),
+    );
+    expect(sign().onPressed, isNotNull);
+    // The gateway gives no answer to the board: what is shown is the last it said.
+    gateway.down = true;
+    await board.refresh();
+    await tester.pumpAndSettle();
+    expect(board.unreachable, isTrue);
+    expect(find.text('Signing needs a connection.'), findsOneWidget);
+    expect(sign().onPressed, isNull);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'Reject…'),
+          )
+          .onPressed,
+      isNull,
+    );
+  });
+
   testWidgets('a request revised while the Run was read signs nothing, names '
       'both revisions and reads the new one in the same Run', (tester) async {
     final gateway = FakeGreenInk()
@@ -604,6 +641,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(RunDetail), findsOneWidget);
       expect(find.byKey(const ValueKey('current row')), findsOneWidget);
+    });
+
+    testWidgets('the Run\'s heading has its ID on one line, in the 400 it has '
+        'beside the list', (tester) async {
+      await _show(tester, demoBoard(), 1100);
+      await tester.tap(_row('4f1c09d2-preview-run-010'));
+      await tester.pumpAndSettle();
+      final id = find.text('Run 4f1c09d2');
+      expect(id, findsOneWidget);
+      expect(tester.getSize(id).height, lessThan(20));
     });
 
     testWidgets('the Run beside the list keeps the width somebody gave it, '

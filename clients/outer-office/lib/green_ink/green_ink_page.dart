@@ -1235,7 +1235,51 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
         request.question &&
         widget.board.canAnswerGreenInkQuestions(request.operationId);
     if (!canDecide && !canAnswerQuestion) return null;
-    final busy = _busy;
+    // Offline the answer could not reach the gateway: the buttons are off and say why.
+    return ListenableBuilder(
+      listenable: widget.board,
+      builder: (context, _) {
+        final offline = widget.board.unreachable;
+        final buttons = _actionButtons(
+          request,
+          canDecide: canDecide,
+          canAnswerQuestion: canAnswerQuestion,
+          busy: _busy || offline,
+        );
+        if (!offline) return buttons;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            buttons,
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Icon(
+                  Icons.cloud_off,
+                  size: 16,
+                  color: OoTokens.of(context).warning,
+                ),
+                const SizedBox(width: 8),
+                const Flexible(
+                  child: Text(
+                    'Signing needs a connection.',
+                    key: ValueKey('signing-offline'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _actionButtons(
+    GreenInkRequestSummary request, {
+    required bool canDecide,
+    required bool canAnswerQuestion,
+    required bool busy,
+  }) {
     return Wrap(
       spacing: 8,
       runSpacing: 8,

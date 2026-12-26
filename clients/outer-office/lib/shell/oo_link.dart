@@ -244,7 +244,7 @@ class OoLinkLine extends StatelessWidget {
         for (final (index, (word, route)) in items.indexed) ...[
           if (index > 0) Text(separator, style: text),
           if (route == null)
-            Text(word, style: text)
+            Text(word, style: text, softWrap: false)
           else
             OoLink(word, route: route, style: text),
         ],
