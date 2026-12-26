@@ -187,4 +187,21 @@ void main() {
       expect(system.launches, isEmpty);
     });
   });
+  testWidgets(
+    'an address with a user name before its host is shown, never opened',
+    (tester) async {
+      await show(tester);
+      final address = Uri.parse('https://bank.example@elsewhere.test/login');
+      unawaited(openLink(context, address));
+      await tester.pumpAndSettle();
+      expect(system.launches, isEmpty);
+      expect(
+        find.text(
+          'This address was not opened: it names a user before its host',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('bank.example@elsewhere.test'), findsWidgets);
+    },
+  );
 }

@@ -155,7 +155,12 @@ class _AddressDialogState extends State<_AddressDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('The browser did not open the link'),
+    // An address with a user name before its host is read as another place: it is shown, not opened.
+    title: Text(
+      widget.url.userInfo.isEmpty
+          ? 'The browser did not open the link'
+          : 'This address was not opened: it names a user before its host',
+    ),
     content: Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,

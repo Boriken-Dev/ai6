@@ -2,6 +2,8 @@ import 'package:caney/shell.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../theme/oo_theme.dart' show ooDisplayFamily;
+import 'assistant_panel.dart' show MoneypennyAvatar;
 import '../shell/oo_shell.dart'
     show OoBreakpoints, ooIconRailWidth, ooRailWidth;
 import 'chat_float.dart';
@@ -41,7 +43,19 @@ ShellPanel chatShellPanel(
     // why a window did not open and floats her instead.
     windowed: false,
     atStart: chat.side == ChatSide.left,
-    // The frame's bar is hers: her name, her menu, the work area and the close.
+    // The frame's bar is hers: her portrait and name in our display face, her menu, the work
+    // area and the close, with the keys that do each in their tooltips.
+    leading: const ExcludeSemantics(child: MoneypennyAvatar(size: 28)),
+    titleStyle: const TextStyle(
+      fontFamily: ooDisplayFamily,
+      fontWeight: FontWeight.w700,
+      letterSpacing: 1.4,
+    ),
+    shortcuts: {
+      LayoutButton.fill: ChatShortcut.expand.label,
+      LayoutButton.window: ChatShortcut.popOut.label,
+      LayoutButton.close: ChatShortcut.toggle.label,
+    },
     menu: () => chatFrameMenu(chat, null),
     body: (context) => ChatInFrame(chat: chat, pageLabel: pageLabel),
   );
