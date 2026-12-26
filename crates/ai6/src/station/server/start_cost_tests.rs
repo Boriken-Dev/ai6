@@ -10,9 +10,11 @@ use crate::directorates::m::config::stored::json;
 use tokio::sync::oneshot;
 
 use super::{DEFAULT_LEASE, ServeConfig, StationConfig, serve_with_options};
+use crate::bounds::Seconds;
 use crate::directorates::m::config::{ConfigProvider as _, ConfigRecord, ConfigScope, SqlProvider};
 use crate::directorates::registry::sql::{SqlDatabases, SqlOptions};
 use crate::directorates::registry::store::StationStore as _;
+use crate::station::limits::StationLimits;
 
 /// A small configuration and a larger one, as (pools, accounts of each).
 const SMALL: (usize, usize) = (1, 1);
@@ -50,8 +52,15 @@ fn seed(location: &str, (pools, accounts): (usize, usize)) {
     }
 }
 
-/// What a start of one Station at `location` asked of the database, once it has checked in:
-/// its transactions and its statements, counted after the databases were open.
+/// Past every wait of a test, so that a Station makes one scheduler round and asks its
+/// configuration once: what it asks then does not depend on how long the test looks.
+const NEVER_AGAIN: Duration = Duration::from_secs(3600);
+
+/// How long the counts stand still before the start is taken to be over.
+const QUIET: Duration = Duration::from_secs(2);
+
+/// What a start of one Station at `location` asked of the database, up to the end of its first
+/// scheduler round: its transactions and its statements, counted after the databases were open.
 async fn start_at(location: &str) -> (u64, u64) {
     let root = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(root.path().join("config")).unwrap();
@@ -68,6 +77,8 @@ async fn start_at(location: &str) -> (u64, u64) {
     let (opened_transactions, opened_statements) =
         (databases.transactions(), databases.statements());
     let (stop, stopped) = oneshot::channel::<()>();
+    let mut limits = StationLimits::default();
+    limits.scheduler.interval = Seconds(NEVER_AGAIN);
     let serving = tokio::spawn(serve_with_options(
         ServeConfig::new(SocketAddr::from(([127, 0, 0, 1], 0)))
             .config_dir(root.path().join("config"))
@@ -77,6 +88,8 @@ async fn start_at(location: &str) -> (u64, u64) {
             .station_config(
                 StationConfig::builder()
                     .state_dir(root.path().join("state"))
+                    .config_poll(NEVER_AGAIN)
+                    .limits(limits)
                     .build(),
             ),
         async move {
@@ -93,9 +106,8 @@ async fn start_at(location: &str) -> (u64, u64) {
                 .into_iter()
                 .any(|record| record.into_check_in().common.settings.is_some())
         {
-            // What the start does beside its first check-in is done a moment after it.
-            tokio::time::sleep(Duration::from_millis(1500)).await;
-            asked = Some((databases.transactions(), databases.statements()));
+            // The rest of the round, and what the start does beside it, follow the check-in.
+            asked = Some(settled(&databases, deadline).await);
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
@@ -107,6 +119,24 @@ async fn start_at(location: &str) -> (u64, u64) {
         transactions - opened_transactions,
         statements - opened_statements,
     )
+}
+
+/// The counts of `databases` once they have stood still for [`QUIET`].
+async fn settled(databases: &SqlDatabases, deadline: Instant) -> (u64, u64) {
+    let mut last = (databases.transactions(), databases.statements());
+    let mut since = Instant::now();
+    while since.elapsed() < QUIET {
+        assert!(
+            Instant::now() < deadline,
+            "the counts never stood still: {last:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let now = (databases.transactions(), databases.statements());
+        if now != last {
+            (last, since) = (now, Instant::now());
+        }
+    }
+    last
 }
 
 /// What a second start of a Station asks of the database at `location`, which holds `size`.
