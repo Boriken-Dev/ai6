@@ -5064,6 +5064,14 @@ pub const ai6::directorates::medical::watchdog::DEFAULT_LOOP_MIN_LINES: usize
 pub const ai6::directorates::medical::watchdog::DEFAULT_STALL_TIMEOUT: core::time::Duration
 pub mod ai6::directorates::q
 pub mod ai6::directorates::q::ephemeral
+#[non_exhaustive] pub enum ai6::directorates::q::ephemeral::TheaterProviderSlot
+pub ai6::directorates::q::ephemeral::TheaterProviderSlot::Capabilities
+pub ai6::directorates::q::ephemeral::TheaterProviderSlot::Create
+pub ai6::directorates::q::ephemeral::TheaterProviderSlot::Destroy
+pub ai6::directorates::q::ephemeral::TheaterProviderSlot::List
+impl ai6::directorates::q::ephemeral::TheaterProviderSlot
+pub const fn ai6::directorates::q::ephemeral::TheaterProviderSlot::name(self) -> &'static str
+pub const fn ai6::directorates::q::ephemeral::TheaterProviderSlot::since(self) -> u32
 pub struct ai6::directorates::q::ephemeral::MadeTheater
 pub ai6::directorates::q::ephemeral::MadeTheater::created_at: u64
 pub ai6::directorates::q::ephemeral::MadeTheater::mission: alloc::string::String
@@ -5091,6 +5099,7 @@ pub fn ai6::directorates::q::ephemeral::TheaterProvider::capabilities_in(&self, 
 pub fn ai6::directorates::q::ephemeral::TheaterProvider::create(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::ephemeral::TheaterProvider::create_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::ephemeral::TheaterProvider::destroy(&self, &str) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::ephemeral::TheaterProvider::has_slot(&self, ai6::directorates::q::ephemeral::TheaterProviderSlot) -> bool
 pub fn ai6::directorates::q::ephemeral::TheaterProvider::list(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::ephemeral::TheaterProvider::list_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 impl ai6::directorates::q::ephemeral::TheaterProvider for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>
@@ -5099,6 +5108,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemer
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::create(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::create_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::destroy(&self, &str) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::has_slot(&self, ai6::directorates::q::ephemeral::TheaterProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 impl ai6::directorates::q::ephemeral::TheaterProvider for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>
@@ -5107,6 +5117,7 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::create(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::create_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::destroy(&self, &str) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::has_slot(&self, ai6::directorates::q::ephemeral::TheaterProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub mod ai6::directorates::q::host
@@ -5906,6 +5917,7 @@ pub fn ai6::directorates::q::sealing::RegistrySecrets::new(alloc::sync::Arc<ai6:
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::sealing::RegistrySecrets
 pub fn ai6::directorates::q::sealing::RegistrySecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::sealing::RegistrySecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::sealing::RegistrySecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6204,6 +6216,7 @@ pub struct ai6::directorates::q::secret_kind::builtin::EnvSecrets
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::EnvSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6223,6 +6236,7 @@ pub struct ai6::directorates::q::secret_kind::builtin::FileSecrets
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::FileSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6245,6 +6259,7 @@ pub struct ai6::directorates::q::secret_kind::builtin::InlineSecrets
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::InlineSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6261,6 +6276,15 @@ pub struct ai6::directorates::q::secret_kind::builtin::InlineSecretsConfig
 impl core::convert::From<ai6::directorates::q::secret_kind::builtin::InlineSecretsConfig> for ai6::directorates::q::secret_kind::builtin::InlineSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::from(ai6::directorates::q::secret_kind::builtin::InlineSecretsConfig) -> Self
 pub fn ai6::directorates::q::secret_kind::builtin::library(guatiao::library::raw::host::Host) -> core::option::Option<guatiao::library::kind::parts::LibraryParts>
+#[non_exhaustive] pub enum ai6::directorates::q::secret_kind::SecretProviderSlot
+pub ai6::directorates::q::secret_kind::SecretProviderSlot::Fields
+pub ai6::directorates::q::secret_kind::SecretProviderSlot::Lease
+pub ai6::directorates::q::secret_kind::SecretProviderSlot::Read
+pub ai6::directorates::q::secret_kind::SecretProviderSlot::Revoke
+pub ai6::directorates::q::secret_kind::SecretProviderSlot::Store
+impl ai6::directorates::q::secret_kind::SecretProviderSlot
+pub const fn ai6::directorates::q::secret_kind::SecretProviderSlot::name(self) -> &'static str
+pub const fn ai6::directorates::q::secret_kind::SecretProviderSlot::since(self) -> u32
 #[non_exhaustive] pub enum ai6::directorates::q::secret_kind::SecretStoreError
 pub ai6::directorates::q::secret_kind::SecretStoreError::Conflict
 pub ai6::directorates::q::secret_kind::SecretStoreError::Failed(guatiao::library::kind::ProviderError)
@@ -6335,6 +6359,7 @@ pub const ai6::directorates::q::secret_kind::RESERVED_FIELDS: [&str; 13]
 pub trait ai6::directorates::q::secret_kind::SecretProvider: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::q::secret_kind::SecretProvider::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::SecretProvider::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::SecretProvider::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::SecretProvider::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::SecretProvider::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::SecretProvider::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6345,6 +6370,7 @@ pub fn ai6::directorates::q::secret_kind::SecretProvider::store_in(&self, &guati
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::sealing::RegistrySecrets
 pub fn ai6::directorates::q::sealing::RegistrySecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::sealing::RegistrySecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::sealing::RegistrySecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6355,6 +6381,7 @@ pub fn ai6::directorates::q::sealing::RegistrySecrets::store_in(&self, &guatiao:
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::EnvSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6365,6 +6392,7 @@ pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::store_in(&self, &
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::FileSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6375,6 +6403,7 @@ pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::store_in(&self, 
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::InlineSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6385,6 +6414,7 @@ pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::store_in(&self
 impl ai6::directorates::q::secret_kind::SecretProvider for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6395,6 +6425,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_
 impl ai6::directorates::q::secret_kind::SecretProvider for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6439,6 +6470,12 @@ pub ai6::directorates::q::terminal::TerminalRefusal::PinnedHasTerminal::provider
 impl core::error::Error for ai6::directorates::q::terminal::TerminalRefusal
 impl core::fmt::Display for ai6::directorates::q::terminal::TerminalRefusal
 pub fn ai6::directorates::q::terminal::TerminalRefusal::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+#[non_exhaustive] pub enum ai6::directorates::q::terminal::TerminalSlot
+pub ai6::directorates::q::terminal::TerminalSlot::Spawn
+pub ai6::directorates::q::terminal::TerminalSlot::Tty
+impl ai6::directorates::q::terminal::TerminalSlot
+pub const fn ai6::directorates::q::terminal::TerminalSlot::name(self) -> &'static str
+pub const fn ai6::directorates::q::terminal::TerminalSlot::since(self) -> u32
 pub struct ai6::directorates::q::terminal::TerminalBridge
 impl ai6::directorates::q::terminal::TerminalBridge
 pub fn ai6::directorates::q::terminal::TerminalBridge::agent_terminal(alloc::boxed::Box<dyn ai6::directorates::q::terminal::Terminal>) -> guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>
@@ -6451,12 +6488,15 @@ pub ai6::directorates::q::terminal::TerminalOffer::tty: bool
 pub const ai6::directorates::q::terminal::DEFAULT_PIPE: &str
 pub const ai6::directorates::q::terminal::DEFAULT_TERMINAL: &str
 pub trait ai6::directorates::q::terminal::Terminal: core::marker::Send + core::marker::Sync
+pub fn ai6::directorates::q::terminal::Terminal::has_slot(&self, ai6::directorates::q::terminal::TerminalSlot) -> bool
 pub fn ai6::directorates::q::terminal::Terminal::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::terminal::Terminal::tty(&self) -> bool
 impl ai6::directorates::q::terminal::Terminal for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::terminal::Terminal>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::terminal::Terminal>::has_slot(&self, ai6::directorates::q::terminal::TerminalSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::terminal::Terminal>::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::terminal::Terminal>::tty(&self) -> bool
 impl ai6::directorates::q::terminal::Terminal for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::Terminal>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::Terminal>::has_slot(&self, ai6::directorates::q::terminal::TerminalSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::Terminal>::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::Terminal>::tty(&self) -> bool
 pub fn ai6::directorates::q::terminal::choose_terminal(ai6::directorates::q::terminal::HarnessStdio, &[ai6::directorates::q::terminal::TerminalOffer], core::option::Option<&str>) -> core::result::Result<alloc::string::String, ai6::directorates::q::terminal::TerminalRefusal>
@@ -6912,6 +6952,7 @@ pub fn ai6::CommandLogin::login(&self, &ai6::AccountPool, &ai6::Account, &coqui_
 pub trait ai6::directorates::q::SecretProvider: core::marker::Send + core::marker::Sync
 pub fn ai6::directorates::q::SecretProvider::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::SecretProvider::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::SecretProvider::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::SecretProvider::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::SecretProvider::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::SecretProvider::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6922,6 +6963,7 @@ pub fn ai6::directorates::q::SecretProvider::store_in(&self, &guatiao::value::va
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::sealing::RegistrySecrets
 pub fn ai6::directorates::q::sealing::RegistrySecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::sealing::RegistrySecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::sealing::RegistrySecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6932,6 +6974,7 @@ pub fn ai6::directorates::q::sealing::RegistrySecrets::store_in(&self, &guatiao:
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::EnvSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6942,6 +6985,7 @@ pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::store_in(&self, &
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::FileSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6952,6 +6996,7 @@ pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::store_in(&self, 
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::InlineSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6962,6 +7007,7 @@ pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::store_in(&self
 impl ai6::directorates::q::secret_kind::SecretProvider for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -6972,6 +7018,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_
 impl ai6::directorates::q::secret_kind::SecretProvider for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -14473,6 +14520,31 @@ pub type ai6::directorates::section_00::acp::Credential = (dyn core::ops::functi
 pub type ai6::directorates::section_00::acp::DisconnectDetail = alloc::boxed::Box<(dyn core::ops::function::FnOnce() -> core::option::Option<alloc::string::String> + core::marker::Send)>
 pub type ai6::directorates::section_00::acp::TerminalFactory = alloc::sync::Arc<(dyn core::ops::function::Fn() -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal>, guatiao::library::kind::ProviderError> + core::marker::Send + core::marker::Sync)>
 pub mod ai6::directorates::section_00::agent
+#[non_exhaustive] pub enum ai6::directorates::section_00::agent::AgentHandlerSlot
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::AssistantNetwork
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::AssistantScripts
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::AssistantSkills
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::AssistantToolLimit
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::CheckModel
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::ClearanceRefusal
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::CompanionFiles
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::CompanionPrograms
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::ImageInput
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::LoadoutSupport
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::Program
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::ReadOnlyRefusal
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::Resume
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::RunRecord
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::SessionCommands
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::Start
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::StartOptions
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::Stdio
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::Usage
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::UsageSupport
+pub ai6::directorates::section_00::agent::AgentHandlerSlot::Weakenings
+impl ai6::directorates::section_00::agent::AgentHandlerSlot
+pub const fn ai6::directorates::section_00::agent::AgentHandlerSlot::name(self) -> &'static str
+pub const fn ai6::directorates::section_00::agent::AgentHandlerSlot::since(self) -> u32
 pub enum ai6::directorates::section_00::agent::Answer<T>
 pub ai6::directorates::section_00::agent::Answer::Known
 pub ai6::directorates::section_00::agent::Answer::Known::value: T
@@ -14644,6 +14716,7 @@ pub fn ai6::directorates::section_00::agent::AgentHandler::check_model(&self, al
 pub fn ai6::directorates::section_00::agent::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::companion_files(&self, alloc::string::String) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::companion_programs(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::section_00::agent::AgentHandler::has_slot(&self, ai6::directorates::section_00::agent::AgentHandlerSlot) -> bool
 pub fn ai6::directorates::section_00::agent::AgentHandler::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::section_00::agent::AgentHandler::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -14666,6 +14739,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::companion_files(&self, alloc::string::String) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::companion_programs(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::has_slot(&self, ai6::directorates::section_00::agent::AgentHandlerSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -14688,6 +14762,7 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::companion_files(&self, alloc::string::String) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::companion_programs(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::has_slot(&self, ai6::directorates::section_00::agent::AgentHandlerSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -26312,6 +26387,7 @@ pub fn ai6::AgentHandler::check_model(&self, alloc::collections::btree::map::BTr
 pub fn ai6::AgentHandler::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::companion_files(&self, alloc::string::String) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::companion_programs(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn ai6::AgentHandler::has_slot(&self, ai6::directorates::section_00::agent::AgentHandlerSlot) -> bool
 pub fn ai6::AgentHandler::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn ai6::AgentHandler::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -26334,6 +26410,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::companion_files(&self, alloc::string::String) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::companion_programs(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::has_slot(&self, ai6::directorates::section_00::agent::AgentHandlerSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -26356,6 +26433,7 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::clearance_refusal(&self, alloc::string::String) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::companion_files(&self, alloc::string::String) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::companion_programs(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::has_slot(&self, ai6::directorates::section_00::agent::AgentHandlerSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::image_input(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::loadout_support(&self) -> core::result::Result<ai6::directorates::section_00::loadout::LoadoutSupport, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::section_00::agent::AgentHandler>::program(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
@@ -27072,6 +27150,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::store_sealed(&self, &st
 pub trait ai6::SecretProvider: core::marker::Send + core::marker::Sync
 pub fn ai6::SecretProvider::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::SecretProvider::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::SecretProvider::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::SecretProvider::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::SecretProvider::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::SecretProvider::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -27082,6 +27161,7 @@ pub fn ai6::SecretProvider::store_in(&self, &guatiao::value::value::Value, guati
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::sealing::RegistrySecrets
 pub fn ai6::directorates::q::sealing::RegistrySecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::sealing::RegistrySecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::sealing::RegistrySecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::sealing::RegistrySecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -27092,6 +27172,7 @@ pub fn ai6::directorates::q::sealing::RegistrySecrets::store_in(&self, &guatiao:
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::EnvSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -27102,6 +27183,7 @@ pub fn ai6::directorates::q::secret_kind::builtin::EnvSecrets::store_in(&self, &
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::FileSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -27112,6 +27194,7 @@ pub fn ai6::directorates::q::secret_kind::builtin::FileSecrets::store_in(&self, 
 impl ai6::directorates::q::secret_kind::SecretProvider for ai6::directorates::q::secret_kind::builtin::InlineSecrets
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -27122,6 +27205,7 @@ pub fn ai6::directorates::q::secret_kind::builtin::InlineSecrets::store_in(&self
 impl ai6::directorates::q::secret_kind::SecretProvider for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_kind::SecretProvider>::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -27132,6 +27216,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::secret_
 impl ai6::directorates::q::secret_kind::SecretProvider for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::fields_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::has_slot(&self, ai6::directorates::q::secret_kind::SecretProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::lease_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::secret_kind::SecretProvider>::read(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -27248,12 +27333,15 @@ pub fn ai6::directorates::registry::store::FileRegistry::set_station_settings(&s
 pub fn ai6::directorates::registry::store::FileRegistry::station_settings(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::store::StationSettings>>
 pub fn ai6::directorates::registry::store::FileRegistry::stations(&self, core::time::Duration) -> core::io::error::Result<alloc::vec::Vec<ai6::directorates::registry::store::StationRecord>>
 pub trait ai6::Terminal: core::marker::Send + core::marker::Sync
+pub fn ai6::Terminal::has_slot(&self, ai6::directorates::q::terminal::TerminalSlot) -> bool
 pub fn ai6::Terminal::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn ai6::Terminal::tty(&self) -> bool
 impl ai6::directorates::q::terminal::Terminal for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::terminal::Terminal>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::terminal::Terminal>::has_slot(&self, ai6::directorates::q::terminal::TerminalSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::terminal::Terminal>::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::terminal::Terminal>::tty(&self) -> bool
 impl ai6::directorates::q::terminal::Terminal for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::Terminal>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::Terminal>::has_slot(&self, ai6::directorates::q::terminal::TerminalSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::Terminal>::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::terminal::Terminal>::tty(&self) -> bool
 pub trait ai6::TheaterProvider: core::marker::Send + core::marker::Sync
@@ -27262,6 +27350,7 @@ pub fn ai6::TheaterProvider::capabilities_in(&self, guatiao::value::alloc::Alloc
 pub fn ai6::TheaterProvider::create(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::TheaterProvider::create_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::TheaterProvider::destroy(&self, &str) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn ai6::TheaterProvider::has_slot(&self, ai6::directorates::q::ephemeral::TheaterProviderSlot) -> bool
 pub fn ai6::TheaterProvider::list(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6::TheaterProvider::list_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 impl ai6::directorates::q::ephemeral::TheaterProvider for guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>
@@ -27270,6 +27359,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemer
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::create(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::create_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::destroy(&self, &str) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::has_slot(&self, ai6::directorates::q::ephemeral::TheaterProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 impl ai6::directorates::q::ephemeral::TheaterProvider for guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>
@@ -27278,6 +27368,7 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::create(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::create_in(&self, &guatiao::value::value::Value, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::destroy(&self, &str) -> core::result::Result<(), guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::has_slot(&self, ai6::directorates::q::ephemeral::TheaterProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list(&self, &str) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6::directorates::q::ephemeral::TheaterProvider>::list_in(&self, &str, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub trait ai6::TimelineStore

@@ -1,5 +1,30 @@
 pub mod ai6_api
 pub mod ai6_api::account
+#[non_exhaustive] pub enum ai6_api::account::AccountHostSlot
+pub ai6_api::account::AccountHostSlot::Context
+pub ai6_api::account::AccountHostSlot::Egress
+pub ai6_api::account::AccountHostSlot::Secret
+impl ai6_api::account::AccountHostSlot
+pub const fn ai6_api::account::AccountHostSlot::name(self) -> &'static str
+pub const fn ai6_api::account::AccountHostSlot::since(self) -> u32
+#[non_exhaustive] pub enum ai6_api::account::Ai6AccountProviderSlot
+pub ai6_api::account::Ai6AccountProviderSlot::Describe
+pub ai6_api::account::Ai6AccountProviderSlot::Login
+pub ai6_api::account::Ai6AccountProviderSlot::Models
+pub ai6_api::account::Ai6AccountProviderSlot::Offers
+pub ai6_api::account::Ai6AccountProviderSlot::Provides
+pub ai6_api::account::Ai6AccountProviderSlot::Renew
+pub ai6_api::account::Ai6AccountProviderSlot::SignedIn
+pub ai6_api::account::Ai6AccountProviderSlot::Usage
+pub ai6_api::account::Ai6AccountProviderSlot::Watch
+impl ai6_api::account::Ai6AccountProviderSlot
+pub const fn ai6_api::account::Ai6AccountProviderSlot::name(self) -> &'static str
+pub const fn ai6_api::account::Ai6AccountProviderSlot::since(self) -> u32
+#[non_exhaustive] pub enum ai6_api::account::EgressSlot
+pub ai6_api::account::EgressSlot::Fetch
+impl ai6_api::account::EgressSlot
+pub const fn ai6_api::account::EgressSlot::name(self) -> &'static str
+pub const fn ai6_api::account::EgressSlot::since(self) -> u32
 #[non_exhaustive] pub struct ai6_api::account::AccountHostContext
 pub ai6_api::account::AccountHostContext::account: core::option::Option<alloc::string::String>
 pub ai6_api::account::AccountHostContext::agent: core::option::Option<alloc::string::String>
@@ -39,6 +64,7 @@ pub fn ai6_api::account::HttpResponse::new(u16) -> Self
 pub struct ai6_api::account::NativeAccountProvider(pub alloc::boxed::Box<dyn coqui_acp_api::account_provider::AccountProvider>)
 impl ai6_api::account::Ai6AccountProvider for ai6_api::account::NativeAccountProvider
 pub fn ai6_api::account::NativeAccountProvider::describe(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountProviderInfo, guatiao::library::kind::ProviderError>
+pub fn ai6_api::account::NativeAccountProvider::has_slot(&self, ai6_api::account::Ai6AccountProviderSlot) -> bool
 pub fn ai6_api::account::NativeAccountProvider::login(&self, coqui_acp_api::account::LoginRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::LoginPrompter>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::account::LoginOutcome, guatiao::library::kind::ProviderError>
 pub fn ai6_api::account::NativeAccountProvider::models(&self, coqui_acp_api::account_provider::AccountModelsQuery, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::models::ModelListing, guatiao::library::kind::ProviderError>
 pub fn ai6_api::account::NativeAccountProvider::offers(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountOffer, guatiao::library::kind::ProviderError>
@@ -54,25 +80,30 @@ pub fn ai6_api::account::NoAccountHost::object(ai6_api::account::AccountHostCont
 impl ai6_api::account::AccountHost for ai6_api::account::NoAccountHost
 pub fn ai6_api::account::NoAccountHost::context(&self) -> core::result::Result<ai6_api::account::AccountHostContext, guatiao::library::kind::ProviderError>
 pub fn ai6_api::account::NoAccountHost::egress(&self, &str) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::account::Egress>, guatiao::library::kind::ProviderError>
+pub fn ai6_api::account::NoAccountHost::has_slot(&self, ai6_api::account::AccountHostSlot) -> bool
 pub fn ai6_api::account::NoAccountHost::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn ai6_api::account::NoAccountHost::secret(&self, &str) -> core::result::Result<guatiao::value::secret::Secret<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub trait ai6_api::account::AccountHost: core::marker::Send + core::marker::Sync
 pub fn ai6_api::account::AccountHost::context(&self) -> core::result::Result<ai6_api::account::AccountHostContext, guatiao::library::kind::ProviderError>
 pub fn ai6_api::account::AccountHost::egress(&self, &str) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::account::Egress>, guatiao::library::kind::ProviderError>
+pub fn ai6_api::account::AccountHost::has_slot(&self, ai6_api::account::AccountHostSlot) -> bool
 pub fn ai6_api::account::AccountHost::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn ai6_api::account::AccountHost::secret(&self, &str) -> core::result::Result<guatiao::value::secret::Secret<alloc::string::String>, guatiao::library::kind::ProviderError>
 impl ai6_api::account::AccountHost for ai6_api::account::NoAccountHost
 pub fn ai6_api::account::NoAccountHost::context(&self) -> core::result::Result<ai6_api::account::AccountHostContext, guatiao::library::kind::ProviderError>
 pub fn ai6_api::account::NoAccountHost::egress(&self, &str) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::account::Egress>, guatiao::library::kind::ProviderError>
+pub fn ai6_api::account::NoAccountHost::has_slot(&self, ai6_api::account::AccountHostSlot) -> bool
 pub fn ai6_api::account::NoAccountHost::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn ai6_api::account::NoAccountHost::secret(&self, &str) -> core::result::Result<guatiao::value::secret::Secret<alloc::string::String>, guatiao::library::kind::ProviderError>
 impl ai6_api::account::AccountHost for guatiao::library::kind::proxy::Remote<dyn ai6_api::account::AccountHost>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::AccountHost>::context(&self) -> core::result::Result<ai6_api::account::AccountHostContext, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::AccountHost>::egress(&self, &str) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::account::Egress>, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::AccountHost>::has_slot(&self, ai6_api::account::AccountHostSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::AccountHost>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::AccountHost>::secret(&self, &str) -> core::result::Result<guatiao::value::secret::Secret<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub trait ai6_api::account::Ai6AccountProvider: core::marker::Send + core::marker::Sync
 pub fn ai6_api::account::Ai6AccountProvider::describe(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountProviderInfo, guatiao::library::kind::ProviderError>
+pub fn ai6_api::account::Ai6AccountProvider::has_slot(&self, ai6_api::account::Ai6AccountProviderSlot) -> bool
 pub fn ai6_api::account::Ai6AccountProvider::login(&self, coqui_acp_api::account::LoginRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::LoginPrompter>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::account::LoginOutcome, guatiao::library::kind::ProviderError>
 pub fn ai6_api::account::Ai6AccountProvider::models(&self, coqui_acp_api::account_provider::AccountModelsQuery, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::models::ModelListing, guatiao::library::kind::ProviderError>
 pub fn ai6_api::account::Ai6AccountProvider::offers(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountOffer, guatiao::library::kind::ProviderError>
@@ -83,6 +114,7 @@ pub fn ai6_api::account::Ai6AccountProvider::usage(&self, coqui_acp_api::account
 pub fn ai6_api::account::Ai6AccountProvider::watch(&self, coqui_acp_api::account_provider::WatchRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_api::account_provider::AccountWatch>, guatiao::library::kind::ProviderError>
 impl ai6_api::account::Ai6AccountProvider for ai6_api::account::NativeAccountProvider
 pub fn ai6_api::account::NativeAccountProvider::describe(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountProviderInfo, guatiao::library::kind::ProviderError>
+pub fn ai6_api::account::NativeAccountProvider::has_slot(&self, ai6_api::account::Ai6AccountProviderSlot) -> bool
 pub fn ai6_api::account::NativeAccountProvider::login(&self, coqui_acp_api::account::LoginRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::LoginPrompter>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::account::LoginOutcome, guatiao::library::kind::ProviderError>
 pub fn ai6_api::account::NativeAccountProvider::models(&self, coqui_acp_api::account_provider::AccountModelsQuery, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::models::ModelListing, guatiao::library::kind::ProviderError>
 pub fn ai6_api::account::NativeAccountProvider::offers(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountOffer, guatiao::library::kind::ProviderError>
@@ -93,6 +125,7 @@ pub fn ai6_api::account::NativeAccountProvider::usage(&self, coqui_acp_api::acco
 pub fn ai6_api::account::NativeAccountProvider::watch(&self, coqui_acp_api::account_provider::WatchRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_api::account_provider::AccountWatch>, guatiao::library::kind::ProviderError>
 impl ai6_api::account::Ai6AccountProvider for guatiao::library::kind::proxy::Instance<dyn ai6_api::account::Ai6AccountProvider>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::account::Ai6AccountProvider>::describe(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountProviderInfo, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::account::Ai6AccountProvider>::has_slot(&self, ai6_api::account::Ai6AccountProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::account::Ai6AccountProvider>::login(&self, coqui_acp_api::account::LoginRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::LoginPrompter>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::account::LoginOutcome, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::account::Ai6AccountProvider>::models(&self, coqui_acp_api::account_provider::AccountModelsQuery, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::models::ModelListing, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::account::Ai6AccountProvider>::offers(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountOffer, guatiao::library::kind::ProviderError>
@@ -103,6 +136,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::account::Ai6AccountP
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::account::Ai6AccountProvider>::watch(&self, coqui_acp_api::account_provider::WatchRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_api::account_provider::AccountWatch>, guatiao::library::kind::ProviderError>
 impl ai6_api::account::Ai6AccountProvider for guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Ai6AccountProvider>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Ai6AccountProvider>::describe(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountProviderInfo, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Ai6AccountProvider>::has_slot(&self, ai6_api::account::Ai6AccountProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Ai6AccountProvider>::login(&self, coqui_acp_api::account::LoginRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::LoginPrompter>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::account::LoginOutcome, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Ai6AccountProvider>::models(&self, coqui_acp_api::account_provider::AccountModelsQuery, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<coqui_acp_api::models::ModelListing, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Ai6AccountProvider>::offers(&self) -> core::result::Result<coqui_acp_api::account_provider::AccountOffer, guatiao::library::kind::ProviderError>
@@ -113,9 +147,11 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Ai6AccountPro
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Ai6AccountProvider>::watch(&self, coqui_acp_api::account_provider::WatchRequest, guatiao::library::kind::object::Object<dyn agentic_host::spawner::ProcessSpawner>, guatiao::library::kind::object::Object<dyn coqui_acp_api::account::AccountKeeper>, guatiao::library::kind::object::Object<dyn ai6_api::account::AccountHost>) -> core::result::Result<guatiao::library::kind::object::Object<dyn coqui_acp_api::account_provider::AccountWatch>, guatiao::library::kind::ProviderError>
 pub trait ai6_api::account::Egress: core::marker::Send + core::marker::Sync
 pub fn ai6_api::account::Egress::fetch(&self, ai6_api::account::HttpRequest) -> core::result::Result<ai6_api::account::HttpResponse, guatiao::library::kind::ProviderError>
+pub fn ai6_api::account::Egress::has_slot(&self, ai6_api::account::EgressSlot) -> bool
 pub fn ai6_api::account::Egress::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::account::Egress> where Self: core::marker::Sized + core::marker::Send + 'static
 impl ai6_api::account::Egress for guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Egress>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Egress>::fetch(&self, ai6_api::account::HttpRequest) -> core::result::Result<ai6_api::account::HttpResponse, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Egress>::has_slot(&self, ai6_api::account::EgressSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::account::Egress>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::account::Egress> where Self: core::marker::Sized + core::marker::Send + 'static
 pub mod ai6_api::handler_terminal
 pub struct ai6_api::handler_terminal::Link
@@ -133,6 +169,22 @@ impl coqui_acp_harness::process::Spawn for ai6_api::handler_terminal::TerminalSp
 pub fn ai6_api::handler_terminal::TerminalSpawn::spawn(&self, &coqui_acp_harness::process::Launch) -> core::io::error::Result<coqui_acp_harness::process::Spawned>
 pub fn ai6_api::handler_terminal::child_environment(&alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>, &coqui_acp_harness::process::Launch) -> alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
 pub mod ai6_api::safehouse
+#[non_exhaustive] pub enum ai6_api::safehouse::SafeHouseProviderSlot
+pub ai6_api::safehouse::SafeHouseProviderSlot::Open
+impl ai6_api::safehouse::SafeHouseProviderSlot
+pub const fn ai6_api::safehouse::SafeHouseProviderSlot::name(self) -> &'static str
+pub const fn ai6_api::safehouse::SafeHouseProviderSlot::since(self) -> u32
+#[non_exhaustive] pub enum ai6_api::safehouse::SafeHouseRunSlot
+pub ai6_api::safehouse::SafeHouseRunSlot::Changes
+pub ai6_api::safehouse::SafeHouseRunSlot::Checkpoint
+pub ai6_api::safehouse::SafeHouseRunSlot::Diff
+pub ai6_api::safehouse::SafeHouseRunSlot::Discard
+pub ai6_api::safehouse::SafeHouseRunSlot::Exports
+pub ai6_api::safehouse::SafeHouseRunSlot::Finish
+pub ai6_api::safehouse::SafeHouseRunSlot::Info
+impl ai6_api::safehouse::SafeHouseRunSlot
+pub const fn ai6_api::safehouse::SafeHouseRunSlot::name(self) -> &'static str
+pub const fn ai6_api::safehouse::SafeHouseRunSlot::since(self) -> u32
 pub struct ai6_api::safehouse::Change
 pub ai6_api::safehouse::Change::author: alloc::string::String
 pub ai6_api::safehouse::Change::committer: alloc::string::String
@@ -204,10 +256,13 @@ pub ai6_api::safehouse::SafeHouseSpec::state_root: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::title: alloc::string::String
 pub ai6_api::safehouse::SafeHouseSpec::trial: core::option::Option<bool>
 pub trait ai6_api::safehouse::SafeHouseProvider: core::marker::Send + core::marker::Sync
+pub fn ai6_api::safehouse::SafeHouseProvider::has_slot(&self, ai6_api::safehouse::SafeHouseProviderSlot) -> bool
 pub fn ai6_api::safehouse::SafeHouseProvider::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
 impl ai6_api::safehouse::SafeHouseProvider for guatiao::library::kind::proxy::Instance<dyn ai6_api::safehouse::SafeHouseProvider>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::safehouse::SafeHouseProvider>::has_slot(&self, ai6_api::safehouse::SafeHouseProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::safehouse::SafeHouseProvider>::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
 impl ai6_api::safehouse::SafeHouseProvider for guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseProvider>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseProvider>::has_slot(&self, ai6_api::safehouse::SafeHouseProviderSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseProvider>::open(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun>, guatiao::library::kind::ProviderError>
 pub trait ai6_api::safehouse::SafeHouseRun: core::marker::Send + core::marker::Sync
 pub fn ai6_api::safehouse::SafeHouseRun::changes(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
@@ -221,6 +276,7 @@ pub fn ai6_api::safehouse::SafeHouseRun::exports(&self) -> core::result::Result<
 pub fn ai6_api::safehouse::SafeHouseRun::exports_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6_api::safehouse::SafeHouseRun::finish(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6_api::safehouse::SafeHouseRun::finish_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::safehouse::SafeHouseRun::has_slot(&self, ai6_api::safehouse::SafeHouseRunSlot) -> bool
 pub fn ai6_api::safehouse::SafeHouseRun::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6_api::safehouse::SafeHouseRun::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6_api::safehouse::SafeHouseRun::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun> where Self: core::marker::Sized + core::marker::Send + 'static
@@ -236,10 +292,19 @@ pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRu
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::exports_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::finish(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::finish_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::has_slot(&self, ai6_api::safehouse::SafeHouseRunSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::info(&self) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::info_in(&self, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::safehouse::SafeHouseRun>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::safehouse::SafeHouseRun> where Self: core::marker::Sized + core::marker::Send + 'static
 pub mod ai6_api::source
+#[non_exhaustive] pub enum ai6_api::source::SourceSlot
+pub ai6_api::source::SourceSlot::BoardUrl
+pub ai6_api::source::SourceSlot::Facts
+pub ai6_api::source::SourceSlot::IssueTemplates
+pub ai6_api::source::SourceSlot::Poll
+impl ai6_api::source::SourceSlot
+pub const fn ai6_api::source::SourceSlot::name(self) -> &'static str
+pub const fn ai6_api::source::SourceSlot::since(self) -> u32
 pub struct ai6_api::source::SourceBatch
 pub ai6_api::source::SourceBatch::cursor: core::option::Option<alloc::string::String>
 pub ai6_api::source::SourceBatch::items: alloc::vec::Vec<ai6_api::source::SourceItem>
@@ -268,16 +333,19 @@ pub ai6_api::source::SourcePoll::cursor: core::option::Option<alloc::string::Str
 pub trait ai6_api::source::Source: core::marker::Send + core::marker::Sync
 pub fn ai6_api::source::Source::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_api::source::Source::facts(&self) -> core::result::Result<ai6_api::source::SourceFacts, guatiao::library::kind::ProviderError>
+pub fn ai6_api::source::Source::has_slot(&self, ai6_api::source::SourceSlot) -> bool
 pub fn ai6_api::source::Source::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn ai6_api::source::Source::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
 impl ai6_api::source::Source for guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::facts(&self) -> core::result::Result<ai6_api::source::SourceFacts, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::has_slot(&self, ai6_api::source::SourceSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::source::Source>::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
 impl ai6_api::source::Source for guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::board_url(&self) -> core::result::Result<core::option::Option<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::facts(&self) -> core::result::Result<ai6_api::source::SourceFacts, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::has_slot(&self, ai6_api::source::SourceSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::issue_templates(&self) -> core::result::Result<alloc::vec::Vec<alloc::string::String>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::source::Source>::poll(&self, ai6_api::source::SourcePoll) -> core::result::Result<ai6_api::source::SourceBatch, guatiao::library::kind::ProviderError>
 pub mod ai6_api::source_http
@@ -305,12 +373,28 @@ pub fn ai6_api::source_http::read_json<T: serde_core::de::DeserializeOwned>(ai6_
 pub fn ai6_api::source_http::retry_wait(&http::header::map::HeaderMap, u64) -> u64
 pub type ai6_api::source_http::Response = http::response::Response<ureq::body::Body>
 pub mod ai6_api::terminal
+#[non_exhaustive] pub enum ai6_api::terminal::AgentTerminalSlot
+pub ai6_api::terminal::AgentTerminalSlot::Spawn
+pub ai6_api::terminal::AgentTerminalSlot::SpawnPrivate
+impl ai6_api::terminal::AgentTerminalSlot
+pub const fn ai6_api::terminal::AgentTerminalSlot::name(self) -> &'static str
+pub const fn ai6_api::terminal::AgentTerminalSlot::since(self) -> u32
 pub enum ai6_api::terminal::StreamLine
 pub ai6_api::terminal::StreamLine::Json
 pub ai6_api::terminal::StreamLine::Json::rebuilt: bool
 pub ai6_api::terminal::StreamLine::Json::text: alloc::vec::Vec<u8>
 pub ai6_api::terminal::StreamLine::Json::value: ai6_api::OpaqueJson
 pub ai6_api::terminal::StreamLine::Text(alloc::string::String)
+#[non_exhaustive] pub enum ai6_api::terminal::TerminalRunSlot
+pub ai6_api::terminal::TerminalRunSlot::ExitStatus
+pub ai6_api::terminal::TerminalRunSlot::Kill
+pub ai6_api::terminal::TerminalRunSlot::Pid
+pub ai6_api::terminal::TerminalRunSlot::Read
+pub ai6_api::terminal::TerminalRunSlot::Resize
+pub ai6_api::terminal::TerminalRunSlot::Write
+impl ai6_api::terminal::TerminalRunSlot
+pub const fn ai6_api::terminal::TerminalRunSlot::name(self) -> &'static str
+pub const fn ai6_api::terminal::TerminalRunSlot::since(self) -> u32
 pub struct ai6_api::terminal::ExitInfo
 pub ai6_api::terminal::ExitInfo::code: core::option::Option<i64>
 pub ai6_api::terminal::ExitInfo::running: bool
@@ -335,10 +419,12 @@ pub fn ai6_api::terminal::TerminalOutputLimits::default() -> Self
 pub const ai6_api::terminal::READ_TIMED_OUT: i64
 pub const ai6_api::terminal::STREAM_COLS: u16
 pub trait ai6_api::terminal::AgentTerminal: core::marker::Send + core::marker::Sync
+pub fn ai6_api::terminal::AgentTerminal::has_slot(&self, ai6_api::terminal::AgentTerminalSlot) -> bool
 pub fn ai6_api::terminal::AgentTerminal::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn ai6_api::terminal::AgentTerminal::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn ai6_api::terminal::AgentTerminal::spawn_private(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 impl ai6_api::terminal::AgentTerminal for guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::AgentTerminal>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::AgentTerminal>::has_slot(&self, ai6_api::terminal::AgentTerminalSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::AgentTerminal>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::terminal::AgentTerminal> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::AgentTerminal>::spawn(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::AgentTerminal>::spawn_private(&self, &guatiao::value::value::Value) -> core::result::Result<guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun>, guatiao::library::kind::ProviderError>
@@ -348,6 +434,7 @@ pub fn ai6_api::terminal::TerminalOutputLimitsSetters::json_line_bytes(self, imp
 pub trait ai6_api::terminal::TerminalRun: core::marker::Send + core::marker::Sync
 pub fn ai6_api::terminal::TerminalRun::exit_status(&self, i64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn ai6_api::terminal::TerminalRun::exit_status_in(&self, i64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn ai6_api::terminal::TerminalRun::has_slot(&self, ai6_api::terminal::TerminalRunSlot) -> bool
 pub fn ai6_api::terminal::TerminalRun::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn ai6_api::terminal::TerminalRun::kill(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn ai6_api::terminal::TerminalRun::pid(&self) -> i64
@@ -357,6 +444,7 @@ pub fn ai6_api::terminal::TerminalRun::write(&self, &[u8]) -> core::result::Resu
 impl ai6_api::terminal::TerminalRun for guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::exit_status(&self, i64) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::exit_status_in(&self, i64, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::value::value::Value, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::has_slot(&self, ai6_api::terminal::TerminalRunSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::into_object(self) -> guatiao::library::kind::object::Object<dyn ai6_api::terminal::TerminalRun> where Self: core::marker::Sized + core::marker::Send + 'static
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::kill(&self) -> core::result::Result<(), guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::terminal::TerminalRun>::pid(&self) -> i64
@@ -373,6 +461,20 @@ pub ai6_api::tracker::TargetKind::Push
 pub ai6_api::tracker::TargetKind::Release
 impl ai6_api::tracker::TargetKind
 pub fn ai6_api::tracker::TargetKind::of_step(&str) -> core::option::Option<Self>
+#[non_exhaustive] pub enum ai6_api::tracker::TrackerSlot
+pub ai6_api::tracker::TrackerSlot::Capabilities
+pub ai6_api::tracker::TrackerSlot::Create
+pub ai6_api::tracker::TrackerSlot::Issue
+pub ai6_api::tracker::TrackerSlot::Landed
+pub ai6_api::tracker::TrackerSlot::Link
+pub ai6_api::tracker::TrackerSlot::Post
+pub ai6_api::tracker::TrackerSlot::PullForBranch
+pub ai6_api::tracker::TrackerSlot::Replies
+pub ai6_api::tracker::TrackerSlot::Target
+pub ai6_api::tracker::TrackerSlot::Update
+impl ai6_api::tracker::TrackerSlot
+pub const fn ai6_api::tracker::TrackerSlot::name(self) -> &'static str
+pub const fn ai6_api::tracker::TrackerSlot::since(self) -> u32
 pub struct ai6_api::tracker::IssueSpec
 pub ai6_api::tracker::IssueSpec::body: alloc::string::String
 pub ai6_api::tracker::IssueSpec::issue_type: core::option::Option<alloc::string::String>
@@ -509,6 +611,7 @@ pub const ai6_api::tracker::REVIEW_REPLY_PREFIX: &str
 pub trait ai6_api::tracker::Tracker: core::marker::Send + core::marker::Sync
 pub fn ai6_api::tracker::Tracker::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
 pub fn ai6_api::tracker::Tracker::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn ai6_api::tracker::Tracker::has_slot(&self, ai6_api::tracker::TrackerSlot) -> bool
 pub fn ai6_api::tracker::Tracker::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn ai6_api::tracker::Tracker::landed(&self, ai6_api::tracker::LandedRequest) -> core::result::Result<ai6_api::tracker::LandedAnswer, guatiao::library::kind::ProviderError>
 pub fn ai6_api::tracker::Tracker::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
@@ -520,6 +623,7 @@ pub fn ai6_api::tracker::Tracker::update(&self, ai6_api::tracker::TrackerUpdate)
 impl ai6_api::tracker::Tracker for guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::has_slot(&self, ai6_api::tracker::TrackerSlot) -> bool
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::landed(&self, ai6_api::tracker::LandedRequest) -> core::result::Result<ai6_api::tracker::LandedAnswer, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
@@ -531,6 +635,7 @@ pub fn guatiao::library::kind::proxy::Instance<dyn ai6_api::tracker::Tracker>::u
 impl ai6_api::tracker::Tracker for guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::capabilities(&self, core::option::Option<alloc::string::String>) -> core::result::Result<ai6_api::tracker::TrackerCapabilities, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::create(&self, ai6_api::tracker::IssueSpec) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
+pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::has_slot(&self, ai6_api::tracker::TrackerSlot) -> bool
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::issue(&self, alloc::string::String) -> core::result::Result<ai6_api::tracker::TrackerIssue, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::landed(&self, ai6_api::tracker::LandedRequest) -> core::result::Result<ai6_api::tracker::LandedAnswer, guatiao::library::kind::ProviderError>
 pub fn guatiao::library::kind::proxy::Remote<dyn ai6_api::tracker::Tracker>::link(&self, ai6_api::tracker::TrackerLink) -> core::result::Result<(), guatiao::library::kind::ProviderError>
