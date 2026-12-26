@@ -210,7 +210,7 @@ void main() {
     expect(find.byType(OoBackdrop), findsNothing);
     expect(find.text('2 online · 0 dark'), findsNothing);
     expect(find.text('1 online · 1 dark'), findsOneWidget);
-    expect(find.text('of 3 Runs'), findsOneWidget);
+    expect(find.text('of 9 Runs'), findsOneWidget);
     // A dark Station is shown once, in the Stations list under its tile, not again as an
     // attention item.
     expect(find.text('Station station-remote-02 has gone dark'), findsNothing);
@@ -237,8 +237,8 @@ void main() {
     await demoAt(tester, const Size(1400, 1550));
     await openPage(tester, 'Operations');
     expect(find.text('Operation G'), findsOneWidget);
-    expect(find.text('1 Mission'), findsOneWidget);
-    expect(find.text('working 1'), findsOneWidget);
+    expect(find.text('6 Missions'), findsOneWidget);
+    expect(find.text('working 2'), findsOneWidget);
   });
 
   testWidgets('Runs sort by state or update time and open without a '

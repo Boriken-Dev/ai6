@@ -54,8 +54,9 @@ void main() {
     );
     // The frame's bar: her name, one menu, Expand and Hide.
     expect(find.byTooltip('Moneypenny menu'), findsOneWidget);
-    expect(find.byTooltip('Expand'), findsOneWidget);
-    expect(find.byTooltip('Hide Moneypenny'), findsOneWidget);
+    expect(find.byTooltip('Expand (Ctrl+Alt+Shift+I)'), findsOneWidget);
+    // The top bar's button of hers says the same: the bar's and that one.
+    expect(find.byTooltip('Hide Moneypenny (Ctrl+Alt+I)'), findsWidgets);
     await tester.tap(find.byTooltip('Moneypenny menu'));
     await tester.pumpAndSettle();
     for (final entry in [
@@ -78,7 +79,7 @@ void main() {
         ShellFrame.of(tester.element(find.byType(ChatPanel))).focus.name,
         'right',
       );
-      await tester.tap(find.byTooltip('Back to the side'));
+      await tester.tap(find.byTooltip('Back to the side (Ctrl+Alt+Shift+I)'));
       await tester.pumpAndSettle();
       expect(chat.layout, ChatLayout.docked);
     },

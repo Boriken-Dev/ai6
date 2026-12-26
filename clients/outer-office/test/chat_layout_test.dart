@@ -279,7 +279,7 @@ void main() {
     );
     expect(tester.getSize(find.byType(ChatPanel)).width, 1400 - 226 - 1);
 
-    await tester.tap(find.byTooltip('Back to the side'));
+    await tester.tap(find.byTooltip('Back to the side (Ctrl+Alt+Shift+I)'));
     await tester.pumpAndSettle();
     expect(chat.layout, ChatLayout.docked);
     expect(find.text('Mission mission-1'), findsOneWidget);
@@ -350,14 +350,20 @@ void main() {
     await chord(tester, LogicalKeyboardKey.keyI);
     expect(chat.layout, ChatLayout.expanded);
 
-    // The frame's bar has her buttons (it names no shortcut), and Pop out is in her menu with its keys.
-    for (final tooltip in ['Back to the side', 'Hide Moneypenny']) {
-      expect(find.byTooltip(tooltip), findsOneWidget, reason: tooltip);
+    // The frame's bar has her buttons (with its keys in the tooltips), and Pop out is in her menu with its keys.
+    for (final tooltip in [
+      'Back to the side (Ctrl+Alt+Shift+I)',
+      'Hide Moneypenny (Ctrl+Alt+I)',
+    ]) {
+      expect(find.byTooltip(tooltip), findsWidgets, reason: tooltip);
     }
-    await tester.tap(find.byTooltip('Back to the side'));
+    await tester.tap(find.byTooltip('Back to the side (Ctrl+Alt+Shift+I)'));
     await tester.pumpAndSettle();
-    for (final tooltip in ['Expand', 'Hide Moneypenny']) {
-      expect(find.byTooltip(tooltip), findsOneWidget, reason: tooltip);
+    for (final tooltip in [
+      'Expand (Ctrl+Alt+Shift+I)',
+      'Hide Moneypenny (Ctrl+Alt+I)',
+    ]) {
+      expect(find.byTooltip(tooltip), findsWidgets, reason: tooltip);
     }
     await tester.tap(find.byTooltip('Moneypenny menu'));
     await tester.pumpAndSettle();
@@ -759,7 +765,8 @@ void headerTests() {
     await tester.pumpAndSettle();
     // The frame's bar is hers: her name, her menu with New conversation, and the close.
     expect(find.text('Moneypenny'), findsWidgets);
-    expect(find.byTooltip('Hide Moneypenny'), findsOneWidget);
+    // The top bar's button of hers says the same: the bar's and that one.
+    expect(find.byTooltip('Hide Moneypenny (Ctrl+Alt+I)'), findsWidgets);
     await tester.tap(find.byTooltip('Moneypenny menu'));
     await tester.pumpAndSettle();
     expect(find.text('New conversation'), findsOneWidget);

@@ -199,7 +199,7 @@ class MissionDetail extends StatelessWidget {
                       ),
                     ),
                     SizedBox(
-                      height: 300,
+                      height: 460,
                       child: GreenInkPage(
                         board: board,
                         route: const OoRoute(OoPage.greenInk)

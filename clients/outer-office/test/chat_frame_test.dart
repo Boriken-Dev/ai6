@@ -4,7 +4,8 @@ import 'package:caney/shell.dart' show PanelSlot, ShellFrame;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
-import 'package:outer_office/assistant/assistant_panel.dart' show MoneypennyAvatar;
+import 'package:outer_office/assistant/assistant_panel.dart'
+    show MoneypennyAvatar;
 import 'package:outer_office/assistant/chat_layout.dart';
 import 'package:outer_office/assistant/chat_region.dart';
 import 'package:outer_office/main.dart';
@@ -152,42 +153,45 @@ void main() {
       );
     });
 
-    testWidgets('the bar is hers: her portrait, her name in the display face and '
-        'the keys in the tooltips of its buttons', (tester) async {
-      await atSize(tester, const Size(1400, 900));
-      final board = signedIn(FakeChannel());
-      addTearDown(board.dispose);
-      await tester.pumpWidget(
-        OuterOfficeApp(board: board, desktopWindows: false),
-      );
-      await tester.pumpAndSettle();
-      tester
-          .widget<MissionBoardPage>(find.byType(MissionBoardPage))
-          .chat!
-          .open();
-      await tester.pumpAndSettle();
-      final bar = find.byType(ChatPanel);
-      expect(bar, findsOneWidget);
-      expect(find.byType(MoneypennyAvatar), findsOneWidget);
-      final name = tester.widget<Text>(
-        find
-            .descendant(
-              of: find.byType(ShellFrame),
-              matching: find.text('Moneypenny'),
-            )
-            .first,
-      );
-      expect(name.style?.fontFamily, 'Cinzel');
-      final tooltips = [
-        for (final tip in tester.widgetList<Tooltip>(find.byType(Tooltip)))
-          tip.message ?? '',
-      ];
-      expect(
-        tooltips.any((message) => message.contains('Ctrl+Alt+Shift+I')),
-        isTrue,
-        reason: 'the fill button names its keys: $tooltips',
-      );
-    });
+    testWidgets(
+      'the bar is hers: her portrait, her name in the display face and '
+      'the keys in the tooltips of its buttons',
+      (tester) async {
+        await atSize(tester, const Size(1400, 900));
+        final board = signedIn(FakeChannel());
+        addTearDown(board.dispose);
+        await tester.pumpWidget(
+          OuterOfficeApp(board: board, desktopWindows: false),
+        );
+        await tester.pumpAndSettle();
+        tester
+            .widget<MissionBoardPage>(find.byType(MissionBoardPage))
+            .chat!
+            .open();
+        await tester.pumpAndSettle();
+        final bar = find.byType(ChatPanel);
+        expect(bar, findsOneWidget);
+        expect(find.byType(MoneypennyAvatar), findsOneWidget);
+        final name = tester.widget<Text>(
+          find
+              .descendant(
+                of: find.byType(ShellFrame),
+                matching: find.text('Moneypenny'),
+              )
+              .first,
+        );
+        expect(name.style?.fontFamily, 'Cinzel');
+        final tooltips = [
+          for (final tip in tester.widgetList<Tooltip>(find.byType(Tooltip)))
+            tip.message ?? '',
+        ];
+        expect(
+          tooltips.any((message) => message.contains('Ctrl+Alt+Shift+I')),
+          isTrue,
+          reason: 'the fill button names its keys: $tooltips',
+        );
+      },
+    );
 
     testWidgets('mirrors the chat, which stays the one record: no store of '
         'its own, and another person does not inherit her layout', (

@@ -152,6 +152,10 @@ class _RunsPageState extends State<RunsPage> {
   bool _full = false;
   int _finishedShown = _finishedAtFirst;
 
+  /// The width of the Run beside the list that somebody dragged it to, kept while the app runs:
+  /// opening another Run, a page of its own and back, or another page and back leave it as it was.
+  static double? _paneWidth;
+
   @override
   void didUpdateWidget(RunsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -209,8 +213,9 @@ class _RunsPageState extends State<RunsPage> {
       detail: detail,
       onClose: _close,
       sized: SplitPart.second,
-      size: 520,
+      size: _paneWidth ?? 520,
       maxSize: 640,
+      onResized: (width) => _paneWidth = width,
       // 640 and 400 are the least of each: from 1040 they stand beside each other.
       listMin: 640,
       detailMin: 399,
@@ -283,74 +288,91 @@ class _RunsPageState extends State<RunsPage> {
     );
   }
 
+  /// What "Add filter" offers: each field the Runs on the board hold a value of.
+  List<OoFilterChoice> get _choices => [
+    (
+      field: 'state',
+      values: {for (final run in board.runs) run.state ?? 'working'}.toList(),
+    ),
+    (
+      field: 'operation_id',
+      values: {for (final run in board.runs) run.operationId}.toList(),
+    ),
+    (
+      field: 'station_id',
+      values: {for (final run in board.runs) ?run.stationId}.toList(),
+    ),
+    (
+      field: 'agent',
+      values: {for (final run in board.runs) ?run.agent}.toList(),
+    ),
+  ];
+
+  /// The person's choice of groups or table: one control, in the row of the search and the filter.
+  Widget _viewChoice() => ValueListenableBuilder<bool>(
+    valueListenable: OoTablePreferences.runsAsTable,
+    builder: (context, asTable, _) => SegmentedChoice<bool>(
+      key: const ValueKey('runs-view'),
+      label: 'Show Runs as',
+      compact: true,
+      options: const [
+        SegmentOption(value: false, label: 'Groups'),
+        SegmentOption(value: true, label: 'Table'),
+      ],
+      selected: asTable,
+      onChanged: (table) =>
+          unawaited(OoTablePreferences.chooseRunsView(table: table)),
+    ),
+  );
+
   Widget _list(double pageWidth) => LayoutBuilder(
     builder: (context, box) {
       final width = box.maxWidth;
       final runs = routeRuns(board, route);
       final selectedId = route['run_id'];
       final wide = width >= OoBreakpoints.phone;
-      final controls = Padding(
-        padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 12, 12, 0),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: OoFilterBar(
+      return ValueListenableBuilder<bool>(
+        valueListenable: OoTablePreferences.runsAsTable,
+        builder: (context, asTable, _) {
+          final table = asTable && wide;
+          // A sort, or a filter on state, is the person's order: one plain list.
+          final plain = route['sort'] != null || route['state'] != null;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!table)
+                _RunsToolbar(
+                  route: _listRoute,
+                  onRoute: _listRouted,
+                  choices: _choices,
+                  view: wide ? _viewChoice() : null,
+                  padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 12, 16, 4),
+                ),
+              OoFilterBar(
                 route: _listRoute,
                 onRoute: _listRouted,
-                padding: const EdgeInsets.only(top: 4),
+                padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 4, 16, 4),
               ),
-            ),
-            if (wide)
-              ValueListenableBuilder<bool>(
-                valueListenable: OoTablePreferences.runsAsTable,
-                builder: (context, asTable, _) => Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: SegmentedChoice<bool>(
-                    key: const ValueKey('runs-view'),
-                    label: 'Show Runs as',
-                    options: const [
-                      SegmentOption(value: false, label: 'Groups'),
-                      SegmentOption(value: true, label: 'Table'),
-                    ],
-                    selected: asTable,
-                    onChanged: (table) => unawaited(
-                      OoTablePreferences.chooseRunsView(table: table),
-                    ),
-                  ),
-                ),
-              ),
-            OoSortMenu(route: _listRoute, onRoute: _listRouted),
-          ],
-        ),
-      );
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          controls,
-          Expanded(
-            child: runs.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(24),
-                    child: Center(child: Text('No Runs match these filters.')),
-                  )
-                : ValueListenableBuilder<bool>(
-                    valueListenable: OoTablePreferences.runsAsTable,
-                    builder: (context, asTable, _) {
-                      // A sort, or a filter on state, is the person's order: one plain list.
-                      final plain =
-                          route['sort'] != null || route['state'] != null;
-                      if (asTable && wide) return _table(runs);
-                      return _rows(
+              Expanded(
+                child: runs.isEmpty
+                    ? const Padding(
+                        padding: EdgeInsets.all(24),
+                        child: Center(
+                          child: Text('No Runs match these filters.'),
+                        ),
+                      )
+                    : table
+                    ? _table(runs, selectedId)
+                    : _rows(
                         runs,
                         selectedId: selectedId,
                         width: width,
                         grouped: !asTable && !plain,
-                      );
-                    },
-                  ),
-          ),
-        ],
+                      ),
+              ),
+            ],
+          );
+        },
       );
     },
   );
@@ -385,7 +407,7 @@ class _RunsPageState extends State<RunsPage> {
             run: run,
             handle: board.handleOf(run.operationId, run.missionId),
             selected: run.runId == selectedId,
-            wide: width >= 780,
+            note: board.runNote(run),
             onTap: () => _choose(run),
           ),
         );
@@ -438,8 +460,14 @@ class _RunsPageState extends State<RunsPage> {
     );
   }
 
-  Widget _table(List<RunSummary> runs) => OoDataTable<RunSummary>(
+  Widget _table(
+    List<RunSummary> runs,
+    String? selectedId,
+  ) => OoDataTable<RunSummary>(
     rows: runs,
+    current: selectedId,
+    leading: [_viewChoice()],
+    fieldChoices: _choices,
     rowId: (run) => run.runId,
     narrowed: true,
     noun: 'Runs',
@@ -540,7 +568,8 @@ class _RunsPageState extends State<RunsPage> {
 }
 
 /// A group's heading: a mark, its name and its count. The mark's colour repeats the mark and the
-/// word, and none of them is the only sign of it.
+/// word, and none of them is the only sign of it. What needs a person has its count filled, the
+/// others outlined.
 class _GroupHeader extends StatelessWidget {
   const _GroupHeader({required this.group, required this.count});
 
@@ -554,8 +583,9 @@ class _GroupHeader extends StatelessWidget {
       RunGroup.needsPerson => (tokens.warning, OoIconName.greenInk),
       RunGroup.worthALook => (tokens.danger, OoIconName.interrupt),
       RunGroup.goingOn => (tokens.success, OoIconName.resume),
-      RunGroup.finished => (tokens.muted, OoIconName.pause),
+      RunGroup.finished => (tokens.muted, null),
     };
+    final filled = group == RunGroup.needsPerson;
     return Semantics(
       header: true,
       label: '${group.title}, $count',
@@ -566,7 +596,7 @@ class _GroupHeader extends StatelessWidget {
           children: [
             IconTheme.merge(
               data: IconThemeData(color: color, size: 18),
-              child: OoIcon(icon),
+              child: icon == null ? const Icon(Icons.check) : OoIcon(icon),
             ),
             const SizedBox(width: 8),
             Text(
@@ -576,7 +606,9 @@ class _GroupHeader extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             DecoratedBox(
+              key: ValueKey(('group-count', group)),
               decoration: BoxDecoration(
+                color: filled ? color : null,
                 border: Border.all(color: color),
                 borderRadius: BorderRadius.circular(12),
               ),
@@ -584,7 +616,15 @@ class _GroupHeader extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
                 child: Text(
                   '$count',
-                  style: Theme.of(context).textTheme.labelMedium,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: filled
+                        ? (ThemeData.estimateBrightnessForColor(color) ==
+                                  Brightness.dark
+                              ? const Color(0xFFFFFFFF)
+                              : const Color(0xFF000000))
+                        : null,
+                    fontWeight: filled ? FontWeight.w700 : null,
+                  ),
                 ),
               ),
             ),
@@ -595,22 +635,25 @@ class _GroupHeader extends StatelessWidget {
   }
 }
 
-/// One Run in the list: its Mission and Operation, its state and why, its age, and from 780 of the
-/// list also its Agent and the first eight characters of its ID. Pressing it, or Enter, opens it.
+/// One Run in the list, as the design has it: its Mission over its Operation, its state with an
+/// icon and a word and, under it, why when the server says (the Agent's request, what a Station
+/// has not said, how it failed), and its age at the end on one line. No ID is in it: the Run has
+/// it in its heading and its menu. It is as high as the density says. Pressing it, or Enter,
+/// opens it.
 class _RunRow extends StatelessWidget {
   const _RunRow({
     required this.run,
     required this.handle,
     required this.selected,
-    required this.wide,
     required this.onTap,
+    this.note,
     super.key,
   });
 
   final RunSummary run;
   final String handle;
   final bool selected;
-  final bool wide;
+  final String? note;
   final VoidCallback onTap;
 
   @override
@@ -620,10 +663,15 @@ class _RunRow extends StatelessWidget {
     final state = run.state ?? 'working';
     final phone = MediaQuery.sizeOf(context).width < OoBreakpoints.phone;
     final words = stateLine(state, run.reason);
+    // The person's density: Compact is caney's pointer height, Comfortable the finger's.
+    final vertical = tokens.look.density.vertical;
+    final pad = phone ? 12.0 : (8 + vertical * 2).clamp(3.0, 12.0);
     return Semantics(
       button: true,
       selected: selected,
-      label: '$handle, Operation ${OperationNames.of(run.operationId)}, $words',
+      label:
+          '$handle, Operation ${OperationNames.of(run.operationId)}, $words'
+          '${note == null ? '' : ', $note'}',
       excludeSemantics: true,
       onTap: onTap,
       child: Material(
@@ -631,7 +679,7 @@ class _RunRow extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Container(
-            constraints: BoxConstraints(minHeight: phone ? 72 : 52),
+            constraints: BoxConstraints(minHeight: phone ? 72 : 0),
             decoration: BoxDecoration(
               border: Border(
                 left: BorderSide(
@@ -641,8 +689,9 @@ class _RunRow extends StatelessWidget {
                 bottom: BorderSide(color: tokens.border),
               ),
             ),
-            padding: const EdgeInsets.fromLTRB(21, 8, 16, 8),
+            padding: EdgeInsets.fromLTRB(21, pad, 16, pad),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
                   flex: 4,
@@ -667,54 +716,36 @@ class _RunRow extends StatelessWidget {
                 const SizedBox(width: 12),
                 Expanded(
                   flex: 5,
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      OoStateMark(state, reason: run.reason),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          words,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.bodyMedium,
-                        ),
+                      Row(
+                        children: [
+                          OoStateMark(state, reason: run.reason),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              words,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.bodyMedium,
+                            ),
+                          ),
+                        ],
                       ),
+                      if (note != null)
+                        Text(
+                          note!,
+                          key: ValueKey(('run-note', run.runId)),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodySmall?.copyWith(color: tokens.muted),
+                        ),
                     ],
                   ),
                 ),
-                if (wide) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    flex: 2,
-                    child: Text(
-                      run.agent ?? '—',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: text.bodySmall?.copyWith(color: tokens.muted),
-                    ),
-                  ),
-                  SizedBox(
-                    width: 84,
-                    child: Tooltip(
-                      message: run.runId,
-                      child: Text(
-                        shortRunId(run.runId),
-                        style: text.bodySmall?.copyWith(
-                          fontFamily: 'monospace',
-                          color: tokens.muted,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
                 const SizedBox(width: 12),
-                SizedBox(
-                  width: 56,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: OoTime(run.updatedAt),
-                  ),
-                ),
+                OoTime(run.updatedAt, bare: true),
               ],
             ),
           ),
@@ -722,4 +753,106 @@ class _RunRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The row above the groups: the search and "Add filter" as the table has them, then the choice of
+/// groups or table and the sort, all in one row that wraps only when the list is too narrow.
+class _RunsToolbar extends StatefulWidget {
+  const _RunsToolbar({
+    required this.route,
+    required this.onRoute,
+    required this.choices,
+    required this.view,
+    required this.padding,
+  });
+
+  final OoRoute route;
+  final ValueChanged<OoRoute> onRoute;
+  final List<OoFilterChoice> choices;
+
+  /// The choice of groups or table, or none where there is no table.
+  final Widget? view;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  State<_RunsToolbar> createState() => _RunsToolbarState();
+}
+
+class _RunsToolbarState extends State<_RunsToolbar> {
+  late final _search = TextEditingController(text: widget.route['text'] ?? '');
+  final _focus = FocusNode();
+  Timer? _debounce;
+
+  @override
+  void didUpdateWidget(_RunsToolbar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final text = widget.route['text'] ?? '';
+    if (_search.text.trim() != text && !_focus.hasFocus) _search.text = text;
+  }
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _focus.dispose();
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _apply() {
+    final text = _search.text.trim();
+    try {
+      widget.onRoute(
+        widget.route.withField('text', text.isEmpty ? null : text),
+      );
+    } on FormatException {
+      // A text the route refuses (too long) is not applied.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: widget.padding,
+    child: Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 200, maxWidth: 260),
+          child: TextField(
+            key: const ValueKey('runs-search'),
+            controller: _search,
+            focusNode: _focus,
+            onChanged: (_) {
+              _debounce?.cancel();
+              _debounce = Timer(const Duration(milliseconds: 350), _apply);
+            },
+            onSubmitted: (_) => _apply(),
+            decoration: InputDecoration(
+              isDense: true,
+              prefixIcon: const Icon(Icons.search, size: 18),
+              hintText: 'Search Runs (/)',
+              suffixIcon: _search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: 'Clear search',
+                      icon: const Icon(Icons.close, size: 16),
+                      onPressed: () {
+                        _search.clear();
+                        _apply();
+                      },
+                    ),
+            ),
+          ),
+        ),
+        OoAddFilter(
+          route: widget.route,
+          onRoute: widget.onRoute,
+          choices: widget.choices,
+        ),
+        ?widget.view,
+        OoSortMenu(route: widget.route, onRoute: widget.onRoute),
+      ],
+    ),
+  );
 }

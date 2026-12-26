@@ -1,5 +1,7 @@
 import 'dart:convert' show jsonEncode;
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,9 +13,10 @@ import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/shell/run_detail.dart' show RunDetail;
 import 'package:outer_office/shell/runs_page.dart';
 import 'package:outer_office/widgets/oo_data_table.dart'
-    show OoTablePreferences;
+    show OoDensity, OoTablePreferences;
 
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart' as http_testing;
 
 import 'green_ink_test.dart' show FakeGreenInk, pendingRequest, signedIn;
 
@@ -203,8 +206,8 @@ void main() {
     expect(_row('a-1'), findsNothing);
   });
 
-  testWidgets('a row shows the first eight characters of the ID, and the '
-      'Run\'s menu copies the whole', (tester) async {
+  testWidgets('a row shows no ID; the Run\'s heading has its first eight '
+      'characters and its menu copies the whole', (tester) async {
     final board = await _board(FakeGreenInk(), [
       _run('0123456789-long-run-id'),
     ]);
@@ -226,10 +229,12 @@ void main() {
       ),
     );
     await _show(tester, board, 1200);
-    expect(find.text('01234567'), findsOneWidget);
-    expect(find.text('0123456789-long-run-id'), findsNothing);
+    // The group view has no column of IDs: the ID is in the Run's heading and menu.
+    expect(find.textContaining('01234567'), findsNothing);
     await tester.tap(_row('0123456789-long-run-id'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('Run 01234567'), findsOneWidget);
+    expect(find.text('0123456789-long-run-id'), findsNothing);
     await tester.tap(find.byTooltip('Run menu'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Copy Run ID'));
@@ -447,4 +452,177 @@ void main() {
       expect(rect.right, lessThanOrEqualTo(page));
     });
   }
+
+  group('the preview\'s data shows the page', () {
+    MissionBoard demoBoard() {
+      final board = MissionBoard(
+        apiOrigin: Uri.parse('https://oo.example'),
+        demo: true,
+        pollInterval: null,
+        client: http_testing.MockClient(
+          (request) => throw StateError('the preview sent ${request.url}'),
+        ),
+      );
+      addTearDown(board.dispose);
+      return board;
+    }
+
+    testWidgets('every group is drawn, the one that needs a person first '
+        'with its count filled', (tester) async {
+      await _show(tester, demoBoard(), 1200);
+      for (final heading in [
+        'Needs a person, 2',
+        'Worth a look, 2',
+        'Going on, 3',
+        'Finished, 2',
+      ]) {
+        expect(find.bySemanticsLabel(heading), findsOneWidget, reason: heading);
+      }
+      BoxDecoration count(RunGroup group) =>
+          tester
+                  .widget<DecoratedBox>(
+                    find.byKey(ValueKey(('group-count', group))),
+                  )
+                  .decoration
+              as BoxDecoration;
+      expect(count(RunGroup.needsPerson).color, isNotNull);
+      for (final group in [
+        RunGroup.worthALook,
+        RunGroup.goingOn,
+        RunGroup.finished,
+      ]) {
+        expect(count(group).color, isNull, reason: '$group is outlined');
+      }
+      // Finished has a tick, and not a pause sign.
+      expect(find.byIcon(Icons.check), findsWidgets);
+    });
+
+    testWidgets('a row: the Mission over the Operation, the state with its '
+        'words, why under it, the age at the end on one line, no ID', (
+      tester,
+    ) async {
+      final board = demoBoard();
+      await _show(tester, board, 1200);
+      final ask = _row('4f1c09d2-preview-run-010');
+      expect(
+        find.descendant(of: ask, matching: find.text('release-2-4')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: ask, matching: find.text('blocked · green ink')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: ask,
+          matching: find.text(
+            'quill wants to push origin:refs/heads/release/2.4',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _row('7be2a410-preview-run-011'),
+          matching: find.text('verifying · waiting for a decision'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _row('preview-run-008'),
+          matching: find.text('No word from its Station for 22 min'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: _row('c93d58e1-preview-run-012'),
+          matching: find.text('Tests failed three times'),
+        ),
+        findsOneWidget,
+      );
+      // A Run the server says nothing about has no line under its state.
+      expect(
+        find.byKey(const ValueKey(('run-note', '1a6f7c33-preview-run-013'))),
+        findsNothing,
+      );
+      // The age is one line, 7 min: not 'ago', no wrap.
+      final age = find.descendant(of: ask, matching: find.text('7 min'));
+      expect(age, findsOneWidget);
+      expect(tester.getSize(age).height, lessThan(24));
+      // No column of IDs in the group view.
+      expect(find.textContaining('4f1c09d2'), findsNothing);
+      expect(find.textContaining('preview-run'), findsNothing);
+    });
+
+    testWidgets('a row is as high as the density says, not taller', (
+      tester,
+    ) async {
+      // Compact is caney's pointer height, which a desktop has.
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final board = demoBoard();
+      await _show(tester, board, 1200);
+      final row = _row('1a6f7c33-preview-run-013');
+      final comfortable = tester.getSize(row).height;
+      OoTablePreferences.density.value = OoDensity.compact;
+      addTearDown(
+        () => OoTablePreferences.density.value = OoDensity.comfortable,
+      );
+      await tester.pumpAndSettle();
+      final compact = tester.getSize(_row('1a6f7c33-preview-run-013')).height;
+      expect(compact, lessThan(comfortable));
+      expect(comfortable, lessThanOrEqualTo(56));
+    });
+
+    testWidgets('above the list: the search, the filter and the choice of '
+        'groups or table in one row', (tester) async {
+      await _show(tester, demoBoard(), 1200);
+      final search = tester.getCenter(
+        find.byKey(const ValueKey('runs-search')),
+      );
+      final filter = tester.getCenter(find.text('Add filter'));
+      final choice = tester.getCenter(find.byKey(const ValueKey('runs-view')));
+      expect(filter.dy, closeTo(search.dy, 4));
+      expect(choice.dy, closeTo(search.dy, 4));
+      await tester.enterText(find.byKey(const ValueKey('runs-search')), 'hero');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(_row('c93d58e1-preview-run-012'), findsOneWidget);
+      expect(_row('1a6f7c33-preview-run-013'), findsNothing);
+    });
+
+    testWidgets('as a table the choice stays in the table\'s own row and the '
+        'open Run\'s row is marked', (tester) async {
+      OoTablePreferences.runsAsTable.value = true;
+      await _show(tester, demoBoard(), 1400);
+      expect(find.byKey(const ValueKey('runs-view')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runs-search')), findsNothing);
+      expect(find.byKey(const ValueKey('current row')), findsNothing);
+      await tester.tap(find.text('release-2-4'));
+      await tester.pumpAndSettle();
+      expect(find.byType(RunDetail), findsOneWidget);
+      expect(find.byKey(const ValueKey('current row')), findsOneWidget);
+    });
+
+    testWidgets('the Run beside the list keeps the width somebody gave it, '
+        'for the next Run and after a page of its own', (tester) async {
+      final board = demoBoard();
+      await _show(tester, board, 1400);
+      await tester.tap(_row('4f1c09d2-preview-run-010'));
+      await tester.pumpAndSettle();
+      final first = tester.getSize(find.byType(RunDetail)).width;
+      await tester.drag(
+        find.bySemanticsLabel('Resize the Run beside the list'),
+        const Offset(-80, 0),
+      );
+      await tester.pumpAndSettle();
+      final given = tester.getSize(find.byType(RunDetail)).width;
+      expect(given, isNot(closeTo(first, 1)));
+      await tester.tap(_row('7be2a410-preview-run-011'));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(find.byType(RunDetail)).width, closeTo(given, 1));
+    });
+  });
 }

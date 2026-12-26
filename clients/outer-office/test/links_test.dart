@@ -142,10 +142,10 @@ void main() {
       ('/audit', 'Operation G', '/operations?operation_id=G'),
       (
         '/green_ink',
-        'Mission mission-007',
-        '/missions?operation_id=G&mission_id=mission-007',
+        'Mission release-2-4',
+        '/missions?operation_id=G&mission_id=mission-010',
       ),
-      ('/green_ink', 'Agent 007', '/agents?operation_id=G&agent=007'),
+      ('/green_ink', 'Agent quill', '/agents?operation_id=G&agent=quill'),
       (
         '/briefings',
         'Parent Mission mission-007',
@@ -192,7 +192,7 @@ void main() {
       tester,
     ) async {
       final reported = await demoAt(tester, '/operations');
-      await tester.tap(find.widgetWithText(ActionChip, 'working 1'));
+      await tester.tap(find.widgetWithText(ActionChip, 'working 2'));
       await tester.pumpAndSettle();
       expect(
         locations(reported).last.$1,
@@ -234,7 +234,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.byKey(const ValueKey(('run-row', 'preview-run-008'))),
+      find.byKey(const ValueKey(('run-row', '4f1c09d2-preview-run-010'))),
       findsOneWidget,
     );
     expect(

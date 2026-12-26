@@ -328,6 +328,7 @@ class OoDataTable<T> extends StatefulWidget {
     this.noun = 'rows',
     this.cardsBelow = OoBreakpoints.compact,
     this.leading = const [],
+    this.current,
     this.narrowed = false,
     this.cardBuilder,
     this.cardActions,
@@ -393,6 +394,9 @@ class OoDataTable<T> extends StatefulWidget {
 
   /// Controls placed first in the toolbar, such as a refresh; on cards they join the count's row.
   final List<Widget> leading;
+
+  /// The id of the row whose detail is open beside the table: marked apart from the checked rows.
+  final String? current;
 
   @override
   State<OoDataTable<T>> createState() => _OoDataTableState<T>();
@@ -899,6 +903,7 @@ class _OoDataTableState<T> extends State<OoDataTable<T>> {
     final address = widget.address;
     return ItemTable<T>(
       rows: shown,
+      current: widget.current,
       rowId: widget.rowId,
       rowName: widget.searchText,
       columns: [

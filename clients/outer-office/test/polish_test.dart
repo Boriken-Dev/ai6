@@ -93,7 +93,7 @@ void main() {
     );
     for (final tooltip in [
       OoSearch.tooltip,
-      'Worth a look: 5',
+      'Needs a person: 5, Worth a look: 3',
       'Your account and settings',
     ]) {
       expect(find.byTooltip(tooltip), findsOneWidget, reason: tooltip);
@@ -148,8 +148,8 @@ void main() {
     tester,
   ) async {
     await demoAt(tester, const Size(1400, 900));
-    final bell = find.byTooltip('Worth a look: 5');
-    expect(find.descendant(of: bell, matching: find.text('5')), findsOneWidget);
+    final bell = find.byTooltip('Needs a person: 5, Worth a look: 3');
+    expect(find.descendant(of: bell, matching: find.text('8')), findsOneWidget);
     await tester.tap(bell);
     await tester.pumpAndSettle();
     final item = find.descendant(
@@ -278,7 +278,7 @@ void main() {
       'text': 'What needs a person?',
       'route': {'page': 'overview'},
     });
-    await tester.tap(find.byTooltip('Hide Moneypenny'));
+    await tester.tap(find.byTooltip('Hide Moneypenny (Ctrl+Alt+I)').last);
     await tester.pumpAndSettle();
     expect(find.byType(ChatPanel), findsNothing);
   });

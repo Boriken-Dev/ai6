@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:material_ui/material_ui.dart' show Icons;
 
 import 'oo_tokens.dart';
 
@@ -75,6 +76,7 @@ class OoIcon extends StatelessWidget {
 OoIconName? ooStateIcon(String state, {String? reason}) => switch (state) {
   'working' => OoIconName.resume,
   'parked' => OoIconName.pause,
+  'verifying' => OoIconName.greenInk,
   'blocked' when reason == 'green-ink' => OoIconName.greenInk,
   _ => null,
 };
@@ -92,6 +94,16 @@ class OoStateMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = OoTokens.of(context).stateColor(state);
     final icon = ooStateIcon(state, reason: reason);
+    final glyph = switch (state) {
+      'done' => Icons.check,
+      'queued' => Icons.schedule,
+      'stalled' => Icons.pause_circle_outline,
+      'failed' => Icons.crop_square,
+      _ => null,
+    };
+    if (icon == null && glyph != null) {
+      return Icon(glyph, size: size + 2, color: color);
+    }
     if (icon == null) {
       return SizedBox.square(
         dimension: size,

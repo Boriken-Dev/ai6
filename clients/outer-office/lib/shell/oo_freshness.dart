@@ -75,7 +75,10 @@ String ooExactTime(double seconds) {
 /// How long before [now] [seconds] was: `just now`, `12 s ago`, `5 min ago`, `3 h ago` or
 /// `2 d ago`; a time ahead of [now] (a deadline) reads `in 12 s`, `in 5 min` and so on.
 /// Within five seconds either way (clocks differ) it is `just now`.
-String ooRelativeTime(double seconds, {DateTime? now}) {
+///
+/// With [bare] a time before [now] is the span alone (`5 min`), for a list that says what it is
+/// the age of in its heading; the semantics of a [OoTime] still say `ago`.
+String ooRelativeTime(double seconds, {DateTime? now, bool bare = false}) {
   final elapsed = (now ?? ooClock()).difference(_at(seconds)).inSeconds;
   final span = elapsed.abs();
   if (span < 5) return 'just now';
@@ -86,14 +89,23 @@ String ooRelativeTime(double seconds, {DateTime? now}) {
       : span < 86400
       ? '${span ~/ 3600} h'
       : '${span ~/ 86400} d';
-  return elapsed < 0 ? 'in $text' : '$text ago';
+  return elapsed < 0 ? 'in $text' : (bare ? text : '$text ago');
 }
 
 /// A time as relative text, with the exact local time and zone in a tooltip and in the
 /// semantics label; `Not reported` when the data holds none. Order by the value, never by
 /// this text.
 class OoTime extends StatelessWidget {
-  const OoTime(this.seconds, {this.prefix = '', this.style, super.key});
+  const OoTime(
+    this.seconds, {
+    this.prefix = '',
+    this.style,
+    this.bare = false,
+    super.key,
+  });
+
+  /// The span alone (`7 min`), on one line, for a list row at the end of its line.
+  final bool bare;
 
   /// Unix time in seconds; `null` when the data does not say.
   final double? seconds;
@@ -116,13 +128,19 @@ class OoTime extends StatelessWidget {
       );
     }
     final relative = '$prefix${ooRelativeTime(at)}';
+    final shown = bare ? '$prefix${ooRelativeTime(at, bare: true)}' : relative;
     final exact = ooExactTime(at);
     return Tooltip(
       message: exact,
       child: Semantics(
         label: '$relative, $exact',
         excludeSemantics: true,
-        child: Text(relative, style: style),
+        child: Text(
+          shown,
+          style: style,
+          maxLines: bare ? 1 : null,
+          softWrap: !bare,
+        ),
       ),
     );
   }
