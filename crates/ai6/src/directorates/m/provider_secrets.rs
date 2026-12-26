@@ -32,6 +32,89 @@ pub struct SecretBearing<'a> {
     pub listed: &'a [String],
 }
 
+/// One step to a value inside a configuration: a key of a table, or the position in a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+impl Step {
+    fn text(&self) -> String {
+        match self {
+            Self::Key(key) => key.clone(),
+            Self::Index(at) => at.to_string(),
+        }
+    }
+}
+
+type Path = Vec<Step>;
+
+/// The field a path ends in: its last key, whatever positions in lists follow it.
+fn field_of(path: &[Step]) -> &str {
+    path.iter()
+        .rev()
+        .find_map(|step| match step {
+            Step::Key(key) => Some(key.as_str()),
+            Step::Index(_) => None,
+        })
+        .unwrap_or_default()
+}
+
+/// The value `path` leads to in `config`.
+fn value_at<'v>(config: &'v Map, path: &[Step]) -> Option<&'v Value> {
+    let (first, rest) = path.split_first()?;
+    let Step::Key(key) = first else {
+        return None;
+    };
+    let mut at = config.get(key.as_str())?;
+    for step in rest {
+        at = match step {
+            Step::Key(key) => TryAsRef::<Map>::try_as_ref(at)?.get(key.as_str())?,
+            Step::Index(index) => TryAsRef::<List>::try_as_ref(at)?.get(*index)?,
+        };
+    }
+    Some(at)
+}
+
+/// The value `path` leads to in `config`, to change.
+fn value_at_mut<'v>(config: &'v mut Map, path: &[Step]) -> Option<&'v mut Value> {
+    let (first, rest) = path.split_first()?;
+    let Step::Key(key) = first else {
+        return None;
+    };
+    let mut at = config.get_mut(key.as_str())?;
+    for step in rest {
+        at = match step {
+            Step::Key(key) => TryAsMut::<Map>::try_as_mut(at)?.get_mut(key.as_str())?,
+            Step::Index(index) => TryAsMut::<List>::try_as_mut(at)?.get_mut(*index)?,
+        };
+    }
+    Some(at)
+}
+
+/// Where each text inside `value` stands, below `path`: the value itself when it is one, and those in a
+/// list or a table. A reference (`{ secret = ... }`) holds none.
+fn leaves(value: &Value, path: &mut Path, found: &mut Vec<Path>) {
+    if TryAsRef::<str>::try_as_ref(value).is_some() {
+        found.push(path.clone());
+    } else if let Some(entries) = TryAsRef::<List>::try_as_ref(value) {
+        for (at, entry) in entries.iter().enumerate() {
+            path.push(Step::Index(at));
+            leaves(entry, path, found);
+            path.pop();
+        }
+    } else if <SecretRef as guatiao::FromValue>::from_value(value).is_err()
+        && let Some(fields) = TryAsRef::<Map>::try_as_ref(value)
+    {
+        for entry in fields.iter() {
+            path.push(Step::Key(entry.key().to_owned()));
+            leaves(entry.value(), path, found);
+            path.pop();
+        }
+    }
+}
+
 impl<'a> SecretBearing<'a> {
     /// The fields the provider's schema declares at the top.
     fn declared(&self) -> Vec<FieldRef<'a>> {
@@ -41,67 +124,87 @@ impl<'a> SecretBearing<'a> {
             .unwrap_or_default()
     }
 
-    /// Calls `visit` on each secret-bearing field of `config`, at any depth.
-    fn walk<E>(
-        &self,
-        config: &mut Map,
-        declared: &[FieldRef<'_>],
-        visit: &mut dyn FnMut(&str, &mut Value) -> Result<(), E>,
-    ) -> Result<(), E> {
-        for (key, value) in config.iter_mut() {
-            let field: &str = key;
-            let property = declared.iter().find(|property| property.key() == field);
-            let marked = property.is_some_and(FieldRef::is_sensitive);
-            if marked || self.listed.iter().any(|name| name == field) {
-                visit(field, value)?;
-            } else {
-                self.walk_into(field, value, property.copied(), visit)?;
-            }
-        }
-        Ok(())
+    /// The one walk: where each secret-bearing value of `config` stands, at any depth, in a table and in a list
+    /// (an entry of a list whose items the schema marks, or a field of the tables a list holds). Redaction, the
+    /// move into a sealed secret and the read of a reference all go where this says, so they cannot disagree.
+    fn marked(&self, config: &Map) -> Vec<Path> {
+        let mut found = Vec::new();
+        self.look(config, &self.declared(), &mut Vec::new(), &mut found);
+        found
     }
 
-    /// [`walk`](Self::walk) of what an unmarked `field` holds: a table's fields, and each entry of a list by the
-    /// schema of its items.
-    fn walk_into<E>(
+    fn look(
+        &self,
+        config: &Map,
+        declared: &[FieldRef<'_>],
+        path: &mut Path,
+        found: &mut Vec<Path>,
+    ) {
+        for entry in config.iter() {
+            let field: &str = entry.key();
+            let property = declared.iter().find(|property| property.key() == field);
+            let marked = property.is_some_and(FieldRef::is_sensitive);
+            path.push(Step::Key(field.to_owned()));
+            if marked || self.listed.iter().any(|name| name == field) {
+                found.push(path.clone());
+            } else {
+                self.look_into(field, entry.value(), property.copied(), path, found);
+            }
+            path.pop();
+        }
+    }
+
+    /// [`marked`](Self::marked) of what an unmarked `field` holds: a table's fields, and each entry of a list by
+    /// the schema of its items.
+    fn look_into(
         &self,
         field: &str,
-        value: &mut Value,
+        value: &Value,
         property: Option<FieldRef<'_>>,
-        visit: &mut dyn FnMut(&str, &mut Value) -> Result<(), E>,
-    ) -> Result<(), E> {
-        if let Some(inner) = TryAsMut::<Map>::try_as_mut(value) {
+        path: &mut Path,
+        found: &mut Vec<Path>,
+    ) {
+        if let Some(inner) = TryAsRef::<Map>::try_as_ref(value) {
             let nested: Vec<FieldRef<'_>> = property
                 .map(|property| property.kind().fields().collect())
                 .unwrap_or_default();
-            return self.walk(inner, &nested, visit);
-        }
-        if let Some(entries) = TryAsMut::<List>::try_as_mut(value) {
+            self.look(inner, &nested, path, found);
+        } else if let Some(entries) = TryAsRef::<List>::try_as_ref(value) {
             let item = property
                 .and_then(|property| TryAsRef::<Map>::try_as_ref(property.as_value()))
                 .and_then(|schema| schema.get("items"))
                 .and_then(|items| FieldRef::new(field, items));
-            for entry in entries.iter_mut() {
+            for (at, entry) in entries.iter().enumerate() {
+                path.push(Step::Index(at));
                 if item.as_ref().is_some_and(FieldRef::is_sensitive) {
-                    visit(field, entry)?;
+                    found.push(path.clone());
                 } else {
-                    self.walk_into(field, entry, item, visit)?;
+                    self.look_into(field, entry, item, path, found);
                 }
+                path.pop();
             }
         }
-        Ok(())
+    }
+
+    /// Where each text a secret-bearing value holds stands: [`marked`](Self::marked), then the texts in what it holds.
+    fn texts(&self, config: &Map) -> Vec<Path> {
+        let mut found = Vec::new();
+        for mut path in self.marked(config) {
+            if let Some(value) = value_at(config, &path) {
+                leaves(value, &mut path, &mut found);
+            }
+        }
+        found
     }
 
     /// `config` with each secret-bearing literal replaced by [`REDACTED`], in lists and tables too; a reference
     /// stays.
     pub fn redact(&self, config: &mut Map) {
-        let shown: Result<(), std::convert::Infallible> =
-            self.walk(config, &self.declared(), &mut |_, value| {
-                hide(value);
-                Ok(())
-            });
-        // Nothing in the visitor can fail.
-        let _ = shown;
+        for path in self.texts(config) {
+            if let Some(value) = value_at_mut(config, &path) {
+                *value = Value::from(REDACTED);
+            }
+        }
     }
 
     /// Replaces each reference in a secret-bearing field with what `read` gives for it; a literal
@@ -116,81 +219,44 @@ impl<'a> SecretBearing<'a> {
         config: &mut Map,
         read: &dyn Fn(&SecretRef) -> Result<Zeroizing<String>, String>,
     ) -> Result<(), String> {
-        self.walk(config, &self.declared(), &mut |field, value| {
+        for path in self.marked(config) {
+            let field = field_of(&path).to_owned();
+            let Some(value) = value_at_mut(config, &path) else {
+                continue;
+            };
             if TryAsRef::<Map>::try_as_ref(value).is_none() {
-                return Ok(());
+                continue;
             }
             let reference: SecretRef = crate::directorates::m::records::from_value(value)
                 .map_err(|_| format!("`{field}` is a credential: a secret reference"))?;
             let text = read(&reference).map_err(|why| format!("`{field}`: {why}"))?;
             *value = Value::from(text.as_str());
-            Ok(())
-        })
-    }
-
-    /// Each secret-bearing field of `config` that holds a text, at any depth, as the keys that lead to it and the
-    /// text: the same walk [`SecretBearing::redact`] makes, read-only so no copy of a value is made.
-    pub fn literal_paths(&self, config: &Map) -> Vec<(Vec<String>, Zeroizing<String>)> {
-        let mut found = Vec::new();
-        self.collect(config, &self.declared(), &mut Vec::new(), &mut found);
-        found
-    }
-
-    fn collect(
-        &self,
-        config: &Map,
-        declared: &[FieldRef<'_>],
-        path: &mut Vec<String>,
-        found: &mut Vec<(Vec<String>, Zeroizing<String>)>,
-    ) {
-        for entry in config.iter() {
-            let field: &str = entry.key();
-            let value = entry.value();
-            let property = declared.iter().find(|property| property.key() == field);
-            let marked = property.is_some_and(FieldRef::is_sensitive);
-            path.push(field.to_owned());
-            if marked || self.listed.iter().any(|name| name == field) {
-                if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
-                    found.push((path.clone(), Zeroizing::new(text.to_owned())));
-                }
-            } else if let Some(inner) = TryAsRef::<Map>::try_as_ref(value) {
-                let nested: Vec<FieldRef<'_>> = property
-                    .map(|property| property.kind().fields().collect())
-                    .unwrap_or_default();
-                self.collect(inner, &nested, path, found);
-            }
-            path.pop();
         }
+        Ok(())
+    }
+
+    /// Each text a secret-bearing field of `config` holds, at any depth, as the steps that lead to it (a key of a
+    /// table, or the position in a list as digits) and the text: the places [`SecretBearing::redact`] hides, read-only
+    /// so no copy of a value is made. [`set_at`] takes such a path.
+    pub fn literal_paths(&self, config: &Map) -> Vec<(Vec<String>, Zeroizing<String>)> {
+        self.texts(config)
+            .into_iter()
+            .filter_map(|path| {
+                let text = value_at(config, &path).and_then(TryAsRef::<str>::try_as_ref)?;
+                Some((
+                    path.iter().map(Step::text).collect(),
+                    Zeroizing::new(text.to_owned()),
+                ))
+            })
+            .collect()
     }
 
     /// The credential fields of `config` written as a literal, by name, so the report can list them.
     pub fn literals(&self, config: &Map) -> BTreeSet<String> {
-        let mut found = BTreeSet::new();
-        let mut copy = config.clone();
-        let _ = self.walk(
-            &mut copy,
-            &self.declared(),
-            &mut |field, value| -> Result<(), ()> {
-                if TryAsRef::<str>::try_as_ref(value).is_some() {
-                    found.insert(field.to_owned());
-                }
-                Ok(())
-            },
-        );
-        found
-    }
-}
-
-/// `value` with every text in it as [`REDACTED`]; a reference in it stays.
-fn hide(value: &mut Value) {
-    if TryAsRef::<str>::try_as_ref(value).is_some() {
-        *value = Value::from(REDACTED);
-    } else if let Some(entries) = TryAsMut::<List>::try_as_mut(value) {
-        entries.iter_mut().for_each(hide);
-    } else if <SecretRef as guatiao::FromValue>::from_value(value).is_err()
-        && let Some(fields) = TryAsMut::<Map>::try_as_mut(value)
-    {
-        fields.iter_mut().for_each(|(_, value)| hide(value));
+        self.texts(config)
+            .iter()
+            .map(|path| field_of(path).to_owned())
+            .collect()
     }
 }
 
@@ -266,20 +332,51 @@ fn same_as_shown(sent: &Value, stored: &Value) -> bool {
     sent == stored
 }
 
-/// Sets the value at `path` of `config` (each step a table), when every step but the last is one; whether it was set.
+/// Sets the value at `path` of `config`, as [`SecretBearing::literal_paths`] gives it: at each step the value so far
+/// is a table, which the step names a key of, or a list, which it names a position of (in digits). Every step but the
+/// last must lead somewhere; the last key of a table is set whether or not it was there, and the last position of a
+/// list must exist. Whether it was set.
 pub fn set_at(config: &mut Map, path: &[String], value: Value) -> bool {
-    let Some((last, parents)) = path.split_last() else {
+    set_in_table(config, path, value)
+}
+
+fn set_in_table(table: &mut Map, path: &[String], value: Value) -> bool {
+    let Some((first, rest)) = path.split_first() else {
         return false;
     };
-    let mut at = config;
-    for step in parents {
-        let Some(next) = at.get_mut(step).and_then(TryAsMut::<Map>::try_as_mut) else {
-            return false;
-        };
-        at = next;
+    if rest.is_empty() {
+        table.set(first.as_str(), value);
+        return true;
     }
-    at.set(last.as_str(), value);
-    true
+    match table.get_mut(first.as_str()) {
+        Some(next) => set_in(next, rest, value),
+        None => false,
+    }
+}
+
+fn set_in(at: &mut Value, path: &[String], value: Value) -> bool {
+    if let Some(table) = TryAsMut::<Map>::try_as_mut(at) {
+        return set_in_table(table, path, value);
+    }
+    let Some(list) = TryAsMut::<List>::try_as_mut(at) else {
+        return false;
+    };
+    let Some((first, rest)) = path.split_first() else {
+        return false;
+    };
+    let Some(slot) = first
+        .parse::<usize>()
+        .ok()
+        .and_then(|index| list.get_mut(index))
+    else {
+        return false;
+    };
+    if rest.is_empty() {
+        *slot = value;
+        true
+    } else {
+        set_in(slot, rest, value)
+    }
 }
 
 #[cfg(test)]
@@ -436,6 +533,142 @@ mod tests {
         assert_eq!(
             found.into_iter().collect::<Vec<_>>(),
             ["bind_password", "token"]
+        );
+    }
+
+    fn lists_schema() -> guatiao::Value {
+        guatiao_serde::from_serde(json!({"type": "object", "properties": {
+            "tokens": {"type": "array", "items": {"type": "string", "x-sensitive": true}},
+            "servers": {"type": "array", "items": {"type": "object", "properties": {
+                "host": {"type": "string"},
+                "password": {"type": "string", "x-sensitive": true}}}},
+            "deep": {"type": "object", "properties": {"groups": {"type": "array", "items": {
+                "type": "object", "properties": {"keys": {"type": "array",
+                    "items": {"type": "string", "x-sensitive": true}}}}}}}
+        }}))
+        .unwrap()
+    }
+
+    /// The value the steps lead to: a key of a table, or the position in a list.
+    fn lookup<'a>(config: &'a Map, path: &[String]) -> Option<&'a Value> {
+        let mut at: &Value = config.get(path.first()?)?;
+        for step in &path[1..] {
+            at = match TryAsRef::<Map>::try_as_ref(at) {
+                Some(table) => table.get(step)?,
+                None => TryAsRef::<List>::try_as_ref(at)?.get(step.parse::<usize>().ok()?)?,
+            };
+        }
+        Some(at)
+    }
+
+    /// How many texts at any depth of `value` are `wanted`.
+    fn texts_equal(value: &Value, wanted: &str) -> usize {
+        if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
+            usize::from(text == wanted)
+        } else if let Some(table) = TryAsRef::<Map>::try_as_ref(value) {
+            table
+                .iter()
+                .map(|entry| texts_equal(entry.value(), wanted))
+                .sum()
+        } else if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
+            items.iter().map(|item| texts_equal(item, wanted)).sum()
+        } else {
+            0
+        }
+    }
+
+    #[test]
+    fn redaction_and_the_move_go_to_the_same_places_in_a_list_a_table_in_a_list_and_a_nested_one() {
+        let marked = lists_schema();
+        let bearing = SecretBearing {
+            schema: Some(&marked),
+            listed: &[],
+        };
+        let config = map_of(json!({
+            "url": "ldaps://dc",
+            "tokens": [PLANTED, {"secret": "named"}, "second-held"],
+            "servers": [{"host": "h1", "password": PLANTED}, {"host": "h2", "password": "other-held"}],
+            "deep": {"groups": [{"keys": ["deep-held", {"secret": "named-too"}]}]},
+        }));
+        let found = bearing.literal_paths(&config);
+        let mut paths: Vec<String> = found.iter().map(|(path, _)| path.join(".")).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "deep.groups.0.keys.0",
+                "servers.0.password",
+                "servers.1.password",
+                "tokens.0",
+                "tokens.2"
+            ]
+        );
+        assert_eq!(
+            bearing.literals(&config).into_iter().collect::<Vec<_>>(),
+            ["keys", "password", "tokens"]
+        );
+
+        // What a read shows held is exactly what the move would take: no other place, and none missed.
+        let mut shown = config.clone();
+        bearing.redact(&mut shown);
+        for (path, _) in &found {
+            let held = lookup(&shown, path).and_then(TryAsRef::<str>::try_as_ref);
+            assert_eq!(held, Some(REDACTED), "{path:?}");
+        }
+        assert_eq!(
+            texts_equal(&Value::from(shown.clone()), REDACTED),
+            found.len()
+        );
+        assert!(!format!("{:?}", Value::from(shown.clone())).contains(PLANTED));
+        assert_eq!(text(&shown, "url"), Some("ldaps://dc"));
+        assert!(
+            lookup(&shown, &["tokens".to_owned(), "1".to_owned()]).is_some_and(|value| {
+                TryAsRef::<Map>::try_as_ref(value)
+                    .is_some_and(|table| table.get("secret").is_some())
+            })
+        );
+
+        // Moving each by its path leaves no literal, and the references stay where they were.
+        let mut moved = config.clone();
+        for (path, _) in &found {
+            let reference = map_of(json!({"secret": "sealed"}));
+            assert!(set_at(&mut moved, path, Value::from(reference)), "{path:?}");
+        }
+        assert!(bearing.literal_paths(&moved).is_empty());
+        let mut after = moved.clone();
+        bearing.redact(&mut after);
+        assert_eq!(
+            Value::from(after),
+            Value::from(moved.clone()),
+            "nothing is left to hold back"
+        );
+        assert_eq!(
+            lookup(
+                &moved,
+                &["servers".to_owned(), "1".to_owned(), "host".to_owned()]
+            )
+            .and_then(TryAsRef::<str>::try_as_ref),
+            Some("h2")
+        );
+    }
+
+    #[test]
+    fn a_position_in_a_list_that_is_not_there_or_is_no_number_sets_nothing() {
+        let mut config = map_of(json!({"tokens": ["a"], "inner": {"list": [{"k": "v"}]}}));
+        let set = |config: &mut Map, path: &[&str]| {
+            let path: Vec<String> = path.iter().map(|step| (*step).to_owned()).collect();
+            set_at(config, &path, Value::from("x"))
+        };
+        assert!(!set(&mut config, &["tokens", "1"]));
+        assert!(!set(&mut config, &["tokens", "first"]));
+        assert!(!set(&mut config, &["tokens", "0", "deeper"]));
+        assert!(!set(&mut config, &["missing", "0"]));
+        assert!(set(&mut config, &["tokens", "0"]));
+        assert!(set(&mut config, &["inner", "list", "0", "k"]));
+        assert_eq!(
+            lookup(&config, &["tokens".to_owned(), "0".to_owned()])
+                .and_then(TryAsRef::<str>::try_as_ref),
+            Some("x")
         );
     }
 }

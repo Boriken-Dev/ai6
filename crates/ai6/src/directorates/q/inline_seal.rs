@@ -327,23 +327,40 @@ fn references(
 ) {
     for entry in map.iter() {
         path.push(entry.key().to_owned());
-        if let Some(inner) = TryAsRef::<Map>::try_as_ref(entry.value()) {
-            if inner.len() == 1
-                && let Some(secret) = text_of(inner, "secret")
-            {
-                let key = path.join(".");
-                if is_sealed_name(secret, pool, account, &key) {
-                    out.push(MovedRef {
-                        account: account.to_owned(),
-                        key,
-                        secret: secret.to_owned(),
-                    });
-                }
-            } else {
-                references(inner, path, account, pool, out);
-            }
-        }
+        reference_in(entry.value(), path, account, pool, out);
         path.pop();
+    }
+}
+
+/// [`references`] of one value: a table is read as one, a list by the position of each entry.
+fn reference_in(
+    value: &Value,
+    path: &mut Vec<String>,
+    account: &str,
+    pool: &str,
+    out: &mut Vec<MovedRef>,
+) {
+    if let Some(inner) = TryAsRef::<Map>::try_as_ref(value) {
+        if inner.len() == 1
+            && let Some(secret) = text_of(inner, "secret")
+        {
+            let key = path.join(".");
+            if is_sealed_name(secret, pool, account, &key) {
+                out.push(MovedRef {
+                    account: account.to_owned(),
+                    key,
+                    secret: secret.to_owned(),
+                });
+            }
+        } else {
+            references(inner, path, account, pool, out);
+        }
+    } else if let Some(list) = TryAsRef::<List>::try_as_ref(value) {
+        for (at, entry) in list.iter().enumerate() {
+            path.push(at.to_string());
+            reference_in(entry, path, account, pool, out);
+            path.pop();
+        }
     }
 }
 
@@ -363,6 +380,9 @@ pub fn moved_secrets(definition: &StoredRecord, pool: &str) -> Vec<MovedRef> {
 /// Whether the pool record `definition` names the secret `name` anywhere, as `{ secret = "<name>" }`.
 pub fn references_secret(definition: &StoredRecord, name: &str) -> bool {
     fn within(value: &Value, name: &str) -> bool {
+        if let Some(list) = TryAsRef::<List>::try_as_ref(value) {
+            return list.iter().any(|entry| within(entry, name));
+        }
         let Some(map) = TryAsRef::<Map>::try_as_ref(value) else {
             return false;
         };
@@ -552,6 +572,67 @@ mod tests {
             shown["account"]["d"]["settings"]["extra"],
             json!({"token": {"secret": "pool.p.d.extra.token.0badc0df"}, "label": "x"})
         );
+    }
+
+    #[test]
+    fn a_credential_inside_a_list_is_found_sealed_in_place_and_found_again_as_moved() {
+        let listing: crate::providers::ProviderEntry = serde_json::from_value(json!({
+            "id": "list_accounts", "name": "l", "version": "0", "digest": "",
+            "kinds": ["account_provider"],
+            "account_kinds": [{"id": "multi", "title": "t", "settings": {"properties": {
+                "keys": {"type": "array", "items": {"type": "string", "x-sensitive": true}},
+                "servers": {"type": "array", "items": {"type": "object", "properties": {
+                    "host": {"type": "string"},
+                    "password": {"type": "string", "x-sensitive": true}}}}
+            }}}]
+        }))
+        .unwrap();
+        let reports = vec![("worker".to_owned(), vec![listing])];
+        let mut record = rec(json!({"handler": "claude", "account": {"m": {
+            "provider": "list_accounts", "kind": "multi",
+            "settings": {"keys": [PLANTED, "sk-second"],
+                "servers": [{"host": "h1", "password": "sk-third"}]}}}}));
+        let mut found = inline_credentials(&record, &reports).unwrap();
+        found.sort_by(|a, b| a.key.cmp(&b.key));
+        let keys: Vec<&str> = found.iter().map(|found| found.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["keys.0", "keys.1", "servers.0.password"],
+            "{found:?}"
+        );
+        assert_eq!(found[0].value.as_str(), PLANTED);
+        let mut names = Vec::new();
+        for credential in &found {
+            let name = sealed_name("p", "m", &credential.key);
+            rewrite(&mut record, "m", &credential.path, &name);
+            names.push(name);
+        }
+        assert!(inline_credentials(&record, &reports).unwrap().is_empty());
+        let shown = as_json(&record);
+        assert!(!shown.to_string().contains(PLANTED), "{shown}");
+        assert!(!shown.to_string().contains("sk-third"), "{shown}");
+        assert_eq!(
+            shown["account"]["m"]["settings"]["keys"],
+            json!([{"secret": names[0]}, {"secret": names[1]}])
+        );
+        assert_eq!(
+            shown["account"]["m"]["settings"]["servers"][0],
+            json!({"host": "h1", "password": {"secret": names[2]}})
+        );
+        // The moved values are found where they now stand, so a later write replaces them.
+        let mut moved: Vec<String> = moved_secrets(&record, "p")
+            .into_iter()
+            .map(|moved| format!("{}={}", moved.key, moved.secret))
+            .collect();
+        moved.sort();
+        let mut want: Vec<String> = found
+            .iter()
+            .zip(&names)
+            .map(|(credential, name)| format!("{}={name}", credential.key))
+            .collect();
+        want.sort();
+        assert_eq!(moved, want);
+        assert!(names.iter().all(|name| references_secret(&record, name)));
     }
 
     #[test]
