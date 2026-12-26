@@ -29,6 +29,7 @@ class OoAttention {
     required this.condition,
     required this.scope,
     required this.checkedAt,
+    this.attention = Attention.worthALook,
     this.kind = '',
     this.subject,
     this.detail,
@@ -46,6 +47,9 @@ class OoAttention {
 
   /// What was checked: `operation:G` or `station:NAME`.
   final String scope;
+
+  /// Whether it waits for the person or is worth their look.
+  final Attention attention;
 
   /// When the gateway read its source, as Unix seconds.
   final double checkedAt;
@@ -89,14 +93,23 @@ OoIconName attentionIcon(String kind) => switch (kind) {
   _ => OoIconName.stations,
 };
 
-/// What needs the person's attention: the gateway's summary, the same one Moneypenny reads, so
+/// What needs a person or is worth a look: the gateway's summary, the same one Moneypenny reads, so
 /// the page and her answer agree. Each item opens its own page; opening one changes nothing.
-/// Items that have passed come last and are muted.
+/// What needs a person comes first, then what is worth a look; items that have passed come last
+/// and are muted.
 List<OoAttention> attentionItems(MissionBoard board, OoTokens tokens) {
   final summary = board.attention;
   if (summary == null) return const [];
+  int place(AttentionEntry entry) =>
+      switch ((entry.condition, entry.attention)) {
+        (AttentionCondition.historical, _) => 2,
+        (_, Attention.needsPerson) => 0,
+        _ => 1,
+      };
+  final ordered = [...summary.items]
+    ..sort((a, b) => place(a).compareTo(place(b)));
   return [
-    for (final entry in summary.items)
+    for (final entry in ordered)
       OoAttention(
         icon: attentionIcon(entry.kind),
         color: switch (entry.condition) {
@@ -112,6 +125,7 @@ List<OoAttention> attentionItems(MissionBoard board, OoTokens tokens) {
         text: revealInvisible(entry.title),
         route: entry.route ?? const OoRoute(OoPage.overview),
         condition: entry.condition,
+        attention: entry.attention,
         scope: entry.scope,
         checkedAt: entry.checkedAt,
         detail: entry.detail == null ? null : revealInvisible(entry.detail!),
@@ -125,22 +139,31 @@ List<OoAttention> attentionItems(MissionBoard board, OoTokens tokens) {
   ];
 }
 
+/// The heading an item stands under in the bell and on Overview: what needs a person, what is
+/// worth a look, or what has passed.
+String attentionGroup(OoAttention item) =>
+    switch ((item.condition, item.attention)) {
+      (AttentionCondition.historical, _) => 'Past conditions',
+      (_, Attention.needsPerson) => 'Needs a person',
+      _ => 'Worth a look',
+    };
+
 /// What could not be read, named, when the summary is missing a source or is not live: the
 /// list may then be missing things, so it never says nothing needs the person.
 String? attentionGaps(MissionBoard board) {
   final summary = board.attention;
   final stale = board.gaps(attentionSources);
-  if (summary == null) return 'Could not be read: Attention.';
+  if (summary == null) return 'Could not be read: What needs a person.';
   if (stale.isNotEmpty) {
-    return 'Showing an earlier read: the latest attention check failed. '
+    return 'Showing an earlier read: the latest check failed. '
             '${summary.gaps ?? ''}'
         .trim();
   }
   return summary.gaps;
 }
 
-/// The bell, "Needs attention": a count of [attentionItems] and a menu listing them, each
-/// opening its page when the person may open it, then the controls the person asked for
+/// The bell: a count of [attentionItems], what needs a person and what is worth a look, and a
+/// menu listing them with what needs a person first, each opening its page when the person may open it, then the controls the person asked for
 /// that have not reached their end (each with the outcome so far).
 class AttentionBell extends StatelessWidget {
   const AttentionBell({
@@ -166,6 +189,15 @@ class AttentionBell extends StatelessWidget {
         .where((item) => item.condition != AttentionCondition.historical)
         .length;
     final open = board.attention?.openCount ?? listed;
+    // Of the open ones, those that wait for a person, counted before the list was cut as far as
+    // the listed items say.
+    final needs = items
+        .where(
+          (item) =>
+              item.condition != AttentionCondition.historical &&
+              item.attention == Attention.needsPerson,
+        )
+        .length;
     final omitted = board.attention?.omitted ?? 0;
     return MenuAnchor(
       alignmentOffset: const Offset(-260, 4),
@@ -176,12 +208,24 @@ class AttentionBell extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 320),
               child: Text(
                 gaps == null
-                    ? 'Nothing needs your attention.'
+                    ? 'Nothing needs a person or a look.'
                     : 'Nothing found in what loaded. $gaps',
               ),
             ),
           ),
-        for (final item in items)
+        for (final (index, item) in items.indexed) ...[
+          if (index == 0 ||
+              attentionGroup(items[index - 1]) != attentionGroup(item))
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+              child: Semantics(
+                header: true,
+                child: Text(
+                  attentionGroup(item).toUpperCase(),
+                  style: ooSectionLabel(context),
+                ),
+              ),
+            ),
           MenuItemButton(
             leadingIcon: IconTheme.merge(
               data: IconThemeData(color: item.color, size: 20),
@@ -203,6 +247,7 @@ class AttentionBell extends StatelessWidget {
               ),
             ),
           ),
+        ],
         if (omitted > 0)
           MenuItemButton(
             onPressed: pages.contains(OoPage.reports)
@@ -254,7 +299,12 @@ class AttentionBell extends StatelessWidget {
         ],
       ],
       builder: (context, controller, _) => IconButton(
-        tooltip: open == 0 ? 'Needs attention' : 'Needs attention: $open',
+        tooltip: open == 0
+            ? 'Nothing needs a person or a look'
+            : [
+                if (needs > 0) 'Needs a person: $needs',
+                if (open > needs) 'Worth a look: ${open - needs}',
+              ].join(', '),
         onPressed: () =>
             controller.isOpen ? controller.close() : controller.open(),
         icon: Badge(

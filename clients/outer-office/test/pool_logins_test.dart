@@ -353,7 +353,7 @@ void main() {
       ),
     );
     final reported = await openAt(tester, board, '/');
-    await tester.tap(find.byTooltip('Needs attention: 1'));
+    await tester.tap(find.byTooltip('Needs a person: 1'));
     await tester.pumpAndSettle();
     final item = find.descendant(
       of: find.byType(MenuItemButton),

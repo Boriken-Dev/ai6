@@ -115,7 +115,15 @@ void main() {
           buttons.keys,
           containsAll([search, 'Copy link to this page', ...railPages]),
         );
-        expect(buttons.keys, contains(startsWith('Needs attention')));
+        expect(
+          buttons.keys.any(
+            (name) =>
+                name.startsWith('Needs a person') ||
+                name.startsWith('Worth a look') ||
+                name.startsWith('Nothing needs a person'),
+          ),
+          isTrue,
+        );
         expect(
           buttons.keys,
           isNot(contains('')),

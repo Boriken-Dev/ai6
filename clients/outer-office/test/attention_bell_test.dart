@@ -60,7 +60,7 @@ void main() {
       find.descendant(of: find.byType(Badge), matching: find.text('105')),
       findsOneWidget,
     );
-    expect(find.byTooltip('Needs attention: 105'), findsOneWidget);
+    expect(find.byTooltip('Worth a look: 105'), findsOneWidget);
   });
 
   testWidgets('the menu says how many more were not shown', (tester) async {

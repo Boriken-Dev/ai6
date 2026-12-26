@@ -68,6 +68,7 @@ class RunSummary {
     this.exposure = const [],
     this.stationId,
     this.agent,
+    this.attention,
   });
 
   final String operationId;
@@ -94,22 +95,32 @@ class RunSummary {
   /// The Agent its Mission's brief names; `null` before the brief arrives.
   final String? agent;
 
-  /// A new state replaces the reason with [reason]; without one the reason stays.
-  RunSummary copyWith({String? state, int? sequence, String? reason}) =>
-      RunSummary(
-        operationId: operationId,
-        missionId: missionId,
-        runId: runId,
-        state: state ?? this.state,
-        reason: state == null ? this.reason : reason,
-        sequence: sequence ?? this.sequence,
-        updatedAt: state == null
-            ? updatedAt
-            : DateTime.now().millisecondsSinceEpoch / 1000,
-        exposure: exposure,
-        stationId: stationId,
-        agent: agent,
-      );
+  /// What the Run is for the person, as the gateway's one rule says: `needs_person`, `worth_a_look`,
+  /// or `null` when it needs neither. A word not known is read as worth a look (`attentionOf`).
+  final Attention? attention;
+
+  /// A new state replaces the reason with [reason], and with it what the Run is for the person
+  /// ([attention], which the gateway words again at its next read); without one the reason stays.
+  RunSummary copyWith({
+    String? state,
+    int? sequence,
+    String? reason,
+    Attention? attention,
+  }) => RunSummary(
+    operationId: operationId,
+    missionId: missionId,
+    runId: runId,
+    state: state ?? this.state,
+    reason: state == null ? this.reason : reason,
+    sequence: sequence ?? this.sequence,
+    updatedAt: state == null
+        ? updatedAt
+        : DateTime.now().millisecondsSinceEpoch / 1000,
+    exposure: exposure,
+    stationId: stationId,
+    agent: agent,
+    attention: state == null ? this.attention : attention,
+  );
 
   factory RunSummary.fromJson(Map<String, dynamic> json) =>
       RunSummary.fromWire(WireBoardRun.fromJson(json));
@@ -126,6 +137,7 @@ class RunSummary {
     exposure: wire.exposure,
     stationId: wire.stationId,
     agent: wire.agent,
+    attention: Attention.named(wire.attention),
   );
 }
 

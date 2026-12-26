@@ -93,7 +93,7 @@ void main() {
     );
     for (final tooltip in [
       OoSearch.tooltip,
-      'Needs attention: 5',
+      'Worth a look: 5',
       'Your account and settings',
     ]) {
       expect(find.byTooltip(tooltip), findsOneWidget, reason: tooltip);
@@ -145,7 +145,7 @@ void main() {
     tester,
   ) async {
     await demoAt(tester, const Size(1400, 900));
-    final bell = find.byTooltip('Needs attention: 5');
+    final bell = find.byTooltip('Worth a look: 5');
     expect(find.descendant(of: bell, matching: find.text('5')), findsOneWidget);
     await tester.tap(bell);
     await tester.pumpAndSettle();
@@ -265,14 +265,14 @@ void main() {
     // An empty chat offers the quick questions as chips.
     final chip = find.descendant(
       of: find.byType(ChatPanel),
-      matching: find.widgetWithText(ActionChip, 'What needs my attention?'),
+      matching: find.widgetWithText(ActionChip, 'What needs a person?'),
     );
     expect(chip, findsOneWidget);
     await tester.tap(chip);
     await tester.pumpAndSettle();
     expect(channel.sent.last, {
       'type': 'message',
-      'text': 'What needs my attention?',
+      'text': 'What needs a person?',
       'route': {'page': 'overview'},
     });
     await tester.tap(find.byTooltip('Hide Moneypenny'));

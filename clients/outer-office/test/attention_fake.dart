@@ -17,7 +17,18 @@ Map<String, Object?> attentionBody({
   'headline': '',
 };
 
-/// One item of the summary.
+/// The kinds the gateway says need a person (`attention_of` in `attention.rs`); every other kind is
+/// worth a look.
+const needsPersonKinds = {
+  'green_ink',
+  'secret_prompt',
+  'held_brief',
+  'mission_proposal',
+  'assistant_proposal',
+  'login_needs_person',
+};
+
+/// One item of the summary; its `attention` is the gateway's for its kind unless [attention] says.
 Map<String, Object?> attentionEntry({
   required String id,
   required String kind,
@@ -27,10 +38,14 @@ Map<String, Object?> attentionEntry({
   String scope = 'operation:operation-alpha',
   String? detail,
   double? since,
+  String? attention,
   double checkedAt = 1_900_000_000,
 }) => {
   'id': id,
   'kind': kind,
+  'attention':
+      attention ??
+      (needsPersonKinds.contains(kind) ? 'needs_person' : 'worth_a_look'),
   'condition': condition,
   'title': title,
   'detail': ?detail,

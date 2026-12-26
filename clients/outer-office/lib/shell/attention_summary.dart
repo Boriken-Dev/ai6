@@ -22,6 +22,29 @@ enum AttentionCondition {
   };
 }
 
+/// What an item or a Run is for the person, as the gateway says it: it waits for them, or it is
+/// worth their look. A word the app does not know is read as [worthALook].
+enum Attention {
+  /// Something only a person can give: a decision, an answer, a secret, a sign-in.
+  needsPerson('needs_person'),
+
+  /// A fault or a change, with nothing waiting on the person.
+  worthALook('worth_a_look');
+
+  const Attention(this.word);
+
+  /// The gateway's spelling.
+  final String word;
+
+  /// The attention a gateway [word] names; `null` (no word, as a Run that needs neither says)
+  /// stays `null`, and a word not known is [worthALook].
+  static Attention? named(Object? word) => switch (word) {
+    null => null,
+    'needs_person' => needsPerson,
+    _ => worthALook,
+  };
+}
+
 /// One thing that needs the person, or did, as `GET /v1/user/attention` says it.
 @immutable
 class AttentionEntry {
@@ -32,6 +55,7 @@ class AttentionEntry {
     required this.title,
     required this.scope,
     required this.checkedAt,
+    this.attention = Attention.worthALook,
     this.detail,
     this.entityKind,
     this.entityId,
@@ -64,6 +88,7 @@ class AttentionEntry {
       id: json['id'] as String,
       kind: json['kind'] as String,
       condition: AttentionCondition.named(json['condition']),
+      attention: Attention.named(json['attention']) ?? Attention.worthALook,
       title: json['title'] as String,
       detail: json['detail'] as String?,
       scope: json['scope'] as String? ?? '',
@@ -84,6 +109,9 @@ class AttentionEntry {
   /// `config_refused`, `report`, `charge_failed`, `charge_lapsed`, `charge_missing` or `login_needs_person`.
   final String kind;
   final AttentionCondition condition;
+
+  /// Whether it waits for the person or is worth their look: the gateway's rule, never the app's.
+  final Attention attention;
   final String title;
 
   /// Why the condition is what it is, when there is more to say.

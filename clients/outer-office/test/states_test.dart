@@ -324,7 +324,7 @@ void main() {
     expect(board.freshness(BoardSource.heldBriefs), OoFreshness.noAccess);
     expect(find.textContaining('Fix the login page'), findsNothing);
     // Not the person's to see is said, and is not a gap.
-    expect(find.text('Nothing needs your attention.'), findsOneWidget);
+    expect(find.text('Nothing needs a person or a look.'), findsOneWidget);
     expect(
       find.textContaining('Not visible to you, so not included: Held briefs.'),
       findsOneWidget,
@@ -340,7 +340,10 @@ void main() {
       ..heldStatus = 500
       ..held = [];
     await refresh(tester, board);
-    expect(find.textContaining('Nothing needs your attention'), findsNothing);
+    expect(
+      find.textContaining('Nothing needs a person or a look'),
+      findsNothing,
+    );
     expect(
       find.text(
         'Nothing found in what loaded. Could not be read: Held briefs.',
@@ -356,7 +359,7 @@ void main() {
       ..greenInk = [];
     final board = await signedIn(gateway);
     await openAt(tester, board, '/');
-    expect(find.text('Nothing needs your attention.'), findsOneWidget);
+    expect(find.text('Nothing needs a person or a look.'), findsOneWidget);
     expect(find.text('Nothing found in what loaded.'), findsNothing);
   });
 
@@ -392,7 +395,7 @@ void main() {
     final gateway = Gateway()..held = [];
     final board = await signedIn(gateway);
     final reported = await openAt(tester, board, '/');
-    final bell = find.byTooltip('Needs attention: 1');
+    final bell = find.byTooltip('Needs a person: 1');
     expect(bell, findsOneWidget);
     await tester.tap(bell);
     await tester.pumpAndSettle();
@@ -447,7 +450,7 @@ void main() {
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Needs attention'));
+    await tester.tap(find.byTooltip('Nothing needs a person or a look'));
     await tester.pumpAndSettle();
     expect(find.text('YOUR REQUESTS'), findsOneWidget);
     expect(

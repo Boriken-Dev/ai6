@@ -15,6 +15,7 @@ class WireBoardRun {
     this.exposure = const [],
     this.stationId,
     this.agent,
+    this.attention,
   });
 
   /// Project that owns the Mission.
@@ -47,6 +48,9 @@ class WireBoardRun {
   /// The Agent the Mission's published brief names; absent before the brief arrives or when it names none. Every Run of a Mission carries the same one.
   final String? agent;
 
+  /// What the Run is for the person, by the gateway's one rule: `needs_person` while it waits for one, `worth_a_look` when it stalled, failed or is held; absent when it needs neither.
+  final String? attention;
+
   factory WireBoardRun.fromJson(Map<String, dynamic> json) => WireBoardRun(
     operationId: json['operation_id'] as String,
     missionId: json['mission_id'] as String,
@@ -58,6 +62,7 @@ class WireBoardRun {
     exposure: json['exposure'] == null ? const [] : [for (final item0 in json['exposure'] as List<dynamic>) item0 as String],
     stationId: json['station_id'] == null ? null : json['station_id'] as String,
     agent: json['agent'] == null ? null : json['agent'] as String,
+    attention: json['attention'] == null ? null : json['attention'] as String,
   );
 }
 

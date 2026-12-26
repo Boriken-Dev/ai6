@@ -97,7 +97,7 @@ void main() {
     await tester.drag(entries, const Offset(0, -10000));
     await tester.pumpAndSettle();
 
-    await askMoneypenny(tester, 'What needs my attention?');
+    await askMoneypenny(tester, 'What needs a person?');
     expect(find.text('Raise station-control-01 to 6 Missions'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
     await tester.pumpAndSettle();

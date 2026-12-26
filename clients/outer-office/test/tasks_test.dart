@@ -395,7 +395,7 @@ void main() {
       '/',
       size: const Size(1400, 2400),
     );
-    await tester.tap(find.byTooltip('Needs attention: 1'));
+    await tester.tap(find.byTooltip('Needs a person: 1'));
     await tester.pumpAndSettle();
     await tester.tap(
       find.descendant(

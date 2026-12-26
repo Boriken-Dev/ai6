@@ -417,6 +417,7 @@ class MissionBoard extends ChangeNotifier
           missionId: 'mission-007',
           runId: 'preview-run-008',
           state: 'blocked',
+          attention: Attention.worthALook,
           sequence: 7,
           updatedAt: _demoNow() - 150,
           exposure: const ['tool:WebFetch'],
@@ -2788,6 +2789,8 @@ class MissionBoard extends ChangeNotifier
     );
     runs = List.unmodifiable(updated);
     notifyListeners();
+    // What the Run is for the person is the gateway's word, so the board is read again for it.
+    if (!demo && accessToken != null) unawaited(_read({BoardRead.board}));
   }
 
   @override

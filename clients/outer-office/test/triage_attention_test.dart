@@ -102,7 +102,7 @@ void main() {
       addTearDown(board.dispose);
       final reported = await openAt(tester, board, '/', size: size);
 
-      expect(find.byTooltip('Needs attention: 4'), findsOneWidget);
+      expect(find.byTooltip('Worth a look: 4'), findsOneWidget);
       expect(find.textContaining('Key in the CI log'), findsOneWidget);
       expect(
         find.textContaining('Charge of Operation G failed its last turn'),
@@ -137,7 +137,7 @@ void main() {
       final board = boardWith(_items, requests);
       addTearDown(board.dispose);
       final reported = await openAt(tester, board, '/', size: size);
-      await tester.tap(find.byTooltip('Needs attention: 4'));
+      await tester.tap(find.byTooltip('Worth a look: 4'));
       await tester.pumpAndSettle();
       expect(
         find.descendant(

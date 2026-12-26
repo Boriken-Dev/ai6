@@ -34,7 +34,7 @@ AssistantEntry read(
 
 /// The entries of a finished turn that looked up [lookups] things before answering.
 List<Map<String, Object?>> turn(int lookups) => [
-  {'role': 'person', 'text': 'What needs my attention?', 'at': 1.0},
+  {'role': 'person', 'text': 'What needs a person?', 'at': 1.0},
   for (var call = 0; call < lookups; call++)
     {
       'role': 'tools',
@@ -48,7 +48,8 @@ List<Map<String, Object?>> turn(int lookups) => [
     },
   {
     'role': 'moneypenny',
-    'text': 'Nothing needs attention now in All accessible Operations.',
+    'text':
+        'Nothing needs a person or a look now in All accessible Operations.',
     'at': 100.0,
   },
 ];
@@ -153,7 +154,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       await openChat(tester, FakeChannel(), turn(14), size: size);
       expect(
-        find.textContaining('Nothing needs attention now'),
+        find.textContaining('Nothing needs a person or a look now'),
         findsOneWidget,
       );
       expect(find.text('Sources checked (14)'), findsOneWidget);
@@ -167,7 +168,9 @@ void main() {
       // The answer is above the sources row.
       expect(
         tester
-            .getTopLeft(find.textContaining('Nothing needs attention now'))
+            .getTopLeft(
+              find.textContaining('Nothing needs a person or a look now'),
+            )
             .dy,
         lessThan(tester.getTopLeft(find.text('Sources checked (14)')).dy),
       );

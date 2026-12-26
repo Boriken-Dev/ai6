@@ -32,7 +32,7 @@ enum BoardSource {
   heldBriefs('Held briefs'),
   greenInk('Green ink requests'),
   proposals('Mission proposals'),
-  attention('Attention'),
+  attention('What needs a person'),
   timeline('Timeline'),
 
   /// Who the person is and which Operations they may read.

@@ -261,19 +261,42 @@ class OverviewPage extends StatelessWidget {
         ),
       ),
     );
-    final attentionBody = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final item in open)
-          _AttentionTile(
-            item: item,
-            phone: phone,
-            pages: pages,
-            onRoute: onRoute,
+    // What needs a person stands apart from what is worth a look; the read's gaps and scope close the
+    // last panel shown.
+    final needsPerson = [
+      for (final item in open)
+        if (item.attention == Attention.needsPerson) item,
+    ];
+    final worthALook = [
+      for (final item in open)
+        if (item.attention != Attention.needsPerson) item,
+    ];
+    Widget attentionPanel(
+      String title,
+      List<OoAttention> items, {
+      required bool last,
+    }) => OoPanel(
+      title: title,
+      trailing: Text('${items.length}', style: text.titleMedium),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: attentionHeight),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final item in items)
+                _AttentionTile(
+                  item: item,
+                  phone: phone,
+                  pages: pages,
+                  onRoute: onRoute,
+                ),
+              if (last && gaps != null) Text(gaps, style: muted),
+              if (last) _Checked(board: board),
+            ],
           ),
-        if (gaps != null) Text(gaps, style: muted),
-        _Checked(board: board),
-      ],
+        ),
+      ),
     );
     // A column, not a lazy list: Overview is a few panels, and every one of them is
     // built so search and screen readers see the whole page.
@@ -317,25 +340,26 @@ class OverviewPage extends StatelessWidget {
                           gaps != null
                               ? 'Nothing found in what loaded. $gaps'
                               : elsewhere
-                              ? 'Nothing else needs your attention.'
-                              : 'Nothing needs your attention.',
+                              ? 'Nothing else needs a person or a look.'
+                              : 'Nothing needs a person or a look.',
                         ),
                         _Checked(board: board),
                       ],
                     ),
                   ),
                 )
-              else
-                OoPanel(
-                  title: 'NEEDS ATTENTION',
-                  trailing: Text('${open.length}', style: text.titleMedium),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      maxHeight: attentionHeight,
-                    ),
-                    child: SingleChildScrollView(child: attentionBody),
+              else ...[
+                if (needsPerson.isNotEmpty)
+                  attentionPanel(
+                    'NEEDS A PERSON',
+                    needsPerson,
+                    last: worthALook.isEmpty,
                   ),
-                ),
+                if (needsPerson.isNotEmpty && worthALook.isNotEmpty)
+                  SizedBox(height: gap),
+                if (worthALook.isNotEmpty)
+                  attentionPanel('WORTH A LOOK', worthALook, last: true),
+              ],
               if (past.isNotEmpty) ...[
                 SizedBox(height: gap),
                 OoPanel(
@@ -712,7 +736,7 @@ class _OperationsPanel extends StatelessWidget {
       maxHeight: maxHeight,
       empty: 'No Operations you can see. A controller grants access to Operations.',
       filters: const [
-        ('attention', 'Needs attention'),
+        ('attention', 'Needs a look'),
         ('active', 'Active'),
         ('idle', 'Idle'),
         ('unknown', 'Unknown'),
@@ -744,7 +768,7 @@ class _OperationsPanel extends StatelessWidget {
         .length;
     final badges = [for (final mission in own) mission.badge];
     final (color, status, group) = badges.contains(MissionBadge.attention)
-        ? (tokens.warning, 'needs attention', 'attention')
+        ? (tokens.warning, 'needs a look', 'attention')
         : badges.contains(MissionBadge.active)
         ? (tokens.success, 'active', 'active')
         : badges.contains(MissionBadge.unknown)

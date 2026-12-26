@@ -1113,7 +1113,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
 /// The quick questions offered under her greeting on Overview and in an empty chat.
 const moneypennyPrompts = [
-  'What needs my attention?',
+  'What needs a person?',
   'Summarise the board',
   'Which Stations are dark?',
 ];

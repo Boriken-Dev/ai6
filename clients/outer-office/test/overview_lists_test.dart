@@ -153,7 +153,7 @@ void main() {
       find.text('idle · 1 of 2 settled Missions succeeded'),
       findsOneWidget,
     );
-    expect(find.textContaining('needs attention'), findsNothing);
+    expect(find.textContaining('needs a look'), findsNothing);
   });
 
   testWidgets('a_run_without_a_state_shows_unknown', (tester) async {
