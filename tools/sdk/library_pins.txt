@@ -13,9 +13,9 @@
 # a held value in every kind of field and keeps the entries after a held one in place: the form only.
 Boriken-Dev/guatiao b9912d1bfac30044ac59ffde5f7a746d3bdf8538 db837c57707d59e77779b903b5ba987f4c03292d
 # coqui-acp: the Dart packages name 6cd9b0a, whose chat draws only what changed in a streamed update
-# (coqui_acp_chat_ui's TranscriptFold, VersionedEntry and ChatScope); the Rust crates name 15f7d61, after
-# which only pins moved: no crate's API and no wire differs between the two.
-Boriken-Dev/coqui-acp 6cd9b0a96058970fdd59eaa435c249eb06ce059f 15f7d6196d12ab5b4f5fbdf87bf60944ce083a87
+# (coqui_acp_chat_ui's TranscriptFold, VersionedEntry and ChatScope); the Rust crates name 0ee8fbd (the branch `pins98`),
+# after 15f7d61 only pins moved (coqui-db at 0f084be5): no crate's API and no wire differs between the three.
+Boriken-Dev/coqui-acp 6cd9b0a96058970fdd59eaa435c249eb06ce059f 0ee8fbdfa35347387cee435e2b54f82c02965e38
 # cabuya: caney (pinned at aab4a879) names the cabuya Dart package at 3e879299, and a package two
 # revisions cannot be resolved together, so the app stays on it until caney moves. The Dart package
 # differs only in `lib/cabuya.dart` (20 lines added, 2 removed) and its mux test; the Rust crates
