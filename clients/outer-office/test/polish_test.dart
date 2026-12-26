@@ -136,9 +136,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(DataTable), findsNothing);
-    expect(find.text('preview-run-007'), findsOneWidget);
-    expect(find.text('Operation G'), findsNWidgets(2));
-    expect(find.text('Mission mission-007'), findsNWidgets(2));
+    // Runs open in groups, each Run a row of its own on a phone.
+    expect(
+      find.byKey(const ValueKey(('run-row', 'preview-run-007'))),
+      findsOneWidget,
+    );
+    expect(find.text('Going on'), findsWidgets);
   });
 
   testWidgets('the bell counts what needs attention and opens its page', (
