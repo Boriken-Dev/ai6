@@ -4137,6 +4137,7 @@ pub trait AccountStore {
                                                                                                 // the instant it is limited until: `reset` while ahead, else `fallback` on, never past `horizon` on, all
                                                                                                 // added to the clock limits are judged by (the database's on SQL, `now` on files); a later limit is kept
     fn clear_account_limit(&self, account: &AccountRef) -> io::Result<bool>;                   // whether it had one
+    fn registry_clock(&self, station_now: f64) -> io::Result<f64>;                             // the clock limits and renewals are judged by: the database's on SQL, `station_now` on files
     fn mark_sign_in_needed(&self, account: &AccountRef, why: &str) -> io::Result<()>;          // its Runs go to another account until cleared
     fn clear_sign_in_needed(&self, account: &AccountRef) -> io::Result<bool>;                  // a login sealed or renewed clears it too
     fn record_account_usage(&self, account: &AccountRef, tokens: u64, now: i64) -> io::Result<()>;  // 8 days kept
@@ -5760,7 +5761,8 @@ pub trait AccountLogin: Send + Sync {
 // makes when it moves each into a Registry secret (universal-exports' write of a pool; `credential_scope` picks the scope key).
 pub struct InlineCredential { pub account: String, pub key: String /* path joined with `.` */, pub path: Vec<String>, pub value: Zeroizing<String> }   // no Debug of the value
 pub fn inline_credentials(definition: &StoredRecord, reports: &Reports) -> Result<Vec<InlineCredential>, String>;
-    // each setting its kind's schema marks `x-sensitive`, at any depth (`SecretBearing::literal_paths`, the walk `redact_pool`
+    // each setting its kind's schema marks `x-sensitive`, at any depth and in a list (`SecretBearing::literal_paths`, the one walk `redact`, `resolve`
+    // and the move share; a position in a list is a decimal step of the path, and `set_at` takes it; the walk `redact_pool`
     // makes; an old `anthropic-auth-token`'s `auth_token`) holding a text but `<redacted>`; a reference and a harness kind are
     // skipped. Err (never a value) names the kind and provider of an account no host reports that holds a text, and an account
     // with `credentials = "sign-in"` that holds a credential: it is never moved or stored. Of a kind no host reports, any value that
@@ -8403,3 +8405,13 @@ of a run that ended done (`station/server/window_delta.rs`). `[operation.X.issue
 Agent comment per Mission, the default), `any` or `none`; a post that is only a file path is refused
 (`Refusal::BarePath`). A brief held only for the rate returns to the queue once `[vetting] rate_window`
 has rolled.
+
+## Added in the batch of 2026-12-26 (fixes98)
+
+- `directorates::q::logins::round_clock(registry, station_now) -> f64`: the clock a login round (its renewal leases and the `next_try`
+  after a failure) is judged by, `AccountStore::registry_clock`.
+- `directorates::m::placement::Degradation.kind` `charge-limit`: a charge whose every route is out at a limit that names its end; the subject
+  is the charge's scope.
+- `directorates::m::policies::facts::RecordFacts` (`StationFacts.records`, `StationFacts::with_record_credentials`): `records.inline_credentials`,
+  the settings of a `secret_provider`, an Operation's Source, a Theater's transport and an Agent's (or route's) handler that hold a credential
+  as a text, each `family.record.setting`, never the text.
