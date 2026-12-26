@@ -422,7 +422,6 @@ void main() {
       expect(find.text('State from · Run 2 · preview-run-007'), findsOneWidget);
       expect(tabOf('Brief'), findsOneWidget);
       expect(find.text('Open Run preview-run-007'), findsOneWidget);
-      expect(find.text('Open Run preview-run-008'), findsOneWidget);
       expect(
         find.text('No Run of this Mission is recorded on this Station.'),
         findsOneWidget,
@@ -445,7 +444,10 @@ void main() {
       );
       // The Station Watch lists the Mission whose run runs there.
       expect(find.text('RUNS HERE'), findsOneWidget);
-      expect(find.text('G › mission-007 · preview-run-007'), findsOneWidget);
+      expect(
+        find.text('harbor › flaky-login-test · preview-run-007'),
+        findsOneWidget,
+      );
       expect(
         find.descendant(
           of: find.byType(StationCard),
@@ -454,7 +456,9 @@ void main() {
         findsOneWidget,
       );
 
-      await tester.tap(find.text('G › mission-007 · preview-run-007'));
+      await tester.tap(
+        find.text('harbor › flaky-login-test · preview-run-007'),
+      );
       await tester.pumpAndSettle();
       expect(
         locations(reported).last.$1,
@@ -493,7 +497,6 @@ void main() {
       button('Station station-remote-02'),
       button('Station station-control-01'),
       button('Open Run preview-run-007'),
-      button('Open Run preview-run-008'),
     ];
     for (final link in links) {
       expect(link, findsOneWidget, reason: '$link');
@@ -582,9 +585,9 @@ void main() {
         demoBoard(),
         '/operations?operation_id=G',
       );
-      expect(find.text('Operation G'), findsWidgets);
+      expect(find.text('Operation harbor'), findsWidgets);
       expect(
-        find.textContaining(RegExp(r'^1 of \d+ Missions done$')),
+        find.textContaining(RegExp(r'^2 of \d+ Missions done$')),
         findsOneWidget,
       );
       expect(find.textContaining('Missions: '), findsOneWidget);

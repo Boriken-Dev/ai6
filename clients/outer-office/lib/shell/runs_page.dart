@@ -33,6 +33,7 @@ List<RunSummary> routeRuns(MissionBoard board, OoRoute route) {
       (text == null ||
           [
             run.operationId,
+            OperationNames.of(run.operationId),
             run.missionId,
             board.handleOf(run.operationId, run.missionId),
             run.runId,
@@ -56,7 +57,7 @@ List<RunSummary> routeRuns(MissionBoard board, OoRoute route) {
   final Comparable<Object>? Function(RunSummary)? key = switch (route['sort']) {
     'updated' || 'created' => (run) => run.updatedAt ?? 0,
     'state' => (run) => boardStates.indexOf(run.state ?? 'working'),
-    'operation' => (run) => run.operationId,
+    'operation' => (run) => OperationNames.of(run.operationId),
     'mission' => (run) => run.missionId,
     'run' => (run) => run.runId,
     _ => null,
@@ -470,6 +471,7 @@ class _RunsPageState extends State<RunsPage> {
     fieldChoices: _choices,
     rowId: (run) => run.runId,
     narrowed: true,
+    beside: [OperationNames.known],
     noun: 'Runs',
     route: _listRoute,
     onRoute: _listRouted,
@@ -483,9 +485,9 @@ class _RunsPageState extends State<RunsPage> {
       OoColumn(
         id: 'operation',
         label: 'Operation',
-        sortKey: (run) => run.operationId,
+        sortKey: (run) => OperationNames.of(run.operationId),
         cell: (context, run) => OoLink(
-          run.operationId,
+          OperationNames.of(run.operationId),
           route: OoLinkTo.operation(run.operationId),
           semanticLabel: 'Open Operation ${OperationNames.of(run.operationId)}',
         ),

@@ -418,8 +418,8 @@ void main() {
     );
     addTearDown(board.dispose);
     await openAt(tester, board, '/tasks', size: const Size(1400, 2400));
-    expect(find.text('Mission mission-007'), findsOneWidget);
-    expect(find.text('Mission mission-021'), findsOneWidget);
+    expect(find.text('Mission flaky-login-test'), findsOneWidget);
+    expect(find.text('Mission api-docs'), findsOneWidget);
     expect(
       find.text('Proposed by your assistant, outside AI6'),
       findsNWidgets(2),

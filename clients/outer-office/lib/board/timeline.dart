@@ -43,7 +43,7 @@ extension MissionBoardBoardTimeline on MissionBoard {
                     operationId: operationId,
                     stationId: 'station-control-01',
                     missionId: 'mission-007',
-                    runId: 'preview-run-008',
+                    runId: 'preview-run-007',
                   ),
                 ]
                 .where(

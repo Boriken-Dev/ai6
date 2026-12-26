@@ -387,16 +387,16 @@ void main() {
       await tester.enterText(find.byType(TextField).last, 'zzz-nothing');
       await tester.pumpAndSettle();
       expect(find.text('No matches in the loaded board'), findsOneWidget);
-      await tester.enterText(find.byType(TextField).last, 'mission-021');
+      await tester.enterText(find.byType(TextField).last, 'api-docs');
       await tester.pumpAndSettle();
       expect(find.text('Results in the loaded board'), findsOneWidget);
-      await tester.tap(find.text('Mission mission-021'));
+      await tester.tap(find.text('Mission api-docs'));
       await tester.pumpAndSettle();
       // It opens the Mission, not just its page.
       expect(
         find.descendant(
           of: find.byType(OoEntityHeader),
-          matching: find.text('mission-021'),
+          matching: find.text('api-docs'),
         ),
         findsNWidgets(2),
       );
@@ -422,7 +422,7 @@ void main() {
       await tester.tap(find.text(OoSearch.hint));
       await tester.pumpAndSettle();
       expect(find.textContaining('First 2 of '), findsOneWidget);
-      expect(find.text('Mission mission-021'), findsNothing);
+      expect(find.text('Mission api-docs'), findsNothing);
     });
   });
 }

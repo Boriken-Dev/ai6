@@ -79,7 +79,7 @@ Future<String> follow(
 void main() {
   group('a name opens its item', () {
     for (final (from, text, to) in const [
-      ('/overview', 'Operation G', '/operations?operation_id=G'),
+      ('/overview', 'Operation harbor', '/operations?operation_id=G'),
       (
         '/overview',
         'station-control-01',
@@ -95,8 +95,8 @@ void main() {
         'Resolve github item org/repo#7',
         '/briefings?tab=held&operation_id=G&item_id=source_github--org_repo_7',
       ),
-      ('/operations', 'Operation G', '/operations?operation_id=G'),
-      ('/missions', 'Operation G', '/operations?operation_id=G'),
+      ('/operations', 'Operation harbor', '/operations?operation_id=G'),
+      ('/missions', 'Operation harbor', '/operations?operation_id=G'),
       (
         '/missions',
         'Station station-control-01',
@@ -117,12 +117,8 @@ void main() {
         'Role case-officer',
         '/agents?tab=roles&operation_id=G&role=case-officer',
       ),
-      ('/runs', 'G', '/operations?operation_id=G'),
-      (
-        '/runs',
-        'mission-021',
-        '/missions?operation_id=L&mission_id=mission-021',
-      ),
+      ('/runs', 'harbor', '/operations?operation_id=G'),
+      ('/runs', 'api-docs', '/missions?operation_id=G&mission_id=mission-021'),
       ('/runs', 'station-remote-02', '/stations?station_id=station-remote-02'),
       (
         '/stations',
@@ -136,10 +132,10 @@ void main() {
       ),
       (
         '/timeline',
-        'Run preview-run-008',
-        '/runs?operation_id=G&run_id=preview-run-008',
+        'Run preview-run-007',
+        '/runs?operation_id=G&run_id=preview-run-007',
       ),
-      ('/audit', 'Operation G', '/operations?operation_id=G'),
+      ('/audit', 'Operation harbor', '/operations?operation_id=G'),
       (
         '/green_ink',
         'Mission release-2-4',
@@ -183,7 +179,7 @@ void main() {
       tester,
     ) async {
       final reported = await demoAt(tester, '/stations');
-      await tester.tap(find.widgetWithText(ActionChip, 'Operation G'));
+      await tester.tap(find.widgetWithText(ActionChip, 'Operation harbor'));
       await tester.pumpAndSettle();
       expect(locations(reported).last.$1, '/operations?operation_id=G');
     });
@@ -192,7 +188,8 @@ void main() {
       tester,
     ) async {
       final reported = await demoAt(tester, '/operations');
-      await tester.tap(find.widgetWithText(ActionChip, 'working 2'));
+      // atlas is listed first, harbor second.
+      await tester.tap(find.widgetWithText(ActionChip, 'working 1').last);
       await tester.pumpAndSettle();
       expect(
         locations(reported).last.$1,

@@ -413,8 +413,8 @@ class MissionBoard extends ChangeNotifier
           agent: 'technical-officer',
         ),
         RunSummary(
-          operationId: 'G',
-          missionId: 'mission-007',
+          operationId: 'A',
+          missionId: 'mission-016',
           runId: 'preview-run-008',
           state: 'stalled',
           attention: Attention.worthALook,
@@ -425,13 +425,13 @@ class MissionBoard extends ChangeNotifier
           agent: 'technical-officer',
         ),
         RunSummary(
-          operationId: 'L',
+          operationId: 'G',
           missionId: 'mission-021',
           runId: 'preview-run-021',
           state: 'done',
           sequence: 32,
-          updatedAt: _demoNow() - 7200,
-          stationId: 'station-remote-02',
+          updatedAt: _demoNow() - 86400,
+          stationId: 'station-control-01',
         ),
         // What the page shows in each group: a Run held on green ink with its request, one that
         // verifies and waits for a decision, one failed, two going on and one queued, one done.
@@ -448,7 +448,7 @@ class MissionBoard extends ChangeNotifier
           agent: 'quill',
         ),
         RunSummary(
-          operationId: 'G',
+          operationId: 'L',
           missionId: 'mission-011',
           runId: '7be2a410-preview-run-011',
           state: 'verifying',
@@ -459,7 +459,7 @@ class MissionBoard extends ChangeNotifier
           agent: 'marlow',
         ),
         RunSummary(
-          operationId: 'G',
+          operationId: 'A',
           missionId: 'mission-012',
           runId: 'c93d58e1-preview-run-012',
           state: 'failed',
@@ -470,7 +470,7 @@ class MissionBoard extends ChangeNotifier
           agent: 'quill',
         ),
         RunSummary(
-          operationId: 'G',
+          operationId: 'A',
           missionId: 'mission-013',
           runId: '1a6f7c33-preview-run-013',
           state: 'working',
@@ -494,18 +494,21 @@ class MissionBoard extends ChangeNotifier
           runId: '58d1c4aa-preview-run-015',
           state: 'done',
           sequence: 21,
-          updatedAt: _demoNow() - 86400,
+          updatedAt: _demoNow() - 7200,
           stationId: 'station-control-01',
           agent: 'quill',
         ),
       ];
       missionHandles = const {
+        ('G', 'mission-007'): 'flaky-login-test',
         ('G', 'mission-010'): 'release-2-4',
-        ('G', 'mission-011'): 'close-november',
-        ('G', 'mission-012'): 'hero-refresh',
-        ('G', 'mission-013'): 'flaky-login-test',
+        ('L', 'mission-011'): 'close-november',
+        ('A', 'mission-012'): 'hero-refresh',
+        ('A', 'mission-013'): 'es-translations',
         ('L', 'mission-014'): 'tax-table-2027',
         ('G', 'mission-015'): 'deps-weekly',
+        ('A', 'mission-016'): 'image-cdn',
+        ('G', 'mission-021'): 'api-docs',
       };
       missionBriefs = const [
         MissionBriefSummary(
@@ -569,6 +572,7 @@ class MissionBoard extends ChangeNotifier
         operations: [
           UserOperationAccess(
             operationId: 'G',
+            name: 'harbor',
             actions: [
               'mission.read',
               'mission.control',
@@ -576,6 +580,16 @@ class MissionBoard extends ChangeNotifier
               'audit.read',
               'agent.read',
             ],
+          ),
+          UserOperationAccess(
+            operationId: 'L',
+            name: 'ledger',
+            actions: ['mission.read', 'run.read'],
+          ),
+          UserOperationAccess(
+            operationId: 'A',
+            name: 'atlas',
+            actions: ['mission.read', 'run.read'],
           ),
         ],
         stations: [
@@ -634,7 +648,7 @@ class MissionBoard extends ChangeNotifier
             roles: ['control', 'execution'],
             running: 2,
             capacity: 4,
-            operations: ['G'],
+            operations: ['G', 'A'],
             headOfStation: StationLogReport(
               at: _demoNow().round() - 600,
               agent: '007',
@@ -674,7 +688,7 @@ class MissionBoard extends ChangeNotifier
       );
       heldBriefs = _demoHeldBriefs('G');
       missionProposals = _demoMissionProposals;
-      greenInkRequests = _demoGreenInk('G');
+      greenInkRequests = _demoGreenInk();
       attention = _demoAttention();
       for (final source in BoardSource.values) {
         _freshness[source] = OoFreshness.live;
@@ -1214,7 +1228,7 @@ class MissionBoard extends ChangeNotifier
           'green_ink:G:green-ink-preview',
           'green_ink',
           'quill waits for green ink to push origin:refs/heads/release/2.4 in '
-              'Operation G',
+              'Operation harbor',
           'operation:G',
           {
             'page': 'green_ink',
@@ -1226,13 +1240,13 @@ class MissionBoard extends ChangeNotifier
           since: now - 420,
         ),
         entry(
-          'green_ink:G:green-ink-preview-question',
+          'green_ink:L:green-ink-preview-question',
           'green_ink',
-          'marlow asks if November is closed in Operation G',
-          'operation:G',
+          'marlow asks if November is closed in Operation ledger',
+          'operation:L',
           {
             'page': 'green_ink',
-            'operation_id': 'G',
+            'operation_id': 'L',
             'request_id': 'green-ink-preview-question',
           },
           attention: Attention.needsPerson,
@@ -1240,23 +1254,23 @@ class MissionBoard extends ChangeNotifier
           since: now - 540,
         ),
         entry(
-          'blocked_run:G:preview-run-008',
+          'blocked_run:A:preview-run-008',
           'blocked_run',
-          'Run preview-run-008 of Mission mission-007 is stalled',
-          'operation:G',
-          {'page': 'runs', 'operation_id': 'G', 'run_id': 'preview-run-008'},
+          'Run preview-run-008 of Mission image-cdn is stalled',
+          'operation:A',
+          {'page': 'runs', 'operation_id': 'A', 'run_id': 'preview-run-008'},
           detail: 'No word from its Station for 22 min',
           runId: 'preview-run-008',
           since: now - 1320,
         ),
         entry(
-          'blocked_run:G:preview-run-012',
+          'blocked_run:A:preview-run-012',
           'blocked_run',
           'Run c93d58e1 of Mission hero-refresh failed',
-          'operation:G',
+          'operation:A',
           {
             'page': 'runs',
-            'operation_id': 'G',
+            'operation_id': 'A',
             'run_id': 'c93d58e1-preview-run-012',
           },
           detail: 'Tests failed three times',
@@ -1267,7 +1281,7 @@ class MissionBoard extends ChangeNotifier
           'held_brief:G:source_github--org_repo_7',
           'held_brief',
           'Brief "Resolve github item org/repo#7" is held for review in '
-              'Operation G',
+              'Operation harbor',
           'operation:G',
           {
             'page': 'briefings',
@@ -1282,7 +1296,7 @@ class MissionBoard extends ChangeNotifier
           'mission_proposal:G:proposal-preview-001',
           'mission_proposal',
           'Mission proposal "Review the role catalog" waits for a decision in '
-              'Operation G',
+              'Operation harbor',
           'operation:G',
           {
             'page': 'briefings',
@@ -1296,7 +1310,7 @@ class MissionBoard extends ChangeNotifier
         entry(
           'assistant_proposal:assistant-preview-001',
           'assistant_proposal',
-          'An assistant outside AI6 proposes: Queue a Mission in Operation G',
+          'An assistant outside AI6 proposes: Queue a Mission in Operation harbor',
           'person',
           {'page': 'tasks'},
           attention: Attention.needsPerson,
@@ -2388,10 +2402,10 @@ class MissionBoard extends ChangeNotifier
   }
 
   /// The steps waiting for green ink in an Operation, oldest first.
-  static List<GreenInkRequestSummary> _demoGreenInk(String operationId) => [
+  static List<GreenInkRequestSummary> _demoGreenInk() => [
     GreenInkRequestSummary(
       id: 'green-ink-preview',
-      operationId: operationId,
+      operationId: 'G',
       missionId: 'mission-010',
       runId: '4f1c09d2-preview-run-010',
       agent: 'quill',
@@ -2410,7 +2424,7 @@ class MissionBoard extends ChangeNotifier
     ),
     GreenInkRequestSummary(
       id: 'green-ink-preview-question',
-      operationId: operationId,
+      operationId: 'L',
       missionId: 'mission-011',
       runId: '7be2a410-preview-run-011',
       agent: 'marlow',
@@ -2425,7 +2439,7 @@ class MissionBoard extends ChangeNotifier
   ];
 
   Future<List<GreenInkRequestSummary>> loadGreenInk(String operationId) async {
-    if (demo) return _demoGreenInk(operationId);
+    if (demo) return _demoGreenInk();
     final path = canDecideGreenInk(operationId)
         ? '/v1/user/operations/${Uri.encodeComponent(operationId)}/green-ink'
         : canAnswerGreenInkQuestions(operationId)
@@ -2455,7 +2469,7 @@ class MissionBoard extends ChangeNotifier
     if (demo) {
       return [
         ExpiredGreenInkSummary(
-          request: _demoGreenInk(operationId).first,
+          request: _demoGreenInk().first,
           expiredAt: _demoNow() - 3_600,
         ),
       ];

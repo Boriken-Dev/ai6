@@ -329,7 +329,7 @@ void main() {
   ) async {
     await openAt(tester, '/missions?operation_id=G&mission_id=gone');
     expect(
-      find.text('Mission gone of Operation G was not found.'),
+      find.text('Mission gone of Operation harbor was not found.'),
       findsOneWidget,
     );
   });

@@ -1,6 +1,7 @@
 import 'package:caney/shell.dart' show KeptAlive, ShellTab, TabStrip;
 import 'package:material_ui/material_ui.dart';
 
+import '../shell/operation_names.dart';
 import 'oo_route.dart';
 
 /// How a route field is named on a filter chip.
@@ -37,10 +38,14 @@ const _labels = {
   'priority': 'Priority',
 };
 
+/// A field's value as a person reads it: an Operation by its name, anything else as it is.
+String _valueWords(String field, String value) =>
+    field == 'operation_id' ? OperationNames.of(value) : value;
+
 /// Field [key] of [route] as a chip says it, such as `State: failed, blocked`.
 String routeFieldLabel(OoRoute route, String key) =>
     '${key == 'tab' ? 'Tab' : _labels[key] ?? key}: '
-    '${key == 'state' && route.states.isNotEmpty ? route.states.join(', ') : route[key]}';
+    '${key == 'state' && route.states.isNotEmpty ? route.states.join(', ') : _valueWords(key, '${route[key]}')}';
 
 /// Every filter of [route] as a removable chip, and "Clear filters"; nothing when the route
 /// has none. The tab is not a filter.
@@ -248,7 +253,7 @@ List<Widget> addFilterEntries({
           for (final value in ({...choice.values}.toList()..sort()))
             MenuItemButton(
               onPressed: () => onRoute(route.withField(choice.field, value)),
-              child: Text(value),
+              child: Text(_valueWords(choice.field, value)),
             ),
         ],
         child: Text(_labels[choice.field] ?? choice.field),

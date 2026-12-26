@@ -71,9 +71,9 @@ void main() {
         )
         .first;
     for (final title in [
-      'station-control-01 hands mission-007 to build-box',
-      'Where G runs',
-      'Runs of mission-007',
+      'station-control-01 hands flaky-login-test to build-box',
+      'Where harbor runs',
+      'Runs of flaky-login-test',
     ]) {
       await tester.scrollUntilVisible(
         find.text(title),
@@ -150,7 +150,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byType(ChatPanel),
-        matching: find.textContaining('Operation G has one Mission'),
+        matching: find.textContaining('Operation harbor has flaky-login-test'),
       ),
       findsNothing,
     );

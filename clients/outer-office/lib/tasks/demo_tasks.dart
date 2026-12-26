@@ -12,7 +12,7 @@ class DemoTasks {
   /// Mission).
   static const via = <(String, String), QueuedVia>{
     ('G', 'mission-007'): QueuedVia.moneypenny,
-    ('L', 'mission-021'): QueuedVia.assistant,
+    ('G', 'mission-021'): QueuedVia.assistant,
   };
 
   /// The names of the keys the sample proposals came through, by ID.
@@ -43,7 +43,7 @@ class DemoTasks {
             condition: AttentionCondition.current,
             title:
                 'Mission proposal "Review the role catalog" waits for a decision '
-                'in Operation G',
+                'in Operation harbor',
             scope: 'operation:G',
             checkedAt: now,
             since: now - 1200,
@@ -58,7 +58,7 @@ class DemoTasks {
             id: 'key-preview-assistant',
           ),
           tool: 'propose_mission',
-          summary: 'Queue a Mission in Operation G: summarise last week\'s failed Runs',
+          summary: 'Queue a Mission in Operation harbor: summarise last week\'s failed Runs',
           method: 'POST',
           path: '/v1/user/operations/G/missions',
           body: const {

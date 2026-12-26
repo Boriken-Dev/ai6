@@ -90,30 +90,31 @@ void main() {
       unorderedEquals([
         'G/mission-007',
         'G/mission-010',
-        'G/mission-011',
-        'G/mission-012',
-        'G/mission-013',
         'G/mission-015',
+        'G/mission-021',
+        'L/mission-011',
         'L/mission-014',
-        'L/mission-021',
+        'A/mission-012',
+        'A/mission-013',
+        'A/mission-016',
       ]),
       reason: 'the reviewer turn is not a Mission of its own on the board',
     );
 
     await tester.tap(headerOf('Operation'));
     await tester.pumpAndSettle();
-    // Operation G's six, then Operation L's two.
-    expect(listedRows(tester).skip(6), ['L/mission-014', 'L/mission-021']);
+    // Operation A's three and Operation G's four, then Operation L's two.
+    expect(listedRows(tester).skip(7), ['L/mission-011', 'L/mission-014']);
     await tester.tap(headerOf('Operation'));
     await tester.pumpAndSettle();
     expect(
       listedRows(tester).take(2),
-      unorderedEquals(['L/mission-014', 'L/mission-021']),
+      unorderedEquals(['L/mission-011', 'L/mission-014']),
     );
 
     await tester.tap(selectAllBox());
     await tester.pumpAndSettle();
-    expect(find.text('8 selected'), findsOneWidget);
+    expect(find.text('9 selected'), findsOneWidget);
     for (final label in ['Cancel', 'Retry', 'Resume']) {
       expect(find.widgetWithText(OutlinedButton, label), findsOneWidget);
     }

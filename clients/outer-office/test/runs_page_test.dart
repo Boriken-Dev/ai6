@@ -472,6 +472,45 @@ void main() {
     expect(find.text('Open Green Ink'), findsOneWidget);
   });
 
+  testWidgets('an Operation is its name in the table, the filter menu and its '
+      'chip, and the search finds it by that name', (tester) async {
+    final board = await _board(FakeGreenInk(), [_run('named-1')]);
+    addTearDown(board.dispose);
+    board.userSession = const UserSessionSummary(
+      personId: 'p',
+      name: 'p',
+      displayName: 'P',
+      groups: [],
+      expiresAt: 0,
+      operations: [
+        UserOperationAccess(
+          operationId: 'G',
+          name: 'harbor',
+          actions: ['mission.read', 'run.read'],
+        ),
+      ],
+      stations: [],
+    );
+    await _show(tester, board, 1200);
+    await tester.enterText(find.byKey(const ValueKey('runs-search')), 'harbo');
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(_row('named-1'), findsOneWidget, reason: 'found by the name');
+
+    await tester.tap(find.text('Add filter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(SubmenuButton, 'Operation'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'harbor'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, 'Operation: harbor'), findsOneWidget);
+
+    OoTablePreferences.runsAsTable.value = true;
+    await _show(tester, board, 1200);
+    expect(find.text('harbor'), findsOneWidget);
+    expect(find.text('G'), findsNothing);
+  });
+
   // The widths the design names, with the chat docked (400 of the page) or not: the Run that
   // needs a person is in view without a scroll, and Sign is in view on its Run.
   for (final (window, docked) in [
@@ -560,6 +599,31 @@ void main() {
       }
       // Finished has a tick, and not a pause sign.
       expect(find.byIcon(Icons.check), findsWidgets);
+    });
+
+    testWidgets('its Missions and Operations are named, none of them twice', (
+      tester,
+    ) async {
+      await _show(tester, demoBoard(), 1200);
+      for (final (id, mission, operation) in [
+        ('4f1c09d2-preview-run-010', 'release-2-4', 'harbor'),
+        ('7be2a410-preview-run-011', 'close-november', 'ledger'),
+        ('preview-run-008', 'image-cdn', 'atlas'),
+        ('c93d58e1-preview-run-012', 'hero-refresh', 'atlas'),
+        ('preview-run-007', 'flaky-login-test', 'harbor'),
+        ('1a6f7c33-preview-run-013', 'es-translations', 'atlas'),
+        ('e07b9d25-preview-run-014', 'tax-table-2027', 'ledger'),
+        ('58d1c4aa-preview-run-015', 'deps-weekly', 'harbor'),
+        ('preview-run-021', 'api-docs', 'harbor'),
+      ]) {
+        for (final word in [mission, operation]) {
+          expect(
+            find.descendant(of: _row(id), matching: find.text(word)),
+            findsOneWidget,
+            reason: '$id says $word',
+          );
+        }
+      }
     });
 
     testWidgets('the state column starts at one place in every row, and why '

@@ -236,9 +236,10 @@ void main() {
   ) async {
     await demoAt(tester, const Size(1400, 1550));
     await openPage(tester, 'Operations');
-    expect(find.text('Operation G'), findsOneWidget);
-    expect(find.text('6 Missions'), findsOneWidget);
-    expect(find.text('working 2'), findsOneWidget);
+    expect(find.text('Operation harbor'), findsOneWidget);
+    expect(find.text('4 Missions'), findsOneWidget);
+    // harbor's one, and atlas's one.
+    expect(find.text('working 1'), findsNWidgets(2));
   });
 
   testWidgets('Runs sort by state or update time and open without a '
@@ -280,7 +281,8 @@ void main() {
               .dy
               .compareTo(tester.getTopLeft(find.byTooltip(b)).dy),
         );
-    expect(order(), ['preview-run-007', 'preview-run-008', 'preview-run-021']);
+    // By Operation's name: atlas, then harbor.
+    expect(order(), ['preview-run-008', 'preview-run-007', 'preview-run-021']);
     await tester.tap(find.text('Updated'));
     await tester.pumpAndSettle();
     expect(order(), ['preview-run-008', 'preview-run-021', 'preview-run-007']);
@@ -300,7 +302,7 @@ void main() {
     expect(order(), ['preview-run-021', 'preview-run-008', 'preview-run-007']);
     await tester.tap(find.text('Operation'));
     await tester.pumpAndSettle();
-    expect(order().last, 'preview-run-021', reason: 'Operation L after G');
+    expect(order().first, 'preview-run-008', reason: 'atlas before harbor');
 
     await tester.tap(find.byTooltip('preview-run-008'));
     await tester.pumpAndSettle();

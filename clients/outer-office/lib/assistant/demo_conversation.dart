@@ -181,15 +181,15 @@ class DemoAssistantChannel implements AssistantChannel {
         _entry('tools', 'mcp__moneypenny__board'),
         _entry(
           'moneypenny',
-          'Three things: Run **preview-run-008** of mission-007 is blocked '
-              'on green ink, a brief for Operation G is held for review, and '
+          'Three things: **release-2-4** is blocked on green ink, a brief '
+              'for Operation harbor is held for review, and '
               '**station-remote-02** is dark. Its Missions wait for placement; I can '
               'raise station-control-01\'s capacity so they run there.',
         ),
-        _entry('navigation', 'The blocked Runs of Operation G', {
+        _entry('navigation', 'The blocked Runs of Operation harbor', {
           'id': 'demo-nav-blocked',
           'route': {'page': 'runs', 'operation_id': 'G', 'state': 'blocked'},
-          'label': 'The blocked Runs of Operation G',
+          'label': 'The blocked Runs of Operation harbor',
         }),
         _entry('proposal', '', {
           'id': 'demo-proposal',
@@ -217,9 +217,9 @@ class DemoAssistantChannel implements AssistantChannel {
         _entry('tools', 'mcp__moneypenny__board, mcp__moneypenny__missions'),
         _entry(
           'moneypenny',
-          'Operation G has one Mission on the board, mission-007, on its second '
-              'attempt at station-control-01; one of its Runs is working and one '
-              'is blocked. Operation L\'s mission-021 is done.',
+          'Operation harbor has flaky-login-test on its second attempt at '
+              'station-control-01 and release-2-4 blocked on green ink; its '
+              'api-docs is done.',
         ),
         _entry('view', '', {
           'id': 'demo-view',
@@ -271,10 +271,10 @@ class DemoAssistantChannel implements AssistantChannel {
         }),
         _entry('view', '', {'id': 'demo-view-g', 'view': _operationG}),
         // The records she summarised.
-        _entry('navigation', 'The Missions of Operation G I summarised', {
+        _entry('navigation', 'The Missions of Operation harbor I summarised', {
           'id': 'demo-nav-g',
           'route': {'page': 'missions', 'operation_id': 'G'},
-          'label': 'The Missions of Operation G I summarised',
+          'label': 'The Missions of Operation harbor I summarised',
         }),
       ];
     }
@@ -283,7 +283,7 @@ class DemoAssistantChannel implements AssistantChannel {
         _entry('tools', 'mcp__moneypenny__stations'),
         _entry(
           'moneypenny',
-          'One: **station-remote-02** stopped checking in. It serves Operation L; '
+          'One: **station-remote-02** stopped checking in. It serves Operation ledger; '
               'see [its card](app:/stations?station_id=station-remote-02).',
         ),
         _entry('navigation', 'station-remote-02 on the Stations page', {
@@ -303,7 +303,7 @@ class DemoAssistantChannel implements AssistantChannel {
     ];
   }
 
-  /// Operation G as the sample's second view: its runs as a schedule, where it runs as a
+  /// Operation harbor as the sample's second view: its runs as a schedule, where it runs as a
   /// graph, Missions by state and Runs by Station as charts, and a drawing.
   static const Map<String, Object?> _operationG = {
     'messages': [
@@ -316,7 +316,7 @@ class DemoAssistantChannel implements AssistantChannel {
             {
               'id': 'root',
               'component': 'Ai6View',
-              'title': 'Operation G',
+              'title': 'Operation harbor',
               'children': [
                 'sched_runs',
                 'graph_where',
@@ -328,7 +328,7 @@ class DemoAssistantChannel implements AssistantChannel {
             {
               'id': 'sched_runs',
               'component': 'Ai6Schedule',
-              'title': 'Runs of mission-007',
+              'title': 'Runs of flaky-login-test',
               'rows': [
                 {
                   'label': 'run 1',
@@ -348,9 +348,9 @@ class DemoAssistantChannel implements AssistantChannel {
             {
               'id': 'graph_where',
               'component': 'Ai6Graph',
-              'title': 'Where G runs',
+              'title': 'Where harbor runs',
               'nodes': [
-                {'id': 'G', 'label': 'Operation G', 'kind': 'operation'},
+                {'id': 'G', 'label': 'Operation harbor', 'kind': 'operation'},
                 {
                   'id': 'control',
                   'label': 'station-control-01',
@@ -361,7 +361,7 @@ class DemoAssistantChannel implements AssistantChannel {
                 {'id': 'build', 'label': 'build-box', 'kind': 'theater'},
                 {
                   'id': 'mission',
-                  'label': 'mission-007',
+                  'label': 'flaky-login-test',
                   'kind': 'mission',
                   'state': 'blocked',
                 },
@@ -383,20 +383,20 @@ class DemoAssistantChannel implements AssistantChannel {
                 {
                   'name': 'done',
                   'points': [
-                    {'x': 'G', 'y': 4},
-                    {'x': 'L', 'y': 1},
+                    {'x': 'harbor', 'y': 4},
+                    {'x': 'ledger', 'y': 1},
                   ],
                 },
                 {
                   'name': 'working',
                   'points': [
-                    {'x': 'G', 'y': 1},
+                    {'x': 'harbor', 'y': 1},
                   ],
                 },
                 {
                   'name': 'blocked',
                   'points': [
-                    {'x': 'G', 'y': 1},
+                    {'x': 'harbor', 'y': 1},
                   ],
                 },
               ],
@@ -419,10 +419,10 @@ class DemoAssistantChannel implements AssistantChannel {
             {
               'id': 'svg_handoff',
               'component': 'Ai6Svg',
-              'title': 'station-control-01 hands mission-007 to build-box',
+              'title': 'station-control-01 hands flaky-login-test to build-box',
               'svg':
                   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80">'
-                  '<title>station-control-01 hands mission-007 to build-box</title>'
+                  '<title>station-control-01 hands flaky-login-test to build-box</title>'
                   '<rect x="10" y="20" width="80" height="40" rx="6" fill="none" '
                   'stroke="currentColor"/>'
                   '<text x="50" y="45" text-anchor="middle" fill="currentColor" '

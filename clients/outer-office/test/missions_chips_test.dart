@@ -47,8 +47,8 @@ void main() {
     );
     addTearDown(board.dispose);
     await openAt(tester, board, '/missions?via=assistant');
-    expect(find.textContaining('mission-021'), findsWidgets);
-    expect(find.textContaining('mission-007'), findsNothing);
+    expect(find.textContaining('api-docs'), findsWidgets);
+    expect(find.textContaining('flaky-login-test'), findsNothing);
   });
 
   testWidgets('a refused read behind a chip is an error, not an empty queue', (
