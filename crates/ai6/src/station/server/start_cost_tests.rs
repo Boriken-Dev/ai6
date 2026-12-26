@@ -10,11 +10,9 @@ use crate::directorates::m::config::stored::json;
 use tokio::sync::oneshot;
 
 use super::{DEFAULT_LEASE, ServeConfig, StationConfig, serve_with_options};
-use crate::bounds::Seconds;
 use crate::directorates::m::config::{ConfigProvider as _, ConfigRecord, ConfigScope, SqlProvider};
 use crate::directorates::registry::sql::{SqlDatabases, SqlOptions};
 use crate::directorates::registry::store::StationStore as _;
-use crate::station::limits::StationLimits;
 
 /// A small configuration and a larger one, as (pools, accounts of each).
 const SMALL: (usize, usize) = (1, 1);
@@ -29,7 +27,7 @@ fn seed(location: &str, (pools, accounts): (usize, usize)) {
             ConfigRecord::Station,
             &global,
             ConfigRecord::SINGLETON_KEY,
-            &json!({"roles": ["control"]}),
+            &json!({"roles": ["control"], "scheduler": {"interval": NEVER_AGAIN.as_secs()}}),
         )
         .unwrap();
     for pool in 0..pools {
@@ -77,8 +75,6 @@ async fn start_at(location: &str) -> (u64, u64) {
     let (opened_transactions, opened_statements) =
         (databases.transactions(), databases.statements());
     let (stop, stopped) = oneshot::channel::<()>();
-    let mut limits = StationLimits::default();
-    limits.scheduler.interval = Seconds(NEVER_AGAIN);
     let serving = tokio::spawn(serve_with_options(
         ServeConfig::new(SocketAddr::from(([127, 0, 0, 1], 0)))
             .config_dir(root.path().join("config"))
@@ -89,7 +85,6 @@ async fn start_at(location: &str) -> (u64, u64) {
                 StationConfig::builder()
                     .state_dir(root.path().join("state"))
                     .config_poll(NEVER_AGAIN)
-                    .limits(limits)
                     .build(),
             ),
         async move {
@@ -234,8 +229,8 @@ async fn a_change_made_after_the_program_read_the_configuration_is_applied() {
             .stations(DEFAULT_LEASE)
             .unwrap_or_default()
             .into_iter()
-            .find_map(|record| record.into_check_in().common.settings)
-            .and_then(|settings| settings.revision);
+            .find_map(|record| record.into_check_in().config)
+            .and_then(|config| config.revision);
         if told == Some(written.get().to_string()) {
             break;
         }
@@ -248,10 +243,10 @@ async fn a_change_made_after_the_program_read_the_configuration_is_applied() {
 
 /// What a start may ask of the database once its configuration is read as one snapshot, its
 /// accounts are declared in one write and what it read twice is read once. A second start with
-/// 15 accounts in 3 pools measured 31 transactions and 123 to 128 statements (SQLite and
-/// PostgreSQL); the bounds leave room for the timing of the Station's background work.
-const START_STATEMENTS: u64 = 140;
-const START_TRANSACTIONS: u64 = 36;
+/// 15 accounts in 3 pools measures 15 transactions and 72 statements; the bounds leave a few to
+/// spare.
+const START_STATEMENTS: u64 = 80;
+const START_TRANSACTIONS: u64 = 18;
 /// How many more a configuration of 15 accounts in 3 pools may ask than one of a single account.
 const GROWTH_STATEMENTS: u64 = 8;
 const GROWTH_TRANSACTIONS: u64 = 3;
