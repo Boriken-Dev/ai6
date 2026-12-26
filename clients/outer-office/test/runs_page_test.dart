@@ -414,14 +414,14 @@ void main() {
     await tester.tap(_row('provider-id-007'));
     await tester.pumpAndSettle();
     // Where the buttons of the request stood: a press meant for them, late, must open nothing.
+    // Beside the list the four do not fit: two buttons and the menu of the other two.
     final stood = [
-      for (final label in [
-        'Review and sign…',
-        'Reject…',
-        'Rework…',
-        'Talk it over…',
+      for (final button in [
+        find.text('Review and sign…'),
+        find.text('Reject…'),
+        find.byTooltip('More actions'),
       ])
-        tester.getRect(find.text(label)),
+        tester.getRect(button),
     ];
     await tester.tap(find.text('Review and sign…'));
     await tester.pumpAndSettle();

@@ -22,8 +22,11 @@ import 'green_ink_moved.dart';
 import 'green_ink_reason.dart';
 import 'note_limit.dart';
 import '../widgets/oo_inline.dart';
+import '../widgets/oo_one_row.dart';
 
 export 'green_ink_reason.dart' show GreenInkLink, SourcePageSummary;
+
+const _offlineWords = 'Signing needs a connection.';
 
 /// One bounded option an Agent offers on a green ink request.
 @immutable
@@ -1245,6 +1248,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
           canDecide: canDecide,
           canAnswerQuestion: canAnswerQuestion,
           busy: _busy || offline,
+          offReason: offline ? _offlineWords : null,
         );
         if (!offline) return buttons;
         return Column(
@@ -1261,10 +1265,7 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
                 ),
                 const SizedBox(width: 8),
                 const Flexible(
-                  child: Text(
-                    'Signing needs a connection.',
-                    key: ValueKey('signing-offline'),
-                  ),
+                  child: Text(_offlineWords, key: ValueKey('signing-offline')),
                 ),
               ],
             ),
@@ -1279,12 +1280,17 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
     required bool canDecide,
     required bool canAnswerQuestion,
     required bool busy,
+    required String? offReason,
   }) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        if (request.question) ...[
+    final reject = OutlinedButton(
+      onPressed: busy ? null : () => _ask(approve: false),
+      child: const Text('Reject…'),
+    );
+    if (request.question) {
+      return Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
           if (canAnswerQuestion)
             FilledButton(
               onPressed: busy
@@ -1296,41 +1302,59 @@ class _GreenInkRequestViewState extends State<GreenInkRequestView> {
                     },
               child: const Text('Submit answers'),
             ),
-          if (canDecide)
-            OutlinedButton(
-              onPressed: busy ? null : () => _ask(approve: false),
-              child: const Text('Reject…'),
+          if (canDecide) reject,
+        ],
+      );
+    }
+    if (!canDecide) return const SizedBox.shrink();
+    final sign = FilledButton(
+      onPressed: busy || (request.options.isNotEmpty && _selectedOption == null)
+          ? null
+          : () {
+              final (answers, ok) = _validateForm();
+              if (!ok) return;
+              _ask(approve: true, option: _selectedOption, answers: answers);
+            },
+      child: const Text('Review and sign…'),
+    );
+    final rework = busy ? null : _promptRework;
+    final say = busy ? null : _promptSay;
+    // Where the four do not fit in one row, the two that decide stay and the other two are in a
+    // menu, in the design's order.
+    return OoOneRowOr(
+      row: [
+        sign,
+        reject,
+        OutlinedButton(onPressed: rework, child: const Text('Rework…')),
+        OutlinedButton(onPressed: say, child: const Text('Talk it over…')),
+      ],
+      otherwise: Row(
+        children: [
+          Expanded(flex: 5, child: reject),
+          const SizedBox(width: 8),
+          Expanded(flex: 7, child: sign),
+          const SizedBox(width: 4),
+          MenuAnchor(
+            menuChildren: [
+              MenuItemButton(onPressed: rework, child: const Text('Rework…')),
+              MenuItemButton(
+                onPressed: say,
+                child: const Text('Talk it over…'),
+              ),
+              if (offReason != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                  child: Text(offReason),
+                ),
+            ],
+            builder: (context, menu, _) => IconButton(
+              tooltip: 'More actions',
+              onPressed: () => menu.isOpen ? menu.close() : menu.open(),
+              icon: const Icon(Icons.more_vert),
             ),
-        ] else if (canDecide) ...[
-          FilledButton(
-            onPressed:
-                busy || (request.options.isNotEmpty && _selectedOption == null)
-                ? null
-                : () {
-                    final (answers, ok) = _validateForm();
-                    if (!ok) return;
-                    _ask(
-                      approve: true,
-                      option: _selectedOption,
-                      answers: answers,
-                    );
-                  },
-            child: const Text('Review and sign…'),
-          ),
-          OutlinedButton(
-            onPressed: busy ? null : () => _ask(approve: false),
-            child: const Text('Reject…'),
-          ),
-          OutlinedButton(
-            onPressed: busy ? null : _promptRework,
-            child: const Text('Rework…'),
-          ),
-          OutlinedButton(
-            onPressed: busy ? null : _promptSay,
-            child: const Text('Talk it over…'),
           ),
         ],
-      ],
+      ),
     );
   }
 
