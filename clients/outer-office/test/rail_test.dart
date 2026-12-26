@@ -200,7 +200,13 @@ void main() {
       final semantics = tester.ensureSemantics();
       await demoAt(tester, phone);
       final bar = find.byKey(ShellFrame.phoneBarKey);
-      for (final label in ['Overview', 'Missions', 'Runs', 'Green Ink', 'More']) {
+      for (final label in [
+        'Overview',
+        'Missions',
+        'Runs',
+        'Green Ink',
+        'More',
+      ]) {
         expect(
           find.descendant(of: bar, matching: find.text(label)),
           findsOneWidget,
