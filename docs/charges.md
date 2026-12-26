@@ -383,7 +383,7 @@ text, so it stays data in the logbook. Each failed turn writes a line to the Sta
 
 A wake that carries a `verifying`, `stuck` or `health` event can be acted on only through the charge's own tools. A turn in which none of those tools answered a call, or that ended on a limit, leaves those events out of `seen` and puts them back to wait for the next wake, writes an `unacted` line to the logbook and counts as a failed turn. When the harness attempted tool calls and every one failed, the turn names the failure (how many failed and what the first said, such as `failed to spawn code-mode host ...: No such file or directory`, cut to 300 bytes) in place of "none of its tools answering a call", which stays for a turn that attempted none: a charge whose tools cannot be reached is reported `degraded` by name after `failing_after` such turns, not left saying "still stuck". Events of other kinds are told once as before.
 
-A failed last turn is an attention item (`charge_failed`). A person with `charge.converse` and the control of the scope (`mission.control` on an Operation, `station.configure` on a Station or M) acknowledges it with `ai6ctl charge acknowledge SCOPE` or `POST /v1/user/charges/{scope}/acknowledge`: the item ends and the count starts again, and the audit log and the charge's logbook say who, until a later turn fails.
+A failed last turn is an item of the bell's list (`charge_failed`). A person with `charge.converse` and the control of the scope (`mission.control` on an Operation, `station.configure` on a Station or M) acknowledges it with `ai6ctl charge acknowledge SCOPE` or `POST /v1/user/charges/{scope}/acknowledge`: the item ends and the count starts again, and the audit log and the charge's logbook say who, until a later turn fails.
 
 ### Every route out at a limit
 
@@ -485,7 +485,7 @@ turn leaves it for the charge's next wake, which delivers it as a `control` even
 and each Station's (a Station kept by the template says so, and the template itself is "Every Station without
 its own"), and, for each charge M or a Station must have and none gives, a card in the error colour ("No Chief
 of Station keeps Station X", "M has no charge") with an **Add charge** action that opens the Charges record
-form with the scope filled in; the attention list carries the same gap as `charge_missing`. A card has its Run's state (running while a Station holds its lease, stopped while none does),
+form with the scope filled in; the bell's list carries the same gap as `charge_missing`. A card has its Run's state (running while a Station holds its lease, stopped while none does),
 the Agent and its route, the Station it runs on, when it last woke and what that turn recorded. Its detail
 has a Live tab (an **Open in chat** button that opens the chat panel talking to the charge's Run; the
 panel also lists every charge one may converse with under **Talking to**. The attachment above is drawn as
@@ -742,7 +742,7 @@ target, who signed and when, the signer's note and the approval's deadline, once
 and the note are text written by others, as data. The charge enacts the step with the tools it has for the
 Mission, or, when it cannot, calls `approval_not_enacted { approval, reason }`: that files a
 [Report](reports.md) of the Operation, kind `approval-not-enacted`, linked to the approval and its Mission,
-which reaches whoever decided through the attention feed (no Cable), and is audited
+which reaches whoever decided through the bell's list (no Cable), and is audited
 `approval.not_enacted`. It changes nothing else: the approval still covers its step until it lapses.
 
 The approval is offered at every turn the charge takes, with the turns that passed it by, until its

@@ -1940,7 +1940,7 @@ Two reads give an assistant outside AI6 what it needs to write the person a brie
 neither is a schedule: AI6 keeps no last-brief time, no time zone and no timer, and the assistant says when it last looked.
 
 - **`brief`** (`GET /v1/user/brief?since=UNIX`): what waits for the person (the current and unverified items of the
-  [attention summary](#her-tools), held briefs, Mission and issue proposals and green ink among them), the conditions that began at or
+  [summary of what needs a person](#her-tools), held briefs, Mission and issue proposals and green ink among them), the conditions that began at or
   after `since` and have since passed, and the Missions queued through Moneypenny or an assistant (`queued`, each with its `state`,
   `updated`, `via` and `link`) that changed at or after `since`. `since` is Unix seconds; `since` is moved up to `[timeline]
   attention_history` ago (seven days), and the answer says so (`capped`), so a `since` far in the past is not read without bound, and left
@@ -1948,10 +1948,10 @@ neither is a schedule: AI6 keeps no last-brief time, no time zone and no timer, 
   (`omitted`, `queued_omitted`). The work is bounded too: a Mission whose board time is before `since` is dropped before its brief is read,
   and at most `[timeline] attention_reads` (500) briefs are read, those of the Missions that changed last first. The ones past it are
   counted in `queued_omitted`, named in the `queued_missions` coverage entry, and make `complete` and `clear` false; so does a brief
-  that could not be read. A value that is not a time is `400`. `coverage`, `complete` and `clear` are the attention summary's: a
+  that could not be read. A value that is not a time is `400`. `coverage`, `complete` and `clear` are the summary of what needs a person's: a
   source that could not be read is named, and nothing is called clear while one is missing. An Operation that a Mission or the Operation tree still names but no Station lists (as a checkout or one it may place Missions of) is not read, since the read would be refused as unknown every time: it is no gap, and the answer says nothing false of it. A refusal says what it refused (`not found: no Station lists the Operation, ...`, `Station away`, ...), not that "a request was refused".
 - **`tasks`** (`GET /v1/user/tasks`): the caller's own Missions queued through Moneypenny or an assistant, newest change first, and
-  `waiting`, the attention items that wait for the person.
+  `waiting`, the item of the bell's lists that wait for the person.
 
 A Mission's `provenance.reference` names the key, token or conversation behind it only to the person who asked; anyone else who may read
 the Mission sees `assistant:` or `moneypenny:` alone.
@@ -1981,7 +1981,7 @@ so a stolen key cannot fill a shared scope or put text before other people. They
 
 | Route | What it does |
 | --- | --- |
-| `GET /v1/user/assistant/proposals` | What waits for the signed-in person, oldest first: the proposal, its origin (`key` or `session` and its ID), the card (what it does, what it needs, where it opens), `exposed`, `digest`, `rechecked` and `pending` or `expired`. An expired proposal is shown once and removed. The attention summary also lists each as an item of kind `assistant_proposal`, for the person's own request and never for a key, Moneypenny's tools or an outside assistant's. |
+| `GET /v1/user/assistant/proposals` | What waits for the signed-in person, oldest first: the proposal, its origin (`key` or `session` and its ID), the card (what it does, what it needs, where it opens), `exposed`, `digest`, `rechecked` and `pending` or `expired`. An expired proposal is shown once and removed. The summary of what needs a person also lists each as an item of kind `assistant_proposal`, for the person's own request and never for a key, Moneypenny's tools or an outside assistant's. |
 | `POST /v1/user/assistant/proposals/{id}/confirm` | The person's Confirm, with the body `{"digest": ...}` of the card they were shown. A card that is not that one, or a preview that read again as the person differs from the card, answers `changed` with the current card and runs nothing; the next Confirm names the new digest. Otherwise `assistant.external.confirmed` is audited, and only then does the request run, once, with the person's own sign-in. The answer is `done`, `held` (the route applied nothing) or `failed`, with what AI6 answered, and is never cached: a new password a confirmed change makes is in `secret`, shown once (Outer Office shows it in a dialog on Tasks, as in her chat, and forgets it with the dialog, the page, the address or a sign-out), and is in no document, audit record or result an assistant can read. A proposal past its time is `409`. |
 | `DELETE /v1/user/assistant/proposals/{id}` | The person turns it down; audited `assistant.external.cancelled`. |
 

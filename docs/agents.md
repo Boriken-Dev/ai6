@@ -2138,7 +2138,7 @@ ai6 pools add-login POOL ACCOUNT --handler H --replace
 ```
 
 which clears the mark. The state is shown, with that command, on the Account Pools page of Outer
-Office and in `ai6ctl pools`, and it is an item (`login_needs_person`) of the attention summary
+Office and in `ai6ctl pools`, and it is an item (`login_needs_person`) of the summary of what needs a person
 (`GET /v1/user/attention`, the Overview page, and Moneypenny's `attention` tool), read per Operation with
 `pool.read`, once per account however many Operations may draw it.
 

@@ -801,7 +801,7 @@ Run with it), and the Mission is `working` again once nothing it asked for is pe
 
 **Rework, talk it over, options, forms and `ask_person`.** A request tracks its `revision` (starting at `1`), `earlier` revisions, a `thread` of `rework`/`say`/`reply` messages bounded by `[registry.limits.approvals] thread_bytes` (64 KiB), and who it is `awaiting` (`person` or `agent`):
 
-- Sending `rework` or `say` hands the turn to the Agent (`awaiting = "agent"`), leaves the request out of the attention list until the Agent responds, and resumes the Run with the person's message. The Agent replies through `approval_reply` or submits an updated ask via `request_approval` with `revises` pointing at the waiting request ID (`revision` increments, the prior wording moves into `earlier`, and Outer Office shows a diff).
+- Sending `rework` or `say` hands the turn to the Agent (`awaiting = "agent"`), leaves the request out of the bell's list until the Agent responds, and resumes the Run with the person's message. The Agent replies through `approval_reply` or submits an updated ask via `request_approval` with `revises` pointing at the waiting request ID (`revision` increments, the prior wording moves into `earlier`, and Outer Office shows a diff).
 - An Agent can offer up to `[registry.limits.approvals] options` (5) bounded step options (`id`, `label`, `target`, optional `detail` Markdown) on `request_approval`. Every option's scope is checked against the Operation policy (`deny`, `park`, clearance, class authorisations), and an approval names which `option` is authorized so only that target is covered (`POST .../approve` with `{"option"}` or `ai6ctl green-ink approve --option`).
 - An Agent can attach a JSON Schema `form` (up to `[registry.limits.approvals] form_fields`, 32 fields) to `request_approval` or ask a non-authorizing question with `ask_person` (`kind = "question"`, `question = true`, `title`, `form`). Schemas that mark fields `x-sensitive` or `writeOnly` are refused and pointed to `secret_request`. Answers are checked against the schema before auditing or recording. `ask_person` questions are readable and answerable by anyone with `mission.read` via `GET /v1/user/operations/{operation_id}/green-ink/questions` and `POST .../green-ink/{request_id}/answer` (or `approve` / `answer` with `approval.decide` on step forms). An external ACP agent's `elicitation/create` (`form` mode) routes through the same `ask_person` path.
 
@@ -809,7 +809,7 @@ An approval belongs to the Mission, not to the Run that asked: a later Run or wi
 Mission is covered by it while it lasts. How long, when the signer does not choose, is the
 Operation's `approval_ttl_secs` (one hour by default); a standing Mission whose windows are further
 apart needs a longer one. An approval that lapses with no step ever taken under it is filed as a
-Report of the Operation (kind `green_ink`), so it reaches the attention list.
+Report of the Operation (kind `green_ink`), so it reaches the bell's list.
 
 A request an Agent files through the issue tools (`issue_comment`, `issue_request_info`,
 `issue_update`) carries the `reason` it gave; without one it says what the step is (the comment
@@ -1493,7 +1493,7 @@ Operation (`mission.read`) can ask for the summary instead: for each held brief 
 source, title, the kinds of finding and when it was held, and nothing of the brief's text or of a
 finding's detail (a detail can quote the text). The title is cut to `[text] mission_title_chars`
 and left out when a screening finding holds the brief, since screening covers the title. The
-attention summary uses the summary, so that person is told a brief waits and for how long; releasing
+summary of what needs a person uses it, so that person is told a brief waits and for how long; releasing
 or refusing it, and reading it, stay with `mission.create`:
 
 ```bash
@@ -1682,7 +1682,7 @@ what it cannot look at:
 A proof does not settle the brief on the tracker's word alone, any more than a Mission's `done`
 settles it before a person verifies. The brief is **held for verification**: a held brief with a
 `landed` finding, "already implemented (by tracker: kind: reference (what was found))", which
-shows with the other held briefs (the Briefings page, `ai6ctl held-briefs list`, the attention feed). The
+shows with the other held briefs (the Briefings page, `ai6ctl held-briefs list`, the bell's list). The
 person decides:
 
 - **confirms** it (`POST /v1/user/operations/{operation_id}/held-briefs/{key}/confirm`,
@@ -1726,7 +1726,7 @@ skip one.
 The Mission view of a brief that ran no Run says `already_implemented` (`pending.kind`) and why.
 `ai6ctl missions search` and `GET /v1/missions/search` show how a finished brief ended
 (`outcome`), so `already_implemented` is told apart from `done`; a settled brief is not waiting
-for anyone, so it is not in the attention feed, and the Run that settled it is `done`.
+for anyone, so it is not in the bell's list, and the Run that settled it is `done`.
 
 ### Deciding green ink from the tracker
 

@@ -874,7 +874,7 @@ pub(super) static MORE: &[WriteTool] = &[
     proposal_tool!(
         "propose_charge_change",
         "Propose acknowledging that the person saw a charge fail its last turns \
-                      (ends its attention item), or restarting a charge: its standing Run ends \
+                      (it leaves the bell's list), or restarting a charge: its standing Run ends \
                       and its next turn starts in a fresh one given the logbook, after any turn \
                       under way. Nothing changes until the person confirms it in the app. Needs \
                       the control of the charge's scope (mission.control on an Operation, \
