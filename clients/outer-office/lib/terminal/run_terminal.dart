@@ -14,13 +14,31 @@ Stream<String> decodeTerminalOutput(Stream<List<int>> bytes) =>
 /// The model of a Run's terminal, whose handlers are the app's own: the size is the view's, and
 /// what a Run prints is drawn.
 class RunTerminalModel extends Terminal {
-  RunTerminalModel({super.maxLines, super.onOutput, super.onResize})
-    : super(
-        onClipboardQuery: (_) => null,
-        onClipboardStore: (_, _) {},
-        allowKittyClipboard: false,
-        allowITerm2ClipboardCapture: false,
-      );
+  RunTerminalModel({
+    super.maxLines,
+    void Function(String text)? onOutput,
+    super.onResize,
+  }) : super(
+         onClipboardQuery: (_) => null,
+         onClipboardStore: (_, _) {},
+         allowKittyClipboard: false,
+         allowITerm2ClipboardCapture: false,
+       ) {
+    this.onOutput = (text) {
+      if (_writing && !_report.hasMatch(text)) return;
+      onOutput?.call(text);
+    };
+  }
+
+  /// What is passed on while the output is drawn: a report in numbers of what the terminal is and
+  /// where its cursor stands, which full-screen programs read when they start.
+  static final _report = RegExp(
+    r'^\x1b(?:'
+    r'\[[?>=]?\d+(?:;\d+)*[cnRtu]'
+    r'|\[\??\d+;\d\$y'
+    r'|\](?:[45];)?\d+;rgb:[\da-f]{4}/[\da-f]{4}/[\da-f]{4}(?:\x1b\\|\x07)'
+    r')$',
+  );
 
   /// The most columns and rows of a view: beyond any screen's, and small enough to hold.
   static const mostCells = 1000;
@@ -52,6 +70,15 @@ class RunTerminalModel extends Terminal {
       pixelHeight,
     );
   }
+
+  /// At most a screen of [count] repeats: what is past it scrolls the same characters.
+  @override
+  void repeatPreviousCharacter(int count) =>
+      super.repeatPreviousCharacter(count.clamp(0, viewWidth * viewHeight));
+
+  /// The keyboard is the person's to use.
+  @override
+  void setKeyboardActionMode(bool enabled) {}
 
   @override
   void reportTitle() {}
@@ -115,13 +142,25 @@ class _RunTerminalState extends State<RunTerminal> {
 
   void _listen() {
     _output = decodeTerminalOutput(widget.output).listen(
-      _terminal.write,
+      _draw,
       onError: (Object _, StackTrace _) =>
           _showStreamNotice('Terminal stream disconnected.'),
       onDone: () {
-        if (_streamNotice == null) _showStreamNotice('Terminal stream ended.');
+        if (_streamNotice == null || _streamNotice == _notDrawn) {
+          _showStreamNotice('Terminal stream ended.');
+        }
       },
     );
+  }
+
+  static const _notDrawn = 'Some of the output could not be drawn.';
+
+  void _draw(String text) {
+    try {
+      _terminal.write(text);
+    } on Object {
+      _showStreamNotice(_notDrawn);
+    }
   }
 
   void _showStreamNotice(String notice) {
