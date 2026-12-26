@@ -175,8 +175,9 @@ mod on_postgres {
     /// Each way; a round trip is twice this.
     const ONE_WAY: Duration = Duration::from_millis(135);
 
-    /// The round trips an open of a database at this build's schema may take.
-    const OPEN_TRIPS: u64 = 40;
+    /// The round trips an open of a database at this build's schema may take: 7 measured, and a
+    /// few to spare. An open that attaches its schemas one after another takes 14.
+    const OPEN_TRIPS: u64 = 10;
 
     /// What the Station's connection looked like from the server while it ran its rounds.
     #[derive(Debug, Default)]
