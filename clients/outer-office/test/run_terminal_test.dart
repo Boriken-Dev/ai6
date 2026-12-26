@@ -184,7 +184,8 @@ void main() {
         '\x1b[?2031h': '\x1b[?997;1n',
         '\x1b[?2048h': '\x1b[48;24;80;0;0t',
         '\x1b[14t': '\x1b[4;0;0t',
-        '\x1b[16t': '\x1b[6;0;0t',
+        // xterm2 5.6 says nothing before a cell has a size.
+        '\x1b[16t': '',
         '\x1b[18t': '\x1b[8;24;80t',
         '\x1b[21t': '',
         '\x1b[?25\$p': '\x1b[?25;1\$y',

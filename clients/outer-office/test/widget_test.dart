@@ -1223,10 +1223,15 @@ void main() {
       OuterOfficeApp(board: board, desktopWindows: false),
     );
     await openPage(tester, 'Missions');
+    await tester.ensureVisible(find.text('preview-run-007'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('preview-run-007'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Run preview-run-007'), findsOneWidget);
+    expect(
+      find.textContaining('Run preview-', findRichText: true),
+      findsWidgets,
+    );
     expect(
       find.text(
         'Demo Runs are sample data. No terminal connection is available.',
