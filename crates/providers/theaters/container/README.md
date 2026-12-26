@@ -18,10 +18,12 @@ transport, and removed once the Mission is done. See the
 - Docker and Podman alike: only the `engine` setting differs.
 - Extra `run` options (a network mode, a volume) from the template.
 
-The image needs `sh`, `cat`, `ls`, `stat`, `tail`, `head` and `dd` (BusyBox has them), and a
-`/tmp` that the program's user may write: a command is started behind a small `sh` script, so that
-stopping it ends it inside the container. With `--read-only` among `run_args`, add
-`"--tmpfs", "/tmp"`.
+A command is started behind a small `sh` script, so that stopping it ends it inside the
+container; the script needs `sh` and a directory the command's user may write, `/tmp` unless
+`state_dir` names another (with `--read-only` among `run_args`, `"--tmpfs", "/tmp"` also does).
+For an image without `sh`, such as a distroless one, set `guard = false`: commands run, but a
+stopped one goes on inside the container until the container is removed. Reading and writing files
+needs `sh`, `cat`, `ls`, `stat`, `tail`, `head` and `dd` (BusyBox has them) either way.
 
 ## Installation
 

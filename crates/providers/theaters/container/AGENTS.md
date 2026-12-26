@@ -24,6 +24,8 @@ unknown keys are refused.
 | `image` | required | The image each container is made from. |
 | `engine` | `docker` | The engine's client; `podman` works the same. |
 | `user` | the image's | The user the `container` transport runs commands as. |
+| `guard` | on | A command starts behind a small `sh` script, so that stopping it ends it inside the container. Off for an image without `sh`: a stopped command goes on inside until the container is removed, and no signal reaches it. |
+| `state_dir` | `/tmp` | An absolute directory in the container that the commands' user can write, for the guard. |
 | `command` | `["sleep", "infinity"]` | What the container runs to stay up. |
 | `run_args` | none | More options for `run`, such as `["--network", "none"]` or a volume. |
 | `engine_timeout_ms` | 600000 | How long one engine command may run (pulling an image can take a while); `0` waits for it. |
@@ -46,7 +48,8 @@ impl ContainerTheaters {
   `linux`.
 - **`create`**: `<engine> run --detach --name ai6-<name> --label ai6.theater=<template> --label
   ai6.mission=<mission> --label ai6.created=<secs> <run_args>… <image> <command>…`; it answers
-  `transport = "container"` with `container`, `engine` and `user` settings. A container that
+  `transport = "container"` with `container` and `engine` settings, and `user`, `guard` and
+  `state_dir` when the template sets them. A container that
   already has the name is started again and answered as it is.
 - **`destroy`**: `<engine> rm --force ai6-<name>`; one already gone is not an error.
 - **`list`**: `ps --all --filter label=ai6.theater=<template>`, then each container's labels

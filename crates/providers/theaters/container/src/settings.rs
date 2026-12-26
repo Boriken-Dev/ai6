@@ -10,6 +10,14 @@ pub struct Settings {
     pub engine: Option<String>,
     /// The user the `container` transport runs commands as; the image's own when absent.
     pub user: Option<String>,
+    /// Whether the `container` transport starts a command behind a small `sh` script, so that
+    /// stopping it ends it inside the container; on when absent. Turn it off for an image without
+    /// `sh`: a stopped command then goes on inside the container until the container is removed,
+    /// and no signal reaches it.
+    pub guard: Option<bool>,
+    /// The directory in the container where a running command's group id is kept: absolute, and
+    /// writable by the commands' user; `/tmp` when absent.
+    pub state_dir: Option<String>,
     /// What the container runs to stay up; `["sleep", "infinity"]` when absent.
     pub command: Option<Vec<String>>,
     /// More options for the engine's `run`, such as `["--network", "none"]` or a volume.
@@ -43,6 +51,14 @@ impl Settings {
                     "{name} must be a non-empty word not starting with '-'"
                 ));
             }
+        }
+        if let Some(dir) = &settings.state_dir
+            && (!dir.starts_with('/') || dir.contains('\0'))
+        {
+            return Err(
+                "state_dir must be an absolute path in the container and hold no NUL byte"
+                    .to_owned(),
+            );
         }
         if settings
             .command
@@ -106,6 +122,8 @@ mod tests {
             "image = \"i\"\ncommand = []\n",
             "image = \"i\"\nengine = \"-x\"\n",
             "image = \"i\"\nunknown = 1\n",
+            "image = \"i\"\nstate_dir = \"tmp\"\n",
+            "image = \"i\"\nstate_dir = \"\"\n",
         ] {
             assert!(Settings::parse(bad).is_err(), "{bad}");
         }

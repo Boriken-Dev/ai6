@@ -291,7 +291,12 @@ install = { git = "dnf install -y git" }
   adopts the Theaters the provider still lists.
 - The `ephemeral-container` provider's `config` also takes `engine_timeout_ms` (default 600000, how
   long one engine command may run, `0` to wait for it), `engine_output_bytes` (default 1048576, the
-  output of an engine command kept) and `reader_grace_ms` (default 1000).
+  output of an engine command kept).
+- A command in the container starts behind a small `sh` script, so that a cancel, a kill or the
+  Station's death ends it there. It needs `sh` in the image and a directory the commands' user can
+  write: `/tmp`, or the one `state_dir` names (with `--read-only` among `run_args`,
+  `"--tmpfs", "/tmp"` also does). For an image without `sh`, set `guard = false`: a stopped command
+  then goes on inside the container until the container is removed, and no signal reaches it.
 - Placement chooses the template like any Theater (its requirements count as met, since they
   are fitted when a Theater is made) and never chooses a Theater made for another Mission;
   check-ins publish those with `made_for`.

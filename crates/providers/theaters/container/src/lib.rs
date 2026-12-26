@@ -158,17 +158,25 @@ impl ContainerTheaters {
         if let Some(user) = &self.settings.user {
             transport.insert("user".to_owned(), user.clone());
         }
+        let mut settings = transport
+            .into_iter()
+            .fold(ChosenSettings::new(), |settings, (key, value)| {
+                settings.with(&key, value)
+            });
+        // Unset, the transport's own defaults apply.
+        if let Some(guard) = self.settings.guard {
+            settings = settings.with("guard", guard);
+        }
+        if let Some(dir) = &self.settings.state_dir {
+            settings = settings.with("state_dir", dir.clone());
+        }
         Ok(MadeTheater {
             name: name.to_owned(),
             template,
             mission,
             created_at,
             transport: "container".to_owned(),
-            settings: transport
-                .into_iter()
-                .fold(ChosenSettings::new(), |settings, (key, value)| {
-                    settings.with(&key, value)
-                }),
+            settings,
         })
     }
 }
@@ -434,6 +442,38 @@ run_args = ["--network", "none"]
             mission: mission.to_owned(),
         };
         MadeTheater::from_value(&provider.create(&request.to_value().unwrap()).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_guard_settings_reach_the_transport_only_when_set() {
+        for (extra, sent) in [
+            ("", serde_json::json!({})),
+            (
+                "guard = false\nstate_dir = \"/run/ai6\"\n",
+                serde_json::json!({"guard": false, "state_dir": "/run/ai6"}),
+            ),
+            ("guard = true\n", serde_json::json!({"guard": true})),
+        ] {
+            let settings = ai6::provider_settings::settings_from_text(
+                ai6::bootstrap::format::Format::Toml,
+                &format!("image = \"i\"\n{extra}"),
+            )
+            .unwrap();
+            let engine = Arc::new(Fake::default());
+            let provider = ContainerTheaters::with_engine(engine, settings).unwrap();
+            let made = create(&provider, "scratch-m1", "m1");
+            let mut expected =
+                serde_json::json!({"container": "ai6-scratch-m1", "engine": "docker"});
+            expected
+                .as_object_mut()
+                .unwrap()
+                .extend(sent.as_object().unwrap().clone());
+            assert_eq!(
+                serde_json::to_value(&made.settings).unwrap(),
+                expected,
+                "{extra}"
+            );
+        }
     }
 
     #[test]
