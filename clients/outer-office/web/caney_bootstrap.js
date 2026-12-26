@@ -4,7 +4,8 @@
   // The shims a pop-up view needs were measured in Chromium (Chrome, Edge), Gecko (Firefox) and WebKit (Safari on a Mac).
   // Chromium reports "Chromium" through `navigator.userAgentData`. Gecko has no `userAgentData` and is recognised by
   // `window.mozInnerScreenX` and `-moz-orient`. Safari has none either and is recognised by the `safari` object, a
-  // `GestureEvent`, no `TouchEvent` and no touch points: an iPhone or iPad browser has touch events, and none of them was measured.
+  // `GestureEvent`, no `TouchEvent` and no touch points. Safari of an iPhone or iPad has touch and no `safari` object, though an
+  // iPad's names itself a Mac's: a window is a tab there and its keyboard was not measured, so it stays one view.
   const measuredEngines = ["Chromium", "Gecko", "WebKit"];
   const knownOptions = ["viewsReason", "config", "engines", "engineFiles"];
 
