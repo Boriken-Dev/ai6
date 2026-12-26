@@ -102,6 +102,13 @@ pub fn evaluate_with_notices(input: &StationEvalInput<'_>) -> Result<Evaluation,
         input.elevated,
     )
     .with_unex(&input.snapshot.settings.unex)
+    .with_record_credentials(
+        &input.snapshot.roster,
+        input
+            .effective_theaters
+            .unwrap_or(&input.snapshot.settings.theaters),
+        input.catalog,
+    )
     .with_sealing(input.sealing.clone())
     .with_inline_pool_credentials(input.inline_pool_credentials.clone());
     found.extend(effective.judge_facts(&facts)?.found);

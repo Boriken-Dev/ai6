@@ -142,6 +142,7 @@ facts plugins.sha1_pinned
 facts pools.inline_credentials
 facts pools.login_on_disk
 facts pools.plain_http_beyond_loopback
+facts records.inline_credentials
 facts route.ambient_login
 facts runner.other_build
 facts sealing.device_lifetime_max

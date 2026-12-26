@@ -14,6 +14,7 @@ use crate::directorates::m::assistant::{AssistantSettings, NetworkPolicy};
 use crate::directorates::m::config::UnexRecord;
 use crate::directorates::m::roster::Roster;
 use crate::directorates::m::source_instance::Reopen;
+use crate::directorates::m::theaters::{TheaterAccess, Theaters};
 use crate::directorates::m::web;
 #[cfg(feature = "daemon")]
 use crate::directorates::q::plain_http_beyond_loopback;
@@ -350,6 +351,55 @@ impl PoolFacts {
     }
 }
 
+/// The texts under `value`, a provider's configuration, that hold a credential written as a value: a
+/// setting named like one (or listed in `listed`) that is a text and not a reference to a secret. `path` leads to
+/// `value`; each found is `path.key`, a name and never the text. `broad` also takes a setting called `key` or
+/// ending `_key` for one (the `unex` record's), which a Source's or a transport's settings have for other things.
+fn inline_texts(
+    path: &str,
+    value: &Value,
+    listed: &[String],
+    broad: bool,
+    found: &mut Vec<String>,
+) {
+    let is_text = |value: &Value| TryAsRef::<str>::try_as_ref(value).is_some();
+    if let Some(entries) = TryAsRef::<Map>::try_as_ref(value) {
+        let text_at = |key: &str| entries.get(key).is_some_and(is_text);
+        let reference = (entries.len() == 2 && text_at("provider") && text_at("key"))
+            || (entries.len() == 1 && text_at("secret"));
+        if reference {
+            return;
+        }
+        for entry in entries.iter() {
+            let (key, value) = (entry.key(), entry.value());
+            let lower = key.to_ascii_lowercase();
+            let credential = [
+                "password",
+                "passphrase",
+                "secret",
+                "token",
+                "apikey",
+                "api_key",
+                "private_key",
+            ]
+            .iter()
+            .any(|word| lower.contains(word))
+                || (broad && (lower == "key" || lower.ends_with("_key")));
+            let names_file = lower.ends_with("_file")
+                || lower.ends_with("_path")
+                || (!broad
+                    && ["_env", "_name", "_ref", "_var"]
+                        .iter()
+                        .any(|end| lower.ends_with(end)));
+            let named = listed.iter().any(|name| name == key);
+            if (credential && !names_file || named) && is_text(value) {
+                found.push(format!("{path}.{key}"));
+            }
+            inline_texts(&format!("{path}.{key}"), value, listed, broad, found);
+        }
+    }
+}
+
 /// The facts about `unex` provider configurations.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
@@ -362,59 +412,27 @@ impl UnexFacts {
     /// Walks `unex`'s provider configurations for inline credential keys.
     #[must_use]
     pub fn of(unex: &UnexRecord) -> Self {
-        fn inline(path: &str, value: &Value, listed: &[String], found: &mut Vec<String>) {
-            let is_text = |value: &Value| TryAsRef::<str>::try_as_ref(value).is_some();
-            if let Some(entries) = TryAsRef::<Map>::try_as_ref(value) {
-                let text_at = |key: &str| entries.get(key).is_some_and(is_text);
-                let reference = (entries.len() == 2 && text_at("provider") && text_at("key"))
-                    || (entries.len() == 1 && text_at("secret"));
-                if reference {
-                    return;
-                }
-                for entry in entries.iter() {
-                    let (key, value) = (entry.key(), entry.value());
-                    let lower = key.to_ascii_lowercase();
-                    let credential = [
-                        "password",
-                        "passphrase",
-                        "secret",
-                        "token",
-                        "apikey",
-                        "api_key",
-                        "private_key",
-                    ]
-                    .iter()
-                    .any(|word| lower.contains(word))
-                        || lower == "key"
-                        || lower.ends_with("_key");
-                    let names_file = lower.ends_with("_file") || lower.ends_with("_path");
-                    let named = listed.iter().any(|name| name == key);
-                    if (credential && !names_file || named) && is_text(value) {
-                        found.push(format!("{path}.{key}"));
-                    }
-                    inline(&format!("{path}.{key}"), value, listed, found);
-                }
-            }
-        }
         let mut found = Vec::new();
         if let Some(config) = unex
             .sign_in_policy
             .as_ref()
             .and_then(|policy| policy.config.as_ref())
         {
-            inline(
+            inline_texts(
                 "sign_in_policy.config",
                 config.value(),
                 &unex.secret_fields,
+                true,
                 &mut found,
             );
         }
         for (index, entry) in unex.authenticators.iter().enumerate() {
             if let Some(config) = &entry.config {
-                inline(
+                inline_texts(
                     &format!("authenticators[{index}].config"),
                     config.value(),
                     &unex.secret_fields,
+                    true,
                     &mut found,
                 );
             }
@@ -426,9 +444,89 @@ impl UnexFacts {
             ("page_authenticator_config", &unex.page_authenticator_config),
         ] {
             if let Some(config) = config {
-                inline(name, config.value(), &unex.secret_fields, &mut found);
+                inline_texts(name, config.value(), &unex.secret_fields, true, &mut found);
             }
         }
+        Self {
+            inline_credentials: found,
+        }
+    }
+}
+
+/// The facts about the settings of the providers a record chose (the `secret_provider`, `operation`, `theater` and
+/// `agent` records), where a credential belongs in a secret the record refers to.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct RecordFacts {
+    /// Settings that hold a credential written as a value, each as `family.record.setting`
+    /// (`secret_provider.vault.token`, `operation.site.sources.tracker.api_key`, `theater.box.password`,
+    /// `agent.coder.handler_settings.api_key`): the record is named, never the text.
+    pub inline_credentials: Vec<String>,
+}
+
+impl RecordFacts {
+    /// Walks the provider settings of `catalog`'s secret providers, the Operations' Sources, the `theaters`'
+    /// transports and the Agents' handlers (and their routes') for a credential written as a value.
+    #[must_use]
+    pub fn of(roster: &Roster, theaters: &Theaters, catalog: Option<&LoadoutCatalog>) -> Self {
+        let mut found = Vec::new();
+        if let Some(catalog) = catalog {
+            for (name, instance) in catalog.secret_providers() {
+                inline_texts(
+                    &format!("secret_provider.{name}"),
+                    &Value::from(instance.settings().as_map().clone()),
+                    &[],
+                    false,
+                    &mut found,
+                );
+            }
+        }
+        for operation in roster.operations() {
+            for (name, source) in &operation.sources {
+                inline_texts(
+                    &format!("operation.{}.sources.{name}", operation.id),
+                    source.settings.value(),
+                    &[],
+                    false,
+                    &mut found,
+                );
+            }
+        }
+        for theater in theaters.reachable() {
+            if let TheaterAccess::Transport(access) = &theater.access {
+                inline_texts(
+                    &format!("theater.{}", theater.id),
+                    access.config.value(),
+                    &[],
+                    false,
+                    &mut found,
+                );
+            }
+        }
+        let ids: Vec<String> = roster.agent_ids().map(str::to_owned).collect();
+        for id in ids {
+            let Ok(agent) = roster.agent(None, &id) else {
+                continue;
+            };
+            inline_texts(
+                &format!("agent.{id}.handler_settings"),
+                agent.handler_settings.value(),
+                &[],
+                false,
+                &mut found,
+            );
+            for (index, route) in agent.routes.iter().enumerate() {
+                inline_texts(
+                    &format!("agent.{id}.route[{index}].handler_settings"),
+                    route.handler_settings.value(),
+                    &[],
+                    false,
+                    &mut found,
+                );
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
         Self {
             inline_credentials: found,
         }
@@ -759,6 +857,8 @@ pub struct StationFacts {
     pub pools: PoolFacts,
     /// About `[unex]` provider configs.
     pub unex: UnexFacts,
+    /// About the settings of the providers records chose.
+    pub records: RecordFacts,
     /// About sealing trust.
     pub sealing: SealingFacts,
     /// About the Universal Exports gateway process.
@@ -803,6 +903,7 @@ impl StationFacts {
             agents: AgentFacts::of(roster),
             pools: catalog.map_or_else(PoolFacts::default, PoolFacts::of),
             unex: UnexFacts::default(),
+            records: RecordFacts::default(),
             sealing: SealingFacts::default(),
             gateway: GatewayFacts::default(),
             plugins: PluginFacts::of(pins),
@@ -821,6 +922,18 @@ impl StationFacts {
     #[must_use]
     pub fn with_unex(mut self, unex: &UnexRecord) -> Self {
         self.unex = UnexFacts::of(unex);
+        self
+    }
+
+    /// Sets the `records` facts from the provider settings of the records `roster`, `theaters` and `catalog` hold.
+    #[must_use]
+    pub fn with_record_credentials(
+        mut self,
+        roster: &Roster,
+        theaters: &Theaters,
+        catalog: Option<&LoadoutCatalog>,
+    ) -> Self {
+        self.records = RecordFacts::of(roster, theaters, catalog);
         self
     }
 

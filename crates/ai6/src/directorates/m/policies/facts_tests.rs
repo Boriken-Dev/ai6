@@ -271,6 +271,9 @@ pub(super) fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
             ..pfacts
         },
         unex: ufacts,
+        records: RecordFacts {
+            inline_credentials: vec!["agent.coder.handler_settings.api_key".to_owned()],
+        },
         ..facts
     };
     let k = keys(&station);
@@ -287,6 +290,7 @@ pub(super) fn remaining_operation_agent_pool_unex_sealing_and_gateway_facts() {
         "pools.inline_credentials",
         "pools.login_on_disk",
         "pools.plain_http_beyond_loopback",
+        "records.inline_credentials",
         "sealing.device_lifetime_max",
         "sealing.uncertified_stations",
         "sealing.unsigned",
@@ -730,4 +734,75 @@ pub(super) fn what_the_station_verifies_by_itself_is_what_the_profile_lets_it() 
     }
     // A kind the rule does not list is outside it, as a fact the Station reports.
     assert!(!default.accepts_verification("something-else"));
+}
+
+/// A credential written as a value in the settings of a provider a record chose is a fact that names the record and
+/// the setting, in each family, and a reference or a setting that only names where one is kept is none.
+#[test]
+fn a_credential_written_as_a_value_in_a_records_provider_settings_is_a_fact_naming_the_record() {
+    use crate::ChosenSettings;
+    use crate::directorates::m::roster::{Agent, AgentRole, Operation};
+    use crate::directorates::m::source_instance::SourceInstance;
+    use crate::directorates::m::theaters::{Theater, TheaterAccess, Theaters, TransportAccess};
+
+    let mut operation = Operation::new("site");
+    operation.roster = vec!["coder".to_owned()];
+    let mut source = SourceInstance::targeting(Some("tracker"), "board");
+    source.settings = source
+        .settings
+        .with("api_token", "held-text")
+        .with("token_env", "NAME_OF_A_VARIABLE")
+        .with("project_key", "ABC");
+    operation.sources.insert("tracker".to_owned(), source);
+    let mut coder = Agent::new("coder");
+    coder.handler = Some("mock-agent".to_owned());
+    coder.roles = vec!["case-officer".to_owned()];
+    coder.handler_settings = ChosenSettings::new().with("password", "held-text");
+    let roster = Roster::builder()
+        .operation(operation)
+        .agent(coder)
+        .role(AgentRole::new(
+            "case-officer",
+            "Runs a Mission.",
+            "Report to M.",
+        ))
+        .build()
+        .unwrap();
+    let mut transport = TransportAccess::new("remote-shell");
+    transport.config = ChosenSettings::new().with("passphrase", "held-text");
+    let mut theaters = Theaters::default();
+    theaters
+        .insert(Theater::new("box", TheaterAccess::Transport(transport)))
+        .unwrap();
+
+    let facts = RecordFacts::of(&roster, &theaters, None);
+    assert_eq!(
+        facts.inline_credentials,
+        [
+            "agent.coder.handler_settings.password",
+            "operation.site.sources.tracker.api_token",
+            "theater.box.passphrase",
+        ]
+    );
+    assert!(
+        !format!("{facts:?}").contains("held-text"),
+        "a fact names the setting and never its text"
+    );
+
+    let station = StationFacts::default().with_record_credentials(&roster, &theaters, None);
+    let findings = crate::directorates::m::policies::EffectivePolicy::shipped_default()
+        .judge_facts(&station)
+        .unwrap();
+    let finding = findings
+        .iter()
+        .find(|finding| finding.key == "records.inline_credentials")
+        .expect("a credential written as a value is a finding");
+    assert!(!format!("{finding:?}").contains("held-text"));
+
+    let clean = StationFacts::default().with_record_credentials(
+        &Roster::builder().build().unwrap(),
+        &Theaters::default(),
+        None,
+    );
+    assert!(clean.records.inline_credentials.is_empty());
 }

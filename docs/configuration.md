@@ -266,6 +266,17 @@ to drop an inherited rule), what a value outside it asks for (`on_unmet`, `repor
 compare along the setting's declared rank: for a count, a size or a time limit a smaller value ranks
 higher and a lifted bound (`none`) ranks lowest, so `at_least = "8"` holds for 8 or fewer, bounded.
 
+A credential written as a value in the settings of a provider a record chose (a `secret_provider` record's, an
+Operation's Source, a Theater's transport, an Agent's `handler_settings`, also a route's) is a fact of the default
+policy, `records.inline_credentials`: the finding names the record and the setting (`agent.coder.handler_settings.api_key`),
+never the text. What to do: store the text as a secret, write `{ secret = "<name>" }` in its place and write the record
+again. The gateway does not move such a text into a sealed secret on its own (a pool's accounts have that move; these
+records' shapes have no place for the reference the move would leave), and no command clears the text from the older
+versions of a record the history kept: they hold it until the history is pruned, and are shown with it hidden. A setting
+counts when its name says it holds a credential (`password`, `passphrase`, `secret`, `token`, `api_key`, `private_key`) and
+is a text; a name that says it names a file, a variable or another secret (`_file`, `_path`, `_env`, `_name`, `_ref`,
+`_var`) does not.
+
 Three layers hold policies. The **install** ships the policies `default` (the lists and refusals AI6
 makes, as rules, with their explanations as their notes), `attended` (the default plus
 the choices for a person who wants to be asked: [what it changes](profiles.md)) and `open` (no rules), and the install's limits, empty as this repository ships it. The **system file**
