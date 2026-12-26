@@ -277,7 +277,7 @@ pub(crate) struct Summary {
     /// Items found past the configured count, left out.
     omitted: usize,
     coverage: Vec<Coverage>,
-    /// Whether every source was read: only then is "nothing needs attention" a fact.
+    /// Whether every source was read: only then is "nothing needs a person or a look" a fact.
     complete: bool,
     /// Whether nothing is current or unverified and the checks were complete.
     clear: bool,
@@ -1579,10 +1579,10 @@ mod tests {
             &["Stations".to_owned()],
             &[gap("Stations")],
         );
-        assert!(!said.contains("Nothing needs attention now"), "{said}");
+        assert!(!said.contains("Nothing needs a person or a look now"), "{said}");
         assert!(said.contains("Could not be checked: Stations."), "{said}");
         let clear = headline("All", 0, 0, 0, 0, &[], &[]);
-        assert_eq!(clear, "Nothing needs attention now in All.");
+        assert_eq!(clear, "Nothing needs a person or a look now in All.");
     }
 
     #[test]
