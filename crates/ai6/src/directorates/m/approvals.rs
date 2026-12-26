@@ -18,6 +18,7 @@ pub use classify::{GitContext, Repository, classify};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use globset::{Glob, GlobMatcher};
@@ -555,6 +556,11 @@ impl PartialEq for GreenInkPolicy {
     }
 }
 
+/// `DEFAULT_PROTECTED`, compiled once: every binding of the policy settings makes a default policy, and compiling a
+/// pattern costs far more than the rest of it.
+static DEFAULT_MATCHERS: LazyLock<Vec<GlobMatcher>> =
+    LazyLock::new(|| compile(&DEFAULT_PROTECTED.map(str::to_owned)).unwrap_or_default());
+
 impl Default for GreenInkPolicy {
     fn default() -> Self {
         Self::preset(GreenInkPreset::Strict)
@@ -576,7 +582,7 @@ impl GreenInkPolicy {
             kinds: BUILTIN_KINDS.map(str::to_owned).into(),
             requesters: ["field", "00"].map(str::to_owned).into(),
             unattended,
-            matchers: compile(&protected).unwrap_or_default(),
+            matchers: DEFAULT_MATCHERS.clone(),
             protected,
             request_ttl: DEFAULT_REQUEST_TTL,
             approval_ttl: DEFAULT_APPROVAL_TTL,
