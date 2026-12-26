@@ -560,6 +560,7 @@ impl Watchdog {
 }
 impl ServeConfig {
     pub fn watchdog(self, watchdog: WatchdogConfig) -> Self;
+    pub fn config_read(self, station: impl Into<String>, snapshot: ConfigSnapshot) -> Self;
 }
 ```
 
@@ -1785,7 +1786,8 @@ unchanged. `definitions` lists one scope's records (`Assistant` as one record ke
 next on each `replace`. Any other store builds its roster with `Roster::from_parts`.
 
 The daemon loads its own view at start (`ServeConfig::config_provider`; default
-`FileProvider` over the configuration directory) and polls `revision(station)` every
+`FileProvider` over the configuration directory), or takes the one the program has just read
+(`ServeConfig::config_read`, ignored for a Station of another ID), and polls `revision(station)` every
 `DEFAULT_CONFIG_POLL` (5 s; `StationConfig::config_poll`, `ai6.cfg [provider] poll`,
 0 off): a new revision is loaded and its live families applied to requests, the scheduler
 and new Runs (running Runs keep theirs); a changed family that only a restart applies

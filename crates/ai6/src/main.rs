@@ -1390,7 +1390,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
     for refused in &located.refused {
         eprintln!("ai6: starting degraded, {refused}");
     }
-    let node_hosting = host_node_in_process(&located, &opened);
+    let (node_hosting, config_read) = host_node_in_process(&located, &opened);
     let node_links = ai6::station::node::theater::NodeLinks::default();
     if let Some(ai6::station::node::serve::Hosting::Serving(running, _)) = &node_hosting {
         node_links.set(Arc::clone(running.node()));
@@ -1431,6 +1431,9 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .config_provider(opened.provider)
         .registry(opened.registry)
         .bootstrap_keys(bootstrap_keys);
+    if let Some((station, snapshot)) = config_read {
+        config = config.config_read(station, snapshot);
+    }
     if let Some(system_policies) = system_policies {
         config = config.system_policies(system_policies);
     }
@@ -3131,19 +3134,13 @@ async fn theater_serve(bootstrap: &BootstrapArg, command: Option<NodeCommand>) -
 fn host_node_in_process(
     located: &Located<Bootstrap>,
     opened: &Opened,
-) -> Option<ai6::station::node::serve::Hosting> {
+) -> (
+    Option<ai6::station::node::serve::Hosting>,
+    Option<(String, ai6::ConfigSnapshot)>,
+) {
     if !located.value.station.node.in_process {
-        return None;
+        return (None, None);
     }
-    let record = node_record(located, &opened.state_dir);
-    let settings = match ai6::station::node::settings::resolve(&opened.state_dir, record) {
-        Ok(settings) => settings,
-        Err(error) => {
-            eprintln!("ai6: warning: the node does not start: {error}");
-            return None;
-        }
-    };
-    let registry = Arc::clone(&opened.registry);
     // The Station's own identity, made here when this is its first start: the node has no Registry
     // to read its grants from without one, and the Station takes the same one as it starts.
     let station = located
@@ -3152,6 +3149,20 @@ fn host_node_in_process(
         .id
         .clone()
         .unwrap_or_else(|| ai6::station::server::daemon_station_id(&opened.state_dir));
+    // The configuration is read once for the node and the Station.
+    let read = opened.provider.load_degraded(&station).ok();
+    let record = read
+        .as_ref()
+        .map(|snapshot| snapshot.settings.station.limits().node);
+    let read = read.map(|snapshot| (station.clone(), snapshot));
+    let settings = match ai6::station::node::settings::resolve(&opened.state_dir, record) {
+        Ok(settings) => settings,
+        Err(error) => {
+            eprintln!("ai6: warning: the node does not start: {error}");
+            return (None, read);
+        }
+    };
+    let registry = Arc::clone(&opened.registry);
     let config = node_run_config(
         &station,
         &opened.state_dir,
@@ -3161,7 +3172,7 @@ fn host_node_in_process(
         settings.limits,
         Arc::new(move || Ok(Arc::clone(&registry))),
     );
-    match ai6::station::node::serve::host_unless_held(&opened.state_dir, || {
+    let hosting = match ai6::station::node::serve::host_unless_held(&opened.state_dir, || {
         ai6::station::node::run::start_node(&config)
     }) {
         Ok(hosting @ ai6::station::node::serve::Hosting::Serving(..)) => {
@@ -3173,7 +3184,8 @@ fn host_node_in_process(
             eprintln!("ai6: warning: the node does not start: {error}");
             None
         }
-    }
+    };
+    (hosting, read)
 }
 
 /// Runs `ai6 theater provision`.

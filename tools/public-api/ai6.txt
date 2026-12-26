@@ -17467,6 +17467,7 @@ impl ai6::station::server::ServeConfig
 pub fn ai6::station::server::ServeConfig::bootstrap_keys(self, ai6::directorates::m::policies::BootstrapKeys) -> Self
 pub fn ai6::station::server::ServeConfig::config_dir(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ai6::station::server::ServeConfig::config_provider(self, alloc::sync::Arc<dyn ai6::directorates::m::config::ConfigProvider>) -> Self
+pub fn ai6::station::server::ServeConfig::config_read(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::config::ConfigSnapshot) -> Self
 pub fn ai6::station::server::ServeConfig::max_concurrent_missions(self, usize) -> Self
 pub fn ai6::station::server::ServeConfig::new(core::net::socket_addr::SocketAddr) -> Self
 pub fn ai6::station::server::ServeConfig::peers(self, alloc::sync::Arc<ai6::station::pairing::PeerService>) -> Self
@@ -24554,6 +24555,7 @@ impl ai6::station::server::ServeConfig
 pub fn ai6::station::server::ServeConfig::bootstrap_keys(self, ai6::directorates::m::policies::BootstrapKeys) -> Self
 pub fn ai6::station::server::ServeConfig::config_dir(self, impl core::convert::Into<std::path::PathBuf>) -> Self
 pub fn ai6::station::server::ServeConfig::config_provider(self, alloc::sync::Arc<dyn ai6::directorates::m::config::ConfigProvider>) -> Self
+pub fn ai6::station::server::ServeConfig::config_read(self, impl core::convert::Into<alloc::string::String>, ai6::directorates::m::config::ConfigSnapshot) -> Self
 pub fn ai6::station::server::ServeConfig::max_concurrent_missions(self, usize) -> Self
 pub fn ai6::station::server::ServeConfig::new(core::net::socket_addr::SocketAddr) -> Self
 pub fn ai6::station::server::ServeConfig::peers(self, alloc::sync::Arc<ai6::station::pairing::PeerService>) -> Self

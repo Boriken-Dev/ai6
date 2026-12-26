@@ -150,7 +150,7 @@ use tokio::time::Instant;
 
 use crate::backoff::Backoff;
 use crate::directorates::m::approvals::GREEN_INK_REASON;
-use crate::directorates::m::config::{ConfigProvider, FileProvider};
+use crate::directorates::m::config::{ConfigProvider, ConfigSnapshot, FileProvider};
 use crate::directorates::m::cover::{CoverAudit, CoverReport};
 use crate::directorates::m::identity::MAX_ID_BYTES;
 use crate::directorates::m::limits::{
@@ -525,12 +525,15 @@ where
         .take()
         .unwrap_or_else(|| daemon_station_id(&state_dir));
     crate::directorates::registry::store::validate_station_id(&station_id)?;
-    let snapshot = config_source.load_degraded(&station_id).map_err(|error| {
-        io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("AI6 configuration: {error}"),
-        )
-    })?;
+    let snapshot = match config.config_read.take() {
+        Some((station, snapshot)) if station == station_id => snapshot,
+        _ => config_source.load_degraded(&station_id).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("AI6 configuration: {error}"),
+            )
+        })?,
+    };
     reload::log_record_notes(&snapshot);
     let mut started = snapshot.clone();
     let runtime_base = reload::RuntimeParts {

@@ -191,6 +191,61 @@ async fn a_start_asks_the_database_for_a_count_that_does_not_grow_with_the_confi
     }
 }
 
+/// The configuration the program read before the Station started may be behind by then: what
+/// was written since is applied at the first poll.
+#[cfg(feature = "sqlite")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_change_made_after_the_program_read_the_configuration_is_applied() {
+    let store = crate::directorates::registry::suite::SqliteStore::new();
+    let location = store.location();
+    seed(&location, SMALL);
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(root.path().join("config")).unwrap();
+    std::fs::create_dir_all(root.path().join("state")).unwrap();
+    let provider = Arc::new(SqlProvider::open(&location).unwrap());
+    let read = provider.load_degraded("far-start").unwrap();
+    let behind = read.revision;
+    seed(&location, LARGE);
+    let written = provider.revision("far-start").unwrap();
+    assert!(written > behind);
+    let watcher = crate::SqlRegistry::open(&location).unwrap();
+    let (stop, stopped) = oneshot::channel::<()>();
+    let serving = tokio::spawn(serve_with_options(
+        ServeConfig::new(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .config_dir(root.path().join("config"))
+            .config_provider(provider)
+            .config_read("far-start", read)
+            .registry(Arc::new(crate::SqlRegistry::open(&location).unwrap()))
+            .station_id("far-start")
+            .station_config(
+                StationConfig::builder()
+                    .state_dir(root.path().join("state"))
+                    .config_poll(Duration::from_millis(100))
+                    .build(),
+            ),
+        async move {
+            let _ = stopped.await;
+        },
+    ));
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut told = None;
+    while Instant::now() < deadline && !serving.is_finished() {
+        told = watcher
+            .stations(DEFAULT_LEASE)
+            .unwrap_or_default()
+            .into_iter()
+            .find_map(|record| record.into_check_in().common.settings)
+            .and_then(|settings| settings.revision);
+        if told == Some(written.get().to_string()) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let _ = stop.send(());
+    serving.await.unwrap().unwrap();
+    assert_eq!(told, Some(written.get().to_string()));
+}
+
 /// What a start may ask of the database once its configuration is read as one snapshot, its
 /// accounts are declared in one write and what it read twice is read once. A second start with
 /// 15 accounts in 3 pools measured 31 transactions and 123 to 128 statements (SQLite and

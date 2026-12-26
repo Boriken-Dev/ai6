@@ -388,6 +388,8 @@ pub struct ServeConfig {
     pub(super) config_dir: Option<PathBuf>,
     pub(super) secrets_dir: Option<PathBuf>,
     pub(super) config_source: Option<Arc<dyn ConfigProvider>>,
+    /// The configuration the program has already read, and the Station it was read for.
+    pub(super) config_read: Option<(String, ConfigSnapshot)>,
     pub(super) registry: Option<Arc<dyn RegistryBackend>>,
     pub(super) station_id: Option<String>,
     pub(super) station: StationConfig,
@@ -417,6 +419,7 @@ impl ServeConfig {
             config_dir: None,
             secrets_dir: None,
             config_source: None,
+            config_read: None,
             registry: None,
             station_id: None,
             station: StationConfig::default(),
@@ -474,6 +477,16 @@ impl ServeConfig {
     #[must_use]
     pub fn config_provider(mut self, source: Arc<dyn ConfigProvider>) -> Self {
         self.config_source = Some(source);
+        self
+    }
+
+    /// Starts from `snapshot`, which the program has just read from the
+    /// [`config_provider`](Self::config_provider) for Station `station`, so that a start reads
+    /// the configuration once. What changed since is applied at the first poll, as any later
+    /// change is. A Station of another ID reads for itself.
+    #[must_use]
+    pub fn config_read(mut self, station: impl Into<String>, snapshot: ConfigSnapshot) -> Self {
+        self.config_read = Some((station.into(), snapshot));
         self
     }
 
