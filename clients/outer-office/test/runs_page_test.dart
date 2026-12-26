@@ -412,10 +412,37 @@ void main() {
     await _show(tester, board, 1200);
     await tester.tap(_row('provider-id-007'));
     await tester.pumpAndSettle();
+    // Where the buttons of the request stood: a press meant for them, late, must open nothing.
+    final stood = [
+      for (final label in [
+        'Review and sign…',
+        'Reject…',
+        'Rework…',
+        'Talk it over…',
+      ])
+        tester.getRect(find.text(label)),
+    ];
     await tester.tap(find.text('Review and sign…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Approve'));
     await tester.pumpAndSettle();
+    final open = tester.getRect(find.widgetWithText(TextButton, 'Open it'));
+    for (final rect in stood) {
+      expect(
+        open.overlaps(rect),
+        isFalse,
+        reason: 'Open it must not stand where a button of the request stood',
+      );
+    }
+    for (final rect in stood) {
+      await tester.tapAt(rect.center);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Recorded'),
+        findsOneWidget,
+        reason: 'a late press opens no Run',
+      );
+    }
     expect(find.textContaining('Next waiting: '), findsOneWidget);
     expect(find.textContaining('Run nextwait'), findsOneWidget);
     expect(find.text('Recorded'), findsOneWidget, reason: 'the same Run stays');
