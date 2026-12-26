@@ -189,6 +189,7 @@ class OoConfig {
     this.backdrop = OoDefaults.appearanceBackdrop,
     this.tableDensity = OoDefaults.appearanceTableDensity,
     this.missionsAsTable = OoDefaults.appearanceMissionsAsTable,
+    this.runsAsTable = OoDefaults.appearanceRunsAsTable,
     this.chat = const ChatSettings(),
     this.routeTextBytes,
     this.limits = const OoLimits(),
@@ -210,6 +211,7 @@ class OoConfig {
   final bool backdrop;
   final String tableDensity;
   final bool missionsAsTable;
+  final bool runsAsTable;
 
   /// `[oo.chat]`: Moneypenny's chat sizes and timing.
   final ChatSettings chat;
@@ -346,6 +348,8 @@ class OoConfig {
       missionsAsTable:
           settings.appearance?.missionsAsTable ??
           OoDefaults.appearanceMissionsAsTable,
+      runsAsTable:
+          settings.appearance?.runsAsTable ?? OoDefaults.appearanceRunsAsTable,
       chat: chat,
       routeTextBytes: settings.routes?.textBytes,
       limits: OoLimits._fromSettings(settings),

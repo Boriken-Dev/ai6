@@ -240,6 +240,7 @@ Future<MissionBoard> signedIn(
             'run_id': 'provider-id-007',
             'state': 'blocked',
             'reason': 'green-ink',
+            'attention': 'needs_person',
             'sequence': 3,
             'updated_at': 100.0,
           },
@@ -316,8 +317,8 @@ void main() {
     expect(find.textContaining('expires in '), findsOneWidget);
     expect(find.text('The release branch passed review.'), findsOneWidget);
 
-    await tester.ensureVisible(find.text('Approve…'));
-    await tester.tap(find.text('Approve…'));
+    await tester.ensureVisible(find.text('Review and sign…'));
+    await tester.tap(find.text('Review and sign…'));
     await tester.pumpAndSettle();
     expectNoBackdrop(find.byType(Dialog));
     expectNoBackdrop(find.byType(GreenInkPage));
@@ -576,8 +577,8 @@ void main() {
     expect(find.text('All Operations'), findsOneWidget);
     expect(find.text('Operation G'), findsOneWidget);
     expect(find.textContaining('Operation L: '), findsOneWidget);
-    await tester.ensureVisible(find.text('Approve…'));
-    await tester.tap(find.text('Approve…'));
+    await tester.ensureVisible(find.text('Review and sign…'));
+    await tester.tap(find.text('Review and sign…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Approve'));
     await tester.pumpAndSettle();
@@ -735,7 +736,7 @@ void main() {
     expect(find.text('Thread'), findsOneWidget);
     expect(find.text('Staging is safer tonight.'), findsOneWidget);
 
-    await tester.tap(find.text('Show changes'));
+    await tester.tap(find.text('What changed'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Changes from revision 1 to 2'), findsOneWidget);
     expect(find.text('- origin:refs/heads/main'), findsOneWidget);
@@ -848,15 +849,15 @@ void main() {
     await openAdministration(tester, board);
 
     // Approve button stays disabled until an option is selected.
-    await tester.ensureVisible(find.text('Approve…'));
-    await tester.tap(find.text('Approve…'));
+    await tester.ensureVisible(find.text('Review and sign…'));
+    await tester.tap(find.text('Review and sign…'));
     await tester.pumpAndSettle();
     expect(find.byType(Dialog), findsNothing);
 
     await tester.tap(find.textContaining('Push staging'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Approve…'));
-    await tester.tap(find.text('Approve…'));
+    await tester.ensureVisible(find.text('Review and sign…'));
+    await tester.tap(find.text('Review and sign…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Approve'));
     await tester.pumpAndSettle();
@@ -915,7 +916,7 @@ void main() {
 
       expect(find.text('Question · Deploy target'), findsOneWidget);
       expect(find.text('Submit answers'), findsOneWidget);
-      expect(find.text('Approve…'), findsNothing);
+      expect(find.text('Review and sign…'), findsNothing);
       expect(find.text('Reject…'), findsNothing);
       expect(find.text('Rework…'), findsNothing);
       expect(find.text('Talk it over…'), findsNothing);
@@ -959,8 +960,8 @@ void main() {
     addTearDown(board.dispose);
     await openAdministration(tester, board);
 
-    await tester.ensureVisible(find.text('Approve…'));
-    await tester.tap(find.text('Approve…'));
+    await tester.ensureVisible(find.text('Review and sign…'));
+    await tester.tap(find.text('Review and sign…'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Approve'));
     await tester.pumpAndSettle();
@@ -986,8 +987,8 @@ void main() {
       addTearDown(board.dispose);
       await openAdministration(tester, board);
 
-      await tester.ensureVisible(find.text('Approve…'));
-      await tester.tap(find.text('Approve…'));
+      await tester.ensureVisible(find.text('Review and sign…'));
+      await tester.tap(find.text('Review and sign…'));
       await tester.pumpAndSettle();
       expect(
         find.descendant(
@@ -1035,8 +1036,8 @@ void main() {
       addTearDown(board.dispose);
       await openAdministration(tester, board);
 
-      await tester.ensureVisible(find.text('Approve…'));
-      await tester.tap(find.text('Approve…'));
+      await tester.ensureVisible(find.text('Review and sign…'));
+      await tester.tap(find.text('Review and sign…'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), 'push only the tag');
       await tester.tap(find.text('Approve'));
@@ -1069,8 +1070,8 @@ void main() {
         ..customRequest = {...pendingRequest(), 'revision': 2};
       await tester.tap(find.text('Read revision 2'));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Approve…'));
-      await tester.tap(find.text('Approve…'));
+      await tester.ensureVisible(find.text('Review and sign…'));
+      await tester.tap(find.text('Review and sign…'));
       await tester.pumpAndSettle();
       expect(
         find.descendant(
@@ -1109,8 +1110,8 @@ void main() {
       );
       addTearDown(board.dispose);
       await openAdministration(tester, board);
-      await tester.ensureVisible(find.text('Approve…'));
-      await tester.tap(find.text('Approve…'));
+      await tester.ensureVisible(find.text('Review and sign…'));
+      await tester.tap(find.text('Review and sign…'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Approve'));
       await tester.pumpAndSettle();
@@ -1142,8 +1143,8 @@ void main() {
       gateway
         ..refuseDecision = null
         ..silent = true;
-      await tester.ensureVisible(find.text('Approve…'));
-      await tester.tap(find.text('Approve…'));
+      await tester.ensureVisible(find.text('Review and sign…'));
+      await tester.tap(find.text('Review and sign…'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Approve'));
       await tester.pumpAndSettle();

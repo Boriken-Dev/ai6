@@ -260,3 +260,7 @@ String stateLine(String state, String? reason) => [
   if (state == 'verifying') 'waiting for a decision',
   if (reason != null) reasonWords(reason),
 ].join(' · ');
+
+/// The first eight characters of a Run's ID, which is what a list and a heading show; the menu's
+/// Copy Run ID has the whole of it.
+String shortRunId(String id) => id.length <= 8 ? id : id.substring(0, 8);

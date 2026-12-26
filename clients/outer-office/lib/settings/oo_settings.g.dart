@@ -8,6 +8,7 @@ abstract final class OoDefaults {
   static const appearanceBackdrop = true;
   static const appearanceTableDensity = 'comfortable';
   static const appearanceMissionsAsTable = false;
+  static const appearanceRunsAsTable = false;
   static const chatLayout = 'collapsed';
   static const chatFollowAtOnce = false;
   static const chatMinWidth = 320.0;
@@ -112,6 +113,12 @@ const ooSettingsJson = r'''
             "title": "Missions table",
             "description": "Whether the Missions queue is shown as a table on a wide page.",
             "default": false
+          },
+          "runs_as_table": {
+            "type": "boolean",
+            "title": "Runs table",
+            "description": "Whether the Runs page is shown as a table instead of grouped by what needs a person.",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -120,7 +127,8 @@ const ooSettingsJson = r'''
         "default": {
           "backdrop": true,
           "table_density": "comfortable",
-          "missions_as_table": false
+          "missions_as_table": false,
+          "runs_as_table": false
         }
       },
       "chat": {
@@ -861,6 +869,7 @@ class OoSettingsAppearance {
     this.backdrop,
     this.tableDensity,
     this.missionsAsTable,
+    this.runsAsTable,
   });
 
   final String? theme;
@@ -871,11 +880,14 @@ class OoSettingsAppearance {
 
   final bool? missionsAsTable;
 
+  final bool? runsAsTable;
+
   factory OoSettingsAppearance.fromJson(Map<String, dynamic> json) => OoSettingsAppearance(
     theme: json['theme'] == null ? null : json['theme'] as String,
     backdrop: json['backdrop'] == null ? null : json['backdrop'] as bool,
     tableDensity: json['table_density'] == null ? null : json['table_density'] as String,
     missionsAsTable: json['missions_as_table'] == null ? null : json['missions_as_table'] as bool,
+    runsAsTable: json['runs_as_table'] == null ? null : json['runs_as_table'] as bool,
   );
 }
 

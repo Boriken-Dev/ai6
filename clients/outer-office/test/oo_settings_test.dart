@@ -32,6 +32,7 @@ Map<String, Object?> _held(OoConfig config) {
     'appearance.backdrop': config.backdrop,
     'appearance.table_density': config.tableDensity,
     'appearance.missions_as_table': config.missionsAsTable,
+    'appearance.runs_as_table': config.runsAsTable,
     'chat.layout': chat.layout,
     'chat.follow_at_once': chat.followAtOnce,
     'chat.last_conversation': chat.lastConversation,

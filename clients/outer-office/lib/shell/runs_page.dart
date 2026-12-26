@@ -1,11 +1,17 @@
-import 'operation_names.dart';
+import 'dart:async';
 
+import 'package:caney/caney.dart'
+    show ListDetail, SegmentOption, SegmentedChoice, SplitPart;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../main.dart';
 import '../routes/oo_filters.dart';
+import 'attention_summary.dart';
+import 'missions_board.dart' show openRunWindow;
+import 'operation_names.dart';
+import 'run_detail.dart';
 import '../routes/oo_route.dart';
-import '../theme/oo_decor.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_tokens.dart';
 import '../widgets/oo_data_table.dart';
@@ -63,22 +69,76 @@ List<RunSummary> routeRuns(MissionBoard board, OoRoute route) {
   return route['order'] == 'desc' ? runs.reversed.toList() : runs;
 }
 
-/// Every Run on the board, filtered and sorted by the route, in a table; a row opens the
-/// Run. The route's `run_id` shows that Run's facts above the table, read-only.
-/// On a phone the table is a list of rows, in the same order.
+/// What a Run is for the list: the gateway's word where it gives one, else where the Run stands.
+enum RunGroup {
+  needsPerson('Needs a person'),
+  worthALook('Worth a look'),
+  goingOn('Going on'),
+  finished('Finished');
+
+  const RunGroup(this.title);
+
+  /// The heading, which a screen reader reads with the count.
+  final String title;
+}
+
+/// The group of [run]: needs a person and worth a look are the gateway's rule (`attention`),
+/// never the app's; with neither, a Run that ended or is parked is finished and any other goes on.
+RunGroup runGroupOf(RunSummary run) => switch (run.attention) {
+  Attention.needsPerson => RunGroup.needsPerson,
+  Attention.worthALook => RunGroup.worthALook,
+  null => switch (run.state ?? 'working') {
+    'done' || 'parked' || 'abandoned' => RunGroup.finished,
+    _ => RunGroup.goingOn,
+  },
+};
+
+/// [runs] in their groups, each in the order a person reads it: what waits longest first in the two
+/// that ask for a look, the newest first in the others. A group with no Run is left out.
+List<(RunGroup, List<RunSummary>)> groupRuns(List<RunSummary> runs) {
+  final by = {for (final group in RunGroup.values) group: <RunSummary>[]};
+  for (final run in runs) {
+    by[runGroupOf(run)]!.add(run);
+  }
+  int oldest(RunSummary a, RunSummary b) => (a.updatedAt ?? double.infinity)
+      .compareTo(b.updatedAt ?? double.infinity);
+  int newest(RunSummary a, RunSummary b) =>
+      (b.updatedAt ?? 0).compareTo(a.updatedAt ?? 0);
+  for (final group in RunGroup.values) {
+    by[group]!.sort(switch (group) {
+      RunGroup.needsPerson || RunGroup.worthALook => oldest,
+      _ => newest,
+    });
+  }
+  return [
+    for (final group in RunGroup.values)
+      if (by[group]!.isNotEmpty) (group, by[group]!),
+  ];
+}
+
+/// How many Runs of the finished group show before "Show more".
+const _finishedAtFirst = 10;
+
+/// The Runs on the board, in groups by what needs a person, and the open Run beside them from
+/// 1040 of the page's width or a page of its own below. A sorted column or a filter on state shows
+/// one plain list, as does the person's choice of the table, which keeps today's columns.
+///
+/// The route's `run_id` is the open Run; Back leaves it, and the list is as it was.
 class RunsPage extends StatefulWidget {
   const RunsPage({
     required this.board,
     required this.route,
     required this.onRoute,
-    required this.onOpen,
+    this.desktopWindows = false,
     super.key,
   });
 
   final MissionBoard board;
   final OoRoute route;
   final ValueChanged<OoRoute> onRoute;
-  final ValueChanged<RunSummary> onOpen;
+
+  /// Whether the app opens a Run in a window of its own, which the Run's menu then offers.
+  final bool desktopWindows;
 
   @override
   State<RunsPage> createState() => _RunsPageState();
@@ -87,10 +147,10 @@ class RunsPage extends StatefulWidget {
 class _RunsPageState extends State<RunsPage> {
   MissionBoard get board => widget.board;
   OoRoute get route => widget.route;
-  ValueChanged<OoRoute> get onRoute => widget.onRoute;
-  ValueChanged<RunSummary> get onOpen => widget.onOpen;
 
   Future<RunSummary?>? _filedRun;
+  bool _full = false;
+  int _finishedShown = _finishedAtFirst;
 
   @override
   void didUpdateWidget(RunsPage oldWidget) {
@@ -99,6 +159,16 @@ class _RunsPageState extends State<RunsPage> {
         oldWidget.route['run_id'] != route['run_id']) {
       _filedRun = null;
     }
+    if (route['run_id'] == null) _full = false;
+  }
+
+  /// The route with the open Run chosen, or none.
+  void _choose(RunSummary? run) =>
+      widget.onRoute(route.withField('run_id', run?.runId));
+
+  void _close() {
+    setState(() => _full = false);
+    widget.onRoute(route.without('run_id'));
   }
 
   // The width the page has, not the window's: a docked chat takes part of it.
@@ -106,6 +176,14 @@ class _RunsPageState extends State<RunsPage> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) => _page(constraints.maxWidth),
   );
+
+  /// The route the list's own controls edit: the open Run is not a filter of it.
+  OoRoute get _listRoute => route.without('run_id');
+
+  void _listRouted(OoRoute next) {
+    final open = route['run_id'];
+    widget.onRoute(open == null ? next : next.withField('run_id', open));
+  }
 
   Widget _page(double width) {
     final selectedId = route['run_id'];
@@ -124,330 +202,524 @@ class _RunsPageState extends State<RunsPage> {
         link: ('Go to Missions', OoRoute(OoPage.missions)),
       );
     }
-    final runs = routeRuns(board, route);
-    final operationId = route['operation_id'];
-    final selected = selectedId == null
-        ? null
-        : board.runs.where(
-            (run) =>
-                run.runId == selectedId &&
-                (operationId == null || run.operationId == operationId),
-          );
-    final controls = Padding(
-      padding: const EdgeInsets.fromLTRB(24, 12, 12, 0),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: OoFilterBar(
-              route: route,
-              onRoute: onRoute,
-              padding: const EdgeInsets.only(top: 4),
-            ),
-          ),
-          OoSortMenu(route: route, onRoute: onRoute),
-        ],
-      ),
-    );
-    final details = switch (selected) {
-      null => null,
-      final found when found.isEmpty => FutureBuilder<RunSummary?>(
-        key: ValueKey(selectedId),
-        future: _filedRun ??= board.findRun(selectedId!),
-        builder: (context, read) {
-          if (read.connectionState != ConnectionState.done) {
-            return const LinearProgressIndicator();
-          }
-          if (read.hasError) {
-            return TextButton(
-              onPressed: () => setState(() => _filedRun = null),
-              child: const Text('Could not read the Run. Try again'),
-            );
-          }
-          final run = read.data;
-          if (run == null ||
-              (operationId != null && operationId != run.operationId)) {
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-              child: Text('Run $selectedId was not found.'),
-            );
-          }
-          return _RunFacts(
-            run: run,
-            handle: board.handleOf(run.operationId, run.missionId),
-            onOpen: onOpen,
-            filed: true,
-          );
-        },
-      ),
-      final found => _RunFacts(
-        run: found.first,
-        handle: board.handleOf(found.first.operationId, found.first.missionId),
-        onOpen: onOpen,
-      ),
-    };
-    final Widget table;
-    if (runs.isEmpty) {
-      table = const Padding(
-        padding: EdgeInsets.all(24),
-        child: Center(child: Text('No Runs match these filters.')),
-      );
-    } else if (width < OoBreakpoints.phone) {
-      table = _RunList(
-        runs: runs,
-        handleOf: (run) => board.handleOf(run.operationId, run.missionId),
-        onOpen: onOpen,
-      );
-    } else {
-      table = OoDataTable<RunSummary>(
-        rows: runs,
-        rowId: (run) => run.runId,
-        narrowed: true,
-        noun: 'Runs',
-        route: route,
-        onRoute: onRoute,
-        onOpen: onOpen,
-        searchText: (run) => run.runId,
-        address: (run) =>
-            route.withField('run_id', run.runId).addressAt(board.apiOrigin),
-        defaultSort: ('operation', true),
-        cardsBelow: OoBreakpoints.phone,
-        columns: [
-          OoColumn(
-            id: 'operation',
-            label: 'Operation',
-            sortKey: (run) => run.operationId,
-            cell: (context, run) => OoLink(
-              run.operationId,
-              route: OoLinkTo.operation(run.operationId),
-              semanticLabel:
-                  'Open Operation ${OperationNames.of(run.operationId)}',
-            ),
-          ),
-          OoColumn(
-            id: 'mission',
-            label: 'Mission',
-            sortKey: (run) => run.missionId,
-            cell: (context, run) => OoLink(
-              board.handleOf(run.operationId, run.missionId),
-              route: OoLinkTo.mission(run.operationId, run.missionId),
-              semanticLabel:
-                  'Open Mission '
-                  '${board.handleOf(run.operationId, run.missionId)}',
-            ),
-          ),
-          OoColumn(
-            id: 'run',
-            label: 'Run',
-            sortKey: (run) => run.runId,
-            cell: (context, run) => Text(
-              run.runId,
-              style: const TextStyle(fontFamily: 'monospace'),
-            ),
-          ),
-          OoColumn(
-            id: 'state',
-            label: 'State',
-            flex: 2,
-            sortKey: (run) => boardStates.indexOf(run.state ?? 'working'),
-            cell: (context, run) => Row(
-              children: [
-                OoStateMark(run.state ?? 'working', reason: run.reason),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    [
-                      run.state ?? 'working',
-                      if (run.reason case final reason?) reasonWords(reason),
-                    ].join(' · '),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          OoColumn(
-            id: 'updated',
-            label: 'Updated',
-            sortKey: (run) => run.updatedAt ?? 0,
-            cell: (context, run) => OoTime(run.updatedAt, style: null),
-          ),
-          OoColumn(
-            id: 'station',
-            label: 'Station',
-            cell: (context, run) => run.stationId == null
-                ? const Text('—')
-                : OoLink(
-                    run.stationId!,
-                    route: OoLinkTo.station(run.stationId!),
-                    semanticLabel: 'Open Station ${run.stationId}',
-                  ),
-          ),
-          OoColumn(
-            id: 'agent',
-            label: 'Agent',
-            cell: (context, run) => run.agent == null
-                ? const Text('—')
-                : OoLink(
-                    run.agent!,
-                    route: OoLinkTo.agent(
-                      run.agent!,
-                      operation: run.operationId,
-                    ),
-                    semanticLabel: 'Open Agent ${run.agent}',
-                  ),
-          ),
-        ],
-      );
-    }
-    return CustomScrollView(
-      slivers: [
-        SliverToBoxAdapter(child: controls),
-        if (details != null) SliverToBoxAdapter(child: details),
-        if (table is _RunList || table is OoDataTable<RunSummary>)
-          SliverFillRemaining(child: table)
-        else
-          SliverToBoxAdapter(child: table),
-      ],
+    final detail = _detail(selectedId);
+    if (detail != null && _full) return detail;
+    return ListDetail(
+      list: _list(width),
+      detail: detail,
+      onClose: _close,
+      sized: SplitPart.second,
+      size: 520,
+      maxSize: 640,
+      // 640 and 400 are the least of each: from 1040 they stand beside each other.
+      listMin: 640,
+      detailMin: 399,
+      label: 'Resize the Run beside the list',
+      detailLabel: 'Run ${selectedId == null ? '' : shortRunId(selectedId)}',
     );
   }
+
+  /// The open Run, or null; one the board does not hold is read from the Registry.
+  Widget? _detail(String? selectedId) {
+    if (selectedId == null) return null;
+    final operationId = route['operation_id'];
+    final found = board.runs
+        .where(
+          (run) =>
+              run.runId == selectedId &&
+              (operationId == null || run.operationId == operationId),
+        )
+        .firstOrNull;
+    Widget shown(RunSummary run, {bool filed = false}) => RunDetail(
+      key: ValueKey(('run', run.runId)),
+      filed: filed,
+      run: run,
+      board: board,
+      onRoute: widget.onRoute,
+      onClose: _close,
+      full: _full,
+      onToggleFull: () => setState(() => _full = !_full),
+      onOpenWindow: widget.desktopWindows
+          ? () => openRunWindow(context, run, board)
+          : null,
+    );
+    if (found != null) return shown(found);
+    return FutureBuilder<RunSummary?>(
+      key: ValueKey(selectedId),
+      future: _filedRun ??= board.findRun(selectedId),
+      builder: (context, read) {
+        Widget note(Widget child) => Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              IconButton(
+                tooltip: 'Back to the Runs',
+                onPressed: _close,
+                icon: const Icon(Icons.arrow_back),
+              ),
+              child,
+            ],
+          ),
+        );
+        if (read.connectionState != ConnectionState.done) {
+          return note(const LinearProgressIndicator());
+        }
+        if (read.hasError) {
+          return note(
+            TextButton(
+              onPressed: () => setState(() => _filedRun = null),
+              child: const Text('Could not read the Run. Try again'),
+            ),
+          );
+        }
+        final run = read.data;
+        if (run == null ||
+            (operationId != null && operationId != run.operationId)) {
+          return note(Text('Run $selectedId was not found.'));
+        }
+        return shown(run, filed: true);
+      },
+    );
+  }
+
+  Widget _list(double pageWidth) => LayoutBuilder(
+    builder: (context, box) {
+      final width = box.maxWidth;
+      final runs = routeRuns(board, route);
+      final selectedId = route['run_id'];
+      final wide = width >= OoBreakpoints.phone;
+      final controls = Padding(
+        padding: EdgeInsets.fromLTRB(wide ? 24 : 16, 12, 12, 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: OoFilterBar(
+                route: _listRoute,
+                onRoute: _listRouted,
+                padding: const EdgeInsets.only(top: 4),
+              ),
+            ),
+            if (wide)
+              ValueListenableBuilder<bool>(
+                valueListenable: OoTablePreferences.runsAsTable,
+                builder: (context, asTable, _) => Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: SegmentedChoice<bool>(
+                    key: const ValueKey('runs-view'),
+                    label: 'Show Runs as',
+                    options: const [
+                      SegmentOption(value: false, label: 'Groups'),
+                      SegmentOption(value: true, label: 'Table'),
+                    ],
+                    selected: asTable,
+                    onChanged: (table) => unawaited(
+                      OoTablePreferences.chooseRunsView(table: table),
+                    ),
+                  ),
+                ),
+              ),
+            OoSortMenu(route: _listRoute, onRoute: _listRouted),
+          ],
+        ),
+      );
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          controls,
+          Expanded(
+            child: runs.isEmpty
+                ? const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Center(child: Text('No Runs match these filters.')),
+                  )
+                : ValueListenableBuilder<bool>(
+                    valueListenable: OoTablePreferences.runsAsTable,
+                    builder: (context, asTable, _) {
+                      // A sort, or a filter on state, is the person's order: one plain list.
+                      final plain =
+                          route['sort'] != null || route['state'] != null;
+                      if (asTable && wide) return _table(runs);
+                      return _rows(
+                        runs,
+                        selectedId: selectedId,
+                        width: width,
+                        grouped: !asTable && !plain,
+                      );
+                    },
+                  ),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _rows(
+    List<RunSummary> runs, {
+    required String? selectedId,
+    required double width,
+    required bool grouped,
+  }) {
+    final groups = grouped
+        ? groupRuns(runs)
+        : [(null as RunGroup?, runs)].cast<(RunGroup?, List<RunSummary>)>();
+    // What the keys walk through, in the order it is drawn.
+    final shown = <RunSummary>[];
+    final children = <Widget>[];
+    for (final (group, members) in groups) {
+      var visible = members;
+      var hidden = 0;
+      if (group == RunGroup.finished && members.length > _finishedShown) {
+        visible = members.take(_finishedShown).toList();
+        hidden = members.length - visible.length;
+      }
+      shown.addAll(visible);
+      if (group != null) {
+        children.add(_GroupHeader(group: group, count: members.length));
+      }
+      for (final run in visible) {
+        children.add(
+          _RunRow(
+            key: ValueKey(('run-row', run.runId)),
+            run: run,
+            handle: board.handleOf(run.operationId, run.missionId),
+            selected: run.runId == selectedId,
+            wide: width >= 780,
+            onTap: () => _choose(run),
+          ),
+        );
+      }
+      if (hidden > 0) {
+        children.add(
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () =>
+                    setState(() => _finishedShown += _finishedAtFirst),
+                child: Text('Show more finished Runs ($hidden)'),
+              ),
+            ),
+          ),
+        );
+      }
+    }
+    void step(int by) {
+      if (shown.isEmpty) return;
+      final at = shown.indexWhere((run) => run.runId == selectedId);
+      final next = (at < 0 ? (by > 0 ? 0 : shown.length - 1) : at + by).clamp(
+        0,
+        shown.length - 1,
+      );
+      _choose(shown[next]);
+    }
+
+    return Focus(
+      canRequestFocus: false,
+      onKeyEvent: (node, event) {
+        if (event is KeyUpEvent) return KeyEventResult.ignored;
+        if (event.logicalKey == LogicalKeyboardKey.arrowDown) {
+          step(1);
+          return KeyEventResult.handled;
+        }
+        if (event.logicalKey == LogicalKeyboardKey.arrowUp) {
+          step(-1);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: ListView(
+        key: const PageStorageKey('runs-list'),
+        padding: const EdgeInsets.only(bottom: 16),
+        children: children,
+      ),
+    );
+  }
+
+  Widget _table(List<RunSummary> runs) => OoDataTable<RunSummary>(
+    rows: runs,
+    rowId: (run) => run.runId,
+    narrowed: true,
+    noun: 'Runs',
+    route: _listRoute,
+    onRoute: _listRouted,
+    onOpen: _choose,
+    searchText: (run) => run.runId,
+    address: (run) =>
+        _listRoute.withField('run_id', run.runId).addressAt(board.apiOrigin),
+    defaultSort: ('operation', true),
+    cardsBelow: OoBreakpoints.phone,
+    columns: [
+      OoColumn(
+        id: 'operation',
+        label: 'Operation',
+        sortKey: (run) => run.operationId,
+        cell: (context, run) => OoLink(
+          run.operationId,
+          route: OoLinkTo.operation(run.operationId),
+          semanticLabel: 'Open Operation ${OperationNames.of(run.operationId)}',
+        ),
+      ),
+      OoColumn(
+        id: 'mission',
+        label: 'Mission',
+        sortKey: (run) => run.missionId,
+        cell: (context, run) => OoLink(
+          board.handleOf(run.operationId, run.missionId),
+          route: OoLinkTo.mission(run.operationId, run.missionId),
+          semanticLabel:
+              'Open Mission '
+              '${board.handleOf(run.operationId, run.missionId)}',
+        ),
+      ),
+      OoColumn(
+        id: 'run',
+        label: 'Run',
+        sortKey: (run) => run.runId,
+        cell: (context, run) => Tooltip(
+          message: run.runId,
+          child: Text(
+            shortRunId(run.runId),
+            style: const TextStyle(fontFamily: 'monospace'),
+          ),
+        ),
+      ),
+      OoColumn(
+        id: 'state',
+        label: 'State',
+        flex: 2,
+        sortKey: (run) => boardStates.indexOf(run.state ?? 'working'),
+        cell: (context, run) => Row(
+          children: [
+            OoStateMark(run.state ?? 'working', reason: run.reason),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                [
+                  run.state ?? 'working',
+                  if (run.reason case final reason?) reasonWords(reason),
+                ].join(' · '),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+      OoColumn(
+        id: 'updated',
+        label: 'Updated',
+        sortKey: (run) => run.updatedAt ?? 0,
+        cell: (context, run) => OoTime(run.updatedAt, style: null),
+      ),
+      OoColumn(
+        id: 'station',
+        label: 'Station',
+        cell: (context, run) => run.stationId == null
+            ? const Text('—')
+            : OoLink(
+                run.stationId!,
+                route: OoLinkTo.station(run.stationId!),
+                semanticLabel: 'Open Station ${run.stationId}',
+              ),
+      ),
+      OoColumn(
+        id: 'agent',
+        label: 'Agent',
+        cell: (context, run) => run.agent == null
+            ? const Text('—')
+            : OoLink(
+                run.agent!,
+                route: OoLinkTo.agent(run.agent!, operation: run.operationId),
+                semanticLabel: 'Open Agent ${run.agent}',
+              ),
+      ),
+    ],
+  );
 }
 
-/// The facts of the Run a route selects; opening it is the person's own click.
-class _RunFacts extends StatelessWidget {
-  const _RunFacts({
-    required this.run,
-    required this.handle,
-    required this.onOpen,
-    this.filed = false,
-  });
+/// A group's heading: a mark, its name and its count. The mark's colour repeats the mark and the
+/// word, and none of them is the only sign of it.
+class _GroupHeader extends StatelessWidget {
+  const _GroupHeader({required this.group, required this.count});
 
-  final RunSummary run;
-
-  /// What its Mission is called.
-  final String handle;
-  final ValueChanged<RunSummary> onOpen;
-  final bool filed;
+  final RunGroup group;
+  final int count;
 
   @override
   Widget build(BuildContext context) {
-    final state = run.state ?? 'working';
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-      child: Card(
-        child: ListTile(
-          leading: const OoTile(OoIconName.runs, size: 44),
-          title: Text('Run ${run.runId}'),
-          subtitle: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              OoLinkLine([
-                (
-                  'Operation ${OperationNames.of(run.operationId)}',
-                  OoLinkTo.operation(run.operationId),
-                ),
-                (
-                  'Mission $handle',
-                  OoLinkTo.mission(run.operationId, run.missionId),
-                ),
-              ]),
-              Text(
-                [
-                  state,
-                  if (run.reason case final reason?) reasonWords(reason),
-                ].join(' · '),
+    final tokens = OoTokens.of(context);
+    final (color, icon) = switch (group) {
+      RunGroup.needsPerson => (tokens.warning, OoIconName.greenInk),
+      RunGroup.worthALook => (tokens.danger, OoIconName.interrupt),
+      RunGroup.goingOn => (tokens.success, OoIconName.resume),
+      RunGroup.finished => (tokens.muted, OoIconName.pause),
+    };
+    return Semantics(
+      header: true,
+      label: '${group.title}, $count',
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 16, 16, 6),
+        child: Row(
+          children: [
+            IconTheme.merge(
+              data: IconThemeData(color: color, size: 18),
+              child: OoIcon(icon),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              group.title,
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(width: 8),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                border: Border.all(color: color),
+                borderRadius: BorderRadius.circular(12),
               ),
-              if (filed) const Text('Loaded from the Registry.'),
-              if (run.exposure.isNotEmpty)
-                Text('Has read: ${run.exposure.join(', ')}'),
-            ],
-          ),
-          isThreeLine: true,
-          trailing: TextButton(
-            onPressed: () => onOpen(run),
-            child: const Text('Open'),
-          ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
+                child: Text(
+                  '$count',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-/// The Runs as rows, like the design reference's phone lists: an icon tile, the
-/// Run, its Operation and Mission, and its state beside a dot of its colour.
-class _RunList extends StatelessWidget {
-  const _RunList({
-    required this.runs,
-    required this.handleOf,
-    required this.onOpen,
+/// One Run in the list: its Mission and Operation, its state and why, its age, and from 780 of the
+/// list also its Agent and the first eight characters of its ID. Pressing it, or Enter, opens it.
+class _RunRow extends StatelessWidget {
+  const _RunRow({
+    required this.run,
+    required this.handle,
+    required this.selected,
+    required this.wide,
+    required this.onTap,
+    super.key,
   });
 
-  final List<RunSummary> runs;
-
-  /// What a Run's Mission is called.
-  final String Function(RunSummary run) handleOf;
-  final ValueChanged<RunSummary> onOpen;
+  final RunSummary run;
+  final String handle;
+  final bool selected;
+  final bool wide;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
     final text = Theme.of(context).textTheme;
-    return ListView.separated(
-      padding: const EdgeInsets.all(12),
-      itemCount: runs.length,
-      separatorBuilder: (_, _) => const SizedBox(height: 8),
-      itemBuilder: (context, index) {
-        final run = runs[index];
-        final state = run.state ?? 'working';
-        return Card(
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: () => onOpen(run),
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  const OoTile(OoIconName.runs, size: 44),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          run.runId,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: text.titleSmall,
-                        ),
-                        OoLinkLine([
-                          (
-                            'Operation ${OperationNames.of(run.operationId)}',
-                            OoLinkTo.operation(run.operationId),
-                          ),
-                          (
-                            'Mission ${handleOf(run)}',
-                            OoLinkTo.mission(run.operationId, run.missionId),
-                          ),
-                        ]),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  OoStatusDot(tokens.stateColor(state)),
-                  const SizedBox(width: 6),
-                  Text(
-                    [
-                      state,
-                      if (run.reason case final reason?) reasonWords(reason),
-                    ].join(' · '),
-                    style: text.labelMedium,
-                  ),
-                ],
+    final state = run.state ?? 'working';
+    final phone = MediaQuery.sizeOf(context).width < OoBreakpoints.phone;
+    final words = stateLine(state, run.reason);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$handle, Operation ${OperationNames.of(run.operationId)}, $words',
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        color: selected ? tokens.selectedFill : Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            constraints: BoxConstraints(minHeight: phone ? 72 : 52),
+            decoration: BoxDecoration(
+              border: Border(
+                left: BorderSide(
+                  width: 3,
+                  color: selected ? tokens.accent : Colors.transparent,
+                ),
+                bottom: BorderSide(color: tokens.border),
               ),
             ),
+            padding: const EdgeInsets.fromLTRB(21, 8, 16, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 4,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        handle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.titleSmall,
+                      ),
+                      Text(
+                        OperationNames.of(run.operationId),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.bodySmall?.copyWith(color: tokens.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  flex: 5,
+                  child: Row(
+                    children: [
+                      OoStateMark(state, reason: run.reason),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          words,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: text.bodyMedium,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (wide) ...[
+                  const SizedBox(width: 12),
+                  Expanded(
+                    flex: 2,
+                    child: Text(
+                      run.agent ?? '—',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: text.bodySmall?.copyWith(color: tokens.muted),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 84,
+                    child: Tooltip(
+                      message: run.runId,
+                      child: Text(
+                        shortRunId(run.runId),
+                        style: text.bodySmall?.copyWith(
+                          fontFamily: 'monospace',
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 12),
+                SizedBox(
+                  width: 56,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: OoTime(run.updatedAt),
+                  ),
+                ),
+              ],
+            ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

@@ -17,6 +17,7 @@ import '../shell/oo_empty.dart';
 import '../shell/oo_link.dart';
 import '../shell/oo_markdown.dart';
 import '../theme/oo_icon.dart';
+import '../theme/oo_tokens.dart';
 import 'green_ink_moved.dart';
 import 'green_ink_reason.dart';
 import 'note_limit.dart';
@@ -360,8 +361,6 @@ class GreenInkPage extends StatefulWidget {
 
 class _GreenInkPageState extends State<GreenInkPage> {
   Future<_Read<GreenInkRequestSummary>>? _requests;
-  bool _deciding = false;
-
   OoScope get _scope =>
       OoScope(widget.route, widget.board.greenInkInboxOperations);
 
@@ -387,158 +386,6 @@ class _GreenInkPageState extends State<GreenInkPage> {
           : readEach(shown, widget.board.loadGreenInk, const []);
     });
   }
-
-  /// The note of a dialog that was closed to read a newer revision, for the next one.
-  (String, String)? _kept;
-
-  Future<void> _ask(
-    GreenInkRequestSummary request, {
-    required bool approve,
-    String? option,
-    Map<String, Object?>? answers,
-  }) async {
-    // The dialog posts the revision it opened with, whatever the page behind it shows by then.
-    final closed = await showDialog<_Closed>(
-      context: context,
-      builder: (context) => _DecisionDialog(
-        request: request,
-        approve: approve,
-        option: option,
-        noteBytes: widget.board.limits.inputs.noteBytes,
-        initialNote: _kept?.$1 == request.id ? _kept?.$2 : null,
-        post: (decision) => widget.board.decideGreenInk(
-          operationId: request.operationId,
-          requestId: request.id,
-          revision: request.revision,
-          approve: approve,
-          expiresInSecs: approve ? decision.lifetime : null,
-          note: decision.note,
-          option: approve ? option : null,
-          answers: approve ? answers : null,
-        ),
-        check: () => _stillWaiting(request),
-      ),
-    );
-    final note = closed?.note;
-    _kept = closed?.read == null || note == null ? null : (request.id, note);
-    if (closed == null || !mounted) return;
-    _reload();
-    if (closed.signed) {
-      OoNotice.of(context)
-          .show(approve ? 'Signed in green ink.' : 'Step rejected.');
-    }
-  }
-
-  /// Reads the request again, for a post that got no answer.
-  Future<({String text, bool stillWaiting})> _stillWaiting(
-    GreenInkRequestSummary request,
-  ) async {
-    final waiting = (await widget.board.loadGreenInk(request.operationId))
-        .where((found) => found.id == request.id)
-        .firstOrNull;
-    if (waiting == null) {
-      return (
-        text:
-            'It is not waiting any more: it was decided or it expired. '
-            'Its Run says which.',
-        stillWaiting: false,
-      );
-    }
-    if (waiting.revision != request.revision) {
-      return (
-        text:
-            'Revision ${waiting.revision} is waiting now; you read revision '
-            '${request.revision}.',
-        stillWaiting: false,
-      );
-    }
-    return (
-      text: 'It is still waiting at revision ${request.revision}.',
-      stillWaiting: true,
-    );
-  }
-
-  Future<void> _runAction(
-    Future<void> Function() action,
-    String successMessage,
-  ) async {
-    setState(() => _deciding = true);
-    try {
-      await action();
-      if (!mounted) return;
-      _reload();
-      OoNotice.of(context).show(successMessage);
-    } on Object catch (error) {
-      if (mounted) {
-        OoNotice.of(context).error(error.toString());
-      }
-    } finally {
-      if (mounted) setState(() => _deciding = false);
-    }
-  }
-
-  Future<void> _promptRework(GreenInkRequestSummary request) async {
-    final note = await showDialog<String>(
-      context: context,
-      builder: (_) => _PromptDialog(
-        title: 'Send back to Agent?',
-        body:
-            'Tell ${request.agent} what to change before asking again for '
-            '${request.kind} ${request.target}.',
-        label: 'Note for the Agent (required)',
-        confirmLabel: 'Send back',
-        noteBytes: widget.board.limits.inputs.noteBytes,
-      ),
-    );
-    if (note == null || !mounted) return;
-    await _runAction(
-      () => widget.board.reworkGreenInk(
-        operationId: request.operationId,
-        requestId: request.id,
-        revision: request.revision,
-        note: note,
-      ),
-      'Sent back to Agent for rework.',
-    );
-  }
-
-  Future<void> _promptSay(GreenInkRequestSummary request) async {
-    final text = await showDialog<String>(
-      context: context,
-      builder: (_) => _PromptDialog(
-        title: 'Talk over request',
-        body:
-            'Ask ${request.agent} about ${request.kind} ${request.target} '
-            'without approving or rejecting it.',
-        label: 'Message (required)',
-        confirmLabel: 'Send',
-        noteBytes: widget.board.limits.inputs.noteBytes,
-      ),
-    );
-    if (text == null || !mounted) return;
-    await _runAction(
-      () => widget.board.sayGreenInk(
-        operationId: request.operationId,
-        requestId: request.id,
-        revision: request.revision,
-        text: text,
-      ),
-      'Sent message to Agent.',
-    );
-  }
-
-  Future<void> _submitQuestionAnswers(
-    GreenInkRequestSummary request,
-    Map<String, Object?> answers,
-  ) => _runAction(
-    () => widget.board.answerGreenInk(
-      operationId: request.operationId,
-      requestId: request.id,
-      revision: request.revision,
-      answers: answers,
-    ),
-    'Answers submitted.',
-  );
 
   @override
   Widget build(BuildContext context) {
@@ -601,7 +448,7 @@ class _GreenInkPageState extends State<GreenInkPage> {
               ),
               IconButton(
                 tooltip: 'Refresh green ink',
-                onPressed: _deciding ? null : _reload,
+                onPressed: _reload,
                 icon: const Icon(Icons.refresh),
               ),
             ],
@@ -681,23 +528,12 @@ class _GreenInkPageState extends State<GreenInkPage> {
                       const SizedBox(height: 8),
                   itemBuilder: (context, index) {
                     final request = requests[index];
-                    return _GreenInkCard(
+                    return GreenInkRequestView(
                       key: ValueKey('${request.id}@${request.revision}'),
+                      board: widget.board,
                       request: request,
                       operationId: operationId,
-                      board: widget.board,
-                      deciding: _deciding,
-                      onApprove: (option, answers) => _ask(
-                        request,
-                        approve: true,
-                        option: option,
-                        answers: answers,
-                      ),
-                      onReject: () => _ask(request, approve: false),
-                      onRework: () => _promptRework(request),
-                      onSay: () => _promptSay(request),
-                      onAnswerQuestion: (answers) =>
-                          _submitQuestionAnswers(request, answers),
+                      onDone: (_) => _reload(),
                     );
                   },
                 );
@@ -1089,40 +925,68 @@ typedef _Decision = ({int lifetime, String? note});
 /// revision the person closed it to read, with their [note] kept for the next dialog.
 typedef _Closed = ({bool signed, int? read, String? note});
 
-class _GreenInkCard extends StatefulWidget {
-  const _GreenInkCard({
-    super.key,
-    required this.request,
-    required this.operationId,
-    required this.board,
-    required this.deciding,
-    required this.onApprove,
-    required this.onReject,
-    required this.onRework,
-    required this.onSay,
-    required this.onAnswerQuestion,
-  });
+/// What a person did with a request, as the gateway recorded it: never that the step worked, which
+/// the Run tells.
+enum GreenInkDone { signed, refused, reworked, said, answered }
 
-  final GreenInkRequestSummary request;
-  final String? operationId;
-  final MissionBoard board;
-  final bool deciding;
-  final void Function(String? option, Map<String, Object?>? answers) onApprove;
-  final VoidCallback onReject;
-  final VoidCallback onRework;
-  final VoidCallback onSay;
-  final void Function(Map<String, Object?> answers) onAnswerQuestion;
+/// A decision recorded: what was done and the note that went with it.
+@immutable
+class GreenInkOutcome {
+  const GreenInkOutcome(this.done, {this.note});
 
-  @override
-  State<_GreenInkCard> createState() => _GreenInkCardState();
+  final GreenInkDone done;
+  final String? note;
 }
 
-class _GreenInkCardState extends State<_GreenInkCard> {
+/// One request as a card with its actions, and the dialogs they open: the same view on the Green Ink
+/// page and in the Run a request belongs to. Deciding stays an act of its own, in its dialog, which
+/// posts the revision it opened with; nothing here signs from a list row, or all at once.
+///
+/// Key it by the request's id and revision: another one is another card, with nothing chosen.
+class GreenInkRequestView extends StatefulWidget {
+  const GreenInkRequestView({
+    required this.board,
+    required this.request,
+    required this.operationId,
+    required this.onDone,
+    this.pinned = false,
+    this.trailing,
+    this.showRun = true,
+    super.key,
+  });
+
+  final MissionBoard board;
+  final GreenInkRequestSummary request;
+
+  /// The Operation the page is narrowed to; `null` when it shows several, and the card names it.
+  final String? operationId;
+
+  /// After a post the gateway recorded: the page reads again, a Run says what was recorded.
+  final ValueChanged<GreenInkOutcome> onDone;
+
+  /// The actions stand in a bar under the card, which scrolls above it: on a phone, so that
+  /// signing is in view whatever the reason's length.
+  final bool pinned;
+
+  /// What follows the card in the part that scrolls, when [pinned].
+  final Widget? trailing;
+
+  /// Whether the card links to its Run; not where it is the Run's own.
+  final bool showRun;
+
+  @override
+  State<GreenInkRequestView> createState() => _GreenInkRequestViewState();
+}
+
+class _GreenInkRequestViewState extends State<GreenInkRequestView> {
+  bool _deciding = false;
   String? _selectedOption;
   OoFormModel? _formModel;
   Map<String, String> _formProblems = const {};
   String? _formProblem;
   bool _showDiff = false;
+
+  GreenInkRequestSummary get _request => widget.request;
 
   @override
   void initState() {
@@ -1131,7 +995,7 @@ class _GreenInkCardState extends State<_GreenInkCard> {
   }
 
   @override
-  void didUpdateWidget(_GreenInkCard oldWidget) {
+  void didUpdateWidget(GreenInkRequestView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.request.id != widget.request.id ||
         oldWidget.request.revision != widget.request.revision) {
@@ -1141,10 +1005,176 @@ class _GreenInkCardState extends State<_GreenInkCard> {
   }
 
   void _initForm() {
-    final form = widget.request.form;
+    final form = _request.form;
     _formProblems = const {};
     _formProblem = null;
     _formModel = form == null ? null : ooFormModel(schema: form);
+  }
+
+  /// The note of a dialog that was closed to read a newer revision, for the next one.
+  static (String, String)? _kept;
+
+  Future<void> _ask({
+    required bool approve,
+    String? option,
+    Map<String, Object?>? answers,
+  }) async {
+    final request = _request;
+    // The dialog posts the revision it opened with, whatever the page behind it shows by then.
+    final closed = await showDialog<_Closed>(
+      context: context,
+      builder: (context) => _DecisionDialog(
+        request: request,
+        approve: approve,
+        option: option,
+        noteBytes: widget.board.limits.inputs.noteBytes,
+        initialNote: _kept?.$1 == request.id ? _kept?.$2 : null,
+        post: (decision) => widget.board.decideGreenInk(
+          operationId: request.operationId,
+          requestId: request.id,
+          revision: request.revision,
+          approve: approve,
+          expiresInSecs: approve ? decision.lifetime : null,
+          note: decision.note,
+          option: approve ? option : null,
+          answers: approve ? answers : null,
+        ),
+        check: _stillWaiting,
+      ),
+    );
+    final note = closed?.note;
+    _kept = closed?.read == null || note == null ? null : (request.id, note);
+    if (closed == null || !mounted) return;
+    if (closed.signed) {
+      OoNotice.of(context)
+          .show(approve ? 'Signed in green ink.' : 'Step rejected.');
+      widget.onDone(
+        GreenInkOutcome(
+          approve ? GreenInkDone.signed : GreenInkDone.refused,
+          note: closed.note,
+        ),
+      );
+    } else {
+      widget.onDone(const GreenInkOutcome(GreenInkDone.said));
+    }
+  }
+
+  /// Reads the request again, for a post that got no answer.
+  Future<({String text, bool stillWaiting})> _stillWaiting() async {
+    final request = _request;
+    final waiting = (await widget.board.loadGreenInk(request.operationId))
+        .where((found) => found.id == request.id)
+        .firstOrNull;
+    if (waiting == null) {
+      return (
+        text:
+            'It is not waiting any more: it was decided or it expired. '
+            'Its Run says which.',
+        stillWaiting: false,
+      );
+    }
+    if (waiting.revision != request.revision) {
+      return (
+        text:
+            'Revision ${waiting.revision} is waiting now; you read revision '
+            '${request.revision}.',
+        stillWaiting: false,
+      );
+    }
+    return (
+      text: 'It is still waiting at revision ${request.revision}.',
+      stillWaiting: true,
+    );
+  }
+
+  Future<void> _runAction(
+    Future<void> Function() action,
+    String successMessage,
+    GreenInkDone done,
+    String? note,
+  ) async {
+    setState(() => _deciding = true);
+    try {
+      await action();
+      if (!mounted) return;
+      OoNotice.of(context).show(successMessage);
+      widget.onDone(GreenInkOutcome(done, note: note));
+    } on Object catch (error) {
+      if (mounted) OoNotice.of(context).error(error.toString());
+    } finally {
+      if (mounted) setState(() => _deciding = false);
+    }
+  }
+
+  Future<void> _promptRework() async {
+    final request = _request;
+    final note = await showDialog<String>(
+      context: context,
+      builder: (_) => _PromptDialog(
+        title: 'Send back to Agent?',
+        body:
+            'Tell ${request.agent} what to change before asking again for '
+            '${request.kind} ${request.target}.',
+        label: 'Note for the Agent (required)',
+        confirmLabel: 'Send back',
+        noteBytes: widget.board.limits.inputs.noteBytes,
+      ),
+    );
+    if (note == null || !mounted) return;
+    await _runAction(
+      () => widget.board.reworkGreenInk(
+        operationId: request.operationId,
+        requestId: request.id,
+        revision: request.revision,
+        note: note,
+      ),
+      'Sent back to Agent for rework.',
+      GreenInkDone.reworked,
+      note,
+    );
+  }
+
+  Future<void> _promptSay() async {
+    final request = _request;
+    final text = await showDialog<String>(
+      context: context,
+      builder: (_) => _PromptDialog(
+        title: 'Talk over request',
+        body:
+            'Ask ${request.agent} about ${request.kind} ${request.target} '
+            'without approving or rejecting it.',
+        label: 'Message (required)',
+        confirmLabel: 'Send',
+        noteBytes: widget.board.limits.inputs.noteBytes,
+      ),
+    );
+    if (text == null || !mounted) return;
+    await _runAction(
+      () => widget.board.sayGreenInk(
+        operationId: request.operationId,
+        requestId: request.id,
+        revision: request.revision,
+        text: text,
+      ),
+      'Sent message to Agent.',
+      GreenInkDone.said,
+      text,
+    );
+  }
+
+  Future<void> _submitQuestionAnswers(Map<String, Object?> answers) {
+    final request = _request;
+    return _runAction(
+      () => widget.board.answerGreenInk(
+        operationId: request.operationId,
+        requestId: request.id,
+        revision: request.revision,
+        answers: answers,
+      ),
+      'Answers submitted.',
+      GreenInkDone.answered,
+      null,
+    );
   }
 
   (Map<String, Object?>?, bool) _validateForm() {
@@ -1153,7 +1183,7 @@ class _GreenInkCardState extends State<_GreenInkCard> {
     final issues = <String, String>{};
     final raw = model.value(issues: issues);
     final out = Map<String, Object?>.from((raw as Map).cast<String, Object?>());
-    final schema = widget.request.form;
+    final schema = _request.form;
     if (schema != null) {
       final props = schema['properties'];
       if (props is Map) {
@@ -1194,258 +1224,342 @@ class _GreenInkCardState extends State<_GreenInkCard> {
     return (out, true);
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final request = widget.request;
-    final theme = Theme.of(context);
-    final waitingOnAgent = request.awaiting == 'agent';
+  bool get _busy =>
+      _deciding || widget.board.demo || _request.awaiting == 'agent';
+
+  /// The actions the person may take: sign, refuse, send back, talk it over; for a question, answer.
+  Widget? _actions() {
+    final request = _request;
     final canDecide = widget.board.canDecideGreenInk(request.operationId);
     final canAnswerQuestion =
         request.question &&
         widget.board.canAnswerGreenInkQuestions(request.operationId);
-    final busy = widget.deciding || widget.board.demo || waitingOnAgent;
+    if (!canDecide && !canAnswerQuestion) return null;
+    final busy = _busy;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (request.question) ...[
+          if (canAnswerQuestion)
+            FilledButton(
+              onPressed: busy
+                  ? null
+                  : () {
+                      final (answers, ok) = _validateForm();
+                      if (!ok || answers == null) return;
+                      _submitQuestionAnswers(answers);
+                    },
+              child: const Text('Submit answers'),
+            ),
+          if (canDecide)
+            OutlinedButton(
+              onPressed: busy ? null : () => _ask(approve: false),
+              child: const Text('Reject…'),
+            ),
+        ] else if (canDecide) ...[
+          FilledButton(
+            onPressed:
+                busy || (request.options.isNotEmpty && _selectedOption == null)
+                ? null
+                : () {
+                    final (answers, ok) = _validateForm();
+                    if (!ok) return;
+                    _ask(
+                      approve: true,
+                      option: _selectedOption,
+                      answers: answers,
+                    );
+                  },
+            child: const Text('Review and sign…'),
+          ),
+          OutlinedButton(
+            onPressed: busy ? null : () => _ask(approve: false),
+            child: const Text('Reject…'),
+          ),
+          OutlinedButton(
+            onPressed: busy ? null : _promptRework,
+            child: const Text('Rework…'),
+          ),
+          OutlinedButton(
+            onPressed: busy ? null : _promptSay,
+            child: const Text('Talk it over…'),
+          ),
+        ],
+      ],
+    );
+  }
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  @override
+  Widget build(BuildContext context) {
+    final actions = _actions();
+    final content = _content(context);
+    if (!widget.pinned) {
+      return Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              content,
+              if (actions != null) ...[const SizedBox(height: 8), actions],
+            ],
+          ),
+        ),
+      );
+    }
+    final tokens = OoTokens.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: content,
+                  ),
+                ),
+                if (widget.trailing case final trailing?) ...[
+                  const SizedBox(height: 12),
+                  trailing,
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (actions != null)
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              border: Border(top: BorderSide(color: tokens.border)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(padding: const EdgeInsets.all(10), child: actions),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _content(BuildContext context) {
+    final request = _request;
+    final theme = Theme.of(context);
+    final tokens = OoTokens.of(context);
+    final waitingOnAgent = request.awaiting == 'agent';
+    final canDecide = widget.board.canDecideGreenInk(request.operationId);
+    final busy = _busy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // The state in an icon, its colour and a word: none of them alone.
+        Row(
           children: [
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text(
-                  request.question
-                      ? 'Question · ${revealInvisible(request.title ?? request.target)}'
-                      : '${request.kind} · ${request.target}',
-                  style: theme.textTheme.titleMedium,
-                ),
-                if (request.revision > 1) ...[
-                  Chip(
-                    label: Text('Revision ${request.revision}'),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  if (request.earlier.isNotEmpty)
-                    TextButton(
-                      onPressed: () => setState(() => _showDiff = !_showDiff),
-                      child: Text(_showDiff ? 'Hide changes' : 'Show changes'),
-                    ),
-                ],
-                if (waitingOnAgent)
-                  Chip(
-                    label: const Text('Waiting for Agent'),
-                    backgroundColor: theme.colorScheme.secondaryContainer,
-                    labelStyle: TextStyle(
-                      color: theme.colorScheme.onSecondaryContainer,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                  ),
-              ],
+            IconTheme.merge(
+              data: IconThemeData(color: tokens.warning, size: 20),
+              child: const OoIcon(OoIconName.greenInk),
             ),
-            const SizedBox(height: 4),
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                OoLinkLine([
-                  if (widget.operationId == null)
-                    (
-                      'Operation ${OperationNames.of(request.operationId)}',
-                      OoLinkTo.operation(request.operationId),
-                    ),
-                  (
-                    'Agent ${request.agent}',
-                    OoLinkTo.agent(
-                      request.agent,
-                      operation: request.operationId,
-                    ),
-                  ),
-                  (
-                    'Mission ${widget.board.handleOf(request.operationId, request.missionId)}',
-                    OoLinkTo.mission(request.operationId, request.missionId),
-                  ),
-                ], style: DefaultTextStyle.of(context).style),
-                const Text(' · '),
-                OoTime(
-                  request.expiresAt,
-                  prefix: 'expires ',
-                  style: DefaultTextStyle.of(context).style,
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                request.question
+                    ? 'Question from ${request.agent}'
+                    : waitingOnAgent
+                    ? 'Waiting for the Agent'
+                    : 'Waiting for green ink',
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: tokens.warning,
                 ),
-                Text(' · on expiry: ${request.onExpiryText}'),
-                if (request.recommended != null)
-                  Text(' · recommended: ${request.recommended}'),
-              ],
+              ),
             ),
-            if (_showDiff && request.earlier.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              _RevisionDiff(previous: request.earlier.last, current: request),
-            ],
-            const SizedBox(height: 8),
-            GreenInkReason(
-              reason: request.reason,
-              links: request.links,
-              sources: widget.board.loadSourcePages(request.operationId),
-              readAll: canDecide
-                  ? () => widget.board.loadGreenInkDocument(
-                      request.operationId,
-                      request.id,
-                    )
-                  : null,
-            ),
-            if (request.options.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text(
-                'Options offered by the Agent (Agent\'s words):',
-                style: theme.textTheme.labelMedium,
-              ),
-              const SizedBox(height: 4),
-              RadioGroup<String>(
-                groupValue: _selectedOption,
-                onChanged: busy
-                    ? (_) {}
-                    : (value) => setState(() => _selectedOption = value),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final option in request.options)
-                      RadioListTile<String>(
-                        value: option.id,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          '${revealInvisible(option.title)} · ${revealInvisible(option.target)}',
-                        ),
-                        subtitle: option.detail.isEmpty
-                            ? null
-                            : Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: OoMarkdown(option.detail),
-                              ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-            if (_formModel case final formModel?) ...[
-              const SizedBox(height: 12),
-              Text(
-                'Form from the Agent (Agent\'s words):',
-                style: theme.textTheme.labelMedium,
-              ),
-              const SizedBox(height: 4),
-              OoFormView(
-                key: ObjectKey(formModel),
-                model: formModel,
-                problems: _formProblems,
-                enabled: !busy,
-              ),
-              if (_formProblem case final problem?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(
-                    problem,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                ),
-            ],
-            if (request.thread.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              Text('Thread', style: theme.textTheme.labelMedium),
-              const SizedBox(height: 4),
-              for (final entry in request.thread)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      border: Border.all(
-                        color: theme.colorScheme.outlineVariant,
-                      ),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(switch (entry.kind) {
-                                'reply' =>
-                                  'Agent ${request.agent} replied (Agent\'s words)',
-                                'rework' => '${entry.by} sent back for rework',
-                                _ => '${entry.by} asked',
-                              }, style: theme.textTheme.labelMedium),
-                            ),
-                            OoTime(entry.at, style: theme.textTheme.bodySmall),
-                          ],
-                        ),
-                        const SizedBox(height: 4),
-                        if (entry.kind == 'reply')
-                          OoMarkdown(entry.text)
-                        else
-                          SelectableText(revealInvisible(entry.text)),
-                      ],
-                    ),
-                  ),
-                ),
-            ],
-            if (canDecide || canAnswerQuestion) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (request.question) ...[
-                    if (canAnswerQuestion)
-                      FilledButton(
-                        onPressed: busy
-                            ? null
-                            : () {
-                                final (answers, ok) = _validateForm();
-                                if (!ok || answers == null) return;
-                                widget.onAnswerQuestion(answers);
-                              },
-                        child: const Text('Submit answers'),
-                      ),
-                    if (canDecide)
-                      OutlinedButton(
-                        onPressed: busy ? null : widget.onReject,
-                        child: const Text('Reject…'),
-                      ),
-                  ] else if (canDecide) ...[
-                    FilledButton(
-                      onPressed:
-                          busy ||
-                              (request.options.isNotEmpty &&
-                                  _selectedOption == null)
-                          ? null
-                          : () {
-                              final (answers, ok) = _validateForm();
-                              if (!ok) return;
-                              widget.onApprove(_selectedOption, answers);
-                            },
-                      child: const Text('Approve…'),
-                    ),
-                    OutlinedButton(
-                      onPressed: busy ? null : widget.onReject,
-                      child: const Text('Reject…'),
-                    ),
-                    OutlinedButton(
-                      onPressed: busy ? null : widget.onRework,
-                      child: const Text('Rework…'),
-                    ),
-                    OutlinedButton(
-                      onPressed: busy ? null : widget.onSay,
-                      child: const Text('Talk it over…'),
-                    ),
-                  ],
-                ],
-              ),
-            ],
           ],
         ),
-      ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              request.question
+                  ? 'Question · ${revealInvisible(request.title ?? request.target)}'
+                  : '${request.kind} · ${request.target}',
+              style: theme.textTheme.titleMedium,
+            ),
+            if (request.revision > 1) ...[
+              Chip(
+                label: Text('Revision ${request.revision}'),
+                visualDensity: VisualDensity.compact,
+              ),
+              if (request.earlier.isNotEmpty)
+                TextButton(
+                  onPressed: () => setState(() => _showDiff = !_showDiff),
+                  child: Text(_showDiff ? 'Hide what changed' : 'What changed'),
+                ),
+            ],
+            if (waitingOnAgent)
+              Chip(
+                label: const Text('Waiting for Agent'),
+                backgroundColor: theme.colorScheme.secondaryContainer,
+                labelStyle: TextStyle(
+                  color: theme.colorScheme.onSecondaryContainer,
+                ),
+                visualDensity: VisualDensity.compact,
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OoLinkLine([
+              if (widget.operationId == null)
+                (
+                  'Operation ${OperationNames.of(request.operationId)}',
+                  OoLinkTo.operation(request.operationId),
+                ),
+              (
+                'Agent ${request.agent}',
+                OoLinkTo.agent(request.agent, operation: request.operationId),
+              ),
+              (
+                'Mission ${widget.board.handleOf(request.operationId, request.missionId)}',
+                OoLinkTo.mission(request.operationId, request.missionId),
+              ),
+              if (widget.showRun)
+                (
+                  'Run ${shortRunId(request.runId)}',
+                  OoLinkTo.run(request.operationId, request.runId),
+                ),
+            ], style: DefaultTextStyle.of(context).style),
+            const Text(' · '),
+            OoTime(
+              request.expiresAt,
+              prefix: 'expires ',
+              style: DefaultTextStyle.of(context).style,
+            ),
+            Text(' · on expiry: ${request.onExpiryText}'),
+            if (request.recommended != null)
+              Text(' · recommended: ${request.recommended}'),
+          ],
+        ),
+        if (_showDiff && request.earlier.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _RevisionDiff(previous: request.earlier.last, current: request),
+        ],
+        const SizedBox(height: 8),
+        GreenInkReason(
+          reason: request.reason,
+          links: request.links,
+          sources: widget.board.loadSourcePages(request.operationId),
+          readAll: canDecide
+              ? () => widget.board.loadGreenInkDocument(
+                  request.operationId,
+                  request.id,
+                )
+              : null,
+        ),
+        if (request.options.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Options offered by the Agent (Agent\'s words):',
+            style: theme.textTheme.labelMedium,
+          ),
+          const SizedBox(height: 4),
+          RadioGroup<String>(
+            groupValue: _selectedOption,
+            onChanged: busy
+                ? (_) {}
+                : (value) => setState(() => _selectedOption = value),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final option in request.options)
+                  RadioListTile<String>(
+                    value: option.id,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '${revealInvisible(option.title)} · ${revealInvisible(option.target)}',
+                    ),
+                    subtitle: option.detail.isEmpty
+                        ? null
+                        : Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: OoMarkdown(option.detail),
+                          ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        if (_formModel case final formModel?) ...[
+          const SizedBox(height: 12),
+          Text(
+            'Form from the Agent (Agent\'s words):',
+            style: theme.textTheme.labelMedium,
+          ),
+          const SizedBox(height: 4),
+          OoFormView(
+            key: ObjectKey(formModel),
+            model: formModel,
+            problems: _formProblems,
+            enabled: !busy,
+          ),
+          if (_formProblem case final problem?)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                problem,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+            ),
+        ],
+        if (request.thread.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Thread', style: theme.textTheme.labelMedium),
+          const SizedBox(height: 4),
+          for (final entry in request.thread)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  border: Border.all(color: theme.colorScheme.outlineVariant),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(switch (entry.kind) {
+                            'reply' =>
+                              'Agent ${request.agent} replied (Agent\'s words)',
+                            'rework' => '${entry.by} sent back for rework',
+                            _ => '${entry.by} asked',
+                          }, style: theme.textTheme.labelMedium),
+                        ),
+                        OoTime(entry.at, style: theme.textTheme.bodySmall),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    if (entry.kind == 'reply')
+                      OoMarkdown(entry.text)
+                    else
+                      SelectableText(revealInvisible(entry.text)),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ],
     );
   }
 }

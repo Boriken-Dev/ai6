@@ -10,6 +10,8 @@ import 'package:outer_office/shell/oo_empty.dart';
 import 'package:outer_office/shell/oo_link.dart';
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/shell/overview_page.dart';
+import 'package:outer_office/widgets/oo_data_table.dart'
+    show OoTablePreferences;
 
 import 'moneypenny_off_test.dart' show gateway;
 import 'routes_test.dart' show locations;
@@ -22,6 +24,9 @@ Future<List<MethodCall>> demoAt(
   String location, {
   Size size = wide,
 }) async {
+  // The links of a Run's row are the table's: the grouped list opens the Run as a whole.
+  OoTablePreferences.runsAsTable.value = true;
+  addTearDown(() => OoTablePreferences.runsAsTable.value = false);
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
@@ -220,6 +225,7 @@ void main() {
     tester,
   ) async {
     await demoAt(tester, '/overview');
+    OoTablePreferences.runsAsTable.value = false;
     await tester.tap(
       find.descendant(
         of: find.byType(OverviewPage),
@@ -227,8 +233,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('preview-run-008'), findsOneWidget);
-    expect(find.text('preview-run-007'), findsNothing);
+    expect(
+      find.byKey(const ValueKey(('run-row', 'preview-run-008'))),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey(('run-row', 'preview-run-007'))),
+      findsNothing,
+    );
   });
 
   group('how a link behaves', () {

@@ -221,6 +221,7 @@ extension MissionBoardBoardPreferences on MissionBoard {
           this,
           density: OoDensity.values.byName(effective.tableDensity),
           missions: effective.missionsAsTable,
+          runs: effective.runsAsTable,
           save: _storeChoice,
         );
       }

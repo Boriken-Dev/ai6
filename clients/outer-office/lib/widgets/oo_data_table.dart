@@ -31,6 +31,9 @@ enum OoDensity {
 /// The signed-in person's choices for the density and view of tables.
 abstract final class OoTablePreferences {
   static final missionsAsTable = ValueNotifier<bool>(false);
+
+  /// Whether Runs are a table, not groups by what needs a person.
+  static final runsAsTable = ValueNotifier<bool>(false);
   static final density = ValueNotifier<OoDensity>(OoDensity.comfortable);
   static Object? _owner;
   static void Function(Map<String, Object?>)? _save;
@@ -39,12 +42,14 @@ abstract final class OoTablePreferences {
     Object owner, {
     required OoDensity density,
     required bool missions,
+    required bool runs,
     required void Function(Map<String, Object?>) save,
   }) {
     _owner = owner;
     _save = save;
     OoTablePreferences.density.value = density;
     missionsAsTable.value = missions;
+    runsAsTable.value = runs;
   }
 
   static void release(Object owner) {
@@ -52,6 +57,7 @@ abstract final class OoTablePreferences {
     _owner = null;
     _save = null;
     missionsAsTable.value = false;
+    runsAsTable.value = false;
     density.value = OoDensity.comfortable;
   }
 
@@ -59,6 +65,13 @@ abstract final class OoTablePreferences {
     missionsAsTable.value = table;
     _save?.call({
       'appearance': {'missions_as_table': table},
+    });
+  }
+
+  static Future<void> chooseRunsView({required bool table}) async {
+    runsAsTable.value = table;
+    _save?.call({
+      'appearance': {'runs_as_table': table},
     });
   }
 

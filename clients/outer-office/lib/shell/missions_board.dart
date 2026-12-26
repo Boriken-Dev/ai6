@@ -936,63 +936,68 @@ class _RunDetailContent extends StatelessWidget {
               '${current.state ?? 'awaiting lifecycle'}',
             ),
             const SizedBox(height: 12),
-            if (!board.demo &&
-                board.accessToken != null &&
-                current.runId.isNotEmpty)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 360),
-                child: SingleChildScrollView(
-                  child: RunPromptsPanel(
-                    key: ValueKey(('run-prompts', current.runId)),
-                    service: promptServiceFor(board),
-                    run: current.runId,
-                  ),
-                ),
-              ),
-            Expanded(
-              // A live terminal stays connected while the Context tab is shown (`keep`).
-              child: OoTabs(
-                label: 'Run',
-                keep: true,
-                empty: 'Nothing to show.',
-                tabs: [
-                  (
-                    'terminal',
-                    'Terminal',
-                    board.demo
-                        ? const _RunPreviewPanel(
-                            message: 'Demo Runs are sample data. No terminal connection is available.',
-                          )
-                        : board.accessToken == null
-                        ? const _RunPreviewPanel(
-                            message: 'Sign in to Universal Exports to attach to this Run.',
-                          )
-                        : _LiveRunTerminal(run: current, board: board),
-                  ),
-                  (
-                    'context',
-                    'Context',
-                    board.demo || board.accessToken == null
-                        ? const _RunPreviewPanel(
-                            message:
-                                "A Run's context is read from Universal Exports "
-                                'once you are signed in.',
-                          )
-                        : RunContextPanel(
-                            reads: board,
-                            operation: current.operationId,
-                            run: current.runId,
-                          ),
-                  ),
-                ],
-              ),
-            ),
+            runPromptsFor(board, current),
+            Expanded(child: runTabsFor(board, current)),
           ],
         ),
       );
     },
   );
 }
+
+/// What an Agent asked of a person for the Run (its prompts); nothing when it asked none or the
+/// board has no sign-in.
+Widget runPromptsFor(MissionBoard board, RunSummary run) =>
+    !board.demo && board.accessToken != null && run.runId.isNotEmpty
+    ? ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 360),
+        child: SingleChildScrollView(
+          child: RunPromptsPanel(
+            key: ValueKey(('run-prompts', run.runId)),
+            service: promptServiceFor(board),
+            run: run.runId,
+          ),
+        ),
+      )
+    : const SizedBox.shrink();
+
+/// A Run's Terminal and Context. A live terminal stays connected while the Context tab is shown
+/// (`keep`).
+Widget runTabsFor(MissionBoard board, RunSummary run) => OoTabs(
+  label: 'Run',
+  keep: true,
+  empty: 'Nothing to show.',
+  tabs: [
+    (
+      'terminal',
+      'Terminal',
+      board.demo
+          ? const _RunPreviewPanel(
+              message: 'Demo Runs are sample data. No terminal connection is available.',
+            )
+          : board.accessToken == null
+          ? const _RunPreviewPanel(
+              message: 'Sign in to Universal Exports to attach to this Run.',
+            )
+          : _LiveRunTerminal(run: run, board: board),
+    ),
+    (
+      'context',
+      'Context',
+      board.demo || board.accessToken == null
+          ? const _RunPreviewPanel(
+              message:
+                  "A Run's context is read from Universal Exports "
+                  'once you are signed in.',
+            )
+          : RunContextPanel(
+              reads: board,
+              operation: run.operationId,
+              run: run.runId,
+            ),
+    ),
+  ],
+);
 
 class _RunPreviewPanel extends StatelessWidget {
   const _RunPreviewPanel({required this.message});
@@ -1058,9 +1063,11 @@ class _LiveRunTerminalState extends State<_LiveRunTerminal> {
       children: [
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Row(
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
             children: [
-              Expanded(child: Text(_connection.status)),
+              Text(_connection.status),
               TextButton.icon(
                 onPressed: _connection.isConnected
                     ? () => _connection.setWriteLease(

@@ -152,6 +152,8 @@ void main() {
   testWidgets('Runs: search narrows the table and goes to the link', (
     tester,
   ) async {
+    OoTablePreferences.runsAsTable.value = true;
+    addTearDown(() => OoTablePreferences.runsAsTable.value = false);
     final reported = await openAt(
       tester,
       demoBoard(),

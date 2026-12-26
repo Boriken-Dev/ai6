@@ -115,14 +115,6 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
     OoPage.profile,
   ];
 
-  void _openRun(BuildContext context, RunSummary run) {
-    if (widget.desktopWindows) {
-      openRunWindow(context, run, widget.board);
-    } else {
-      openRunPage(context, run, widget.board);
-    }
-  }
-
   void _open(OoPage page) => _openRoute(OoRoute(page));
 
   /// Opens a route chosen from Moneypenny's menu: docks an expanded chat and collapses a
@@ -353,7 +345,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
           board: board,
           route: route,
           onRoute: onRoute,
-          onOpen: (run) => _openRun(context, run),
+          desktopWindows: widget.desktopWindows,
         ),
         OoPage.agents => _agentPage(route),
         OoPage.profile => PersonHub(

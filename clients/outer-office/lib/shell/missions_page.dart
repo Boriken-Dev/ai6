@@ -17,6 +17,7 @@ import '../widgets/oo_data_table.dart' show OoTablePreferences;
 import 'package:caney/shell.dart' show SegmentOption, SegmentedChoice;
 
 import 'oo_empty.dart';
+import 'oo_link.dart';
 import 'oo_freshness.dart';
 import 'oo_shell.dart';
 import '../tasks/demo_tasks.dart';
@@ -227,13 +228,10 @@ class _MissionsPageState extends State<MissionsPage> {
         .withField('mission_id', mission.missionId),
   );
 
-  void _openRun(BuildContext context, RunSummary run) {
-    if (widget.desktopWindows) {
-      openRunWindow(context, run, board);
-    } else {
-      openRunPage(context, run, board);
-    }
-  }
+  /// A Mission's Run opens on the Runs page, where its request is: the same page every link to a
+  /// Run goes to. Its window is in the Run's menu.
+  void _openRun(BuildContext context, RunSummary run) =>
+      widget.onRoute(OoLinkTo.run(run.operationId, run.runId));
 
   // Sized by the width the page has, not the window's: a docked chat takes part of it.
   @override

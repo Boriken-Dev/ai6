@@ -8,8 +8,8 @@ import 'tab_finders.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' show Drawer, ListTile, ValueKey;
 import 'package:outer_office/main.dart';
+import 'package:outer_office/shell/run_detail.dart' show RunDetail;
 import 'package:outer_office/widgets/oo_data_table.dart';
-import 'package:outer_office/shell/missions_board.dart';
 import 'package:outer_office/shell/oo_shell.dart';
 import 'package:outer_office/theme/oo_backdrop.dart';
 import 'package:outer_office/theme/oo_decor.dart';
@@ -92,8 +92,10 @@ void main() {
             .semanticsOwner!
             .rootSemanticsNode!;
         final buttons = <String, SemanticsNode>{};
+        final tips = <String>[];
         void read(SemanticsNode node) {
           final data = node.getSemanticsData();
+          if (data.tooltip.isNotEmpty) tips.add(data.tooltip);
           if (data.flagsCollection.isButton &&
               data.hasAction(SemanticsAction.tap)) {
             final name = data.label.isEmpty ? data.tooltip : data.label;
@@ -116,7 +118,7 @@ void main() {
           containsAll([search, 'Copy link to this page', ...railPages]),
         );
         expect(
-          buttons.keys.any(
+          tips.any(
             (name) =>
                 name.startsWith('Needs a person') ||
                 name.startsWith('Worth a look') ||
@@ -194,7 +196,8 @@ void main() {
     await tester.tap(navLabel('Runs'));
     await tester.pumpAndSettle();
     expect(find.byType(Drawer), findsNothing);
-    expect(find.byType(OoDataTable<RunSummary>), findsOneWidget);
+    // Runs open in groups, by what needs a person.
+    expect(find.text('Going on'), findsOneWidget);
   });
 
   testWidgets('Overview counts what the board holds and links what needs '
@@ -240,6 +243,8 @@ void main() {
 
   testWidgets('Runs sort by state or update time and open without a '
       'wallpaper', (tester) async {
+    OoTablePreferences.runsAsTable.value = true;
+    addTearDown(() => OoTablePreferences.runsAsTable.value = false);
     final board = await demoAt(tester, const Size(1400, 1550));
     board.runs = [
       for (final (run, at) in [
@@ -271,9 +276,9 @@ void main() {
             run,
         ]..sort(
           (a, b) => tester
-              .getTopLeft(find.text(a))
+              .getTopLeft(find.byTooltip(a))
               .dy
-              .compareTo(tester.getTopLeft(find.text(b)).dy),
+              .compareTo(tester.getTopLeft(find.byTooltip(b)).dy),
         );
     expect(order(), ['preview-run-007', 'preview-run-008', 'preview-run-021']);
     await tester.tap(find.text('Updated'));
@@ -297,9 +302,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(order().last, 'preview-run-021', reason: 'Operation L after G');
 
-    await tester.tap(find.text('preview-run-008'));
+    await tester.tap(find.byTooltip('preview-run-008'));
     await tester.pumpAndSettle();
-    expectNoBackdrop(find.byType(RunWindow));
+    expectNoBackdrop(find.byType(RunDetail));
   });
 
   testWidgets('Theaters are a tab of Stations', (tester) async {

@@ -160,10 +160,9 @@ void main() {
         board: board,
         route: const OoRoute(OoPage.runs).withField('run_id', 'old-run'),
         onRoute: (_) {},
-        onOpen: (_) {},
       ),
     );
-    expect(find.text('Run old-run'), findsOneWidget);
+    expect(find.textContaining('old-run'), findsWidgets);
     expect(find.text('Loaded from the Registry.'), findsOneWidget);
   });
 }

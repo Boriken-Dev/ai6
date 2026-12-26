@@ -420,6 +420,7 @@ void main() {
       owner,
       density: OoDensity.comfortable,
       missions: false,
+      runs: false,
       save: saved.add,
     );
     addTearDown(() => OoTablePreferences.release(owner));
