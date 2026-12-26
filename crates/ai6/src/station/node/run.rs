@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use super::audit::{AuditConfig, AuditEvents};
 use super::lock::NodeLock;
-use super::refresh::keep_fresh;
+use super::refresh::keep_fresh_from;
 use super::serve::{NodeParts, Running, start};
 use super::trust::{
     Described, LocalGrantNotice, NodeTrust, RegistrySource, Snapshot, Source, Trust, TrustConfig,
@@ -384,10 +384,13 @@ pub fn start_node(config: &RunConfig) -> Result<Running, NodeError> {
         )
         .events(events),
     )?;
-    keep_fresh(
+    // A first read that failed, or left nothing to answer by, is made again at once.
+    let read_at_once = trust.dark() || trust.current().is_none();
+    keep_fresh_from(
         &mut node,
         trust,
         config.limits.refresh.0,
+        read_at_once,
         config.limits.dial.clone(),
         config.station.clone(),
     );
