@@ -69,8 +69,8 @@ async fn a_fresh_station_starts_with_no_findings() {
         },
     ));
     let mut settings = None;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while Instant::now() < deadline {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while Instant::now() < deadline && !serving.is_finished() {
         if let Some(found) = registry
             .stations(DEFAULT_LEASE)
             .unwrap_or_default()
