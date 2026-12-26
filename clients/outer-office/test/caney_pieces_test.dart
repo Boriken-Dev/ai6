@@ -1,5 +1,7 @@
 import 'package:caney/shell.dart' show EmptyState, SettingsSwitch;
-import 'package:flutter/semantics.dart' show SemanticsFlag;
+
+import 'dart:ui' show Tristate;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -126,7 +128,7 @@ void main() {
       final semantics = tester.ensureSemantics();
       final node = tester.getSemantics(find.byType(Switch));
       expect(
-        node.getSemanticsData().hasFlag(SemanticsFlag.hasToggledState),
+        node.getSemanticsData().flagsCollection.isToggled != Tristate.none,
         isTrue,
       );
       semantics.dispose();
