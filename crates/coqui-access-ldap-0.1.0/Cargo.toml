@@ -1,4 +1,4 @@
-# coqui-access/providers/access/ldap at 4a23d36ef9957fe953bc6e37d08b5b4e4749c819, with what it inherits written out.
+# coqui-access/providers/access/ldap at 2bbb57bfb796c8b4c540d41203ce1d3b4f490185, with what it inherits written out.
 test = [{ name = "pool", required-features = ["test-support"] }, { name = "timeouts", required-features = ["test-support"] }, { name = "test_support", required-features = ["test-support"] }]
 [package]
 name = "coqui-access-ldap"
