@@ -692,6 +692,17 @@ pub(super) fn board_run_from_record(
                 .as_ref()
                 .and_then(|launch| launch.agent.clone())
         }),
+        attention: attention::run_attention(
+            record
+                .result
+                .as_ref()
+                .map(|result| result.state.to_string())
+                .as_deref(),
+            record
+                .result
+                .as_ref()
+                .and_then(|result| result.reason.as_deref()),
+        ),
     }
 }
 

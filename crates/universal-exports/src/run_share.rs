@@ -965,6 +965,7 @@ impl Gateway {
                     exposure: Vec::new(),
                     station_id: None,
                     agent: None,
+                    attention: None,
                 },
             ));
         });

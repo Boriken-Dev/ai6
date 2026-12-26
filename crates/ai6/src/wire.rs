@@ -74,6 +74,22 @@ pub use ai6_diptel::station::{
     NoticeKind, RuleView, SettingFinding, SettingsClass, SettingsNotice, SettingsStatus,
 };
 
+/// Which of two things a condition is for the person: it waits for them, or it is worth their look.
+///
+/// A client that reads a word it does not know treats it as `worth_a_look`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, guatiao::Schema,
+)]
+#[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
+pub enum Attention {
+    /// Something only a person can give: a decision, an answer, a sign-in.
+    NeedsPerson,
+    /// A fault or a change a person may want to see, with nothing waiting on them.
+    #[default]
+    WorthALook,
+}
+
 /// One Run entry returned by the public board API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct BoardRun {
@@ -104,6 +120,9 @@ pub struct BoardRun {
     /// The Agent the Mission's published brief names; absent before the brief arrives or
     /// when it names none. Every Run of a Mission carries the same one.
     pub agent: Option<String>,
+    /// What the Run is for the person, by the gateway's one rule: `needs_person` while it waits
+    /// for one, `worth_a_look` when it stalled, failed or is held; absent when it needs neither.
+    pub attention: Option<Attention>,
 }
 
 /// One registered Mission with the Runs known to Universal Exports.

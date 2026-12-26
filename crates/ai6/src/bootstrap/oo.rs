@@ -105,6 +105,10 @@ pub struct OoAppearance {
     #[schema(title = "Missions table")]
     #[map(default)]
     pub missions_as_table: bool,
+    /// Whether the Runs page is shown as a table instead of grouped by what needs a person.
+    #[schema(title = "Runs table")]
+    #[map(default)]
+    pub runs_as_table: bool,
 }
 
 impl Default for OoAppearance {
@@ -114,6 +118,7 @@ impl Default for OoAppearance {
             backdrop: true,
             table_density: OoTableDensity::default(),
             missions_as_table: false,
+            runs_as_table: false,
         }
     }
 }

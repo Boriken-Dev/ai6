@@ -1,4 +1,4 @@
-//! The attention summary: what needs the signed-in person, read once and said the same way to
+//! The summary of what needs a person or is worth a look, for the signed-in person, read once and said the same way to
 //! the Overview page and to Moneypenny.
 //!
 //! Every list in it is read through the routes the app already uses, with the person's own
@@ -19,6 +19,7 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Serialize};
 
+use ai6::wire::Attention;
 use ai6::wire::assistant_events::RouteView;
 
 use crate::moneypenny::routes::{Field, Limits, Page, Route};
@@ -74,6 +75,10 @@ pub(crate) struct Item {
     /// `assistant_proposal`: a proposal from an assistant outside AI6 that waits for the person's
     /// Confirm (`GET /v1/user/assistant/proposals`).
     kind: Cow<'static, str>,
+    /// Whether it waits for a person or is worth a look: one rule for every kind (`attention_of`).
+    /// A reader that meets a word it does not know takes it as `worth_a_look`.
+    #[serde(default)]
+    attention: Attention,
     condition: Condition,
     /// One line, with identifiers; untrusted text in it is stripped of control characters.
     title: String,
@@ -714,7 +719,7 @@ pub(crate) async fn read(
                 operation_id: Some(mission.operation_id.clone()),
                 station_id: run.station_id.clone(),
             };
-            found.push(item(
+            let mut blocked = item(
                 format!("blocked_run:{}:{}", mission.operation_id, run.run_id),
                 "blocked_run",
                 Condition::Current,
@@ -726,7 +731,10 @@ pub(crate) async fn read(
                 now,
                 None,
                 run.updated_at,
-            ));
+            );
+            blocked.attention =
+                run_attention(Some("blocked"), run.reason.as_deref()).unwrap_or(Attention::WorthALook);
+            found.push(blocked);
         }
     }
 
@@ -1056,6 +1064,57 @@ pub(crate) async fn read(
         coverage.push(proposed_read.settle());
     }
 
+    // A Run whose Agent asked for a secret waits on a person to give it. A gateway that keeps no
+    // Registry holds no prompts to ask after.
+    let mut prompts_read = Coverage::new("secret_prompts", "Secret prompts", now);
+    if gateway.registry.is_some() {
+        match Read::of(
+            crate::secret_prompts::wanted(State(gateway.clone()), headers.clone())
+                .await
+                .map(|Json(runs)| runs),
+        ) {
+            Read::Done(runs) => {
+                prompts_read.checked.push("all".to_owned());
+                for run in runs
+                    .into_iter()
+                    .filter(|run| wanted.as_deref().is_none_or(|only| run.operation == only))
+                {
+                    found.push(item(
+                        format!("secret_prompt:{}:{}", run.operation, run.run_id),
+                        "secret_prompt",
+                        Condition::Current,
+                        format!(
+                            "Run {} in Operation {} asks for a secret",
+                            plain(&run.run_id),
+                            called(&names, &run.operation)
+                        ),
+                        None,
+                        Entity {
+                            kind: "run".into(),
+                            id: run.run_id.clone(),
+                            operation_id: Some(run.operation.clone()),
+                            station_id: None,
+                        },
+                        target(
+                            Page::Runs,
+                            &[
+                                ("operation_id", run.operation.as_str()),
+                                ("run_id", run.run_id.as_str()),
+                            ],
+                        ),
+                        &format!("operation:{}", run.operation),
+                        now,
+                        None,
+                        Some(run.at),
+                    ));
+                }
+            }
+            Read::NotPermitted => prompts_read.not_permitted.push("all".to_owned()),
+            Read::Unavailable(cause) => prompts_read.gap("all".to_owned(), &cause, cause_bytes),
+        }
+        coverage.push(prompts_read.settle());
+    }
+
     for read in [
         stations_read,
         runs_read,
@@ -1092,6 +1151,12 @@ pub(crate) async fn read(
         counts(Condition::Unverified),
         counts(Condition::Historical),
     );
+    let needs = found
+        .iter()
+        .filter(|item| {
+            item.condition == Condition::Current && item.attention == Attention::NeedsPerson
+        })
+        .count();
     let mut omitted = 0;
     if !limits.attention_items.allows(found.len()) {
         let keep = limits.attention_items.or_max();
@@ -1120,6 +1185,7 @@ pub(crate) async fn read(
     let clear = complete && current == 0 && unverified == 0;
     let headline = headline(
         &scope.label,
+        needs,
         current,
         unverified,
         historical,
@@ -1159,6 +1225,31 @@ fn scope_of(operation: Option<&str>) -> String {
     )
 }
 
+/// What an item of `kind` is for the person. What waits on a person alone, whatever the Agent
+/// or a charge could do by default, is `needs_person`: a green-ink request or question, a Run
+/// that asks for a secret, a brief or a proposal held for a decision, an account whose login
+/// needs somebody. Everything else is a fault or a change worth a look.
+pub(crate) fn attention_of(kind: &str) -> Attention {
+    match kind {
+        "green_ink" | "secret_prompt" | "held_brief" | "mission_proposal" | "assistant_proposal"
+        | "login_needs_person" => Attention::NeedsPerson,
+        _ => Attention::WorthALook,
+    }
+}
+
+/// What a Run is for the person, by its state and reason: `needs_person` while it is blocked on
+/// green ink or a question, or a verification waits for a decision; `worth_a_look` when it is
+/// blocked for another reason, stalled, failed, quarantined or held; nothing otherwise.
+pub(crate) fn run_attention(state: Option<&str>, reason: Option<&str>) -> Option<Attention> {
+    match (state?, reason) {
+        ("blocked", Some("green-ink")) | ("verifying", _) => Some(Attention::NeedsPerson),
+        ("blocked" | "stalled" | "failed" | "quarantined" | "held", _) => {
+            Some(Attention::WorthALook)
+        }
+        _ => None,
+    }
+}
+
 fn rank(condition: Condition) -> u8 {
     match condition {
         Condition::Current => 0,
@@ -1185,6 +1276,7 @@ fn item(
     Item {
         id,
         kind: kind.into(),
+        attention: attention_of(kind),
         condition,
         title,
         detail,
@@ -1403,6 +1495,7 @@ fn history_of(
 
 fn headline(
     scope: &str,
+    needs: usize,
     current: usize,
     unverified: usize,
     historical: usize,
@@ -1412,22 +1505,21 @@ fn headline(
 ) -> String {
     let mut parts = Vec::new();
     if current == 0 && unverified == 0 && gaps.is_empty() {
-        parts.push(format!("Nothing needs attention now in {scope}."));
+        parts.push(format!("Nothing needs a person or a look now in {scope}."));
     } else if current == 0 && unverified == 0 {
         parts.push(format!(
-            "Nothing found that needs attention in {scope}, from what could be read."
+            "Nothing found that needs a person or a look in {scope}, from what could be read."
         ));
     } else {
         let mut said = Vec::new();
-        if current > 0 {
+        if needs > 0 {
             said.push(format!(
-                "{current} {} attention now",
-                if current == 1 {
-                    "item needs"
-                } else {
-                    "items need"
-                }
+                "{needs} {} a person now",
+                if needs == 1 { "needs" } else { "need" }
             ));
+        }
+        if current > needs {
+            said.push(format!("{} worth a look", current - needs));
         }
         if unverified > 0 {
             said.push(format!("{unverified} could not be confirmed as current"));
@@ -1543,6 +1635,54 @@ mod tests {
         let mut hidden = Coverage::new("audit", "Audit", 0.0);
         hidden.not_permitted.push("all".to_owned());
         assert_eq!(hidden.settle().status, "not_permitted");
+    }
+
+    #[test]
+    fn what_waits_on_a_person_is_told_from_what_is_worth_a_look() {
+        for kind in [
+            "green_ink",
+            "secret_prompt",
+            "held_brief",
+            "mission_proposal",
+            "assistant_proposal",
+            "login_needs_person",
+        ] {
+            assert_eq!(attention_of(kind), Attention::NeedsPerson, "{kind}");
+        }
+        // A charge decides by default, and a fault is not a request.
+        for kind in [
+            "station_dark",
+            "config_refused",
+            "report",
+            "charge_failed",
+            "charge_lapsed",
+            "charge_missing",
+            "a_word_not_known",
+        ] {
+            assert_eq!(attention_of(kind), Attention::WorthALook, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_run_row_is_told_by_the_same_rule() {
+        let run = |state, reason| run_attention(Some(state), reason);
+        assert_eq!(
+            run("blocked", Some("green-ink")),
+            Some(Attention::NeedsPerson)
+        );
+        assert_eq!(run("verifying", None), Some(Attention::NeedsPerson));
+        for state in ["stalled", "failed", "quarantined", "held"] {
+            assert_eq!(run(state, None), Some(Attention::WorthALook), "{state}");
+        }
+        assert_eq!(
+            run("blocked", Some("budget")),
+            Some(Attention::WorthALook)
+        );
+        assert_eq!(run("blocked", None), Some(Attention::WorthALook));
+        for state in ["working", "queued", "done", "parked", "abandoned"] {
+            assert_eq!(run(state, None), None, "{state}");
+        }
+        assert_eq!(run_attention(None, None), None);
     }
 
     #[test]

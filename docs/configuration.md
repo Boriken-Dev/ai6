@@ -929,6 +929,7 @@ build; the values above are their defaults, which a test holds them to.
 | `backdrop` | `true` | **Wallpaper.** Whether the wallpaper is painted where one may be. |
 | `table_density` | `comfortable` | **Table density.** How much space rows in a table occupy. |
 | `missions_as_table` | `false` | **Missions table.** Whether the Missions queue is shown as a table on a wide page. |
+| `runs_as_table` | `false` | **Runs table.** Whether the Runs page is shown as a table instead of grouped by what needs a person. |
 <!-- schema:oo.appearance:end -->
 
 `[oo.chat]`

@@ -325,6 +325,8 @@ async fn an_online_station_refusing_a_configuration_now_is_a_current_item() {
     assert!(item["observed_at"].as_f64().unwrap() > 0.0);
     // Where a change is reviewed: the record editor on this Station's records.
     assert_eq!(item["revision"], "78");
+    // A refusal is a fault to look at: nothing waits for a person.
+    assert_eq!(item["attention"], "worth_a_look");
     assert_eq!(
         item["editor_link"],
         "app:/stations?station_id=worker&section=configuration"
@@ -337,7 +339,7 @@ async fn an_online_station_refusing_a_configuration_now_is_a_current_item() {
         summary["headline"]
             .as_str()
             .unwrap()
-            .contains("1 item needs attention now")
+            .contains("1 worth a look")
     );
 }
 
@@ -361,7 +363,7 @@ async fn an_older_refusal_followed_by_an_accepted_revision_is_historical_and_not
     assert_eq!(summary["clear"], true, "{summary}");
     let headline = summary["headline"].as_str().unwrap();
     assert!(
-        headline.starts_with("Nothing needs attention now"),
+        headline.starts_with("Nothing needs a person or a look now"),
         "{headline}"
     );
     assert!(headline.contains("historical"), "{headline}");
@@ -447,6 +449,8 @@ async fn a_request_for_green_ink_is_one_item_with_its_blocked_run() {
             .contains("waits for green ink")
     );
     assert_eq!(blocked[0]["link"], "app:/green_ink?operation_id=G");
+    // It waits on a person alone.
+    assert_eq!(blocked[0]["attention"], "needs_person");
     assert_eq!(
         blocked[0]["route"].to_string(),
         r#"{"page":"green_ink","operation_id":"G"}"#
@@ -472,6 +476,7 @@ async fn a_request_for_green_ink_is_one_item_with_its_blocked_run() {
     assert_eq!(asked.len(), 1, "{summary}");
     assert_eq!(asked[0]["entity"]["kind"], "approval");
     assert_eq!(asked[0]["scope"], "operation:G");
+    assert_eq!(asked[0]["attention"], "needs_person");
     assert!(
         asked[0]["link"]
             .as_str()
@@ -1446,4 +1451,30 @@ fn a_refusal_for_an_unknown_operation_says_what_was_refused() {
     let refused = crate::ApiError::from(crate::GatewayError::StationAway);
     assert!(refused.message.contains("away"), "{}", refused.message);
     assert!(!refused.message.contains("gateway request was refused"));
+}
+
+#[tokio::test]
+async fn a_runs_own_row_says_what_it_is_for_the_person_by_the_same_rule() {
+    let fixture = fixture().await;
+    fixture.report(json!({"revision": "79"}));
+    fixture
+        .lifecycle("G", "mission-g", "run-g", "green-ink")
+        .await;
+    fixture
+        .lifecycle("G", "mission-b", "run-b", "budget")
+        .await;
+    let (status, board) = fixture.get(&fixture.served.operator, "/v1/missions").await;
+    assert_eq!(status, StatusCode::OK, "{board}");
+    let attention_of = |run_id: &str| {
+        board
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|mission| mission["runs"].as_array().unwrap())
+            .find(|run| run["run_id"] == run_id)
+            .unwrap_or_else(|| panic!("no {run_id} in {board}"))["attention"]
+            .clone()
+    };
+    assert_eq!(attention_of("run-g"), "needs_person");
+    assert_eq!(attention_of("run-b"), "worth_a_look");
 }

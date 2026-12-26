@@ -688,9 +688,12 @@ static READ_TOOLS: &[ReadTool] = &[
     ),
     read_tool!(
         "attention",
-        "What needs the person's attention, the same answer the Overview page \
-                      gives. Call it first for \"what needs my attention\", \"anything wrong\" \
+        "What needs a person or is worth a look, the same answer the Overview page \
+                      gives. Call it first for \"what needs me\", \"anything wrong\" \
                       or \"is everything fine\": do not answer those from board or missions. \
+                      Each item's `attention` is `needs_person` (it waits for the person: a \
+                      decision, an answer, a secret, a sign-in) or `worth_a_look` (a fault or \
+                      a change, nothing waits on them); say needs a person first. \
                       Each item says if it is current, historical (it happened and has since \
                       passed, such as a refused configuration a later revision replaced) or \
                       unverified (seen, but whether it still holds could not be checked), with \
@@ -767,7 +770,7 @@ static READ_TOOLS: &[ReadTool] = &[
         "What was queued for the person and what waits on them: the Missions queued through \
                       Moneypenny or an assistant outside AI6 that the person asked for, each \
                       with its state, when it last changed (`updated`), where it came from \
-                      (`via`) and its `link`; and `waiting`, the attention items that are \
+                      (`via`) and its `link`; and `waiting`, the items that are \
                       current or unverified (what the Overview page lists). Call it for \"what \
                       did you queue for me\" or \"what is waiting on me\". `coverage` names what \
                       could not be read; never say nothing waits while `complete` is false.",

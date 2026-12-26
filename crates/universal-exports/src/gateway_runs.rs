@@ -167,6 +167,7 @@ impl Gateway {
                             exposure: Vec::new(),
                             station_id: None,
                             agent,
+                            attention: None,
                         },
                     )
                 })
@@ -278,6 +279,9 @@ impl Gateway {
         }
         // Runs the Registry has not recorded (yet), or has no Registry for.
         runs.extend(live.into_values());
+        for run in &mut runs {
+            run.attention = attention::run_attention(run.state.as_deref(), run.reason.as_deref());
+        }
         runs.sort_by(|left, right| {
             (&left.operation_id, &left.mission_id, &left.run_id).cmp(&(
                 &right.operation_id,
