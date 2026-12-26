@@ -3,11 +3,9 @@
 use super::*;
 use ai6::{FileRegistry, RoleAuthorizer};
 use ai6_diptel::{
-    LifecycleEvent, RunState, TerminalData, TerminalDirection, TerminalResize,
-    lifecycle_frames, resize_frames, terminal_frames,
+    TerminalData, TerminalDirection, terminal_frames,
 };
 use guatiao::library::ProviderError;
-use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 pub(super) const PROXY_TEST_SECRET: &str = "proxy-secret-that-is-long-enough-for-tests";
 

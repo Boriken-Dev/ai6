@@ -246,13 +246,10 @@ pub(super) fn ended_cookie() -> Result<HeaderValue, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use ai6::{FileRegistry, RoleAuthorizer};
-    use ai6_diptel::{
-        LifecycleEvent, RunState, TerminalData, TerminalDirection, TerminalResize,
-        lifecycle_frames, resize_frames, terminal_frames,
-    };
-    use guatiao::library::ProviderError;
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    
+    
+    
+    
     use super::super::test_support::*;
 
     fn cookies(lines: &[&str]) -> HeaderMap {

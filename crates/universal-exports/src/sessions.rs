@@ -1069,13 +1069,10 @@ pub(super) fn utc_timestamp() -> Result<String, ApiError> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use ai6::{FileRegistry, RoleAuthorizer};
-    use ai6_diptel::{
-        LifecycleEvent, RunState, TerminalData, TerminalDirection, TerminalResize,
-        lifecycle_frames, resize_frames, terminal_frames,
-    };
-    use guatiao::library::ProviderError;
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    
+    
+    
+    
     use super::super::test_support::*;
 
     /// What the gateway keeps of a stored credential is looked up by these digests, so a token,

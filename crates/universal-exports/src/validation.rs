@@ -152,13 +152,12 @@ fn read_sequence(map: &Map) -> Result<u64, GatewayError> {
 #[cfg(test)]
 mod tests {
     use super::super::*;
-    use ai6::{FileRegistry, RoleAuthorizer};
+    
     use ai6_diptel::{
-        LifecycleEvent, RunState, TerminalData, TerminalDirection, TerminalResize,
-        lifecycle_frames, resize_frames, terminal_frames,
+        LifecycleEvent, RunState,
     };
-    use guatiao::library::ProviderError;
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    
+    
     use super::super::test_support::*;
 
     #[tokio::test]
