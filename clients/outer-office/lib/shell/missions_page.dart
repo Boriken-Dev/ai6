@@ -440,7 +440,6 @@ class _MissionsPageState extends State<MissionsPage> {
           ),
         if (throughQuery(listRoute) != null && _throughError != null)
           SliverFillRemaining(
-            hasScrollBody: false,
             child: OoEmptyState(
               key: const ValueKey('missions-chip-error'),
               icon: OoIconName.missions,
