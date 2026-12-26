@@ -8,13 +8,20 @@ import 'oo_shell.dart';
 /// current or could not be confirmed. A condition that has passed waits for nobody, and an item
 /// that names no page is the bell's alone.
 ///
+/// Green Ink counts what waits for a person (what the gateway says needs one), not every pending
+/// request: a request that is only worth a look is not in its number.
+///
 /// The summary lists up to `[timeline] attention_items`; when it says it omitted some
 /// ([AttentionSummary.omitted]), a section's count is of the items listed.
 int attentionCountOf(AttentionSummary? summary, OoPage page) {
   if (summary == null) return 0;
   var count = 0;
   for (final entry in summary.open) {
-    if (entry.route?.page == page) count++;
+    if (entry.route?.page != page) continue;
+    if (page == OoPage.greenInk && entry.attention != Attention.needsPerson) {
+      continue;
+    }
+    count++;
   }
   return count;
 }

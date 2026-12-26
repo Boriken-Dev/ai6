@@ -38,6 +38,64 @@ void main() {
     expect(attentionCountOf(null, OoPage.reports), 0);
   });
 
+  test(
+    'Green Ink counts what waits for a person, not every pending request',
+    () {
+      final summary = _summary([
+        attentionEntry(
+          id: 'ask',
+          kind: 'green_ink',
+          title: 'ask',
+          route: {'page': 'green_ink'},
+        ),
+        attentionEntry(
+          id: 'look',
+          kind: 'green_ink',
+          title: 'look',
+          route: {'page': 'green_ink'},
+          attention: 'worth_a_look',
+        ),
+      ]);
+      expect(attentionCountOf(summary, OoPage.greenInk), 1);
+    },
+  );
+
+  for (final signs in [true, false]) {
+    testWidgets(
+      'a phone bar has ${signs ? 'Green Ink and Charges under More' : 'Charges, '
+                'for a person who may not sign anywhere'}',
+      (tester) async {
+        final layout = ShellLayout();
+        addTearDown(layout.dispose);
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ooTheme(OoThemeId.classic),
+            home: OoShell(
+              pages: [
+                for (final group in OoRailGroup.values)
+                  for (final page in group.pages)
+                    if (signs || page != OoPage.greenInk) page,
+              ],
+              page: OoPage.overview,
+              onSelect: (_) {},
+              layout: layout,
+              main: (context, page) => const SizedBox(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final bar = find.byKey(ShellFrame.phoneBarKey);
+        Finder inBar(String label) =>
+            find.descendant(of: bar, matching: find.text(label));
+        expect(inBar('Green Ink'), signs ? findsOneWidget : findsNothing);
+        expect(inBar('Charges'), signs ? findsNothing : findsOneWidget);
+      },
+    );
+  }
+
   testWidgets('More on a phone counts what waits in the sections under it', (
     tester,
   ) async {
