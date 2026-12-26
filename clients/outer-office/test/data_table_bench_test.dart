@@ -180,12 +180,10 @@ void main() {
         },
       );
       await tester.tap(
-        find
-            .descendant(
-              of: find.byType(CustomScrollView),
-              matching: find.byType(InkWell),
-            )
-            .first,
+        listedRows(tester)
+            .map(rowOf)
+            .firstWhere((row) => row.hitTestable().evaluate().isNotEmpty)
+            .hitTestable(),
       );
       final keys = await _timed(
         out,
