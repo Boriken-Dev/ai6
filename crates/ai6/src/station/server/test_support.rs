@@ -1,28 +1,28 @@
 //! Test doubles and helpers used by the tests of several modules.
 
+use super::tests::*;
 use super::*;
-use std::collections::VecDeque;
-use std::fs;
-use std::path::Path;
-use std::sync::Mutex;
-use crate::directorates::registry::store::FileRegistry;
+use super::*;
+use crate::Source;
 use crate::directorates::m::config::MemoryProvider;
 use crate::directorates::q::safehouse::{
     ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseRun,
 };
+use crate::directorates::q::secret_kind::testing::revoked_for;
 use crate::directorates::q::terminal::{ExitInfo, Terminal, TerminalRun};
 use crate::directorates::registry::cables::{
     CableAction, CableGrant, CablePolicy, CableScope, CableTarget,
 };
+use crate::directorates::registry::store::FileRegistry;
 use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
 use crate::guatiao::library::{Object, ProviderError, Registry};
 use crate::guatiao::{FromValue, Provider, Status, ToValue, Value};
 use coqui_acp_api::{LimitHit, LimitKind, Spend, UsageReport};
+use std::collections::VecDeque;
+use std::fs;
+use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicI64;
-use crate::Source;
-use crate::directorates::q::secret_kind::testing::revoked_for;
-use super::tests::*;
-use super::*;
 
 pub(super) fn no_transports() -> Arc<Transports> {
     Arc::new(Transports::build(
@@ -175,8 +175,7 @@ impl AgentHandler for MockDeniedHandler {
             events: Mutex::new(VecDeque::from([
                 AgentEvent {
                     data: Some(
-                        br#"[{"tool":"Write","target":"/work/a.txt"},{"tool":"Bash"}]"#
-                            .to_vec(),
+                        br#"[{"tool":"Write","target":"/work/a.txt"},{"tool":"Bash"}]"#.to_vec(),
                     ),
                     ..event(DENIED_EVENT, "Write, Bash")
                 },
@@ -416,8 +415,7 @@ impl AgentHandler for MockWindowHandler {
             request.mission_id
         );
         let first = SEEN.get_or_init(Mutex::default).lock().unwrap().insert(key);
-        let always =
-            request.environment.get("MOCK_WINDOW").map(String::as_str) == Some("always");
+        let always = request.environment.get("MOCK_WINDOW").map(String::as_str) == Some("always");
         let run_id = RunId::try_new(if first {
             "provider-id-window-1"
         } else {
@@ -993,7 +991,11 @@ fn a_key_the_providers_schema_does_not_know_is_refused_naming_the_provider_and_t
     );
 }
 
-pub(super) fn capacity_test_state(root: &Path, station_limit: usize, agent_limit: usize) -> DaemonState {
+pub(super) fn capacity_test_state(
+    root: &Path,
+    station_limit: usize,
+    agent_limit: usize,
+) -> DaemonState {
     test_state(
         root,
         &format!("max_concurrent = {station_limit}\n"),
@@ -1079,11 +1081,7 @@ pub(super) async fn start_first_mission(state: &DaemonState) {
     wait_for_state(state, "mission-1", MissionState::Blocked).await;
 }
 
-pub(super) async fn wait_for_state(
-    state: &DaemonState,
-    mission_id: &str,
-    wanted: MissionState,
-) {
+pub(super) async fn wait_for_state(state: &DaemonState, mission_id: &str, wanted: MissionState) {
     let mut last = None;
     // Long enough for a machine busy with other builds; a passing test never waits this long.
     let reached = tokio::time::timeout(Duration::from_secs(60), async {
@@ -1557,15 +1555,12 @@ pub(super) async fn call_theater_tool(
     use rmcp::ServiceExt;
     use rmcp::model::{CallToolRequestParams, ContentBlock};
     use rmcp::transport::{
-        StreamableHttpClientTransport,
-        streamable_http_client::StreamableHttpClientTransportConfig,
+        StreamableHttpClientTransport, streamable_http_client::StreamableHttpClientTransportConfig,
     };
     let transport = StreamableHttpClientTransport::with_client(
         crate::http::mcp_client(),
-        StreamableHttpClientTransportConfig::with_uri(
-            environment["AI6_THEATER_MCP_URL"].clone(),
-        )
-        .auth_header(environment["AI6_THEATER_MCP_TOKEN"].clone()),
+        StreamableHttpClientTransportConfig::with_uri(environment["AI6_THEATER_MCP_URL"].clone())
+            .auth_header(environment["AI6_THEATER_MCP_TOKEN"].clone()),
     );
     let client = ().serve(transport).await.unwrap();
     let response = client

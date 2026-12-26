@@ -1052,7 +1052,11 @@ fn note_denied_tools(state: &DaemonState, mission_id: &str, event: &AgentEvent) 
     }
 }
 
-pub(super) fn publish_lifecycle(state: &DaemonState, mission_id: &str, mission_state: MissionState) {
+pub(super) fn publish_lifecycle(
+    state: &DaemonState,
+    mission_id: &str,
+    mission_state: MissionState,
+) {
     #[cfg(feature = "cables-mcp")]
     if is_terminal_state(mission_state) {
         green_ink::settle_ended(state, mission_id);
@@ -1141,29 +1145,29 @@ pub(super) fn lifecycle_name(state: MissionState) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::fs;
-    use std::path::Path;
-    use std::sync::Mutex;
+    use super::super::test_support::*;
+    use super::super::tests::*;
     use super::super::*;
-    use crate::directorates::registry::store::FileRegistry;
+    use crate::Source;
     use crate::directorates::m::config::MemoryProvider;
     use crate::directorates::q::safehouse::{
         ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseRun,
     };
+    use crate::directorates::q::secret_kind::testing::revoked_for;
     use crate::directorates::q::terminal::{ExitInfo, Terminal, TerminalRun};
     use crate::directorates::registry::cables::{
         CableAction, CableGrant, CablePolicy, CableScope, CableTarget,
     };
+    use crate::directorates::registry::store::FileRegistry;
     use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
     use crate::guatiao::library::{Object, ProviderError, Registry};
     use crate::guatiao::{FromValue, Provider, Status, ToValue, Value};
     use coqui_acp_api::{LimitHit, LimitKind, Spend, UsageReport};
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicI64;
-    use crate::Source;
-    use crate::directorates::q::secret_kind::testing::revoked_for;
-    use super::super::tests::*;
-    use super::super::test_support::*;
 
     #[tokio::test]
     async fn a_denied_call_is_recorded_on_the_mission_and_reported() {

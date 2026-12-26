@@ -13,11 +13,13 @@ static START_FAILURES: Mutex<BTreeMap<(usize, String), u32>> = Mutex::new(BTreeM
 
 /// What the last failed start of each Mission said, by daemon and Mission, until it starts or
 /// leaves the queue; the check-in lists it as the entry's reason for waiting.
-pub(super) static START_REASONS: Mutex<BTreeMap<(usize, String), String>> = Mutex::new(BTreeMap::new());
+pub(super) static START_REASONS: Mutex<BTreeMap<(usize, String), String>> =
+    Mutex::new(BTreeMap::new());
 
 /// What a Mission's failed starts in a row said, by daemon and Mission, while the same reason
 /// keeps coming: how often, and the Operation whose Report names it once one was filed.
-pub(super) static START_SAME: Mutex<BTreeMap<(usize, String), SameStart>> = Mutex::new(BTreeMap::new());
+pub(super) static START_SAME: Mutex<BTreeMap<(usize, String), SameStart>> =
+    Mutex::new(BTreeMap::new());
 
 pub(super) struct SameStart {
     reason: String,
@@ -435,29 +437,29 @@ pub(super) async fn fail_unstartable(state: &DaemonState, mission_id: &str, reas
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::fs;
-    use std::path::Path;
-    use std::sync::Mutex;
+    use super::super::test_support::*;
+    use super::super::tests::*;
     use super::super::*;
-    use crate::directorates::registry::store::FileRegistry;
+    use crate::Source;
     use crate::directorates::m::config::MemoryProvider;
     use crate::directorates::q::safehouse::{
         ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseRun,
     };
+    use crate::directorates::q::secret_kind::testing::revoked_for;
     use crate::directorates::q::terminal::{ExitInfo, Terminal, TerminalRun};
     use crate::directorates::registry::cables::{
         CableAction, CableGrant, CablePolicy, CableScope, CableTarget,
     };
+    use crate::directorates::registry::store::FileRegistry;
     use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
     use crate::guatiao::library::{Object, ProviderError, Registry};
     use crate::guatiao::{FromValue, Provider, Status, ToValue, Value};
     use coqui_acp_api::{LimitHit, LimitKind, Spend, UsageReport};
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicI64;
-    use crate::Source;
-    use crate::directorates::q::secret_kind::testing::revoked_for;
-    use super::super::tests::*;
-    use super::super::test_support::*;
 
     #[test]
     fn a_claims_backoff_grows_to_the_claim_backoff_max_and_no_further() {

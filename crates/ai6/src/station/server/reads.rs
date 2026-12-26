@@ -49,7 +49,9 @@ pub(super) async fn audit_internal_read(
     next.run(request).await
 }
 
-pub(super) async fn list_agent_handlers(State(state): State<DaemonState>) -> Json<Vec<plugins::ProviderInfo>> {
+pub(super) async fn list_agent_handlers(
+    State(state): State<DaemonState>,
+) -> Json<Vec<plugins::ProviderInfo>> {
     Json(state.plugins.handlers())
 }
 
@@ -98,7 +100,9 @@ pub(super) async fn ready(State(state): State<DaemonState>) -> axum::response::R
     }
 }
 
-pub(super) async fn list_terminals(State(state): State<DaemonState>) -> Json<Vec<plugins::ProviderInfo>> {
+pub(super) async fn list_terminals(
+    State(state): State<DaemonState>,
+) -> Json<Vec<plugins::ProviderInfo>> {
     Json(state.plugins.terminals())
 }
 
@@ -108,7 +112,9 @@ pub(super) async fn list_providers(
     Json(state.plugins.catalog())
 }
 
-pub(super) async fn plugin_scan_summary(State(state): State<DaemonState>) -> Json<plugins::PluginScanSummary> {
+pub(super) async fn plugin_scan_summary(
+    State(state): State<DaemonState>,
+) -> Json<plugins::PluginScanSummary> {
     Json(state.plugins.scan_summary().clone())
 }
 
@@ -124,29 +130,29 @@ pub(super) async fn list_intake_briefs(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::fs;
-    use std::path::Path;
-    use std::sync::Mutex;
+    use super::super::test_support::*;
+    use super::super::tests::*;
     use super::super::*;
-    use crate::directorates::registry::store::FileRegistry;
+    use crate::Source;
     use crate::directorates::m::config::MemoryProvider;
     use crate::directorates::q::safehouse::{
         ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseRun,
     };
+    use crate::directorates::q::secret_kind::testing::revoked_for;
     use crate::directorates::q::terminal::{ExitInfo, Terminal, TerminalRun};
     use crate::directorates::registry::cables::{
         CableAction, CableGrant, CablePolicy, CableScope, CableTarget,
     };
+    use crate::directorates::registry::store::FileRegistry;
     use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
     use crate::guatiao::library::{Object, ProviderError, Registry};
     use crate::guatiao::{FromValue, Provider, Status, ToValue, Value};
     use coqui_acp_api::{LimitHit, LimitKind, Spend, UsageReport};
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicI64;
-    use crate::Source;
-    use crate::directorates::q::secret_kind::testing::revoked_for;
-    use super::super::tests::*;
-    use super::super::test_support::*;
 
     #[tokio::test]
     async fn intake_endpoint_lists_briefs_without_claiming_them() {

@@ -25,7 +25,10 @@ pub(super) fn runs_by_theater(state: &DaemonState) -> BTreeMap<String, usize> {
 /// The Theater an Operation's Runs run in when that Theater is this Station's own host:
 /// the Operation's `theater`, or `local` when it names none. `None` when the named Theater
 /// is not reached with local access, so this Station cannot run the Operation itself.
-pub(super) fn local_theater_of(theaters: &Theaters, operation: &roster::Operation) -> Option<String> {
+pub(super) fn local_theater_of(
+    theaters: &Theaters,
+    operation: &roster::Operation,
+) -> Option<String> {
     let id = operation.theater.as_deref().unwrap_or(LOCAL_THEATER);
     theaters
         .find(id)
@@ -68,7 +71,10 @@ impl LaunchPlan {
 
 /// The Theater a Run for `operation_id` runs in on this Station and the mode it runs in,
 /// or why it cannot run.
-pub(super) fn launch_plan(state: &DaemonState, operation_id: Option<&str>) -> Result<LaunchPlan, String> {
+pub(super) fn launch_plan(
+    state: &DaemonState,
+    operation_id: Option<&str>,
+) -> Result<LaunchPlan, String> {
     launch_plan_in(state, operation_id, None)
 }
 
@@ -129,7 +135,10 @@ fn workdir_theater(state: &DaemonState, terminal_available: bool) -> Option<Stri
 }
 
 /// The runner that supervises harnesses on a Theater; `None` when the Theater declares none.
-pub(super) fn runner_link(state: &DaemonState, theater_id: &str) -> Result<Option<Arc<RunnerLink>>, String> {
+pub(super) fn runner_link(
+    state: &DaemonState,
+    theater_id: &str,
+) -> Result<Option<Arc<RunnerLink>>, String> {
     let Some(theater) = state.transports.theater(theater_id) else {
         return Ok(None);
     };
@@ -358,7 +367,11 @@ pub(super) fn runner_run(
 
 /// Why a wrapped Run starts without a Cable endpoint under the Theater's optional policy.
 #[cfg(feature = "cables-mcp")]
-pub(super) fn optional_cables_reason(state: &DaemonState, theater_id: &str, wrapped: bool) -> Option<String> {
+pub(super) fn optional_cables_reason(
+    state: &DaemonState,
+    theater_id: &str,
+    wrapped: bool,
+) -> Option<String> {
     let summary = wrapped
         .then(|| state.transports.summary(theater_id, false))
         .flatten()?;
@@ -596,7 +609,9 @@ pub(super) async fn start_theater_tools(
 
 /// A start or resume request's environment without what only an Agent's roster may set: the
 /// program the green ink hook runs.
-pub(super) fn requested_environment(mut environment: BTreeMap<String, String>) -> BTreeMap<String, String> {
+pub(super) fn requested_environment(
+    mut environment: BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
     let gate = crate::directorates::section_00::gate::GATE_PROGRAM_ENV;
     if environment.remove(gate).is_some() {
         tracing::warn!(
@@ -607,7 +622,10 @@ pub(super) fn requested_environment(mut environment: BTreeMap<String, String>) -
 }
 
 /// The Theater a Run for `operation_id` runs in on this Station, or why it cannot.
-pub(super) fn run_theater(state: &DaemonState, operation_id: Option<&str>) -> Result<String, String> {
+pub(super) fn run_theater(
+    state: &DaemonState,
+    operation_id: Option<&str>,
+) -> Result<String, String> {
     launch_plan(state, operation_id).map(|plan| plan.theater_id)
 }
 
@@ -637,29 +655,29 @@ pub(super) fn remote_hands_area(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::fs;
-    use std::path::Path;
-    use std::sync::Mutex;
+    use super::super::test_support::*;
+    use super::super::tests::*;
     use super::super::*;
-    use crate::directorates::registry::store::FileRegistry;
+    use crate::Source;
     use crate::directorates::m::config::MemoryProvider;
     use crate::directorates::q::safehouse::{
         ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseRun,
     };
+    use crate::directorates::q::secret_kind::testing::revoked_for;
     use crate::directorates::q::terminal::{ExitInfo, Terminal, TerminalRun};
     use crate::directorates::registry::cables::{
         CableAction, CableGrant, CablePolicy, CableScope, CableTarget,
     };
+    use crate::directorates::registry::store::FileRegistry;
     use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
     use crate::guatiao::library::{Object, ProviderError, Registry};
     use crate::guatiao::{FromValue, Provider, Status, ToValue, Value};
     use coqui_acp_api::{LimitHit, LimitKind, Spend, UsageReport};
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicI64;
-    use crate::Source;
-    use crate::directorates::q::secret_kind::testing::revoked_for;
-    use super::super::tests::*;
-    use super::super::test_support::*;
 
     #[test]
     fn a_runner_reported_provider_cannot_forge_a_log_line() {

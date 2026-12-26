@@ -34,8 +34,8 @@ mod controls;
 mod credentials;
 mod ephemeral;
 mod errors;
-mod finish;
 mod event_pump;
+mod finish;
 #[cfg(feature = "cables-mcp")]
 mod green_ink;
 mod harness;

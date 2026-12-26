@@ -177,7 +177,11 @@ pub(super) fn cable_endpoints(
 /// Where a Cable waits when its addressee has no live Run: the Agent `target` names in each
 /// Operation it serves, or for the Operation it names (its coordinating role) the Agent of its
 /// charge or, with no charge, its 00 Agents.
-pub(super) fn cable_residents(roster: &Roster, station: &str, target: &CableTarget) -> Vec<CableEndpoint> {
+pub(super) fn cable_residents(
+    roster: &Roster,
+    station: &str,
+    target: &CableTarget,
+) -> Vec<CableEndpoint> {
     let now = unix_now() as i64;
     let mut found = Vec::new();
     let mut serve = |operation: &roster::Operation, agent: &roster::Agent| -> bool {
@@ -485,29 +489,29 @@ impl CableReceipt {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::fs;
-    use std::path::Path;
-    use std::sync::Mutex;
+    use super::super::test_support::*;
+    use super::super::tests::*;
     use super::super::*;
-    use crate::directorates::registry::store::FileRegistry;
+    use crate::Source;
     use crate::directorates::m::config::MemoryProvider;
     use crate::directorates::q::safehouse::{
         ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseRun,
     };
+    use crate::directorates::q::secret_kind::testing::revoked_for;
     use crate::directorates::q::terminal::{ExitInfo, Terminal, TerminalRun};
     use crate::directorates::registry::cables::{
         CableAction, CableGrant, CablePolicy, CableScope, CableTarget,
     };
+    use crate::directorates::registry::store::FileRegistry;
     use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
     use crate::guatiao::library::{Object, ProviderError, Registry};
     use crate::guatiao::{FromValue, Provider, Status, ToValue, Value};
     use coqui_acp_api::{LimitHit, LimitKind, Spend, UsageReport};
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicI64;
-    use crate::Source;
-    use crate::directorates::q::secret_kind::testing::revoked_for;
-    use super::super::tests::*;
-    use super::super::test_support::*;
 
     #[tokio::test]
     async fn cable_send_binds_identity_to_the_active_mission_and_delivers_to_authorized_peer() {

@@ -235,7 +235,11 @@ pub(super) fn publish_finished_event(
 }
 
 /// A failed Run's words, with what its login did under it when that may be why.
-pub(super) fn with_login_note(state: &DaemonState, mission_id: &str, mut event: AgentEvent) -> AgentEvent {
+pub(super) fn with_login_note(
+    state: &DaemonState,
+    mission_id: &str,
+    mut event: AgentEvent,
+) -> AgentEvent {
     if event.kind == "failed"
         && let Some(note) = logins::stale_note(state, mission_id)
     {
@@ -506,29 +510,29 @@ async fn finish_left_safe_house(state: &DaemonState, mission_id: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
-    use std::fs;
-    use std::path::Path;
-    use std::sync::Mutex;
+    use super::super::test_support::*;
+    use super::super::tests::*;
     use super::super::*;
-    use crate::directorates::registry::store::FileRegistry;
+    use crate::Source;
     use crate::directorates::m::config::MemoryProvider;
     use crate::directorates::q::safehouse::{
         ChangeLog, SafeHouseInfo, SafeHouseProvider, SafeHouseRun,
     };
+    use crate::directorates::q::secret_kind::testing::revoked_for;
     use crate::directorates::q::terminal::{ExitInfo, Terminal, TerminalRun};
     use crate::directorates::registry::cables::{
         CableAction, CableGrant, CablePolicy, CableScope, CableTarget,
     };
+    use crate::directorates::registry::store::FileRegistry;
     use crate::directorates::section_00::agent::{AgentHandler, AgentResume, AgentStart};
     use crate::guatiao::library::{Object, ProviderError, Registry};
     use crate::guatiao::{FromValue, Provider, Status, ToValue, Value};
     use coqui_acp_api::{LimitHit, LimitKind, Spend, UsageReport};
+    use std::collections::VecDeque;
+    use std::fs;
+    use std::path::Path;
+    use std::sync::Mutex;
     use std::sync::atomic::AtomicI64;
-    use crate::Source;
-    use crate::directorates::q::secret_kind::testing::revoked_for;
-    use super::super::tests::*;
-    use super::super::test_support::*;
 
     #[test]
     fn a_failed_cover_policy_marks_the_mission_blown() {

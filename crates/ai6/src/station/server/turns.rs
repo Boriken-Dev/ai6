@@ -125,7 +125,10 @@ pub(super) async fn interrupt_mission(
 
 /// What Ctrl-C typed in a Run view does before it interrupts the harness.
 #[cfg(feature = "publisher")]
-pub(super) fn typed_interrupt(state: &DaemonState, mission_id: &str) -> Box<dyn Fn() + Send + Sync> {
+pub(super) fn typed_interrupt(
+    state: &DaemonState,
+    mission_id: &str,
+) -> Box<dyn Fn() + Send + Sync> {
     let (state, mission_id) = (state.clone(), mission_id.to_owned());
     Box::new(move || {
         if let Ok(mission) = hold_for_interrupt(&state, &mission_id) {
