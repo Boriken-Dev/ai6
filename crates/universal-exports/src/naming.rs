@@ -2,7 +2,7 @@
 //!
 //! A write that names a secret at a place where the stored record did not, or that keeps one while it changes where the
 //! value is sent, needs `config.manage` on `config:secret` besides the right to the record. Whether the secret exists is
-//! not looked at, so the answer says nothing of it. A credential moved out of an account pool is given only to the place
+//! not looked at, so the answer says nothing of it. A credential moved out of a record is given only to the place
 //! it came from: one named elsewhere by a person with the right is marked with that place (`named_by`).
 
 use std::collections::BTreeMap;
@@ -405,7 +405,7 @@ fn scope_label(scope: &ConfigScope) -> String {
     }
 }
 
-/// A secret moved out of a pool that a record names, and the place to add to its `named_by`.
+/// A secret moved out of another record that a record names, and the place to add to its `named_by`.
 #[derive(Debug, Clone)]
 struct Mark {
     scope: ConfigScope,
@@ -647,7 +647,7 @@ pub(crate) async fn mark(
         if !matches!(marked, Ok(Ok(true))) {
             eprintln!("universal-exports: {target} could not be written in the secret's record");
             said.push(format!(
-                "the secret {:?} was moved out of an account pool, and that it is named here could not be written in its record, so no Run is given it: save this record again",
+                "the secret {:?} was moved out of another record, and that it is named here could not be written in its record, so no Run is given it: save this record again",
                 mark.secret
             ));
         } else if audit(gateway, person, SECRETS, "roster.update", &target)

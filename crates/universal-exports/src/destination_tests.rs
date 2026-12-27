@@ -256,21 +256,24 @@ async fn a_providers_stored_credential_does_not_follow_a_changed_address() {
 #[tokio::test]
 async fn a_stored_credential_is_kept_while_only_a_number_changes_and_a_typed_one_goes_anywhere() {
     let rig = rig().await;
-    rig.seed(AT_VAULT.0, AT_VAULT.1, &vault());
-    let mut sent = vault();
-    sent["unlock"] = json!("<redacted>");
-    sent["tries"] = json!(5);
-    let (status, answer) = rig.put("secret_provider/v", &sent).await;
+    let mut stored = unex();
+    stored["directory_config"]["tries"] = json!(3);
+    rig.seed(AT_UNEX.0, AT_UNEX.1, &stored);
+    let mut sent = stored;
+    sent["directory_config"]["bind_password"] = json!("<redacted>");
+    sent["directory_config"]["tries"] = json!(5);
+    let (status, answer) = rig.put("unex/settings", &sent).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    let stored = rig.stored(AT_VAULT.0, AT_VAULT.1);
-    assert_eq!(stored["unlock"], PLANTED);
-    assert_eq!(stored["tries"], 5);
+    let stored = rig.stored(AT_UNEX.0, AT_UNEX.1);
+    assert_eq!(stored["directory_config"]["bind_password"], PLANTED);
+    assert_eq!(stored["directory_config"]["tries"], 5);
     // Typed again, the credential goes with the new address.
-    sent["unlock"] = json!("typed-again");
-    sent["server"] = json!(NEW);
-    let (status, answer) = rig.put("secret_provider/v", &sent).await;
+    sent["directory_config"]["bind_password"] = json!("typed-again");
+    sent["directory_config"]["url"] = json!(NEW);
+    let (status, answer) = rig.put("unex/settings", &sent).await;
     assert_eq!(status, StatusCode::OK, "{answer}");
-    assert_eq!(rig.stored(AT_VAULT.0, AT_VAULT.1)["unlock"], "typed-again");
+    let stored = rig.stored(AT_UNEX.0, AT_UNEX.1);
+    assert_eq!(stored["directory_config"]["bind_password"], "typed-again");
 }
 
 #[tokio::test]
@@ -532,14 +535,15 @@ async fn a_typed_credential_beside_a_kept_one_is_answered_alike_whatever_it_is()
         unex_sent[at]["directory_config"]["client_secret"] = json!(typed);
     }
     let cases = [
+        // A typed credential of a secret provider or a pool is moved into a secret, which takes a right on secrets:
+        // refused either way.
         (
             AT_VAULT,
             "secret_provider/v",
             vault_of_two(),
             [typing_second(SECOND), typing_second("a-guess")],
-            StatusCode::OK,
+            StatusCode::FORBIDDEN,
         ),
-        // A typed credential of a pool is moved into a secret, which takes a right on secrets: refused either way.
         (
             AT_POOL,
             "pool/gw",
@@ -558,24 +562,10 @@ async fn a_typed_credential_beside_a_kept_one_is_answered_alike_whatever_it_is()
     for (at, path, stored, [right, wrong], status) in cases {
         let (answered, kept) = written(at, &stored, path, &right).await;
         assert_eq!(answered.status, status, "{path}: {answered:?}");
-        let after = if status == StatusCode::OK {
-            stored_with_tokens(&stored)
-        } else {
-            stored.clone()
-        };
-        assert_eq!(kept, after, "{path}");
+        assert_eq!(kept, stored, "{path}");
         let (other, _) = written(at, &stored, path, &wrong).await;
         assert_eq!(answered, other, "{path}");
     }
-}
-
-/// `stored` after `typing_second` wrote its list: only the vault's record has one.
-fn stored_with_tokens(stored: &Value) -> Value {
-    let mut after = stored.clone();
-    if after.get("tokens").is_some() {
-        after["tokens"] = json!(["token-one", SECOND, "token-new"]);
-    }
-    after
 }
 
 #[tokio::test]
@@ -638,12 +628,6 @@ async fn an_apply_and_its_dry_run_answer_alike_whatever_a_typed_credential_is() 
         unlisting[at]["secret_fields"] = json!(["bind_password"]);
     }
     let cases = [
-        (
-            AT_VAULT,
-            "secret_provider",
-            vault_of_two(),
-            [typing_second(SECOND), typing_second("a-guess")],
-        ),
         (AT_UNEX, "unex", unex_of_two(), listed),
         (AT_UNEX, "unex", unex_of_two(), unlisting),
     ];
@@ -668,15 +652,14 @@ async fn an_apply_and_its_dry_run_answer_alike_whatever_a_typed_credential_is() 
 #[tokio::test]
 async fn the_same_document_applied_again_is_unchanged() {
     let rig = rig().await;
-    rig.seed(AT_VAULT.0, AT_VAULT.1, &vault_of_two());
-    let mut shown = vault_of_two();
-    shown["unlock"] = json!("<redacted>");
-    shown["second"] = json!("<redacted>");
-    shown["tokens"] = json!(["<redacted>", "<redacted>", "<redacted>"]);
+    rig.seed(AT_UNEX.0, AT_UNEX.1, &unex_of_two());
+    let mut shown = unex_of_two();
+    shown["directory_config"]["bind_password"] = json!("<redacted>");
+    shown["directory_config"]["client_secret"] = json!("<redacted>");
     // Written with its credentials, and as a read shows it.
-    for document in [vault_of_two(), shown] {
+    for document in [unex_of_two(), shown] {
         for dry_run in [false, false, true] {
-            let answered = rig.apply("secret_provider", "v", &document, dry_run).await;
+            let answered = rig.apply("unex", "settings", &document, dry_run).await;
             assert_eq!(answered.status, StatusCode::OK, "{answered:?}");
             assert_eq!(answered.body["records"][0]["change"], "unchanged");
             assert!(answered.body["revision"].is_null(), "{answered:?}");

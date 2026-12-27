@@ -1,14 +1,15 @@
-//! A credential written in a pool's accounts, moved into a Registry secret as the pool is written.
+//! A credential written in a pool's accounts or in a secret provider's settings, moved into a Registry secret as the
+//! record is written. Of the families that hold a provider's settings these are the two whose references a Station reads.
 //!
 //! The gateway holds no sealing key, so it asks the Stations that hold the scope's key to put each
-//! value (`SecretRequest::Put`, as `POST /v1/user/secrets/requests` does), then stores the pool record
+//! value (`SecretRequest::Put`, as `POST /v1/user/secrets/requests` does), then stores the record
 //! with `{ secret = "<name>" }` where the value was, beside a `[secret.<name>]` record naming the
 //! `registry` provider and the scope, in one conditional change. The value is in a sealed request and
 //! nowhere else: never in the configuration store, a log line, an error, an audit row or an answer.
 //! With no Station to ask the write is refused, so nothing is stored unsealed.
 //!
-//! A moved secret is marked (`moved_from = "pool:<pool>/<account>/<setting>"`, `put_request`). One that a
-//! write no longer references, or whose pool is removed, is retired (`retired = true`), never deleted at
+//! A moved secret is marked with the place it came from (`moved_from`, a [`SecretPlace`]; `put_request`). One that a
+//! write no longer references, or whose record is removed, is retired (`retired = true`), never deleted at
 //! once: [`Gateway::sweep_moved_credentials`] asks its value removed only when the request that put the
 //! value and the one that put its replacement report `Done`, and deletes the record when the removal does.
 //! The sweep is idempotent and every gateway replica may run it.
@@ -19,8 +20,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use ai6::directorates::m::provider_secrets::Zeroizing;
 use ai6::directorates::q::inline_seal as pieces;
 use ai6::directorates::q::sealing::{self, RequestStatus, SecretRequest};
+use ai6::directorates::q::secret_use::SecretPlace;
 use ai6::{ConfigRecord, ConfigScope, Person, StoredRecord};
 use axum::http::StatusCode;
 use serde::Serialize;
@@ -40,7 +43,10 @@ const SWEEP_ACTOR: &str = "gateway sweep";
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SealedCredential {
-    /// The account that held it, by its key in the pool record.
+    /// The record that held it, `<family>/<key>`.
+    pub record: String,
+    /// The account of a pool that held it, by its key in the record; left out of the answer for another record.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub account: String,
     /// The setting that held it.
     pub key: String,
@@ -54,13 +60,13 @@ pub struct SealedCredential {
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct SweepReport {
-    /// Marked secrets it retired: no pool names them any more.
+    /// Marked secrets it retired: no record names them any more.
     pub retired: Vec<String>,
     /// Retired secrets whose value is removed and whose record it deleted.
     pub removed: Vec<String>,
     /// Retired secrets it cannot finish yet, with why: a request is pending, a replacement is not stored.
     pub waiting: Vec<String>,
-    /// Marked secrets whose pool is gone, or whose mark it cannot read.
+    /// Marked secrets whose record is gone, or whose mark it cannot read.
     pub orphans: Vec<String>,
 }
 
@@ -70,9 +76,9 @@ pub(crate) struct Asked {
     target: String,
 }
 
-/// What a pool write moves, once every value is asked.
+/// What a write moves, once every value is asked.
 pub(crate) struct Moved {
-    /// The pool record with each credential written as `{ secret = ... }`.
+    /// The record with each credential written as `{ secret = ... }`.
     pub(crate) definition: StoredRecord,
     /// The `[secret.<name>]` records that read the moved values.
     pub(crate) secrets: Vec<(String, StoredRecord)>,
@@ -82,7 +88,8 @@ pub(crate) struct Moved {
     scope: String,
     /// What asked them, to take them back.
     sealer: Sealer,
-    /// What a dry run says would move (`pool.<id>.account.<name>.<key> would be sealed under scope <scope>`).
+    /// What a dry run says would move (`pool.<id>.account.<name>.<key> would be sealed under scope <scope>`, or
+    /// `secret_provider.<name>.<setting> ...`).
     pub(crate) would: Vec<String>,
     /// What the answer reports of the secrets made: each that lists no Operation.
     pub(crate) notes: Vec<String>,
@@ -217,13 +224,100 @@ pub(crate) async fn audit_asked(
     Ok(())
 }
 
-/// Whether the pool record `definition` allows credentials written in it, which is when a write of it may move one.
-pub(crate) fn allows(definition: &StoredRecord) -> bool {
-    pieces::pool_sealing(definition).is_some_and(|pool| pool.allowed)
+/// The families whose credentials a write moves.
+const MOVING: [ConfigRecord; 2] = [ConfigRecord::Pool, ConfigRecord::SecretProvider];
+
+/// How a write of `definition`, a record of `record`, moves the credentials written in it: `None` when it moves none.
+/// A secret provider's own are read for no Operation, so they are sealed under the `global` key.
+fn moving(record: ConfigRecord, definition: &StoredRecord) -> Option<pieces::PoolSealing> {
+    match record {
+        ConfigRecord::Pool => pieces::pool_sealing(definition).filter(|pool| pool.allowed),
+        ConfigRecord::SecretProvider => Some(pieces::PoolSealing {
+            allowed: true,
+            scope: "global".to_owned(),
+            operations: Vec::new(),
+        }),
+        _ => None,
+    }
 }
 
-/// Finds the credentials the pool record `definition` of `pool` holds and, unless `dry_run`, asks the Stations of the
-/// scope's key to put each. `Ok(Ok(None))` when there is none.
+/// Whether a write of `definition`, a record of `record`, may move a credential written in it.
+pub(crate) fn moves(record: ConfigRecord, definition: &StoredRecord) -> bool {
+    moving(record, definition).is_some()
+}
+
+/// A credential written in a record.
+struct Written {
+    place: SecretPlace,
+    /// The keys and list positions that lead to it in the record.
+    path: Vec<String>,
+    value: Zeroizing<String>,
+}
+
+/// The credentials written in `definition`, the record `key` of `record` in `scope`. The `Err` is why a pool's cannot be
+/// told ([`pieces::inline_credentials`]).
+fn written(
+    (record, key): (ConfigRecord, &str),
+    scope: &ConfigScope,
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) -> Result<Vec<Written>, String> {
+    let scope = scope_label(scope);
+    Ok(match record {
+        ConfigRecord::Pool => pieces::inline_credentials(definition, reports)?
+            .into_iter()
+            .map(|found| Written {
+                place: SecretPlace::of_account(&scope, key, &found.account, &found.key),
+                path: found.path,
+                value: found.value,
+            })
+            .collect(),
+        _ => crate::config_secrets::written_credentials(record, definition, reports)
+            .into_iter()
+            .map(|(path, value)| Written {
+                place: SecretPlace {
+                    record,
+                    scope: scope.clone(),
+                    key: key.to_owned(),
+                    steps: path.clone(),
+                },
+                path,
+                value,
+            })
+            .collect(),
+    })
+}
+
+/// Whether a credential is still written in `definition`, a record a write moves them out of, or that cannot be told.
+pub(crate) fn still_written(
+    record: ConfigRecord,
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) -> bool {
+    moves(record, definition)
+        && !matches!(
+            written((record, ""), &ConfigScope::Global, definition, reports),
+            Ok(left) if left.is_empty()
+        )
+}
+
+/// A credential's place as an answer names it: `pool.gw.account.a.api_key`, `secret_provider.v.password`.
+fn spoken(place: &SecretPlace) -> String {
+    let account = if place.record == ConfigRecord::Pool {
+        "account."
+    } else {
+        ""
+    };
+    format!(
+        "{}.{}.{account}{}",
+        place.record.name(),
+        place.key,
+        place.steps.join(".")
+    )
+}
+
+/// Finds the credentials written in `definition`, the record `key` of `record`, and, unless `dry_run`, asks the Stations
+/// of the scope's key to put each. `Ok(Ok(None))` when there is none.
 ///
 /// A refusal that is the record's (a kind no Station reports, an account that signs in holding a value, no Station
 /// to ask, a credential scope the pool does not name an Operation for, a literal that would remain) comes back as its
@@ -232,16 +326,16 @@ pub(crate) fn allows(definition: &StoredRecord) -> bool {
 pub(crate) async fn prepare(
     gateway: &Gateway,
     person: &Person,
-    pool: &str,
+    (record, key): (ConfigRecord, &str),
     definition: StoredRecord,
     (source, scope): (&Arc<dyn ai6::ConfigProvider>, &ConfigScope),
     dry_run: bool,
 ) -> Result<Result<Option<Moved>, String>, ApiError> {
-    let Some(sealing) = pieces::pool_sealing(&definition).filter(|sealing| sealing.allowed) else {
+    let Some(sealing) = moving(record, &definition) else {
         return Ok(Ok(None));
     };
     let reports = crate::providers::every_host(gateway).await?;
-    let found = match pieces::inline_credentials(&definition, &reports) {
+    let found = match written((record, key), scope, &definition, &reports) {
         Ok(found) if found.is_empty() => return Ok(Ok(None)),
         Ok(found) => found,
         Err(reason) => return Ok(Err(reason)),
@@ -253,7 +347,7 @@ pub(crate) async fn prepare(
             .any(|served| served == id)
     {
         return Ok(Err(format!(
-            "pool {pool:?}: credential_scope {:?} names an Operation that the pool's `operations` do not list by its ID, so no Run could read the value: list {id:?} in `operations`, or choose another scope",
+            "pool {key:?}: credential_scope {:?} names an Operation that the pool's `operations` do not list by its ID, so no Run could read the value: list {id:?} in `operations`, or choose another scope",
             sealing.scope
         )));
     }
@@ -263,13 +357,14 @@ pub(crate) async fn prepare(
             return Err(ApiError::refused(
                 StatusCode::FORBIDDEN,
                 format!(
-                    "moving a credential written in pool {pool:?} into a Registry secret needs {MANAGE} on {resource}: name a secret as {{ secret = \"<name>\" }} instead"
+                    "moving a credential written in {} {key:?} into a Registry secret needs {MANAGE} on {resource}: name a secret as {{ secret = \"<name>\" }} instead",
+                    record.name()
                 ),
             ));
         }
     }
     let now = unix_timestamp()?;
-    let pool = pool.to_owned();
+    let key = key.to_owned();
     let (source, scope) = (source.clone(), scope.clone());
     let work = tokio::task::spawn_blocking(move || {
         let mut moved = Moved {
@@ -285,13 +380,8 @@ pub(crate) async fn prepare(
         let operations = pieces::plain_operations(&sealing.operations);
         let mut failed = None;
         for credential in &found {
-            let name = pieces::sealed_name(&pool, &credential.account, &credential.key);
-            let mark = pieces::moved_from(
-                &scope_label(&scope),
-                &pool,
-                &credential.account,
-                &credential.key,
-            );
+            let name = credential.place.sealed_name();
+            let mark = credential.place.to_string();
             if dry_run {
                 let request = SecretRequest::Put {
                     name: name.clone(),
@@ -304,8 +394,9 @@ pub(crate) async fn prepare(
                 };
                 match registry.plan(&request, now) {
                     Ok(_) => moved.would.push(format!(
-                        "pool.{pool}.account.{}.{} would be sealed under scope {}",
-                        credential.account, credential.key, sealing.scope
+                        "{} would be sealed under scope {}",
+                        spoken(&credential.place),
+                        sealing.scope
                     )),
                     Err(reason) => {
                         failed = Some(reason);
@@ -315,13 +406,13 @@ pub(crate) async fn prepare(
                 continue;
             }
             let id = uuid::Uuid::new_v4().simple().to_string();
-            let record = pieces::secret_record(&name, &sealing.scope, &operations, &mark, &id);
+            let secret = pieces::secret_record(&name, &sealing.scope, &operations, &mark, &id);
             // The record is written, retired, before the value is asked: whatever happens next, the sweep knows of it.
             if let Err(error) = source.put(
                 ConfigRecord::Secret,
                 &scope,
                 &name,
-                &record.clone().with("retired", true),
+                &secret.clone().with("retired", true),
             ) {
                 failed = Some(format!("the secret's record could not be written: {error}"));
                 break;
@@ -329,22 +420,24 @@ pub(crate) async fn prepare(
             match registry.put(&id, &name, &sealing.scope, credential.value.as_str(), now) {
                 Ok(target) => {
                     asked.push(Asked { target });
-                    pieces::rewrite(
-                        &mut moved.definition,
-                        &credential.account,
-                        &credential.path,
-                        &name,
-                    );
-                    moved.secrets.push((name.clone(), record));
-                    if operations.is_empty() {
+                    pieces::rewrite(&mut moved.definition, &credential.path, &name);
+                    moved.secrets.push((name.clone(), secret));
+                    let (account, setting) = match (record, credential.place.steps.as_slice()) {
+                        (ConfigRecord::Pool, [account, setting]) => {
+                            (account.clone(), setting.clone())
+                        }
+                        (_, steps) => (String::new(), steps.join(".")),
+                    };
+                    if record == ConfigRecord::Pool && operations.is_empty() {
                         moved.notes.push(format!(
-                            "secret {name:?}, moved from pool.{pool}.account.{}.{}, lists no `operations`, so a Run of any Operation may be leased it: list the pool's Operations by ID in `operations`",
-                            credential.account, credential.key
+                            "secret {name:?}, moved from {}, lists no `operations`, so a Run of any Operation may be leased it: list the pool's Operations by ID in `operations`",
+                            spoken(&credential.place)
                         ));
                     }
                     moved.sealed.push(SealedCredential {
-                        account: credential.account.clone(),
-                        key: credential.key.clone(),
+                        record: format!("{}/{key}", record.name()),
+                        account,
+                        key: setting,
                         secret: name,
                         request: id,
                     });
@@ -358,14 +451,14 @@ pub(crate) async fn prepare(
         }
         // A literal that is still in the record is a credential this move did not reach: nothing is stored with it.
         if failed.is_none() && !dry_run {
-            match pieces::inline_credentials(&moved.definition, &reports) {
+            match written((record, &key), &scope, &moved.definition, &reports) {
                 Ok(left) if left.is_empty() => {}
                 Ok(left) => {
                     failed = Some(format!(
                         "{} credential(s) written in the record are still there after the move ({})",
                         left.len(),
                         left.iter()
-                            .map(|left| format!("account {:?} {:?}", left.account, left.key))
+                            .map(|left| spoken(&left.place))
                             .collect::<Vec<_>>()
                             .join(", ")
                     ));
@@ -463,24 +556,19 @@ fn scope_label(scope: &ConfigScope) -> String {
     }
 }
 
-/// The mark of `record` when it is one made in `scope`; `None` for a record with no mark, an unreadable one, or one
-/// marked for another scope.
-fn mark_in(record: &StoredRecord, scope: &ConfigScope) -> Option<pieces::Mark> {
-    pieces::parse_mark(record.get_str("moved_from")?)
-        .filter(|mark| mark.scope == scope_label(scope))
+/// The place the mark `text` names, when it is one a write moves a credential out of.
+fn marked(text: &str) -> Option<SecretPlace> {
+    SecretPlace::parse(text).filter(|place| match place.record {
+        ConfigRecord::Pool => place.steps.len() == 2,
+        record => MOVING.contains(&record) && !place.steps.is_empty(),
+    })
 }
 
-/// Whether the secret record `record`, named `name` in `scope`, is the one the gateway made for the setting `key` of
-/// `account` of `pool` there: its mark names exactly that scope and setting, and its name has the shape given for it.
-fn made_for(
-    record: &StoredRecord,
-    name: &str,
-    scope: &ConfigScope,
-    (pool, account, key): (&str, &str, &str),
-) -> bool {
-    mark_in(record, scope).is_some_and(|mark| {
-        (mark.pool.as_str(), mark.account.as_str(), mark.key.as_str()) == (pool, account, key)
-    }) && pieces::is_sealed_name(name, pool, account, key)
+/// The place the secret record `record`, named `name` in `scope`, was made for: its mark names that scope, and its name
+/// has the shape given for the place. `None` for a record with no mark, an unreadable one, or one of another scope.
+fn made_for(record: &StoredRecord, name: &str, scope: &ConfigScope) -> Option<SecretPlace> {
+    marked(record.get_str("moved_from")?)
+        .filter(|place| place.scope == scope_label(scope) && place.is_sealed_name(name))
 }
 
 fn is_retired(record: &StoredRecord) -> bool {
@@ -522,15 +610,15 @@ pub(crate) fn mark_change(
         .find(|field| value(Some(definition), field) != value(stored, field))
         .map(|field| {
             format!(
-                "`{field}` is set by the gateway for a credential it moved out of a pool, and is not changed by a write: leave it as it is{}",
+                "`{field}` is set by the gateway for a credential it moved out of a record, and is not changed by a write: leave it as it is{}",
                 if stored.is_some() { "" } else { " (or leave it out of a new record)" }
             )
         })
 }
 
-/// Every name a record of any scope may use for a secret or a Registry value, read once: the text of every pool, loadout,
-/// overlay, Agent and secret provider, and the `key` of every `[secret]` record that reads a Registry value under another name (an alias). A pass
-/// over many secrets asks this set, not the source, for each.
+/// Every name a record of any scope may use for a secret or a Registry value, read once: the text of every pool,
+/// loadout, overlay, Agent and secret provider, and the `key` of every `[secret]` record that reads a Registry value
+/// under another name (an alias). A pass over many secrets asks this set, not the source, for each.
 struct Named(BTreeSet<String>);
 
 impl Named {
@@ -588,24 +676,26 @@ fn registry_key(record: &StoredRecord) -> Option<String> {
         .flatten()
 }
 
-/// Whether anything still names the secret `name` of `scope`, read now: a pool of any scope, another `[secret]` record
-/// that reads the same Registry value, or any other record that can name a secret.
+/// Whether anything still names the secret `name` of `scope`, read now: a record of any scope that a write moves them out
+/// of, another `[secret]` record that reads the same Registry value, or any other record that can name a secret.
 fn still_named(
     source: &dyn ai6::ConfigProvider,
     scope: &ConfigScope,
     name: &str,
 ) -> Result<bool, ai6::RosterError> {
     for held in source.scopes()? {
-        let pools = match source.definitions(ConfigRecord::Pool, &held) {
-            Ok(pools) => pools.records,
-            Err(error) if error.kind() == ai6::RosterErrorKind::ReadOnly => continue,
-            Err(error) => return Err(error),
-        };
-        if pools
-            .iter()
-            .any(|(_, pool)| pieces::references_secret(pool, name))
-        {
-            return Ok(true);
+        for family in MOVING {
+            let records = match source.definitions(family, &held) {
+                Ok(records) => records.records,
+                Err(error) if error.kind() == ai6::RosterErrorKind::ReadOnly => continue,
+                Err(error) => return Err(error),
+            };
+            if records
+                .iter()
+                .any(|(_, record)| pieces::references_secret(record, name))
+            {
+                return Ok(true);
+            }
         }
         let secrets = match source.definitions(ConfigRecord::Secret, &held) {
             Ok(secrets) => secrets.records,
@@ -628,20 +718,20 @@ fn still_named(
     }
 }
 
-/// Marks the secret `name` retired, only while the pool `pool` is still `current`, the record the caller decided on,
+/// Marks the secret `name` retired, only while the record `key` of `family` is still `current`, what the caller decided on,
 /// and the secret is still `record`. Whether it did: a conflict means something changed, and the next pass looks again.
 fn retire(
     source: &dyn ai6::ConfigProvider,
     scope: &ConfigScope,
     (name, record): (&str, &StoredRecord),
-    (pool, current): (&str, Option<&StoredRecord>),
+    ((family, key), current): ((ConfigRecord, &str), Option<&StoredRecord>),
 ) -> Result<bool, ai6::RosterError> {
     let marked = record.clone().with("retired", true);
     match source.put_all_if(
         scope,
         &[(ConfigRecord::Secret, name.to_owned(), marked)],
         &[
-            (ConfigRecord::Pool, pool.to_owned(), current.cloned()),
+            (family, key.to_owned(), current.cloned()),
             (ConfigRecord::Secret, name.to_owned(), Some(record.clone())),
         ],
     ) {
@@ -651,9 +741,9 @@ fn retire(
     }
 }
 
-/// Retires the secrets the gateway made for `pool` in `scope` that nothing names now: the pool as it is stored just now,
-/// every other scope's pools and the other records that can name a secret are read, and the retirement holds only while
-/// the pool is still what was read. Only a record marked for this scope and pool, whose name is the shape given for the
+/// Retires the secrets the gateway made for the record `key` of `family` in `scope` that nothing names now: that record as
+/// it is stored just now and every other that can name a secret, of any scope, are read, and the retirement holds only
+/// while it is still what was read. Only a secret marked for this scope and record, whose name is the shape given for the
 /// setting it names, is touched; a secret a person named is never one of them. Returns the names it retired.
 ///
 /// # Errors
@@ -662,24 +752,28 @@ fn retire(
 pub(crate) fn retire_unreferenced(
     source: &dyn ai6::ConfigProvider,
     scope: &ConfigScope,
-    pool: &str,
+    (family, key): (ConfigRecord, &str),
 ) -> Result<Vec<String>, ai6::RosterError> {
-    let current = crate::roster::stored_record(source, ConfigRecord::Pool, scope, pool)?;
+    let current = crate::roster::stored_record(source, family, scope, key)?;
     let secrets = source.definitions(ConfigRecord::Secret, scope)?.records;
     let named = Named::read(source)?;
     let mut retired = Vec::new();
     for (name, record) in &secrets {
-        let Some(mark) = mark_in(record, scope) else {
+        let Some(place) = made_for(record, name, scope) else {
             continue;
         };
-        if mark.pool != pool
+        if (place.record, place.key.as_str()) != (family, key)
             || is_retired(record)
-            || !made_for(record, name, scope, (pool, &mark.account, &mark.key))
             || named.contains(name)
         {
             continue;
         }
-        if retire(source, scope, (name, record), (pool, current.as_ref()))? {
+        if retire(
+            source,
+            scope,
+            (name, record),
+            ((family, key), current.as_ref()),
+        )? {
             retired.push(name.clone());
         }
     }
@@ -696,7 +790,7 @@ struct Pace {
 }
 
 impl Gateway {
-    /// Finishes what writes of pools began, and reports what it cannot: retires a marked secret no pool names any more,
+    /// Finishes what writes began, and reports what it cannot: retires a marked secret no record names any more,
     /// asks the value of a retired one removed once the request that put it and the one that put its replacement are
     /// `Done`, and deletes its record once the removal is. Idempotent: any gateway replica may run it, at any time.
     ///
@@ -765,10 +859,10 @@ fn sweep(
             let Some(text) = record.get_str("moved_from") else {
                 continue;
             };
-            let Some(mark) = pieces::parse_mark(text) else {
-                report
-                    .orphans
-                    .push(format!("secret {name:?}: its mark is not a pool setting"));
+            let Some(mark) = marked(text) else {
+                report.orphans.push(format!(
+                    "secret {name:?}: its mark is no setting a credential is moved out of"
+                ));
                 continue;
             };
             if mark.scope != scope_label(&scope) {
@@ -779,16 +873,15 @@ fn sweep(
                 ));
                 continue;
             }
-            if !made_for(record, name, &scope, (&mark.pool, &mark.account, &mark.key)) {
+            if !mark.is_sealed_name(name) {
                 report.orphans.push(format!(
                     "secret {name:?}: its name is not the one given for {text:?}, so it is left alone"
                 ));
                 continue;
             }
             if !is_retired(record) {
-                let current =
-                    crate::roster::stored_record(source, ConfigRecord::Pool, &scope, &mark.pool)
-                        .map_err(|error| error.to_string())?;
+                let current = crate::roster::stored_record(source, mark.record, &scope, &mark.key)
+                    .map_err(|error| error.to_string())?;
                 if named.contains(name) {
                     continue;
                 }
@@ -796,7 +889,7 @@ fn sweep(
                     source,
                     &scope,
                     (name, record),
-                    (&mark.pool, current.as_ref()),
+                    ((mark.record, &mark.key), current.as_ref()),
                 )
                 .map_err(|error| error.to_string())?
                 {
@@ -804,9 +897,11 @@ fn sweep(
                 }
                 report.retired.push(name.clone());
                 if current.is_none() {
-                    report
-                        .orphans
-                        .push(format!("secret {name:?}: pool {:?} is gone", mark.pool));
+                    report.orphans.push(format!(
+                        "secret {name:?}: {} {:?} is gone",
+                        mark.record.name(),
+                        mark.key
+                    ));
                 }
             }
             finish_retirement(
@@ -845,12 +940,7 @@ fn finish_retirement(
     else {
         return Ok(());
     };
-    let Some(mark) = mark_in(&record, scope) else {
-        return Ok(());
-    };
-    if !is_retired(&record)
-        || !made_for(&record, name, scope, (&mark.pool, &mark.account, &mark.key))
-    {
+    if !is_retired(&record) || made_for(&record, name, scope).is_none() {
         return Ok(());
     }
     let delete = |report: &mut SweepReport| -> Result<(), String> {
@@ -1007,7 +1097,7 @@ fn finish_retirement(
     Ok(())
 }
 
-/// Values of the shape a move gives a secret that have no record in any scope, that no pool names, and that were written
+/// Values of the shape a move gives a secret that have no record in any scope, that nothing names, and that were written
 /// longer ago than a request lives: what a write that died between asking and storing left behind. Asked removed, once
 /// per request lifetime by this process.
 fn orphan_values(
@@ -1020,7 +1110,9 @@ fn orphan_values(
     static ASKED: std::sync::Mutex<BTreeMap<String, f64>> = std::sync::Mutex::new(BTreeMap::new());
     let lifetime = sealer.trust.request_lifetime_max() + sealer.trust.clock_skew();
     for info in sealer.value_infos()? {
-        let shaped = info.name.starts_with("pool.")
+        let shaped = MOVING
+            .iter()
+            .any(|family| info.name.starts_with(&format!("{}.", family.name())))
             && info.name.rsplit_once('.').is_some_and(|(_, hex)| {
                 hex.len() == 8 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
             });
@@ -1045,7 +1137,7 @@ fn orphan_values(
                 recent.insert(info.name.clone(), now);
                 asked.push(request);
                 report.orphans.push(format!(
-                    "value {:?} has no record and no pool names it: asked removed",
+                    "value {:?} has no record and nothing names it: asked removed",
                     info.name
                 ));
             }
@@ -1058,24 +1150,29 @@ fn orphan_values(
     Ok(())
 }
 
-/// After a pool is stored or removed: retires the secrets made for it that nothing names now. Never fails: the write is
+/// After a record is stored or removed: retires the secrets made for it that nothing names now. Never fails: the write is
 /// done, so what goes wrong is logged, and the next sweep finds what was missed.
 pub(crate) async fn after_write(
     source: &Arc<dyn ai6::ConfigProvider>,
     scope: &ConfigScope,
-    pool: &str,
+    (record, key): (ConfigRecord, &str),
 ) {
-    let (source, scope, name) = (source.clone(), scope.clone(), pool.to_owned());
-    let label = name.clone();
-    match tokio::task::spawn_blocking(move || retire_unreferenced(source.as_ref(), &scope, &name))
-        .await
+    if !MOVING.contains(&record) {
+        return;
+    }
+    let (source, scope, name) = (source.clone(), scope.clone(), key.to_owned());
+    let label = format!("{} {key:?}", record.name());
+    match tokio::task::spawn_blocking(move || {
+        retire_unreferenced(source.as_ref(), &scope, (record, &name))
+    })
+    .await
     {
         Ok(Ok(_)) => {}
         Ok(Err(error)) => eprintln!(
-            "universal-exports: the secrets moved from pool {label:?} could not be retired: {error}"
+            "universal-exports: the secrets moved from {label} could not be retired: {error}"
         ),
         Err(_) => {
-            eprintln!("universal-exports: retiring the secrets moved from pool {label:?} stopped")
+            eprintln!("universal-exports: retiring the secrets moved from {label} stopped")
         }
     }
 }
@@ -1095,7 +1192,7 @@ mod tests {
     use axum::http::StatusCode;
     use serde_json::json;
 
-    use super::SweepReport;
+    use super::{SecretPlace, SweepReport};
     use crate::Gateway;
     use crate::access_admin::token;
     use crate::controls::tests::{Served, served_configured};
@@ -1144,6 +1241,16 @@ mod tests {
         subject = "person:viewer-007"
         scope = "config:secrets"
         role = "readers"
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "config:secret_provider"
+        role = "managers"
+
+        [[rule]]
+        subject = "person:viewer-007"
+        scope = "config:secret_provider"
+        role = "managers"
     "#;
 
     struct Rig {
@@ -1237,6 +1344,13 @@ mod tests {
         // A provider that lists no kinds leaves its kinds to nobody: its credentials cannot be told.
         let silent = json!({"id": "silent_accounts", "name": "s", "version": "0", "digest": "",
             "kinds": ["account_provider"]});
+        let vault = json!({"id": "vault", "name": "v", "version": "0", "digest": "", "kinds": ["ai6_secret"],
+            "schema": {"type": "object", "properties": {
+                "unlock": {"type": "string", "x-sensitive": true},
+                "login": {"type": "object", "properties": {
+                    "pin": {"type": "string", "x-sensitive": true},
+                    "user": {"type": "string"}}},
+                "server": {"type": "string"}}}});
         let entry = json!({
             "id": "gateway_accounts", "name": "g", "version": "0", "digest": "",
             "kinds": ["account_provider"],
@@ -1257,7 +1371,7 @@ mod tests {
             .check_in(
                 "worker",
                 serde_json::from_value(
-                    json!({"operations": ["G", "L"], "providers": [entry, silent]}),
+                    json!({"operations": ["G", "L"], "providers": [entry, silent, vault]}),
                 )
                 .unwrap(),
             )
@@ -2123,7 +2237,7 @@ mod tests {
     async fn a_pool_retires_only_the_secrets_marked_for_it() {
         let rig = rig(true).await;
         // A secret a person made by hand is never retired by a pool, whatever its name looks like.
-        let by_hand = ai6::directorates::q::inline_seal::sealed_name("um", "a", "api_key");
+        let by_hand = SecretPlace::of_account("global", "um", "a", "api_key").sealed_name();
         rig.source
             .put(
                 ConfigRecord::Secret,
@@ -2272,13 +2386,12 @@ mod tests {
         let mut moved = crate::rec(pool(PLANTED));
         ai6::directorates::q::inline_seal::rewrite(
             &mut moved,
-            "a",
-            &["api_key".to_owned()],
+            &["account", "a", "settings", "api_key"].map(str::to_owned),
             "pool.gw.a.api_key.0badc0de",
         );
         let stored = crate::roster::store_moved(
             rig.source.as_ref(),
-            (&global, "gw"),
+            (ConfigRecord::Pool, &global, "gw"),
             None,
             Some(&read),
             (&moved, &secrets),
@@ -2299,7 +2412,7 @@ mod tests {
         // Read afresh, it stores both together.
         let stored = crate::roster::store_moved(
             rig.source.as_ref(),
-            (&global, "gw"),
+            (ConfigRecord::Pool, &global, "gw"),
             None,
             Some(&other),
             (&moved, &secrets),
@@ -2491,12 +2604,12 @@ mod tests {
                 source.as_ref(),
                 &global,
                 (&live, &record),
-                ("gw", Some(&stale))
+                ((ConfigRecord::Pool, "gw"), Some(&stale))
             )
             .unwrap(),
             "the pool is not what it was read as, so it retires nothing"
         );
-        super::after_write(&source, &global, "gw").await;
+        super::after_write(&source, &global, (ConfigRecord::Pool, "gw")).await;
         assert!(
             !retired(&secret(&rig, &live)),
             "what a pool names is not retired"
@@ -2737,6 +2850,214 @@ mod tests {
             held(&rig, ConfigRecord::Pool)
         );
         assert!(!visible(&rig).contains(PLANTED) && requests(&rig).is_empty());
+    }
+
+    fn vault(unlock: impl Into<serde_json::Value>) -> serde_json::Value {
+        json!({"provider": "vault", "server": "https://vault.example", "unlock": unlock.into()})
+    }
+
+    async fn put_vault(
+        rig: &Rig,
+        token: &str,
+        body: serde_json::Value,
+    ) -> (StatusCode, serde_json::Value) {
+        let sent = write_at(rig, token, ("secret_provider", "v", ""), body).await;
+        let status = sent.status();
+        let text = sent.text().await.unwrap();
+        (status, serde_json::from_str(&text).unwrap_or(json!(text)))
+    }
+
+    fn stored_vault(rig: &Rig) -> serde_json::Value {
+        serde_json::to_value(&held(rig, ConfigRecord::SecretProvider)[0].1).unwrap()
+    }
+
+    /// The secret a setting of the stored provider names.
+    fn named_at(rig: &Rig, setting: &str) -> String {
+        stored_vault(rig).pointer(setting).unwrap()["secret"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn a_credential_typed_into_a_secret_provider_is_sealed_and_no_version_of_it_holds_one() {
+        let rig = rig(true).await;
+        // A record from before, with a credential in it that neither its name nor its shape gives away, and one more
+        // version of it.
+        let earlier = "open planted sesame";
+        for server in ["https://a.example", "https://vault.example"] {
+            let mut before = vault(earlier);
+            before["server"] = json!(server);
+            rig.source
+                .put(
+                    ConfigRecord::SecretProvider,
+                    &ConfigScope::Global,
+                    "v",
+                    &crate::rec(before),
+                )
+                .unwrap();
+        }
+        let kept = || {
+            let versions = rig
+                .source
+                .versions(ConfigRecord::SecretProvider, &ConfigScope::Global, "v")
+                .unwrap();
+            let texts: Vec<String> = versions.iter().map(|kept| kept.definition.text()).collect();
+            texts.join("\n")
+        };
+        assert!(kept().contains(earlier), "the name `unlock` says nothing");
+        let mut typed = vault(LATER);
+        typed["login"] = json!({"user": "u", "pin": "sk-planted-pin-77"});
+        let (status, answer) = put_vault(&rig, &rig.served.operator, typed).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let (unlock, pin) = (named_at(&rig, "/unlock"), named_at(&rig, "/login/pin"));
+        assert!(unlock.starts_with("secret_provider.v.unlock."), "{unlock}");
+        assert!(pin.starts_with("secret_provider.v.login.pin."), "{pin}");
+        let sealed = answer["sealed"].as_array().unwrap();
+        assert_eq!(sealed.len(), 2, "{answer}");
+        for (found, key, secret) in [
+            (&sealed[0], "login.pin", &pin),
+            (&sealed[1], "unlock", &unlock),
+        ] {
+            assert_eq!(found["record"], "secret_provider/v", "{answer}");
+            assert_eq!(found["key"], key);
+            assert_eq!(found["secret"], json!(secret));
+            assert!(found.get("account").is_none(), "{answer}");
+        }
+        let marked = secret(&rig, &unlock);
+        assert_eq!(
+            marked.get_str("moved_from"),
+            Some("secret_provider:global/v/unlock")
+        );
+        assert_eq!(marked.get_str("scope"), Some("global"));
+        // The Station that serves the request holds the value; nothing else does, the older versions neither.
+        rig.serve();
+        let read = rig
+            .station
+            .read_value_in(&unlock, Some(&Scope::global()))
+            .unwrap();
+        assert_eq!(read.value.as_str(), LATER);
+        let seen = format!(
+            "{answer} {} {} {}",
+            visible(&rig),
+            stored_vault(&rig),
+            kept()
+        );
+        for value in [earlier, LATER, "sk-planted-pin-77"] {
+            assert!(!seen.contains(value), "{seen}");
+        }
+        assert!(
+            kept().contains("https://a.example"),
+            "the rest of a version stays"
+        );
+        // Read and written back it stays as it is, and asks nothing more.
+        let asked = requests(&rig).len();
+        let (status, answer) = put_vault(&rig, &rig.served.operator, stored_vault(&rig)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(named_at(&rig, "/unlock"), unlock);
+        assert_eq!(requests(&rig).len(), asked);
+    }
+
+    #[tokio::test]
+    async fn a_secret_provider_s_credential_is_stored_by_nobody_without_a_station_or_the_right() {
+        for (keyed, viewer, status, says) in [
+            (false, false, StatusCode::UNPROCESSABLE_ENTITY, "no key"),
+            (true, true, StatusCode::FORBIDDEN, "config:secrets"),
+        ] {
+            let rig = rig(keyed).await;
+            let person = if viewer {
+                &rig.served.viewer
+            } else {
+                &rig.served.operator
+            };
+            let (answered, refused) = put_vault(&rig, person, vault(PLANTED)).await;
+            assert_eq!(answered, status, "{refused}");
+            let refused = refused.to_string();
+            assert!(refused.contains(says), "{refused}");
+            assert!(!refused.contains(PLANTED), "{refused}");
+            assert!(held(&rig, ConfigRecord::SecretProvider).is_empty());
+            assert!(held(&rig, ConfigRecord::Secret).is_empty() && requests(&rig).is_empty());
+            // With a reference in its place, or no credential, no Station and no right to a value is needed.
+            for unlock in [json!({"secret": "team"}), json!(null)] {
+                let mut sent = vault(unlock);
+                if sent["unlock"].is_null() {
+                    sent.as_object_mut().unwrap().remove("unlock");
+                }
+                let (answered, answer) = put_vault(&rig, person, sent).await;
+                assert_eq!(answered, StatusCode::OK, "{answer}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn an_applied_secret_provider_is_sealed_too_and_a_dry_run_says_what_would_be() {
+        let rig = rig(true).await;
+        let apply = async |dry_run: bool| {
+            let sent = reqwest::Client::new()
+                .post(format!("{}/v1/user/resources/apply", rig.served.base))
+                .bearer_auth(&rig.served.operator)
+                .json(&json!({"dry_run": dry_run, "confirm": true, "records": [
+                    {"kind": "secret_provider", "key": "v", "definition": vault(PLANTED)},
+                    {"kind": "pool", "key": "gw", "definition": pool(LATER)}]}))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(sent.status(), StatusCode::OK);
+            sent.text().await.unwrap()
+        };
+        let dry = apply(true).await;
+        for would in ["secret_provider.v.unlock", "pool.gw.account.a.api_key"] {
+            assert!(
+                dry.contains(&format!("{would} would be sealed under scope global")),
+                "{dry}"
+            );
+        }
+        assert!(requests(&rig).is_empty() && held(&rig, ConfigRecord::Secret).is_empty());
+        let done = apply(false).await;
+        assert!(done.contains(&named_at(&rig, "/unlock")) && done.contains(&stored_key(&rig)));
+        assert_eq!(requests(&rig).len(), 2);
+        assert!(!format!("{dry} {done} {} {}", visible(&rig), stored_vault(&rig)).contains("sk-"));
+    }
+
+    /// Of a provider no host reports, a setting whose name says it holds a credential is one, and the rest is stored.
+    #[test]
+    fn a_provider_no_host_reports_is_sealed_by_the_names_of_its_settings() {
+        let sent = json!({"provider": "elsewhere", "bind_password": PLANTED, "server": "s", "unlock": "u"});
+        let found = crate::config_secrets::written_credentials(
+            ConfigRecord::SecretProvider,
+            &crate::rec(sent),
+            &[],
+        );
+        let places: Vec<String> = found.iter().map(|(steps, _)| steps.join(".")).collect();
+        assert_eq!(places, ["bind_password"]);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_or_removed_secret_provider_s_credential_is_retired_and_its_value_removed() {
+        let rig = signed_rig().await;
+        put_vault(&rig, &rig.served.operator, vault(PLANTED)).await;
+        let first = named_at(&rig, "/unlock");
+        let (status, answer) = put_vault(&rig, &rig.served.operator, vault(LATER)).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        let second = named_at(&rig, "/unlock");
+        assert!(retired(&secret(&rig, &first)) && !retired(&secret(&rig, &second)));
+        let gone = reqwest::Client::new()
+            .delete(format!(
+                "{}/v1/user/roster/secret_provider/v?force=true",
+                rig.served.base
+            ))
+            .bearer_auth(&rig.served.operator)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(gone.status(), StatusCode::OK, "{:?}", gone.text().await);
+        assert!(retired(&secret(&rig, &second)));
+        rig.serve();
+        rig.gateway.sweep_moved_credentials().await.unwrap();
+        rig.serve();
+        let report = rig.gateway.sweep_moved_credentials().await.unwrap();
+        assert_eq!(report.removed.len(), 2, "{report:?}");
+        assert!(secret_names(&rig).is_empty() && values(&rig).is_empty());
     }
 
     /// A second `[secret]` record that reads the same Registry value keeps it, whatever its name.

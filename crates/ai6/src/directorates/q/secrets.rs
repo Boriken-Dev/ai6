@@ -111,7 +111,7 @@ pub enum SecretError {
     Expired,
     /// The secret is not leased to the Operation the request is for.
     OutsideOperation,
-    /// The secret was moved out of an account pool, and nobody with the right to it named it here.
+    /// The secret was moved out of another record, and nobody with the right to it named it here.
     NotNamedHere,
 }
 
@@ -126,7 +126,7 @@ impl fmt::Display for SecretError {
             Self::Expired => "secret lease is revoked or expired",
             Self::OutsideOperation => "secret is not leased to this Operation",
             Self::NotNamedHere => {
-                "secret was moved out of an account pool and is given only to the account it came from and to \
+                "secret was moved out of another record and is given only to the place it came from and to \
                  the records a person with config.manage on config:secret names it in: one of them saves this record"
             }
         })
@@ -214,7 +214,7 @@ impl SecretBroker {
     }
 
     /// Acquires some of the loadout's named values; a name the loadout does not declare is
-    /// [`SecretError::AccessDenied`], one moved out of a pool that is not this loadout's
+    /// [`SecretError::AccessDenied`], one moved out of another record that is not this loadout's
     /// [`SecretError::NotNamedHere`], and nothing is acquired. A provider that leases is asked
     /// for a lease of the request's time, and any other is read; whatever was leased is revoked
     /// when one fails.

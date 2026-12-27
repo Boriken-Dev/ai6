@@ -24,7 +24,7 @@ pub struct RosterChange {
     /// raised, a capped or locking Operation removed); omitted when there is nothing.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub changes: Vec<String>,
-    /// The credentials the edit moved out of a pool record into Registry secrets, each with the request to read the
+    /// The credentials the edit moved out of the record into Registry secrets, each with the request to read the
     /// answer of; omitted when there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sealed: Vec<crate::SealedCredential>,

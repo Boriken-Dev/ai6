@@ -1,11 +1,14 @@
 //! The providers a host reports: what each serves and the schema and form of its configuration.
 
+use guatiao::library::Kind as _;
 use guatiao::schema::validate::validate_value;
 use guatiao::schema::{FieldRef, KindRef, SchemaDoc, SchemaRef};
-use guatiao::{Alloc, List, Map, TryAsMut, TryAsRef, Value};
+use guatiao::{Alloc, FromValue, List, Map, TryAsMut, TryAsRef, Value};
 use guatiao_serde::SerdeValue;
 use serde::{Deserialize, Serialize};
 
+use crate::directorates::m::provider_secrets::SecretBearing;
+use crate::directorates::q::SecretProvider;
 use crate::provider_settings::ChosenSettings;
 
 /// One loaded provider as a Station reports it: what it serves, and the schema and form of its
@@ -875,6 +878,11 @@ fn check_credential(
     }
 }
 
+/// Whether the setting is written as a reference to a secret.
+fn given_by_reference(value: Option<&Value>) -> bool {
+    value.is_some_and(|value| crate::bootstrap::SecretRef::from_value(value).is_ok())
+}
+
 fn check_settings(
     path: &str,
     kind: &str,
@@ -907,7 +915,19 @@ fn check_settings(
             })
         })
         .collect();
-    for (key, held) in settings.iter() {
+    // The Station reads the references of a secret provider's credentials before it builds the provider, and those of no
+    // other kind here.
+    let given = match TryAsRef::<Map>::try_as_ref(settings.value()) {
+        Some(written) if kind == <dyn SecretProvider>::NAME => SecretBearing {
+            schema: entry.schema.as_deref(),
+            listed: &[],
+        }
+        .as_given(written),
+        Some(written) => written.clone(),
+        None => Map::new(),
+    };
+    for entry in given.iter() {
+        let (key, held): (&str, &Value) = (entry.key(), entry.value());
         let Some(field) = allowed.iter().find(|field| field.key() == key) else {
             let names: Vec<&str> = allowed.iter().map(FieldRef::key).collect();
             let has = if names.is_empty() {
@@ -919,6 +939,13 @@ fn check_settings(
                 "{path}: provider {chosen:?} has no setting {key:?} ({has})"
             ));
         };
+        // Whether what a reference names is long enough, or of the right form, is seen when it is read.
+        if kind == <dyn SecretProvider>::NAME
+            && field.is_sensitive()
+            && given_by_reference(settings.get(key))
+        {
+            continue;
+        }
         validate_value(*field, held)
             .map_err(|error| format!("{path}: provider {chosen:?} setting {key:?}: {error}"))?;
     }
@@ -1040,6 +1067,46 @@ mod tests {
                 ),
             ],
         )]
+    }
+
+    #[test]
+    fn a_secret_providers_credential_may_be_a_reference_wherever_its_schema_marks_one() {
+        let schema = guatiao_value(json!({"type": "object", "properties": {
+            "provider": {"type": "string", "format": "provider:ai6_secret"},
+            "settings": {"type": "object", "format": "flat-settings-of:provider"},
+        }}));
+        let secret = json!({"type": "string", "x-sensitive": true, "minLength": 12});
+        let reports = vec![(
+            "worker".to_owned(),
+            vec![entry(
+                "vault",
+                "ai6_secret",
+                Some(json!({"type": "object", "properties": {
+                    "server": {"type": "string"},
+                    "unlock": secret,
+                    "login": {"type": "object", "properties": {
+                        "pin": {"type": "string", "x-sensitive": true}, "user": {"type": "string"}}},
+                }})),
+            )],
+        )];
+        let check =
+            |definition: serde_json::Value| check_provider_settings(&schema, &definition, &reports);
+        for reference in [
+            json!({"secret": "team"}),
+            json!({"provider": "file", "key": "k"}),
+        ] {
+            let written = json!({"provider": "vault", "server": "s", "unlock": reference.clone(),
+                "login": {"user": "u", "pin": reference}});
+            assert_eq!(check(written), Ok(()));
+        }
+        for wrong in [
+            json!({"provider": "vault", "server": {"secret": "team"}}),
+            json!({"provider": "vault", "login": {"user": {"secret": "team"}}}),
+            json!({"provider": "vault", "unlock": {"secret": 7}}),
+            json!({"provider": "vault", "unlock": "short"}),
+        ] {
+            assert!(check(wrong.clone()).is_err(), "{wrong}");
+        }
     }
 
     #[test]

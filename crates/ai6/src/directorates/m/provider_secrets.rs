@@ -235,6 +235,24 @@ impl<'a> SecretBearing<'a> {
         Ok(())
     }
 
+    /// `config` with a text in the place of each reference [`resolve`](Self::resolve) would read: what a check of the
+    /// settings judges, since the provider is given the text.
+    pub(crate) fn as_given(&self, config: &Map) -> Map {
+        let mut given = config.clone();
+        for mut path in self.marked(config) {
+            let mut found = Vec::new();
+            if let Some(value) = value_at(config, &path) {
+                references(value, &mut path, &mut found);
+            }
+            for (path, _) in found {
+                if let Some(value) = value_at_mut(&mut given, &path) {
+                    *value = Value::from("reference");
+                }
+            }
+        }
+        given
+    }
+
     /// Each text a secret-bearing field of `config` holds, at any depth, as the steps that lead to it (a key of a
     /// table, or the position in a list as digits) and the text: the places [`SecretBearing::redact`] hides, read-only
     /// so no copy of a value is made. [`set_at`] takes such a path.

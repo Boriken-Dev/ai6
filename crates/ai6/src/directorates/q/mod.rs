@@ -484,7 +484,7 @@ pub struct SecretDefinition {
     targets: Vec<String>,
     operations: Vec<String>,
     source: SecretSource,
-    /// Who may be given it, when it was moved out of an account pool.
+    /// Who may be given it, when it was moved out of another record.
     moved: Option<secret_use::MovedValue>,
 }
 
@@ -1457,7 +1457,7 @@ struct RawSecret {
     operations: Vec<String>,
     provider: Option<String>,
     key: Option<String>,
-    /// `pool:<pool>/<account>/<setting>` for a secret the gateway made from a credential written in a pool.
+    /// Where a secret the gateway made from a credential written in a record came from ([`secret_use::SecretPlace`]).
     moved_from: Option<String>,
     /// The other places a person with the right to a moved credential named it ([`secret_use::SecretPlace`]).
     #[serde(default)]
@@ -2090,7 +2090,7 @@ fn build_catalog_parts(
         )?;
         definition.operations = raw.operations;
         definition.moved = raw.moved_from.map(|mark| secret_use::MovedValue {
-            from: inline_seal::parse_mark(&mark),
+            from: secret_use::SecretPlace::parse(&mark),
             named_by: raw
                 .named_by
                 .iter()

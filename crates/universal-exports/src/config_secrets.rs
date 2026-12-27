@@ -8,7 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ai6::StoredRecord;
 use ai6::directorates::m::provider_secrets::{
-    REDACTED, SecretBearing, changed_beside_credentials, held_paths, keep_redacted_beside,
+    REDACTED, SecretBearing, Zeroizing, changed_beside_credentials, held_paths,
+    keep_redacted_beside,
 };
 use ai6::directorates::q::inline_seal::moved_secrets;
 use ai6::guatiao::schema::read::{FieldRef, Kind, SchemaRef};
@@ -401,6 +402,66 @@ pub(crate) fn redact_settings(
             bearing.redact(held.settings);
         }
     });
+}
+
+/// The credentials written as a text in the settings of the providers `definition` holds, each by the keys and list
+/// positions that lead to it in the settings, for a family that holds them at its top (`secret_provider`). Of a provider
+/// no host reports they are the texts whose setting's name says so.
+pub(crate) fn written_credentials(
+    record: ai6::ConfigRecord,
+    definition: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) -> Vec<(Vec<String>, Zeroizing<String>)> {
+    let mut found: BTreeMap<Vec<String>, Zeroizing<String>> = BTreeMap::new();
+    each_bearing(
+        record,
+        &mut definition.clone(),
+        reports,
+        &mut |held, bearings| {
+            for bearing in bearings {
+                let listed = by_name(bearing.listed.to_vec()).0;
+                let bearing = SecretBearing {
+                    schema: bearing.schema,
+                    listed: &listed,
+                };
+                found.extend(
+                    bearing
+                        .literal_paths(held.settings)
+                        .into_iter()
+                        .filter(|(_, value)| value.as_str() != REDACTED),
+                );
+            }
+        },
+    );
+    found.into_iter().collect()
+}
+
+/// `definition`, a version the history kept, without the texts that stand where `live`, the record now, names a secret:
+/// what was moved into one, or typed there before a person named one, is a credential whatever its setting is called.
+pub(crate) fn redact_since_named(definition: &mut StoredRecord, live: &StoredRecord) {
+    fn walk(value: &mut Value, live: &Value) {
+        if TryAsRef::<str>::try_as_ref(value).is_some() {
+            if ai6::bootstrap::SecretRef::from_value(live).is_ok() {
+                *value = Value::from(REDACTED);
+            }
+        } else if let Some(fields) = TryAsMut::<Map>::try_as_mut(value) {
+            let Some(live) = TryAsRef::<Map>::try_as_ref(live) else {
+                return;
+            };
+            for (name, inner) in fields.iter_mut() {
+                if let Some(live) = live.get(name) {
+                    walk(inner, live);
+                }
+            }
+        } else if let Some(items) = TryAsMut::<List>::try_as_mut(value)
+            && let Some(live) = TryAsRef::<List>::try_as_ref(live)
+        {
+            for (item, live) in items.iter_mut().zip(live.iter()) {
+                walk(item, live);
+            }
+        }
+    }
+    walk(definition.value_mut(), live.value());
 }
 
 /// `definition`, a version the history kept, as it is shown: what a host's schema of a provider marks as a

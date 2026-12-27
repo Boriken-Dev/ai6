@@ -37,7 +37,7 @@ pub(crate) async fn audit_actor(
 }
 
 /// A record as the history keeps it: as a read of it shows it, a credential as `<redacted>`, so no kept
-/// definition holds a secret the live record has since lost. A pool's kinds are not asked of the hosts here, so
+/// definition holds a secret the live record has since lost or moved into a stored one. A pool's kinds are not asked of the hosts here, so
 /// every text of an account's settings is taken for a credential.
 pub(crate) fn shown_in_history(
     record: ConfigRecord,
@@ -47,7 +47,12 @@ pub(crate) fn shown_in_history(
     match record {
         ConfigRecord::Unex => crate::config_secrets::redact_unex_as(definition, live),
         ConfigRecord::Pool => crate::config_secrets::redact_pool(definition, &[]),
-        other => crate::config_secrets::redact_family(other, definition),
+        other => {
+            if let Some(live) = live {
+                crate::config_secrets::redact_since_named(definition, live);
+            }
+            crate::config_secrets::redact_family(other, definition);
+        }
     }
 }
 

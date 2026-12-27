@@ -1,10 +1,10 @@
-//! The credentials a pool record holds written in its accounts' settings, and the rewrite that
-//! names a Registry secret in their place.
+//! The credentials a pool record holds written in its accounts' settings, and the rewrite of a record that
+//! names a Registry secret in a credential's place.
 //!
 //! The gateway moves each such value into a `registry` secret when it takes the write
-//! (`universal-exports`' `inline_seal`); these are its plain pieces: which settings are credentials,
-//! the name the moved value is given, the `{ secret = ... }` rewrite, and the `[secret.<name>]`
-//! record that reads the value back and marks where it came from.
+//! (`universal-exports`' `inline_seal`); these are its plain pieces: which settings are credentials, the
+//! `{ secret = ... }` rewrite, and the `[secret.<name>]` record that reads the value back and marks where it
+//! came from ([`SecretPlace`], which gives the moved value's name too).
 
 use std::fmt;
 
@@ -13,13 +13,8 @@ use zeroize::Zeroizing;
 
 use crate::directorates::m::config::StoredRecord;
 use crate::directorates::m::provider_secrets::{REDACTED, SecretBearing, set_at};
+use crate::directorates::q::secret_use::SecretPlace;
 use crate::providers::Reports;
-
-/// The length a secret's name may have.
-const NAME_BYTES: usize = 64;
-
-/// The hex digits that end a moved value's name.
-const SUFFIX_DIGITS: usize = 8;
 
 /// A credential written in an account's settings.
 pub struct InlineCredential {
@@ -27,7 +22,7 @@ pub struct InlineCredential {
     pub account: String,
     /// The setting that holds the credential, as the keys that lead to it joined with `.`.
     pub key: String,
-    /// The keys that lead to the setting in the account's `settings`.
+    /// The keys and list positions that lead to the setting in the record.
     pub path: Vec<String>,
     /// The value. Wiped when dropped; never printed.
     pub value: Zeroizing<String>,
@@ -145,7 +140,11 @@ pub fn inline_credentials(
             found.push(InlineCredential {
                 account: name.to_owned(),
                 key,
-                path,
+                path: ["account", name, "settings"]
+                    .map(str::to_owned)
+                    .into_iter()
+                    .chain(path)
+                    .collect(),
                 value,
             });
         }
@@ -171,104 +170,17 @@ fn unjudged(value: &Value) -> bool {
     bool::try_from(value).is_err()
 }
 
-/// `pool.<pool>.<account>.<key>`, each part with a character a secret's name does not take as `_`, cut to leave room
-/// for the dot and the hex of [`sealed_name`].
-pub fn sealed_stem(pool: &str, account: &str, key: &str) -> String {
-    let mut stem: String = format!("pool.{pool}.{account}.{key}")
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    stem.truncate(NAME_BYTES - SUFFIX_DIGITS - 1);
-    stem
-}
-
-/// A fresh name for the Registry secret that holds the value of `key` of `account` of `pool`: the
-/// [`sealed_stem`], then `.` and 8 lowercase hex from a new UUID. Two writes of one account never share a name, so
-/// neither overwrites the other's value.
-pub fn sealed_name(pool: &str, account: &str, key: &str) -> String {
-    let hex = uuid::Uuid::new_v4().simple().to_string();
-    format!(
-        "{}.{}",
-        sealed_stem(pool, account, key),
-        &hex[..SUFFIX_DIGITS]
-    )
-}
-
-/// What a `moved_from` mark says: the configuration scope (`global` or `station:<id>`), the pool, the account and the
-/// setting a secret was made from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Mark {
-    /// `global` or `station:<id>`.
-    pub scope: String,
-    /// The pool.
-    pub pool: String,
-    /// The account.
-    pub account: String,
-    /// The setting, the keys that lead to it joined with `.`.
-    pub key: String,
-}
-
-pub(super) fn escaped(part: &str) -> String {
-    part.replace('%', "%25").replace('/', "%2F")
-}
-
-pub(super) fn unescaped(part: &str) -> String {
-    part.replace("%2F", "/").replace("%25", "%")
-}
-
-/// What marks a secret as the one made in configuration scope `scope` (`global` or `station:<id>`) from `key` of
-/// `account` of `pool`: `pool:<scope>/<pool>/<account>/<key>`, each part with `%` and `/` written `%25` and `%2F`, so a
-/// mark reads one way whatever the names hold.
-pub fn moved_from(scope: &str, pool: &str, account: &str, key: &str) -> String {
-    format!(
-        "pool:{}/{}/{}/{}",
-        escaped(scope),
-        escaped(pool),
-        escaped(account),
-        escaped(key)
-    )
-}
-
-/// The parts of a mark made by [`moved_from`]; `None` for anything else.
-pub fn parse_mark(mark: &str) -> Option<Mark> {
-    let parts: Vec<&str> = mark.strip_prefix("pool:")?.split('/').collect();
-    let [scope, pool, account, key] = parts[..] else {
-        return None;
-    };
-    Some(Mark {
-        scope: unescaped(scope),
-        pool: unescaped(pool),
-        account: unescaped(account),
-        key: unescaped(key),
-    })
-}
-
-/// `definition` with the setting at `path` of `account`'s `settings` set to `{ secret = "<secret>" }`. Nothing when
-/// the account has no `settings` table or the path leads nowhere.
-pub fn rewrite(definition: &mut StoredRecord, account: &str, path: &[String], secret: &str) {
-    let Some(settings) = TryAsMut::<Map>::try_as_mut(definition.value_mut())
-        .and_then(|record| record.get_mut("account"))
-        .and_then(TryAsMut::<Map>::try_as_mut)
-        .and_then(|accounts| accounts.get_mut(account))
-        .and_then(TryAsMut::<Map>::try_as_mut)
-        .and_then(|account| account.get_mut("settings"))
-        .and_then(TryAsMut::<Map>::try_as_mut)
-    else {
-        return;
-    };
+/// `definition` with `{ secret = "<secret>" }` at `path`. Nothing when the path leads nowhere.
+pub fn rewrite(definition: &mut StoredRecord, path: &[String], secret: &str) {
     let mut reference = Map::new();
     reference.set("secret", secret);
-    set_at(settings, path, Value::from(reference));
+    if let Some(record) = TryAsMut::<Map>::try_as_mut(definition.value_mut()) {
+        set_at(record, path, Value::from(reference));
+    }
 }
 
 /// The `[secret.<name>]` record that reads the value the Registry holds as `name`, sealed under the key of `scope`,
-/// made from the setting `moved_from` names ([`moved_from`]) by the request `put_request`; `operations` are the
+/// moved out of the place `moved_from` writes ([`SecretPlace`]) by the request `put_request`; `operations` are the
 /// Operations whose Runs may be leased it (omitted when there are none).
 pub fn secret_record(
     name: &str,
@@ -307,17 +219,6 @@ pub struct MovedRef {
     pub secret: String,
 }
 
-/// Whether `name` is the exact shape [`sealed_name`] gives for the setting `key` of `account` of `pool`: its
-/// [`sealed_stem`], `.`, and 8 lowercase hex.
-pub fn is_sealed_name(name: &str, pool: &str, account: &str, key: &str) -> bool {
-    name.strip_prefix(&sealed_stem(pool, account, key))
-        .and_then(|rest| rest.strip_prefix('.'))
-        .is_some_and(|hex| {
-            hex.len() == SUFFIX_DIGITS
-                && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        })
-}
-
 fn references(
     map: &Map,
     path: &mut Vec<String>,
@@ -345,7 +246,7 @@ fn reference_in(
             && let Some(secret) = text_of(inner, "secret")
         {
             let key = path.join(".");
-            if is_sealed_name(secret, pool, account, &key) {
+            if SecretPlace::of_account("", pool, account, &key).is_sealed_name(secret) {
                 out.push(MovedRef {
                     account: account.to_owned(),
                     key,
@@ -364,8 +265,8 @@ fn reference_in(
     }
 }
 
-/// The secrets the pool record `definition` of `pool` names, each in the setting whose [`sealed_name`] shape it has:
-/// the moved values a later write replaces. A secret a person named, or one made for another setting or pool, is
+/// The secrets the pool record `definition` of `pool` names, each in the setting whose [`SecretPlace::sealed_name`] shape
+/// it has: the moved values a later write replaces. A secret a person named, or one made for another setting or pool, is
 /// not one of them. Whether it was made by the gateway is the record's `moved_from`, which the caller checks.
 pub fn moved_secrets(definition: &StoredRecord, pool: &str) -> Vec<MovedRef> {
     let mut found = Vec::new();
@@ -377,7 +278,7 @@ pub fn moved_secrets(definition: &StoredRecord, pool: &str) -> Vec<MovedRef> {
     found
 }
 
-/// Whether the pool record `definition` names the secret `name` anywhere, as `{ secret = "<name>" }`.
+/// Whether the record `definition` names the secret `name` anywhere, as `{ secret = "<name>" }`.
 pub fn references_secret(definition: &StoredRecord, name: &str) -> bool {
     fn within(value: &Value, name: &str) -> bool {
         if let Some(list) = TryAsRef::<List>::try_as_ref(value) {
@@ -471,6 +372,16 @@ mod tests {
         }))
     }
 
+    fn sealed_name(pool: &str, account: &str, key: &str) -> String {
+        SecretPlace::of_account("global", pool, account, key).sealed_name()
+    }
+
+    fn at_key(account: &str) -> Vec<String> {
+        ["account", account, "settings", "api_key"]
+            .map(str::to_owned)
+            .to_vec()
+    }
+
     fn as_json(record: &StoredRecord) -> serde_json::Value {
         serde_json::to_value(record).unwrap()
     }
@@ -551,21 +462,11 @@ mod tests {
         let keys: Vec<&str> = found.iter().map(|found| found.key.as_str()).collect();
         assert_eq!(keys, ["api_key", "extra.token"], "{found:?}");
         // Rewriting only the top-level one leaves the nested literal, which a second look finds.
-        rewrite(
-            &mut record,
-            "d",
-            &found[0].path,
-            "pool.p.d.api_key.0badc0de",
-        );
+        rewrite(&mut record, &found[0].path, "pool.p.d.api_key.0badc0de");
         let left = inline_credentials(&record, &reports).unwrap();
         assert_eq!(left.len(), 1);
-        assert_eq!(left[0].path, ["extra".to_owned(), "token".to_owned()]);
-        rewrite(
-            &mut record,
-            "d",
-            &left[0].path,
-            "pool.p.d.extra.token.0badc0df",
-        );
+        assert_eq!(left[0].path, ["account", "d", "settings", "extra", "token"]);
+        rewrite(&mut record, &left[0].path, "pool.p.d.extra.token.0badc0df");
         assert!(inline_credentials(&record, &reports).unwrap().is_empty());
         let shown = as_json(&record);
         assert_eq!(
@@ -604,7 +505,7 @@ mod tests {
         let mut names = Vec::new();
         for credential in &found {
             let name = sealed_name("p", "m", &credential.key);
-            rewrite(&mut record, "m", &credential.path, &name);
+            rewrite(&mut record, &credential.path, &name);
             names.push(name);
         }
         assert!(inline_credentials(&record, &reports).unwrap().is_empty());
@@ -687,7 +588,7 @@ mod tests {
     fn a_rewritten_setting_is_a_reference_and_no_credential_is_left() {
         let mut record = pool(json!({"base_url": "http://gateway.example", "api_key": PLANTED}));
         let name = sealed_name("p", "gw", "api_key");
-        rewrite(&mut record, "gw", &["api_key".to_owned()], &name);
+        rewrite(&mut record, &at_key("gw"), &name);
         assert!(inline_credentials(&record, &reports()).unwrap().is_empty());
         let shown = as_json(&record);
         assert!(!shown.to_string().contains(PLANTED), "{shown}");
@@ -702,22 +603,10 @@ mod tests {
     }
 
     #[test]
-    fn a_moved_name_is_fresh_valid_and_found_again_only_under_its_own_setting() {
-        let (one, two) = (
-            sealed_name("p", "gw", "api_key"),
-            sealed_name("p", "gw", "api_key"),
-        );
-        assert_ne!(one, two, "two writes never share a name");
-        assert!(one.starts_with("pool.p.gw.api_key."), "{one}");
-        let long = sealed_name(&"p".repeat(40), "an account with spaces", "api_key");
-        assert!(long.len() <= 64, "{long}");
-        assert!(
-            long.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-')),
-            "{long}"
-        );
+    fn a_moved_name_is_found_again_only_under_its_own_setting() {
+        let one = sealed_name("p", "gw", "api_key");
         let mut record = pool(json!({"api_key": PLANTED, "base_url": {"secret": "named-by-hand"}}));
-        rewrite(&mut record, "gw", &["api_key".to_owned()], &one);
+        rewrite(&mut record, &at_key("gw"), &one);
         assert_eq!(
             moved_secrets(&record, "p"),
             vec![MovedRef {
@@ -728,60 +617,29 @@ mod tests {
             "a secret a person named is not a moved one"
         );
         assert!(moved_secrets(&record, "other").is_empty());
-        assert_eq!(
-            moved_from("global", "p", "gw", "api_key"),
-            "pool:global/p/gw/api_key"
-        );
-        // A name that holds `/` or `%` reads back as it was written, and no other way.
-        let odd = moved_from("station:s1", "p/q", "a%2Fb", "x/y");
-        assert_eq!(odd, "pool:station:s1/p%2Fq/a%252Fb/x%2Fy");
-        assert_eq!(
-            parse_mark(&odd),
-            Some(Mark {
-                scope: "station:s1".to_owned(),
-                pool: "p/q".to_owned(),
-                account: "a%2Fb".to_owned(),
-                key: "x/y".to_owned()
-            })
-        );
-        assert_eq!(parse_mark("pool:global/p/a"), None);
-        assert_eq!(parse_mark("elsewhere:global/p/a/k"), None);
     }
 
     #[test]
     fn a_name_matches_only_the_exact_pool_account_and_key_it_was_made_for() {
         // Pool `a.b` account `c` and pool `a` account `b.c` make names with one prefix: neither claims the other's.
         let of_dotted_pool = sealed_name("a.b", "c", "api_key");
-        assert!(is_sealed_name(&of_dotted_pool, "a.b", "c", "api_key"));
+        let place = |pool, account, key| SecretPlace::of_account("global", pool, account, key);
+        assert!(place("a.b", "c", "api_key").is_sealed_name(&of_dotted_pool));
         // The stems are one string, so the name alone cannot tell them apart: the record's `moved_from`, which keeps the
         // parts apart, does.
-        assert!(is_sealed_name(&of_dotted_pool, "a", "b.c", "api_key"));
+        assert!(place("a", "b.c", "api_key").is_sealed_name(&of_dotted_pool));
         assert_ne!(
-            moved_from("global", "a.b", "c", "api_key"),
-            moved_from("global", "a", "b.c", "api_key")
+            place("a.b", "c", "api_key").to_string(),
+            place("a", "b.c", "api_key").to_string()
         );
-        assert!(!is_sealed_name(&of_dotted_pool, "a", "b.c", "other"));
+        assert!(!place("a", "b.c", "other").is_sealed_name(&of_dotted_pool));
         let mut record = pool(json!({"api_key": PLANTED}));
-        rewrite(&mut record, "gw", &["api_key".to_owned()], &of_dotted_pool);
+        rewrite(&mut record, &at_key("gw"), &of_dotted_pool);
         assert!(moved_secrets(&record, "a").is_empty());
         // A name made for another account is not this account's, though the pool is the same.
         let other_account = sealed_name("p", "other", "api_key");
-        rewrite(&mut record, "gw", &["api_key".to_owned()], &other_account);
+        rewrite(&mut record, &at_key("gw"), &other_account);
         assert!(moved_secrets(&record, "p").is_empty());
-        // A name of 48 or more bytes in its stem is cut, and still matches exactly itself.
-        let (pool_id, account) = ("p".repeat(30), "a".repeat(30));
-        let long = sealed_name(&pool_id, &account, "api_key");
-        assert!(long.len() <= 64, "{long}");
-        assert!(is_sealed_name(&long, &pool_id, &account, "api_key"));
-        assert!(
-            is_sealed_name(&long, &pool_id, &account, "other"),
-            "a cut stem cannot tell two settings apart: the record's `moved_from`, which is never cut, does"
-        );
-        // Anything but 8 lowercase hex after the stem is no moved name.
-        for bad in ["", ".", ".0BADC0DE", ".0badc0d", ".0badc0de0", ".0badc0dg"] {
-            let name = format!("{}{bad}", sealed_stem("p", "gw", "api_key"));
-            assert!(!is_sealed_name(&name, "p", "gw", "api_key"), "{name}");
-        }
     }
 
     #[test]

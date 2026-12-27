@@ -116,11 +116,31 @@ Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposal
   whether or not there is such a secret, and is audited (`roster.refused`). Taking a name away needs no right.
 - Outer Office offers the names of the stored secrets only to a person who may write them there.
 
-A credential the gateway moved out of an account pool ([Account pools](agents.md#account-pools)) belongs to the pool,
-account and setting it came from, and a Station gives it to nothing else on the name alone. When a person with the right
+A credential the gateway moved out of an account pool ([Account pools](agents.md#account-pools)) or a secret provider
+([below](#a-credential-typed-into-a-secret-provider)) belongs to the record and setting it came from, and a Station gives it to nothing else on the name alone. When a person with the right
 names it somewhere else, the gateway adds that place to `named_by` in the secret's record, and the Station gives it there
 too. A record that already named one elsewhere gets no value until a person with the right saves that record once; until
-then its Runs say that the secret was moved out of an account pool.
+then its Runs say that the secret was moved out of another record.
+
+### A credential typed into a secret provider
+
+A credential typed into the settings of a `[secret_provider.<name>]` is never stored in the record, as one typed into an
+account of a pool is not. The gateway asks a Station that holds the `global` scope's key to put the value in the sealed
+Registry, stores `{ secret = "secret_provider.<name>.<setting>.<8 hex>" }` in its place, and makes the `[secret.<name>]`
+record that says where it came from. The answer lists what moved under `sealed`, and `dry_run` says what would.
+
+- The write needs `config.manage` on `config:secrets` and on `config:secret`, besides the right to the record: `403` names
+  the one missing. With no Station to ask it is `422`. Nothing is stored either way; a reference typed in the credential's
+  place needs no Station.
+- What the provider's schema marks a secret is one. Of a provider no host reports, only a setting whose name says so is
+  (`password`, `token`, `api_key`), and the rest is stored as typed: name a stored secret for any other.
+- A credential stored in the record by an earlier build moves with the next write of the record. The versions the
+  history keeps then show `<redacted>` in its place too, and the store holds no copy of it.
+- When a write replaces the credential or the record is removed, the secret is retired, and its value is removed once no
+  record names it.
+
+A Station gives such a secret to the provider it came from, and to another place as
+[Naming a stored secret](#naming-a-stored-secret) says.
 
 ## Several sign-in providers
 
