@@ -59,11 +59,11 @@ them in `[providers.git]`.
   made `0700` and Git keeps what it writes there `0600`; on Windows it inherits its parent's
   access). Then `git clone -- <source> <path>` (the directory must not
   exist; its parents are made; with `git_dir`, `--separate-git-dir=<git_dir>`, which must not
-  exist either, and the `.git` pointer file is removed, so the working tree holds no `.git`)
-  and `git checkout -B <base> --track origin/<base>`. Every command of a clone, the clone
-  itself included, names `--git-dir` and `--work-tree` outright and runs with
-  `core.hooksPath` set to a file (`HEAD`, beneath which no hook can be found or made), `core.fsmonitor=false`,
-  `commit.gpgsign=false`, `core.symlinks=false` (a committed link is checked out as a
+  exist either, and the working tree then holds no `.git`), without hard links to a local source,
+  and `<base>` checked out, following `origin/<base>`. Git does both in a git directory of the
+  Station's own ("Every command" below) and the clone gets the result; a trial's `source`, a
+  checkout, is read through one too. A clone's commands run with
+  `core.symlinks=false` (a committed link is checked out as a
   plain file holding its target), `core.autocrlf=false`, every filter driver blanked (`filter.<d>.clean`, `smudge`
   and `process` empty, `required=false`, for `lfs` and each driver the global or system
   configuration names, read once per process) and `GIT_LFS_SKIP_SMUDGE=1`, so no
@@ -73,7 +73,7 @@ them in `[providers.git]`.
   refused), not by a Git command. A repository with no branch at all leaves `<base>` unborn (the base is empty); one with
   branches but not `<base>` is refused and the clone removed. Remote repositories are reached
   with the Station user's Git credentials. With `depth`, the clone is shallow (`--depth=N
-  --no-single-branch`, and `--no-local` for a local repository so the depth holds). The clone
+  --no-single-branch`). The clone
   and its `checkout` run within `timeout_secs` (else `git_timeout_ms`) and, with
   `max_bytes`, are killed once the working tree and git directory hold more (measured every
   `measure_every_ms` and when the command ends); either way what the clone made is removed.
@@ -81,8 +81,7 @@ them in `[providers.git]`.
 A new worktree's base is compared with the target branch at `spec.repository`, the address the Station
 keeps, fetched in a clean bare repository of the provider's own; with none, nothing is asked. No remote
 `source` names is ever asked, since a Run can write its configuration. Git commands that ask no remote
-(`worktree add`, `add`, `status`, `log`) run, for a copy, in `source` and in the copy with their configuration and
-filters, but with no hook (`core.hooksPath` names a file of the system: `/dev/null`, on Windows `kernel32.dll`) and no filesystem monitor.
+run for a copy as "Every command" below says.
 
 ## Run behaviour
 
@@ -130,17 +129,40 @@ filters, but with no hook (`core.hooksPath` names a file of the system: `/dev/nu
   (or it exists and `base` is empty) the save is refused and nothing committed; a path that is not a `repository_path` is refused. Only before a replay does Git
   write those files into the working tree (`checkout HEAD --`, `clean -f -x --`, each path
   `:(literal)`), since a rebase needs it to match `HEAD`.
-- **Every command on a worktree copy** (`finish`, `diff`, `changes`, `exports`, `checkpoint`'s
-  commit, a re-attach) names the git directory the Station's own `git worktree add` made for it
-  (found from the Operation's checkout by the `gitdir` file there that names the copy, never from
-  the copy's `.git`) and the copy as the working tree, as a clone's do, with no hook, no
-  filesystem monitor, no signing and `safe.directory=*`; `core.autocrlf`, `eol` attributes and
-  links follow the Station user's configuration as the copy was made. A copy whose `.git` is not
-  a file holding `gitdir: <that directory>` is still read the same way, and is never removed by
-  `finish`, refuses a checkpoint, and is named in `finish`'s changes and `exports`' unexported
-  lines with what a person does (put the one `gitdir:` line back, or move the files to a new
-  Mission). The Station's own `GIT_DIR`, `GIT_WORK_TREE`,
-  `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and the like are dropped from every command.
+- **Every command** on a copy, on the checkout copies are made from and on a clone runs in a git
+  directory of the provider's own, made for that command as "In place" below says and removed after it.
+  Nothing the configuration, hooks, attributes or submodules there name is started, whenever it was
+  written. Beside the settings listed there, `core.` `hideDotFiles`, `logAllRefUpdates`, `protectHFS`,
+  `protectNTFS` and `sharedRepository`, `lfs.storage` and `worktree.useRelativePaths` are taken. Hooks and
+  automatic `gc` are off, and so is signing.
+  - What a command makes is carried back as data: objects are written to the repository's object
+    directory, and a ref, its log, the index, the configuration (a copy's branch section) or the list
+    of reftables is replaced under the `.lock` file Git itself takes. A lock another command holds is
+    waited for one second and then named in the error; a branch that moved meanwhile is left where it
+    is, with an error; a command that is stopped leaves no lock. Of these only the object directory,
+    which Git itself writes, may be or hold a link. The others are written through none: a directory
+    there that is a link, or a lock another put in place of the provider's, is an error that names it,
+    and a `config` that is a link is left as it is.
+  - A copy's git directory is found from the Operation's checkout by the `gitdir` file there that
+    names the copy, never from the copy's `.git`. A copy whose `.git` is not
+    a file holding `gitdir: <that directory>` is still read the same way, and is never removed by
+    `finish`, refuses a checkpoint, and is named in `finish`'s changes and `exports`' unexported
+    lines with what a person does (put the one `gitdir:` line back, or move the files to a new
+    Mission).
+  - A new copy is a linked worktree as `git worktree add` leaves it, and the Run's own Git in it goes
+    by the checkout's configuration.
+  - An object a partial clone lacks, and a Git LFS file a new copy needs that the checkout does not
+    have, is fetched from `SafeHouseSpec::repository` with the Station user's credentials, never from a
+    remote or by a transfer program the checkout's configuration names; without that address it is an
+    error that names what is missing. Nor is a server asked that the project's `.lfsconfig` names, which
+    a Run can write: a project whose Git LFS server is elsewhere gets that error, naming the file, until
+    the checkout has it (`git lfs fetch` there) or the Station user's own `lfs.url` names the server. A
+    checkpoint asks no Git LFS server.
+  - A clone's `origin` is asked at the address it was cloned from, or the one of its `spec.source`.
+  - The identity of a commit without `spec.author_*` is what `git config` answers there, conditional
+    includes too.
+  - The Station's own `GIT_DIR`, `GIT_WORK_TREE`,
+    `GIT_INDEX_FILE`, `GIT_OBJECT_DIRECTORY` and the like are dropped from every command.
 - **In place** (`isolate = false`): no Git command opens the checkout's `.git`. For each command the
   provider makes a git directory of its own in the system's temporary directory, private and removed
   after it, and names it, the checkout's object directory (`GIT_OBJECT_DIRECTORY`) and the working
@@ -173,11 +195,10 @@ filters, but with no hook (`core.hooksPath` names a file of the system: `/dev/nu
   `git-crypt` file stays encrypted); in place, a file it decoded stays as it is in the checkout, and
   once it is changed the diff shows what the file holds, not what its driver would store. A Git LFS
   file's change shows as its pointer in both. A driver the Station user's global or system configuration
-  defines runs, and so does Git LFS as `git lfs install --local` writes it. A driver name holding
-  `=` in the checkout's configuration, which `-c` cannot spell, is refused by name when a copy is
-  made or read.
+  defines runs, and so does Git LFS as `git lfs install --local` writes it, keeping its files where the
+  checkout does.
 - `diff(bytes)`: `git diff <base>` with what is uncommitted, then the new files nothing tracks by
-  name, then, in place, the submodules whose own tracked files changed; cut to `bytes`.
+  name, then the submodules whose own files changed; cut to `bytes`.
 - `exports()`: for a clone, `git fetch --prune --no-tags <remote>` for every configured remote (a
   remote that cannot be reached fails the call). For a worktree it fetches the Station's address
   (`SafeHouseSpec::repository`) into a clean bare repository that borrows the copy's objects,
@@ -189,13 +210,14 @@ filters, but with no hook (`core.hooksPath` names a file of the system: `/dev/nu
   `.gitmodules` adds a line saying submodules are not checked, and `filter=lfs` in
   `.gitattributes` a line saying LFS objects are not checked: either makes the work read as
   unexported. `dirty` is a non-empty `git status --porcelain --untracked-files=all
-  --ignore-submodules=none`, whatever `status.showUntrackedFiles` says (in place, or a submodule with
-  changed or new files). `ignored` lists the
+  --ignore-submodules=dirty`, whatever `status.showUntrackedFiles` says, or a submodule with
+  changed or new files. `ignored` lists the
   paths `git status --ignored` reports, a directory ignored whole as one entry (`target`), for
   the caller to judge. Each call reaches the network once (a clone: once per remote). A path that has
   disappeared exports nothing.
-- `discard()`: `git worktree remove --force --force` and `git branch -D` of the Mission's
-  branch, whatever they hold; what is already gone is skipped. A clone's directory is
+- `discard()`: removes the copy, its git directory and the Mission's
+  branch, whatever they hold, locked or not; what is already gone is skipped, and a branch another
+  worktree is on is refused. A clone's directory is
   removed, read-only object files included, and so is its separate git directory. An in-place
   run is refused.
 - `finish()` on a clone: removed when clean and every commit is on an `origin` branch, else

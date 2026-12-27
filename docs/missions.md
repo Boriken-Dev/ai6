@@ -1341,9 +1341,9 @@ Station keeps (never one the copy names), force-pushing only the Mission's own b
 hooks change nothing it does. Git LFS objects and submodule commits are not pushed by it. A Run can
 still write the checkpoint's contents (its own work); it cannot change where the commit goes, and
 nothing in its copy runs while the commit is made or later when the Station reads the copy: every
-command on a copy names the git directory the Station made for it and the copy as the working
-tree (the copy's own `.git`, `config`, hooks, `core.fsmonitor`, filters and attributes programs
-are not looked for), and a copy whose `.git` is not the one the Station made is kept and reported,
+command on a copy runs in a private git directory made for that command, with a configuration of
+its own (the copy's own `.git`, and the `config`, hooks, `core.fsmonitor`, filters and attributes
+programs of its repository are not used), and a copy whose `.git` is not the one the Station made is kept and reported,
 with the one line a person puts back. With no address to save to, the Mission's
 timeline says so once a Run (`safe-house.not-checkpointed`) and the work goes on unsaved. A
 checkpoint an older build recorded under a remote name is read at the address of the Operation's
