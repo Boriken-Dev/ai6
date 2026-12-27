@@ -28,8 +28,9 @@ RunSummary _run(
   Attention? attention,
   double at = 100,
   String mission = 'mission-007',
+  String operation = 'G',
 }) => RunSummary(
-  operationId: 'G',
+  operationId: operation,
   missionId: mission,
   runId: id,
   state: state,
@@ -451,6 +452,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Recorded'), findsNothing);
   });
+
+  for (final (what, filter) in [
+    ('shows every Operation', null),
+    ('is filtered to the signed Run\'s', 'G'),
+  ]) {
+    testWidgets('Open it opens the next Run of another Operation and narrows '
+        'nothing, in a list that $what', (tester) async {
+      final board = await _board(FakeGreenInk(), [
+        _run(
+          'provider-id-007',
+          state: 'blocked',
+          reason: 'green-ink',
+          attention: Attention.needsPerson,
+          at: 10,
+        ),
+        _run(
+          'nextwait-run-2',
+          state: 'blocked',
+          reason: 'green-ink',
+          attention: Attention.needsPerson,
+          at: 50,
+          operation: 'L',
+        ),
+      ]);
+      addTearDown(board.dispose);
+      await _show(
+        tester,
+        board,
+        1200,
+        route: filter == null
+            ? null
+            : const OoRoute(OoPage.runs).withField('operation_id', filter),
+      );
+      final both = board.runs;
+      await tester.tap(_row('provider-id-007'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Review and sign…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      board.runs = both;
+      await tester.tap(find.text('Open it'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Recorded'), findsNothing);
+      final open = tester.widget<RunDetail>(find.byType(RunDetail));
+      expect(open.run.runId, 'nextwait-run-2');
+      final route = tester.state<_HostState>(find.byType(_Host)).route;
+      if (filter == null) {
+        expect(route['operation_id'], isNull);
+        expect(_row('provider-id-007'), findsOneWidget);
+        expect(_row('nextwait-run-2'), findsOneWidget);
+      } else {
+        // The filter would not hold the Run that opens: it gives way to that Run's.
+        expect(route['operation_id'], 'L');
+      }
+    });
+  }
 
   testWidgets('a Run that needs a person with no request to read says so and '
       'offers a retry and Green Ink', (tester) async {

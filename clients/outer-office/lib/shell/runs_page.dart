@@ -185,9 +185,16 @@ class _RunsPageState extends State<RunsPage> {
     if (route['run_id'] == null) _full = false;
   }
 
-  /// The route with the open Run chosen, or none.
-  void _choose(RunSummary? run) =>
-      widget.onRoute(route.withField('run_id', run?.runId));
+  /// The route with the open Run chosen, or none. The list stays as it was, but an Operation
+  /// filter that does not hold the Run gives way to the Run's.
+  void _choose(RunSummary? run) {
+    var next = route.withField('run_id', run?.runId);
+    final filtered = route['operation_id'];
+    if (run != null && filtered != null && filtered != run.operationId) {
+      next = next.withField('operation_id', run.operationId);
+    }
+    widget.onRoute(next);
+  }
 
   void _close() {
     setState(() => _full = false);
@@ -255,6 +262,7 @@ class _RunsPageState extends State<RunsPage> {
       run: run,
       board: board,
       onRoute: widget.onRoute,
+      onOpenRun: _choose,
       onClose: _close,
       full: _full,
       onToggleFull: () => setState(() => _full = !_full),

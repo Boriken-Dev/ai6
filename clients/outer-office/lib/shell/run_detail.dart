@@ -100,6 +100,7 @@ class RunDetail extends StatefulWidget {
     required this.run,
     required this.board,
     required this.onRoute,
+    required this.onOpenRun,
     required this.onClose,
     this.full = false,
     this.onToggleFull,
@@ -112,6 +113,9 @@ class RunDetail extends StatefulWidget {
   final RunSummary run;
   final MissionBoard board;
   final ValueChanged<OoRoute> onRoute;
+
+  /// Opens another Run in this one's place.
+  final ValueChanged<RunSummary> onOpenRun;
 
   /// Back to the list.
   final VoidCallback onClose;
@@ -460,8 +464,7 @@ class _RunDetailState extends State<RunDetail> {
         children: [
           Text('Next waiting: $name · Run ${shortRunId(next.runId)}'),
           TextButton(
-            onPressed: () =>
-                widget.onRoute(OoLinkTo.run(next.operationId, next.runId)),
+            onPressed: () => widget.onOpenRun(next),
             child: const Text('Open it'),
           ),
         ],

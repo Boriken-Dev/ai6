@@ -67,6 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Open it**, which offers the next waiting Run after a decision, no longer narrows the Runs list to that Run's Operation.
 - A line of names and values in Outer Office, such as "Agent quill · Mission release-2-4 · expires in 22 h", breaks after a dot, never before one.
 - Outer Office's Runs table, its Operation filter and its search show and find an Operation by its name, as the group rows do; they showed and matched the ID.
 - In the reason of a green ink request, a word after "branch" is linked as a branch only when its name holds a `/`, a `_` or letters with digits. "Pushing this branch starts the public build" linked `starts`, and every other use of the word, to a branch page that does not exist. A branch with a plain name, such as `main`, links when written as `refs/heads/main`.
