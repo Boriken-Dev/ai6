@@ -1364,6 +1364,21 @@ async fn serve(args: ServeArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // A second install that shares the state folder is told so; it is never refused.
+    match ai6::station::second_install::claim_state_dir(
+        ai6::station::second_install::Program::Station,
+        &opened.state_dir,
+        located.path.as_deref(),
+        located.registry_location().ok().as_deref(),
+    ) {
+        Ok(Some(said)) => eprintln!("ai6: warning: {said}"),
+        Ok(None) => {}
+        Err(error) => eprintln!(
+            "ai6: warning: {}: which bootstrap file the state folder is for could not be kept: \
+             {error}",
+            opened.state_dir.display()
+        ),
+    }
     // The Station owns its identity and keys: what is open to other users is closed before use.
     let kept = ai6::station::private_files::keep_private(&opened.state_dir, &opened.identity_dir);
     if let Some(report) = kept.report() {

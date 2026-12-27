@@ -2532,6 +2532,18 @@ readable by their owner alone` once when it changed any, and keeps running when 
 restricted. Write every secret through this module; `q::sealing::create_private_file` is the same
 file on Windows, and on Unix also matches the directory's owner when run as root.
 
+## A second install (`ai6::station::second_install`, feature `daemon`)
+
+```rust
+pub enum Program { Station, Gateway }
+pub fn claim_state_dir(program: Program, state_dir: &Path, bootstrap: Option<&Path>, registry: Option<&str>)
+    -> io::Result<Option<String>>;   // keeps `made-for.<program>` in the folder; Some(sentence) when it was last another file's
+pub fn listen_error(error: io::Error, address: impl Display, setting: &str) -> io::Error;   // "cannot listen on A (setting): error", same kind
+```
+
+`claim_state_dir` refuses nothing and says nothing for a folder without the note, nor when both files name one Registry
+outside the folder. `ai6 serve` and `universal-exports` call it at start and print the sentence as a warning.
+
 
 ## The Station's Bohío node (`ai6::station::node`, feature `host-node`, part of `daemon`; `ai6::directorates::registry::node_grants`)
 

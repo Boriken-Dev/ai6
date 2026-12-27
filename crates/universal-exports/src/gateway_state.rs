@@ -559,7 +559,11 @@ impl Gateway {
         let router = self
             .pages_router()
             .ok_or_else(|| std::io::Error::other("pages have no origin of their own"))?;
-        let listener = tokio::net::TcpListener::bind(address).await?;
+        let listener = tokio::net::TcpListener::bind(address)
+            .await
+            .map_err(|error| {
+                ai6::station::second_install::listen_error(error, address, "[unex.pages] listen")
+            })?;
         axum::serve(
             listener,
             router.into_make_service_with_connect_info::<SocketAddr>(),
@@ -615,7 +619,15 @@ impl Gateway {
     where
         F: Future<Output = ()> + Send + 'static,
     {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port))
+            .await
+            .map_err(|error| {
+                ai6::station::second_install::listen_error(
+                    error,
+                    format_args!("127.0.0.1:{port}"),
+                    "[unex] listen, or --listen",
+                )
+            })?;
         let assistant = self.assistant.clone();
         self.start();
         let served = axum::serve(

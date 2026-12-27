@@ -48,6 +48,8 @@ pub(crate) mod resources;
 pub mod runner;
 pub mod safehouse;
 #[cfg(feature = "daemon")]
+pub mod second_install;
+#[cfg(feature = "daemon")]
 pub mod served;
 #[cfg(feature = "daemon")]
 pub mod server;

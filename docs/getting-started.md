@@ -209,6 +209,12 @@ take up the first one's identity and tokens, and without a `listen` of its own i
 reads the first-start token from the state folder too, so point it at both:
 `AI6_CONFIG=/absolute/path/to/second/ai6.cfg UNEX_URL=http://127.0.0.1:7182 ai6ctl login --first-start`.
 
+Each program keeps in its state folder which bootstrap file it uses the folder for (`made-for.station`,
+`made-for.gateway`). A start that finds another file's there says so and goes on: a bootstrap file that was moved is told
+once, and a second install that shares the folder is told each time the two take turns. Nothing is said for two programs
+of one Registry that lies outside the folder. A listener whose address is taken names the address and the setting, such as
+`cannot listen on 127.0.0.1:7081 ([station] listen, or --listen)`.
+
 ## When a Run or the Station is stopped
 
 - **A Run is killed.** Kill a harness while it works (the process of the `claude` the Station

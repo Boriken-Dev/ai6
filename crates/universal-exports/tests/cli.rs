@@ -944,3 +944,61 @@ fn a_gateway_whose_only_sign_in_provider_refuses_its_stored_value_serves_and_say
     assert!(listening, "{said}");
     assert!(!said.contains(left_out), "{said}");
 }
+
+/// As the Station's: a second gateway that shares the first one's state folder is told so, two
+/// gateways of one Registry are not, and an address in use is named with its setting.
+#[test]
+fn a_second_gateway_is_told_whose_state_folder_it_has_and_which_address_is_taken() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = held.local_addr().unwrap().port();
+    let install = |name: &str, registry: &str| {
+        let dir = root.path().join(name);
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("token"), "t".repeat(48)).unwrap();
+        std::fs::write(dir.join("unex.toml"), "assistant = false\n").unwrap();
+        let config = dir.join("ai6.cfg");
+        std::fs::write(
+            &config,
+            format!(
+                "[unex]\nlisten = \"127.0.0.1:{port}\"\npublic_origin = \"https://localhost\"\n\
+                 state_dir = {state:?}\nstation_token = {{ provider = \"file\", key = \"token\" }}\n\
+                 {KEYS}{registry}"
+            ),
+        )
+        .unwrap();
+        make_keys(&config);
+        config
+    };
+    let start = |config: &std::path::Path| {
+        let output = gateway()
+            .arg("--config")
+            .arg(config)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let first = install("first", "");
+    let said = start(&first);
+    assert!(!said.contains("was made for"), "{said}");
+    assert!(
+        said.contains(&format!("cannot listen on 127.0.0.1:{port} ([unex] listen")),
+        "{said}"
+    );
+    let second = install("second", "");
+    let said = start(&second);
+    assert!(said.contains("was made for the bootstrap file"), "{said}");
+    assert!(said.contains(&first.display().to_string()), "{said}");
+    assert!(said.contains("[unex] state_dir"), "{said}");
+    let said = start(&second);
+    assert!(!said.contains("was made for"), "told once: {said}");
+
+    let shared = root.path().join("registry");
+    let registry = format!("[registry]\nlocation = {shared:?}\n");
+    start(&install("third", &registry));
+    let said = start(&install("fourth", &registry));
+    assert!(!said.contains("was made for"), "{said}");
+}
