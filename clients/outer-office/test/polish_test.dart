@@ -170,8 +170,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'remote');
     await tester.pumpAndSettle();
-    expect(find.text('Run preview-run-007'), findsNothing);
-    await tester.tap(find.text('Station station-remote-02'));
+    // What the search lists: the page behind it may name the same things.
+    Finder listed(String title) =>
+        find.descendant(of: find.byType(Dialog), matching: find.text(title));
+    expect(listed('Station station-remote-02'), findsOneWidget);
+    expect(listed('Run preview-run-007'), findsNothing);
+    await tester.tap(listed('Station station-remote-02'));
     await tester.pumpAndSettle();
     // It opens that Station, not just the page of Stations.
     expect(_hubOf('station-remote-02'), findsOneWidget);
