@@ -43,27 +43,28 @@ List<VettingFinding> vettingFindings(Map<String, dynamic>? vetting) => [
     VettingFinding.fromJson(finding as Map<String, dynamic>),
 ];
 
-/// Whether [rune] renders as nothing: tag characters, direction controls and marks,
-/// zero-width characters, variation selectors, fillers, invisible operators and the soft
-/// hyphen, as AI6's vetting counts them.
+/// Whether [rune] renders as nothing: what AI6's vetting counts (control characters other
+/// than a tab and line breaks, tag characters, direction controls and marks, zero-width and
+/// other format characters, variation selectors, the soft hyphen), and the fillers and the
+/// further variation selectors. `test/fixtures/invisible_characters.txt` holds AI6's list.
 bool isInvisible(int rune) =>
-    (rune >= 0xE0000 && rune <= 0xE007F) ||
-    (rune >= 0x202A && rune <= 0x202E) ||
-    (rune >= 0x2066 && rune <= 0x2069) ||
-    rune == 0x200E ||
-    rune == 0x200F ||
+    (rune <= 0x1F && rune != 0x09 && rune != 0x0A && rune != 0x0D) ||
+    (rune >= 0x7F && rune <= 0x9F) ||
+    rune == 0x00AD ||
+    rune == 0x034F ||
     rune == 0x061C ||
-    (rune >= 0x200B && rune <= 0x200D) ||
-    (rune >= 0x2060 && rune <= 0x2064) ||
-    rune == 0xFEFF ||
-    (rune >= 0xFE00 && rune <= 0xFE0F) ||
-    (rune >= 0xE0100 && rune <= 0xE01EF) ||
-    rune == 0x180E ||
     rune == 0x115F ||
     rune == 0x1160 ||
+    rune == 0x180E ||
+    (rune >= 0x200B && rune <= 0x200F) ||
+    (rune >= 0x202A && rune <= 0x202E) ||
+    (rune >= 0x2060 && rune <= 0x206F) ||
     rune == 0x3164 ||
+    (rune >= 0xFE00 && rune <= 0xFE0F) ||
+    rune == 0xFEFF ||
     rune == 0xFFA0 ||
-    rune == 0x00AD;
+    (rune >= 0xE0000 && rune <= 0xE007F) ||
+    (rune >= 0xE0100 && rune <= 0xE01EF);
 
 /// [text] with the characters that render as nothing made visible, so an operator sees what
 /// vetting found: each as `<U+XXXX>`, and a run of tag characters (U+E0000 to U+E007F) as the
