@@ -1557,10 +1557,42 @@ moves `node`, then the oldest releases past `[node] releases_keep` are removed (
 `current` and `node` name), and the node restarts its own unit once its answer is out, to run the
 new release. A first install has no earlier release to go back to, and the report says so.
 
-The Station restarts through the host's service manager: `systemctl restart <unit>` (the account
-that runs the node needs the right to restart exactly the Station's and the node's units, a polkit
-rule on Linux) or, on Windows, `schtasks /End` then `/Run`. A Station whose check-ins cannot be read
-(the Registry is down) is never called healthy.
+The Station restarts through the host's service manager: `systemctl restart <unit>` or, on Windows,
+`schtasks /End` then `/Run`. A Station whose check-ins cannot be read (the Registry is down) is never
+called healthy.
+
+On Linux the node's account may usually not restart a system unit. Either a polkit rule lets it restart
+exactly the Station's and the node's units, or `[node] restart_request` names a file the node makes in
+place of asking the service manager. The file is empty and nothing reads it: that it is there is the
+request. Two units of the administrator's take it, and a folder only the node's account can write holds it
+(a `tmpfiles.d` line, `d /run/ai6-node 0700 ai6 ai6 -`):
+
+```ini
+# ai6-station-restart.path
+[Path]
+PathExists=/run/ai6-node/restart-station
+Unit=ai6-station-restart.service
+
+[Install]
+WantedBy=multi-user.target
+
+# ai6-station-restart.service
+[Unit]
+StartLimitIntervalSec=10min
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rm -f -- /run/ai6-node/restart-station
+ExecStart=/usr/bin/systemctl restart ai6-station.service
+```
+
+`restart`, `install` and `rollback` then wait `[node] restart_request_wait` (100 seconds) in all for the
+file to be taken and the unit to run as a new process, and fail otherwise; a request nobody took is
+removed again. Past its limit the path unit stops watching until `systemctl reset-failed` for both units
+and `systemctl start ai6-station-restart.path`. The node restarts itself, after an install, by ending its
+own process, so its unit needs `Restart=always`. If the Station runs under the same account as the node,
+keep the folder out of what the Station's unit may write (`ProtectSystem=strict`).
 
 ### Repairing a Station's host from Headquarters
 
