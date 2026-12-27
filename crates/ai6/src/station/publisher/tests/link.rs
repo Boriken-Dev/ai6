@@ -450,13 +450,21 @@ fn linked(gateway: &Restartable, limits: PublisherLimits, dir: &std::path::Path)
     .unwrap()
 }
 
+/// Waits until both ends have the link: the gateway has it once it sent its welcome, and what the
+/// Station publishes before it read that goes over HTTP.
+fn until_linked(gateway: &Restartable, publisher: &Publisher) {
+    until("the link is up at both ends", || {
+        gateway.link().up() && publisher.health().link.up
+    });
+}
+
 #[test]
 fn a_station_on_the_link_publishes_a_run_and_receives_a_control_over_it() {
     let gateway = Restartable::start_with_link();
     let directory = tempfile::tempdir().unwrap();
     let publisher = linked(&gateway, quick(), directory.path());
     let mut deliveries = publisher.receive_controls("hq").unwrap();
-    until("the link is up", || gateway.link().up());
+    until_linked(&gateway, &publisher);
     // What a Station was handed and never reported is asked for once a process, by whichever of
     // its HTTP poll and its link asks first; here the poll did.
     assert_eq!(*gateway.link().fresh.lock().unwrap(), Some(false));
@@ -521,7 +529,7 @@ fn a_station_that_loses_the_link_publishes_over_http_and_loses_nothing() {
     let directory = tempfile::tempdir().unwrap();
     let publisher = linked(&gateway, quick(), directory.path());
     let _controls = publisher.receive_controls("hq").unwrap();
-    until("the link is up", || gateway.link().up());
+    until_linked(&gateway, &publisher);
     let telemetry = telemetry_of(&publisher, "mission-a");
     telemetry.bind(RunId::try_new("run-a").unwrap());
     telemetry.publish_lifecycle("working");
@@ -570,7 +578,7 @@ fn a_station_on_the_link_says_the_size_of_a_runs_terminal_there() {
         let directory = tempfile::tempdir().unwrap();
         let publisher = linked(&gateway, quick(), directory.path());
         let _controls = publisher.receive_controls("hq").unwrap();
-        until("the link is up", || gateway.link().up());
+        until_linked(&gateway, &publisher);
         let telemetry = telemetry_of(&publisher, "mission-a");
         telemetry.bind(RunId::try_new("run-a").unwrap());
         telemetry.publish_terminal_size(100, 30);
@@ -591,7 +599,7 @@ fn an_event_whose_answer_the_link_lost_is_held_once() {
     let directory = tempfile::tempdir().unwrap();
     let publisher = linked(&gateway, quick(), directory.path());
     let _controls = publisher.receive_controls("hq").unwrap();
-    until("the link is up", || gateway.link().up());
+    until_linked(&gateway, &publisher);
     let telemetry = telemetry_of(&publisher, "mission-a");
     telemetry.bind(RunId::try_new("run-a").unwrap());
     telemetry.publish_terminal(b"before ");
@@ -695,7 +703,7 @@ fn a_station_dials_webtransport_when_the_document_offers_it_and_publishes_over_i
     let directory = tempfile::tempdir().unwrap();
     let publisher = linked(&gateway, quick(), directory.path());
     let _controls = publisher.receive_controls("hq").unwrap();
-    until("the link is up", || gateway.link().up());
+    until_linked(&gateway, &publisher);
     assert_eq!(gateway.link().came_over(), ["webtransport"]);
 
     let telemetry = telemetry_of(&publisher, "mission-a");
@@ -730,7 +738,7 @@ fn a_station_dials_the_websocket_when_the_webtransport_address_does_not_answer()
     let directory = tempfile::tempdir().unwrap();
     let publisher = linked(&gateway, limits, directory.path());
     let _controls = publisher.receive_controls("hq").unwrap();
-    until("the link is up", || gateway.link().up());
+    until_linked(&gateway, &publisher);
     assert_eq!(gateway.link().came_over(), ["websocket"]);
 }
 
@@ -740,6 +748,6 @@ fn a_station_dials_the_websocket_when_the_document_offers_nothing_else() {
     let directory = tempfile::tempdir().unwrap();
     let publisher = linked(&gateway, quick(), directory.path());
     let _controls = publisher.receive_controls("hq").unwrap();
-    until("the link is up", || gateway.link().up());
+    until_linked(&gateway, &publisher);
     assert_eq!(gateway.link().came_over(), ["websocket"]);
 }

@@ -3770,8 +3770,9 @@ mod tests {
         // The listener takes a connection and never answers, so a request ends by its timeout.
         let agents = Agents::new(Network::system());
         let timed = |timeout: Duration| {
+            let agent = agents.get(timeout);
             let started = Instant::now();
-            let _ = agents.get(timeout).get(&url).call();
+            let _ = agent.get(&url).call();
             started.elapsed()
         };
         let short = timed(Duration::from_millis(200));
