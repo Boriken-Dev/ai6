@@ -1,0 +1,35 @@
+/// The pieces a shell is built from: sections and their rail, splits, a layout that is remembered, a
+/// command palette, shortcuts and notices. Data and callbacks only; the app fills the slots.
+library;
+
+export 'src/shell/breakpoints.dart';
+export 'src/shell/command_palette.dart';
+export 'src/shell/dialog.dart'
+    show ShellDialog, ShellDismissal, showShellDialog;
+export 'src/shell/edge_bar.dart';
+export 'src/shell/empty_state.dart';
+export 'src/shell/file_layout_store_io.dart'
+    if (dart.library.js_interop) 'src/shell/file_layout_store_web.dart'
+    show fileLayoutStore;
+export 'src/shell/frame.dart';
+export 'src/shell/item_table.dart';
+export 'src/shell/item_tree.dart';
+export 'src/shell/kept_alive.dart' show KeptAlive;
+export 'src/shell/layout.dart' hide PanelsHeldBack;
+export 'src/shell/list_detail.dart';
+export 'src/shell/notices.dart';
+export 'src/shell/panels.dart';
+export 'src/shell/routes.dart';
+export 'src/shell/section.dart';
+export 'src/shell/section_rail.dart';
+export 'src/shell/segmented_choice.dart';
+export 'src/shell/settings_rows.dart';
+export 'src/shell/shell_look.dart';
+export 'src/shell/shell_words.dart';
+export 'src/shell/shortcut_settings.dart';
+export 'src/shell/shortcuts.dart';
+export 'src/shell/side_pane.dart' show SidePane, SideRow;
+export 'src/shell/split.dart';
+export 'src/shell/tab_strip.dart';
+export 'src/shell/tool_button.dart'
+    show MenuArea, ShellMenuItem, ShellMenuItems, ToolButton, ToolMenu;

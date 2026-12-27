@@ -1,0 +1,189 @@
+# The sign-in screen and its flow
+
+## Sign in
+
+`package:caney/sign_in.dart` (also in `caney.dart`): one sign-in screen for every product, over data and callbacks; it knows no routes.
+It draws with `package:material_ui` and follows the surrounding `Theme` (light or dark).
+
+```dart
+class SignInScreen extends StatefulWidget {
+  SignInScreen({
+    required List<SignInMethod> methods,   // in order; at least one; each needs its callback
+    required SignInCallbacks callbacks,
+    required SignInBrand brand,
+    SignInStep step = const SignInStep.first(),
+    SignInBackground? background,
+    SignInStrings strings = const SignInStrings(),   // every text the screen shows, English by default
+    List<String> accountHints = const [AutofillHints.username],   // e.g. [AutofillHints.email, AutofillHints.username]
+    SignInNotice? notice,                            // shown above the button at the start (a refusal reason learned earlier); a new value replaces it
+    VoidCallback? onSignedIn,                        // after SignedIn and finishAutofillContext
+    PasskeyAuthenticator? passkeys,                  // PasskeyAuthenticator.platform when null
+  });
+}
+enum SignInMethodKind { password, certificate, totp, recoveryCode, passkey, proxy }   // .id: 'password', 'certificate', 'totp', 'recovery_code', 'passkey', 'proxy'; static fromId(String) -> kind or null
+class SignInMethod { const SignInMethod(SignInMethodKind kind, String label); }
+class SignInStep { const SignInStep.first(); const SignInStep.next({required String account}); }
+class SignInBrand { const SignInBrand({required String name, ImageProvider? mark, Widget? wordmark, Color? accent}); }
+// mark: 56 px image; wordmark: a widget drawn under it in place of the visible name text (screen readers still read `name`);
+// the panel's heading is `strings.heading` ('Sign in'), a semantics header, under the brand.
+
+class SignInCallbacks {   // one per method; each returns (or Futures) a SignInResult
+  const SignInCallbacks({
+    FutureOr<SignInResult> Function(String account, String password)? password,
+    FutureOr<SignInResult> Function(String account, String code)? totp,
+    FutureOr<SignInResult> Function(String account, String code)? recoveryCode,
+    FutureOr<SignInResult> Function(String? account)? certificate,                      // "try again": nothing is entered
+    FutureOr<SignInResult> Function(String? account, PasskeyAuthenticator auth)? passkey,
+    FutureOr<SignInResult> Function(String? account)? proxy,                            // "continue as who your organisation says": nothing is entered; shown as certificate is
+    VoidCallback? startAgain,   // when set, a "start again" action shows on a SignInStep.next step
+  });
+}
+sealed class SignInResult;
+final class SignedIn;                                              // finishes autofill (save), calls onSignedIn
+final class SignInNotice { const SignInNotice({required String message, SignInNoticeAction? action, bool error = true}); }   // equal by message, error, action.label
+final class SignInNoticeAction { const SignInNoticeAction({required String label, required VoidCallback onPressed}); }   // a text button inside the notice
+final class SignInRefused { const SignInRefused(String message, {SignInNoticeAction? action}); } // an inline notice above the button, secret cleared
+final class SignInWait { const SignInWait(int seconds, {String? message}); }   // counts down, takes no attempt meanwhile
+final class SignInNextStep { const SignInNextStep(List<SignInMethod> methods, {String? account}); }   // account named, methods replaced
+```
+
+- Methods are centred tabs; a picker replaces them below `signInNarrowWidth` (480) logical pixels of screen or past `signInMostTabs` (4).
+  A tab is one semantics node (a tab and a button, its label, `selected`), focusable and focused as the keyboard's focus is, under a tab bar.
+- A callback that throws shows `strings.failed`. A `PasskeyCancelled` thrown from the passkey callback shows `strings.passkeyCancelled`, not an error.
+- Fields carry `AutofillHints` inside one `AutofillGroup`: the account field `accountHints`, the password `password`, a code
+  `oneTimeCode`; the account field is asked only in `SignInStep.first`, for password, code and recovery code. The password field has a
+  show/hide button (`strings.showPassword`, `hidePassword` as tooltip and semantics label).
+- The submit button is off while a field the current method needs is empty (the account where asked, the password or code); it follows
+  the controllers, so typing and a password manager's fill both enable it. Nothing says "enter it": the empty case cannot be pressed.
+- **In a browser, a password manager fills both fields only on a Flutter with flutter/flutter#190126** (open; an app builds with it from a fork).
+  Without it the engine gives the `<input>` of the field that is not focused no size, so a manager that fills only what it can see leaves it
+  empty; and a field filled while the window has no focus is emptied as the window gets it back. Measured in Chrome with a manager's events
+  replayed, not with a real manager.
+- Messages (a refusal, a wait, a failure, "Signed in.", `notice`) are one notice above the button, in a live region screen readers
+  announce; errors on the theme's error container, the rest on the secondary container. A `SignInNotice.action` or `SignInRefused.action`
+  is a text button under the message, focusable and announced as a button; the app handles it (for example opening a code setup page).
+  A new action closure with the same label does not reset a notice shown.
+- A wait (`SignInWait`) ends at the time it was given, read from a clock that does not go back and that sleep does not stop, so a timer that
+  runs late (a hidden page) ends it at once. The drawn count changes each second and is not read out: the live region says the reason with the
+  time as it began, once, and `strings.waitOver` ("You can try again.") when it is over. "Start again" ends a wait; a server that still holds
+  the person says so at the next attempt. After a refusal or a failure the focus is in the secret field once it is enabled again.
+- `SignInCallbacks.startAgain` shows a "start again" button (`strings.startAgain`) on a next step: it calls the app and, on a screen
+  that began at the first step, returns to it with the methods given. A screen the app started on a next step stays until the app
+  passes its first step.
+- Passkeys: `PasskeyAuthenticator { bool get available; Future<PasskeyAssertion> get(PasskeyRequest) }`. `platform` is, on the web,
+  `navigator.credentials.get` (`package:web`); on Windows, webauthn.dll's `WebAuthNAuthenticatorGetAssertion` through `dart:ffi` (no
+  plugin; `available` is whether the DLL has the calls; the call blocks until the person answers Windows Hello's dialog, so it runs
+  on its own isolate; `PasskeyCancelled` for `NTE_USER_CANCELLED`, `ERROR_CANCELLED` and `NTE_NOT_FOUND`, any other HRESULT is a
+  `WebAuthnError`); on macOS, AuthenticationServices through caney's macOS plugin (`macos/`, `CaneyPlugin`, channel `caney/passkeys`; `available` is
+  true, a build without the plugin throws `UnsupportedError`); on Linux `available` is false, the tab says passkeys are not available
+  and the button is off.
+  `PasskeyRequest` and `PasskeyAssertion` carry WebAuthn's fields as base64url strings: the app fetches the challenge, builds
+  the request, and posts what it chooses of the assertion. The two WebAuthn conversions are `PasskeyRequest.fromJson(Map<String, Object?>)`
+  (`PublicKeyCredentialRequestOptionsJSON`, with or without the outer `publicKey`) and `PasskeyAssertion.toJson()`
+  (`AuthenticationResponseJSON`, `clientExtensionResults` empty, `userHandle` left out when null). `fromJson` makes `challenge` and each
+  credential id unpadded base64url and throws a `FormatException` for one that is empty or not base64url (a `+`, a `/`, a `%`); it also throws
+  naming a member that is invalid or that the class does not carry (a non-empty `extensions`, a member the
+  specification does not list); only `hints` and a credential's `transports`, hints to the specification, are ignored. The message names members, never values. A desktop request must name `rpId` (no page host to default to).
+  `PasskeyRequest.origin` (default `https://<rpId>`) is the origin Windows' `clientDataJSON` states, the one the server expects; the
+  browser and macOS state their own. `timeout` is honoured on the web and Windows (60 s when null there), not on macOS.
+  macOS needs the app's Associated Domains entitlement `webcredentials:<rpId>` and the relying party's `apple-app-site-association`
+  (macOS 12 or later). The Windows ceremony asks for a user-verification requirement and any passkey for the site; extensions,
+  attachment and hybrid transports are not set.
+- `SignInStrings` also holds the words of the flow (below) and `copyWith(password:, loading:, refusal:, signingInAs:)`.
+- Background, as data:
+
+```dart
+class SignInBackground {
+  const SignInBackground({ImageProvider? image, SignInSvg? svg, BoxFit fit = BoxFit.cover, Alignment alignment = Alignment.center,
+      double scrim = 0.35, Color? tint, SignInGradient? gradient, double panelOpacity = 0.92, Widget? label});
+  SignInBackground.asset(String name, {String? package, ...});   SignInBackground.network(Uri uri, ...);   // same options
+  SignInBackground.svgAsset(String name, {String? package, AssetBundle? bundle, Map<String, SignInColour> colours = const {}, ...});
+  SignInBackground.svgString(String source, {Map<String, SignInColour> colours = const {}, ...});   // same options as asset
+  const SignInBackground.gradient(SignInGradient gradient, {Widget? label});
+}
+const double signInLabelMaxWidth = 320, signInLabelMaxHeight = 48;
+typedef SignInColour = Color Function(ColorScheme scheme);
+class SignInSvg { const SignInSvg.asset(...); const SignInSvg.string(...); final Map<String, SignInColour> colours; }   // what `svg` holds
+String recolourSvg(String svg, Map<String, Color> colours);   // sentinel -> '#rrggbb', one pass, any case, never inside a longer hex
+class SignInGradient { const SignInGradient({required List<Color> light, required List<Color> dark}); }   // two or more each
+double panelOpacityFor({required Color surface, required Color text, required double opacity, double minimum = 4.5});
+double contrastRatio(Color a, Color b);
+```
+
+  The text never sits on the picture: it sits on a panel of the theme's surface at `panelOpacity`, raised by `panelOpacityFor` until
+  text on it has 4.5:1 against both black and white below it. `scrim` darkens (dark theme) or lightens (light) the picture, `tint` is laid
+  under the scrim, `gradient` shows while the picture loads, when it fails and when there is none. The picture fades in over 300 ms
+  unless `MediaQuery.disableAnimations`. On the web the page's content policy usually allows only its own origin for the image: pass an
+  address there or an asset.
+- `label` (a picture's credit or title) is drawn at the lower start corner in a slot of at most `signInLabelMaxWidth` by
+  `signInLabelMaxHeight`, on a small panel of the theme's surface whose opacity `panelOpacityFor` raises to 4.5:1; it is left out when
+  that slot would touch the sign-in panel (a small window, or a panel that scrolls). Mirrored in right-to-left.
+- SVG (`flutter_svg`): the drawing is made in sentinel colours (`#a00001`, `#a00002`, ...) and `colours` maps each sentinel to a function of
+  the surrounding `ColorScheme`, so one drawing serves light and dark and scales to any window; a colour not in the map stays as drawn.
+  The text is recoloured once per distinct set of resolved colours (a theme change), never per frame, and a rebuild with the same scheme
+  reuses the string. The panel, `scrim`, `tint`, `gradient` and reduced-motion rules are those of a raster picture (an asset fades in;
+  a string does not). A drawing that is missing or does not parse paints nothing and the gradient shows. `svgAsset` reads `bundle`, or
+  the surrounding `DefaultAssetBundle`.
+- The screen renders in the test font under `flutter test`; `test/goldens/` shows layout and colour, not letterforms. Regenerate with
+  `flutter test test/sign_in_golden_test.dart --update-goldens`. `test/passkey_web_test.dart` runs in a browser:
+  `flutter test --platform chrome test/passkey_web_test.dart` (`CHROME_EXECUTABLE`), over a stand-in for `navigator.credentials.get`, since
+  a headless Chrome on Windows hands a real request to Windows' passkey service. `test/passkey_desktop_test.dart` runs the
+  Windows and macOS mappings against stand-ins everywhere; its webauthn.dll structure tests run on Windows only. A real assertion needs a
+  person at Windows Hello, so no test makes one.
+
+## Sign-in flow
+
+`package:caney/sign_in.dart` (also in `caney.dart`): `SignInFlow`, the app's half of a sign-in, over a backend the product writes. It draws
+`SignInScreen` and the panels around it (loading, cannot reach the server, nothing set up, this app cannot use it) in one look.
+
+```dart
+class SignInOffer { const SignInOffer({required List<String> methods, bool next = false, Duration? endsIn, SignInSetup? setup, bool? certificate, String? passwordLabel}); }
+enum SignInSetup { allowed, administrator }
+
+abstract class SignInBackend {        // what fails throws; only `offer` must be written, the rest answer SignInDenied('not_offered')
+  const SignInBackend();
+  Future<SignInOffer?> offer();       // null: somebody is signed in already; throws SignInDenied or SignInHeld when the server refuses one now
+  Future<SignInAnswer> password(String account, String password);
+  Future<SignInAnswer> code(String code, {required bool recovery});   // no account: it belongs to the sign-in that waits
+  Future<SignInAnswer> certificate();
+  Future<SignInAnswer> proxy();
+  Future<SignInAnswer> passkey(PasskeyAuthenticator authenticator);   // asks its server, then the device, then posts
+  Future<void> startAgain();
+}
+sealed class SignInAnswer;           // SignInDone(), SignInMore(SignInOffer), SignInDenied(String reason), SignInHeld(int seconds, {String? reason})
+
+class SignInFlow extends StatefulWidget {
+  const SignInFlow({required SignInBackend backend, required SignInBrand brand, required VoidCallback onSignedIn,
+      SignInStrings strings, SignInBackground? background, String Function(String reason, SignInMethodKind? method)? reasonText,
+      Map<SignInMethodKind, String> labels, VoidCallback? onSetUp, SignInNotice? notice, PasskeyAuthenticator? passkeys,
+      List<String> accountHints, Widget Function(BuildContext, Widget panel)? frame});
+}
+```
+
+- Reasons are words a program compares: `failed`, `ended`, `not_offered`, `too_many_attempts`, `unavailable`, `no_certificate`,
+  `certificate_expired`, `certificate_not_enrolled`, `disabled`; any other word is the app's own and reads `SignInStrings.unknownReason`
+  unless `reasonText` says otherwise. `reasonText` is given the method just tried, so "wrong code" and "that passkey was not accepted"
+  differ while the server says `failed`; without it `SignInStrings.refusal` has English words for each reason and method.
+- A server that answers but offers nothing now (busy, closed for the night) is a `SignInDenied` or `SignInHeld` that `offer()`, or
+  `startAgain()`, throws: a panel says the reason's words (`reasonText` is given no method) with the retry button, which for a `SignInHeld`
+  comes when its count is over. Anything else thrown shows `unreachable`, and never the error.
+- Methods: ids the app does not know are dropped; an offer with none left for that reason shows `notUsable`, an offer with none at all
+  `nothingSetUp`. A passkey this device cannot use, and a certificate when `certificate` is false, are left out unless nothing else
+  remains, when they are shown and the screen says why. The password tab and field take `passwordLabel`, else `labels`, else
+  `strings.password`; the other tabs take `labels`, else `strings`' method words. `proxy` is shown as `certificate` is.
+- A later step (`next`) opens at it, the account not asked, under `strings.continuing`; `SignInMore` after a password moves on with the
+  account typed (after a certificate, passkey or proxy, with none: the step does not name an account nobody gave). `notice` is the first
+  step's alone. New `strings` or `labels` reach the screen shown, which keeps its step and what was typed. A step with `setup` has a notice: `allowed` with a button calling `onSetUp` (no button when null), `administrator`
+  without one.
+- `endsIn` counts from the moment the offer arrived (one `Timer`, not restarted by a refused code); when it is up the flow goes back to
+  the start with `strings.timeUp`, calling `offer()` and not `startAgain()`. `SignInDenied('ended')` does the same with the reason's words.
+  A non-positive `endsIn` is not counted. `SignInDenied('unavailable')` keeps the step and what was typed, but the secret.
+  `SignInHeld` counts down as `SignInWait` does. A sign-in that is done ends the step's time. "Start again" on a step calls `startAgain()`, then `offer()`.
+- `SignInDone` finishes the autofill context, then calls `onSignedIn`; an `offer()` of null calls `onSignedIn` without finishing it.
+  No browser is assumed.
+- `frame` wraps every panel, loading and unreachable included. A new `backend` begins again with its offer.
+- An answer that comes after the widget is gone, after a new backend, after "start again" or after the step's time is up changes nothing
+  (an epoch counter); a second press while a call is out makes no second call. The flow keeps no password, code or token, shows no error's
+  text, and logs nothing; the screen under it keeps what is typed in its fields until the step ends.
+- Every message panel is a live region (as the screen's notices are) and its retry button takes the focus when it appears. Goldens:
+  `flutter test test/sign_in_flow_golden_test.dart --update-goldens`.
