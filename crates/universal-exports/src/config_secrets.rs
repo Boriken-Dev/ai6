@@ -441,7 +441,9 @@ pub(crate) fn keep_redacted_settings(
                     &held.own,
                 );
                 credentials_of.insert(place.to_owned(), credential_names);
-                changed.into_iter().map(at).collect()
+                let mut changed: Vec<String> = changed.into_iter().map(at).collect();
+                changed.extend(changed_beside_table(record, place, definition, stored));
+                changed
             };
             diverted.note(
                 held_paths(held.settings, &held.own).into_iter().map(at),
@@ -469,6 +471,199 @@ pub(crate) fn keep_redacted_settings(
         }
     });
     Ok(())
+}
+
+/// What a record holds beside the provider's table at `place` that says where that provider is reached, and that
+/// `definition` changes from `stored`: an Operation's `workspace.source`, and an Agent's `env`.
+fn changed_beside_table(
+    record: ai6::ConfigRecord,
+    place: &str,
+    definition: &StoredRecord,
+    stored: &StoredRecord,
+) -> Vec<String> {
+    match (record, place) {
+        (ai6::ConfigRecord::Operation, "workspace.settings")
+            if text_at(definition, "workspace.source") != text_at(stored, "workspace.source") =>
+        {
+            vec!["workspace.source".to_owned()]
+        }
+        (ai6::ConfigRecord::Agent, "handler_settings")
+            if environment(definition.get("env")) != environment(stored.get("env")) =>
+        {
+            vec!["env".to_owned()]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// An `env` table of a record.
+fn environment(table: Option<&Value>) -> BTreeMap<String, String> {
+    table
+        .and_then(TryAsRef::<Map>::try_as_ref)
+        .into_iter()
+        .flat_map(|table| table.iter())
+        .filter_map(|entry| {
+            let value = TryAsRef::<str>::try_as_ref(entry.value())?;
+            Some((entry.key().to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+/// Whether an Operation's record takes what the Operations above it say.
+fn inherits(operation: &StoredRecord) -> bool {
+    operation
+        .get("inherit")
+        .and_then(|inherit| bool::try_from(inherit).ok())
+        .unwrap_or(true)
+}
+
+/// The records an Operation written as `definition` under `key` takes settings from, the root first.
+fn lineage<'a>(
+    key: &str,
+    definition: &'a StoredRecord,
+    operations: &'a BTreeMap<String, StoredRecord>,
+) -> Vec<&'a StoredRecord> {
+    let mut found = Vec::new();
+    let mut seen = BTreeSet::from([key.to_owned()]);
+    let mut current = definition;
+    while inherits(current)
+        && let Some(parent) = text_at(current, "parent")
+        && seen.insert(parent.to_owned())
+        && let Some(record) = operations.get(parent)
+    {
+        found.push(record);
+        current = record;
+    }
+    found.reverse();
+    found
+}
+
+/// An Operation's own `workspace.settings`.
+fn safe_house_settings(operation: &StoredRecord) -> Option<&Map> {
+    operation
+        .get("workspace")
+        .and_then(TryAsRef::<Map>::try_as_ref)?
+        .get("settings")
+        .and_then(TryAsRef::<Map>::try_as_ref)
+}
+
+/// Lays `above` over `below` as an Operation's settings are laid over its parent's: tables key by key, anything
+/// else replacing.
+fn lay_over(below: &mut Map, above: &Map) {
+    for entry in above.iter() {
+        if let Some(table) = TryAsRef::<Map>::try_as_ref(entry.value())
+            && let Some(held) = below
+                .get_mut(entry.key())
+                .and_then(TryAsMut::<Map>::try_as_mut)
+        {
+            lay_over(held, table);
+        } else {
+            below.set(entry.key(), entry.value().clone());
+        }
+    }
+}
+
+/// Refuses a write of the Operation `key` that takes a credential an Operation above it holds somewhere new: an
+/// Operation's safe house settings are its ancestors' with its own over them, while its `workspace.source` is its
+/// own. `operations` are the stored records, `key`'s own among them when it has one. A write that types the
+/// credential holds its own, and is none of this.
+///
+/// # Errors
+///
+/// The inherited credential, and what the write changes that may say where it is sent.
+pub(crate) fn keep_inherited(
+    key: &str,
+    definition: &StoredRecord,
+    operations: &BTreeMap<String, StoredRecord>,
+    reports: &ai6::providers::Reports,
+) -> Result<(), Diverted> {
+    let above = lineage(key, definition, operations);
+    let (mut inherited, mut provider, mut source) = (Map::new(), None, None);
+    for operation in above {
+        if let Some(settings) = safe_house_settings(operation) {
+            lay_over(&mut inherited, settings);
+        }
+        provider = text_at(operation, "workspace.provider").or(provider);
+        source = text_at(operation, "workspace.source");
+    }
+    if inherited.iter().next().is_none() {
+        return Ok(());
+    }
+    let own = safe_house_settings(definition);
+    let mut kept = inherited.clone();
+    for entry in own.into_iter().flat_map(|own| own.iter()) {
+        kept.remove(entry.key());
+    }
+    let mut after = inherited.clone();
+    if let Some(own) = own {
+        lay_over(&mut after, own);
+    }
+    let chosen = text_at(definition, "workspace.provider").or(provider);
+    let sent_to = text_at(definition, "workspace.source");
+    // What this record said before, while it stays under the same parent; otherwise what its parent says, and no
+    // source of its own.
+    let stored = operations.get(key).filter(|stored| {
+        text_at(stored, "parent") == text_at(definition, "parent")
+            && inherits(stored) == inherits(definition)
+    });
+    let mut before = inherited;
+    let (was_chosen, was_sent_to) = match stored {
+        Some(stored) => {
+            if let Some(own) = safe_house_settings(stored) {
+                lay_over(&mut before, own);
+            }
+            (
+                text_at(stored, "workspace.provider").or(provider),
+                text_at(stored, "workspace.source"),
+            )
+        }
+        None => (provider, sent_to.and(source)),
+    };
+    let schemas: Vec<&Value> = reports
+        .iter()
+        .flat_map(|(_, entries)| entries)
+        .filter(|entry| entry.id == chosen.unwrap_or("git") && entry.serves("ai6_safehouse"))
+        .filter_map(|entry| entry.schema.as_deref())
+        .collect();
+    let listed = if schemas.is_empty() {
+        let mut names = text_keys(&after);
+        names.extend(text_keys(&before));
+        by_name(names).0
+    } else {
+        Vec::new()
+    };
+    let bearings: Vec<SecretBearing<'_>> = if schemas.is_empty() {
+        vec![SecretBearing {
+            schema: None,
+            listed: &listed,
+        }]
+    } else {
+        schemas
+            .iter()
+            .map(|schema| SecretBearing {
+                schema: Some(*schema),
+                listed: &[],
+            })
+            .collect()
+    };
+    let mut shown = kept;
+    for bearing in &bearings {
+        bearing.redact(&mut shown);
+    }
+    let at = |path: String| format!("workspace.settings.{path}");
+    let mut changed: Vec<String> = changed_beside_credentials(&bearings, &[], &after, &before, &[])
+        .into_iter()
+        .map(at)
+        .collect();
+    if chosen != was_chosen {
+        changed.push("workspace.provider".to_owned());
+    }
+    if sent_to != was_sent_to {
+        changed.push("workspace.source".to_owned());
+    }
+    let mut diverted = Diverted::default();
+    diverted.note(held_paths(&shown, &[]).into_iter().map(at), changed);
+    diverted.check()
 }
 
 /// The provider configurations of a `unex` definition: the four `*_config` objects, each

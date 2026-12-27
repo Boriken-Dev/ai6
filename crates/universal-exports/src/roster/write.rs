@@ -203,7 +203,9 @@ pub(super) async fn restore_redacted(
     // A pool keeps a stored credential by the reference to the secret it was moved into as well.
     let moved = record == ConfigRecord::Pool
         && !ai6::directorates::q::inline_seal::moved_secrets(&definition, key).is_empty();
-    if !held && !moved {
+    // An Operation under another one takes its safe house settings, whatever it sends itself.
+    let under = record == ConfigRecord::Operation && definition.get("parent").is_some();
+    if !held && !moved && !under {
         return Ok(Ok(Restored {
             definition,
             typed: Vec::new(),
@@ -211,6 +213,9 @@ pub(super) async fn restore_redacted(
     }
     let reports = match record {
         ConfigRecord::Unex => Vec::new(),
+        ConfigRecord::Operation if !held => crate::providers::every_host(gateway)
+            .await
+            .unwrap_or_default(),
         // With no host to ask, every text of an account counts as one that may be a credential or an address.
         ConfigRecord::Pool => crate::providers::every_host(gateway)
             .await
@@ -221,6 +226,13 @@ pub(super) async fn restore_redacted(
     tokio::task::spawn_blocking(move || {
         let mut typed = Vec::new();
         use crate::config_secrets as held;
+        if under {
+            let operations = source.definitions(record, &scope)?.records;
+            let operations = operations.into_iter().collect();
+            if let Err(diverted) = held::keep_inherited(&key, &definition, &operations, &reports) {
+                return Ok(Err(diverted.refusal()));
+            }
+        }
         if let Some(stored) = stored_record(source.as_ref(), record, &scope, &key)? {
             typed = held::typed_secrets(record, &definition, &stored, &reports);
             let kept = match record {

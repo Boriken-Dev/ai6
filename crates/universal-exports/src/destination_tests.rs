@@ -16,7 +16,12 @@ const OLD: &str = "https://old.example";
 const NEW: &str = "https://new.example";
 const ROLES: &str = r#"
     [role.managers]
-    actions = ["config.read", "config.manage"]
+    actions = ["config.read", "config.manage", "roster.read", "roster.manage"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:roster"
+    role = "managers"
 
     [[rule]]
     subject = "person:operator-007"
@@ -31,6 +36,16 @@ const ROLES: &str = r#"
     [[rule]]
     subject = "person:operator-007"
     scope = "config:unex"
+    role = "managers"
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:operation"
+    role = "managers"
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:agent"
     role = "managers"
 "#;
 
@@ -69,12 +84,25 @@ async fn rig() -> Rig {
             "tries": {"type": "integer"}
         }}})
     };
+    // A safe house and a handler made for these tests: no provider of this repository marks a secret in an
+    // Operation's or an Agent's settings.
+    let marked = |id: &str, kind: &str, section: &str| {
+        json!({"id": id, "name": id, "version": "0", "digest": "", "kinds": [kind],
+        "schema": {"type": "object", "properties": {
+            "token": {"type": "string", "x-sensitive": true, "x-section": section},
+            "remote": {"type": "string", "x-section": section}
+        }}})
+    };
+    let handler = json!({"id": "claude", "name": "claude", "version": "0", "digest": "",
+        "kinds": ["ai6_agent_handler"], "schema": {"type": "object", "properties": {}}});
     served
         .registry
         .check_in(
             "worker",
             serde_json::from_value(json!({"operations": ["G"],
-                "providers": [account, secret("vault"), secret("other")]}))
+                "providers": [account, secret("vault"), secret("other"), handler,
+                    marked("vaulted", "ai6_safehouse", "operation"),
+                    marked("marked", "ai6_agent_handler", "agent")]}))
             .unwrap(),
         )
         .unwrap();
@@ -642,5 +670,131 @@ async fn the_same_document_applied_again_is_unchanged() {
                 "{answered:?}"
             );
         }
+    }
+}
+
+const AT_PARENT: (ConfigRecord, &str) = (ConfigRecord::Operation, "G");
+const AT_CHILD: (ConfigRecord, &str) = (ConfigRecord::Operation, "H");
+const AT_AGENT: (ConfigRecord, &str) = (ConfigRecord::Agent, "007");
+
+fn parent() -> Value {
+    json!({"workspace": {"provider": "vaulted", "source": OLD,
+        "settings": {"token": PLANTED, "remote": OLD}}})
+}
+
+fn child() -> Value {
+    json!({"parent": "G", "workspace": {"source": OLD}})
+}
+
+fn agent() -> Value {
+    json!({"handler": "marked", "handler_settings": {"token": PLANTED}, "env": {"BASE": OLD}})
+}
+
+fn routed() -> Value {
+    json!({"route": [{"handler": "marked", "handler_settings": {"token": PLANTED}, "env": {"BASE": OLD}}]})
+}
+
+impl Rig {
+    async fn accepted(&self, path: &str, definition: &Value) {
+        let (status, answer) = self.put(path, definition).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn an_operations_source_is_compared_beside_its_safe_house_settings() {
+    let rig = rig().await;
+    rig.seed(AT_PARENT.0, AT_PARENT.1, &parent());
+    let mut sent = parent();
+    sent["workspace"]["settings"]["token"] = json!("<redacted>");
+    sent["workspace"]["source"] = json!(NEW);
+    let named = ["workspace.settings.token", "workspace.source"];
+    rig.refused(AT_PARENT, "operation/G", &sent, &named).await;
+    sent["workspace"].as_object_mut().unwrap().remove("source");
+    rig.refused(AT_PARENT, "operation/G", &sent, &named).await;
+    sent["workspace"]["source"] = json!(OLD);
+    rig.accepted("operation/G", &sent).await;
+    assert_eq!(
+        rig.stored(AT_PARENT.0, AT_PARENT.1)["workspace"]["settings"]["token"],
+        PLANTED
+    );
+    // A write that keeps no credential changes the source as before.
+    let mut typed = parent();
+    typed["workspace"]["source"] = json!(NEW);
+    rig.accepted("operation/G", &typed).await;
+}
+
+#[tokio::test]
+async fn an_inherited_credential_is_not_taken_to_a_childs_own_source() {
+    let rig = rig().await;
+    rig.seed(AT_PARENT.0, AT_PARENT.1, &parent());
+    rig.seed(AT_CHILD.0, AT_CHILD.1, &child());
+    let mut sent = child();
+    sent["workspace"]["source"] = json!(NEW);
+    let named = ["workspace.settings.token", "workspace.source"];
+    rig.refused(AT_CHILD, "operation/H", &sent, &named).await;
+    let mut redirected = child();
+    redirected["workspace"]["settings"] = json!({"remote": NEW});
+    rig.refused(
+        AT_CHILD,
+        "operation/H",
+        &redirected,
+        &["workspace.settings.token", "workspace.settings.remote"],
+    )
+    .await;
+    // A new Operation under the same parent, with a source of its own.
+    let (status, answer) = rig.put("operation/J", &sent).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(answer.contains("workspace.source"), "{answer}");
+    assert!(!answer.contains(PLANTED), "{answer}");
+
+    let mut described = child();
+    described["description"] = json!("the same place");
+    rig.accepted("operation/H", &described).await;
+    rig.accepted("operation/J", &json!({"parent": "G"})).await;
+    // A credential typed here is this Operation's own.
+    sent["workspace"]["settings"] = json!({"token": "its-own"});
+    rig.accepted("operation/H", &sent).await;
+}
+
+#[tokio::test]
+async fn an_agents_env_is_compared_beside_its_handler_settings() {
+    let rig = rig().await;
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &agent());
+    let mut sent = agent();
+    sent["handler_settings"]["token"] = json!("<redacted>");
+    sent["env"]["BASE"] = json!(NEW);
+    rig.refused(
+        AT_AGENT,
+        "agent/007",
+        &sent,
+        &["handler_settings.token", "env"],
+    )
+    .await;
+    sent["env"]["BASE"] = json!(OLD);
+    rig.accepted("agent/007", &sent).await;
+    assert_eq!(
+        rig.stored(AT_AGENT.0, AT_AGENT.1)["handler_settings"]["token"],
+        PLANTED
+    );
+    let mut typed = agent();
+    typed["env"]["BASE"] = json!(NEW);
+    rig.accepted("agent/007", &typed).await;
+}
+
+/// A route has no name to find its settings by, so nothing is put back in one, whatever its `env` says.
+#[tokio::test]
+async fn nothing_is_put_back_in_a_routes_handler_settings() {
+    let rig = rig().await;
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &routed());
+    let mut sent = routed();
+    sent["route"][0]["handler_settings"]["token"] = json!("<redacted>");
+    for base in [OLD, NEW] {
+        sent["route"][0]["env"]["BASE"] = json!(base);
+        let before = rig.stored(AT_AGENT.0, AT_AGENT.1);
+        let (status, answer) = rig.put("agent/007", &sent).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(!answer.contains(PLANTED), "{answer}");
+        assert_eq!(rig.stored(AT_AGENT.0, AT_AGENT.1), before);
     }
 }
