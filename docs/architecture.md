@@ -52,6 +52,9 @@ serves provider discovery and the Mission lifecycle; the scheduler leases briefs
 Registry, selects an Agent, creates a safe house and starts a Run. Mission records
 persist, so a restarted Station reattaches to Runs by their Run ID.
 
+![Universal Exports: a globe over its name](assets/universal-exports-light.svg#only-light)
+![Universal Exports: a globe over its name](assets/universal-exports-dark.svg#only-dark)
+
 **Universal Exports** (`universal-exports` crate) is the only public entry point. It
 authenticates users (Authenticator and Directory providers, or a trusted reverse-proxy
 identity), applies the authorization policy per Operation, issues attach grants and

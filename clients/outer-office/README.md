@@ -402,6 +402,30 @@ that module, run `dart run tool/build_browser_link.dart`. Set
 `AI6_BROWSER_NOISE_CHECKOUT` to use a local checkout containing the pinned
 `coqui-peer-noise` revision.
 
+## Icons and marks
+
+Outer Office's mark is a pair of O letters in a rifled bore. It is the app's icon (web page,
+installed web app, Windows, Linux), its wordmark on the sign-in page and the top bar, the web
+splash and the Windows notices. AI6's shield and seal and Universal Exports' globe are the
+documentation's. Moneypenny keeps her portrait, `assets/brand/moneypenny-128.png`.
+
+Provenance: the marks are vector masters in `assets/brand/`, drawn 2026-10-30 by Claude
+(Anthropic, `claude-sonnet-5-5`) as plain SVG geometry, after concept sketches made with an image
+generation tool, none of which is traced or shipped; no font, stock or reference art is in them.
+Every raster icon is exported from those masters by `tool/brand_icons.dart`
+([which file, from which master, at which size](assets/brand/README.md)). After a change to a
+master:
+
+```sh
+flutter test tool/brand_icons.dart        # writes the exports
+flutter test test/brand_icons_test.dart   # fails when one no longer matches its master
+```
+
+On Linux the build's bundle holds the icon theme files and `Dev.Boriken.OuterOffice.desktop`
+under `share/`. The runner gives its windows the icon from there; on Wayland a compositor takes it
+from the installed desktop entry, so a package copies `share/` under its prefix and puts
+`outer_office` on `PATH`.
+
 ## No outside requests by default
 
 Outer Office ships everything it shows: the Roboto font (Apache-2.0) for text and the

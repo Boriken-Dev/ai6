@@ -1,5 +1,8 @@
 # AI6
 
+![The AI6 seal](assets/ai6-seal-light.svg#only-light)
+![The AI6 seal](assets/ai6-seal-dark.svg#only-dark)
+
 AI6 is a self-hosted control plane for coding agents. You register **Operations**
 (projects and their policy), hand it **Missions** (briefs), and its **Stations** (nodes
 running the `ai6` daemon) post an Agent to each Mission and run it as a provider

@@ -18,6 +18,11 @@ with and checks each theme's chart series: a new text use on a new background jo
 list. Theme choices go through `OoAppearanceChooser` (`lib/theme/oo_appearance.dart`) and
 native windows build their app with `boardThemedApp`.
 
+The marks are SVG masters in `assets/brand/`; every icon (web, Windows, Linux, the macOS and Android
+sets, the docs' logo, the splash's inline drawing) is exported by `tool/brand_icons.dart`, run with
+`flutter test tool/brand_icons.dart`, and `test/brand_icons_test.dart` fails on a stale one. Never edit
+an export. Moneypenny's picture is her portrait, not the drawn mark.
+
 ## Boundaries
 
 - Universal Exports owns Station, Mission, Run and terminal-stream state; the app only presents it.
