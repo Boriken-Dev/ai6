@@ -28,6 +28,7 @@ RunSummary _run(
   String? reason,
   Attention? attention,
   double at = 100,
+  int sequence = 1,
   String mission = 'mission-007',
   String operation = 'G',
 }) => RunSummary(
@@ -37,7 +38,7 @@ RunSummary _run(
   state: state,
   reason: reason,
   attention: attention,
-  sequence: 1,
+  sequence: sequence,
   updatedAt: at,
   agent: '007',
 );
@@ -453,6 +454,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Recorded'), findsNothing);
   });
+
+  testWidgets(
+    'a signature is recorded though the Station has not moved the Run '
+    'on yet: its request is no longer offered for signing',
+    (tester) async {
+      final gateway = FakeGreenInk();
+      // As the board answers it after the signature: nothing about the Run is new.
+      final board = await _board(gateway, [
+        _run(
+          'provider-id-007',
+          state: 'blocked',
+          reason: 'green-ink',
+          attention: Attention.needsPerson,
+          sequence: 3,
+        ),
+      ]);
+      addTearDown(board.dispose);
+      await _show(tester, board, 1200);
+      await tester.tap(_row('provider-id-007'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Review and sign…'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+      expect(find.text('Recorded'), findsOneWidget);
+      expect(find.text('Review and sign…'), findsNothing);
+    },
+  );
 
   testWidgets('two presses on Review and sign, and two on Approve, before the '
       'page draws again are one dialog and one decision', (tester) async {

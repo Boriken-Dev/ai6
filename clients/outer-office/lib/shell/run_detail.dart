@@ -180,7 +180,12 @@ class _RunDetailState extends State<RunDetail> {
   });
 
   void _done(GreenInkRequestSummary request, GreenInkOutcome outcome) {
-    setState(() => _recorded = (outcome: outcome, request: request));
+    setState(() {
+      _recorded = (outcome: outcome, request: request);
+      // The Station may move the Run on much later: what waits is read now, not then.
+      _request = null;
+      _requestFor = null;
+    });
     // What the Run is now is the board's to say.
     unawaited(widget.board.refresh());
     SchedulerBinding.instance.addPostFrameCallback((_) {
