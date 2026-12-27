@@ -1494,7 +1494,14 @@ stored text back at the same place. A caller asks first what else the write chan
 ```rust
 pub fn held_paths(sent: &guatiao::Map, own: &[&str]) -> Vec<String>
 pub fn changed_destinations(sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
+pub fn changed_beside_credentials(credentials: &[SecretBearing<'_>], held: &[String], sent: &guatiao::Map, stored: &guatiao::Map, own: &[&str]) -> Vec<String>
+pub fn keep_redacted_beside(credentials: &[SecretBearing<'_>], sent: &mut guatiao::Map, stored: &guatiao::Map)
 ```
+
+A write that keeps a credential and may type another uses the last two: no place `credentials` mark is compared, or
+counted among a list's changed entries, so the answer does not depend on whether a typed credential equals the
+stored one. `held` names settings a read holds back though nothing says they are credentials: a text typed there is
+a change whatever it holds.
 
 `held_paths` is where `sent` holds `REDACTED`. `changed_destinations` is the settings `sent` changes
 that a kept credential depends on: everything but a number and a duration (`[seconds, nanoseconds]`), a list as one value, a

@@ -16,7 +16,12 @@ const OLD: &str = "https://old.example";
 const NEW: &str = "https://new.example";
 const ROLES: &str = r#"
     [role.managers]
-    actions = ["config.read", "config.manage"]
+    actions = ["config.read", "config.manage", "roster.read", "roster.manage"]
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:roster"
+    role = "managers"
 
     [[rule]]
     subject = "person:operator-007"
@@ -31,6 +36,16 @@ const ROLES: &str = r#"
     [[rule]]
     subject = "person:operator-007"
     scope = "config:unex"
+    role = "managers"
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:operation"
+    role = "managers"
+
+    [[rule]]
+    subject = "person:operator-007"
+    scope = "config:agent"
     role = "managers"
 "#;
 
@@ -52,6 +67,7 @@ async fn rig() -> Rig {
     "account_kinds": [{"id": "test-gateway", "title": "t", "provides": ["anthropic-api"],
         "settings": {"properties": {
             "api_key": {"type": "string", "x-sensitive": true},
+            "session_token": {"type": "string", "x-sensitive": true},
             "base_url": {"type": "string"},
             "timeout": {"type": "integer"},
             "port": {"type": "integer"},
@@ -61,17 +77,32 @@ async fn rig() -> Rig {
         json!({"id": id, "name": id, "version": "0", "digest": "", "kinds": ["ai6_secret"],
         "schema": {"type": "object", "properties": {
             "unlock": {"type": "string", "x-sensitive": true},
+            "second": {"type": "string", "x-sensitive": true},
+            "tokens": {"type": "array", "items": {"type": "string", "x-sensitive": true}},
             "server": {"type": "string"},
             "port": {"type": "integer"},
             "tries": {"type": "integer"}
         }}})
     };
+    // A safe house and a handler made for these tests: no provider of this repository marks a secret in an
+    // Operation's or an Agent's settings.
+    let marked = |id: &str, kind: &str, section: &str| {
+        json!({"id": id, "name": id, "version": "0", "digest": "", "kinds": [kind],
+        "schema": {"type": "object", "properties": {
+            "token": {"type": "string", "x-sensitive": true, "x-section": section},
+            "remote": {"type": "string", "x-section": section}
+        }}})
+    };
+    let handler = json!({"id": "claude", "name": "claude", "version": "0", "digest": "",
+        "kinds": ["ai6_agent_handler"], "schema": {"type": "object", "properties": {}}});
     served
         .registry
         .check_in(
             "worker",
             serde_json::from_value(json!({"operations": ["G"],
-                "providers": [account, secret("vault"), secret("other")]}))
+                "providers": [account, secret("vault"), secret("other"), handler,
+                    marked("vaulted", "ai6_safehouse", "operation"),
+                    marked("marked", "ai6_agent_handler", "agent")]}))
             .unwrap(),
         )
         .unwrap();
@@ -367,4 +398,403 @@ async fn an_apply_that_would_send_a_stored_credential_on_stores_none_of_its_reco
     assert_eq!(rig.stored(AT_VAULT.0, AT_VAULT.1)["server"], OLD);
     assert!(rig.stored(AT_UNEX.0, AT_UNEX.1)["login_tries_per_address"].is_null());
     assert_eq!(rig.refusals(), 2);
+}
+
+const SECOND: &str = "sk-planted-second-0452";
+
+/// What a write was answered with, and the audit rows it left.
+#[derive(Debug, PartialEq)]
+struct Answered {
+    status: StatusCode,
+    body: Value,
+    audited: Vec<(String, String, String)>,
+}
+
+impl Rig {
+    async fn answered(&self, request: reqwest::RequestBuilder) -> Answered {
+        let answer = request
+            .bearer_auth(&self.served.operator)
+            .send()
+            .await
+            .unwrap();
+        let status = answer.status();
+        // An error that is not a refusal answers in plain text.
+        let text = answer.text().await.unwrap();
+        let body = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        let mut audited: Vec<_> = self
+            .served
+            .registry
+            .list_audit(200)
+            .unwrap()
+            .into_iter()
+            .map(|row| (row.action, row.resource.unwrap_or_default(), row.target))
+            .collect();
+        audited.sort();
+        Answered {
+            status,
+            body,
+            audited,
+        }
+    }
+}
+
+/// `definition` written over `stored` at `path`, on a gateway of its own.
+async fn written(
+    at: (ConfigRecord, &str),
+    stored: &Value,
+    path: &str,
+    definition: &Value,
+) -> (Answered, Value) {
+    let rig = rig().await;
+    rig.seed(at.0, at.1, stored);
+    let request = reqwest::Client::new()
+        .put(format!(
+            "{}/v1/user/roster/{path}?confirm=true",
+            rig.served.base
+        ))
+        .json(definition);
+    let answered = rig.answered(request).await;
+    (answered, rig.stored(at.0, at.1))
+}
+
+/// The one record `definition` of `kind` applied over `stored`, on a gateway of its own.
+async fn applied(
+    at: (ConfigRecord, &str),
+    stored: &Value,
+    kind: &str,
+    definition: &Value,
+    dry_run: bool,
+) -> Answered {
+    let rig = rig().await;
+    rig.seed(at.0, at.1, stored);
+    rig.apply(kind, at.1, definition, dry_run).await
+}
+
+impl Rig {
+    async fn apply(&self, kind: &str, key: &str, definition: &Value, dry_run: bool) -> Answered {
+        let request = reqwest::Client::new()
+            .post(format!("{}/v1/user/resources/apply", self.served.base))
+            .json(&json!({"dry_run": dry_run, "confirm": true,
+                "records": [{"kind": kind, "key": key, "definition": definition}]}));
+        self.answered(request).await
+    }
+}
+
+fn vault_of_two() -> Value {
+    json!({"provider": "vault", "unlock": PLANTED, "second": SECOND, "server": OLD,
+        "tokens": ["token-one", SECOND, "token-three"]})
+}
+
+/// `vault_of_two` read and written back with `second` typed.
+fn typing_second(typed: &str) -> Value {
+    let mut sent = vault_of_two();
+    sent["unlock"] = json!("<redacted>");
+    sent["second"] = json!(typed);
+    sent["tokens"] = json!(["<redacted>", typed, "token-new"]);
+    sent
+}
+
+fn unex_of_two() -> Value {
+    json!({"secret_fields": ["bind_password", "client_secret"], "directory": "ldap",
+        "directory_config": {"url": OLD, "bind_password": PLANTED, "client_secret": SECOND}})
+}
+
+fn pool_of_two() -> Value {
+    let mut stored = pool(json!(PLANTED));
+    stored["allow_inline_credentials"] = json!(true);
+    stored["account"]["a"]["settings"]["session_token"] = json!(SECOND);
+    stored
+}
+
+#[tokio::test]
+async fn a_typed_credential_beside_a_kept_one_is_answered_alike_whatever_it_is() {
+    let mut pool_sent = [pool_of_two(), pool_of_two()];
+    let mut unex_sent = [unex_of_two(), unex_of_two()];
+    for (at, typed) in [SECOND, "a-guess"].into_iter().enumerate() {
+        pool_sent[at]["account"]["a"]["settings"]["api_key"] = json!("<redacted>");
+        pool_sent[at]["account"]["a"]["settings"]["session_token"] = json!(typed);
+        unex_sent[at]["directory_config"]["bind_password"] = json!("<redacted>");
+        unex_sent[at]["directory_config"]["client_secret"] = json!(typed);
+    }
+    let cases = [
+        (
+            AT_VAULT,
+            "secret_provider/v",
+            vault_of_two(),
+            [typing_second(SECOND), typing_second("a-guess")],
+            StatusCode::OK,
+        ),
+        // A typed credential of a pool is moved into a secret, which takes a right on secrets: refused either way.
+        (
+            AT_POOL,
+            "pool/gw",
+            pool_of_two(),
+            pool_sent,
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            AT_UNEX,
+            "unex/settings",
+            unex_of_two(),
+            unex_sent,
+            StatusCode::OK,
+        ),
+    ];
+    for (at, path, stored, [right, wrong], status) in cases {
+        let (answered, kept) = written(at, &stored, path, &right).await;
+        assert_eq!(answered.status, status, "{path}: {answered:?}");
+        let after = if status == StatusCode::OK {
+            stored_with_tokens(&stored)
+        } else {
+            stored.clone()
+        };
+        assert_eq!(kept, after, "{path}");
+        let (other, _) = written(at, &stored, path, &wrong).await;
+        assert_eq!(answered, other, "{path}");
+    }
+}
+
+/// `stored` after `typing_second` wrote its list: only the vault's record has one.
+fn stored_with_tokens(stored: &Value) -> Value {
+    let mut after = stored.clone();
+    if after.get("tokens").is_some() {
+        after["tokens"] = json!(["token-one", SECOND, "token-new"]);
+    }
+    after
+}
+
+#[tokio::test]
+async fn a_changed_address_beside_a_typed_credential_is_refused_and_does_not_name_it() {
+    let mut answers = Vec::new();
+    for typed in [SECOND, "a-guess"] {
+        let mut sent = typing_second(typed);
+        sent["server"] = json!(NEW);
+        let (answered, kept) = written(AT_VAULT, &vault_of_two(), "secret_provider/v", &sent).await;
+        assert_eq!(answered.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let refused = answered.body["refused"].as_str().unwrap();
+        assert!(refused.contains("changes server,"), "{refused}");
+        assert_eq!(kept, vault_of_two());
+        answers.push(answered);
+    }
+    assert_eq!(answers[0], answers[1]);
+}
+
+/// Of a provider no host reports, and of a name `secret_fields` holds that says nothing of a credential, nothing
+/// tells a credential from an address: what is typed there counts as a change, the same as stored or not.
+#[tokio::test]
+async fn a_held_setting_that_may_be_an_address_counts_as_changed_when_typed() {
+    let stored = json!({"provider": "nowhere", "password": PLANTED, "unlock": SECOND});
+    let listed = json!({"secret_fields": ["bind_password", "url"], "directory": "ldap",
+        "directory_config": {"url": OLD, "bind_password": PLANTED}});
+    let mut elsewhere = [Vec::new(), Vec::new()];
+    for typed in [SECOND, "a-guess"] {
+        let sent = json!({"provider": "nowhere", "password": "<redacted>", "unlock": typed});
+        let (answered, kept) = written(AT_VAULT, &stored, "secret_provider/v", &sent).await;
+        assert_eq!(answered.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(kept, stored);
+        elsewhere[0].push(answered);
+    }
+    for typed in [OLD, NEW] {
+        let mut sent = listed.clone();
+        sent["directory_config"]["bind_password"] = json!("<redacted>");
+        sent["directory_config"]["url"] = json!(typed);
+        let (answered, kept) = written(AT_UNEX, &listed, "unex/settings", &sent).await;
+        assert_eq!(answered.status, StatusCode::UNPROCESSABLE_ENTITY);
+        let refused = answered.body["refused"].as_str().unwrap();
+        assert!(refused.contains("directory_config.url"), "{refused}");
+        assert_eq!(kept, listed);
+        elsewhere[1].push(answered);
+    }
+    for answers in elsewhere {
+        assert_eq!(answers[0], answers[1]);
+    }
+}
+
+#[tokio::test]
+async fn an_apply_and_its_dry_run_answer_alike_whatever_a_typed_credential_is() {
+    let mut unlisting = [unex_of_two(), unex_of_two()];
+    let mut listed = [unex_of_two(), unex_of_two()];
+    for (at, typed) in [SECOND, "a-guess"].into_iter().enumerate() {
+        for sent in [&mut unlisting[at], &mut listed[at]] {
+            sent["directory_config"]["bind_password"] = json!("<redacted>");
+            sent["directory_config"]["client_secret"] = json!(typed);
+        }
+        // The write that takes a name off the list still types what a read held back.
+        unlisting[at]["secret_fields"] = json!(["bind_password"]);
+    }
+    let cases = [
+        (
+            AT_VAULT,
+            "secret_provider",
+            vault_of_two(),
+            [typing_second(SECOND), typing_second("a-guess")],
+        ),
+        (AT_UNEX, "unex", unex_of_two(), listed),
+        (AT_UNEX, "unex", unex_of_two(), unlisting),
+    ];
+    for (at, kind, stored, [right, wrong]) in cases {
+        let answered = applied(at, &stored, kind, &right, true).await;
+        assert_eq!(answered.status, StatusCode::OK, "{kind}: {answered:?}");
+        assert_eq!(answered.body["records"][0]["change"], "changed", "{kind}");
+        assert_eq!(answered.body["records"][0]["revision"], "", "{kind}");
+        assert_eq!(answered, applied(at, &stored, kind, &wrong, true).await);
+
+        let mut real = applied(at, &stored, kind, &right, false).await;
+        let mut other = applied(at, &stored, kind, &wrong, false).await;
+        assert_eq!(real.body["applied"], true, "{kind}: {real:?}");
+        // Stored, each record has the revision of what it now holds.
+        for answered in [&mut real, &mut other] {
+            answered.body["records"][0]["revision"] = json!("");
+        }
+        assert_eq!(real, other, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn the_same_document_applied_again_is_unchanged() {
+    let rig = rig().await;
+    rig.seed(AT_VAULT.0, AT_VAULT.1, &vault_of_two());
+    let mut shown = vault_of_two();
+    shown["unlock"] = json!("<redacted>");
+    shown["second"] = json!("<redacted>");
+    shown["tokens"] = json!(["<redacted>", "<redacted>", "<redacted>"]);
+    // Written with its credentials, and as a read shows it.
+    for document in [vault_of_two(), shown] {
+        for dry_run in [false, false, true] {
+            let answered = rig.apply("secret_provider", "v", &document, dry_run).await;
+            assert_eq!(answered.status, StatusCode::OK, "{answered:?}");
+            assert_eq!(answered.body["records"][0]["change"], "unchanged");
+            assert!(answered.body["revision"].is_null(), "{answered:?}");
+            assert!(
+                !answered.audited.iter().any(|row| row.0 == "roster.update"),
+                "{answered:?}"
+            );
+        }
+    }
+}
+
+const AT_PARENT: (ConfigRecord, &str) = (ConfigRecord::Operation, "G");
+const AT_CHILD: (ConfigRecord, &str) = (ConfigRecord::Operation, "H");
+const AT_AGENT: (ConfigRecord, &str) = (ConfigRecord::Agent, "007");
+
+fn parent() -> Value {
+    json!({"workspace": {"provider": "vaulted", "source": OLD,
+        "settings": {"token": PLANTED, "remote": OLD}}})
+}
+
+fn child() -> Value {
+    json!({"parent": "G", "workspace": {"source": OLD}})
+}
+
+fn agent() -> Value {
+    json!({"handler": "marked", "handler_settings": {"token": PLANTED}, "env": {"BASE": OLD}})
+}
+
+fn routed() -> Value {
+    json!({"route": [{"handler": "marked", "handler_settings": {"token": PLANTED}, "env": {"BASE": OLD}}]})
+}
+
+impl Rig {
+    async fn accepted(&self, path: &str, definition: &Value) {
+        let (status, answer) = self.put(path, definition).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn an_operations_source_is_compared_beside_its_safe_house_settings() {
+    let rig = rig().await;
+    rig.seed(AT_PARENT.0, AT_PARENT.1, &parent());
+    let mut sent = parent();
+    sent["workspace"]["settings"]["token"] = json!("<redacted>");
+    sent["workspace"]["source"] = json!(NEW);
+    let named = ["workspace.settings.token", "workspace.source"];
+    rig.refused(AT_PARENT, "operation/G", &sent, &named).await;
+    sent["workspace"].as_object_mut().unwrap().remove("source");
+    rig.refused(AT_PARENT, "operation/G", &sent, &named).await;
+    sent["workspace"]["source"] = json!(OLD);
+    rig.accepted("operation/G", &sent).await;
+    assert_eq!(
+        rig.stored(AT_PARENT.0, AT_PARENT.1)["workspace"]["settings"]["token"],
+        PLANTED
+    );
+    // A write that keeps no credential changes the source as before.
+    let mut typed = parent();
+    typed["workspace"]["source"] = json!(NEW);
+    rig.accepted("operation/G", &typed).await;
+}
+
+#[tokio::test]
+async fn an_inherited_credential_is_not_taken_to_a_childs_own_source() {
+    let rig = rig().await;
+    rig.seed(AT_PARENT.0, AT_PARENT.1, &parent());
+    rig.seed(AT_CHILD.0, AT_CHILD.1, &child());
+    let mut sent = child();
+    sent["workspace"]["source"] = json!(NEW);
+    let named = ["workspace.settings.token", "workspace.source"];
+    rig.refused(AT_CHILD, "operation/H", &sent, &named).await;
+    let mut redirected = child();
+    redirected["workspace"]["settings"] = json!({"remote": NEW});
+    rig.refused(
+        AT_CHILD,
+        "operation/H",
+        &redirected,
+        &["workspace.settings.token", "workspace.settings.remote"],
+    )
+    .await;
+    // A new Operation under the same parent, with a source of its own.
+    let (status, answer) = rig.put("operation/J", &sent).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(answer.contains("workspace.source"), "{answer}");
+    assert!(!answer.contains(PLANTED), "{answer}");
+
+    let mut described = child();
+    described["description"] = json!("the same place");
+    rig.accepted("operation/H", &described).await;
+    rig.accepted("operation/J", &json!({"parent": "G"})).await;
+    // A credential typed here is this Operation's own.
+    sent["workspace"]["settings"] = json!({"token": "its-own"});
+    rig.accepted("operation/H", &sent).await;
+}
+
+#[tokio::test]
+async fn an_agents_env_is_compared_beside_its_handler_settings() {
+    let rig = rig().await;
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &agent());
+    let mut sent = agent();
+    sent["handler_settings"]["token"] = json!("<redacted>");
+    sent["env"]["BASE"] = json!(NEW);
+    rig.refused(
+        AT_AGENT,
+        "agent/007",
+        &sent,
+        &["handler_settings.token", "env"],
+    )
+    .await;
+    sent["env"]["BASE"] = json!(OLD);
+    rig.accepted("agent/007", &sent).await;
+    assert_eq!(
+        rig.stored(AT_AGENT.0, AT_AGENT.1)["handler_settings"]["token"],
+        PLANTED
+    );
+    let mut typed = agent();
+    typed["env"]["BASE"] = json!(NEW);
+    rig.accepted("agent/007", &typed).await;
+}
+
+/// A route has no name to find its settings by, so nothing is put back in one, whatever its `env` says.
+#[tokio::test]
+async fn nothing_is_put_back_in_a_routes_handler_settings() {
+    let rig = rig().await;
+    rig.seed(AT_AGENT.0, AT_AGENT.1, &routed());
+    let mut sent = routed();
+    sent["route"][0]["handler_settings"]["token"] = json!("<redacted>");
+    for base in [OLD, NEW] {
+        sent["route"][0]["env"]["BASE"] = json!(base);
+        let before = rig.stored(AT_AGENT.0, AT_AGENT.1);
+        let (status, answer) = rig.put("agent/007", &sent).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+        assert!(!answer.contains(PLANTED), "{answer}");
+        assert_eq!(rig.stored(AT_AGENT.0, AT_AGENT.1), before);
+    }
 }

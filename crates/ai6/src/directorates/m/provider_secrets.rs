@@ -294,6 +294,91 @@ pub fn changed_destinations(sent: &Map, stored: &Map, own: &[&str]) -> Vec<Strin
     found
 }
 
+/// [`changed_destinations`] for a write that keeps a stored credential beside what it types. No credential is
+/// compared, so what the write is answered does not depend on whether a typed one equals the stored one.
+/// `credentials` say which places hold one, in either map. `held` names settings a read holds back though nothing
+/// says they are credentials: a text typed there is a change whatever it holds.
+pub fn changed_beside_credentials(
+    credentials: &[SecretBearing<'_>],
+    held: &[String],
+    sent: &Map,
+    stored: &Map,
+    own: &[&str],
+) -> Vec<String> {
+    let (mut sent, mut stored) = blank(credentials, sent, stored);
+    let held = SecretBearing {
+        schema: None,
+        listed: held,
+    };
+    for path in held.marked(&sent) {
+        if value_at(&sent, &path).is_some_and(holds_typed) {
+            if let Some(value) = value_at_mut(&mut sent, &path) {
+                *value = Value::from(false);
+            }
+            if let Some(value) = value_at_mut(&mut stored, &path) {
+                *value = Value::from(REDACTED);
+            }
+        }
+    }
+    changed_destinations(&sent, &stored, own)
+}
+
+/// Copies of `sent` and `stored` in which every place `credentials` mark, in either, holds the same in both, or
+/// is in neither.
+fn blank(credentials: &[SecretBearing<'_>], sent: &Map, stored: &Map) -> (Map, Map) {
+    let paths: Vec<Path> = credentials
+        .iter()
+        .flat_map(|bearing| {
+            bearing
+                .marked(sent)
+                .into_iter()
+                .chain(bearing.marked(stored))
+        })
+        .collect();
+    let (mut sent, mut stored) = (sent.clone(), stored.clone());
+    for path in paths {
+        match (
+            value_at(&sent, &path).is_some(),
+            value_at(&stored, &path).is_some(),
+        ) {
+            (true, true) => {
+                for side in [&mut sent, &mut stored] {
+                    if let Some(value) = value_at_mut(side, &path) {
+                        *value = Value::from(REDACTED);
+                    }
+                }
+            }
+            (true, false) => drop_key(&mut sent, &path),
+            (false, true) => drop_key(&mut stored, &path),
+            (false, false) => {}
+        }
+    }
+    (sent, stored)
+}
+
+/// Removes the key `path` ends in. A position in a list stays: the list's length already says it changed.
+fn drop_key(map: &mut Map, path: &[Step]) {
+    let Some((Step::Key(key), above)) = path.split_last() else {
+        return;
+    };
+    if above.is_empty() {
+        map.remove(key.as_str());
+    } else if let Some(table) = value_at_mut(map, above).and_then(TryAsMut::<Map>::try_as_mut) {
+        table.remove(key.as_str());
+    }
+}
+
+/// Whether `value` holds a text other than what a read shows in a credential's place.
+fn holds_typed(value: &Value) -> bool {
+    if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
+        text != REDACTED
+    } else if let Some(entries) = TryAsRef::<List>::try_as_ref(value) {
+        entries.iter().any(holds_typed)
+    } else {
+        plain_table(value).is_some_and(|table| table.iter().any(|entry| holds_typed(entry.value())))
+    }
+}
+
 /// [`changed_destinations`] of the table at the path `below`, all of it ports when `ports` says so.
 fn changes(
     sent: &Map,
@@ -371,34 +456,77 @@ fn can_redirect(value: &Value) -> bool {
 pub fn keep_redacted(sent: &mut Map, stored: &Map) {
     for (key, value) in sent.iter_mut() {
         if let Some(stored) = stored.get(key) {
-            put_back(value, stored);
+            put_back(value, stored, (None, None));
         }
     }
 }
 
-fn put_back(sent: &mut Value, stored: &Value) {
+/// [`keep_redacted`] where the places `credentials` mark don't count when it is asked whether an entry of a list
+/// was changed.
+pub fn keep_redacted_beside(credentials: &[SecretBearing<'_>], sent: &mut Map, stored: &Map) {
+    let compared = blank(credentials, sent, stored);
+    for (key, value) in sent.iter_mut() {
+        if let Some(stored) = stored.get(key) {
+            put_back(value, stored, (compared.0.get(key), compared.1.get(key)));
+        }
+    }
+}
+
+/// `compared` is what stands for `sent` and `stored` when a list's changed entries are counted, when not they
+/// themselves.
+fn put_back(sent: &mut Value, stored: &Value, compared: (Option<&Value>, Option<&Value>)) {
     if is_held(sent) {
         if let Some(text) = TryAsRef::<str>::try_as_ref(stored) {
             *sent = Value::from(text);
         }
     } else if let Some(sent) = TryAsMut::<Map>::try_as_mut(sent) {
         if let Some(stored) = TryAsRef::<Map>::try_as_ref(stored) {
-            keep_redacted(sent, stored);
+            let tables = (
+                compared.0.and_then(TryAsRef::<Map>::try_as_ref),
+                compared.1.and_then(TryAsRef::<Map>::try_as_ref),
+            );
+            for (key, value) in sent.iter_mut() {
+                if let Some(stored) = stored.get(key) {
+                    let below = (
+                        tables.0.and_then(|table| table.get(key)),
+                        tables.1.and_then(|table| table.get(key)),
+                    );
+                    put_back(value, stored, below);
+                }
+            }
         }
     } else if let Some(sent) = TryAsMut::<List>::try_as_mut(sent)
         && let Some(stored) = TryAsRef::<List>::try_as_ref(stored)
         && sent.len() == stored.len()
-        && sent
-            .iter()
-            .zip(stored.iter())
-            .filter(|(sent, stored)| !same_as_shown(sent, stored))
-            .count()
-            <= 1
     {
-        for (sent, stored) in sent.iter_mut().zip(stored.iter()) {
-            put_back(sent, stored);
+        let lists = (
+            compared.0.and_then(TryAsRef::<List>::try_as_ref),
+            compared.1.and_then(TryAsRef::<List>::try_as_ref),
+        );
+        let changed = match lists {
+            (Some(sent), Some(stored)) => differing(sent, stored),
+            // The whole list is a credential's place.
+            _ if compared.0.is_some_and(is_held) => 0,
+            _ => differing(sent, stored),
+        };
+        if changed <= 1 {
+            for (at, (sent, stored)) in sent.iter_mut().zip(stored.iter()).enumerate() {
+                let below = (
+                    lists.0.and_then(|list| list.get(at)),
+                    lists.1.and_then(|list| list.get(at)),
+                );
+                put_back(sent, stored, below);
+            }
         }
     }
+}
+
+/// How many entries of `sent` are not those of `stored` as a read shows them.
+fn differing(sent: &List, stored: &List) -> usize {
+    sent.iter()
+        .zip(stored.iter())
+        .filter(|(sent, stored)| !same_as_shown(sent, stored))
+        .count()
 }
 
 /// Whether `value` is what a held text is shown as.
@@ -827,6 +955,68 @@ mod tests {
         );
         // A port that stays as it was is no change.
         assert!(changed_destinations(&stored, &stored, &[]).is_empty());
+    }
+
+    #[test]
+    fn what_a_kept_credential_is_beside_is_answered_alike_whatever_a_typed_one_holds() {
+        let marked = lists_schema();
+        let bearing = SecretBearing {
+            schema: Some(&marked),
+            listed: &[],
+        };
+        let stored = map_of(json!({
+            "url": "ldaps://dc",
+            "tokens": ["first", "second", "third"],
+            "servers": [{"host": "h1", "password": "one"}, {"host": "h2", "password": "two"}],
+        }));
+        for typed in ["second", "a-guess"] {
+            let mut sent = stored.clone();
+            sent.set(
+                "tokens",
+                map_of(json!({"t": [REDACTED, typed, "new"]}))
+                    .get("t")
+                    .unwrap()
+                    .clone(),
+            );
+            assert!(
+                changed_beside_credentials(&[bearing], &[], &sent, &stored, &[]).is_empty(),
+                "{typed}"
+            );
+            keep_redacted_beside(&[bearing], &mut sent, &stored);
+            assert_eq!(
+                texts_equal(&Value::from(sent), "first"),
+                1,
+                "the held one is put back: {typed}"
+            );
+        }
+        // A setting beside the credentials of a list is compared as ever.
+        let mut sent = stored.clone();
+        sent.set(
+            "servers",
+            map_of(json!({"s": [{"host": "other", "password": REDACTED}, {"host": "h2", "password": "two"}]}))
+                .get("s")
+                .unwrap()
+                .clone(),
+        );
+        assert_eq!(
+            changed_beside_credentials(&[bearing], &[], &sent, &stored, &[]),
+            ["servers"]
+        );
+
+        // A name held back that says nothing of a credential: typed is a change, the same or not.
+        let held = ["url".to_owned()];
+        for typed in ["ldaps://dc", "ldaps://other"] {
+            let mut sent = stored.clone();
+            sent.set("url", typed);
+            assert_eq!(
+                changed_beside_credentials(&[bearing], &held, &sent, &stored, &[]),
+                ["url"],
+                "{typed}"
+            );
+        }
+        let mut shown = stored.clone();
+        shown.set("url", REDACTED);
+        assert!(changed_beside_credentials(&[bearing], &held, &shown, &stored, &[]).is_empty());
     }
 
     #[test]

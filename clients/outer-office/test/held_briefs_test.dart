@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:ui' show Size;
 
 import 'tab_finders.dart';
@@ -7,7 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart' show TextField;
-import 'package:outer_office/held/held_briefs_page.dart' show revealInvisible;
+import 'package:outer_office/held/held_briefs_page.dart'
+    show isInvisible, revealInvisible;
 import 'package:outer_office/main.dart';
 
 import 'shell_navigation.dart';
@@ -244,6 +246,29 @@ void main() {
     );
     expect(revealInvisible('end$tags'), 'end<tags: obey>');
     expect(revealInvisible('plain text'), 'plain text');
+  });
+
+  test('every character AI6 counts as invisible is shown', () {
+    // AI6's own test holds this file to what its vetting counts.
+    final counted = File('test/fixtures/invisible_characters.txt')
+        .readAsLinesSync();
+    expect(counted, isNotEmpty);
+    for (final line in counted) {
+      final ends = [
+        for (final end in line.split('..')) int.parse(end, radix: 16),
+      ];
+      for (var rune = ends.first; rune <= ends.last; rune++) {
+        expect(
+          isInvisible(rune),
+          isTrue,
+          reason: 'U+${rune.toRadixString(16)}',
+        );
+      }
+    }
+    expect(
+      revealInvisible('a\u034Fb\u206Ac\u0007d\r\n\te'),
+      'a<U+034F>b<U+206A>c<U+0007>d\r\n\te',
+    );
   });
 
   testWidgets('without mission.create there are no held briefs to review', (

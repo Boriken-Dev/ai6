@@ -360,8 +360,9 @@ impl DetachedRun {
 }
 
 impl TerminalRun for DetachedRun {
+    /// `0`: the harness is a process of the Theater, and its ID would name another program here.
     fn pid(&self) -> i64 {
-        self.pid
+        0
     }
 
     fn read(&self, dst: &mut [u8], timeout_ms: i64) -> Result<i64, ProviderError> {
@@ -492,6 +493,25 @@ mod tests {
         );
         assert!(environment_file(&spec(&[("NOT-A-NAME", "x")])).is_err());
         assert!(environment_file(&spec(&[("A", "nul\0")])).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_harness_on_a_theater_gives_this_machine_no_process_id() {
+        let case = tempfile::tempdir().unwrap();
+        let theater = crate::station::transports::testing::ShellTransport::new(case.path(), None);
+        let client = Arc::new(TransportClient::new(Box::new(theater)));
+        let terminal = DetachedTerminal::new(client, "m-1", DetachedLimits::default());
+        let spec = Spec {
+            argv: vec!["sleep".to_owned(), "30".to_owned()],
+            cwd: None,
+            env: None,
+            rows: 24,
+            cols: 80,
+        };
+        let run = terminal.spawn(&spec.to_value().unwrap()).unwrap();
+        assert_eq!(run.pid(), 0);
+        run.kill().unwrap();
     }
 
     #[test]

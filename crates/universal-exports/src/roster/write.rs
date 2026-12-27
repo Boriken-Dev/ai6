@@ -179,6 +179,14 @@ pub(crate) fn store_moved(
     }
 }
 
+/// A record with the credentials it keeps put back.
+pub(super) struct Restored {
+    pub(super) definition: StoredRecord,
+    /// Where it types a credential beside one it keeps ([`crate::config_secrets::typed_secrets`]); empty when it
+    /// keeps none.
+    pub(super) typed: Vec<String>,
+}
+
 /// `definition` with the credentials a read showed as `<redacted>` put back from the stored record of the same key,
 /// whatever the family: a record read and written back must not store the placeholder in place of a credential.
 /// The inner `Err` is why the write is refused: it would keep a stored credential while changing something that may
@@ -190,33 +198,55 @@ pub(super) async fn restore_redacted(
     scope: &ai6::ConfigScope,
     key: &str,
     mut definition: StoredRecord,
-) -> Result<Result<StoredRecord, String>, ApiError> {
+) -> Result<Result<Restored, String>, ApiError> {
     let held = crate::config_secrets::placeholder_at(&definition).is_some();
     // A pool keeps a stored credential by the reference to the secret it was moved into as well.
     let moved = record == ConfigRecord::Pool
         && !ai6::directorates::q::inline_seal::moved_secrets(&definition, key).is_empty();
-    if !held && !moved {
-        return Ok(Ok(definition));
+    // An Operation under another one takes its safe house settings, whatever it sends itself.
+    let under = record == ConfigRecord::Operation && definition.get("parent").is_some();
+    if !held && !moved && !under {
+        return Ok(Ok(Restored {
+            definition,
+            typed: Vec::new(),
+        }));
     }
-    let reports = if matches!(record, ConfigRecord::Unex | ConfigRecord::Pool) {
-        Vec::new()
-    } else {
-        crate::providers::every_host(gateway).await?
+    let reports = match record {
+        ConfigRecord::Unex => Vec::new(),
+        ConfigRecord::Operation if !held => crate::providers::every_host(gateway)
+            .await
+            .unwrap_or_default(),
+        // With no host to ask, every text of an account counts as one that may be a credential or an address.
+        ConfigRecord::Pool => crate::providers::every_host(gateway)
+            .await
+            .unwrap_or_default(),
+        _ => crate::providers::every_host(gateway).await?,
     };
     let (source, scope, key) = (source.clone(), scope.clone(), key.to_owned());
     tokio::task::spawn_blocking(move || {
+        let mut typed = Vec::new();
+        use crate::config_secrets as held;
+        if under {
+            let operations = source.definitions(record, &scope)?.records;
+            let operations = operations.into_iter().collect();
+            if let Err(diverted) = held::keep_inherited(&key, &definition, &operations, &reports) {
+                return Ok(Err(diverted.refusal()));
+            }
+        }
         if let Some(stored) = stored_record(source.as_ref(), record, &scope, &key)? {
-            use crate::config_secrets as held;
+            typed = held::typed_secrets(record, &definition, &stored, &reports);
             let kept = match record {
                 ConfigRecord::Unex => held::keep_redacted_unex(&mut definition, &stored),
-                ConfigRecord::Pool => held::keep_redacted_pool(&mut definition, &key, &stored),
+                ConfigRecord::Pool => {
+                    held::keep_redacted_pool(&mut definition, &key, &stored, &reports)
+                }
                 other => held::keep_redacted_settings(other, &mut definition, &stored, &reports),
             };
             if let Err(diverted) = kept {
                 return Ok(Err(diverted.refusal()));
             }
         }
-        Ok::<Result<StoredRecord, String>, ai6::RosterError>(Ok(definition))
+        Ok::<Result<Restored, String>, ai6::RosterError>(Ok(Restored { definition, typed }))
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -297,7 +327,7 @@ pub(crate) async fn put_record(
     let target = target_of(record, &scope, &key);
     let mut definition =
         match restore_redacted(&gateway, &source, record, &scope, &key, definition).await? {
-            Ok(definition) => definition,
+            Ok(restored) => restored.definition,
             Err(refused) => {
                 audit(
                     &gateway,

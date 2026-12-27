@@ -84,6 +84,17 @@ the credential again, or put the field back. The same applies to a pool account 
 moved to a secret and shows as that secret's reference. A list is one setting, so a change inside it
 counts.
 
+A credential's own setting is not among the compared ones (what the provider's schema marks, or, of a provider
+no host reports, a setting whose name says it holds one), so a write that keeps one credential and types another is
+answered alike whatever is typed. A setting held back though its name says nothing of a credential counts as changed
+when typed. An apply and its dry run report a record that types a credential beside one it keeps as `changed`
+whatever it types, and a dry run gives it no revision.
+
+Some settings beside a provider's own say where it is reached, and count as well: an Operation's `workspace.source`
+beside `workspace.settings`, and an Agent's `env` beside `handler_settings`. An Operation under another takes its
+safe house settings, so a write of it that takes an inherited credential to a `workspace.source`, safe house or setting
+of its own is refused too: type the credential in its own `workspace.settings`.
+
 ## Several sign-in providers
 
 The `unex` record's `authenticators` is an ordered list; each entry is a provider and its

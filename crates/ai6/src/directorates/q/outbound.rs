@@ -470,6 +470,30 @@ mod tests {
         );
     }
 
+    /// Outer Office shows what is counted here: its test reads the same file.
+    #[test]
+    fn outer_offices_list_of_invisible_characters_is_this_one() {
+        let mut ranges: Vec<(u32, u32)> = Vec::new();
+        for character in ('\0'..=char::MAX).filter(|character| invisible(*character)) {
+            let code = u32::from(character);
+            match ranges.last_mut() {
+                Some((_, last)) if *last + 1 == code => *last = code,
+                _ => ranges.push((code, code)),
+            }
+        }
+        let counted: String = ranges
+            .iter()
+            .map(|(first, last)| format!("{first:04X}..{last:04X}\n"))
+            .collect();
+        assert_eq!(
+            include_str!(
+                "../../../../../clients/outer-office/test/fixtures/invisible_characters.txt"
+            ),
+            counted,
+            "write this list to the file, and have `isInvisible` of Outer Office count it"
+        );
+    }
+
     #[test]
     fn invisible_characters_empty_and_long_text_are_refused() {
         for text in [
