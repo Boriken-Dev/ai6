@@ -154,11 +154,15 @@ void appTests() {
   ) async {
     await demoAt(tester, const Size(1400, 900));
     await tester.tap(find.byTooltip('Copy link to this page'));
-    // The clipboard answers outside the test's fake clock.
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 50)),
-    );
-    await tester.pump();
+    // The clipboard answers outside the test's fake clock, and the notice can need more than
+    // one turn of the real one: a loaded machine takes longer than any one delay.
+    for (var turn = 0; turn < 200; turn++) {
+      if (find.textContaining('Copied https://').evaluate().isNotEmpty) break;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
     expect(find.textContaining('Copied https://'), findsOneWidget);
     expect(find.byType(SnackBar), findsNothing);
     await tester.pump(const Duration(seconds: 6));
