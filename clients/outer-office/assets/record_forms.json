@@ -16409,6 +16409,22 @@
               "title": "Node service",
               "description": "The service unit (Linux) or scheduled task (Windows) that runs the node. Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`."
             },
+            "restart_request": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "title": "Restart request file",
+              "description": "The file the node makes, empty, to have the Station's service restarted, on a Linux host where the node's account may not ask the service manager: a unit of the host's administrator watches for it, removes it and restarts the Station's service. The node's own service then has `Restart=always`, since the node restarts by ending. Default: none, which asks the service manager."
+            },
+            "restart_request_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Restart request wait",
+              "description": "Seconds a restart asked for with `restart_request` has, from the file being made to the Station's service running as a new process. More than the service's stop may take, and less than `host_wait`, so that Headquarters reads the answer.",
+              "default": 100.0
+            },
             "install_dir": {
               "type": [
                 "string",
@@ -16606,6 +16622,7 @@
             "dial": [
               "gateway"
             ],
+            "restart_request_wait": 100.0,
             "releases_keep": 3,
             "health_wait": 120.0,
             "refresh": 30.0,

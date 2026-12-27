@@ -2647,7 +2647,7 @@ pub mod repair {                            // `ai6 theater repair`: releases, t
     pub trait ServiceControl { fn restart(&self, unit) -> Result<(), String>; fn restart_after_answer(&self, unit); fn active(&self, unit) -> Result<bool, String>; fn logs(&self, unit, lines) -> Result<String, String>; fn config_check(&self, binary: &Path) -> Result<CheckRun, String>; }
     pub trait CheckIns { fn last_seen(&self, within: Duration) -> Result<Option<f64>, String>; }   // the Station's newest check-in
     pub trait Clock { fn now(&self) -> f64; fn pause(&self, Duration); }
-    pub struct SystemService; pub struct SystemClock; pub struct RegistryCheckIns; pub struct Unreadable;   // systemctl/journalctl or schtasks; the Registry's `stations`; check-ins that cannot be read (never healthy)
+    pub struct SystemService /* ::new(answer_grace), .by(&NodeLimits): restarts by `restart_request` when it is set */; pub struct SystemClock; pub struct RegistryCheckIns; pub struct Unreadable;   // systemctl/journalctl or schtasks; the Registry's `stations`; check-ins that cannot be read (never healthy)
     pub struct Manifest { pub version: u32 /* 1 */, release: String, files: Vec<ManifestFile> }   pub struct ManifestFile { pub path: String /* bin/.. or lib/.. */, sha256: String, executable: bool }
     pub fn sha256_hex(bytes: &[u8]) -> String;   pub fn failure_json(&RepairError) -> String;
     pub struct Repair;                      // ::new(limits: NodeLimits, control, check_ins, clock, poll)
@@ -2709,7 +2709,7 @@ pub struct HostAnswer { pub person: String, station: String, allowed: bool, at: 
 `NodeLimits` (`[node]`, `ai6::station::limits`): `listen` (none: the node opens no port of its own; endpoints listed here are bound beside the Station's ports), `first_byte_wait` 10 s, `first_byte_waiting` 256 (silent connections kept on the API port), `dial` (`["gateway"]`: Universal Exports, or a Station ID), `station_unit`
 and `node_unit` (none: `station_unit_name()` and `node_unit_name()` give the platform's usual `ai6-station.service` and
 `ai6-theater.service`, or `AI6 Station` and `AI6 Node` on Windows), `install_dir` (none),
-`releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
+`restart_request` (none; a file whose presence asks a root unit for the Station's restart, for an account that may not ask systemd) and `restart_request_wait` 100 s, `releases_keep` 3, `health_wait` 120 s, `refresh` 30 s, `spool_max` 10 MiB, `headquarters_grant` true, `file_roots` (none), `cache_life` 1 day, `clock_skew` 300 s (a document signed further ahead of the node's clock is left out), `strangers_kept` 64,
 `stranger_window` 60 s, `audit_queue` 1024, `command_audit_bytes` 2048, `health_stable` 3, `host_wait` 120 s, `host_output` 256 KiB, `answer_grace` 2 s; `validate()` (also refuses a unit name or install_dir that is a command). A change applies at the node's restart
 (`StationRuntime::restart_only_differs`). The check-in carries `node: { hosting: "in-process" }` while the Station serves
 the node itself, which it does only with `[station.node] in_process = true` in its bootstrap file.

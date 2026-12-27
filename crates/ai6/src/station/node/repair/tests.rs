@@ -609,6 +609,159 @@ fn repair_live() {
     outcome.unwrap();
 }
 
+/// The same, for an account that asks with a file: the test is the unit that takes the request, and
+/// the node's restart is the end of its own process. Only with `AI6_TEST_SYSTEMD_USER=1`.
+#[test]
+fn repair_live_by_request() {
+    if std::env::var("AI6_TEST_SYSTEMD_USER").as_deref() != Ok("1") {
+        eprintln!(
+            "skipped repair_live_by_request: AI6_TEST_SYSTEMD_USER=1 runs it against `systemctl --user`"
+        );
+        return;
+    }
+    let unit = format!("ai6-repair-request-{}", std::process::id());
+    let started = std::process::Command::new("systemd-run")
+        .args([
+            "--user",
+            "--collect",
+            "--property=Restart=always",
+            "--property=RestartSec=0",
+            &format!("--unit={unit}"),
+            "--",
+            "sleep",
+            "600",
+        ])
+        .status()
+        .unwrap();
+    assert!(started.success(), "a user unit could not be started");
+    let unit_name = format!("{unit}.service");
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("restart-station");
+    let limits = NodeLimits {
+        restart_request: Some(file.to_str().unwrap().to_owned()),
+        restart_request_wait: Seconds::new(20),
+        ..NodeLimits::default()
+    };
+    let service = SystemService::new(Duration::from_secs(1))
+        .for_user()
+        .by(&limits);
+    let outcome = std::panic::catch_unwind(|| {
+        let first = service.run_id(&unit_name).unwrap();
+        assert!(first.is_some());
+        let host = {
+            let unit_name = unit_name.clone();
+            let request = take(file.clone());
+            std::thread::spawn(move || {
+                request.join().unwrap();
+                std::process::Command::new("systemctl")
+                    .args(["--user", "restart", &unit_name])
+                    .status()
+                    .unwrap()
+            })
+        };
+        service.restart(&unit_name).unwrap();
+        assert!(host.join().unwrap().success());
+        let second = service.run_id(&unit_name).unwrap();
+        assert!(second.is_some() && second != first, "{first:?} {second:?}");
+        service.restart_after_answer(&unit_name).unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+        let third = service.run_id(&unit_name).unwrap();
+        assert!(third.is_some() && third != second, "{second:?} {third:?}");
+        assert!(!file.exists(), "the node's own restart left a request");
+    });
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "stop", &unit_name])
+        .status();
+    outcome.unwrap();
+}
+
+fn request_in(folder: &Path, wait: Duration) -> Request {
+    Request {
+        file: folder.join("restart-station"),
+        wait,
+    }
+}
+
+/// What the host's unit does, by hand: waits for the request, notes how long the file is, removes it.
+fn take(file: PathBuf) -> std::thread::JoinHandle<u64> {
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        loop {
+            if let Ok(made) = fs::symlink_metadata(&file) {
+                fs::remove_file(&file).unwrap();
+                return made.len();
+            }
+            assert!(
+                started.elapsed() < Duration::from_secs(20),
+                "no request was made"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    })
+}
+
+#[test]
+fn a_restart_is_asked_for_with_an_empty_file_and_waited_for() {
+    let folder = tempfile::tempdir().unwrap();
+    let request = request_in(folder.path(), Duration::from_secs(20));
+    let unit = take(request.file.clone());
+    let looks = std::cell::Cell::new(0);
+    request
+        .ask(|| {
+            assert!(
+                !request.file.exists(),
+                "the service was looked at before the request was taken"
+            );
+            looks.set(looks.get() + 1);
+            looks.get() == 3
+        })
+        .unwrap();
+    assert_eq!(unit.join().unwrap(), 0, "the request holds something");
+    assert_eq!(looks.get(), 3, "the service was not waited for");
+}
+
+#[test]
+fn a_request_nobody_takes_is_withdrawn_and_said() {
+    let folder = tempfile::tempdir().unwrap();
+    let request = request_in(folder.path(), Duration::from_millis(300));
+    let error = request.ask(|| true).unwrap_err();
+    assert!(
+        error.contains("restart-station") && error.contains("nothing on this host took"),
+        "{error}"
+    );
+    assert!(
+        !request.file.exists(),
+        "a request left behind restarts the Station later"
+    );
+}
+
+#[test]
+fn a_request_taken_without_a_restart_is_not_a_restart() {
+    let folder = tempfile::tempdir().unwrap();
+    let request = request_in(folder.path(), Duration::from_secs(2));
+    let unit = take(request.file.clone());
+    let error = request.ask(|| false).unwrap_err();
+    unit.join().unwrap();
+    assert!(error.contains("did not start again"), "{error}");
+}
+
+#[test]
+fn a_request_file_is_an_absolute_path() {
+    let with = |file: &str| NodeLimits {
+        restart_request: Some(file.to_owned()),
+        ..NodeLimits::default()
+    };
+    for file in ["", "restart-station", "../restart", "/run/a\nb"] {
+        assert!(with(file).validate().is_err(), "{file:?} was taken");
+    }
+    assert!(with("/run/ai6-node/restart-station").validate().is_ok());
+    let never = NodeLimits {
+        restart_request_wait: Seconds::new(0),
+        ..NodeLimits::default()
+    };
+    assert!(never.validate().is_err());
+}
+
 #[test]
 fn a_delivered_directory_that_is_a_link_is_refused() {
     let install = install_with(3);

@@ -2979,7 +2979,7 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
         SystemClock, SystemService, Unreadable, failure_json,
     };
     /// What a verb printed, whether it did what it was asked, and the unit to restart after the answer.
-    type Done = (String, bool, Option<(String, std::time::Duration)>);
+    type Done = (String, bool, Option<(String, SystemService)>);
     let run = || -> Result<Done, RepairError> {
         let located = load_bootstrap(bootstrap).map_err(RepairError::failed)?;
         let state_dir = located
@@ -2995,10 +2995,10 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
             Err(failure) => Arc::new(Unreadable::new(failure.message)),
         };
         let node_unit = limits.node_unit_name().to_owned();
-        let grace = limits.answer_grace.0;
+        let control = SystemService::new(limits.answer_grace.0).by(&limits);
         let repair = Repair::new(
             limits,
-            Arc::new(SystemService::new(grace)),
+            Arc::new(control.clone()),
             check_ins,
             Arc::new(SystemClock),
             HEALTH_POLL,
@@ -3023,15 +3023,15 @@ fn theater_repair(bootstrap: &BootstrapArg, verb: RepairVerb) -> ExitCode {
         Ok((
             text,
             report.ok(),
-            report.restart_node().then_some((node_unit, grace)),
+            report.restart_node().then_some((node_unit, control)),
         ))
     };
     match run() {
         Ok((text, ok, restart_node)) => {
             println!("{text}");
             let _ = std::io::Write::flush(&mut std::io::stdout());
-            if let Some((unit, grace)) = restart_node
-                && let Err(error) = SystemService::new(grace).restart_after_answer(&unit)
+            if let Some((unit, control)) = restart_node
+                && let Err(error) = control.restart_after_answer(&unit)
             {
                 eprintln!("ai6: the node's own restart could not be started: {error}");
             }

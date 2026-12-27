@@ -2523,6 +2523,19 @@ pub struct NodeLimits {
     /// Default: none, which is the platform's usual name, `ai6-theater.service` or `AI6 Node`.
     #[schema(title = "Node service")]
     pub node_unit: Option<String>,
+    /// The file the node makes, empty, to have the Station's service restarted, on a Linux host
+    /// where the node's account may not ask the service manager: a unit of the host's
+    /// administrator watches for it, removes it and restarts the Station's service. The node's own
+    /// service then has `Restart=always`, since the node restarts by ending.
+    /// Default: none, which asks the service manager.
+    #[schema(title = "Restart request file")]
+    pub restart_request: Option<String>,
+    /// Seconds a restart asked for with `restart_request` has, from the file being made to the
+    /// Station's service running as a new process. More than the service's stop may take, and less
+    /// than `host_wait`, so that Headquarters reads the answer.
+    #[schema(title = "Restart request wait")]
+    #[map(default = NodeLimits::default().restart_request_wait)]
+    pub restart_request_wait: Seconds,
     /// The directory that holds the Station's releases, `current` and `node`.
     /// Default: none, which leaves installing and rolling back a release unsupported on this host.
     #[schema(title = "Release directory")]
@@ -2629,6 +2642,8 @@ impl Default for NodeLimits {
             dial: vec!["gateway".to_owned()],
             station_unit: None,
             node_unit: None,
+            restart_request: None,
+            restart_request_wait: Seconds::new(100),
             install_dir: None,
             releases_keep: 3,
             health_wait: Seconds::new(120),
@@ -2696,6 +2711,10 @@ impl NodeLimits {
             ("cache_life", self.cache_life.0.is_zero()),
             ("stranger_window", self.stranger_window.0.is_zero()),
             ("host_wait", self.host_wait.0.is_zero()),
+            (
+                "restart_request_wait",
+                self.restart_request_wait.0.is_zero(),
+            ),
             ("first_byte_wait", self.first_byte_wait.0.is_zero()),
             ("first_byte_waiting", self.first_byte_waiting == 0),
             ("audit_queue", self.audit_queue == 0),
@@ -2732,6 +2751,16 @@ impl NodeLimits {
         }) {
             return Err(
                 "station.node.install_dir: no control character and none of \" & | < > ^ %"
+                    .to_owned(),
+            );
+        }
+        if self
+            .restart_request
+            .as_deref()
+            .is_some_and(|file| !file.starts_with('/') || file.chars().any(char::is_control))
+        {
+            return Err(
+                "station.node.restart_request: an absolute path with no control character"
                     .to_owned(),
             );
         }
