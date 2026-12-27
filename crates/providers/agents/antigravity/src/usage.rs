@@ -90,7 +90,8 @@ pub(crate) struct Live {
 }
 
 impl Live {
-    /// Lists `pid` as an agy running under `environment`'s home.
+    /// Lists `pid` as an agy running under `environment`'s home; `0`, a terminal's answer for a program that is no
+    /// process of this machine, is not listed.
     pub(crate) fn new(environment: &BTreeMap<String, String>, pid: i64) -> Option<Self> {
         let pid = u32::try_from(pid).ok().filter(|pid| *pid != 0)?;
         let home = home_of(environment);

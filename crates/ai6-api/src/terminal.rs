@@ -409,7 +409,7 @@ pub trait AgentTerminal: Send + Sync {
 /// write, resize or kill from one thread while another blocks in `read`.
 #[guatiao::kind(object, name = "ai6_terminal_run")]
 pub trait TerminalRun: Send + Sync {
-    /// The program's process id.
+    /// The program's process id, on the machine of whoever asks; `0` when it has none there.
     fn pid(&self) -> i64;
     /// Copies output into `dst`: the byte count, `0` once no more can ever arrive, or
     /// [`READ_TIMED_OUT`] after `timeout_ms` milliseconds with nothing. A provider whose

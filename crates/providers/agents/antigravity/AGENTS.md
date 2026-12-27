@@ -65,7 +65,8 @@ tool; otherwise `… its field Runs …`.
 
 `usage_support()` reports `reported` figures and a run's spend, readable with no turn. `usage(environment)`
 reads the account's quota without spending one: first from the agy of a running Run under the same `HOME` (or
-`USERPROFILE`), by asking the loopback ports of that process and its descendants (`coqui_acp_harness::antigravity::
+`USERPROFILE`), by asking the loopback ports of that process and its descendants (only a process of this machine:
+a terminal that answers `0` for its program's ID, as for a harness on a Theater, is not listed) (`coqui_acp_harness::antigravity::
 AgyQuota`); when none serves it, from a private `agy acp` with an empty run, started with `environment`, read
 once its ports appear and ended. One bucket per reset group, id `agy:<first model id>`, remaining permille. A
 signed-out agy, or one that serves nothing within `usage_wait_ms`, is an error. Each model call's tokens are summed
