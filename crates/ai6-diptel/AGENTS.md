@@ -160,6 +160,11 @@ impl TerminalResize {
 
 Both dimensions must be non-zero.
 
+A resize goes two ways. The writer of a Run's terminal sends one to its Station with a sequence of its
+own (1 or more). The gateway sends one to each viewer with the size the program's terminal has, with
+sequence 0: no event of the Run, so it moves no position, and neither a Station nor a gateway takes a
+resize of sequence 0 as input.
+
 ## Guatiao frames
 
 ```rust

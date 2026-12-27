@@ -124,6 +124,16 @@ pub enum Publish {
         /// The event's bytes, as the Run wrote them.
         frame: Bytes,
     },
+    /// The size of a Run's terminal, as `POST /v1/station/runs/{run_id}/size/{columns}/{rows}`
+    /// does. A gateway that does not know it answers 400 and keeps the link.
+    Size {
+        /// The Run.
+        run_id: String,
+        /// Its width, in characters.
+        columns: u16,
+        /// Its height, in lines.
+        rows: u16,
+    },
 }
 
 /// The gateway's answer to one [`Publish`]. `status` is the status the HTTP route answers, so a
@@ -228,6 +238,11 @@ mod tests {
             max_message: 1 << 20,
         });
         round(&Publish::Register(registration()));
+        round(&Publish::Size {
+            run_id: "run-a".to_owned(),
+            columns: 100,
+            rows: 30,
+        });
         round(&Publish::Lifecycle {
             run_id: "r".to_owned(),
             sequence: 3,

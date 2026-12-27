@@ -214,14 +214,22 @@ impl AgentTerminal for TerminalBridge {
         let run = Arc::new(self.provider.spawn(spec)?);
         #[cfg(feature = "publisher")]
         if let Some(telemetry) = &self.telemetry {
+            // Only a program a person types to, on a terminal, has a size to tell of.
+            let sized = self.raw_input && self.provider.tty();
             if self.raw_input {
-                telemetry
-                    .attach_terminal_target(Arc::new(TerminalInputBridge { run: run.clone() }));
+                telemetry.attach_terminal_target(Arc::new(TerminalInputBridge {
+                    run: run.clone(),
+                    sized: sized.then(|| Arc::downgrade(telemetry)),
+                }));
+            }
+            if sized && let Ok(spec) = Spec::from_value(spec) {
+                telemetry.publish_terminal_size(spec.cols, spec.rows);
             }
             return Ok(TerminalRunBridge {
                 run,
                 watchdog: self.watchdog.clone(),
                 telemetry: Some(telemetry.clone()),
+                sized,
             }
             .into_object());
         }
@@ -231,6 +239,8 @@ impl AgentTerminal for TerminalBridge {
                 watchdog: Some(watchdog.clone()),
                 #[cfg(feature = "publisher")]
                 telemetry: None,
+                #[cfg(feature = "publisher")]
+                sized: false,
             }
             .into_object());
         }
@@ -245,6 +255,8 @@ impl AgentTerminal for TerminalBridge {
 #[cfg(feature = "publisher")]
 struct TerminalInputBridge {
     run: Arc<Object<dyn TerminalRun>>,
+    /// Who is told of a new size; `None` without a terminal. Weak, since it holds this target.
+    sized: Option<std::sync::Weak<crate::station::publisher::RunTelemetry>>,
 }
 
 #[cfg(feature = "publisher")]
@@ -256,7 +268,18 @@ impl TerminalInputTarget for TerminalInputBridge {
     fn resize(&self, rows: i64, cols: i64) -> Result<(), &'static str> {
         self.run
             .resize(rows, cols)
-            .map_err(|_| "terminal resize failed")
+            .map_err(|_| "terminal resize failed")?;
+        if let Some(telemetry) = self.sized.as_ref().and_then(std::sync::Weak::upgrade) {
+            publish_size(&telemetry, rows, cols);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "publisher")]
+fn publish_size(telemetry: &crate::station::publisher::RunTelemetry, rows: i64, cols: i64) {
+    if let (Ok(columns), Ok(rows)) = (u16::try_from(cols), u16::try_from(rows)) {
+        telemetry.publish_terminal_size(columns, rows);
     }
 }
 
@@ -265,6 +288,9 @@ struct TerminalRunBridge {
     watchdog: Option<crate::directorates::medical::watchdog::Watchdog>,
     #[cfg(feature = "publisher")]
     telemetry: Option<std::sync::Arc<crate::station::publisher::RunTelemetry>>,
+    /// Whether the program has a terminal whose size the viewers are told.
+    #[cfg(feature = "publisher")]
+    sized: bool,
 }
 
 impl TerminalRun for TerminalRunBridge {
@@ -296,7 +322,14 @@ impl TerminalRun for TerminalRunBridge {
     }
 
     fn resize(&self, rows: i64, cols: i64) -> Result<(), ProviderError> {
-        self.run.resize(rows, cols)
+        self.run.resize(rows, cols)?;
+        #[cfg(feature = "publisher")]
+        if self.sized
+            && let Some(telemetry) = &self.telemetry
+        {
+            publish_size(telemetry, rows, cols);
+        }
+        Ok(())
     }
 
     fn kill(&self) -> Result<(), ProviderError> {

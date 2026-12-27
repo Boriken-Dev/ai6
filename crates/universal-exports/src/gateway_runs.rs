@@ -1,6 +1,7 @@
 //! The Gateway's record of Runs and Missions: registering, sequencing, ingesting events, attach tokens and agent input.
 
 use super::*;
+use crate::run_share::{SizeNote, unix_now};
 
 impl Gateway {
     /// Registers one active Run after authenticating the Station. The Run belongs to no Station
@@ -409,6 +410,45 @@ impl Gateway {
         let (schema, value) = terminal_frames(&terminal).map_err(|_| GatewayError::InvalidFrame)?;
         self.ingest(station_token, &run_id, 0, schema).await?;
         self.ingest(station_token, &run_id, sequence, value).await
+    }
+
+    /// Records the size of a Run's terminal, and tells it to the Run's viewers: now, and to
+    /// each as it attaches.
+    ///
+    /// # Errors
+    ///
+    /// The token is not the Station's, a dimension is zero or the Run is unknown.
+    pub async fn publish_terminal_size(
+        &self,
+        station_token: &str,
+        run_id: &RunId,
+        columns: u16,
+        rows: u16,
+    ) -> Result<(), GatewayError> {
+        self.authenticate_station(station_token)?;
+        if columns == 0 || rows == 0 {
+            return Err(GatewayError::InvalidFrame);
+        }
+        self.ensure_run(run_id).await?;
+        let note = {
+            let mut inner = self.inner.lock().await;
+            let run = inner.runs.get_mut(run_id).ok_or(GatewayError::NotFound)?;
+            let size = SizeNote {
+                columns,
+                rows,
+                at: unix_now(),
+            };
+            run.resize(run_id, size);
+            self.sharing().map(|(relay, _)| {
+                let mut note = run.ingest_doc(relay.instance());
+                note.size = run.size;
+                note
+            })
+        };
+        if let Some(note) = note {
+            self.note_ingest(run_id, note, None).await?;
+        }
+        Ok(())
     }
 
     /// The most terminal output that fits one frame of `run_id` at any sequence, and that the
@@ -1292,6 +1332,125 @@ mod tests {
         assert!(!value.is_empty());
     }
 
+    /// What a viewer reads out of `frames` of sizes and output, in order.
+    fn sizes_and_output(receiver: &mut FrameReceiver, frames: &[Vec<u8>]) -> Vec<String> {
+        frames
+            .iter()
+            .filter_map(|frame| match receiver.accept(frame).unwrap() {
+                Some(IncomingFrame::Resize(size)) => Some(format!(
+                    "size {}x{} at {}",
+                    size.columns(),
+                    size.rows(),
+                    size.sequence()
+                )),
+                Some(IncomingFrame::Terminal(data)) => Some(format!("output {}", data.sequence())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_viewer_is_told_the_size_of_the_terminal_first_and_when_it_changes() {
+        let gateway = gateway();
+        let (_, _, run) = register(&gateway).await;
+        let token = "m-token-that-is-long-enough-for-testing";
+        gateway
+            .publish_terminal_size(token, &run, 100, 30)
+            .await
+            .unwrap();
+        let (schema, value) = output(&run, 1);
+        gateway.ingest(token, &run, 0, schema).await.unwrap();
+        gateway.ingest(token, &run, 1, value).await.unwrap();
+
+        let ticket = gateway
+            .exchange_attach_token(&grant(&gateway, AttachMode::Read).await)
+            .await
+            .unwrap();
+        let mut attachment = gateway.attach(&run, &ticket, 0).await.unwrap();
+        let mut receiver = FrameReceiver::new();
+        // Sequence 0 is past no viewer's position, so one that does not know sizes skips it.
+        assert_eq!(
+            sizes_and_output(&mut receiver, &attachment.replay),
+            ["size 100x30 at 0", "output 1"]
+        );
+
+        gateway
+            .publish_terminal_size(token, &run, 100, 30)
+            .await
+            .unwrap();
+        assert!(matches!(
+            attachment.events.try_recv(),
+            Err(broadcast::error::TryRecvError::Empty)
+        ));
+        gateway
+            .publish_terminal_size(token, &run, 80, 24)
+            .await
+            .unwrap();
+        let live = [
+            attachment.events.try_recv().unwrap(),
+            attachment.events.try_recv().unwrap(),
+        ];
+        assert_eq!(sizes_and_output(&mut receiver, &live), ["size 80x24 at 0"]);
+        gateway.disconnect(attachment).await;
+
+        assert_eq!(
+            gateway
+                .publish_terminal_size(token, &run, 0, 24)
+                .await
+                .unwrap_err(),
+            GatewayError::InvalidFrame
+        );
+        assert!(
+            gateway
+                .publish_terminal_size("another-token-that-is-long-enough-too", &run, 80, 24)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_viewer_that_fell_behind_is_told_the_size_it_missed() {
+        let gateway = gateway();
+        let (_, _, run) = register(&gateway).await;
+        let token = "m-token-that-is-long-enough-for-testing";
+        gateway
+            .publish_terminal_size(token, &run, 100, 30)
+            .await
+            .unwrap();
+        let (schema, first) = output(&run, 1);
+        gateway.ingest(token, &run, 0, schema).await.unwrap();
+        gateway.ingest(token, &run, 1, first).await.unwrap();
+        let ticket = gateway
+            .exchange_attach_token(&grant(&gateway, AttachMode::Read).await)
+            .await
+            .unwrap();
+        let mut attachment = gateway.attach(&run, &ticket, 0).await.unwrap();
+        let mut receiver = FrameReceiver::new();
+        sizes_and_output(&mut receiver, &attachment.replay);
+
+        // The change of size is pushed out of the viewer's queue by what follows it.
+        gateway
+            .publish_terminal_size(token, &run, 80, 24)
+            .await
+            .unwrap();
+        for sequence in 2..=5 {
+            let (_, frame) = output(&run, sequence);
+            gateway.ingest(token, &run, sequence, frame).await.unwrap();
+        }
+        let mut told = Vec::new();
+        while let Ok(Some(frame)) =
+            tokio::time::timeout(Duration::from_millis(500), attachment.next_frame(&gateway)).await
+        {
+            told.extend(sizes_and_output(&mut receiver, &[frame]));
+        }
+        assert_eq!(
+            told.first().map(String::as_str),
+            Some("size 80x24 at 0"),
+            "{told:?}"
+        );
+        gateway.disconnect(attachment).await;
+    }
+
     #[tokio::test]
     async fn only_the_write_lease_can_submit_valid_input_to_m() {
         let (gateway, _directory) = relayed(test_limits());
@@ -1608,6 +1767,16 @@ mod tests {
         )
         .unwrap();
         let (terminal_schema, terminal_value) = terminal_frames(&terminal).unwrap();
+        let size_of = format!("{base}/v1/station/runs/{run}/size/100/30");
+        let refused = client.post(&size_of).send().await.unwrap();
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        let sized = client
+            .post(&size_of)
+            .bearer_auth("m-token-that-is-long-enough-for-testing")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(sized.status(), StatusCode::ACCEPTED);
         for (sequence, frame) in [
             (0, schema),
             (1, value),
@@ -1640,7 +1809,8 @@ mod tests {
         let (mut socket, response) = tokio_tungstenite::connect_async(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
         let mut received_frames = Vec::new();
-        for _ in 0..4 {
+        // Two schemas and two events, and the size's schema and value.
+        for _ in 0..6 {
             let message = tokio::time::timeout(Duration::from_secs(60), socket.next())
                 .await
                 .unwrap()
@@ -1652,6 +1822,10 @@ mod tests {
             received_frames.push(frame.to_vec());
         }
         assert!(received_frames.contains(&terminal_value));
+        assert_eq!(
+            sizes_and_output(&mut FrameReceiver::new(), &received_frames),
+            ["size 100x30 at 0", "output 2"]
+        );
         socket.close(None).await.unwrap();
         tokio::time::timeout(Duration::from_secs(60), async {
             loop {

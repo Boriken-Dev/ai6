@@ -1,6 +1,7 @@
 //! What a person's attached terminal is: the grant, the input an agent takes and the frames it reads.
 
 use super::*;
+use crate::run_share::SizeNote;
 
 /// Whether an attachment may only charge or may send terminal input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +218,8 @@ pub(super) struct RunRecord {
     /// The value frames held, in sequence order: those ingested here and those other gateways did.
     pub(super) history: VecDeque<(u64, Vec<u8>)>,
     pub(super) schemas: HashMap<u64, Vec<u8>>,
+    /// The size of the Run's terminal, when its Station has told it.
+    pub(super) size: Option<SizeNote>,
     /// The highest sequence number held.
     pub(super) last_sequence: u64,
     /// The highest sequence number the viewers were told; frames after it wait for a missing one.

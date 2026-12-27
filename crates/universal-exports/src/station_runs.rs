@@ -267,6 +267,38 @@ pub(crate) async fn terminal_for_station(
     Ok(())
 }
 
+pub(super) async fn publish_terminal_size(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Extension(caller): Extension<StationCaller>,
+    Path((run, columns, rows)): Path<(String, u16, u16)>,
+) -> Result<StatusCode, ApiError> {
+    size_for_station(&gateway, &caller, bearer(&headers)?, run, (columns, rows)).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Takes the size of a Run's terminal from a Station; the HTTP route and the link both come here.
+pub(crate) async fn size_for_station(
+    gateway: &Gateway,
+    caller: &StationCaller,
+    token: &str,
+    run: String,
+    (columns, rows): (u16, u16),
+) -> Result<(), ApiError> {
+    let run_id = RunId::new(run).map_err(|_| ApiError::bad_request())?;
+    caller
+        .admits_run(
+            gateway,
+            &run_id,
+            "POST /v1/station/runs/{run_id}/size/{columns}/{rows}",
+        )
+        .await?;
+    gateway
+        .publish_terminal_size(token, &run_id, columns, rows)
+        .await?;
+    Ok(())
+}
+
 pub(super) async fn ingest_event(
     State(gateway): State<Gateway>,
     headers: HeaderMap,

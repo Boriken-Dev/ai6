@@ -147,6 +147,7 @@ All `/v1/station/` paths require the Station bearer credential.
 | `POST` | `/v1/station/runs` | Register an Operation, Mission ID and provider ID, optionally with the authoritative Mission brief and sanitized launch manifest; returns `{"next_sequence": N}`. |
 | `POST` | `/v1/station/runs/{run_id}/lifecycle/{sequence}` | Publish JSON lifecycle state; the gateway encodes the guatiao event. |
 | `POST` | `/v1/station/runs/{run_id}/terminal/{sequence}` | Publish raw terminal bytes; the gateway encodes the guatiao event. |
+| `POST` | `/v1/station/runs/{run_id}/size/{columns}/{rows}` | Say the size of the Run's terminal; viewers are told it. |
 | `POST` | `/v1/station/runs/{run_id}/events/{sequence}` | Ingest one guatiao frame. Schema/close frames use cursor `0`; values use a positive event sequence. |
 | `POST` | `/v1/station/attach-grants` | Issue a read or write token within M's Station grant. |
 | `GET` | `/v1/auth/methods` | Say what `/v1/auth/login` accepts here, with no token: `{"methods": [...]}`, `password` for a name and a secret, `proxy` for an identity the reverse proxy asserts. |

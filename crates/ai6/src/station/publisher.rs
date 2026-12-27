@@ -395,6 +395,12 @@ enum Command {
         run_id: RunId,
         bytes: Vec<u8>,
     },
+    /// The size the Run's terminal has now.
+    Size {
+        run_id: RunId,
+        columns: u16,
+        rows: u16,
+    },
     /// A holder of the Run's telemetry has gone: once none is left and what came before this
     /// is out, the Run is not registered again.
     Forget {
@@ -408,6 +414,7 @@ impl Command {
             Self::Register { run_id, .. }
             | Self::Lifecycle { run_id, .. }
             | Self::Terminal { run_id, .. }
+            | Self::Size { run_id, .. }
             | Self::Forget { run_id } => run_id,
         }
     }
@@ -471,6 +478,12 @@ impl Outbox {
                 }
             }
             command => {
+                // Only the size a terminal has now is worth sending.
+                if let Command::Size { run_id, .. } = &command {
+                    waiting.commands.retain(|queued| {
+                        !matches!(queued, Command::Size { .. }) || queued.run_id() != run_id
+                    });
+                }
                 if waiting.commands.len() >= room {
                     if let Command::Lifecycle { run_id, .. } = &command {
                         let earlier = waiting.commands.iter().position(|queued| {
@@ -1048,6 +1061,8 @@ struct RunTelemetryState {
     /// Bytes dropped from `pending_terminal`.
     pending_terminal_lost: usize,
     mission: Option<MissionPublication>,
+    /// The columns and rows of the Run's terminal; `None` without one.
+    size: Option<(u16, u16)>,
 }
 
 /// The brief a Station publishes with a Run's registration: the shape the gateway reads.
@@ -1073,6 +1088,13 @@ impl RunTelemetry {
             mission: state.mission.clone().map(Box::new),
         });
         state.run_id = Some(run_id.clone());
+        if let Some((columns, rows)) = state.size {
+            self.publisher.send(Command::Size {
+                run_id: run_id.clone(),
+                columns,
+                rows,
+            });
+        }
         if let Some(target) = &state.terminal_target {
             self.publisher.register_input_target(
                 run_id.clone(),
@@ -1117,6 +1139,25 @@ impl RunTelemetry {
                 self.mission_id.as_str(),
                 &target,
             );
+        }
+    }
+
+    /// Tells the gateway the size of the Run's terminal, which it tells those who look on.
+    pub(crate) fn publish_terminal_size(&self, columns: u16, rows: u16) {
+        let Ok(mut state) = self.state.lock() else {
+            self.publisher.fail("Run telemetry lock failed");
+            return;
+        };
+        if columns == 0 || rows == 0 || state.size == Some((columns, rows)) {
+            return;
+        }
+        state.size = Some((columns, rows));
+        if let Some(run_id) = &state.run_id {
+            self.publisher.send(Command::Size {
+                run_id: run_id.clone(),
+                columns,
+                rows,
+            });
         }
     }
 
@@ -1487,6 +1528,8 @@ struct Published {
     holders: usize,
     /// The most output one event may carry, as the gateway last said or showed.
     terminal_bytes: Option<usize>,
+    /// The columns and rows of the Run's terminal; `None` without one.
+    size: Option<(u16, u16)>,
 }
 
 enum PublishedEvent {
@@ -1576,6 +1619,7 @@ impl Worker {
                         hole: false,
                         holders: 0,
                         terminal_bytes: None,
+                        size: None,
                     });
                 run.holders += 1;
                 run.mission.clone_from(mission);
@@ -1592,6 +1636,15 @@ impl Worker {
                 }
             }
             Command::Terminal { .. } => {}
+            Command::Size {
+                run_id,
+                columns,
+                rows,
+            } => {
+                if let Some(run) = self.runs.get_mut(run_id) {
+                    run.size = Some((*columns, *rows));
+                }
+            }
             Command::Forget { run_id } => {
                 if let Some(run) = self.runs.get_mut(run_id) {
                     run.holders = run.holders.saturating_sub(1);
@@ -1645,6 +1698,11 @@ impl Worker {
             Command::Terminal { run_id, bytes } => {
                 self.bring_up_to_date(run_id)?;
                 self.post_output(run_id, bytes)
+            }
+            Command::Size { run_id, .. } => {
+                self.bring_up_to_date(run_id)?;
+                self.post_size(run_id);
+                Ok(())
             }
             Command::Forget { .. } => Ok(()),
         }
@@ -1705,7 +1763,24 @@ impl Worker {
         if forgotten {
             run.lifecycle_due |= run.lifecycle.is_some() && !replayed_state;
         }
+        // A gateway that has just taken the Run may not know the size of its terminal.
+        self.post_size(run_id);
         Ok(())
+    }
+
+    /// Tells the gateway the size of the Run's terminal. Best effort: a gateway of an earlier
+    /// version answers that it knows no such thing, and its viewers size their own.
+    fn post_size(&self, run_id: &RunId) {
+        let Some((columns, rows)) = self.runs.get(run_id).and_then(|run| run.size) else {
+            return;
+        };
+        publish_size(
+            &self.agent(),
+            &self.config,
+            &self.link,
+            run_id,
+            (columns, rows),
+        );
     }
 
     fn prune_replay(&mut self) {
@@ -2191,6 +2266,39 @@ fn publish_terminal(
     )
 }
 
+fn publish_size(
+    agent: &ureq::Agent,
+    config: &Config,
+    link: &LinkHandle,
+    run_id: &RunId,
+    (columns, rows): (u16, u16),
+) {
+    let wait = config.limits.get().request_timeout.0;
+    let request = LinkPublish::Size {
+        run_id: run_id.as_str().to_owned(),
+        columns,
+        rows,
+    };
+    if link.publish(&request, wait).is_some() {
+        return;
+    }
+    let Ok(mut url) = run_endpoint(&config.origin, run_id, "size", u64::from(columns)) else {
+        return;
+    };
+    match url.path_segments_mut() {
+        Ok(mut segments) => {
+            segments.push(&rows.to_string());
+        }
+        Err(()) => return,
+    }
+    // What the gateway answers changes nothing here, and one that is away is noticed by the
+    // events of the Run.
+    let _ = agent
+        .post(url.as_str())
+        .header("Authorization", &format!("Bearer {}", config.token))
+        .send_empty();
+}
+
 fn run_endpoint(origin: &Url, run_id: &RunId, kind: &str, sequence: u64) -> Result<Url, Publish> {
     let invalid = || Publish::Failed(Failure::Refused("invalid Run endpoint"));
     let mut url = origin.join("v1/station/runs/").map_err(|_| invalid())?;
@@ -2314,20 +2422,34 @@ mod tests {
         }
     }
 
+    /// A terminal that gives its program plain pipes.
+    struct PipedOutputTerminal;
+
+    impl Terminal for PipedOutputTerminal {
+        fn spawn(&self, _spec: &guatiao::Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
+            Ok(RawOutputRun(Mutex::new(false)).into_object())
+        }
+
+        fn tty(&self) -> bool {
+            false
+        }
+    }
+
     struct Request {
         path: String,
         headers: String,
         body: Vec<u8>,
     }
 
-    fn gateway() -> (String, Receiver<Request>, JoinHandle<()>) {
+    /// A gateway that takes `taking` requests besides the input polls, and ends.
+    fn gateway(taking: usize) -> (String, Receiver<Request>, JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let (sender, receiver) = mpsc::channel();
         let worker = thread::spawn(move || {
             let mut outbound_count = 0;
             let mut received_input_poll = false;
-            while outbound_count < 3 || !received_input_poll {
+            while outbound_count < taking || !received_input_poll {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(2)))
@@ -2397,6 +2519,8 @@ mod tests {
         sequences: Vec<u64>,
         /// How each event came, `link` or `http`, in the order of `sequences`.
         routes: Vec<&'static str>,
+        /// Every size the Station told, columns, rows and how it came.
+        sizes: Vec<(u16, u16, &'static str)>,
     }
 
     type Runs = Arc<Mutex<BTreeMap<String, HeldRun>>>;
@@ -2418,6 +2542,22 @@ mod tests {
             answer["terminal_bytes"] = stated.into();
         }
         answer
+    }
+
+    /// What a gateway does with a size, whichever way it came.
+    fn held_size(
+        runs: &Mutex<BTreeMap<String, HeldRun>>,
+        run: &str,
+        (columns, rows): (u16, u16),
+        route: &'static str,
+    ) -> &'static str {
+        match runs.lock().unwrap().get_mut(run) {
+            None => "404 Not Found",
+            Some(held) => {
+                held.sizes.push((columns, rows, route));
+                "202 Accepted"
+            }
+        }
     }
 
     /// What a gateway does with an event, whichever way it came: the status line it answers.
@@ -2469,6 +2609,8 @@ mod tests {
         link: Option<Arc<link::FakeLink>>,
         /// Registrations still to be answered 503, as a gateway whose Registry is away answers.
         unavailable: Arc<AtomicIsize>,
+        /// Answers a size over HTTP as a gateway of an earlier version, which has no such route.
+        older: Arc<AtomicBool>,
     }
 
     /// Long enough for a loaded machine; a passing test never waits this long.
@@ -2504,6 +2646,7 @@ mod tests {
                 serving: None,
                 link,
                 unavailable: Arc::default(),
+                older: Arc::default(),
             };
             gateway.serve(listener);
             gateway
@@ -2519,6 +2662,7 @@ mod tests {
             let (stopping, runs, stated) = (stop.clone(), self.runs.clone(), self.stated.clone());
             let offering = self.link.clone();
             let unavailable = self.unavailable.clone();
+            let older = self.older.clone();
             let serving = thread::spawn(move || {
                 while !stopping.load(Ordering::Acquire) {
                     match listener.accept() {
@@ -2526,6 +2670,7 @@ mod tests {
                             let (runs, stated, offering) =
                                 (runs.clone(), stated.clone(), offering.clone());
                             let unavailable = unavailable.clone();
+                            let older = older.clone();
                             thread::spawn(move || {
                                 Self::answer(
                                     stream,
@@ -2533,6 +2678,7 @@ mod tests {
                                     &stated,
                                     offering.as_deref(),
                                     &unavailable,
+                                    &older,
                                 );
                             });
                         }
@@ -2549,6 +2695,7 @@ mod tests {
             stated: &Mutex<Option<usize>>,
             link: Option<&link::FakeLink>,
             unavailable: &AtomicIsize,
+            older: &AtomicBool,
         ) {
             stream.set_nonblocking(false).unwrap();
             let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
@@ -2598,6 +2745,18 @@ mod tests {
                         Some(link) => ("200 OK", link.document()),
                         None => ("404 Not Found", Vec::new()),
                     }
+                } else if path.starts_with("/v1/station/runs/")
+                    && parts.len() == 8
+                    && parts[5] == "size"
+                {
+                    let size = (parts[6].parse().unwrap(), parts[7].parse().unwrap());
+                    let held = held_size(runs, parts[4], size, "http");
+                    let status = if older.load(Ordering::SeqCst) {
+                        "404 Not Found"
+                    } else {
+                        held
+                    };
+                    (status, Vec::new())
                 } else if path.starts_with("/v1/station/runs/") && parts.len() == 7 {
                     let sequence: u64 = parts[6].parse().unwrap();
                     let status =
@@ -2672,6 +2831,14 @@ mod tests {
                 .unwrap()
                 .get(run)
                 .map_or_else(Vec::new, |held| held.routes.clone())
+        }
+
+        fn sizes(&self, run: &str) -> Vec<(u16, u16, &'static str)> {
+            self.runs
+                .lock()
+                .unwrap()
+                .get(run)
+                .map_or_else(Vec::new, |held| held.sizes.clone())
         }
 
         fn has_brief(&self, run: &str) -> bool {
@@ -3007,7 +3174,7 @@ mod tests {
 
     #[test]
     fn publisher_registers_then_sequences_lifecycle_and_binary_output() {
-        let (origin, requests, gateway) = gateway();
+        let (origin, requests, gateway) = gateway(4);
         let config = Config::try_new(&origin, "test-token").unwrap();
         let publisher = Publisher::start(config).unwrap();
         let telemetry = publisher.run(
@@ -3049,10 +3216,12 @@ mod tests {
         let mut output = [0; 8];
         assert_eq!(run.read(&mut output, 100).unwrap(), 3);
         assert_eq!(&output[..3], &[0, 255, 10]);
+        run.resize(30, 100).unwrap();
         telemetry.bind(RunId::try_new("run/a").unwrap());
         telemetry.publish_lifecycle("working");
 
         let registration = requests.recv_timeout(Duration::from_secs(60)).unwrap();
+        let size = requests.recv_timeout(Duration::from_secs(60)).unwrap();
         let terminal = requests.recv_timeout(Duration::from_secs(60)).unwrap();
         let lifecycle = requests.recv_timeout(Duration::from_secs(60)).unwrap();
         gateway.join().unwrap();
@@ -3081,6 +3250,11 @@ mod tests {
                 }
             })
         );
+        assert_eq!(
+            size.path, "/v1/station/runs/run%2Fa/size/100/30",
+            "the size the terminal has now, and before its output"
+        );
+        assert!(size.headers.contains("Bearer test-token"));
         assert_eq!(terminal.path, "/v1/station/runs/run%2Fa/terminal/41");
         assert_eq!(terminal.body, [0, 255, 10]);
         assert_eq!(lifecycle.path, "/v1/station/runs/run%2Fa/lifecycle/42");
@@ -3097,7 +3271,7 @@ mod tests {
 
     #[test]
     fn a_private_commands_output_reaches_the_handler_and_no_gateway() {
-        let (origin, requests, gateway) = gateway();
+        let (origin, requests, gateway) = gateway(4);
         let publisher = Publisher::start(Config::try_new(&origin, "test-token").unwrap()).unwrap();
         let telemetry = publisher.run(
             "operation-a".to_owned(),
@@ -3133,12 +3307,58 @@ mod tests {
 
         let registration = requests.recv_timeout(Duration::from_secs(60)).unwrap();
         assert_eq!(registration.path, "/v1/station/runs");
+        let size = requests.recv_timeout(Duration::from_secs(60)).unwrap();
+        assert_eq!(size.path, "/v1/station/runs/run-a/size/80/24");
         let terminal_frame = requests.recv_timeout(Duration::from_secs(60)).unwrap();
         assert_eq!(terminal_frame.path, "/v1/station/runs/run-a/terminal/41");
         let lifecycle = requests.recv_timeout(Duration::from_secs(60)).unwrap();
         assert_eq!(
             lifecycle.path, "/v1/station/runs/run-a/lifecycle/42",
             "one read's output, the Run's, and no other frame came before this"
+        );
+        gateway.join().unwrap();
+    }
+
+    #[test]
+    fn a_program_on_plain_pipes_has_no_size_to_tell_of() {
+        let (origin, requests, gateway) = gateway(3);
+        let publisher = Publisher::start(Config::try_new(&origin, "test-token").unwrap()).unwrap();
+        let telemetry = publisher.run(
+            "operation-a".to_owned(),
+            MissionId::try_new("mission-a").unwrap(),
+        );
+        let terminal = TerminalBridge::agent_terminal_with_watchdog_and_telemetry(
+            Box::new(PipedOutputTerminal),
+            telemetry.clone(),
+            crate::directorates::medical::watchdog::Watchdog::default(),
+            true,
+        );
+        let spec = Spec {
+            argv: vec!["mock".to_owned()],
+            cwd: None,
+            env: None,
+            rows: 24,
+            cols: 80,
+        }
+        .to_value()
+        .unwrap();
+        let run = terminal.spawn(&spec).unwrap();
+        run.resize(30, 100).unwrap();
+        let mut output = [0; 8];
+        assert_eq!(run.read(&mut output, 100).unwrap(), 3);
+        telemetry.bind(RunId::try_new("run-a").unwrap());
+        telemetry.publish_lifecycle("working");
+
+        let paths: Vec<String> = (0..3)
+            .map(|_| requests.recv_timeout(Duration::from_secs(60)).unwrap().path)
+            .collect();
+        assert_eq!(
+            paths,
+            [
+                "/v1/station/runs",
+                "/v1/station/runs/run-a/terminal/41",
+                "/v1/station/runs/run-a/lifecycle/42"
+            ]
         );
         gateway.join().unwrap();
     }
@@ -3167,9 +3387,11 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let ready = Arc::new(AtomicBool::new(false));
         let gateway_ready = ready.clone();
+        let (sized, sizes) = mpsc::channel();
         let gateway = thread::spawn(move || {
             let mut input_index = 0;
-            while input_index < frames.len() {
+            let mut resized = false;
+            while input_index < frames.len() || !resized {
                 let (mut stream, _) = listener.accept().unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(2)))
@@ -3203,7 +3425,14 @@ mod tests {
                         .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 20\r\nConnection: close\r\n\r\n{\"next_sequence\":41}")
                         .unwrap();
                     gateway_ready.store(true, Ordering::Release);
+                } else if path.starts_with("/v1/station/runs/run-input/size/") {
+                    resized |= path.ends_with("/size/120/40");
+                    sized.send(path.to_owned()).unwrap();
+                    stream
+                        .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .unwrap();
                 } else if path == "/v1/station/inputs/next?wait_ms=20000"
+                    && input_index < frames.len()
                     && gateway_ready.load(Ordering::Acquire)
                 {
                     assert!(headers.contains("Bearer test-token"));
@@ -3256,6 +3485,12 @@ mod tests {
             inputs.recv_timeout(Duration::from_secs(60)).unwrap(),
             RecordedInput::Resize(40, 120)
         );
+        for size in ["80/24", "120/40"] {
+            assert_eq!(
+                sizes.recv_timeout(Duration::from_secs(60)).unwrap(),
+                format!("/v1/station/runs/run-input/size/{size}")
+            );
+        }
         gateway.join().unwrap();
     }
 
@@ -3632,6 +3867,7 @@ mod tests {
         .unwrap();
         let telemetry = telemetry_of(&publisher, "mission-a");
         telemetry.bind(RunId::try_new("run-a").unwrap());
+        telemetry.publish_terminal_size(100, 30);
         telemetry.publish_lifecycle_for("blocked", Some("green-ink"));
         until("the state arrives", || gateway.lifecycle("run-a").is_some());
         gateway.go_away();
@@ -3640,6 +3876,30 @@ mod tests {
             gateway.lifecycle("run-a") == Some(("blocked".to_owned(), Some("green-ink".to_owned())))
                 && gateway.has_brief("run-a")
         });
+        until("the gateway knows the size again", || {
+            gateway.sizes("run-a").contains(&(100, 30, "http"))
+        });
+    }
+
+    #[test]
+    fn a_gateway_that_knows_no_size_still_gets_the_run() {
+        let gateway = Restartable::start();
+        gateway.older.store(true, Ordering::SeqCst);
+        let publisher = Publisher::start(
+            Config::try_new(&gateway.origin(), "t")
+                .unwrap()
+                .limits(quick()),
+        )
+        .unwrap();
+        let telemetry = telemetry_of(&publisher, "mission-a");
+        telemetry.bind(RunId::try_new("run-a").unwrap());
+        telemetry.publish_terminal_size(100, 30);
+        telemetry.publish_terminal(b"after the size");
+        until("the output arrives", || {
+            gateway.output("run-a") == b"after the size"
+        });
+        assert_eq!(gateway.sizes("run-a").first(), Some(&(100, 30, "http")));
+        assert!(publisher.health().healthy);
     }
 
     #[test]
