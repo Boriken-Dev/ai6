@@ -1,5 +1,6 @@
 import 'dart:convert' show jsonEncode;
 
+import 'package:caney/caney.dart' show ListDetail;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -500,16 +501,129 @@ void main() {
       final open = tester.widget<RunDetail>(find.byType(RunDetail));
       expect(open.run.runId, 'nextwait-run-2');
       final route = tester.state<_HostState>(find.byType(_Host)).route;
-      if (filter == null) {
-        expect(route['operation_id'], isNull);
-        expect(_row('provider-id-007'), findsOneWidget);
-        expect(_row('nextwait-run-2'), findsOneWidget);
-      } else {
-        // The filter would not hold the Run that opens: it gives way to that Run's.
-        expect(route['operation_id'], 'L');
-      }
+      // The list stays as the person had it, whether or not it holds the Run that opens.
+      expect(route['operation_id'], isNull);
+      expect(_row('provider-id-007'), findsOneWidget);
+      expect(
+        _row('nextwait-run-2'),
+        filter == null ? findsOneWidget : findsNothing,
+      );
     });
   }
+
+  group('an address that names a Run', () {
+    OoRoute runs([Map<String, Object?> fields = const {}]) =>
+        fields.entries.fold(
+          const OoRoute(OoPage.runs),
+          (route, field) => route.withField(field.key, field.value),
+        );
+
+    Future<MissionBoard> two() async {
+      final board = await _board(FakeGreenInk(), [
+        _run('gee-run-1'),
+        _run('gee-run-2'),
+        _run('ell-run-1', operation: 'L'),
+      ]);
+      addTearDown(board.dispose);
+      return board;
+    }
+
+    OoRoute at(WidgetTester tester) =>
+        tester.state<_HostState>(find.byType(_Host)).route;
+
+    /// What a link does: the page is given another address.
+    Future<void> follow(WidgetTester tester, OoRoute route) async {
+      final host = tester.state<_HostState>(find.byType(_Host));
+      // ignore: invalid_use_of_protected_member
+      host.setState(() => host.route = route);
+      await tester.pumpAndSettle();
+    }
+
+    String open(WidgetTester tester) =>
+        tester.widget<RunDetail>(find.byType(RunDetail)).run.runId;
+
+    final linked = {'operation_id': 'G', 'run_id': 'gee-run-1'};
+
+    testWidgets('opens it and filters nothing when the person filtered '
+        'nothing', (tester) async {
+      final board = await two();
+      await _show(tester, board, 1200);
+      await follow(tester, runs(linked));
+
+      expect(open(tester), 'gee-run-1');
+      expect(_row('ell-run-1'), findsOneWidget);
+      expect(find.text('Clear filters'), findsNothing);
+    });
+
+    testWidgets('filters nothing when it is the first the page is given', (
+      tester,
+    ) async {
+      final board = await two();
+      await _show(tester, board, 1200, route: runs(linked));
+
+      expect(open(tester), 'gee-run-1');
+      expect(_row('ell-run-1'), findsOneWidget);
+      expect(find.text('Clear filters'), findsNothing);
+    });
+
+    testWidgets('keeps the person\'s own filter, and shows the Run open though '
+        'the list does not hold it', (tester) async {
+      final board = await two();
+      await _show(tester, board, 1200, route: runs({'operation_id': 'L'}));
+      // Another page, and back by a link: the page is another one.
+      await _show(tester, board, 1200, route: runs(linked));
+
+      expect(open(tester), 'gee-run-1');
+      expect(_row('ell-run-1'), findsOneWidget);
+      expect(_row('gee-run-1'), findsNothing);
+      expect(_row('gee-run-2'), findsNothing);
+    });
+
+    testWidgets('a row opened from a filtered list, and closed, leaves the '
+        'filter', (tester) async {
+      final board = await two();
+      await _show(tester, board, 1200, route: runs({'operation_id': 'L'}));
+      await tester.tap(_row('ell-run-1'));
+      await tester.pumpAndSettle();
+      expect(open(tester), 'ell-run-1');
+      expect(_row('gee-run-1'), findsNothing);
+
+      await follow(tester, runs(linked));
+      expect(open(tester), 'gee-run-1');
+      expect(_row('gee-run-1'), findsNothing);
+
+      // Beside the list the Run has no button to close it; the list's own close is asked.
+      tester.widget<ListDetail>(find.byType(ListDetail)).onClose();
+      await tester.pumpAndSettle();
+      expect(find.byType(RunDetail), findsNothing);
+      expect(at(tester)['operation_id'], 'L');
+      expect(at(tester)['run_id'], isNull);
+    });
+
+    testWidgets('a filter cleared while the Run is open is cleared, and the '
+        'Run stays open', (tester) async {
+      final board = await two();
+      await _show(tester, board, 1200, route: runs({'operation_id': 'L'}));
+      await follow(tester, runs(linked));
+      expect(_row('gee-run-2'), findsNothing);
+
+      await tester.tap(find.text('Clear filters'));
+      await tester.pumpAndSettle();
+      expect(open(tester), 'gee-run-1');
+      expect(_row('gee-run-2'), findsOneWidget);
+      expect(at(tester)['run_id'], 'gee-run-1');
+      expect(at(tester)['operation_id'], 'G');
+    });
+
+    testWidgets('an Operation with no Run filters', (tester) async {
+      final board = await two();
+      await _show(tester, board, 1200);
+      await follow(tester, runs({'operation_id': 'L'}));
+
+      expect(_row('ell-run-1'), findsOneWidget);
+      expect(_row('gee-run-1'), findsNothing);
+    });
+  });
 
   testWidgets('a Run that needs a person with no request to read says so and '
       'offers a retry and Green Ink', (tester) async {

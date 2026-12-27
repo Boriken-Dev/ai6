@@ -867,6 +867,9 @@ class MissionBoard extends ChangeNotifier
   /// decide them; read at most every `ai6.cfg`'s `[oo.refresh] slow`, not with each refresh.
   List<MissionProposalSummary> missionProposals = const [];
 
+  /// The Runs page's list as this person last had it with no Run open (`runsListRoute`).
+  OoRoute? runsList;
+
   /// The green ink requests waiting for a decision, in the Operations where this account may
   /// decide them; read at most every `[refresh] slow`.
   List<GreenInkRequestSummary> greenInkRequests = const [];
@@ -2831,6 +2834,7 @@ class MissionBoard extends ChangeNotifier
     missionProposals = const [];
     greenInkRequests = const [];
     attention = null;
+    runsList = null;
     _sourcePages.clear();
     controls = const {};
     requests = const {};

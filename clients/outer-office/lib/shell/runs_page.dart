@@ -83,6 +83,14 @@ enum RunGroup {
   final String title;
 }
 
+/// The list of Runs behind [route]. With no Run named it is [route] itself. With one named, the
+/// address's `operation_id` only says where that Run is: the list is as the person last had it,
+/// or, when they have had none, what the address's other filters select.
+OoRoute runsListRoute(MissionBoard board, OoRoute route) =>
+    route['run_id'] == null
+    ? route
+    : board.runsList ?? route.without('run_id').without('operation_id');
+
 /// The Run [route] holds open, when the board has it.
 RunSummary? openRunOf(MissionBoard board, OoRoute route) {
   final id = route['run_id'];
@@ -175,9 +183,21 @@ class _RunsPageState extends State<RunsPage> {
   /// opening another Run, a page of its own and back, or another page and back leave it as it was.
   static double? _paneWidth;
 
+  /// Keeps the list as it is while no Run is open, for when one is.
+  void _remember() {
+    if (route['run_id'] == null) board.runsList = route;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _remember();
+  }
+
   @override
   void didUpdateWidget(RunsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _remember();
     if (oldWidget.board != board ||
         oldWidget.route['run_id'] != route['run_id']) {
       _filedRun = null;
@@ -185,20 +205,16 @@ class _RunsPageState extends State<RunsPage> {
     if (route['run_id'] == null) _full = false;
   }
 
-  /// The route with the open Run chosen, or none. The list stays as it was, but an Operation
-  /// filter that does not hold the Run gives way to the Run's.
-  void _choose(RunSummary? run) {
-    var next = route.withField('run_id', run?.runId);
-    final filtered = route['operation_id'];
-    if (run != null && filtered != null && filtered != run.operationId) {
-      next = next.withField('operation_id', run.operationId);
-    }
-    widget.onRoute(next);
-  }
+  /// Opens [run] over the list as it is, or closes the open one.
+  void _choose(RunSummary? run) => widget.onRoute(
+    run == null
+        ? _listRoute
+        : _listRoute.without('operation_id').withField('run_id', run.runId),
+  );
 
   void _close() {
     setState(() => _full = false);
-    widget.onRoute(route.without('run_id'));
+    widget.onRoute(_listRoute);
   }
 
   // The width the page has, not the window's: a docked chat takes part of it.
@@ -208,11 +224,18 @@ class _RunsPageState extends State<RunsPage> {
   );
 
   /// The route the list's own controls edit: the open Run is not a filter of it.
-  OoRoute get _listRoute => route.without('run_id');
+  OoRoute get _listRoute => runsListRoute(board, route);
 
   void _listRouted(OoRoute next) {
     final open = route['run_id'];
-    widget.onRoute(open == null ? next : next.withField('run_id', open));
+    if (open == null) return widget.onRoute(next);
+    // The address may not change: its `operation_id` is the open Run's, not the list's.
+    setState(() => board.runsList = next);
+    widget.onRoute(
+      next
+          .withField('operation_id', route['operation_id'])
+          .withField('run_id', open),
+    );
   }
 
   Widget _page(double width) {
@@ -350,7 +373,8 @@ class _RunsPageState extends State<RunsPage> {
   Widget _list(double pageWidth) => LayoutBuilder(
     builder: (context, box) {
       final width = box.maxWidth;
-      final runs = routeRuns(board, route);
+      final list = _listRoute;
+      final runs = routeRuns(board, list);
       final selectedId = route['run_id'];
       final wide = width >= OoBreakpoints.phone;
       return ValueListenableBuilder<bool>(
@@ -358,7 +382,7 @@ class _RunsPageState extends State<RunsPage> {
         builder: (context, asTable, _) {
           final table = asTable && wide;
           // A sort, or a filter on state, is the person's order: one plain list.
-          final plain = route['sort'] != null || route['state'] != null;
+          final plain = list['sort'] != null || list['state'] != null;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -498,8 +522,10 @@ class _RunsPageState extends State<RunsPage> {
     onRoute: _listRouted,
     onOpen: _choose,
     searchText: (run) => run.runId,
-    address: (run) =>
-        _listRoute.withField('run_id', run.runId).addressAt(board.apiOrigin),
+    address: (run) => _listRoute
+        .without('operation_id')
+        .withField('run_id', run.runId)
+        .addressAt(board.apiOrigin),
     defaultSort: ('operation', true),
     cardsBelow: OoBreakpoints.phone,
     columns: [

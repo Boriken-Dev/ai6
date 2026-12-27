@@ -7,7 +7,7 @@ import 'oo_freshness.dart';
 import 'oo_shell.dart';
 import 'operation_names.dart';
 import 'run_detail.dart' show RunMenu;
-import 'runs_page.dart' show openRunOf;
+import 'runs_page.dart' show openRunOf, runsListRoute;
 
 /// The one bar of an open Run on a phone, in the place of the page's: Back, the Run's name over
 /// its Operation and Run, [actions] and the Run's menu. While the board does not hold the Run it
@@ -49,7 +49,7 @@ class RunPhoneBar extends StatelessWidget {
           titleSpacing: 0,
           leading: IconButton(
             tooltip: 'Back to the Runs',
-            onPressed: () => onRoute(route.without('run_id')),
+            onPressed: () => onRoute(runsListRoute(board, route)),
             icon: const Icon(Icons.arrow_back),
           ),
           title: Column(

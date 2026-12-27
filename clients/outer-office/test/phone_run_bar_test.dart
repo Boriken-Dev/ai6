@@ -61,7 +61,8 @@ void main() {
     final reported = await demoAt(tester, asking, size: phone);
     await tester.tap(find.byTooltip('Back to the Runs'));
     await tester.pumpAndSettle();
-    expect(locations(reported).last.$1, '/runs?operation_id=G');
+    // The address's Operation said where the Run was; the list was filtered by nothing.
+    expect(locations(reported).last.$1, '/runs');
     expect(_inBar(find.text('Runs')), findsOneWidget);
     expect(find.text(OoPage.runs.purpose), findsOneWidget);
     expect(find.byType(AttentionBell), findsOneWidget);
