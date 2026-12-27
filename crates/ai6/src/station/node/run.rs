@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::audit::{AuditConfig, AuditEvents};
+use super::gateway::{GATEWAY, GatewayStatus};
 use super::lock::NodeLock;
 use super::refresh::keep_fresh_from;
 use super::serve::{NodeParts, Running, start};
@@ -54,6 +55,10 @@ pub struct RunConfig {
     pub headquarters_any: bool,
     /// The bootstrap file the node runs with; the repairs asked of its host are given it.
     pub config_path: Option<PathBuf>,
+    /// The Universal Exports this Station publishes to, which a node whose `dial` lists `gateway`
+    /// keeps a link to; none for a Station that does not publish.
+    #[cfg(feature = "publisher")]
+    pub gateway: Option<super::gateway::NodeGateway>,
 }
 
 impl RunConfig {
@@ -70,7 +75,17 @@ impl RunConfig {
             headquarters_stations: Vec::new(),
             headquarters_any: true,
             config_path: None,
+            #[cfg(feature = "publisher")]
+            gateway: None,
         }
+    }
+
+    /// The Station publishes to `gateway`.
+    #[cfg(feature = "publisher")]
+    #[must_use]
+    pub fn gateway(mut self, gateway: Option<super::gateway::NodeGateway>) -> Self {
+        self.gateway = gateway;
+        self
     }
 
     /// The node is `station`'s.
@@ -394,7 +409,30 @@ pub fn start_node(config: &RunConfig) -> Result<Running, NodeError> {
         config.limits.dial.clone(),
         config.station.clone(),
     );
+    let status = keep_gateway(config, &mut node);
+    node.set_gateway(status);
     Ok(node)
+}
+
+/// Keeps the node linked to Universal Exports when `[node] dial` lists it, and tells how that goes.
+fn keep_gateway(config: &RunConfig, node: &mut Running) -> GatewayStatus {
+    if !config.limits.dial.iter().any(|entry| entry == GATEWAY) {
+        return GatewayStatus::none("[node] dial does not list `gateway`");
+    }
+    if config.station.is_empty() {
+        return GatewayStatus::none("the Station has no ID yet");
+    }
+    #[cfg(feature = "publisher")]
+    if let Some(gateway) = config.gateway.clone() {
+        return super::gateway::keep_linked(
+            node,
+            gateway,
+            config.station.clone(),
+            config.state_dir.clone(),
+        );
+    }
+    let _ = node;
+    GatewayStatus::none("this Station does not publish to one")
 }
 
 /// Serves the node until `stop` is set. `ready` is called once the node listens.

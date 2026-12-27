@@ -768,11 +768,9 @@ pub trait NodeGrantStore: FactorStore {
     /// The store's own errors.
     fn station_nodes(&self) -> io::Result<Vec<StationNode>> {
         Ok(self
-            .host_documents()?
-            .nodes
+            .factor_documents(NODES)?
             .into_iter()
-            .filter(|(key, node)| *key == node.station)
-            .map(|(_, node)| node)
+            .filter_map(|(key, text)| decode_node(&text).ok().filter(|node| node.station == key))
             .collect())
     }
 

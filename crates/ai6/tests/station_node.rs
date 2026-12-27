@@ -669,11 +669,11 @@ mod placed {
         drop(dialer);
     }
 
-    /// With every default in place, `b`'s node listens nowhere and dials Headquarters, which is `a`:
-    /// each node lets the other's link in on its signed record alone. `a`'s Theater of `b` rides
-    /// that link and still gets no programs, files or terminal, and is told the grant to make.
+    /// `b`'s node listens nowhere and dials `a`: each node lets the other's link in on its signed
+    /// record alone. `a`'s Theater of `b` rides that link and still gets no programs, files or
+    /// terminal, and is told the grant to make.
     #[test]
-    fn over_the_link_a_node_dials_by_default_a_theater_gets_nothing_without_a_grant() {
+    fn over_the_link_a_node_dials_a_theater_gets_nothing_without_a_grant() {
         use ai6::station::node::dial::{Dialer, targets};
         use ai6::station::node::theater::NodeLinks;
 
@@ -708,7 +708,8 @@ mod placed {
         .unwrap();
         let b_limits = NodeLimits::default();
         assert!(b_limits.listen.is_empty(), "the default node listens");
-        let dial = b_limits.dial.clone();
+        let dial = vec!["a".to_owned()];
+        assert_eq!(b_limits.dial, ["gateway"], "the default dial");
         let b = start(NodeParts::new(
             b_state.path(),
             b_limits,
@@ -740,7 +741,7 @@ mod placed {
         b_trust.refresh().unwrap();
 
         let wanted = targets(&b_trust.current().unwrap(), &dial, "b");
-        assert_eq!(wanted.len(), 1, "the default dial found {wanted:?}");
+        assert_eq!(wanted.len(), 1, "`a` was found as {wanted:?}");
         assert_eq!(wanted[0].peer, a.id());
         let mut dialer = Dialer::new(Arc::clone(b.node()));
         dialer.follow(&wanted);

@@ -531,7 +531,8 @@ fn free_port() -> u16 {
 
 /// A Station serves a Bohío node unless its own file turns it off: with no `[station.node]` table
 /// it makes a node key and says so, and with `in_process = false` it makes none and says nothing of
-/// a node, even with a `[node]` table. The default listens on no port: it dials Headquarters.
+/// a node, even with a `[node]` table. The default listens on no port: it keeps a link to Universal
+/// Exports.
 #[test]
 fn a_station_serves_its_node_unless_its_own_file_turns_it_off() {
     for (table, serves) in [

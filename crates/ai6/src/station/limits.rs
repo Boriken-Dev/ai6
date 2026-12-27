@@ -2507,9 +2507,11 @@ pub struct NodeLimits {
     #[schema(title = "Node listeners")]
     #[map(default = NodeLimits::default().listen)]
     pub listen: Vec<String>,
-    /// The nodes this one keeps a link to: `headquarters` (the Station that holds the
-    /// Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists
-    /// `headquarters` and publishes no endpoint.
+    /// What this node keeps a link to: `gateway` (the Universal Exports this Station publishes to,
+    /// through which every Station and person the node's grants let in reaches it, also while its
+    /// Station is stopped) or the ID of a Station whose node listens. A host that cannot take
+    /// inbound connections lists `gateway` and publishes no endpoint; a Station that does not
+    /// publish keeps no such link.
     #[schema(title = "Nodes this one dials")]
     #[map(default = NodeLimits::default().dial)]
     pub dial: Vec<String>,
@@ -2624,7 +2626,7 @@ impl Default for NodeLimits {
     fn default() -> Self {
         Self {
             listen: Vec::new(),
-            dial: vec!["headquarters".to_owned()],
+            dial: vec!["gateway".to_owned()],
             station_unit: None,
             node_unit: None,
             install_dir: None,

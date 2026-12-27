@@ -1,9 +1,10 @@
 //! The nodes this one keeps a link to: the `[node] dial` entries, resolved by the signed node
 //! records in the Registry.
 //!
-//! An entry is `headquarters`, which is whichever Station holds the lease now, or a Station ID.
-//! A target is found when the Station published a node record with an endpoint; a host that cannot
-//! take inbound connections publishes none and is reached through the link it dials.
+//! An entry is a Station ID, or `gateway`, the link to Universal Exports that
+//! [`gateway`](super::gateway) keeps. A target is found when the Station published a node record
+//! with an endpoint; a host that cannot take inbound connections publishes none and is reached
+//! through a link it dials.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -14,10 +15,8 @@ use bohio::config::DialConfig;
 use bohio::node::Node;
 use coqui_peer::PeerId;
 
+use super::gateway::GATEWAY;
 use super::trust::Snapshot;
-
-/// The word that means the Station holding the Headquarters lease.
-pub const HEADQUARTERS: &str = "headquarters";
 
 /// One node to keep a link to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,20 +30,13 @@ pub struct Target {
 }
 
 /// The targets `entries` name by `snapshot`; an entry whose Station published no node record or no
-/// endpoint, or is this Station, has none now.
+/// endpoint, or is this Station, has none now, and `gateway` never has one.
 #[must_use]
 pub fn targets(snapshot: &Snapshot, entries: &[String], own_station: &str) -> Vec<Target> {
     let mut found = Vec::new();
     for entry in entries {
-        let station = if entry == HEADQUARTERS {
-            match &snapshot.headquarters {
-                Some(station) => station.as_str(),
-                None => continue,
-            }
-        } else {
-            entry.as_str()
-        };
-        if station == own_station {
+        let station = entry.as_str();
+        if station == GATEWAY || station == own_station {
             continue;
         }
         let Some(node) = snapshot.nodes.iter().find(|node| node.station == station) else {

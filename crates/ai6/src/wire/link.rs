@@ -7,6 +7,11 @@
 //! reconnects, replays the same events and the gateway tells a repeat by the same answers.
 //! `orders/1`, opened by the gateway, carries what the gateway asks of the Station: each message
 //! is a [`Handed`] order and each answer a [`Done`].
+//!
+//! A Station's Bohío node holds a link of its own, dialled on [`NODE_LINK_PATH`] and proved by the
+//! node's key. On it the gateway opens [`BOHIO_NODE`] streams, each joined to one a Station or a
+//! person opened with a [`Reach`]: the Bohío proof and everything after it run from end to end, so
+//! the gateway carries sealed records it cannot read.
 
 use ai6_diptel::station::{ControlReport, LifecycleReport, RunRegistered};
 use guatiao::value::wire::{decode_as, to_bytes_of};
@@ -33,6 +38,19 @@ pub const LINK_PATH: &str = "v1/links/station";
 /// The route that answers a [`LinkDocument`] (`GET`), relative to the gateway's origin.
 pub const DOCUMENT_PATH: &str = "v1/links";
 
+/// The link stream token a Station or a person opens, with a [`Reach`], to be joined to a Station's
+/// node, and the gateway opens, with a [`Relayed`], on that node's link. What passes on it is a
+/// Bohío link of its own.
+pub const BOHIO_NODE: &str = "bohio-node/1";
+
+/// The route a Station's node dials its link on, relative to the gateway's origin. The link is
+/// proved by the node's key.
+pub const NODE_LINK_PATH: &str = "v1/links/node";
+
+/// The route that answers a node whom to expect on its link (`GET`): an [`Offer`] as a guatiao
+/// value. A node's key is known from its Station's signed node record, so nothing is enrolled.
+pub const NODE_OFFER_PATH: &str = "v1/links/node/offer";
+
 /// The media type of a body that is a guatiao value in its wire form.
 pub const GUATIAO_MEDIA_TYPE: &str = "application/vnd.ai6.guatiao";
 
@@ -46,9 +64,11 @@ pub struct Enrolment {
     pub peer: String,
 }
 
-/// What the gateway answers an enrolment: whom to dial and whom to expect.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// What the gateway answers an enrolment, and a node that asks at [`NODE_OFFER_PATH`]: whom to dial
+/// and whom to expect.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToValue, FromValue, Schema)]
 #[serde(deny_unknown_fields)]
+#[map(deny_unknown_fields)]
 pub struct Offer {
     /// The gateway's link key, which the Station pins: the proof alone says who answers.
     pub peer: String,
@@ -91,7 +111,36 @@ pub struct Hello {
     pub fresh: bool,
 }
 
-/// The gateway's answer to a [`Hello`] it accepts; a gateway that refuses closes the link instead.
+/// The first sealed message of a node's link: whose node this is.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct NodeHello {
+    /// The Station. The gateway checks its signed node record against the key that proved the link.
+    pub station: String,
+}
+
+/// What a [`BOHIO_NODE`] stream is opened with by whoever asks for a node.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct Reach {
+    /// The Station whose node is asked for.
+    pub station: String,
+}
+
+/// What the gateway opens a [`BOHIO_NODE`] stream on a node's link with: who is at the other end, as
+/// the gateway knows them. The node decides by the key its peer proves, never by this.
+#[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct Relayed {
+    /// `station:<id>` or `person:<id>`.
+    pub opener: String,
+    /// The address the opener's link came from, as `ADDRESS:PORT`; the port is 0 when a front proxy
+    /// named the address.
+    pub address: Option<String>,
+}
+
+/// The gateway's answer to a [`Hello`] or a [`NodeHello`] it accepts; a gateway that refuses closes
+/// the link instead.
 #[derive(Debug, Clone, PartialEq, Eq, ToValue, FromValue, Schema)]
 #[map(deny_unknown_fields)]
 pub struct Welcome {
@@ -264,6 +313,25 @@ mod tests {
         round(&LinkDocument {
             transports: vec![Transport::WebTransport { port: 4433 }, Transport::WebSocket],
         });
+        round(&Offer {
+            peer: "sha256:00".to_owned(),
+            path: NODE_LINK_PATH.to_owned(),
+            max_message: 1 << 20,
+        });
+        round(&NodeHello {
+            station: "worker".to_owned(),
+        });
+        round(&Reach {
+            station: "worker".to_owned(),
+        });
+        round(&Relayed {
+            opener: "station:hq".to_owned(),
+            address: Some("192.0.2.7:0".to_owned()),
+        });
+        round(&Relayed {
+            opener: "person:ada".to_owned(),
+            address: None,
+        });
     }
 
     #[test]
@@ -309,6 +377,23 @@ mod tests {
         assert!(
             decode::<Hello>(&welcome).is_none(),
             "a message of another kind is refused"
+        );
+        let node = encode(&NodeHello {
+            station: "worker".to_owned(),
+        })
+        .unwrap();
+        assert!(
+            decode::<Hello>(&node).is_none(),
+            "a node's hello is not a Station's"
+        );
+        let station = encode(&Hello {
+            station: "worker".to_owned(),
+            fresh: false,
+        })
+        .unwrap();
+        assert!(
+            decode::<NodeHello>(&station).is_none(),
+            "a Station's hello is not a node's"
         );
     }
 }

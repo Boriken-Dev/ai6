@@ -613,9 +613,9 @@ pub struct NodeBootstrap {
     #[map(default = NodeBootstrap::default().headquarters_any)]
     pub headquarters_any: bool,
     /// Whether `ai6 serve` serves this host's node on its own threads when no `ai6 theater serve`
-    /// holds the node lock. Default: yes, so a Station has a node: it makes a node key, dials
-    /// Headquarters and publishes its node record (no listening port unless `[node] listen` names
-    /// one). Off, a Station serves no node until `ai6 theater serve` runs on the host.
+    /// holds the node lock. Default: yes, so a Station has a node: it makes a node key, keeps
+    /// a link to Universal Exports and publishes its node record (no listening port unless `[node]
+    /// listen` names one). Off, a Station serves no node until `ai6 theater serve` runs on the host.
     #[schema(title = "Serve the node in the Station")]
     #[map(default = NodeBootstrap::default().in_process)]
     pub in_process: bool,

@@ -20,13 +20,15 @@ use agentic_host::{
 };
 use agentic_host_bohio::node::{Node, NodeSettings};
 use bohio_client::Open;
-use cabuya::auth::Method;
+use bohio_client::connect::Connection;
+use cabuya::auth::{Identity, Method};
 use coqui_peer::PeerId;
 use guatiao::Status;
 use guatiao::library::{Object, ProviderError};
 
 use super::act::{self, Act, ActError};
 use super::audit::AuditSink;
+use super::gateway::{self, ThroughGateway, Unlinked};
 use super::local::unix_now;
 use crate::directorates::q::host::bohio::Way;
 use crate::directorates::q::transport::unsupported;
@@ -39,21 +41,38 @@ use crate::station::limits::NodeLimits;
 /// there offers.
 pub const NEEDS: [&str; 5] = ["info", "fs.read", "fs.write", "exec", "shell"];
 
-/// The node this process serves, through which a node that only dials is reached: the links it
-/// holds are the only way in to such a node.
+/// The ways in to a node that only dials: a link the node this process serves holds to it, or
+/// Universal Exports, where that node keeps a link and so does this Station.
 #[derive(Clone, Default)]
-pub struct NodeLinks(Arc<RwLock<Option<Arc<bohio::node::Node>>>>);
+pub struct NodeLinks(Arc<RwLock<Ways>>);
+
+#[derive(Default)]
+struct Ways {
+    node: Option<Arc<bohio::node::Node>>,
+    gateway: Option<Arc<dyn ThroughGateway>>,
+}
 
 impl NodeLinks {
     /// Holds `node` as the one this process serves.
     pub fn set(&self, node: Arc<bohio::node::Node>) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(node);
+        self.0.write().unwrap_or_else(PoisonError::into_inner).node = Some(node);
+    }
+
+    /// Reaches nodes through `gateway`, over the link this Station holds to it.
+    pub fn set_gateway(&self, gateway: Arc<dyn ThroughGateway>) {
+        self.0
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .gateway = Some(gateway);
+    }
+
+    fn ways(&self) -> std::sync::RwLockReadGuard<'_, Ways> {
+        self.0.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The link the node holds to `peer`, whichever side made it.
     fn peer(&self, peer: &PeerId) -> Option<Arc<dyn Open>> {
-        let held = self.0.read().unwrap_or_else(PoisonError::into_inner);
-        let link = held.as_ref()?.peer(peer)?;
+        let link = self.ways().node.as_ref()?.peer(peer)?;
         Some(Arc::new(link))
     }
 }
@@ -125,6 +144,12 @@ pub trait StationNodes: Send + Sync {
         let _ = node;
         None
     }
+
+    /// The way through Universal Exports, for a node that only dials and that no node of this
+    /// process holds a link to.
+    fn gateway(&self) -> Option<Arc<dyn ThroughGateway>> {
+        None
+    }
 }
 
 /// [`StationNodes`] over the Registry the Station keeps.
@@ -192,7 +217,7 @@ impl RegistryNodes {
         self
     }
 
-    /// Reaches a node that only dials through the links `links` holds.
+    /// Reaches a node that only dials by the ways `links` holds.
     #[must_use]
     pub fn through(mut self, links: NodeLinks) -> Self {
         self.links = links;
@@ -280,6 +305,10 @@ impl StationNodes for RegistryNodes {
     fn held(&self, node: &PeerId) -> Option<Arc<dyn Open>> {
         self.links.peer(node)
     }
+
+    fn gateway(&self) -> Option<Arc<dyn ThroughGateway>> {
+        self.links.ways().gateway.clone()
+    }
 }
 
 /// An audit sink that files into a Registry.
@@ -293,18 +322,58 @@ impl AuditSink for RegistrySink {
 
 /// The node record of one Station, the link that carries a node that only dials, and the node built
 /// over them.
+#[derive(Clone)]
 struct Resolved {
     address: NodeAddress,
-    held: Option<Arc<dyn Open>>,
+    held: Option<Held>,
     node: Arc<Node>,
+}
+
+/// The link to a node that only dials.
+#[derive(Clone)]
+enum Held {
+    /// One a node of this process holds.
+    Node(Arc<dyn Open>),
+    /// One this Station made through Universal Exports.
+    Gateway(Arc<Connection>),
+}
+
+impl Held {
+    fn is_up(&self) -> bool {
+        match self {
+            Self::Node(link) => link.is_up(),
+            Self::Gateway(link) => link.is_up(),
+        }
+    }
+
+    fn link(&self) -> Arc<dyn Open> {
+        match self {
+            Self::Node(link) => Arc::clone(link),
+            Self::Gateway(link) => Arc::clone(link) as Arc<dyn Open>,
+        }
+    }
 }
 
 /// What was resolved for the node of one Station, and when.
 struct Current {
-    address: NodeAddress,
-    held: Option<Arc<dyn Open>>,
     taken: Instant,
-    node: Arc<Node>,
+    resolved: Resolved,
+}
+
+/// Why a Station's node cannot be used now.
+struct Unreached {
+    /// The node answers and waits for a grant to this Station.
+    waiting: bool,
+    text: String,
+}
+
+impl From<String> for Unreached {
+    fn from(text: String) -> Self {
+        Self {
+            waiting: false,
+            text,
+        }
+    }
 }
 
 /// The host of another Station, as an environment: the programs, files and terminals its node
@@ -356,7 +425,7 @@ impl StationHost {
     ///
     /// Why the node cannot be found.
     pub fn way(&self) -> Result<Way, String> {
-        let Resolved { address, held, .. } = self.resolve()?;
+        let Resolved { address, held, .. } = self.resolve().map_err(|why| why.text)?;
         let server = address
             .node_id
             .parse::<PeerId>()
@@ -368,7 +437,8 @@ impl StationHost {
                 identity: self.key_file(),
                 timeout: self.nodes.timeout(),
             }),
-            (None, Some(link)) => Ok(Way::Held(link)),
+            (None, Some(Held::Node(link))) => Ok(Way::Held(link)),
+            (None, Some(Held::Gateway(link))) => Ok(Way::Linked(link)),
             (None, None) => Err(self.dials_only()),
         }
     }
@@ -382,29 +452,21 @@ impl StationHost {
 
     /// The node record, the link that carries a node that only dials, and the node built over them;
     /// built again when the record changed or the held link ended.
-    fn resolve(&self) -> Result<Resolved, String> {
+    fn resolve(&self) -> Result<Resolved, Unreached> {
         let mut current = self.current.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(held) = &*current
             && held.taken.elapsed() < self.life
-            && held.held.as_ref().is_none_or(|link| link.is_up())
+            && held.resolved.held.as_ref().is_none_or(Held::is_up)
         {
-            return Ok(Resolved {
-                address: held.address.clone(),
-                held: held.held.clone(),
-                node: Arc::clone(&held.node),
-            });
+            return Ok(held.resolved.clone());
         }
         let address = self.nodes.address(&self.station)?;
         if let Some(held) = current.as_mut()
-            && held.address == address
-            && held.held.as_ref().is_none_or(|link| link.is_up())
+            && held.resolved.address == address
+            && held.resolved.held.as_ref().is_none_or(Held::is_up)
         {
             held.taken = Instant::now();
-            return Ok(Resolved {
-                address: held.address.clone(),
-                held: held.held.clone(),
-                node: Arc::clone(&held.node),
-            });
+            return Ok(held.resolved.clone());
         }
         let peer = address
             .node_id
@@ -412,7 +474,7 @@ impl StationHost {
             .map_err(|_| format!("the node id of Station {:?} is not one", self.station))?;
         let identity = self.key_file();
         // The key is made private before a client library could make it any other way.
-        crate::private_file::open_link_key(&identity, Method::DEFAULT)
+        let key = crate::private_file::open_link_key(&identity, Method::DEFAULT)
             .map_err(|error| format!("{}: {error}", identity.display()))?;
         let mut settings = NodeSettings::default();
         settings.title = Some(self.title());
@@ -424,28 +486,51 @@ impl StationHost {
                 (Node::try_from(settings), None)
             }
             None => {
-                let link = self.nodes.held(&peer).ok_or_else(|| self.dials_only())?;
-                (Node::over(Arc::clone(&link), settings), Some(link))
+                let held = match self.nodes.held(&peer) {
+                    Some(link) => Held::Node(link),
+                    None => Held::Gateway(self.link_through_gateway(key, peer)?),
+                };
+                (Node::over(held.link(), settings), Some(held))
             }
         };
         let node = Arc::new(node.map_err(|error| error.message().to_owned())?);
-        *current = Some(Current {
-            address: address.clone(),
-            held: held.clone(),
-            taken: Instant::now(),
-            node: Arc::clone(&node),
-        });
-        Ok(Resolved {
+        let resolved = Resolved {
             address,
             held,
             node,
+        };
+        *current = Some(Current {
+            taken: Instant::now(),
+            resolved: resolved.clone(),
+        });
+        Ok(resolved)
+    }
+
+    /// A link to `node` through Universal Exports, for a node no node of this process holds a link
+    /// to.
+    fn link_through_gateway(
+        &self,
+        key: Identity,
+        node: PeerId,
+    ) -> Result<Arc<Connection>, Unreached> {
+        let gateway = self.nodes.gateway().ok_or_else(|| self.dials_only())?;
+        gateway::connect(&*gateway, &self.station, key, node, self.nodes.timeout()).map_err(|why| {
+            match why {
+                Unlinked::NoWay(why) => {
+                    Unreached::from(format!("{}, and {why}", self.dials_only()))
+                }
+                Unlinked::NotAccepted => Unreached {
+                    waiting: true,
+                    text: self.grant_to_make(None),
+                },
+            }
         })
     }
 
     fn node(&self) -> Result<Arc<Node>, ProviderError> {
         self.resolve()
             .map(|resolved| resolved.node)
-            .map_err(|reason| ProviderError::new(Status::GUATIAO_ERR_GONE, &reason))
+            .map_err(|why| ProviderError::new(Status::GUATIAO_ERR_GONE, &why.text))
     }
 
     /// The words that tell what to grant this Station on the node, when the node waits for it.
@@ -516,10 +601,14 @@ impl Environment for StationHost {
                 }
                 Ok(info)
             }
-            Err(reason) => {
+            Err(why) => {
                 let mut info = EnvironmentInfo::new(self.title(), "unknown", "unknown");
-                info.state = State::Down;
-                info.detail = Some(reason);
+                info.state = if why.waiting {
+                    State::Waiting
+                } else {
+                    State::Down
+                };
+                info.detail = Some(why.text);
                 Ok(info)
             }
         }

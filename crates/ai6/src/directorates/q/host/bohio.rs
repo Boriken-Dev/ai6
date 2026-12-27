@@ -42,6 +42,8 @@ pub enum Way {
     },
     /// A link a node of this process already holds, to a node that dials in: no forward goes over it.
     Held(Arc<dyn Open>),
+    /// A link this Station made to the node through Universal Exports, proved with its own key.
+    Linked(Arc<Connection>),
 }
 
 /// Finds the way to the node now; asked at every use, so a node record that changed is followed.
@@ -92,6 +94,7 @@ impl BohioReach {
                 identity,
                 timeout,
             } => (endpoint, server, identity, timeout),
+            Way::Linked(connection) => return Ok(connection),
             Way::Held(_) => {
                 return Err(refused(
                     "the node dials this Station and no forward goes over the link it holds"

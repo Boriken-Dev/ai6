@@ -9671,6 +9671,69 @@
               "description": "Heartbeats a Station link may miss before it is taken as lost.",
               "default": 3
             },
+            "node_links": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Links of Stations' nodes at once",
+              "description": "Links of Stations' nodes held at once (`[node] dial = [\"gateway\"]`), through which a Station's host is reached. A node holds one: a new link of the same Station's node takes the place of its old one. They are checked and kept by the `station_*` settings above.",
+              "default": 64,
+              "x-null-reads-as": "none"
+            },
+            "node_joins": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Streams to nodes at once",
+              "description": "Streams to Stations' nodes this gateway carries at once, each joined to one a Station or a person opened; one past it is refused.",
+              "default": 32,
+              "x-null-reads-as": "none"
+            },
+            "node_joins_per_opener": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Streams to nodes for each asker",
+              "description": "Streams to Stations' nodes one Station, or one person, may hold at once. A link carries at most 16 of them whatever this says.",
+              "default": 8,
+              "x-null-reads-as": "none"
+            },
             "host_recheck": {
               "type": "number",
               "minimum": 0,
@@ -9817,6 +9880,9 @@
             "station_link_staleness": 3.0,
             "station_link_heartbeat": 15.0,
             "station_link_heartbeat_misses": 3,
+            "node_links": 64,
+            "node_joins": 32,
+            "node_joins_per_opener": 8,
             "host_recheck": 10.0,
             "host_answer_life": 60.0,
             "bohio_key_proof_wait": 600.0,
@@ -16322,9 +16388,9 @@
                 "type": "string"
               },
               "title": "Nodes this one dials",
-              "description": "The nodes this one keeps a link to: `headquarters` (the Station that holds the Headquarters lease now) or a Station ID. A host that cannot take inbound connections lists `headquarters` and publishes no endpoint.",
+              "description": "What this node keeps a link to: `gateway` (the Universal Exports this Station publishes to, through which every Station and person the node's grants let in reaches it, also while its Station is stopped) or the ID of a Station whose node listens. A host that cannot take inbound connections lists `gateway` and publishes no endpoint; a Station that does not publish keeps no such link.",
               "default": [
-                "headquarters"
+                "gateway"
               ]
             },
             "station_unit": {
@@ -16538,7 +16604,7 @@
           "default": {
             "listen": [],
             "dial": [
-              "headquarters"
+              "gateway"
             ],
             "releases_keep": 3,
             "health_wait": 120.0,
