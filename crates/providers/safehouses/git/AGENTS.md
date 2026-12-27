@@ -139,8 +139,10 @@ run for a copy as "Every command" below says.
     directory, and a ref, its log, the index, the configuration (a copy's branch section) or the list
     of reftables is replaced under the `.lock` file Git itself takes. A lock another command holds is
     waited for one second and then named in the error; a branch that moved meanwhile is left where it
-    is, with an error; a command that is stopped leaves no lock. A link that leads out of the
-    repository is not written through.
+    is, with an error; a command that is stopped leaves no lock. Of these only the object directory,
+    which Git itself writes, may be or hold a link. The others are written through none: a directory
+    there that is a link, or a lock another put in place of the provider's, is an error that names it,
+    and a `config` that is a link is left as it is.
   - A copy's git directory is found from the Operation's checkout by the `gitdir` file there that
     names the copy, never from the copy's `.git`. A copy whose `.git` is not
     a file holding `gitdir: <that directory>` is still read the same way, and is never removed by
@@ -152,7 +154,10 @@ run for a copy as "Every command" below says.
   - An object a partial clone lacks, and a Git LFS file a new copy needs that the checkout does not
     have, is fetched from `SafeHouseSpec::repository` with the Station user's credentials, never from a
     remote or by a transfer program the checkout's configuration names; without that address it is an
-    error that names what is missing.
+    error that names what is missing. Nor is a server asked that the project's `.lfsconfig` names, which
+    a Run can write: a project whose Git LFS server is elsewhere gets that error, naming the file, until
+    the checkout has it (`git lfs fetch` there) or the Station user's own `lfs.url` names the server. A
+    checkpoint asks no Git LFS server.
   - A clone's `origin` is asked at the address it was cloned from, or the one of its `spec.source`.
   - The identity of a commit without `spec.author_*` is what `git config` answers there, conditional
     includes too.
