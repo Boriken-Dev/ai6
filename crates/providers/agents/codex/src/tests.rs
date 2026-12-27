@@ -1,0 +1,1009 @@
+//! Tests of the handler: what several topics share; the rest by topic in `tests/`.
+
+use super::*;
+use ai6::LimitKind;
+use ai6::directorates::q::terminal::{ExitInfo, READ_TIMED_OUT, STREAM_COLS, Spec, TerminalRun};
+use ai6::guatiao::{FromValue, ToValue};
+use std::collections::BTreeMap;
+
+mod answer_only;
+mod approvals;
+mod assistant;
+mod clearance;
+mod events;
+mod launch;
+mod models;
+mod overlays;
+mod quota;
+mod resume;
+
+fn web_of(policy: &str, hosts: &[&str]) -> RunNetwork {
+    RunNetwork {
+        policy: serde_json::from_value(policy.into()).unwrap(),
+        allowed_hosts: hosts.iter().map(|host| (*host).to_owned()).collect(),
+        ..RunNetwork::default()
+    }
+}
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+#[derive(Clone)]
+struct ProcessTerminal {
+    specs: Arc<Mutex<Vec<Spec>>>,
+    /// The command word of each command run through `spawn_private`.
+    private: Arc<Mutex<Vec<String>>>,
+}
+
+impl ProcessTerminal {
+    fn new() -> Self {
+        Self {
+            specs: Arc::new(Mutex::new(Vec::new())),
+            private: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+impl AgentTerminal for ProcessTerminal {
+    fn spawn_private(
+        &self,
+        value: &ai6::guatiao::Value,
+    ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+        let spec = Spec::from_value(value).map_err(internal)?;
+        self.private.lock().unwrap().push(spec.argv[1].clone());
+        self.spawn(value)
+    }
+
+    fn spawn(&self, value: &ai6::guatiao::Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
+        let spec = Spec::from_value(value).map_err(internal)?;
+        self.specs.lock().unwrap().push(spec.clone());
+
+        let mut child = Command::new(std::env::current_exe().map_err(internal)?)
+            .args(["--exact", "tests::fake_codex_child", "--nocapture"])
+            .env("AI6_FAKE_CODEX_CHILD", "1")
+            .env("AI6_FAKE_CODEX_ARGV", spec.argv[1..].join("\u{1f}"))
+            .envs(spec.env.unwrap_or_default())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(internal)?;
+        let stdin = child.stdin.take().ok_or_else(|| {
+            refuse(
+                Status::GUATIAO_ERR_INTERNAL,
+                "fake Codex stdin is unavailable",
+            )
+        })?;
+        let stdout = child.stdout.take().ok_or_else(|| {
+            refuse(
+                Status::GUATIAO_ERR_INTERNAL,
+                "fake Codex stdout is unavailable",
+            )
+        })?;
+        let (sender, receiver) = mpsc::channel();
+        // The tool check's commands get everything, libtest's lines included.
+        let json_only = spec
+            .argv
+            .get(1)
+            .is_some_and(|command| command == "app-server");
+        thread::spawn(move || forward_json_lines(stdout, sender, json_only));
+
+        Ok(ProcessTerminalRun {
+            child: Mutex::new(child),
+            stdin: Mutex::new(stdin),
+            receiver: Mutex::new(receiver),
+            pending: Mutex::new(std::collections::VecDeque::new()),
+        }
+        .into_object())
+    }
+}
+
+/// Marks where a fake tool-check command's own output starts and ends.
+const FAKE_BEGIN: &str = "AI6-FAKE-OUTPUT-BEGIN";
+const FAKE_END: &str = "AI6-FAKE-OUTPUT-END";
+
+/// Hands over the fake app server's JSON lines, or with `json_only` false a tool-check
+/// command's output between [`FAKE_BEGIN`] and [`FAKE_END`].
+fn forward_json_lines(mut stdout: impl Read, sender: mpsc::Sender<Vec<u8>>, json_only: bool) {
+    let mut reader = BufReader::new(&mut stdout);
+    let mut line = Vec::new();
+    let mut inside = false;
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => return,
+            Ok(_) if !json_only => {
+                let text = String::from_utf8_lossy(&line);
+                if text.trim() == FAKE_BEGIN {
+                    inside = true;
+                } else if text.trim() == FAKE_END || (inside && sender.send(line.clone()).is_err())
+                {
+                    return;
+                }
+            }
+            Ok(_) if serde_json::from_slice::<Value>(&line).is_ok() => {
+                if sender.send(line.clone()).is_err() {
+                    return;
+                }
+            }
+            Ok(_) => {}
+        }
+    }
+}
+
+struct ProcessTerminalRun {
+    child: Mutex<Child>,
+    stdin: Mutex<ChildStdin>,
+    receiver: Mutex<Receiver<Vec<u8>>>,
+    pending: Mutex<std::collections::VecDeque<u8>>,
+}
+
+impl TerminalRun for ProcessTerminalRun {
+    fn pid(&self) -> i64 {
+        i64::from(self.child.lock().unwrap().id())
+    }
+
+    fn read(&self, dst: &mut [u8], timeout_ms: i64) -> Result<i64, ProviderError> {
+        let mut pending = self.pending.lock().unwrap();
+        if pending.is_empty() {
+            match self
+                .receiver
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_millis(timeout_ms.max(0) as u64))
+            {
+                Ok(bytes) => pending.extend(bytes),
+                Err(mpsc::RecvTimeoutError::Timeout) => return Ok(READ_TIMED_OUT),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(0),
+            }
+        }
+        let count = dst.len().min(pending.len());
+        for byte in &mut dst[..count] {
+            *byte = pending
+                .pop_front()
+                .expect("count is bounded by pending bytes");
+        }
+        Ok(count as i64)
+    }
+
+    fn write(&self, data: &[u8]) -> Result<(), ProviderError> {
+        self.stdin.lock().unwrap().write_all(data).map_err(internal)
+    }
+
+    fn resize(&self, _rows: i64, _cols: i64) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
+    fn kill(&self) -> Result<(), ProviderError> {
+        let mut child = self.child.lock().unwrap();
+        match child.kill() {
+            Ok(()) => child.wait().map(|_| ()).map_err(internal),
+            Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => Ok(()),
+            Err(error) => Err(internal(error)),
+        }
+    }
+
+    fn exit_status(&self, _timeout_ms: i64) -> Result<ai6::guatiao::Value, ProviderError> {
+        Err(refuse(
+            Status::GUATIAO_ERR_INTERNAL,
+            "process fixture does not expose exit metadata",
+        ))
+    }
+}
+
+#[test]
+fn fake_codex_child() {
+    if std::env::var_os("AI6_FAKE_CODEX_CHILD").is_none() {
+        return;
+    }
+    let argv = std::env::var("AI6_FAKE_CODEX_ARGV").unwrap_or_default();
+    let argv = argv.split('\u{1f}').collect::<Vec<_>>();
+    let stdout = std::io::stdout();
+    let mut stdout = stdout.lock();
+    // The tool check's commands, as Codex 0.164.0 answers them, between markers that
+    // keep libtest's own lines out of what the fake terminal hands over.
+    let answer = |stdout: &mut std::io::StdoutLock<'_>, output: &str| -> ! {
+        writeln!(stdout, "\n{FAKE_BEGIN}\n{output}\n{FAKE_END}").unwrap();
+        stdout.flush().unwrap();
+        std::process::exit(0)
+    };
+    match argv.first().copied() {
+        Some("--version") => answer(&mut stdout, "codex-cli 0.164.0"),
+        Some("features") => {
+            let output = std::env::var("CODEX_FIXTURE_FEATURES").unwrap_or_else(|_| {
+                [
+                    "code_mode_host                           stable             true",
+                    "memories                                 stable             false",
+                    "secret_auth_storage                      stable             true",
+                    "tool_suggest                             under development  true",
+                ]
+                .join("\n")
+            });
+            answer(&mut stdout, &output)
+        }
+        Some("mcp") => {
+            let output =
+                std::env::var("CODEX_FIXTURE_MCP_LIST").unwrap_or_else(|_| "[]".to_owned());
+            answer(&mut stdout, &output)
+        }
+        Some("debug") => {
+            let output = std::env::var("CODEX_FIXTURE_PROMPT_INPUT").unwrap_or_else(|_| {
+                let servers = argv
+                    .iter()
+                    .any(|argument| argument.starts_with("mcp_servers={moneypenny="));
+                if servers {
+                    "[{\"type\":\"additional_tools\",\"tools\":[{\"type\":\"namespace\",\
+                         \"name\":\"mcp__moneypenny\",\"tools\":[{\"type\":\"function\",\
+                         \"name\":\"board\"}]}]},{\"type\":\"message\",\"role\":\"user\",\
+                         \"content\":[]}]"
+                        .to_owned()
+                } else {
+                    "[{\"type\":\"message\",\"role\":\"user\",\"content\":[]}]".to_owned()
+                }
+            });
+            answer(&mut stdout, &output)
+        }
+        _ => {}
+    }
+    let thread_id = std::env::var("CODEX_FIXTURE_THREAD_ID").unwrap();
+    // A turn whose text is `run: COMMAND` asks the client to approve COMMAND, as the
+    // app-server does before running a command, and reports the decision it receives.
+    let mut asked = 900_u64;
+    let mut pending = None;
+    for line in std::io::stdin().lock().lines() {
+        let message: Value = serde_json::from_str(&line.unwrap()).unwrap();
+        let method = message.get("method").and_then(Value::as_str).unwrap_or("");
+        // Codex answers a turn at once, with the turn's id, before it streams anything.
+        if method == "turn/start"
+            && let Some(id) = message.get("id")
+        {
+            writeln!(
+                stdout,
+                "{}",
+                json!({"id": id, "result": {"turn": {"id": "turn-7"}}})
+            )
+            .unwrap();
+            stdout.flush().unwrap();
+        }
+        if pending.is_some() && message.get("id").and_then(Value::as_u64) == pending {
+            pending = None;
+            let decision = message
+                .pointer("/result/decision")
+                .and_then(Value::as_str)
+                .unwrap_or("none");
+            let delta = format!("decision: {decision}");
+            writeln!(
+                stdout,
+                "{}",
+                json!({"method":"item/agentMessage/delta","params":{"delta":delta}})
+            )
+            .unwrap();
+            if decision == "accept" {
+                writeln!(stdout, "{}", json!({"method":"turn/completed","params":{}})).unwrap();
+            }
+            stdout.flush().unwrap();
+            continue;
+        }
+        if method == "turn/steer" {
+            assert_eq!(
+                message.pointer("/params/expectedTurnId"),
+                Some(&json!("turn-7"))
+            );
+            let text = message
+                .pointer("/params/input/0/text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let delta = format!("steered: {text}");
+            writeln!(
+                stdout,
+                "{}",
+                json!({"method":"item/agentMessage/delta","params":{"delta":delta}})
+            )
+            .unwrap();
+            writeln!(stdout, "{}", json!({"method":"turn/completed","params":{}})).unwrap();
+            stdout.flush().unwrap();
+            continue;
+        }
+        // `stdin: TEXT` asks to write to a running `cat`; `nameless` names no command.
+        let text = message
+            .pointer("/params/input/0/text")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        // `item: TYPE [SERVER]` starts a thread item of that type, as a turn using a tool.
+        if method == "turn/start"
+            && let Some(item) = text.strip_prefix("item: ")
+        {
+            let mut parts = item.split(' ');
+            let kind = parts.next().unwrap_or_default();
+            let server = parts.next().unwrap_or_default();
+            for line in [
+                json!({"method":"item/started","params":{"item":{
+                    "type": kind, "id": "item-9", "server": server, "tool": "board"
+                }}}),
+                json!({"method":"item/agentMessage/delta","params":{"delta":"after"}}),
+                json!({"method":"turn/completed","params":{}}),
+            ] {
+                writeln!(stdout, "{line}").unwrap();
+            }
+            stdout.flush().unwrap();
+            continue;
+        }
+        let asks = if let Some(command) = text.strip_prefix("run: ") {
+            Some(("command", json!(command)))
+        } else if text.starts_with("stdin: ") {
+            Some(("writeStdin", json!("cat")))
+        } else if text == "nameless" {
+            Some(("command", Value::Null))
+        } else {
+            None
+        };
+        if method == "turn/start"
+            && let Some((kind, command)) = asks
+        {
+            asked += 1;
+            pending = Some(asked);
+            // The command execution item the approval is for starts first, as Codex's
+            // app server announces an item before asking about it.
+            writeln!(
+                stdout,
+                "{}",
+                json!({"method":"item/started","params":{"item":{
+                    "type":"commandExecution","id":"item-1","command":command
+                }}})
+            )
+            .unwrap();
+            writeln!(
+                stdout,
+                "{}",
+                json!({
+                    "id": asked,
+                    "method": "item/commandExecution/requestApproval",
+                    "params": {
+                        "threadId": thread_id, "turnId": "turn-7", "itemId": "item-1",
+                        "startedAtMs": 1_790_000_000_000_u64, "command": command,
+                        "cwd": "/work", "kind": kind
+                    }
+                })
+            )
+            .unwrap();
+            stdout.flush().unwrap();
+            continue;
+        }
+        if let Some(id) = message.get("id") {
+            match method {
+                "initialize" => {
+                    writeln!(stdout, "{}", json!({"id":id,"result":{}})).unwrap();
+                    stdout.flush().unwrap();
+                }
+                // The driver asks for the skills once the thread is open, and waits for the
+                // answer; Codex lists none here.
+                "skills/list" => {
+                    writeln!(stdout, "{}", json!({"id":id,"result":{"data":[]}})).unwrap();
+                    stdout.flush().unwrap();
+                }
+                "config/read" => {
+                    let config = fake_config(&argv);
+                    writeln!(stdout, "{}", json!({"id":id,"result":{"config":config}})).unwrap();
+                    stdout.flush().unwrap();
+                }
+                "thread/start" | "thread/resume" => {
+                    // A required server named by `CODEX_FIXTURE_FAIL_SERVER` that does not come up
+                    // ends the start, as Codex does.
+                    if let Ok(name) = std::env::var("CODEX_FIXTURE_FAIL_SERVER")
+                        && argv.contains(&format!("mcp_servers.{name}.required=true").as_str())
+                    {
+                        writeln!(
+                            stdout,
+                            "{}",
+                            json!({"id":id,"error":{"code":-32603,"message":format!(
+                                "required MCP servers failed to initialize: {name}: the server exited"
+                            )}})
+                        )
+                        .unwrap();
+                        stdout.flush().unwrap();
+                        continue;
+                    }
+                    // Reports the thread's policy as text, for tests that check it.
+                    if std::env::var_os("CODEX_FIXTURE_SHOW_POLICY").is_some() {
+                        let policy = json!({
+                            "sandbox": message.pointer("/params/sandbox"),
+                            "approvalPolicy": message.pointer("/params/approvalPolicy"),
+                            "config": message.pointer("/params/config"),
+                            "developerInstructions":
+                                message.pointer("/params/developerInstructions"),
+                        });
+                        writeln!(
+                            stdout,
+                            "{}",
+                            json!({"method":"item/agentMessage/delta",
+                                   "params":{"delta":format!("policy: {policy}")}})
+                        )
+                        .unwrap();
+                    }
+                    let config = fake_config(&argv);
+                    let network = config.pointer("/permissions/ai6_assistant/network/enabled")
+                        == Some(&json!(true));
+                    let profile = config
+                        .get("default_permissions")
+                        .map(|name| json!({ "id": name }));
+                    writeln!(
+                        stdout,
+                        "{}",
+                        json!({"id":id,"result":{
+                            "thread":{"id":thread_id},
+                            "activePermissionProfile": profile,
+                            "sandbox": {"networkAccess": network}
+                        }})
+                    )
+                    .unwrap();
+                    stdout.flush().unwrap();
+                }
+                _ => {}
+            }
+        }
+        if method == "turn/start" {
+            let text = message
+                .pointer("/params/input/0/text")
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            writeln!(
+                stdout,
+                "{}",
+                json!({"method":"item/agentMessage/delta","params":{"delta":text}})
+            )
+            .unwrap();
+            writeln!(stdout, "{}", json!({"method":"turn/completed","params":{}})).unwrap();
+            stdout.flush().unwrap();
+        }
+    }
+}
+
+/// The fake app server's effective configuration, as Codex 0.164.0 makes it: the sandbox
+/// settings its `-c` arguments give, merged over `CODEX_FIXTURE_USER_CONFIG` (JSON standing
+/// for the user's `config.toml`) table by table.
+fn fake_config(argv: &[&str]) -> Value {
+    fn merge(into: &mut Value, from: Value) {
+        match (into, from) {
+            (Value::Object(into), Value::Object(from)) => {
+                for (key, value) in from {
+                    merge(into.entry(key).or_insert(Value::Null), value);
+                }
+            }
+            (slot, value) => *slot = value,
+        }
+    }
+    let mut config = std::env::var("CODEX_FIXTURE_USER_CONFIG")
+        .map(|text| serde_json::from_str(&text).unwrap())
+        .unwrap_or_else(|_| json!({}));
+    for pair in argv.windows(2).filter(|pair| pair[0] == "-c") {
+        let sandbox = [
+            "permissions.",
+            "default_permissions=",
+            "shell_environment_policy.",
+        ];
+        if sandbox.iter().any(|prefix| pair[1].starts_with(prefix)) {
+            let table: toml::Table = toml::from_str(pair[1]).unwrap();
+            merge(&mut config, serde_json::to_value(table).unwrap());
+        }
+    }
+    config
+}
+
+fn read_to_completion(run: &Object<dyn AgentSession>) -> Vec<AgentEvent> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut events = Vec::new();
+    while Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if let Some(event) = run
+            .next_event(remaining.as_millis().min(i64::MAX as u128) as i64)
+            .unwrap()
+        {
+            let completed = event.kind == "completed";
+            events.push(event);
+            if completed {
+                return events;
+            }
+        }
+    }
+    panic!("fake Codex did not complete the Run")
+}
+
+fn started(command: &str) -> String {
+    json!({"method":"item/started","params":{"item":{
+        "type":"commandExecution","id":"item-1","command":command}}})
+    .to_string()
+}
+
+fn approval(command: &str) -> String {
+    json!({"id": 901, "method": COMMAND_APPROVAL, "params": {
+        "threadId": "t", "turnId": "u", "itemId": "item-1",
+        "command": command, "cwd": "/work", "kind": "command"}})
+    .to_string()
+}
+
+/// The `item/started` and request Codex 0.164.0 sends on an `apply_patch` in a gated
+/// (`approvalPolicy` untrusted) thread, field for field, for `path`.
+fn file_change(path: &str, grant_root: Value) -> String {
+    format!(
+        "{}\r\n{}\r\n",
+        json!({"method": "item/started", "params": {
+            "threadId": "01a19a10-25e3-74e3-8584-f85797bbe59f",
+            "turnId": "01a19a10-2834-7e90-b669-8320d3df8e45",
+            "item": {
+                "type": "fileChange",
+                "id": "exec-43c043eb-e8cf-4952-ab6b-7f8306cf9b5e",
+                "changes": [{"path": path, "kind": {"type": "add"}, "diff": "x\n"}],
+                "status": "inProgress",
+            },
+        }}),
+        json!({"method": FILE_APPROVAL, "id": 0, "params": {
+            "threadId": "01a19a10-25e3-74e3-8584-f85797bbe59f",
+            "turnId": "01a19a10-2834-7e90-b669-8320d3df8e45",
+            "itemId": "exec-43c043eb-e8cf-4952-ab6b-7f8306cf9b5e",
+            "startedAtMs": 1_793_586_113_669_u64,
+            "reason": null,
+            "grantRoot": grant_root,
+        }}),
+    )
+}
+
+fn cable() -> BTreeMap<String, String> {
+    BTreeMap::from([
+        (
+            "AI6_CABLE_MCP_URL".to_owned(),
+            "http://127.0.0.1:1/mcp".to_owned(),
+        ),
+        ("AI6_CABLE_MCP_TOKEN".to_owned(), "token".to_owned()),
+    ])
+}
+
+/// The `-c` values of a list of arguments, with the working directory's `projects` entry left
+/// out, since it holds a path.
+fn settings(arguments: &[String]) -> Vec<&str> {
+    arguments
+        .iter()
+        .filter(|argument| *argument != "-c" && !argument.starts_with("projects="))
+        .map(String::as_str)
+        .collect()
+}
+
+/// How a scripted app server's output ends once everything scripted was read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Ending {
+    /// Never: the terminal keeps its output open.
+    Open,
+    /// The terminal closes its output.
+    Eof,
+    /// The program exits with this code and the terminal keeps its output open.
+    Exited(i64),
+}
+
+/// A terminal whose app server answers by script: the n-th request written (a message with an
+/// id and a method) releases the n-th chunk of output, and the request `handshake` releases
+/// every chunk left, so a stream is read only once the driver is waiting for it.
+struct ScriptedTerminal {
+    spec: Arc<Mutex<Option<Spec>>>,
+    chunks: Vec<Vec<u8>>,
+    handshake: usize,
+    ending: Ending,
+    writes: Arc<Mutex<Vec<u8>>>,
+    killed: Arc<AtomicBool>,
+}
+
+impl ScriptedTerminal {
+    fn new(chunks: Vec<Vec<u8>>, handshake: usize) -> Self {
+        Self {
+            spec: Arc::new(Mutex::new(None)),
+            chunks,
+            handshake,
+            ending: Ending::Open,
+            writes: Arc::new(Mutex::new(Vec::new())),
+            killed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn ending(mut self, ending: Ending) -> Self {
+        self.ending = ending;
+        self
+    }
+}
+
+impl AgentTerminal for ScriptedTerminal {
+    fn spawn_private(
+        &self,
+        value: &ai6::guatiao::Value,
+    ) -> Result<Object<dyn TerminalRun>, ProviderError> {
+        self.spawn(value)
+    }
+
+    fn spawn(&self, value: &ai6::guatiao::Value) -> Result<Object<dyn TerminalRun>, ProviderError> {
+        *self.spec.lock().unwrap() = Some(Spec::from_value(value).map_err(internal)?);
+        Ok(ScriptedRun {
+            script: Mutex::new(Script {
+                output: VecDeque::new(),
+                chunks: self.chunks.iter().cloned().collect(),
+                requests: 0,
+            }),
+            arrived: Condvar::new(),
+            handshake: self.handshake,
+            ending: self.ending,
+            writes: self.writes.clone(),
+            killed: self.killed.clone(),
+        }
+        .into_object())
+    }
+}
+
+struct Script {
+    output: VecDeque<u8>,
+    chunks: VecDeque<Vec<u8>>,
+    requests: usize,
+}
+
+struct ScriptedRun {
+    script: Mutex<Script>,
+    arrived: Condvar,
+    handshake: usize,
+    ending: Ending,
+    writes: Arc<Mutex<Vec<u8>>>,
+    killed: Arc<AtomicBool>,
+}
+
+impl TerminalRun for ScriptedRun {
+    fn pid(&self) -> i64 {
+        8
+    }
+
+    fn read(&self, dst: &mut [u8], timeout_ms: i64) -> Result<i64, ProviderError> {
+        let mut script = self.script.lock().unwrap();
+        if script.output.is_empty() {
+            script = self
+                .arrived
+                .wait_timeout(script, Duration::from_millis(timeout_ms.max(0) as u64))
+                .unwrap()
+                .0;
+        }
+        if script.output.is_empty() {
+            let finished = script.chunks.is_empty() && script.requests > 0;
+            return Ok(if self.ending == Ending::Eof && finished {
+                0
+            } else {
+                READ_TIMED_OUT
+            });
+        }
+        let count = dst.len().min(script.output.len());
+        for byte in &mut dst[..count] {
+            *byte = script.output.pop_front().unwrap();
+        }
+        Ok(count as i64)
+    }
+
+    fn write(&self, data: &[u8]) -> Result<(), ProviderError> {
+        self.writes.lock().unwrap().extend_from_slice(data);
+        for line in data.split(|byte| *byte == b'\n') {
+            let Ok(message) = serde_json::from_slice::<Value>(line) else {
+                continue;
+            };
+            if message.get("id").is_none() || message.get("method").is_none() {
+                continue;
+            }
+            let mut script = self.script.lock().unwrap();
+            script.requests += 1;
+            let released = if script.requests >= self.handshake {
+                script.chunks.drain(..).collect::<Vec<_>>()
+            } else {
+                script.chunks.pop_front().into_iter().collect()
+            };
+            for chunk in released {
+                script.output.extend(chunk);
+            }
+            self.arrived.notify_all();
+        }
+        Ok(())
+    }
+
+    fn resize(&self, _rows: i64, _cols: i64) -> Result<(), ProviderError> {
+        Ok(())
+    }
+
+    fn kill(&self) -> Result<(), ProviderError> {
+        self.killed.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn exit_status(&self, _timeout_ms: i64) -> Result<ai6::guatiao::Value, ProviderError> {
+        let script = self.script.lock().unwrap();
+        match self.ending {
+            Ending::Exited(code)
+                if script.requests > 0 && script.chunks.is_empty() && script.output.is_empty() =>
+            {
+                ExitInfo {
+                    running: false,
+                    code: Some(code),
+                    signal: None,
+                }
+                .to_value()
+                .map_err(internal)
+            }
+            Ending::Exited(_) => ExitInfo {
+                running: true,
+                code: None,
+                signal: None,
+            }
+            .to_value()
+            .map_err(internal),
+            _ => Err(refuse(Status::GUATIAO_ERR_INTERNAL, "unused in this test")),
+        }
+    }
+}
+
+/// A run on a scripted app server that opens a thread, takes a turn, and then writes `stream`;
+/// what it wrote back is in the second value.
+fn scripted_run(
+    stream: &[u8],
+    directory: &str,
+    gate: Option<Gate>,
+    restriction: Option<Restriction>,
+) -> (CodexRun, Arc<Mutex<Vec<u8>>>) {
+    scripted_run_under(stream, directory, gate, restriction, false)
+}
+
+/// [`scripted_run`] on a thread whose approval requests are `escalation_refused` or not.
+fn scripted_run_under(
+    stream: &[u8],
+    directory: &str,
+    gate: Option<Gate>,
+    restriction: Option<Restriction>,
+    escalation_refused: bool,
+) -> (CodexRun, Arc<Mutex<Vec<u8>>>) {
+    let mut turn = b"{\"id\":4,\"result\":{\"turn\":{\"id\":\"u\"}}}\n".to_vec();
+    turn.extend_from_slice(stream);
+    let terminal = ScriptedTerminal::new(
+        vec![
+            b"{\"id\":1,\"result\":{}}\n".to_vec(),
+            b"{\"id\":2,\"result\":{\"thread\":{\"id\":\"t\"}}}\n".to_vec(),
+            b"{\"id\":3,\"result\":{\"data\":[]}}\n".to_vec(),
+            turn,
+        ],
+        4,
+    );
+    let writes = terminal.writes.clone();
+    let config = CodexConfig::default();
+    let run = open(Opening {
+        config: &config,
+        terminal: terminal.into_object(),
+        cwd: directory,
+        environment: &BTreeMap::new(),
+        mode: Mode {
+            config: &config,
+            project_settings: true,
+            answer_only: false,
+            desk: false,
+            assistant: None,
+            model: None,
+            profile: None,
+            web: &RunNetwork::default(),
+        },
+        thread: ThreadStart::New,
+        model: None,
+        effort: None,
+        instructions: None,
+        gate,
+        restriction,
+        profile: None,
+        loadout_overrides: Vec::new(),
+        escalation_refused,
+        home: None,
+    })
+    .unwrap();
+    run.send_message(AgentMessage {
+        text: "go".to_owned(),
+    })
+    .unwrap();
+    (run, writes)
+}
+
+/// Every event the run tells until it has been quiet for a moment.
+fn events_until_quiet(run: &CodexRun) -> Vec<AgentEvent> {
+    let mut events = Vec::new();
+    while let Ok(Some(event)) = run.next_event(400) {
+        events.push(event);
+    }
+    events
+}
+
+/// The decision the app server was sent, once it has been.
+fn written_decision(writes: &Arc<Mutex<Vec<u8>>>) -> Option<(Value, String)> {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let written = String::from_utf8(writes.lock().unwrap().clone()).unwrap();
+        if let Some(decision) = written
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find_map(|message| message.pointer("/result/decision").cloned())
+        {
+            // What follows a decision (the steer) is written in the same moment.
+            std::thread::sleep(Duration::from_millis(100));
+            let written = String::from_utf8(writes.lock().unwrap().clone()).unwrap();
+            return Some((decision, written));
+        }
+        if Instant::now() > deadline {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn usage(last: u64) -> Value {
+    json!({"method": "thread/tokenUsage/updated", "params": {
+        "threadId": "codex-thread-42", "turnId": "turn-c",
+        "tokenUsage": {"total": {"totalTokens": 99999, "inputTokens": 99999},
+            "last": {"totalTokens": last, "inputTokens": last, "outputTokens": 0},
+            "modelContextWindow": 190000}}})
+}
+
+/// `codex debug prompt-input` of Codex 0.164.0 for an assistant with scripts.
+const SCRIPTS_PROMPT: &str =
+    include_str!("../tests/fixtures/codex-0.164.0/prompt-input-scripts.json");
+
+/// An assistant Run's environment and start request, with `mode`.
+fn assistant_start(mode: AssistantMode, prompt: &str) -> AgentStart {
+    let environment = BTreeMap::from([
+        (
+            "CODEX_FIXTURE_THREAD_ID".to_owned(),
+            "codex-scripts-thread".to_owned(),
+        ),
+        ("CODEX_FIXTURE_SHOW_POLICY".to_owned(), "1".to_owned()),
+        (
+            "CODEX_FIXTURE_PROMPT_INPUT".to_owned(),
+            SCRIPTS_PROMPT.replace('\n', ""),
+        ),
+        (
+            "AI6_MONEYPENNY_MCP_URL".to_owned(),
+            "https://exports.example/v1/moneypenny/mcp".to_owned(),
+        ),
+        (
+            "AI6_MONEYPENNY_MCP_TOKEN".to_owned(),
+            "conversation-token".to_owned(),
+        ),
+    ]);
+    AgentStart {
+        mission_id: "assistant--scripts".parse().unwrap(),
+        agent_id: "moneypenny".to_owned(),
+        prompt: prompt.to_owned(),
+        initial_context: vec!["You are Moneypenny.".to_owned()],
+        working_directory: std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        clearance: "desk".to_owned(),
+        environment,
+        model: Some("gpt-6.1-sol".to_owned()),
+        effort: None,
+        max_cost_micro_usd: None,
+        project_settings: false,
+        project_mcp: false,
+        answer_only: false,
+        assistant: Some(mode),
+        overlays: Default::default(),
+        loadout: Default::default(),
+        web: Default::default(),
+        ledger: None,
+        cache_lifetime: Default::default(),
+    }
+}
+
+fn reported_policy(events: &[AgentEvent]) -> Value {
+    let policy = events
+        .iter()
+        .find_map(|event| event.text.as_deref()?.strip_prefix("policy: "))
+        .expect("the thread's policy was reported");
+    serde_json::from_str(policy).unwrap()
+}
+
+fn answer_only_start(environment: BTreeMap<String, String>) -> AgentStart {
+    let mut environment = environment;
+    environment.insert(
+        "CODEX_FIXTURE_THREAD_ID".to_owned(),
+        "codex-review-thread".to_owned(),
+    );
+    // A thread's login is copied from `CODEX_HOME` (else `HOME`'s `.codex`): never the real one.
+    let throwaway = home::tests::state_root().join("home");
+    environment
+        .entry("HOME".to_owned())
+        .or_insert_with(|| throwaway.to_string_lossy().into_owned());
+    environment
+        .entry("CODEX_HOME".to_owned())
+        .or_insert_with(|| throwaway.join(".codex").to_string_lossy().into_owned());
+    AgentStart {
+        mission_id: "review--brief".parse().unwrap(),
+        agent_id: "m".to_owned(),
+        prompt: "Review this.".to_owned(),
+        initial_context: Vec::new(),
+        working_directory: std::env::current_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        clearance: "desk".to_owned(),
+        environment,
+        model: Some("gpt-6.1-sol".to_owned()),
+        effort: None,
+        max_cost_micro_usd: None,
+        project_settings: false,
+        project_mcp: false,
+        answer_only: true,
+        assistant: None,
+        overlays: Default::default(),
+        loadout: Default::default(),
+        web: Default::default(),
+        ledger: None,
+        cache_lifetime: Default::default(),
+    }
+}
+
+/// Events until the Run ends (`completed` or `failed`), at most a minute.
+fn until_end(run: &Object<dyn AgentSession>) -> Vec<AgentEvent> {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut events = Vec::new();
+    while Instant::now() < deadline {
+        match run.next_event(200) {
+            Ok(Some(event)) => {
+                let end = matches!(event.kind.as_str(), "completed" | "failed");
+                events.push(event);
+                if end {
+                    break;
+                }
+            }
+            Ok(None) => {}
+            Err(_) => break,
+        }
+    }
+    events
+}
+
+/// Asserts the `-c` overrides that leave Codex no shell, no exec, no image reading, no web
+/// search, no sub-agents and no app connectors, each parsed as Codex parses a `-c` value.
+fn assert_no_built_in_tools(argv: &[String]) {
+    let mut settings = toml::Table::new();
+    for pair in argv.windows(2).filter(|pair| pair[0] == "-c") {
+        let parsed: toml::Table = toml::from_str(&pair[1]).unwrap();
+        for (key, value) in parsed {
+            match (settings.get_mut(&key), value) {
+                (Some(toml::Value::Table(merged)), toml::Value::Table(more)) => {
+                    merged.extend(more);
+                }
+                (_, value) => {
+                    settings.insert(key, value);
+                }
+            }
+        }
+    }
+    let off = |table: &str, key: &str| settings[table][key].as_bool();
+    assert_eq!(off("features", "shell_tool"), Some(false), "{argv:?}");
+    assert_eq!(
+        settings["tools"]["experimental_request_user_input"]["enabled"].as_bool(),
+        Some(false),
+        "{argv:?}"
+    );
+    assert!(
+        settings["tools"].get("view_image").is_none(),
+        "Codex 0.164.0 ignores it as unrecognized: {argv:?}"
+    );
+    assert_eq!(off("features", "multi_agent"), Some(false), "{argv:?}");
+    assert_eq!(off("agents", "enabled"), Some(false), "{argv:?}");
+    assert_eq!(off("features", "apps"), Some(false), "{argv:?}");
+    assert_eq!(
+        settings["skills"]["max_context_tokens"].as_integer(),
+        Some(1),
+        "{argv:?}"
+    );
+    assert_eq!(
+        settings["web_search"].as_str(),
+        Some("disabled"),
+        "{argv:?}"
+    );
+}
