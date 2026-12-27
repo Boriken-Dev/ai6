@@ -256,6 +256,79 @@ class OoConfig {
     }
   }
 
+  /// Reads the public file a gateway serves, which another version may have written: what this app
+  /// cannot read of `[oo]` costs that key, and [warn] is told its name, never its value.
+  factory OoConfig.parsePublic(
+    String text, {
+    void Function(String message)? warn,
+  }) {
+    final document = readConfig(text);
+    final oo = document['oo'];
+    if (oo is! Map) return OoConfig.fromDocument(document);
+    final sorted = sortSettings(oo.cast<String, Object?>());
+    for (final MapEntry(key: table, value: held) in sorted.unread.entries) {
+      final keys = OoSchema.tables.contains(table) && held is Map
+          ? [for (final key in held.keys) 'oo.$table.$key']
+          : ['oo.$table'];
+      for (final key in keys) {
+        warn?.call('ai6.cfg: this version cannot read $key; using its default');
+      }
+    }
+    return OoConfig.fromDocument({...document, 'oo': sorted.read});
+  }
+
+  /// `[oo]` settings another version may have written, in what this app reads and what it cannot:
+  /// a table or a key it does not know, or a value it does not take.
+  static ({Map<String, Object?> read, Map<String, Object?> unread})
+  sortSettings(Map<String, Object?> settings) {
+    final read = <String, Object?>{};
+    final unread = <String, Object?>{};
+    void put(Map<String, Object?> into, String table, String key, Object? it) =>
+        into[table] = {
+          ...?(into[table] as Map?)?.cast<String, Object?>(),
+          key: it,
+        };
+    bool reads(Map<String, Object?> oo) {
+      try {
+        OoConfig.fromDocument({'oo': oo});
+        return true;
+      } on FormatException {
+        return false;
+      }
+    }
+
+    for (final MapEntry(key: table, value: held) in settings.entries) {
+      if (reads({table: held})) {
+        read[table] = held;
+      } else if (held is! Map || !OoSchema.tables.contains(table)) {
+        unread[table] = held;
+      } else {
+        for (final MapEntry(:key, :value)
+            in held.cast<String, Object?>().entries) {
+          // The chat's widths are held against each other below.
+          final fits = _chatWidths.contains(key) && table == 'chat'
+              ? value == null || OoSchema.refusal(table, key, value) == null
+              : reads({
+                  table: {key: value},
+                });
+          put(fits ? read : unread, table, key, value);
+        }
+      }
+    }
+    for (final unfit in [_chatWidths.take(1), _chatWidths.skip(1)]) {
+      if (reads(read)) break;
+      final chat = {...?(read['chat'] as Map?)?.cast<String, Object?>()};
+      for (final key in unfit) {
+        if (chat.containsKey(key)) put(unread, 'chat', key, chat.remove(key));
+      }
+      read['chat'] = chat;
+      if (chat.isEmpty) read.remove('chat');
+    }
+    return (read: read, unread: unread);
+  }
+
+  static const _chatWidths = ['width', 'min_width', 'max_width'];
+
   /// Reads the same settings from a decoded file or the signed-in person's record.
   factory OoConfig.fromDocument(Map<String, Object?> document) {
     final value = guatiao.Value.fromDart(document);

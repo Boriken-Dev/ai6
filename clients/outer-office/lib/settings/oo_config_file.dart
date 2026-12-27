@@ -95,5 +95,8 @@ OoConfig _webConfig(int status, String body, String? contentType) {
       "check the web server's fallback",
     );
   }
-  return OoConfig.parse(body);
+  return OoConfig.parsePublic(
+    body,
+    warn: (message) => debugPrint('Outer Office: $message'),
+  );
 }

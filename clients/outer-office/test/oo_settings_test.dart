@@ -681,6 +681,79 @@ cdn = "fonts"
       });
     });
 
+    testWidgets('a key a newer gateway sends costs that key and is sent back', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({});
+      Object? record = {
+        'appearance': {'backdrop': false, 'table_density': 'cozy', 'hue': 7},
+        'chat': {'width': 900, 'side': 'left'},
+        'orbit': {'ring': 1},
+        'pages': {'audit': 40},
+      };
+      final client = MockClient((request) async {
+        switch (request.url.path) {
+          case '/v1/auth/resume':
+            return http.Response(jsonEncode({'token': 'hana'}), 201);
+          case '/v1/user/profile':
+            return http.Response(
+              jsonEncode({
+                'person_id': 'hana',
+                'name': 'hana',
+                'groups': [],
+                'operations': [],
+                'expires_at': 0,
+              }),
+              200,
+            );
+          case '/v1/user/oo-preferences':
+            if (request.method == 'PUT') record = jsonDecode(request.body);
+            return http.Response(jsonEncode({'settings': record}), 200);
+          default:
+            return http.Response('', 403);
+        }
+      });
+      final config = OoConfig.parse('[oo.refresh]\nruns = 0\n');
+      final board = MissionBoard(
+        apiOrigin: Uri.parse('https://gateway.example'),
+        client: client,
+        deploymentConfig: config,
+        appearance: AppearancePreferences.browser(),
+        pollInterval: config.limits.refresh.runs,
+        limits: config.limits,
+      );
+      addTearDown(board.dispose);
+      unawaited(board.resumeSignIn());
+      await tester.pumpAndSettle();
+      expect(board.backdrop, isFalse);
+      expect(board.limits.pages.audit, 40);
+      expect(board.personalChatSettings?.side, 'left');
+      expect(board.personalChatSettings?.width, const ChatSettings().width);
+
+      await board.changeOoPreferences({
+        'appearance': {'backdrop': true},
+      });
+      expect(record, {
+        'appearance': {'backdrop': true, 'table_density': 'cozy', 'hue': 7},
+        'chat': {'width': 900, 'side': 'left'},
+        'orbit': {'ring': 1},
+        'pages': {'audit': 40},
+      });
+
+      final form = await board.loadOoPreferences();
+      expect(form, isNot(contains('orbit')));
+      await board.saveOoPreferences({
+        ...form,
+        'pages': {'audit': 55},
+      });
+      expect(record, {
+        'appearance': {'table_density': 'cozy', 'hue': 7},
+        'chat': {'width': 900, 'side': 'left'},
+        'orbit': {'ring': 1},
+        'pages': {'audit': 55},
+      });
+    });
+
     testWidgets('says so when account settings cannot be read', (tester) async {
       await show(
         tester,

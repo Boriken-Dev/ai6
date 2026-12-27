@@ -1104,6 +1104,9 @@ class MissionBoard extends ChangeNotifier
   static const _ooPreferencesTimeout = Duration(seconds: 10);
   Future<void> _preferenceWrites = Future.value();
   String? _editorVersion;
+
+  /// What the record last read holds that this version cannot read, which every save sends back.
+  Map<String, Object?> _unreadPreferences = const {};
   String? appearanceError;
   bool _preferencesReady = false;
 
@@ -1166,7 +1169,7 @@ class MissionBoard extends ChangeNotifier
             // A gateway of the previous version sends no version and saves unconditionally.
             'if-match': ?version,
           },
-          body: serde.render(settings),
+          body: serde.render(OoSchema.overlay(_unreadPreferences, settings)),
         )
         .timeout(_ooPreferencesTimeout);
     if (accessToken != token) throw StateError('Sign-in changed.');

@@ -84,10 +84,11 @@ extension MissionBoardBoardPreferences on MissionBoard {
     http.Response response,
   ) {
     final value = (serde.parse(response.body) as Map)['settings'];
-    return (
-      settings: value == null ? null : (value as Map).cast<String, Object?>(),
-      version: response.headers['etag'],
-    );
+    final sorted = value == null
+        ? null
+        : OoConfig.sortSettings((value as Map).cast<String, Object?>());
+    _unreadPreferences = sorted?.unread ?? const {};
+    return (settings: sorted?.read, version: response.headers['etag']);
   }
 
   /// Serializes the writes of one sign-in, including the writes of an open settings form.
