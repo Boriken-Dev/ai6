@@ -389,6 +389,23 @@ pub(super) fn moment_facts_refuse_by_default_and_name_policy_layer_and_rule() {
 }
 
 #[test]
+pub(super) fn an_unknown_clearance_is_refused_by_the_default_profile() {
+    let (default, open) = judges();
+    let refused = default
+        .judge_unknown_clearance("claude at field")
+        .unwrap_err();
+    assert!(
+        refused.contains("handler.clearance_unknown is [claude at field]"),
+        "{refused}"
+    );
+    assert!(
+        open.judge_unknown_clearance("claude at field")
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 pub(super) fn a_runner_of_another_build_and_an_ambient_login_are_reported_and_a_profile_may_refuse()
 {
     let (default, open) = judges();

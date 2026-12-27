@@ -1096,7 +1096,7 @@ impl Runner {
             .map_err(|error| error.to_string())?;
         use super::settings_status::{NoticeKind, SettingsNotice, log};
         let scope = format!("Run {key:?}");
-        match built.weakenings() {
+        match crate::station::unasked::handler_notices(built.as_ref()) {
             Ok(notices) => {
                 for notice in notices {
                     log("ai6", notice.in_scope(&scope));
@@ -1105,7 +1105,7 @@ impl Runner {
             Err(error) => log(
                 "ai6",
                 SettingsNotice::fallback(NoticeKind::Unavailable, "handler settings report")
-                    .detail(error.to_string())
+                    .detail(error)
                     .in_scope(&scope),
             ),
         }

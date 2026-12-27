@@ -7,7 +7,7 @@ clients/outer-office/lib/compartments/compartments_page.dart 6
 clients/outer-office/test/access_test.dart 1
 clients/outer-office/test/compartments_test.dart 14
 clients/outer-office/test/table_pages_test.dart 1
-crates/ai6/AGENTS.md 15
+crates/ai6/AGENTS.md 16
 crates/ai6/kinds.json 1
 crates/ai6/src/bootstrap.rs 1
 crates/ai6/src/bounds.rs 14
@@ -32,13 +32,13 @@ crates/ai6/src/station/overlays_tests.rs 18
 crates/ai6/src/station/plugins.rs 1
 crates/ai6/src/station/plugins/sources_tests.rs 19
 crates/ai6/src/station/private_files.rs 6
-crates/ai6/src/station/runner.rs 1
 crates/ai6/src/station/server/loadout_run.rs 9
 crates/ai6/src/station/server/overlay_desk.rs 5
 crates/ai6/src/station/server/overlay_tests.rs 8
 crates/ai6/src/station/server/review.rs 6
 crates/ai6/src/station/server/review/tests.rs 3
 crates/ai6/src/station/server/test_support.rs 1
+crates/ai6/src/station/unasked.rs 2
 crates/ai6/src/wire/access.rs 1
 crates/ai6/src/wire/compartments.rs 2
 crates/ai6/tests/bootstrap.rs 3

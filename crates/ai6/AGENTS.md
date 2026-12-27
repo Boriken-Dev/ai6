@@ -1261,7 +1261,9 @@ pub struct EffectivePolicy; impl EffectivePolicy {
     // moments: judge_beside_local_missions, judge_charge_keeper, judge_address_login, judge_peer, judge_certificate_dates,
     //   judge_runner_build(what) (`facts.runner.other_build`: a runner of another build on the same wire; reported by the shipped default, a runner on another wire is refused whatever the policy says),
     //   judge_route_ambient_login(login) (`facts.route.ambient_login`: a route with no account on the login its harness keeps; reported by the shipped default),
-    //   judge_assistant_tool_limit(entry) (`facts.assistant.without_tool_limit`: a conversation with Moneypenny on a handler whose settings declare no tool limit; reported by the shipped default)
+    //   judge_assistant_tool_limit(entry) (`facts.assistant.without_tool_limit`: a conversation with Moneypenny on a handler whose settings declare no tool limit; reported by the shipped default),
+    //   judge_unknown_clearance(what) (`facts.handler.clearance_unknown`: a handler whose provider was built before it could be asked whether it holds a Run to a clearance; refused by the shipped default).
+    //   The Station asks `has_slot` before `clearance_refusal`, `assistant_tool_limit`, `weakenings`, `Tracker::pull_for_branch` and `Source::facts`, whose default bodies answer like a provider: of one without the slot the answer is "not known"
     shipped_default() -> &'static Self }
 pub struct PolicyHandle; impl PolicyHandle { new(Arc<EffectivePolicy>); get(); set(policy) } // Default: the shipped `default`
 pub struct Findings { found: Vec<SettingFinding> }  // refused(), places(), to_wire(policy, notices)

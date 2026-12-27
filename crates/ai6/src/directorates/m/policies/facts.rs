@@ -689,6 +689,15 @@ pub struct RunnerFacts {
     pub other_build: Vec<String>,
 }
 
+/// Moment fact about an Agent handler's provider, judged when a route is weighed.
+#[non_exhaustive]
+#[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
+pub struct HandlerFacts {
+    /// A handler whose provider was built before it could be asked whether it holds a Run to a
+    /// clearance: the handler and the clearance.
+    pub clearance_unknown: Vec<String>,
+}
+
 /// Moment fact about the account a Run's route draws on.
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
@@ -845,6 +854,8 @@ impl Default for PeerFacts {
 #[non_exhaustive]
 #[derive(Clone, Debug, Default, PartialEq, Eq, coqui_builder::Describe)]
 pub struct StationFacts {
+    /// About the Agent handlers' providers.
+    pub handler: HandlerFacts,
     /// About the secrets.
     pub secrets: SecretFacts,
     /// About Moneypenny.
@@ -895,6 +906,7 @@ impl StationFacts {
         elevated: bool,
     ) -> Self {
         Self {
+            handler: HandlerFacts::default(),
             secrets: catalog.map_or_else(SecretFacts::default, |catalog| {
                 SecretFacts::of(catalog, secrets_dir)
             }),

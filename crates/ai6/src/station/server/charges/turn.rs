@@ -628,9 +628,20 @@ fn open(
         .handler_from_settings(&handler, &agent.handler_settings)
         .map_err(|error| error.to_string())?;
     // A harness that answers its own permission asks is offered what the profile in force takes.
+    let policy = state.config.effective_policy();
     let holds: Vec<&'static str> = asks::NARROWER
         .into_iter()
-        .filter(|clearance| matches!(built.clearance_refusal((*clearance).to_owned()), Ok(None)))
+        .filter(|clearance| {
+            matches!(
+                crate::station::unasked::clearance_refusal(
+                    &policy,
+                    &handler,
+                    built.as_ref(),
+                    clearance
+                ),
+                Ok(None)
+            )
+        })
         .collect();
     let offered = asks::offered(state, &agent.clearance, &holds);
     offered

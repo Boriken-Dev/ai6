@@ -241,11 +241,13 @@ fn standing_of(
             .plugins
             .handler_from_settings(&route.handler, &route.handler_settings)
             .map_err(|error| format!("its handler could not be built: {error}"))?;
-        let refusal = handler
-            .clearance_refusal(clearance.to_owned())
-            .map_err(|error| format!("its handler did not answer: {error}"))?;
-        if let Some(reason) = refusal {
-            return Err(format!("it cannot hold {clearance} clearance: {reason}"));
+        if let Some(refusal) = crate::station::unasked::clearance_refusal(
+            &state.config.effective_policy(),
+            &route.handler,
+            handler.as_ref(),
+            clearance,
+        )? {
+            return Err(refusal);
         }
     }
     if route.trains_on_input

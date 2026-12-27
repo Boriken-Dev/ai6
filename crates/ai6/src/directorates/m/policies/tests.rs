@@ -1478,6 +1478,7 @@ fn every_rule_of_the_default_policy_is_tripped_by_a_fixture_and_reads_as_it_judg
     super::facts_tests::remaining_operation_agent_pool_unex_sealing_and_gateway_facts();
     super::facts_tests::moment_facts_refuse_by_default_and_name_policy_layer_and_rule();
     super::facts_tests::a_runner_of_another_build_and_an_ambient_login_are_reported_and_a_profile_may_refuse();
+    super::facts_tests::an_unknown_clearance_is_refused_by_the_default_profile();
     super::facts_tests::a_grant_that_reaches_beyond_reading_is_judged_by_the_profile_in_force();
     super::facts_tests::a_repair_of_a_stations_host_runs_waits_or_is_refused_as_the_profile_says();
     super::facts_tests::a_station_charge_act_on_its_host_runs_waits_or_is_refused_as_the_profile_says();

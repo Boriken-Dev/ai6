@@ -2180,6 +2180,22 @@ impl EffectivePolicy {
         }
     }
 
+    /// Moment check: a handler whose provider was built before it could be asked whether it holds
+    /// a Run to a clearance (`facts.handler.clearance_unknown`); `what` names the handler and the
+    /// clearance. The shipped `default` refuses it; a profile may report or accept it.
+    ///
+    /// # Errors
+    ///
+    /// The refusal line naming policy, layer, and rule when unmet with `refuse`.
+    pub fn judge_unknown_clearance(&self, what: &str) -> Result<Option<SettingFinding>, String> {
+        let mut facts = facts::StationFacts::default();
+        facts.handler.clearance_unknown = vec![what.to_owned()];
+        match self.judge_moment("handler.clearance_unknown", &facts) {
+            Some(finding) if finding.response == OnUnmet::Refuse => Err(finding.refusal_line()),
+            other => Ok(other),
+        }
+    }
+
     /// Moment check: a Run of a route that names no account and holds no credential of its own
     /// (`facts.route.ambient_login`). `login` names the Agent's route and the login file its
     /// harness reads on the host. The shipped `default` reports it; a profile that refuses it

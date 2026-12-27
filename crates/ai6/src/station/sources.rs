@@ -302,7 +302,7 @@ pub(crate) fn source_facts(
 ) -> SourceFacts {
     build(provider, settings)
         .ok()
-        .and_then(|source| source.facts().ok())
+        .and_then(|source| crate::station::unasked::source_facts(provider, source.as_ref()))
         .unwrap_or_default()
 }
 

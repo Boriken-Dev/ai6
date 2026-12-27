@@ -123,6 +123,7 @@ facts gateway.shared_station_token_accepted
 facts grant.reaches
 facts repair.permitted
 facts repair.unattended
+facts handler.clearance_unknown
 facts host.permitted
 facts host.unattended
 facts operations.rewritten_base_allowed
