@@ -7775,7 +7775,7 @@ pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_messa
 pub struct Hello { station, fresh }  pub struct Welcome { max_message }
 pub enum Transport { WebSocket, WebTransport { port: u16 } }   // tag "kind"
 pub struct LinkDocument { transports: Vec<Transport> }          // what GET /v1/links answers, most preferred first
-pub enum Publish { Register(RunRegistration), Lifecycle { run_id, sequence, report }, Terminal { run_id, sequence, frame: Vec<u8> } }
+pub enum Publish { Register(RunRegistration), Lifecycle { run_id, sequence, report }, Terminal { run_id, sequence, frame: Vec<u8> }, Size { run_id, columns: u16, rows: u16 } }   // a gateway that does not know Size answers 400 and keeps the link
 pub struct Reply { status: u16, registered: Option<RunRegistered> }   // the status the HTTP route answers
 pub enum Order { Control, Input { operation_id, mission_id, run_id } }
 pub struct Handed { order: Order, frame: Vec<u8> }                    // one message of an orders/1 stream: the guatiao frame as it is

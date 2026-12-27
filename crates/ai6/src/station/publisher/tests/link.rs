@@ -49,6 +49,8 @@ pub(super) struct FakeLink {
     ending: AtomicBool,
     /// Ends the link without answering the next event the Station publishes on it.
     losing_reply: AtomicBool,
+    /// Answers a size as a gateway of an earlier version, which does not know the request.
+    older: AtomicBool,
     /// What the link document offers, most preferred first.
     document: Mutex<Vec<Transport>>,
     /// The transport each link that was welcomed came over, in order.
@@ -82,6 +84,7 @@ impl FakeLink {
             refusing: AtomicBool::new(false),
             ending: AtomicBool::new(false),
             losing_reply: AtomicBool::new(false),
+            older: AtomicBool::new(false),
             document: Mutex::new(vec![Transport::WebSocket]),
             came_over: Mutex::new(Vec::new()),
             orders: Mutex::new(orders),
@@ -376,6 +379,18 @@ impl FakeLink {
                 &frame.0,
                 "link",
             )),
+            Publish::Size {
+                run_id,
+                columns,
+                rows,
+            } => {
+                let held = held_size(runs, &run_id, (columns, rows), "link");
+                status(if self.older.load(Ordering::SeqCst) {
+                    "400 Bad Request"
+                } else {
+                    held
+                })
+            }
         }
     }
 
@@ -545,6 +560,29 @@ fn a_station_that_loses_the_link_publishes_over_http_and_loses_nothing() {
             .all(|pair| !(pair[0] == "http" && pair[1] == "link")),
         "the link is not used again once the gateway offers none: {routes:?}"
     );
+}
+
+#[test]
+fn a_station_on_the_link_says_the_size_of_a_runs_terminal_there() {
+    for older in [false, true] {
+        let gateway = Restartable::start_with_link();
+        gateway.link().older.store(older, Ordering::SeqCst);
+        let directory = tempfile::tempdir().unwrap();
+        let publisher = linked(&gateway, quick(), directory.path());
+        let _controls = publisher.receive_controls("hq").unwrap();
+        until("the link is up", || gateway.link().up());
+        let telemetry = telemetry_of(&publisher, "mission-a");
+        telemetry.bind(RunId::try_new("run-a").unwrap());
+        telemetry.publish_terminal_size(100, 30);
+        telemetry.publish_terminal(b"after the size");
+        until("the output arrives", || {
+            gateway.output("run-a") == b"after the size"
+        });
+        assert_eq!(gateway.sizes("run-a").first(), Some(&(100, 30, "link")));
+        // A gateway that refuses it keeps the link.
+        assert_eq!(gateway.routes("run-a"), ["link"]);
+        assert_eq!(gateway.link().welcomed(), 1);
+    }
 }
 
 #[test]

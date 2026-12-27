@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -28,10 +29,33 @@ class RunConnection extends ChangeNotifier {
 
   final MissionBoard board;
   final RunSummary run;
-  final StreamController<List<int>> _output =
-      StreamController<List<int>>.broadcast(sync: true);
 
+  /// Told where output is missing, before the output that comes after the hole.
+  VoidCallback? onGap;
+
+  late final StreamController<List<int>> _output = StreamController<List<int>>(
+    sync: true,
+    onListen: _deliver,
+    onResume: _deliver,
+  );
+
+  /// The Run's output, for one listener. While it is paused what arrives waits here, and of more
+  /// than `[oo.terminal] waiting_output_bytes` the oldest is dropped: a socket cannot be paused
+  /// in a browser, and input has to go out while the terminal is behind.
   Stream<List<int>> get output => _output.stream;
+
+  /// What waits for the listener; null is a hole.
+  final _waiting = Queue<Uint8List?>();
+  int _waitingBytes = 0;
+  bool _delivering = false;
+
+  @visibleForTesting
+  int get waitingBytes => _waitingBytes;
+
+  /// The columns and rows of the Run's terminal, as the gateway last told them; null while it
+  /// has told none, as an earlier gateway never does.
+  ({int columns, int rows})? get programSize => _programSize;
+  ({int columns, int rows})? _programSize;
   String? get runtimeError => board.terminalRuntimeError;
   bool get isConnected => _connected;
   bool get writeLeaseRequested => _writeRequested;
@@ -77,6 +101,9 @@ class RunConnection extends ChangeNotifier {
     _error = false;
     _retry?.cancel();
     final generation = ++_generation;
+    // A lease is gone, or not yet held, at once: the socket still open was asked for the other way.
+    _connected = false;
+    notifyListeners();
     await _closeCurrent();
     if (!_disposed) notifyListeners();
     unawaited(_connect(generation));
@@ -172,6 +199,11 @@ class RunConnection extends ChangeNotifier {
           _gap(frame['before']);
           return;
         }
+        // A size is no event of the Run: it has no place in the sequence.
+        if (event.channel == 3) {
+          _sized(frame['columns'], frame['rows']);
+          return;
+        }
         final sequence = frame['sequence'];
         if (sequence is! int || sequence <= _cursor) return;
         _cursor = sequence;
@@ -189,7 +221,7 @@ class RunConnection extends ChangeNotifier {
         } else if (event.channel == 2 && frame['direction'] == 'output') {
           final bytes = frame['bytes'];
           if (bytes is List<int> && bytes.isNotEmpty) {
-            _output.add(Uint8List.fromList(bytes));
+            _take(Uint8List.fromList(bytes));
           }
         }
       } finally {
@@ -200,11 +232,56 @@ class RunConnection extends ChangeNotifier {
     }
   }
 
+  void _sized(Object? columns, Object? rows) {
+    if (columns is! int || rows is! int || columns < 1 || rows < 1) return;
+    final size = (columns: columns, rows: rows);
+    if (size == _programSize) return;
+    _programSize = size;
+    notifyListeners();
+  }
+
   /// Shows that events before [before] are gone, unless this connection has what came before.
   void _gap(Object? before) {
     if (before is! int || before - 1 <= _cursor) return;
     _cursor = before - 1;
-    _output.add(utf8.encode(missingOutputNotice));
+    _waiting.add(null);
+    _deliver();
+  }
+
+  void _take(Uint8List bytes) {
+    _waiting.add(bytes);
+    _waitingBytes += bytes.length;
+    _deliver();
+    var dropped = false;
+    // The newest is kept whatever its size, which a frame bounds.
+    while (_waitingBytes > board.limits.terminal.waitingOutputBytes &&
+        _waiting.length > 1) {
+      _waitingBytes -= _waiting.removeFirst()?.length ?? 0;
+      dropped = true;
+    }
+    if (dropped && _waiting.first != null) _waiting.addFirst(null);
+  }
+
+  void _deliver() {
+    if (_delivering) return;
+    _delivering = true;
+    try {
+      while (_waiting.isNotEmpty &&
+          !_disposed &&
+          _output.hasListener &&
+          !_output.isPaused) {
+        final next = _waiting.removeFirst();
+        if (next == null) {
+          onGap?.call();
+          _output.add(utf8.encode(missingOutputNotice));
+        } else {
+          _waitingBytes -= next.length;
+          _output.add(next);
+        }
+      }
+    } finally {
+      _delivering = false;
+    }
   }
 
   void sendInput(List<int> bytes) {
@@ -287,6 +364,8 @@ class RunConnection extends ChangeNotifier {
     _disposed = true;
     _retry?.cancel();
     ++_generation;
+    _waiting.clear();
+    _waitingBytes = 0;
     unawaited(_closeCurrent());
     unawaited(_output.close());
     super.dispose();

@@ -3450,6 +3450,50 @@ async fn ha_run_writes_follow_the_certified_station_across_gateways() {
     }
 }
 
+/// The sizes in `frames`, in order.
+fn sizes(receiver: &mut FrameReceiver, frames: &[Vec<u8>]) -> Vec<(u16, u16)> {
+    frames
+        .iter()
+        .filter_map(|frame| match receiver.accept(frame).unwrap() {
+            Some(IncomingFrame::Resize(size)) => Some((size.columns(), size.rows())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn ha_run_a_viewer_at_the_other_gateway_is_told_the_size_of_the_terminal() {
+    for pair in pairs(test_limits()).await {
+        let name = pair.backing.name();
+        let (a, b) = (&pair.a, &pair.b);
+        assert_eq!(register_run(a, "run-s", Some("x")).await.status(), 201);
+        let told_at_a = async |columns, rows| {
+            a.gateway
+                .publish_terminal_size(STATION, &run_id("run-s"), columns, rows)
+                .await
+                .unwrap();
+        };
+        told_at_a(100, 30).await;
+        output(a, "run-s", 1).await;
+        let mut at_b = attach_at(a, b, b, "run-s", AttachMode::Read).await.unwrap();
+        let mut receiver = FrameReceiver::new();
+        assert_eq!(sizes(&mut receiver, &at_b.replay), [(100, 30)], "{name}");
+
+        told_at_a(80, 24).await;
+        let mut seen = Vec::new();
+        let started = Instant::now();
+        while seen.is_empty() && started.elapsed() < Duration::from_secs(60) {
+            if let Ok(Some(frame)) =
+                tokio::time::timeout(Duration::from_millis(100), at_b.next_frame(&b.gateway)).await
+            {
+                seen.extend(sizes(&mut receiver, &[frame]));
+            }
+        }
+        assert_eq!(seen, [(80, 24)], "{name}");
+        b.gateway.disconnect(at_b).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn ha_run_a_run_registered_and_published_at_a_is_viewed_at_either_gateway_through_credentials_of_any()
  {

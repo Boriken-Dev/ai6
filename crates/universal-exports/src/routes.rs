@@ -850,6 +850,10 @@ impl Gateway {
                 post(publish_terminal_output),
             )
             .route(
+                "/v1/station/runs/{run_id}/size/{columns}/{rows}",
+                post(publish_terminal_size),
+            )
+            .route(
                 "/v1/station/runs/{run_id}/events/{sequence}",
                 post(ingest_event),
             )

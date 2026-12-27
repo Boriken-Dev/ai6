@@ -84,7 +84,6 @@ dependencies:
   url_launcher: ^6.3.3
   web: ^1.1.2
   web_socket_channel: ^3.0.3
-  xterm2: ^5.4.0
 
 # guatiao_intake, guatiao_serde and guatiao_flutter name guatiao and guatiao_intake as hosted
 # packages; all of them come from this revision.
@@ -119,6 +118,11 @@ flutter:
     - assets/fonts/LICENSE-Cinzel.txt
     - assets/fonts/LICENSE-Noto.txt
     - assets/fonts/LICENSE-Roboto.txt
+    - assets/fonts/LICENSE-SourceCodePro.txt
+    # The terminal's face, loaded with the first terminal and not before: an asset, since a web
+    # page fetches every declared font at its start.
+    - assets/fonts/SourceCodePro-Regular.otf
+    - assets/fonts/SourceCodePro-Bold.otf
     - assets/heroes/
     - assets/icons/
     - assets/icons/duotone/

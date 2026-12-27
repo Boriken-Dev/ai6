@@ -47,6 +47,8 @@ abstract final class OoDefaults {
   static const pagesSummary = 5;
   static const pagesSearch = 24;
   static const terminalScrollbackLines = 10000;
+  static const terminalWaitingOutputBytes = 4194304;
+  static const terminalFontSize = 13;
   static const terminalConnectTimeout = Duration(seconds: 10);
   static const terminalRetryDelay = Duration(seconds: 1);
   static const terminalRetryMaxDelay = Duration(seconds: 16);
@@ -558,6 +560,21 @@ const ooSettingsJson = r'''
             "description": "Lines the terminal keeps.",
             "default": 10000
           },
+          "waiting_output_bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "title": "Output kept while it waits to be drawn, in bytes",
+            "description": "Bytes of output kept while the terminal has not drawn them yet; of more, the oldest is dropped and the terminal says that output is missing.",
+            "default": 4194304
+          },
+          "font_size": {
+            "type": "integer",
+            "minimum": 6,
+            "maximum": 40,
+            "title": "Text size",
+            "description": "The size of the text, from 6 to 40. A person who changes it in a terminal keeps their own.",
+            "default": 13
+          },
           "connect_timeout": {
             "type": "number",
             "minimum": 1e-6,
@@ -588,6 +605,8 @@ const ooSettingsJson = r'''
         "description": "`[oo.terminal]`: the live Run terminal.",
         "default": {
           "scrollback_lines": 10000,
+          "waiting_output_bytes": 4194304,
+          "font_size": 13,
           "connect_timeout": 10,
           "retry_delay": 1,
           "retry_max_delay": 16
@@ -1102,12 +1121,18 @@ class OoSettingsPages {
 class OoSettingsTerminal {
   const OoSettingsTerminal({
     this.scrollbackLines,
+    this.waitingOutputBytes,
+    this.fontSize,
     this.connectTimeout,
     this.retryDelay,
     this.retryMaxDelay,
   });
 
   final int? scrollbackLines;
+
+  final int? waitingOutputBytes;
+
+  final int? fontSize;
 
   final double? connectTimeout;
 
@@ -1117,6 +1142,8 @@ class OoSettingsTerminal {
 
   factory OoSettingsTerminal.fromJson(Map<String, dynamic> json) => OoSettingsTerminal(
     scrollbackLines: json['scrollback_lines'] == null ? null : (json['scrollback_lines'] as num).toInt(),
+    waitingOutputBytes: json['waiting_output_bytes'] == null ? null : (json['waiting_output_bytes'] as num).toInt(),
+    fontSize: json['font_size'] == null ? null : (json['font_size'] as num).toInt(),
     connectTimeout: json['connect_timeout'] == null ? null : (json['connect_timeout'] as num).toDouble(),
     retryDelay: json['retry_delay'] == null ? null : (json['retry_delay'] as num).toDouble(),
     retryMaxDelay: json['retry_max_delay'] == null ? null : (json['retry_max_delay'] as num).toDouble(),

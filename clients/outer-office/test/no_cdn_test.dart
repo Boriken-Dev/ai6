@@ -173,12 +173,12 @@ void main() {
     final web = await fontLicenses(web: true).toList();
     expect(
       [for (final entry in web) ...entry.packages],
-      ['Roboto', 'Cinzel', 'Noto fonts'],
+      ['Roboto', 'Cinzel', 'Source Code Pro', 'Noto fonts'],
     );
     final desktop = await fontLicenses(web: false).toList();
     expect(
       [for (final entry in desktop) ...entry.packages],
-      ['Roboto', 'Cinzel'],
+      ['Roboto', 'Cinzel', 'Source Code Pro'],
     );
     expect(
       File('pubspec.lock').readAsStringSync(),

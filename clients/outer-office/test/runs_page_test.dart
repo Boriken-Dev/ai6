@@ -1,12 +1,15 @@
-import 'dart:convert' show jsonEncode;
+import 'dart:async';
+import 'dart:convert' show jsonEncode, utf8;
 
 import 'package:caney/caney.dart' show ListDetail;
+import 'package:caney/terminal.dart' show TerminalScreenView;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/assistant/chat_layout.dart' show isChatChord;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/attention_summary.dart' show Attention;
@@ -14,6 +17,10 @@ import 'package:outer_office/shell/oo_freshness.dart' show OoTime, ooClock;
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/shell/run_detail.dart' show RunDetail;
 import 'package:outer_office/shell/runs_page.dart';
+import 'package:outer_office/terminal/open_runs.dart';
+import 'package:outer_office/terminal/run_connection.dart';
+import 'package:outer_office/terminal/run_terminal.dart';
+import 'package:outer_office/terminal/run_terminal_host.dart';
 import 'package:outer_office/widgets/oo_data_table.dart'
     show OoDensity, OoTablePreferences;
 
@@ -110,12 +117,102 @@ Future<void> _show(
 
 Finder _row(String id) => find.byKey(ValueKey(('run-row', id)));
 
+final _openRun = const OoRoute(OoPage.runs)
+    .withField('operation_id', 'G')
+    .withField('run_id', 'r1');
+
+/// The Runs page with Run `r1` open, whose terminal draws [output] and sends to [sent]: the test
+/// holds the Run open as another view would, until the page holds it too.
+Future<(MissionBoard, RunTerminalSession)> _showTerminal(
+  WidgetTester tester,
+  StreamController<List<int>> output,
+  List<String> sent,
+) async {
+  await tester.runAsync(loadRunTerminal);
+  final board = await _board(FakeGreenInk(), [_run('r1')]);
+  final session = RunTerminalSession(
+    output: output.stream,
+    onInput: (bytes) => sent.add(utf8.decode(bytes)),
+  );
+  final key = (tester.view.viewId, 'r1');
+  board.openRuns.open(
+    key,
+    () => OpenRun(RunConnection(board: board, run: board.runs.single), session),
+  );
+  await _show(tester, board, 1200, route: _openRun);
+  board.openRuns.close(key);
+  return (board, session);
+}
+
 void main() {
   final clock = ooClock;
   setUp(() => ooClock = () => DateTime.utc(2026, 12, 23, 12));
   tearDown(() {
     ooClock = clock;
     OoTablePreferences.runsAsTable.value = false;
+  });
+
+  testWidgets('A Run\'s terminal is kept while the Run is open', (
+    tester,
+  ) async {
+    final output = StreamController<List<int>>();
+    addTearDown(() => unawaited(output.close()));
+    final (board, session) = await _showTerminal(tester, output, []);
+    output.add(utf8.encode('printed before\r\n'));
+    await tester.pumpAndSettle();
+
+    void kept(String when) {
+      expect(board.openRuns.length, 1, reason: when);
+      expect(
+        tester.widget<RunTerminal>(find.byType(RunTerminal)).session,
+        same(session),
+        reason: when,
+      );
+      expect(session.screen.text(), contains('printed before'), reason: when);
+    }
+
+    kept('opened');
+    final view = tester.widget<TerminalScreenView>(
+      find.byType(TerminalScreenView),
+    );
+    expect(view.label, startsWith('Terminal of Mission '));
+    expect(view.label, endsWith(', Run r1'));
+    // Only in a browser does this chord reach the program without it.
+    expect(view.leaves, same(isChatChord));
+    await tester.tap(find.text('Context'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Terminal'));
+    await tester.pumpAndSettle();
+    kept('after another tab');
+    await _show(tester, board, 800, route: _openRun);
+    kept('in a narrower window');
+    await _show(tester, board, 1200, route: _openRun);
+    await tester.tap(find.byTooltip('Open as a page'));
+    await tester.pumpAndSettle();
+    kept('on the Run\'s own page');
+
+    await _show(tester, board, 1200);
+    expect(board.openRuns.length, 0);
+    expect(output.hasListener, isFalse, reason: 'closed with the Run');
+  });
+
+  testWidgets('A slash typed in a Run\'s terminal is the program\'s', (
+    tester,
+  ) async {
+    OoTablePreferences.runsAsTable.value = true;
+    final output = StreamController<List<int>>();
+    addTearDown(() => unawaited(output.close()));
+    final sent = <String>[];
+    final (_, session) = await _showTerminal(tester, output, sent);
+    session.writeLease = true;
+    await tester.tap(find.byType(RunTerminal));
+    await tester.pumpAndSettle();
+    sent.clear();
+    await tester.sendKeyEvent(LogicalKeyboardKey.slash, character: '/');
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyA, character: 'a');
+    await tester.pumpAndSettle();
+    expect(sent, ['/', 'a']);
   });
 
   testWidgets('Runs open in groups by the gateway\'s word, with counts, the '

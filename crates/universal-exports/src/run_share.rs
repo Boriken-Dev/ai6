@@ -26,7 +26,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::directorates::registry::factors::FactorChange;
 use ai6::{BRIEF_FAMILY, RUN_FAMILY, UnexRelayLimits};
-use ai6_diptel::{MissionId, OperationId, RunId};
+use ai6_diptel::{MissionId, OperationId, RunId, TerminalResize, resize_frames};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
@@ -155,6 +155,14 @@ pub(crate) struct LifecycleNote {
     pub(crate) at: f64,
 }
 
+/// The size of a Run's terminal and when a gateway was told it, in Unix seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct SizeNote {
+    pub(crate) columns: u16,
+    pub(crate) rows: u16,
+    pub(crate) at: f64,
+}
+
 /// What every gateway knows of a Run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct RunDoc {
@@ -180,6 +188,9 @@ pub(crate) struct RunDoc {
     /// The highest sequence number the lifecycle events made known.
     #[serde(default)]
     pub(crate) high: u64,
+    /// The size of the Run's terminal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) size: Option<SizeNote>,
 }
 
 /// The published launch brief of a Mission.
@@ -348,6 +359,7 @@ impl RunRecord {
             lifecycle_at: None,
             history: VecDeque::new(),
             schemas: HashMap::new(),
+            size: None,
             last_sequence: 0,
             delivered: 0,
             holding_since: None,
@@ -387,6 +399,33 @@ impl RunRecord {
                 .map(|(channel, frame)| (channel.to_string(), STANDARD.encode(frame)))
                 .collect(),
             high: self.lifecycle_sequence,
+            // Noted by the gateway its Station tells, never from a copy that may be behind.
+            size: None,
+        }
+    }
+
+    /// The frames that tell a viewer the size of the Run's terminal, none while it is not known.
+    /// Their sequence is 0: no event of the Run, so no viewer's position moves.
+    pub(crate) fn size_frames(&self, run_id: &RunId) -> Vec<Vec<u8>> {
+        self.size
+            .and_then(|size| TerminalResize::new(run_id.clone(), 0, size.columns, size.rows).ok())
+            .and_then(|size| resize_frames(&size).ok())
+            .map_or_else(Vec::new, |(schema, value)| vec![schema, value])
+    }
+
+    /// Takes `size` when it is newer than the one held, and tells the viewers of another one.
+    pub(crate) fn resize(&mut self, run_id: &RunId, size: SizeNote) {
+        if self.size.is_some_and(|held| held.at > size.at) {
+            return;
+        }
+        let changed = self
+            .size
+            .is_none_or(|held| (held.columns, held.rows) != (size.columns, size.rows));
+        self.size = Some(size);
+        if changed {
+            for frame in self.size_frames(run_id) {
+                let _ = self.events.send(frame);
+            }
         }
     }
 
@@ -675,6 +714,9 @@ impl Gateway {
         }
         if let Some(held) = inner.runs.get_mut(run_id) {
             held.learn(&doc.schemas);
+            if let Some(size) = doc.size {
+                held.resize(run_id, size);
+            }
             if held.station.is_none() {
                 held.station = doc.station;
             }
@@ -712,6 +754,7 @@ impl Gateway {
                     ended_at: None,
                     ingest: Vec::new(),
                     schemas: BTreeMap::new(),
+                    size: None,
                     high: 0,
                 };
                 let write = |doc: &RunDoc| match serde_json::to_string(doc) {
@@ -789,6 +832,15 @@ impl Gateway {
                     doc.schemas.insert(channel.clone(), text.clone());
                     changed = true;
                 }
+            }
+            // A Station tells the same size again with each registration; only another is written.
+            if let Some(size) = local.size
+                && doc.size.is_none_or(|held| {
+                    size.at >= held.at && (held.columns, held.rows) != (size.columns, size.rows)
+                })
+            {
+                doc.size = Some(size);
+                changed = true;
             }
             if let Some(lifecycle) = &local.lifecycle
                 && doc
@@ -1510,6 +1562,8 @@ impl Gateway {
         // the subscription taken here.
         let told = run.delivered;
         let mut replay: Vec<_> = run.schemas.values().cloned().collect();
+        // Ahead of the output, which was drawn for it.
+        replay.extend(run.size_frames(run_id));
         let mut position = after_sequence;
         for (sequence, frame) in run
             .history
@@ -1576,6 +1630,8 @@ impl Gateway {
             .filter(|schema| !known.contains(schema))
             .cloned()
             .collect();
+        // A change of size may be among what was lost.
+        replay.extend(run.size_frames(run_id));
         let mut position = after;
         for (sequence, frame) in run
             .history
@@ -1721,6 +1777,7 @@ impl Gateway {
                 }
                 None => tokio::time::sleep(tick).await,
             }
+            self.learn_size(&run_id).await;
             self.release_due(&run_id).await;
         }
     }
@@ -1730,6 +1787,20 @@ impl Gateway {
     pub(crate) fn hold_for(&self, run: &RunRecord) -> Option<Duration> {
         let relay = self.relay.as_ref()?;
         (run.watching > 0 && relay.others_up() > 0).then(|| self.gap_wait())
+    }
+
+    /// Takes the size another gateway was told, as the Registry's document has it here.
+    async fn learn_size(&self, run_id: &RunId) {
+        let Some((_, share)) = self.sharing() else {
+            return;
+        };
+        let mut inner = self.inner.lock().await;
+        let Some(run) = inner.runs.get_mut(run_id) else {
+            return;
+        };
+        if let Some(size) = share.runs.peek(run_id.as_str(), |doc| doc.size).flatten() {
+            run.resize(run_id, size);
+        }
     }
 
     /// Takes the schema frames the Registry's document holds that this copy lacks, and tells the

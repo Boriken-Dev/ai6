@@ -1020,6 +1020,8 @@ build; the values above are their defaults, which a test holds them to.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `scrollback_lines` | 10,000 | **Lines kept.** Lines the terminal keeps. |
+| `waiting_output_bytes` | 4,194,304 | **Output kept while it waits to be drawn, in bytes.** Bytes of output kept while the terminal has not drawn them yet; of more, the oldest is dropped and the terminal says that output is missing. |
+| `font_size` | 13 | **Text size.** The size of the text, from 6 to 40. A person who changes it in a terminal keeps their own. |
 | `connect_timeout` | 10 | **The socket opens within.** How long the socket may take to open. |
 | `retry_delay` | 1 | **First reconnect after.** The wait before the first reconnect; each next one doubles, up to `retry_max_delay`. |
 | `retry_max_delay` | 16 | **Longest wait between reconnects.** The longest wait between reconnects. |

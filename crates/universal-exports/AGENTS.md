@@ -1260,6 +1260,13 @@ impl Gateway {
         sequence: u64,
         bytes: Vec<u8>,
     ) -> Result<(), GatewayError>;
+    pub async fn publish_terminal_size(
+        &self,
+        station_token: &str,
+        run_id: &RunId,
+        columns: u16,
+        rows: u16,
+    ) -> Result<(), GatewayError>;
     pub async fn issue_attach_token(
         &self,
         station_token: &str,
@@ -1348,6 +1355,12 @@ and fanout path. Lifecycle state accepts `queued` (another run is coming), `work
 `blocked`, `stalled`, `parked` (a provider usage limit), `quarantined` (the Agent is
 quarantined), `done`, `failed` and `abandoned`. The HTTP routes use JSON for lifecycle metadata and raw
 bytes for terminal output; both remain bearer-authenticated as M.
+
+`publish_terminal_size` takes the size of a Run's terminal from its Station (`InvalidFrame` for a zero).
+While it is known, `attach`'s replay holds the resize schema and value (channel 3) after the schemas
+and ahead of the output, a change is sent on the live stream, and a viewer that fell behind is told it
+again. The value's sequence is 0: it is no event of the Run and moves no position, so a viewer that
+does not know sizes skips it. A later schema announcement of a channel replaces the earlier one.
 
 `submit_input` accepts a guatiao terminal input or resize value for the same provider
 Run, with a newer sequence and an unexpired write lease. It enforces per-connection
@@ -1547,6 +1560,7 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `POST /v1/station/runs` | Station registration with `operation_id`, `mission_id`, `run_id`, optional `station` and optional sanitized Mission brief metadata. A certified Station registers as itself. A registration already held by another Station or made without a Station is a conflict for a certified caller. |
 | `POST /v1/station/runs/{run_id}/lifecycle/{sequence}` | JSON lifecycle update with Operation ID, Mission ID and state. A certified caller must own the Run's registration. |
 | `POST /v1/station/runs/{run_id}/terminal/{sequence}` | Raw terminal output bytes. A certified caller must own the Run's registration. |
+| `POST /v1/station/runs/{run_id}/size/{columns}/{rows}` | The size of the Run's terminal, which viewers are told. `202`, `400` for a zero, `404` for a Run not registered; no body. A certified caller must own the Run's registration. |
 | `POST /v1/station/runs/{run_id}/events/{sequence}` | Binary Guatiao frame. A certified caller must own the Run's registration. |
 | `POST /v1/station/attach-grants` | Returns the grant token in JSON. A certified caller must own the Run's registration. |
 | `POST /v1/station/access-tokens` | Issues a person-bound bearer with `person_id` and `ttl_seconds` to a caller of the shared Station token. A Station with a certificate is refused (`403`, naming the route): a Station never acts for a person. |

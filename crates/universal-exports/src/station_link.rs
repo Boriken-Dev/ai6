@@ -883,6 +883,11 @@ fn publish_one(
             } => status(
                 terminal_for_station(&gateway, &caller, &token, run_id, sequence, frame.0).await,
             ),
+            Publish::Size {
+                run_id,
+                columns,
+                rows,
+            } => status(size_for_station(&gateway, &caller, &token, run_id, (columns, rows)).await),
         }
     });
     answered.unwrap_or(Reply {

@@ -9,8 +9,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/roster_page.dart' show ConfigurationRecords;
 import 'package:outer_office/shell/oo_search.dart' show focusTakesKeys;
+import 'package:outer_office/widgets/in_terminal.dart';
 import 'package:outer_office/widgets/oo_entity_hub.dart';
-import 'package:xterm2/xterm.dart' show Terminal, TerminalView;
 
 import 'shell_test.dart' show demoAt;
 
@@ -256,7 +256,12 @@ void keyTests() {
             children: [
               SizedBox(
                 height: 200,
-                child: TerminalView(Terminal(), focusNode: terminalFocus),
+                child: TerminalKeys(
+                  child: Focus(
+                    focusNode: terminalFocus,
+                    child: const SizedBox.expand(),
+                  ),
+                ),
               ),
               TextField(focusNode: fieldFocus),
               Focus(focusNode: plainFocus, child: const SizedBox(height: 10)),

@@ -322,6 +322,14 @@ async fn a_station_on_the_link_publishes_a_run_and_takes_a_control() {
                     assert_eq!(registered.registered.unwrap().next_sequence, 1);
                     let output = |sequence, frame: &[u8]| terminal("run-linked", sequence, frame);
                     assert_eq!(publish(&stream, &output(1, b"first")).status, 202);
+                    let sized = |run: &str, columns| Publish::Size {
+                        run_id: run.to_owned(),
+                        columns,
+                        rows: 30,
+                    };
+                    assert_eq!(publish(&stream, &sized("run-linked", 100)).status, 202);
+                    assert_eq!(publish(&stream, &sized("run-linked", 0)).status, 400);
+                    assert_eq!(publish(&stream, &sized("run-nobody", 100)).status, 404);
                     let state = Publish::Lifecycle {
                         run_id: "run-linked".to_owned(),
                         sequence: 2,
