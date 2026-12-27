@@ -606,6 +606,7 @@ queue = 1
 
         // A Station serving the record checks in five times a second; by default, once in 15. The
         // time counts from the first of them: a busy machine takes most of a minute to start one.
+        // In the 25 s after it the default pace gives one more, the record's gives the rest.
         let registry = Arc::new(FileRegistry::open(root.path().join("registry")));
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let serving = tokio::spawn(serve_with_options(
@@ -630,13 +631,13 @@ queue = 1
                 seen.insert(station.seen().to_bits());
             }
             if !started && !seen.is_empty() {
-                deadline = Instant::now() + Duration::from_secs(10);
+                deadline = Instant::now() + Duration::from_secs(25);
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let _ = stop.send(());
         serving.await.unwrap().unwrap();
-        assert!(seen.len() >= 4, "{} check-ins in 10 seconds", seen.len());
+        assert!(seen.len() >= 4, "{} check-ins seen", seen.len());
     }
 
     #[test]

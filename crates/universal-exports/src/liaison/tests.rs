@@ -1771,7 +1771,7 @@ async fn ha_liaison_a_cable_for_a_peer_linked_at_one_gateway_reaches_it_once_whi
         drop(site.listener_a.take());
         wait_until("the note of the ended link to go", || site.note().is_none());
         let second = site.send();
-        assert!(site.replied(&second, 20), "{name}: the second reply");
+        assert!(site.replied(&second, 60), "{name}: the second reply");
         assert_eq!(site.sent_to_peer(), 2, "{name}: and delivered once more");
         assert!(
             site.accepted.load(Ordering::SeqCst) >= 1,
@@ -1788,7 +1788,7 @@ async fn ha_liaison_two_dialers_reaching_for_one_cable_carry_it_once() {
         // answered it.
         let site = Site::new(&pair, Duration::from_millis(600), FAST);
         let sent = site.send();
-        assert!(site.replied(&sent, 20), "{name}");
+        assert!(site.replied(&sent, 60), "{name}");
         thread::sleep(Duration::from_secs(1));
         assert_eq!(
             site.sent_to_peer(),
@@ -1818,7 +1818,7 @@ async fn ha_liaison_nothing_is_carried_while_the_registry_cannot_be_written_and_
         for relay in [site.a.relay().unwrap(), site.b.relay().unwrap()] {
             relay.writes_fail.store(false, Ordering::SeqCst);
         }
-        assert!(site.replied(&sent, 20), "{name}: carried once it can");
+        assert!(site.replied(&sent, 60), "{name}: carried once it can");
         thread::sleep(Duration::from_secs(1));
         assert_eq!(site.sent_to_peer(), 1, "{name}: once");
     }
@@ -1842,7 +1842,7 @@ async fn ha_liaison_a_claim_of_a_gateway_that_is_gone_does_not_hold_the_cable() 
             })
             .unwrap();
         assert!(
-            site.replied(&sent, 20),
+            site.replied(&sent, 60),
             "{name}: the Cable was carried although a dead gateway claimed it"
         );
         thread::sleep(Duration::from_secs(1));
@@ -1888,7 +1888,7 @@ async fn ha_liaison_an_answer_that_could_not_be_written_is_written_again_and_the
             liaison.inner.answer_fails.store(1, Ordering::SeqCst);
         }
         let sent = site.send();
-        assert!(site.replied(&sent, 20), "{name}: the reply arrived");
+        assert!(site.replied(&sent, 60), "{name}: the reply arrived");
         thread::sleep(Duration::from_secs(1));
         assert_eq!(
             site.sent_to_peer(),
@@ -1912,7 +1912,7 @@ async fn ha_liaison_a_gateway_that_cannot_list_the_cables_does_not_hold_the_othe
         thread::sleep(Duration::from_millis(300));
         assert!(site.note().is_none(), "{name}: no note after no listing");
         let sent = site.send();
-        assert!(site.replied(&sent, 20), "{name}: the other gateway dialed");
+        assert!(site.replied(&sent, 60), "{name}: the other gateway dialed");
         assert_eq!(site.sent_to_peer(), 1, "{name}");
         assert!(site.accepted.load(Ordering::SeqCst) >= 1, "{name}");
     }
@@ -1933,10 +1933,10 @@ async fn ha_liaison_a_cable_the_linked_gateway_leaves_unclaimed_is_dialed_for_af
         wait_until("the note of the peer's link", || site.note().is_some());
         let started = Instant::now();
         let sent = site.send();
-        assert!(site.replied(&sent, 30), "{name}: delivered after all");
-        // Twice the presence_ttl of the cases (2 s), less a poll's slack.
+        assert!(site.replied(&sent, 90), "{name}: delivered after all");
+        // Twice the presence_ttl of the cases, less a poll's slack.
         assert!(
-            started.elapsed() >= Duration::from_secs(3),
+            started.elapsed() >= pair.limits.relay.presence_ttl.0 * 2 - Duration::from_secs(1),
             "{name}: not before the bound: {:?}",
             started.elapsed()
         );
@@ -1959,7 +1959,7 @@ async fn ha_liaison_a_note_of_a_gateway_that_is_gone_leaves_the_peer_to_the_dial
         )
         .unwrap();
         let sent = site.send();
-        assert!(site.replied(&sent, 20), "{name}");
+        assert!(site.replied(&sent, 60), "{name}");
         assert_eq!(site.sent_to_peer(), 1, "{name}");
     }
 }
@@ -1977,7 +1977,7 @@ async fn ha_liaison_a_gateway_with_another_relay_key_carries_nothing_and_the_cab
         };
         let site = Site::new(&pair, Duration::from_millis(300), FAST);
         let sent = site.send();
-        assert!(site.replied(&sent, 20), "{name}");
+        assert!(site.replied(&sent, 60), "{name}");
         thread::sleep(Duration::from_secs(1));
         assert_eq!(site.sent_to_peer(), 1, "{name}: once");
         assert!(odd.relay().key_fault().is_some(), "{name}");

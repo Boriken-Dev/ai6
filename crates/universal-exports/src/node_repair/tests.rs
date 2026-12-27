@@ -90,14 +90,22 @@ fn headquarters(
     let base = served.base.clone();
     tokio::spawn(async move {
         let client = reqwest::Client::new();
-        let response = client
-            .get(format!(
-                "{base}/v1/station/host/next?station={station}&wait_ms=5000"
-            ))
-            .bearer_auth(STATION_TOKEN)
-            .send()
-            .await
-            .unwrap();
+        // The person's request may arrive later than one poll waits.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let response = loop {
+            let response = client
+                .get(format!(
+                    "{base}/v1/station/host/next?station={station}&wait_ms=5000"
+                ))
+                .bearer_auth(STATION_TOKEN)
+                .send()
+                .await
+                .unwrap();
+            if response.status() != StatusCode::NO_CONTENT || std::time::Instant::now() >= deadline
+            {
+                break response;
+            }
+        };
         assert_eq!(response.status(), StatusCode::OK);
         let request: Value = response.json().await.unwrap();
         check(&request);

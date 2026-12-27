@@ -122,7 +122,9 @@ async fn a_person_without_mission_read_is_refused_and_nothing_is_asked() {
 
 #[tokio::test]
 async fn a_list_reads_the_sources_and_a_silent_headquarters_is_said() {
-    let served = served(tuned(|limits| limits.source_wait = ai6::Seconds::new(1))).await;
+    // Two gateways: the short wait is only for the Headquarters that never answers.
+    let silent = served(tuned(|limits| limits.source_wait = ai6::Seconds::new(1))).await;
+    let served = served(tuned(|_| {})).await;
     let (_app, job) = accepted(&served, &served.operator, "What is open?").await;
     let asked = call_tool(
         &served,
@@ -131,7 +133,7 @@ async fn a_list_reads_the_sources_and_a_silent_headquarters_is_said() {
         json!({"operation_id": "G", "query": "export"}),
     );
     let headquarters = async {
-        let read = next_read(&served, 10_000).await.unwrap();
+        let read = next_read(&served, 30_000).await.unwrap();
         assert_eq!(read.item, None);
         assert_eq!(read.query.as_deref(), Some("export"));
         let answer = SourceReadAnswer {
@@ -158,9 +160,10 @@ async fn a_list_reads_the_sources_and_a_silent_headquarters_is_said() {
     let (result, status) = tokio::join!(asked, headquarters);
     assert_eq!(status, StatusCode::NO_CONTENT);
     assert!(said(&result).contains("Ship the export"), "{result}");
-    // Nobody takes the next one: she is told, and a late answer finds nobody waiting.
+    // Nobody takes this one: she is told, and a late answer finds nobody waiting.
+    let (_app, job) = accepted(&silent, &silent.operator, "What is open?").await;
     let result = call_tool(
-        &served,
+        &silent,
         &job.mcp_token,
         "source_items",
         json!({"operation_id": "G"}),
