@@ -382,6 +382,8 @@ pub(crate) struct Place {
     cloned: bool,
     /// Whether Git LFS writes the files its pointers name; else the pointers are left.
     large_files: bool,
+    /// The repository's directory for them, when it is made here: it is held to be removed.
+    _lfs: Option<EmptyDir>,
     pub(crate) run: Runner,
 }
 
@@ -471,6 +473,7 @@ impl Place {
             env: vec![env],
             cloned: of == Of::Clone,
             large_files: false,
+            _lfs: None,
             run,
         };
         place.carry(dirs)?;
@@ -582,20 +585,33 @@ impl Place {
     }
 
     /// Has Git LFS write the files its pointers name, and keep what it stores where the repository
-    /// does. The Station user's own setting says where, unless the repository has one.
+    /// does.
     pub(crate) fn with_large_files(mut self) -> Result<Self, Failure> {
+        #[cfg(unix)]
+        use std::os::unix::fs::symlink as link_dir;
+        // Windows lets only some users.
+        #[cfg(windows)]
+        use std::os::windows::fs::symlink_dir as link_dir;
         self.large_files = true;
-        let named = self.settings.lfs_storage.as_deref();
-        if named.is_some() || self.own_setting("lfs.storage").is_none() {
-            let storage = self.dirs.common.join(named.unwrap_or("lfs"));
-            // Not by `-c`, which the program that copies from a repository on this machine would
-            // take for where that one keeps its files.
-            let config = self.dir.path().join("config");
-            let mut text = fs::read_to_string(&config).map_err(|error| fail(&config, error))?;
-            let storage = quoted(&storage.to_string_lossy());
-            text.push_str(&format!("[lfs]\n\tstorage = {storage}\n"));
-            write(&config, &text)?;
+        let named = self
+            .settings
+            .lfs_storage
+            .clone()
+            .or_else(|| self.own_setting("lfs.storage"));
+        let storage = self.dirs.common.join(named.as_deref().unwrap_or("lfs"));
+        if named.is_none() {
+            // A setting would also be taken for where a remote on this machine keeps its files.
+            let made = EmptyDir::make(&storage)?;
+            if link_dir(&storage, &self.dir.path().join("lfs")).is_ok() {
+                self._lfs = made;
+                return Ok(self);
+            }
         }
+        let config = self.dir.path().join("config");
+        let mut text = fs::read_to_string(&config).map_err(|error| fail(&config, error))?;
+        let storage = quoted(&storage.to_string_lossy());
+        text.push_str(&format!("[lfs]\n\tstorage = {storage}\n"));
+        write(&config, &text)?;
         Ok(self)
     }
 
@@ -880,6 +896,26 @@ impl Place {
             }
         }
         Ok(())
+    }
+}
+
+/// A directory made for a command, which goes again when nothing was put in it.
+struct EmptyDir(PathBuf);
+
+impl EmptyDir {
+    /// Makes `dir`, or answers `None` when it is there.
+    fn make(dir: &Path) -> Result<Option<Self>, Failure> {
+        match fs::create_dir(dir) {
+            Ok(()) => Ok(Some(Self(dir.to_owned()))),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+            Err(error) => Err(fail(dir, error)),
+        }
+    }
+}
+
+impl Drop for EmptyDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
     }
 }
 

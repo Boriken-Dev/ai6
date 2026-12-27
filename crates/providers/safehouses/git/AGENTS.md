@@ -149,9 +149,10 @@ run for a copy as "Every command" below says.
     Mission).
   - A new copy is a linked worktree as `git worktree add` leaves it, and the Run's own Git in it goes
     by the checkout's configuration.
-  - An object a partial clone lacks is fetched from `SafeHouseSpec::repository` with the Station
-    user's credentials, never from a remote the checkout names; without that address it is an error
-    that names the object.
+  - An object a partial clone lacks, and a Git LFS file a new copy needs that the checkout does not
+    have, is fetched from `SafeHouseSpec::repository` with the Station user's credentials, never from a
+    remote or by a transfer program the checkout's configuration names; without that address it is an
+    error that names what is missing.
   - A clone's `origin` is asked at the address it was cloned from, or the one of its `spec.source`.
   - The identity of a commit without `spec.author_*` is what `git config` answers there, conditional
     includes too.

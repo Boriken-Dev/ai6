@@ -881,6 +881,10 @@ fn a_copy_is_as_git_makes_it(what: &str, state: &Path, top: &Path, source: &Path
     assert!(!try_git(top, &["reflog", "show", "work"], "").0, "{what}");
     git(top, &["fsck", "--strict"]);
     assert!(locks(&top.join(".git")).is_empty(), "{what}");
+    assert!(
+        !top.join(".git/lfs").exists(),
+        "{what}: it has none of Git LFS"
+    );
 }
 
 #[test]
