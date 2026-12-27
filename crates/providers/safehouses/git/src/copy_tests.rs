@@ -1060,6 +1060,12 @@ fn a_submodule_is_saved_as_git_stages_it() {
     }
 }
 
+/// Has the repository `remote` keep `repo`'s files of Git LFS, which reads Windows' `C:/` as a host.
+fn push_large(repo: &Path, remote: &Path) {
+    let address = format!("file:///{}", text(remote).trim_start_matches('/'));
+    git(repo, &["lfs", "push", "--all", &address]);
+}
+
 /// Makes `link` lead to the directory `to`, by what anybody may make: Windows asks no right for a
 /// junction.
 fn link_to_dir(to: &Path, link: &Path) {
@@ -1283,6 +1289,63 @@ fn a_configuration_that_became_a_link_is_not_read_into_the_repository() {
     assert_eq!(fs::read_to_string(&elsewhere).unwrap(), theirs);
 }
 
+/// `.lfsconfig` is a file of the project, which a Run writes: the server it names is not asked for
+/// a new copy's files, nor by a checkpoint.
+#[test]
+fn a_server_lfsconfig_names_is_not_asked() {
+    let root = tempfile::tempdir().unwrap();
+    let (repo, remote) = (root.path().join("repo"), root.path().join("remote.git"));
+    init(&repo, &[]);
+    if !knows(&repo, &["lfs", "version"]) {
+        println!("skipped: no Git LFS on this machine");
+        return;
+    }
+    init(&remote, &["--bare"]);
+    git(&repo, &["lfs", "install", "--local", "--skip-repo"]);
+    fs::write(repo.join(".gitattributes"), "*.bin filter=lfs -text\n").unwrap();
+    fs::write(repo.join("a.bin"), "payload").unwrap();
+    commit_all(&repo, "large");
+    git(&repo, &["remote", "add", "origin", &text(&remote)]);
+    git(&repo, &["push", "--quiet", "origin", "main"]);
+    push_large(&repo, &remote);
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let named = format!("http://{}", server.local_addr().unwrap());
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    // Each caller is told that nothing is there, so that none waits.
+    std::thread::spawn(move || {
+        for mut caller in server.incoming().flatten() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = std::io::Read::read(&mut caller, &mut [0; 4096]);
+            let _ = std::io::Write::write_all(
+                &mut caller,
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    });
+    let asked = || asked.load(std::sync::atomic::Ordering::SeqCst);
+    fs::write(
+        repo.join(".lfsconfig"),
+        format!("[lfs]\n\turl = {named}/a\n[remote \"origin\"]\n\tlfsurl = {named}/b\n"),
+    )
+    .unwrap();
+    commit_all(&repo, "another server");
+    let store = repo.join(".git/lfs");
+    fs::remove_dir_all(&store).unwrap();
+    let state = root.path().join("state");
+    let why = Worktree::open(&spec(&repo, &state, "alone", None), Runner::default()).unwrap_err();
+    assert!(why.contains("a.bin"), "{why}");
+    assert_eq!(asked(), 0, "with no address nobody is asked");
+    let house = open(&spec(&repo, &state, "asked", Some(&remote)));
+    let file = fs::read_to_string(house.path.join("a.bin")).unwrap();
+    assert_eq!(file, "payload");
+    assert_eq!(asked(), 0, "the Station's address is asked");
+    fs::remove_dir_all(&store).unwrap();
+    fs::write(house.path.join("b.bin"), "another payload").unwrap();
+    house.checkpoint(&saving(&text(&remote), None)).unwrap();
+    assert_eq!(asked(), 0, "a checkpoint asks nobody");
+}
+
 /// Git LFS as `git lfs install` sets it up keeps what a checkpoint stores where the checkout keeps
 /// it, so a copy made from that checkpoint has the file. Without Git LFS there is nothing to look
 /// at, which the test says.
@@ -1331,7 +1394,7 @@ fn a_large_file_the_checkout_lacks_is_asked_of_the_stations_address() {
     commit_all(&repo, "large");
     git(&repo, &["remote", "add", "origin", &text(&remote)]);
     git(&repo, &["push", "--quiet", "origin", "main"]);
-    git(&repo, &["lfs", "push", "--all", "origin"]);
+    push_large(&repo, &remote);
     fs::remove_dir_all(repo.join(".git/lfs")).unwrap();
     let marker = root.path().join("ran");
     hook(
@@ -1352,6 +1415,40 @@ fn a_large_file_the_checkout_lacks_is_asked_of_the_stations_address() {
     let file = fs::read_to_string(house.path.join("a.bin")).unwrap();
     assert_eq!(file, "payload");
     assert!(!marker.exists(), "a program the checkout names ran");
+}
+
+/// The addresses `git lfs env` names as the endpoint of such a remote.
+#[test]
+fn git_lfs_is_told_the_address_it_would_make_of_the_remote() {
+    let own = if cfg!(windows) {
+        "C:/a#b/r%1"
+    } else {
+        "/a#b/r%1"
+    };
+    let as_url = if cfg!(windows) {
+        "file:///C:/a%23b/r%251"
+    } else {
+        "file:///a%23b/r%251"
+    };
+    for (address, server) in [
+        (
+            "https://git.invalid/o/r",
+            "https://git.invalid/o/r.git/info/lfs",
+        ),
+        (
+            "http://git.invalid:81/o/r.git/",
+            "http://git.invalid:81/o/r.git/info/lfs",
+        ),
+        (
+            "ssh://git@git.invalid:22/o/r.git",
+            "ssh://git@git.invalid:22/o/r.git",
+        ),
+        ("git@git.invalid:o/r", "git@git.invalid:o/r"),
+        ("file:///srv/r.git", "file:///srv/r.git"),
+        (own, as_url),
+    ] {
+        assert_eq!(crate::place::large_files_of(address), server);
+    }
 }
 
 /// A clone is what `git clone` leaves: its own Git follows the remote's branch.

@@ -909,13 +909,14 @@ fn git_lfs_in_place_shows_pointers_and_runs_no_extension() {
     };
     let before = stored();
     let marker = root.path().join("ran");
-    // Git LFS splits an extension's command at its spaces, so it is a file.
+    // Git LFS splits an extension's command at its spaces, so it is a file, which Windows starts
+    // only by its shell.
     hook(
         root.path(),
         "extension",
         &format!("touch '{}'\ncat", text(&marker)),
     );
-    let extension = text(&root.path().join("extension"));
+    let extension = format!("sh {}", text(&root.path().join("extension")));
     for key in ["clean", "smudge"] {
         set(&repo, &format!("lfs.extension.planted.{key}"), &extension);
     }

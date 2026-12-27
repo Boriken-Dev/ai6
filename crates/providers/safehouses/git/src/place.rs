@@ -585,14 +585,31 @@ impl Place {
     }
 
     /// Has Git LFS write the files its pointers name, and keep what it stores where the repository
-    /// does.
-    pub(crate) fn with_large_files(mut self) -> Result<Self, Failure> {
+    /// does. One that is not there is asked of the repository at `address`, without one of nobody.
+    pub(crate) fn with_large_files(mut self, address: Option<&str>) -> Result<Self, Failure> {
         #[cfg(unix)]
         use std::os::unix::fs::symlink as link_dir;
         // Windows lets only some users.
         #[cfg(windows)]
         use std::os::windows::fs::symlink_dir as link_dir;
         self.large_files = true;
+        if let Some(address) = address {
+            self = self.with_remote("origin", address)?;
+        }
+        // The project's `.lfsconfig` names a server too, and a Run can write it. A setting goes
+        // before it, an empty one as well; the Station user's own goes before both.
+        if self.own_setting("lfs.url").is_none() {
+            let server = match address {
+                // As the Station user's `url.<base>.insteadOf` has it.
+                Some(_) => large_files_of(
+                    self.run_in(self.dir(), &["ls-remote", "--get-url", "origin"], &[])?
+                        .trim(),
+                ),
+                None => String::new(),
+            };
+            let setting = format!("lfs.url={server}");
+            self.settings.args.extend(["-c".to_owned(), setting]);
+        }
         let named = self
             .settings
             .lfs_storage
@@ -602,7 +619,7 @@ impl Place {
         if named.is_none() {
             // A setting would also be taken for where a remote on this machine keeps its files.
             let made = EmptyDir::make(&storage)?;
-            if link_dir(&storage, &self.dir.path().join("lfs")).is_ok() {
+            if link_dir(&storage, self.dir.path().join("lfs")).is_ok() {
                 self._lfs = made;
                 return Ok(self);
             }
@@ -896,6 +913,32 @@ impl Place {
             }
         }
         Ok(())
+    }
+}
+
+/// Where Git LFS finds the files of the repository at `address`.
+pub(crate) fn large_files_of(address: &str) -> String {
+    match address.split_once("://") {
+        Some(("http" | "https" | "git", _)) => {
+            let address = address.trim_end_matches('/');
+            let git = if address.ends_with(".git") {
+                ""
+            } else {
+                ".git"
+            };
+            format!("{address}{git}/info/lfs")
+        }
+        // Windows' `C:/…` reads as a host's name.
+        None if Path::new(address).is_absolute() => {
+            let path = address
+                .replace('\\', "/")
+                .replace('%', "%25")
+                .replace('#', "%23")
+                .replace('?', "%3F");
+            format!("file:///{}", path.trim_start_matches('/'))
+        }
+        // By `ssh` the server itself says where.
+        _ => address.to_owned(),
     }
 }
 

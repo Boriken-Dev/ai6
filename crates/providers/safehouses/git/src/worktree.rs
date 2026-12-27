@@ -188,11 +188,8 @@ impl Worktree {
         // A branch an earlier run of this Mission left behind carries on from where it was.
         let exists = branch_exists(&source, &branch);
         let from = (!exists).then_some(commit.as_str());
-        let mut source = source.with_large_files()?;
-        // Where Git LFS asks for a file the checkout does not have.
-        if let Some(address) = spec.repository.as_deref().filter(|it| is_address(it)) {
-            source = source.with_remote("origin", address)?;
-        }
+        let address = spec.repository.as_deref().filter(|it| is_address(it));
+        let source = source.with_large_files(address)?;
         let admin = add_copy(&source, &path, &branch, from)?;
         let base = if exists {
             Place::of_copy(&admin, &path, *run, spec.repository.as_deref())?
@@ -277,7 +274,7 @@ impl Worktree {
         if let Some(wrong) = self.dot_git_wrong() {
             return Err(wrong);
         }
-        let place = self.place()?.with_refs()?.with_large_files()?;
+        let place = self.place()?.with_refs()?.with_large_files(None)?;
         let head = place
             .run(&["rev-parse", "--verify", "HEAD^{commit}"], &[])?
             .trim()
