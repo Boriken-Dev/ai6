@@ -15,7 +15,6 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 const _brand = 'assets/brand';
-const _export = '$_brand/export';
 const _docs = '../../docs/assets';
 const _appId = 'Dev.Boriken.OuterOffice';
 
@@ -57,7 +56,6 @@ class Art {
     this.scale = 1,
     this.background,
     this.corner = 0,
-    this.margin = 0,
     this.recolour,
   });
 
@@ -73,9 +71,6 @@ class Art {
   /// The tile's corner radius as a fraction of its side.
   final double corner;
 
-  /// The clear band around the tile as a fraction of the picture's side.
-  final double margin;
-
   /// The colour, as `#RRGGBB`, that takes the place of a one-colour master's black.
   final String? recolour;
 
@@ -88,11 +83,11 @@ class Art {
     final picture = await vg.loadPicture(SvgStringLoader(svg), null);
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
-    final side = size * (1 - 2 * margin);
+    final side = size.toDouble();
     if (background != null) {
       canvas.drawRRect(
         ui.RRect.fromRectAndRadius(
-          ui.Rect.fromLTWH(size * margin, size * margin, side, side),
+          ui.Rect.fromLTWH(0, 0, side, side),
           ui.Radius.circular(side * corner),
         ),
         ui.Paint()..color = background!,
@@ -225,15 +220,6 @@ Art _icon(int shown, {double scale = 0.9, double corner = 0.18}) => Art(
 Art _maskable(int size) =>
     Art(master('outer-office', size, 'dark'), scale: 0.84, background: tile);
 
-/// macOS's grid: a tile of 824 in 1024, its corner 185.
-Art _mac(int size) => Art(
-  master('outer-office', size, 'dark'),
-  scale: 0.9,
-  background: tile,
-  corner: 185 / 824,
-  margin: 100 / 1024,
-);
-
 /// The web page's splash, before the app draws: the mark inline, in the splash's own
 /// mark colour.
 String splashMark() {
@@ -260,43 +246,8 @@ String withSplashMark(String html) {
   return html.replaceRange(from, to, splashMark());
 }
 
-String _macContents() {
-  final images = [
-    for (final points in [16, 32, 128, 256, 512])
-      for (final scale in [1, 2])
-        '    {"size": "${points}x$points", "idiom": "mac", '
-            '"filename": "app_icon_${points * scale}.png", "scale": "${scale}x"}',
-  ];
-  return '{\n  "images": [\n${images.join(',\n')}\n  ],\n'
-      '  "info": {"version": 1, "author": "xcode"}\n}\n';
-}
-
-const _androidAdaptive = '''
-<?xml version="1.0" encoding="utf-8"?>
-<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-    <background android:drawable="@color/ic_launcher_background"/>
-    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>
-</adaptive-icon>
-''';
-
-String _androidColour() =>
-    '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
-    '    <color name="ic_launcher_background">'
-    '#${(tile.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}'
-    '</color>\n</resources>\n';
-
-/// Android's densities, in pixels a dp.
-const _densities = {
-  'mdpi': 1.0,
-  'hdpi': 1.5,
-  'xhdpi': 2.0,
-  'xxhdpi': 3.0,
-  'xxxhdpi': 4.0,
-};
-
 /// Every file, by its path from the app's directory.
 List<Export> exports() {
-  const res = '$_export/android/res';
   return [
     // In the app: the wordmark's mark, which the theme tints, and the notices' picture.
     Png(
@@ -331,36 +282,6 @@ List<Export> exports() {
         _icon(size),
         size,
       ),
-
-    // macOS and Android, for the platform folders the app does not have yet.
-    for (final size in [16, 32, 64, 128, 256, 512, 1024])
-      Png(
-        '$_export/macos/AppIcon.appiconset/app_icon_$size.png',
-        _mac(size),
-        size,
-      ),
-    TextFile('$_export/macos/AppIcon.appiconset/Contents.json', _macContents),
-    for (final MapEntry(key: name, value: dp) in _densities.entries) ...[
-      Png('$res/mipmap-$name/ic_launcher.png', _icon(48), (48 * dp).round()),
-      // 108 dp, of which a launcher's mask keeps the middle 66.
-      Png(
-        '$res/mipmap-$name/ic_launcher_foreground.png',
-        Art(master('outer-office', 48, 'dark'), scale: 0.62),
-        (108 * dp).round(),
-      ),
-      // A status bar icon is white and clear; the system colours it.
-      Png(
-        '$res/drawable-$name/ic_stat_outer_office.png',
-        Art(
-          master('outer-office', 24, 'mono'),
-          scale: 0.87,
-          recolour: '#FFFFFF',
-        ),
-        (24 * dp).round(),
-      ),
-    ],
-    TextFile('$res/mipmap-anydpi-v26/ic_launcher.xml', () => _androidAdaptive),
-    TextFile('$res/values/ic_launcher_background.xml', _androidColour),
 
     // The docs: AI6's shield as their logo and favicon; the seal and Universal Exports'
     // globe as large art, which the browser draws from the SVG itself at the size set here.

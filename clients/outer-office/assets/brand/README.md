@@ -41,11 +41,5 @@ Do not edit an export by hand. On an app icon the `dark` variant sits on a navy 
 | `web/index.html`, the splash's inline mark | OO small, mono, in the splash's colour | vector |
 | `windows/runner/resources/app_icon.ico` | OO small to 48, master above, on a tile | 16, 20, 24, 32, 40, 48, 64, 96, 128, 256 |
 | `linux/icons/hicolor/*/apps/Dev.Boriken.OuterOffice.png` | the same | 16, 24, 32, 48, 64, 128, 256, 512 |
-| `export/macos/AppIcon.appiconset/` | OO on macOS's grid (a tile of 824 in 1024) | 16 to 1024 |
-| `export/android/res/` | OO: launcher, adaptive foreground and its colour, and the white status bar icon `ic_stat_outer_office` | mdpi to xxxhdpi |
 | `docs/assets/ai6-128.png`, `favicon.png` | AI6 small, dark | 128, 48 |
 | `docs/assets/ai6-seal-*.svg`, `universal-exports-*.svg` | the seal and the globe, masters | vector |
-
-The app has no `macos/` or `android/` folder yet, so those two sets wait under `export/`: a
-macOS runner takes `AppIcon.appiconset` as `macos/Runner/Assets.xcassets/AppIcon.appiconset`, an
-Android one takes `res/` over its `app/src/main/res`.
