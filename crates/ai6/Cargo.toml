@@ -58,6 +58,11 @@ name = "package"
 required-features = ["cli"]
 
 [[test]]
+name = "interrupted_read"
+path = "tests/interrupted_read.rs"
+required-features = ["daemon"]
+
+[[test]]
 name = "station_node"
 path = "tests/station_node.rs"
 required-features = ["daemon"]
