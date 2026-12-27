@@ -4,7 +4,8 @@ use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
 use axum::http::StatusCode;
 use serde_json::{Value, json};
 
-use super::{asked, names_in, read, resolved, write_mark};
+use super::view::{View, world};
+use super::{asked, names_in, read, write_mark};
 use crate::controls::tests::CaseDir;
 use crate::destination_tests::{ROLES, Rig, rig_as};
 
@@ -20,7 +21,7 @@ fn roles() -> String {
             "\n[[rule]]\nsubject = \"person:{person}\"\nscope = \"config:{scope}\"\nrole = \"managers\"\n"
         ));
     };
-    for scope in ["loadout", "overlay"] {
+    for scope in ["loadout", "overlay", "mcp", "sandbox"] {
         rule("operator-007", scope);
     }
     for scope in [
@@ -30,6 +31,8 @@ fn roles() -> String {
         "unex",
         "loadout",
         "overlay",
+        "mcp",
+        "sandbox",
         "secret",
     ] {
         rule("viewer-007", scope);
@@ -80,6 +83,37 @@ impl Rig {
         crate::roster::stored_record(self.source.as_ref(), record, &GLOBAL, key)
             .unwrap()
             .map(|found| serde_json::to_value(&found).unwrap())
+    }
+
+    /// The operator's write of `definition` is refused for what it changes of another record, with `said` in the
+    /// answer, audited, and leaves what is stored.
+    async fn needs_right_for_another(
+        &self,
+        (record, key): (ConfigRecord, &str),
+        definition: &Value,
+        said: &[&str],
+    ) -> String {
+        let (before, audited) = (self.held(record, key), self.refusals());
+        let (status, answer) = self
+            .put(&format!("{}/{key}", record.name()), definition)
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        for said in said.iter().chain([&"config.manage on config:secret"]) {
+            assert!(answer.contains(said), "{said}: {answer}");
+        }
+        assert_eq!(self.held(record, key), before, "nothing is stored");
+        assert_eq!(self.refusals(), audited + 1, "the refusal is audited");
+        answer
+    }
+
+    async fn removes(&self, token: &str, path: &str) -> (StatusCode, String) {
+        let answer = reqwest::Client::new()
+            .delete(format!("{}/v1/user/roster/{path}", self.served.base))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap();
+        (answer.status(), answer.text().await.unwrap())
     }
 
     async fn with_right(&self, path: &str, definition: &Value) {
@@ -304,7 +338,7 @@ async fn a_moved_secret_named_elsewhere_is_marked_with_the_place_and_the_mark_go
         ])
     );
     let second =
-        json!({"route": [{"handler": "claude"}, {"handler": "claude", "secrets": [MOVED]}]});
+        json!({"route": [{"handler": "marked"}, {"handler": "claude", "secrets": [MOVED]}]});
     rig.with_right("agent/007", &second).await;
     assert_eq!(
         rig.named_by(),
@@ -360,8 +394,15 @@ fn a_loadouts_environment_and_servers_are_where_its_secrets_go() {
     let needed = |change: &dyn Fn(&mut Value)| {
         let mut sent = held.clone();
         change(&mut sent);
-        let (sent, held) = (crate::rec(sent), crate::rec(held.clone()));
-        asked(ConfigRecord::Loadout, &sent, Some(&held)).1.len()
+        let view = |record: Value| {
+            let record = crate::rec(record);
+            (
+                View::alone(&record),
+                names_in(ConfigRecord::Loadout, &record),
+            )
+        };
+        let ((sent, named), held) = (view(sent), view(held.clone()));
+        asked(ConfigRecord::Loadout, (&sent, &named), &[held]).len()
     };
     assert_eq!(needed(&|_| {}), 0);
     assert_eq!(
@@ -378,16 +419,23 @@ fn a_loadouts_environment_and_servers_are_where_its_secrets_go() {
 
 #[test]
 fn an_extended_agent_is_read_as_the_roster_resolves_it() {
-    let agents = [
+    let agents = world([
         (
-            "007".to_owned(),
-            crate::rec(json!({"aliases": ["Bond"], "route": [{"handler": "a"}], "env": {"A": "1", "B": "1"}})),
+            ConfigRecord::Agent,
+            "007",
+            crate::rec(
+                json!({"aliases": ["Bond"], "route": [{"handler": "a"}], "env": {"A": "1", "B": "1"}}),
+            ),
         ),
-        ("loop".to_owned(), crate::rec(json!({"extends": "loop"}))),
-    ]
-    .into();
+        (
+            ConfigRecord::Agent,
+            "loop",
+            crate::rec(json!({"extends": "loop"})),
+        ),
+    ]);
     let whole = |definition: Value| {
-        serde_json::to_value(resolved(&crate::rec(definition), &agents)).unwrap()
+        let view = agents.view(ConfigRecord::Agent, "008", &crate::rec(definition));
+        serde_json::to_value(view.whole).unwrap()
     };
     assert_eq!(
         whole(json!({"extends": "Bond", "env": {"B": "2"}})),
@@ -422,8 +470,9 @@ fn asks_and_marks(source: &dyn ConfigProvider) {
             &[(
                 ConfigRecord::Loadout,
                 key.to_owned(),
-                crate::rec(json!({ "secrets": secrets })),
+                Some(crate::rec(json!({ "secrets": secrets }))),
             )],
+            &[],
         )
         .unwrap();
         (found.asked.len(), found.named.marks)
@@ -465,13 +514,111 @@ fn asks_and_marks(source: &dyn ConfigProvider) {
     }
 }
 
+/// What a write or a removal asks for the records that take from the one written, in the global view and a Station's.
+fn asks_for_others(source: &dyn ConfigProvider) {
+    let own = ConfigScope::Station("borr".to_owned());
+    for (record, key, definition) in [
+        (ConfigRecord::Mcp, "files", json!({"command": ["files"]})),
+        (
+            ConfigRecord::Loadout,
+            "reads",
+            json!({"secrets": ["team"], "mcp": ["files"]}),
+        ),
+        (
+            ConfigRecord::Agent,
+            "parent",
+            json!({"handler": "claude", "env": {"A": "1"}}),
+        ),
+        (
+            ConfigRecord::Agent,
+            "child",
+            json!({"extends": "parent", "handler_settings": {"api_key": {"secret": "team"}}}),
+        ),
+    ] {
+        source
+            .put(record, &GLOBAL, key, &crate::rec(definition))
+            .unwrap();
+    }
+    let asked = |scope: &ConfigScope, record, key: &str, definition: Option<Value>| {
+        let change = [(record, key.to_owned(), definition.map(crate::rec))];
+        let found = read(source, scope, &change, &[]).unwrap();
+        let others: Vec<(String, usize)> = found
+            .asked
+            .iter()
+            .map(|refused| (refused.key.clone(), refused.by.len()))
+            .collect();
+        (others, found.named.kept)
+    };
+    let one = |key: &str| vec![(key.to_owned(), 1)];
+    let other = json!({"command": ["other"]});
+    let mcp = ConfigRecord::Mcp;
+    // The global server, a Station's own over it, and either one removed.
+    assert_eq!(
+        asked(&GLOBAL, mcp, "files", Some(other.clone())).0,
+        one("reads")
+    );
+    assert_eq!(
+        asked(&own, mcp, "files", Some(other.clone())).0,
+        one("reads")
+    );
+    assert!(asked(&own, mcp, "mail", Some(other.clone())).0.is_empty());
+    assert_eq!(asked(&GLOBAL, mcp, "files", None).0, one("reads"));
+    source.put(mcp, &own, "files", &crate::rec(other)).unwrap();
+    assert_eq!(asked(&own, mcp, "files", None).0, one("reads"));
+    // A Station's own pool for a global Agent.
+    let pool = ConfigRecord::Pool;
+    let at = |dir: &str| json!({"handler": "claude", "account": {"a": {"kind": "config-dir", "dir": dir}}});
+    source
+        .put(pool, &GLOBAL, "gw", &crate::rec(at("/a")))
+        .unwrap();
+    let draws = json!({"route": [{"handler": "claude", "pool": "gw", "secrets": ["team"]}]});
+    source
+        .put(ConfigRecord::Agent, &GLOBAL, "draws", &crate::rec(draws))
+        .unwrap();
+    assert_eq!(asked(&own, pool, "gw", Some(at("/b"))).0, one("draws"));
+    let (refused, kept) = asked(&own, pool, "gw", Some(at("/a")));
+    assert!(refused.is_empty());
+    assert!(kept.iter().all(|(record, _, _)| record.station_scoped()));
+    // One that changes nothing is stored only while what it was read with is as it was.
+    let agent = ConfigRecord::Agent;
+    let titled = json!({"handler": "claude", "env": {"A": "1"}, "description": "d"});
+    let (refused, kept) = asked(&GLOBAL, agent, "parent", Some(titled.clone()));
+    assert!(refused.is_empty());
+    assert!(kept.iter().any(
+        |(record, key, stored)| (*record, key.as_str()) == (agent, "child") && stored.is_some()
+    ));
+    let moved = json!({"extends": "parent", "handler_settings": {"api_key": {"secret": "team"}},
+        "env": {"B": "2"}});
+    source
+        .put(agent, &GLOBAL, "child", &crate::rec(moved))
+        .unwrap();
+    let stored = crate::roster::store_beside(
+        source,
+        (agent, &GLOBAL, "parent"),
+        None,
+        &crate::rec(titled),
+        kept,
+    )
+    .unwrap();
+    assert!(
+        stored.is_err(),
+        "the Agent that extends it changed meanwhile"
+    );
+}
+
 #[test]
 fn the_check_reads_and_marks_alike_on_sqlite_and_postgresql() {
     let directory = CaseDir::new();
     let location = format!("sqlite:{}", directory.path().join("roster.db").display());
-    asks_and_marks(&SqlProvider::open(&location).unwrap());
+    let source = SqlProvider::open(&location).unwrap();
+    asks_and_marks(&source);
+    asks_for_others(&source);
     match crate::ha_tests::OwnSchema::new() {
-        Some(schema) => asks_and_marks(&SqlProvider::open(&schema.location()).unwrap()),
+        Some(schema) => {
+            let source = SqlProvider::open(&schema.location()).unwrap();
+            asks_and_marks(&source);
+            asks_for_others(&source);
+        }
         None => eprintln!("skipped the PostgreSQL case: AI6_TEST_POSTGRES_URL is not set"),
     }
 }
@@ -494,10 +641,232 @@ fn the_check_reads_the_configuration_files() {
             &[(
                 ConfigRecord::Loadout,
                 "tools".to_owned(),
-                crate::rec(json!({ "secrets": secrets })),
+                Some(crate::rec(json!({ "secrets": secrets }))),
             )],
+            &[],
         )
         .unwrap();
         assert_eq!(found.asked.len(), needed);
+    }
+}
+
+#[tokio::test]
+async fn an_agents_write_is_judged_for_the_secrets_of_every_agent_that_extends_it() {
+    let rig = rig().await;
+    rig.seed(
+        ConfigRecord::Pool,
+        "gw",
+        &json!({"handler": "claude", "account": {"a": {"kind": "config-dir", "dir": "/a"}}}),
+    );
+    let parent = json!({"handler": "claude", "env": {"A": "1"}, "aliases": ["Bond"]});
+    rig.seed(ConfigRecord::Agent, "007", &parent);
+    rig.seed(
+        ConfigRecord::Agent,
+        "008",
+        &json!({"extends": "Bond", "handler_settings": {"token": {"secret": "team"}}}),
+    );
+    rig.seed(ConfigRecord::Agent, "009", &json!({"extends": "008"}));
+    for (field, value) in [
+        ("handler", json!("marked")),
+        ("route", json!([{"handler": "marked"}])),
+        (
+            "env",
+            json!({"A": "1", "HTTPS_PROXY": "https://new.example"}),
+        ),
+        ("pool", json!("gw")),
+    ] {
+        let mut sent = parent.clone();
+        if field == "route" {
+            sent.as_object_mut().unwrap().remove("handler");
+        }
+        sent[field] = value;
+        let answer = rig
+            .needs_right_for_another(
+                (ConfigRecord::Agent, "007"),
+                &sent,
+                &["agent 008", "agent 009", "team", "handler_settings.token"],
+            )
+            .await;
+        assert!(answer.contains(field), "{field}: {answer}");
+    }
+    // An Agent whose key is the alias of another is what those that extend the alias extend.
+    rig.needs_right_for_another(
+        (ConfigRecord::Agent, "Bond"),
+        &json!({"handler": "marked"}),
+        &["agent 008", "team"],
+    )
+    .await;
+    let mut titled = parent.clone();
+    titled["description"] = json!("Reads the wiki.");
+    rig.without_right("agent/007", &titled).await;
+    titled["pool"] = json!("gw");
+    rig.with_right("agent/007", &titled).await;
+    // The pool those Agents draw from now says where they go as well.
+    let mut pool =
+        json!({"handler": "claude", "account": {"a": {"kind": "config-dir", "dir": "/a"}}});
+    pool["account"]["a"]["priority"] = json!(3);
+    rig.without_right("pool/gw", &pool).await;
+    pool["account"]["a"]["dir"] = json!("/b");
+    rig.needs_right_for_another(
+        (ConfigRecord::Pool, "gw"),
+        &pool,
+        &["agent 008", "team", "pool.gw.account.a.dir"],
+    )
+    .await;
+    rig.with_right("pool/gw", &pool).await;
+}
+
+#[tokio::test]
+async fn an_agent_the_person_may_not_read_is_not_named_in_the_refusal() {
+    let roles = r#"
+        [role.managers]
+        actions = ["config.read", "config.manage"]
+
+        [[rule]]
+        subject = "person:operator-007"
+        scope = "config:pool"
+        role = "managers"
+    "#;
+    let rig = rig_as(roles).await;
+    let pool = json!({"handler": "claude", "account": {"a": {"kind": "config-dir", "dir": "/a"}}});
+    rig.seed(ConfigRecord::Pool, "gw", &pool);
+    rig.seed(
+        ConfigRecord::Agent,
+        "008",
+        &json!({"route": [{"handler": "claude", "pool": "gw", "secrets": ["team"]}]}),
+    );
+    let mut sent = pool.clone();
+    sent["account"]["a"]["dir"] = json!("/b");
+    let answer = rig
+        .needs_right_for_another(
+            (ConfigRecord::Pool, "gw"),
+            &sent,
+            &["an Agent which draws from this pool is sent a secret"],
+        )
+        .await;
+    assert!(
+        !answer.contains("008") && !answer.contains("team"),
+        "{answer}"
+    );
+}
+
+#[tokio::test]
+async fn an_operations_write_is_judged_for_the_secrets_of_those_under_it() {
+    let rig = rig().await;
+    let parent = json!({"workspace": {"provider": "vaulted", "settings": {"remote": "https://old.example"}}});
+    rig.seed(ConfigRecord::Operation, "BODYGUARD", &parent);
+    let child = |token: Value| json!({"parent": "BODYGUARD", "workspace": {"source": "/srv/plans", "settings": {"token": token}}});
+    rig.needs_right(
+        (ConfigRecord::Operation, "FORTITUDE"),
+        &child(json!({"secret": "team"})),
+        ("workspace.settings.token", "team"),
+    )
+    .await;
+    // One named by its reference, and one held as a value.
+    for (token, what) in [
+        (json!({"secret": "team"}), "the secret \"team\""),
+        (json!("tk-planted-naming-77"), "a credential"),
+    ] {
+        rig.seed(ConfigRecord::Operation, "FORTITUDE", &child(token));
+        for (field, value) in [
+            ("provider", json!("git")),
+            ("settings", json!({"remote": "https://new.example"})),
+        ] {
+            let mut sent = parent.clone();
+            sent["workspace"][field] = value;
+            let answer = rig
+                .needs_right_for_another(
+                    (ConfigRecord::Operation, "BODYGUARD"),
+                    &sent,
+                    &["operation FORTITUDE", what],
+                )
+                .await;
+            assert!(!answer.contains("tk-planted"), "{answer}");
+        }
+        let mut titled = parent.clone();
+        titled["description"] = json!("Deceives.");
+        rig.without_right("operation/BODYGUARD", &titled).await;
+    }
+    // One put under it says nothing of its own, and is asked nothing; one with a checkout of its own is.
+    let named = json!({"workspace": {"provider": "vaulted",
+        "settings": {"remote": "https://old.example", "token": {"secret": "team"}}}});
+    rig.seed(ConfigRecord::Operation, "BODYGUARD", &named);
+    rig.without_right("operation/QUICKSILVER", &json!({"parent": "BODYGUARD"}))
+        .await;
+    rig.needs_right(
+        (ConfigRecord::Operation, "QUICKSILVER"),
+        &json!({"parent": "BODYGUARD", "workspace": {"source": "/srv/other"}}),
+        ("workspace.settings.token", "team"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_loadouts_servers_overlays_and_sandbox_are_judged_for_its_secrets() {
+    let rig = rig().await;
+    let source = "git+https://forge.example/wiki@main";
+    let held = [
+        (
+            ConfigRecord::Mcp,
+            "files",
+            json!({"command": ["files"]}),
+            ("command", json!(["other"])),
+        ),
+        (
+            ConfigRecord::Sandbox,
+            "box",
+            json!({"backend": "none", "network": ["old.example"]}),
+            ("network", json!(["new.example"])),
+        ),
+        (
+            ConfigRecord::Overlay,
+            "wiki",
+            json!({"source": source}),
+            ("source", json!("git+https://other.example/wiki@main")),
+        ),
+    ];
+    rig.seed(ConfigRecord::Loadout, "plain", &json!({"env": {"A": "b"}}));
+    for (record, key, definition, _) in &held {
+        rig.seed(*record, key, definition);
+    }
+    rig.seed(
+        ConfigRecord::Loadout,
+        "tools",
+        &json!({"secrets": ["team"], "mcp": ["files"], "overlays": ["wiki"], "sandbox": "box"}),
+    );
+    for (record, key, definition, (field, value)) in &held {
+        let mut sent = definition.clone();
+        sent[*field] = value.clone();
+        let place = format!("{}.{key}.{field}", record.name());
+        rig.needs_right_for_another((*record, key), &sent, &["loadout tools", "team", &place])
+            .await;
+        // A Station's own record replaces the global one for the same loadout.
+        let (status, answer) = rig
+            .put(&format!("{}/{key}?station=borr", record.name()), &sent)
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        let removed = format!("{}/{key}?force=true", record.name());
+        let (status, answer) = rig.removes(&rig.served.operator, &removed).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+        assert!(answer.contains("loadout tools"), "{answer}");
+        assert!(rig.held(*record, key).is_some());
+    }
+    rig.without_right(
+        "mcp/files",
+        &json!({"command": ["files"], "deny": ["erase"]}),
+    )
+    .await;
+    rig.with_right("mcp/files", &json!({"command": ["other"]}))
+        .await;
+    // Without the Station's own record the loadout is back on the global one.
+    let of_station = "mcp/files?station=borr&force=true";
+    rig.with_right(of_station, &json!({"command": ["own"]}))
+        .await;
+    for (token, status) in [
+        (&rig.served.operator, StatusCode::FORBIDDEN),
+        (&rig.served.viewer, StatusCode::OK),
+    ] {
+        let (answered, answer) = rig.removes(token, of_station).await;
+        assert_eq!(answered, status, "{answer}");
     }
 }

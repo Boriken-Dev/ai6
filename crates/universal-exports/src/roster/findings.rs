@@ -356,6 +356,18 @@ pub(super) fn family_of(kind: &str) -> Result<Family, ApiError> {
     Err(ApiError::not_found())
 }
 
+/// Whether `person` may read the records of `record`; no for a family no route serves.
+pub(crate) async fn may_read(
+    gateway: &Gateway,
+    person: &Person,
+    record: ConfigRecord,
+) -> Result<bool, ApiError> {
+    let Ok(family) = family_of(record.name()) else {
+        return Ok(false);
+    };
+    resource_action_allowed(gateway, person.clone(), family.resource, family.read).await
+}
+
 /// Refuses a person who does not hold `action` on the family's resource, naming the family.
 pub(super) async fn require(
     gateway: &Gateway,

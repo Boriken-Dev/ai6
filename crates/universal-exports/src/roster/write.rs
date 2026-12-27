@@ -108,6 +108,9 @@ fn expected_revision(headers: &HeaderMap) -> Option<String> {
         .map(|value| value.trim().trim_matches('"').to_owned())
 }
 
+/// A record as it must still be when another is stored; `None` while there is none.
+pub(crate) type AsRead = (ConfigRecord, String, Option<StoredRecord>);
+
 /// Stores `definition` under `key`. With `expected`, only while the stored record has that
 /// revision (`0`: there is none); otherwise whatever is there is replaced.
 pub(crate) fn store(
@@ -118,13 +121,51 @@ pub(crate) fn store(
     expected: Option<&str>,
     definition: &StoredRecord,
 ) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
-    let Some(expected) = expected else {
-        return source.put(record, scope, key, definition).map(Ok);
+    store_beside(
+        source,
+        (record, scope, key),
+        expected,
+        definition,
+        Vec::new(),
+    )
+}
+
+/// [`store`], only while each record of `beside` is what it says as well.
+pub(crate) fn store_beside(
+    source: &dyn ai6::ConfigProvider,
+    (record, scope, key): (ConfigRecord, &ai6::ConfigScope, &str),
+    expected: Option<&str>,
+    definition: &StoredRecord,
+    mut beside: Vec<AsRead>,
+) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
+    let conditional = !beside.is_empty();
+    let stored = match expected {
+        Some(_) => stored_record(source, record, scope, key)?,
+        None if conditional => None,
+        None => return source.put(record, scope, key, definition).map(Ok),
     };
-    let stored = stored_record(source, record, scope, key)?;
-    let now = token(stored.as_ref());
-    if now != expected {
-        return Ok(Err(Changed { changed: now }));
+    if let Some(expected) = expected {
+        let now = token(stored.as_ref());
+        if now != expected {
+            return Ok(Err(Changed { changed: now }));
+        }
+    }
+    if conditional {
+        if expected.is_some() {
+            beside.push((record, key.to_owned(), stored));
+        }
+        let written = [(record, key.to_owned(), definition.clone())];
+        return match source.put_all_if(scope, &written, &beside) {
+            Ok(Some(revision)) => Ok(Ok(revision)),
+            Ok(None) => source.revision("").map(Ok),
+            Err(error) if error.kind() == RosterErrorKind::Conflict => {
+                let now = stored_record(source, record, scope, key)?;
+                Ok(Err(Changed {
+                    changed: token(now.as_ref()),
+                }))
+            }
+            Err(error) => Err(error),
+        };
     }
     match source.put_if(record, scope, key, stored.as_ref(), definition) {
         Err(error) if error.kind() == RosterErrorKind::Conflict => {
@@ -145,6 +186,7 @@ pub(crate) fn store_moved(
     expected: Option<&str>,
     current: Option<&StoredRecord>,
     (definition, secrets): (&StoredRecord, &[(String, StoredRecord)]),
+    beside: Vec<AsRead>,
 ) -> Result<Result<ai6::ConfigRevision, Changed>, ai6::RosterError> {
     let now = token(current);
     if expected.is_some_and(|expected| now != expected) {
@@ -166,6 +208,7 @@ pub(crate) fn store_moved(
         })
         .collect();
     held.push((record, key.to_owned(), current.cloned()));
+    held.extend(beside);
     match source.put_all_if(scope, &records, &held) {
         Ok(Some(revision)) => Ok(Ok(revision)),
         Ok(None) => source.revision("").map(Ok),
@@ -342,7 +385,7 @@ pub(crate) async fn put_record(
                 );
             }
         };
-    let named = crate::naming::check(
+    let mut named = crate::naming::check(
         &gateway,
         &person,
         |_| family.resource.clone(),
@@ -558,13 +601,13 @@ pub(crate) async fn put_record(
         .map(|found| found.notes.clone())
         .unwrap_or_default();
     let (reverting, reverting_scope) = (source.clone(), scope.clone());
-    // A name kept without the right to it is one the stored record has: only while that is what is stored.
-    let expected = expected_revision(&headers).or_else(|| {
-        named
-            .kept
-            .first()
-            .map(|(_, _, stored)| token(stored.as_ref()))
-    });
+    // A name kept without the right to it is one the stored record has, and goes where the records read with it say:
+    // only while those are what is stored.
+    let (own, beside): (Vec<AsRead>, Vec<AsRead>) = std::mem::take(&mut named.kept)
+        .into_iter()
+        .partition(|(held, at, _)| (*held, at) == (record, &key));
+    let expected = expected_revision(&headers)
+        .or_else(|| own.first().map(|(_, _, stored)| token(stored.as_ref())));
     let moved_key = key.clone();
     let theater_key = key.clone();
     let actor = crate::actor_of(&person);
@@ -585,13 +628,12 @@ pub(crate) async fn put_record(
         // A move stores the record and its secrets' in one change that holds only while the record is what was read: the
         // request's `If-Match`, else the record read just now. Of two writers of one credential one is kept.
         let stored = if secrets.is_empty() {
-            store(
+            store_beside(
                 source.as_ref(),
-                record,
-                &scope,
-                &key,
+                (record, &scope, &key),
                 expected.as_deref(),
                 &definition,
+                beside,
             )?
         } else {
             store_moved(
@@ -600,6 +642,7 @@ pub(crate) async fn put_record(
                 expected.as_deref(),
                 held_now.as_ref(),
                 (&definition, &secrets),
+                beside,
             )?
         };
         let revision = match stored {
@@ -774,6 +817,14 @@ pub(crate) async fn remove_record(
     let target = target_of(record, &scope, &key);
     let expected = expected_revision(&headers);
     let force = scoped.force;
+    crate::naming::check_removal(
+        &gateway,
+        &person,
+        &family.resource,
+        (&source, &scope),
+        (record, &key),
+    )
+    .await?;
     // Nothing leaves `m` or a known Station without a charge; `force` does not lift it.
     if record == ConfigRecord::Charge {
         let gaps = charge_gaps(&gateway, &source, vec![key.clone()], Vec::new(), false).await?;

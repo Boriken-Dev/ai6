@@ -153,9 +153,10 @@ impl Rig {
         path: &str,
         definition: &Value,
     ) -> (StatusCode, String) {
+        let joined = if path.contains('?') { '&' } else { '?' };
         let answer = reqwest::Client::new()
             .put(format!(
-                "{}/v1/user/roster/{path}?confirm=true",
+                "{}/v1/user/roster/{path}{joined}confirm=true",
                 self.served.base
             ))
             .bearer_auth(token)

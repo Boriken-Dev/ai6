@@ -404,6 +404,25 @@ pub(crate) fn redact_settings(
     });
 }
 
+/// `definition` with every credential its providers' settings hold as a text `<redacted>`: as [`redact_settings`], but
+/// of a provider no host reports only the texts whose setting's name says so.
+pub(crate) fn hide_credentials(
+    record: ai6::ConfigRecord,
+    definition: &mut StoredRecord,
+    reports: &ai6::providers::Reports,
+) {
+    each_bearing(record, definition, reports, &mut |held, bearings| {
+        for bearing in bearings {
+            let listed = by_name(bearing.listed.to_vec()).0;
+            SecretBearing {
+                schema: bearing.schema,
+                listed: &listed,
+            }
+            .redact(held.settings);
+        }
+    });
+}
+
 /// The credentials written as a text in the settings of the providers `definition` holds, each by the keys and list
 /// positions that lead to it in the settings, for a family that holds them at its top (`secret_provider`). Of a provider
 /// no host reports they are the texts whose setting's name says so.
@@ -688,7 +707,7 @@ fn environment(table: Option<&Value>) -> BTreeMap<String, String> {
 }
 
 /// Whether an Operation's record takes what the Operations above it say.
-fn inherits(operation: &StoredRecord) -> bool {
+pub(crate) fn inherits(operation: &StoredRecord) -> bool {
     operation
         .get("inherit")
         .and_then(|inherit| bool::try_from(inherit).ok())
@@ -696,7 +715,7 @@ fn inherits(operation: &StoredRecord) -> bool {
 }
 
 /// The records an Operation written as `definition` under `key` takes settings from, the root first.
-fn lineage<'a>(
+pub(crate) fn lineage<'a>(
     key: &str,
     definition: &'a StoredRecord,
     operations: &'a BTreeMap<String, StoredRecord>,
@@ -727,7 +746,7 @@ fn safe_house_settings(operation: &StoredRecord) -> Option<&Map> {
 
 /// Lays `above` over `below` as an Operation's settings are laid over its parent's: tables key by key, anything
 /// else replacing.
-fn lay_over(below: &mut Map, above: &Map) {
+pub(crate) fn lay_over(below: &mut Map, above: &Map) {
     for entry in above.iter() {
         if let Some(table) = TryAsRef::<Map>::try_as_ref(entry.value())
             && let Some(held) = below
@@ -1057,30 +1076,34 @@ pub(crate) fn redact_family(record: ai6::ConfigRecord, definition: &mut StoredRe
 
 /// Where `definition` holds the text `<redacted>`, as a path of names, for a refusal.
 pub(crate) fn placeholder_at(definition: &StoredRecord) -> Option<String> {
-    fn find(value: &Value, path: &mut Vec<String>) -> bool {
+    placeholders(definition)
+        .first()
+        .map(|steps| steps.join("."))
+}
+
+/// Every place where `definition` holds the text `<redacted>`, by the keys and list positions that lead to it.
+pub(crate) fn placeholders(definition: &StoredRecord) -> Vec<Vec<String>> {
+    fn find(value: &Value, path: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
         let mut inner = |name: String, value: &Value| {
             path.push(name);
-            let found = find(value, path);
-            if !found {
-                path.pop();
-            }
-            found
+            find(value, path, found);
+            path.pop();
         };
         if let Some(fields) = TryAsRef::<Map>::try_as_ref(value) {
-            fields
-                .iter()
-                .any(|entry| inner(entry.key().to_owned(), entry.value()))
+            for entry in fields.iter() {
+                inner(entry.key().to_owned(), entry.value());
+            }
         } else if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
-            items
-                .iter()
-                .enumerate()
-                .any(|(at, value)| inner(at.to_string(), value))
-        } else {
-            TryAsRef::<str>::try_as_ref(value) == Some(REDACTED)
+            for (at, value) in items.iter().enumerate() {
+                inner(at.to_string(), value);
+            }
+        } else if TryAsRef::<str>::try_as_ref(value) == Some(REDACTED) {
+            found.push(path.clone());
         }
     }
-    let mut path = Vec::new();
-    find(definition.value(), &mut path).then(|| path.join("."))
+    let mut found = Vec::new();
+    find(definition.value(), &mut Vec::new(), &mut found);
+    found
 }
 
 /// The text at the dotted `path` of `definition`, a list's entry by its position; none for an empty one.

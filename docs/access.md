@@ -112,7 +112,14 @@ Roster page, `ai6ctl` (`apply`, `edit`, `set`, `restore`), Moneypenny's proposal
 - Beside a name that stays, a change of where the value goes needs the right too: the account's provider, kind, address
   or any other setting but a number or a duration, the pool's `handler`, a route's handler or `env`, a loadout's `env`,
   `mcp`, `overlays`, `sandbox` and `operation`, an overlay's `source`. An Agent that `extends` another is judged with
-  what it takes from it.
+  what it takes from it, an Operation with what it takes from the ones above it.
+- Where a secret goes may be said by another record than the one that names it. So a write or a removal of that one needs
+  the right too when it changes the answer: an Agent (or its aliases) for every Agent that extends it, at any depth; the
+  `handler`, `login_command` and accounts' addresses of a pool for the Agents that draw from it; an Operation's
+  `workspace` for those under it; an MCP server, an overlay or a sandbox for the loadouts that name it, a Station's own
+  record in place of the global one too. The credentials those Agents and Operations hold as values count as well. The
+  answer names the other record and its secret to a person who may read that family, and else says only that, for
+  example, an Agent which extends this one is sent a secret.
 - Without the right the answer is `403`, starts with the place, and names the secret and the right. It is the same
   whether or not there is such a secret, and is audited (`roster.refused`). Taking a name away needs no right.
 - Outer Office offers the names of the stored secrets only to a person who may write them there.
